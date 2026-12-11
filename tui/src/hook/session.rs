@@ -1,11 +1,13 @@
 //! agent-state session and review-gate's Stop: the pane's session id, its folder and its
 //! transcript as pane options (#302, #312, #323, #1691, #1624). `session` takes all three from
-//! the payload of SessionStart, UserPromptSubmit and CwdChanged. `session-id` takes the id
-//! alone, from review-gate's Stop. Every value is untrusted: each is checked, then set with
+//! the payload of SessionStart, UserPromptSubmit and CwdChanged, typed by the event it names
+//! ([`super::event::session`], #2112). `session-id` takes the id alone, from review-gate's Stop,
+//! with a reader of its own ([`seen_id`]). Every value is untrusted: each is checked, then set with
 //! `set-option -p`, which expands no format, in a call of its own. The pane comes in TMUX_PANE,
 //! which each thin entry sets, and the verbs write on it only in a tmux pane, with TMUX set too
 //! ([`super::env::Env::tmux_pane`], #2069). A nested claude's hook never gets here: the hook's
 //! gate stops it first (#1750, #1992).
+use super::event::{Body, HookEvent};
 use std::path::Path;
 
 /// The payload bytes the edge reads for `session` and `session-id` ([`super::input::read`]'s
@@ -39,26 +41,39 @@ pub struct Seen {
     pub launch: bool,
 }
 
-/// The ids and the folder in `p`, the payload as read, under the config dir `config`
-/// ([`crate::data::config_dir_for`]). `full` is false for `session-id`, which takes the id alone.
-pub fn seen(p: &[u8], config: Option<&Path>, full: bool) -> Seen {
-    let text = |v: &[u8]| std::str::from_utf8(v).ok().map(str::to_string);
-    let sid = json_str(p, "session_id").and_then(text).filter(|s| crate::board::is_session_id(s));
-    if !full {
-        return Seen { sid, ..Seen::default() };
-    }
-    let dir = json_whole(p, "new_cwd")
+/// The ids and the folder in `ev`, `session`'s typed payload, under the config dir `config`
+/// ([`crate::data::config_dir_for`]). One of two readers of a payload's session id: the other is
+/// [`seen_id`], `session-id`'s, which S2a-2 of #2112 removes when Stop's save moves into the
+/// session plugin. Another event's body, which [`super::event::session`] never gives, sees nothing.
+pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
+    let (cwd, new_cwd, tp, launch) = match &ev.body {
+        Body::SessionStart(e) => (e.cwd, None, e.transcript_path, matches!(e.source, Some("startup" | "resume"))),
+        Body::UserPromptSubmit(e) => (e.cwd, None, e.transcript_path, false),
+        Body::CwdChanged(e) => (e.cwd, e.new_cwd, e.transcript_path, false),
+        _ => return Seen::default(),
+    };
+    let sid = ev.head.session_id.filter(|s| crate::board::is_session_id(s)).map(str::to_string);
+    let dir = new_cwd
         .filter(|v| !v.is_empty())
-        .or_else(|| json_whole(p, "cwd"))
-        .and_then(text)
-        .filter(|d| crate::data::workdir::settable(d));
-    let tp = json_str(p, "transcript_path").and_then(text).and_then(|t| {
+        .or(cwd)
+        .filter(|d| crate::data::workdir::settable(d))
+        .map(str::to_string);
+    let tp = tp.and_then(|t| {
         let root = crate::data::transcript::projects_of(config?);
-        crate::data::transcript::under(&root, &t)?.to_str().map(str::to_string)
+        crate::data::transcript::under(&root, t)?.to_str().map(str::to_string)
     });
-    let launch = matches!(json_whole(p, "hook_event_name"), Some(b"SessionStart"))
-        && matches!(json_whole(p, "source"), Some(b"startup" | b"resume"));
     Seen { sid, dir, tp, launch }
+}
+
+/// The id alone in `p`, `session-id`'s payload as read: its own scan of the bytes, a second
+/// reader of a payload's session id beside [`seen`]'s typed one. S2a-2 of #2112 removes it, with
+/// the verb, when Stop's save moves into the session plugin.
+pub fn seen_id(p: &[u8]) -> Seen {
+    let sid = json_str(p, "session_id")
+        .and_then(|v| std::str::from_utf8(v).ok())
+        .filter(|s| crate::board::is_session_id(s))
+        .map(str::to_string);
+    Seen { sid, ..Seen::default() }
 }
 
 /// `"key":"value"` in `p`, raw, as lib/hook.sh's json_str took it: the first quoted string after
@@ -70,30 +85,6 @@ fn json_str<'a>(p: &'a [u8], key: &str) -> Option<&'a [u8]> {
     let rest = &rest[rest.iter().position(|&b| b == b':')? + 1..];
     let rest = &rest[rest.iter().position(|&b| b == b'"')? + 1..];
     Some(&rest[..rest.iter().position(|&b| b == b'"')?])
-}
-
-/// The value of the first `"key":"value"` in `p`, with at most one space after the colon, that is
-/// a whole JSON string with no backslash: a value cut by [`CAP`] has no closing quote, and its
-/// prefix may well be a real folder. agent-state's regex `"key": ?"([^"\\]*)"`.
-fn json_whole<'a>(p: &'a [u8], key: &str) -> Option<&'a [u8]> {
-    let k = format!("\"{key}\":");
-    let mut from = 0;
-    while let Some(i) = find(&p[from..], k.as_bytes()) {
-        let mut at = from + i + k.len();
-        if p.get(at) == Some(&b' ') {
-            at += 1;
-        }
-        if p.get(at) == Some(&b'"') {
-            let v = &p[at + 1..];
-            if let Some(end) = v.iter().position(|&b| b == b'"' || b == b'\\')
-                && v[end] == b'"'
-            {
-                return Some(&v[..end]);
-            }
-        }
-        from += i + 1;
-    }
-    None
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -202,12 +193,11 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     c
 }
 
-/// A verb at the edge: the read, then the writes. No pane, as out of a tmux pane, a failed or cut
-/// read, or a read of no pane, as of one that is gone, writes nothing: the next hook does. A write
-/// that fails is dropped, as a hook's write always was.
-pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) -> Result<(), String> {
+/// A verb at the edge, `s` what its payload holds: the pane's read, then the writes. No pane, as
+/// out of a tmux pane, a failed or cut read, or a read of no pane, as of one that is gone, writes
+/// nothing: the next hook does. A write that fails is dropped, as a hook's write always was.
+pub fn run(s: &Seen, pane: Option<&str>, full: bool) -> Result<(), String> {
     let Some(pane) = pane else { return Ok(()) };
-    let s = seen(payload, config, full);
     let Some(h) = crate::data::tmux(&["display-message", "-p", "-t", pane, READ])
         .as_deref()
         .and_then(|o| had(o, pane))
@@ -215,7 +205,7 @@ pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool
         return Ok(());
     };
     let folder = |d: &str| crate::data::folder_name(d, s.tp.as_deref());
-    for c in calls(pane, &s, &h, full, &folder) {
+    for c in calls(pane, s, &h, full, &folder) {
         crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
     }
     Ok(())
@@ -253,14 +243,9 @@ mod tests {
         assert_eq!(json_str(br#"{"b":"x"}"#, "a"), None);
     }
 
-    #[test]
-    fn json_whole_takes_a_whole_string_with_no_backslash() {
-        assert_eq!(json_whole(br#"{"cwd":"/a"}"#, "cwd"), Some(&b"/a"[..]));
-        assert_eq!(json_whole(br#"{"cwd": "/a"}"#, "cwd"), Some(&b"/a"[..]));
-        assert_eq!(json_whole(br#"{"cwd":  "/a"}"#, "cwd"), None, "two spaces");
-        assert_eq!(json_whole(br#"{"cwd":"/a\\b","x":{"cwd":"/c"}}"#, "cwd"), Some(&b"/c"[..]));
-        assert_eq!(json_whole(br#"{"cwd":"/cut"#, "cwd"), None);
-        assert_eq!(json_whole(br#"{"new_cwd":"/n","cwd":"/a"}"#, "cwd"), Some(&b"/a"[..]));
+    /// `session`'s payload `p` typed ([`super::super::event::session`]), then what [`seen`] takes.
+    fn typed(p: &str, config: Option<&Path>) -> Seen {
+        seen(&super::super::event::session(p.as_bytes()).expect("the payload types"), config)
     }
 
     /// What the edge reads: the payload's first [`CAP`] bytes, up to the newline after the ids.
@@ -278,7 +263,7 @@ mod tests {
         let ids = format!("{{\"session_id\":\"{ID}\",\n\"transcript_path\":\"/t\",\n\"cwd\":\"/\"}}");
         let got = capped(format!("{ids}\n{{\"cwd\":\"/x\"}}\n").into_bytes());
         assert_eq!(String::from_utf8_lossy(&got), ids);
-        assert_eq!(seen(&got, None, true).dir.as_deref(), Some("/"));
+        assert_eq!(seen_id(&got).sid.as_deref(), Some(ID));
     }
 
     #[test]
@@ -286,24 +271,20 @@ mod tests {
         let mut p = br#"{"prompt":""#.to_vec();
         p.resize(CAP, b'x');
         p.extend_from_slice(format!(r#"","session_id":"{ID}"}}"#).as_bytes());
-        assert_eq!(seen(&capped(p), None, true).sid, None);
+        assert_eq!(seen_id(&capped(p)).sid, None);
         let at = format!(r#"{{"session_id":"{ID}""#);
         let mut p = vec![b' '; CAP - at.len()];
         p.extend_from_slice(at.as_bytes());
-        assert_eq!(
-            seen(&capped(p.clone()), None, false).sid.as_deref(),
-            Some(ID),
-            "its quote at the last byte"
-        );
+        assert_eq!(seen_id(&capped(p.clone())).sid.as_deref(), Some(ID), "its quote at the last byte");
         p.insert(0, b' ');
-        assert_eq!(seen(&capped(p), None, false).sid, None, "its quote one byte past");
+        assert_eq!(seen_id(&capped(p)).sid, None, "its quote one byte past");
     }
 
     /// #1624: an id with a control byte inside is no session id, and nothing strips it first.
     #[test]
     fn an_id_with_a_control_byte_is_refused() {
         let p = format!("{{\"session_id\":\"{}\u{1}{}\"}}", &ID[..10], &ID[10..]);
-        assert_eq!(seen(p.as_bytes(), None, false).sid, None);
+        assert_eq!(seen_id(p.as_bytes()).sid, None);
     }
 
     #[test]
@@ -311,16 +292,18 @@ mod tests {
         let t = tmp("session");
         std::fs::create_dir_all(t.0.join("a")).unwrap();
         let d = t.0.join("a").display().to_string();
-        let dir = |p: String| seen(p.as_bytes(), None, true).dir;
-        assert_eq!(dir(format!(r#"{{"cwd":"{d}"}}"#)), Some(d.clone()));
-        assert_eq!(dir(format!(r#"{{"new_cwd":"","cwd":"{d}"}}"#)), Some(d.clone()), "an empty new_cwd");
+        let dir = |e: &str, rest: String| typed(&format!(r#"{{"hook_event_name":"{e}",{rest}}}"#), None).dir;
+        assert_eq!(dir("UserPromptSubmit", format!(r#""cwd":"{d}""#)), Some(d.clone()));
+        let cd = |rest: String| dir("CwdChanged", rest);
+        assert_eq!(cd(format!(r#""new_cwd":"","cwd":"{d}""#)), Some(d.clone()), "an empty new_cwd");
+        assert_eq!(cd(format!(r#""new_cwd":"{d}/gone","cwd":"{d}""#)), None, "new_cwd chosen, and gone");
         assert_eq!(
-            dir(format!(r#"{{"new_cwd":"{d}/gone","cwd":"{d}"}}"#)),
-            None,
-            "new_cwd chosen, and gone"
+            dir("UserPromptSubmit", format!(r#""new_cwd":"{d}/gone","cwd":"{d}""#)),
+            Some(d.clone()),
+            "new_cwd is CwdChanged's alone"
         );
-        assert_eq!(dir(r#"{"cwd":"tmp"}"#.into()), None, "relative");
-        assert_eq!(dir(format!("{{\"cwd\":\"{d}\t\"}}")), None, "a control byte");
+        assert_eq!(dir("UserPromptSubmit", r#""cwd":"tmp""#.into()), None, "relative");
+        assert_eq!(dir("UserPromptSubmit", format!("\"cwd\":\"{d}\t\"")), None, "a control byte");
     }
 
     #[test]
@@ -417,7 +400,7 @@ mod tests {
             was: d.into(),
             rec: true,
         };
-        argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true, &name))
+        argv(&calls("%1", &typed(&p, None), &h, true, &name))
     }
 
     /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane
@@ -474,25 +457,28 @@ mod tests {
             rec: true,
         };
         assert_eq!(
-            argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true, &name)),
+            argv(&calls("%1", &typed(&p, None), &h, true, &name)),
             Vec::<String>::new(),
             "an id one digit short"
         );
     }
 
     /// #1624: `session-id` sees the id alone in a payload that also holds a folder and a
-    /// transcript under the projects dir: [`calls`] writes whatever [`seen`] holds.
+    /// transcript under the projects dir: [`calls`] writes whatever [`seen_id`] holds.
     #[test]
     fn session_id_sees_the_id_alone() {
         let t = tmp("session-id");
         std::fs::create_dir_all(t.0.join("projects/-p")).unwrap();
         let tp = t.0.join(format!("projects/-p/{ID}.jsonl"));
         std::fs::write(&tp, "").unwrap();
-        let p = format!(r#"{{"session_id":"{ID}","transcript_path":"{}","cwd":"/"}}"#, tp.display());
-        let all = seen(p.as_bytes(), Some(&t.0), true);
+        let p = format!(
+            r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ID}","transcript_path":"{}","cwd":"/"}}"#,
+            tp.display()
+        );
+        let all = typed(&p, Some(&t.0));
         assert_eq!((all.dir.as_deref(), all.tp.is_some()), (Some("/"), true), "session sees all three");
         assert_eq!(
-            seen(p.as_bytes(), Some(&t.0), false),
+            seen_id(p.as_bytes()),
             Seen {
                 sid: Some(ID.into()),
                 ..Seen::default()

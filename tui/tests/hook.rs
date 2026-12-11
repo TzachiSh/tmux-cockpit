@@ -2618,7 +2618,7 @@ fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
     std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let pay = r#"{"session_id":"11111111-2222-4333-8444-555555555555"}"#;
+    let pay = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555"}"#;
     let on = |pane: &str| {
         verb_on(
             &f.0,
@@ -2638,6 +2638,68 @@ fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
     on("%1");
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(calls.contains("display-message -p -t %1 "), "the control: {calls}");
+}
+
+/// #2112: `session` on pane %1 in a tmux pane, its tmux a stub that logs each call: the exit, the
+/// stdout, the stderr and the calls logged, for `payload`.
+fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture(name);
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let (code, out, err) = verb_said(&f.0, "session", payload, &env);
+    (code, out, err, std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+/// #2112: a `session` payload that names no event exits 1 and says so, before any tmux call: no
+/// event is guessed. A name that is no plain id names none, and so does no payload. The control,
+/// the same payload as a UserPromptSubmit, reads the pane.
+#[test]
+fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    let why = "cockpit-tui: hook: the payload names no hook_event_name\n".to_string();
+    for p in [
+        format!(r#"{{"session_id":"{ID}","cwd":"/"}}"#),
+        format!(r#"{{"hook_event_name":7,"session_id":"{ID}","cwd":"/"}}"#),
+        String::new(),
+    ] {
+        assert_eq!(
+            session_logged("session-no-event", &p),
+            (Some(1), String::new(), why.clone(), String::new()),
+            "{p}"
+        );
+    }
+    let ok = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ID}","cwd":"/"}}"#);
+    let (code, _, _, calls) = session_logged("session-no-event", &ok);
+    assert_eq!(code, Some(0));
+    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
+}
+
+/// #2112: a `session` payload that names an event other than SessionStart, UserPromptSubmit and
+/// CwdChanged exits 1, names it, and calls no tmux. The control, the same payload as a
+/// SessionStart, reads the pane.
+#[test]
+fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    let pay = |e: &str| format!(r#"{{"hook_event_name":"{e}","session_id":"{ID}","cwd":"/"}}"#);
+    for e in ["Stop", "Notification", "SessionEnd"] {
+        let why = format!("cockpit-tui: hook: the payload's hook_event_name is {e}, not SessionStart, UserPromptSubmit or CwdChanged\n");
+        assert_eq!(
+            session_logged("session-other-event", &pay(e)),
+            (Some(1), String::new(), why, String::new()),
+            "{e}"
+        );
+    }
+    let (code, _, _, calls) = session_logged("session-other-event", &pay("SessionStart"));
+    assert_eq!(code, Some(0));
+    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
 }
 
 /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane holds.

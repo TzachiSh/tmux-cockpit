@@ -1,7 +1,8 @@
-//! The payload a `sub-*` verb reads, typed for that verb (#2119): the head every event carries,
-//! the session, the event's name and the prompt so far, and one struct per event with the fields
-//! its verb reads. The verb picks the struct, and a payload that names another event is a fault
-//! ([`HookEvent::agrees`], ruling 4 on #2119).
+//! The payload a `sub-*` verb or `session` reads, typed (#2119, #2112): the head every event
+//! carries, the session, the event's name and the prompt so far, and one struct per event with the
+//! fields its verb reads. A sub verb picks the struct, and a payload that names another event is a
+//! fault ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events, and the
+//! payload's own name picks the struct ([`session`]): one that names none of them is a fault.
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
 //! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
@@ -47,6 +48,9 @@ pub enum Body<'a> {
     PostToolUse(PostToolUse<'a>),
     Stop(Stop<'a>),
     SessionEnd,
+    SessionStart(SessionStart<'a>),
+    UserPromptSubmit(UserPromptSubmit<'a>),
+    CwdChanged(CwdChanged<'a>),
 }
 
 /// The hook event a payload is for, as Claude Code names it: one for each [`Body`], with no
@@ -59,6 +63,9 @@ pub enum Event {
     PostToolUse,
     Stop,
     SessionEnd,
+    SessionStart,
+    UserPromptSubmit,
+    CwdChanged,
 }
 
 impl Event {
@@ -71,6 +78,9 @@ impl Event {
             Event::PostToolUse => "PostToolUse",
             Event::Stop => "Stop",
             Event::SessionEnd => "SessionEnd",
+            Event::SessionStart => "SessionStart",
+            Event::UserPromptSubmit => "UserPromptSubmit",
+            Event::CwdChanged => "CwdChanged",
         }
     }
 }
@@ -85,6 +95,9 @@ impl Body<'_> {
             Body::PostToolUse(_) => Event::PostToolUse,
             Body::Stop(_) => Event::Stop,
             Body::SessionEnd => Event::SessionEnd,
+            Body::SessionStart(_) => Event::SessionStart,
+            Body::UserPromptSubmit(_) => Event::UserPromptSubmit,
+            Body::CwdChanged(_) => Event::CwdChanged,
         }
     }
 }
@@ -173,6 +186,44 @@ pub struct Stop<'a> {
     pub broke: bool,
 }
 
+/// SessionStart, as `session` reads it: the folder claude started in, its transcript, and the
+/// `source` that started it. The folder and the path read as a borrowed str, so a string with an
+/// escape in it reads as none: a folder is taken whole and as written, or not at all.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SessionStart<'a> {
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub cwd: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub transcript_path: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "id")]
+    pub source: Option<&'a str>,
+}
+
+/// UserPromptSubmit, as `session` reads it: the folder and the transcript, read as
+/// [`SessionStart`] reads them.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct UserPromptSubmit<'a> {
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub cwd: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub transcript_path: Option<&'a str>,
+}
+
+/// CwdChanged, as `session` reads it: the folder, the one the agent moved to, and the
+/// transcript, read as [`SessionStart`] reads them.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CwdChanged<'a> {
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub cwd: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub new_cwd: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub transcript_path: Option<&'a str>,
+}
+
 /// The member list as serde reads it for one struct: the fields the struct names, each the first
 /// member of that name ([`Members::get`]). So derive never meets a duplicate, and no member the
 /// struct does not name is parsed again.
@@ -245,6 +296,28 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, serde_json::Err
             ..typed(&m)?
         }),
         Verb::SubEnd => Body::SessionEnd,
+    };
+    Ok(HookEvent { head, body })
+}
+
+/// The payload typed for `session`, which SessionStart, UserPromptSubmit and CwdChanged each run:
+/// the walk once, the head, then the struct its `hook_event_name` names. A payload that names no
+/// event, or one that is no plain id ([`Head`]), or another event, is the error: no event is
+/// guessed (#2112).
+pub fn session(payload: &[u8]) -> Result<HookEvent<'_>, String> {
+    let m = Members::of(payload);
+    let fault = |e: serde_json::Error| format!("the payload does not type: {e}");
+    let head: Head = typed(&m).map_err(fault)?;
+    let body = match head.hook_event_name {
+        Some("SessionStart") => Body::SessionStart(typed(&m).map_err(fault)?),
+        Some("UserPromptSubmit") => Body::UserPromptSubmit(typed(&m).map_err(fault)?),
+        Some("CwdChanged") => Body::CwdChanged(typed(&m).map_err(fault)?),
+        Some(got) => {
+            return Err(format!(
+                "the payload's hook_event_name is {got}, not SessionStart, UserPromptSubmit or CwdChanged"
+            ));
+        }
+        None => return Err("the payload names no hook_event_name".into()),
     };
     Ok(HookEvent { head, body })
 }
@@ -391,5 +464,51 @@ mod tests {
         }
         let e = ev(Verb::SubStart, r#"{"session_id":"s1","hook_event_name":"Notification"}"#);
         assert_eq!(e.head.hook_event_name, Some("Notification"));
+    }
+
+    /// #2112: `session`'s payload is typed by its own name. A name that is none of its three
+    /// events, or no name, is the error, and no struct is guessed.
+    #[test]
+    fn a_session_payload_types_by_its_own_name_and_needs_one() {
+        let p = |e: &str| format!(r#"{{"hook_event_name":{e},"session_id":"s1","cwd":"/a","new_cwd":"/b","source":"resume"}}"#);
+        assert!(matches!(
+            session(p(r#""SessionStart""#).as_bytes()).map(|e| e.body),
+            Ok(Body::SessionStart(SessionStart {
+                cwd: Some("/a"),
+                source: Some("resume"),
+                ..
+            }))
+        ));
+        assert!(matches!(
+            session(p(r#""UserPromptSubmit""#).as_bytes()).map(|e| e.body),
+            Ok(Body::UserPromptSubmit(UserPromptSubmit { cwd: Some("/a"), .. }))
+        ));
+        assert!(matches!(
+            session(p(r#""CwdChanged""#).as_bytes()).map(|e| e.body),
+            Ok(Body::CwdChanged(CwdChanged {
+                cwd: Some("/a"),
+                new_cwd: Some("/b"),
+                ..
+            }))
+        ));
+        let none = Err("the payload names no hook_event_name".to_string());
+        for v in ["null", "7", r#""a b""#] {
+            assert_eq!(session(p(v).as_bytes()).map(|_| ()), none, "{v}");
+        }
+        assert_eq!(session(br#"{"session_id":"s1"}"#).map(|_| ()), none);
+        assert_eq!(session(b"").map(|_| ()), none, "no payload");
+        assert_eq!(
+            session(p(r#""Stop""#).as_bytes()).map(|_| ()),
+            Err("the payload's hook_event_name is Stop, not SessionStart, UserPromptSubmit or CwdChanged".into())
+        );
+    }
+
+    /// A folder or a path with an escape in it reads as none, as session's byte scan refused one
+    /// before (#2112): the walk keeps the escape, and a borrowed str cannot.
+    #[test]
+    fn a_session_folder_with_an_escape_reads_as_none() {
+        let e = session(br#"{"hook_event_name":"CwdChanged","cwd":"/a\\b","new_cwd":"\/b","transcript_path":"/t"}"#).unwrap();
+        let Body::CwdChanged(c) = e.body else { panic!("not a CwdChanged") };
+        assert_eq!((c.cwd, c.new_cwd, c.transcript_path), (None, None, Some("/t")));
     }
 }
