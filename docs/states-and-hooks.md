@@ -1023,8 +1023,9 @@ mode with the same function, `switch_mode`.
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
 new `session_id`; not `compact`, which keeps it), at `UserPromptSubmit` and at `CwdChanged`. It changes no
 state. cockpit-tui's hook does the work (`hook session`, `tui/src/hook/session.rs`, #1624), which
-`agent-state` calls through `hook_run` with the pane in `TMUX_PANE`. It reads these fields of the
-hook payload and writes them with `set-option -p`, which does
+`agent-state` calls through `hook_run` with the pane in `TMUX_PANE`. It writes on that pane only
+when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches no server (#2069). It
+reads these fields of the hook payload and writes them with `set-option -p`, which does
 not expand formats:
 
 | option | from | saved when |

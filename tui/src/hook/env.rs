@@ -72,6 +72,13 @@ impl Env {
         crate::msg::in_pane(self.tmux.as_deref(), self.pane()).is_ok()
     }
 
+    /// The pane `session` and `session-id` write on, when the hook runs in a tmux pane by
+    /// [`Env::in_pane`]'s rule. With TMUX_PANE alone they write nothing, as a hook outside tmux
+    /// reaches no server (#2069).
+    pub fn tmux_pane(&self) -> Option<&str> {
+        self.pane().filter(|_| self.in_pane())
+    }
+
     /// Claude Code's config dir by the one rule ([`crate::data::config_dir_for`]): none with no
     /// CLAUDE_CONFIG_DIR and no HOME.
     pub fn config(&self) -> Option<&Path> {

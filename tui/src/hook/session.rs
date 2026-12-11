@@ -3,7 +3,8 @@
 //! the payload of SessionStart, UserPromptSubmit and CwdChanged. `session-id` takes the id
 //! alone, from review-gate's Stop. Every value is untrusted: each is checked, then set with
 //! `set-option -p`, which expands no format, in a call of its own. The pane comes in TMUX_PANE,
-//! which each thin entry sets ([`super::env`]). A nested claude's hook never gets here: the hook's
+//! which each thin entry sets, and the verbs write on it only in a tmux pane, with TMUX set too
+//! ([`super::env::Env::tmux_pane`], #2069). A nested claude's hook never gets here: the hook's
 //! gate stops it first (#1750, #1992).
 use std::path::Path;
 
@@ -197,8 +198,9 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     c
 }
 
-/// A verb at the edge: the read, then the writes. No pane, a failed or cut read, writes nothing:
-/// the next hook does. A write that fails is dropped, as a hook's write always was.
+/// A verb at the edge: the read, then the writes. No pane, as out of a tmux pane, or a failed or
+/// cut read, writes nothing: the next hook does. A write that fails is dropped, as a hook's write
+/// always was.
 pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) -> Result<(), String> {
     let Some(pane) = pane else { return Ok(()) };
     let s = seen(payload, config, full);
