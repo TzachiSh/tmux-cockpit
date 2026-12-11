@@ -26961,6 +26961,13 @@ is "a pane whose marker goes, bound to no job, is not read for (#2273)" "$n0" "$
 n0=$(av_reads); av_tm select-pane -t "$AVV" -T "a new title"; av_after 3
 is "a title change on a pane with no marker, nothing waiting, is not read for (#2255)" "$n0" \
    "$(av_reads)"
+# A title is the retry's trigger only when it moved since the last tick, which each tick hands to
+# the next in its title records (#2255): with the title unchanged, a tick lists the panes once and
+# scans none again. Counted over three ticks: a tick under way when the count starts adds one.
+av_after 1; AVK0=$(av_ticks); AVL0=$(grep -c '^list-panes -a -f ' "$AVTRACE"); av_after 3
+AVDT=$(( $(av_ticks) - AVK0 )); AVDL=$(( $(grep -c '^list-panes -a -f ' "$AVTRACE") - AVL0 ))
+is "a claude pane with no marker and the same title is listed once a tick, not scanned again" \
+   "yes" "$([ "$AVDL" -le $((AVDT + 1)) ] && echo yes || echo "no: $AVDL lists in $AVDT ticks")"
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
 # is read again when a marker shows on its screen, its title unchanged.
 AVMKS=$(av_mk ""); av_tm select-pane -t "$AVMKS" -T "nothing"
