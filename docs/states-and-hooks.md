@@ -952,7 +952,7 @@ mode with the same function, `switch_mode`.
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
     poller's slot. That poller exits at its next tick (`scripts/agent-poll:436`), and the next
     hook starts one if none runs.
-  - `scripts/lib/hook.sh:319`, the stale poller sweep, and `:207` and `:197`, `POLL_ERR_EMPTY`
+  - `scripts/lib/hook.sh:333`, the stale poller sweep, and `:207` and `:197`, `POLL_ERR_EMPTY`
     and `poll_err_is`, the empty slot's test and the compare of every take-back of
     `@cockpit_poll_err`: a cut skips an unset that the next sweep makes, or a scrub message that
     the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
@@ -998,7 +998,7 @@ mode with the same function, `switch_mode`.
     takes the bind off.
   - `scripts/agent-poll:568` and `:407`, the slot's release and a job's bind:
     the next claim clears a dead pid, and the next tick compares the bind and sets it again.
-  - `scripts/lib/hook.sh:319` and `:344`: the next sweep or hook runs them again.
+  - `scripts/lib/hook.sh:333` and `:358`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
   - `scripts/lib/review-deliver.sh:178-180`, the paste: a cut on the spool's name queues the
     review for the agent's next stop, and one on the `sent` mark's name delivers nothing.

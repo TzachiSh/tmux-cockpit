@@ -208,7 +208,7 @@ fn said(why: impl std::fmt::Display) {
 /// save, with no claim, no wake and no release, for the tests. 0 when it ends by itself, a fault
 /// too, 2 for an argument. One ended by a signal dies by it, after release.
 ///
-/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:266) starts the poller with
+/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:280) starts the poller with
 /// `tmux run-shell -b`, and tmux shows a -b job that exits non-zero as `'<cmd>' returned N` on a
 /// pane, which it puts in view mode (tmux 3.8 cmd-run-shell.c:278-288, #493). Each fault says why
 /// on stderr and, from a step, in @cockpit_poll_err and a message instead.
