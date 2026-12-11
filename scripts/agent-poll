@@ -610,13 +610,16 @@ esac
 
 # The poller: it runs each step as a child, on the state the last one printed, and keeps what
 # that one prints in st. bash runs the step, not its path: a step is no poller, and does not
-# carry the poller's name. Without fd 7: the wake is the poller's alone. Sets every and due from
-# the record.
+# carry the poller's name. Without fd 7: the wake is the poller's alone. The exec makes the
+# command substitution's subshell that bash: with a redirection, bash keeps the subshell and
+# forks again (should_optimize_fork, execute_cmd.c in bash 5.3), and that subshell, still named
+# agent-poll, would count as a second poller for the whole step. Sets every and due from the
+# record.
 self=$d
 st=""
 step() {                      # <step> [<arg>]
     local rc k a
-    st=$("$BASH" "$self" "$@" <<<"$st" 7<&-); rc=$?
+    st=$(exec "$BASH" "$self" "$@" <<<"$st" 7<&-); rc=$?
     every="" due=""
     while IFS=$T read -r k a; do
         case $k in every) every=$a ;; due) due=$a ;; esac
