@@ -149,6 +149,22 @@ fn a_sub_verb_whose_payload_names_another_event_fails_with_why() {
     assert_eq!(rows, ["start\ta1", "stop\ta1", "idle\ta1", "bail\tarray"]);
 }
 
+/// #2340: a pretty-printed payload, one member per line, reads whole: sub-start writes its start
+/// row from the members after its first line.
+#[test]
+fn a_pretty_printed_payload_reads_whole() {
+    let f = fixture("pretty");
+    let state = f.0.join("state");
+    let pay = concat!(
+        "{\n  \"session_id\": \"s1\",\n",
+        "  \"hook_event_name\": \"SubagentStart\",\n  \"agent_id\": \"a1\"\n}"
+    );
+    assert_eq!(verb(&state, "sub-start", pay), (Some(0), String::new()));
+    let log = std::fs::read_to_string(state.join("tmux-cockpit/subs/s1.log")).unwrap_or_default();
+    let rows: Vec<&str> = log.lines().filter_map(|l| l.split_once('\t').map(|(_, r)| r)).collect();
+    assert_eq!(rows, ["start\ta1"]);
+}
+
 #[test]
 fn the_board_reads_what_the_sub_verbs_write() {
     let f = fixture("readback");

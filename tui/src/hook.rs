@@ -232,14 +232,17 @@ fn ends(done: Result<(), String>) -> Exit {
 /// no clock, and only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside tmux reaches no
 /// server (#2069). The others plan their writes and make them in the hook's folders ([`files`]).
 /// A sub verb's trace line counts its time from the edge's start, so the payload read is in it.
+/// A sub verb's payload ends at the close of its JSON value, on one line or several (#2340).
+/// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();
-    let (max, done): (usize, input::Done) = match c {
+    let (max, end) = match c {
         Call::Launch => return Ok(()),
-        Call::Session | Call::SessionId => (session::CAP, session::ids_in),
-        Call::Sub(_) | Call::AcctNote => (input::MAX, input::first_line),
+        Call::Session | Call::SessionId => (session::CAP, input::End::Line(session::ids_in)),
+        Call::Sub(_) => (input::MAX, input::End::Value),
+        Call::AcctNote => (input::MAX, input::End::Line(input::first_line)),
     };
-    let payload = input::read(input::stdin(), input::WAIT, max, done);
+    let payload = input::read(input::stdin(), input::WAIT, max, end);
     let env = env::read();
     match c {
         Call::Session | Call::SessionId => session::run(&payload, env.tmux_pane(), env.config(), c == Call::Session),

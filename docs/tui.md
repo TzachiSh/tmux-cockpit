@@ -2941,8 +2941,10 @@ note.
   docs/review.md), and every list nobody has written in 7 days, when `writes/` is a private
   folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
   reader.
-- The payload is stdin's first line, 256 KB at most, as much of it as arrives within 2 s. It is
-  read as JSON, member by member, so the members before a cut are read.
+- The payload is stdin up to the close of its one JSON value, on one line or pretty-printed over
+  several, 256 KB at most, as much of it as arrives within 2 s (#2340). Bytes after the value are
+  dropped, and only a value still open at 256 KB is cut. It is read as JSON, member by member, so
+  the members before a cut are read.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
