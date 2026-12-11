@@ -2679,7 +2679,7 @@ fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
     let ok = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ID}","cwd":"/"}}"#);
     let (code, _, _, calls) = session_logged("session-no-event", &ok);
     assert_eq!(code, Some(0));
-    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
+    assert!(calls.starts_with("-u display-message -p -t %1 "), "the control: {calls}");
 }
 
 /// #2112: a `session` payload that names an event other than SessionStart, UserPromptSubmit and
@@ -2699,7 +2699,7 @@ fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
     }
     let (code, _, _, calls) = session_logged("session-other-event", &pay("SessionStart"));
     assert_eq!(code, Some(0));
-    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
+    assert!(calls.starts_with("-u display-message -p -t %1 "), "the control: {calls}");
 }
 
 /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane holds.
