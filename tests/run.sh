@@ -26772,6 +26772,39 @@ AVN=$(polls_on "$AV" /proc/[0-9]*)
 pid_sig TERM "$AVA" "$AVAS" >/dev/null
 av_reap "$AVA" || :
 is "while a tick waits on tmux, the poller is still one agent-poll process" "1" "$AVN"
+# A step that a signal ends alone gives no state (#2255): the poller says so and leaves. Its
+# release still works from the last whole state, here the start's, which took on a read error from
+# the option, so release takes that error back and the poller's own message goes into the empty
+# option. The same shim holds the tick's first list-panes, and the TERM goes to the tick alone.
+AVES="a step of the poller gave no state"
+rm -f "$AVSLOW/held"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "claude agents failed"
+av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSLOW/held" ]'
+AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
+pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a tick a signal ends alone: the poller takes back its read error, then says so" \
+    "yes|0|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
+# A step that cannot load the libraries gives no state either (#2255): the poller says so and
+# leaves, where it ticked on before on an empty state, with no wait between ticks. A copy of
+# scripts/ loses lib/job.sh after the first tick, and a poke asks for the next. Its release step
+# cannot load them either, so the slot keeps the dead pid, which the next claim clears.
+AVCP=$(mktmpd); cp -R "$DIR/scripts" "$AVCP/"; AVCT="$AVREC/norec.tick"; : > "$AVCT"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVCT" \
+    AV_JSON="$AVF/done.json" "$AVCP/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+AVA=$!
+av_wait '[ "$(av_pub)" = "$AVA" ] && [ "$(av_tickn "$AVCT")" -ge 2 ] &&
+    ! pgrep -P "$AVA" >/dev/null'
+rm -f "$AVCP/scripts/lib/job.sh"
+av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1; av_gone "$AVA"' && AVLEFT=yes ||
+    { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a step that cannot load the libraries ends the poller, which says so" "yes|0|$AVES" \
+    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
 av_tm set-option -g @cockpit_bg_poll 1
 # Two starts at once: one poller is left, and it holds the slot. From here the tick is an
 # hour, so only a signal can end a poller and only release can end its sleep, the 250 ms after

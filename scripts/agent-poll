@@ -109,8 +109,11 @@ claim() {
     else "$COCKPIT_TUI_BIN" poll-claim "$$" "$SLOT" "$DIROPT" "$MYDIR" "$KEY_CLASH $KEY"
     fi
 }
-# The release step for our pid, and a sleep child still running goes with us.
+# The release step for our pid, and a sleep child still running goes with us. Then a step with no
+# record is said (norec_say below). A signal that cut a step short left in st what it printed:
+# release works from the last whole state instead (#2009).
 release() {
+    case $st in "every$T"*) ;; *) st=$whole ;; esac
     step release "$$"
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
@@ -122,6 +125,7 @@ release() {
         [ "$fifo" -ef /dev/fd/7 ] && rm -f -- "$fifo"
         exec 7<&-
     fi
+    [ -z "$norec" ] || norec_say
     return 0
 }
 
@@ -158,6 +162,7 @@ E_JSON="claude agents gave unreadable json" E_TUI="cockpit-tui could not read th
 E_CAP="tmux could not read the claude panes' screens"
 E_WAKE="no wake FIFO for the poller in the state folder"
 E_CLAIM="cockpit-tui could not claim the slot for the poller"
+E_STEP="a step of the poller gave no state"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
         [ -n "$1" ] && poll_err_write "$1" &&
@@ -556,7 +561,7 @@ start)
     if [ "$every" != off ]; then
         lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
         case "$lasterr" in
-            "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM") ;;
+            "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM"|"$E_STEP") ;;
             *) lasterr="" ;;
         esac
     fi
@@ -566,10 +571,10 @@ start)
 tick)                         # <poller pid>|once
     ME=${2:-}
     state_in
-    # The poller has its slot and wake now: an E_CLAIM or E_WAKE taken on at start goes, before
-    # this tick's binds.
+    # The poller has its slot and wake now, and its steps run: an E_CLAIM, E_WAKE or E_STEP taken
+    # on at start goes, before this tick's binds.
     if [ "$ME" != once ]; then
-        case "$lasterr" in "$E_WAKE"|"$E_CLAIM") poll_err "" ;; esac
+        case "$lasterr" in "$E_WAKE"|"$E_CLAIM"|"$E_STEP") poll_err "" ;; esac
     fi
     rc=1
     if tick; then rc=0; [ "$ME" = once ] || interval; fi
@@ -612,14 +617,16 @@ esac
 # that one prints in st. bash runs the step, not its path: a step is no poller, and does not
 # carry the poller's name. Without fd 7: the wake is the poller's alone. The exec makes the
 # command substitution's subshell that bash: with a redirection, bash keeps the subshell and
-# forks again (should_optimize_fork, execute_cmd.c in bash 5.3), and that subshell, still named
-# agent-poll, would count as a second poller for the whole step. Sets every and due from the
-# record.
+# forks again (should_optimize_fork, builtins/evalstring.c:106-117 in bash 5.3), and that
+# subshell, still named agent-poll, would count as a second poller for the whole step. Sets every
+# and due from the record, and keeps the last whole state in whole. A step that gave no record,
+# as one that could not load the libraries or that a signal ended alone, returns 3.
 self=$d
-st=""
+st="" whole=""
 step() {                      # <step> [<arg>]
     local rc k a
     st=$(exec "$BASH" "$self" "$@" <<<"$st" 7<&-); rc=$?
+    case $st in "every$T"*) whole=$st ;; *) return 3 ;; esac
     every="" due=""
     while IFS=$T read -r k a; do
         case $k in every) every=$a ;; due) due=$a ;; esac
@@ -628,13 +635,23 @@ $st
 EOT
     return "$rc"
 }
+# After a step with no record the poller says so and leaves, as a failed start does: a tick on no
+# record has no tick to wait for. Said after release has taken back the read error of the last
+# whole state, and only into an empty @cockpit_poll_err, so another writer's message stays. The
+# next poller takes it on at its start, and its first tick takes it back.
+norec=""
+norec_say() {
+    poll_err_write "$E_STEP" && tmux if-shell -F "$POLL_ERR_EMPTY" "$REPLY" 2>/dev/null
+    dmsg "tmux-cockpit: the agent view cannot poll: $E_STEP" 2>/dev/null
+}
 
-step start; [ "$every" = off ] && exit 0
+step start || { norec_say; exit 0; }
+[ "$every" = off ] && exit 0
 sleeper=""
 if [ "$once" = 1 ]; then
     # One tick and the save the start's read found due, as the loop's first tick would.
     d0=$due
-    step tick once && { due=$d0; timed_save; }
+    step tick once; case $? in 0) due=$d0; timed_save ;; 3) norec_say ;; esac
     exit 0
 fi
 
@@ -647,10 +664,10 @@ fi
 # TERM to that tmux client, or by kill -9.
 cleanup_traps release
 # A claim that could not run leaves the dir with no poller: it says so, as the wake below does.
-claim; case $? in 0) ;; 1) exit 0 ;; *) step fail claim; exit 0 ;; esac
-if ! wake_open; then step fail wake; exit 0; fi
+claim; case $? in 0) ;; 1) exit 0 ;; *) step fail claim || norec=1; exit 0 ;; esac
+if ! wake_open; then step fail wake || norec=1; exit 0; fi
 while :; do
-    step tick "$$" || break
+    step tick "$$"; case $? in 0) ;; 3) norec=1; exit 0 ;; *) break ;; esac
     [ "$every" = off ] && break
     timed_save
     # Until a poke or the tick. A signal ends the read at once, and the trap runs. After a poke,
