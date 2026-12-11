@@ -32184,7 +32184,8 @@ is "#2116: a prompt makes one tmux call where it was and three where it moved, a
     "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read
-# not whole writes nothing; the next whole hook records the hand-set dir.
+# not whole writes nothing, read right after it: a later whole hook would write the same options
+# either way. Then the next whole hook records the hand-set dir.
 SCKD=$(mktmpd)
 cat > "$SCKD/tmux" <<SCKEOF
 #!/bin/sh
@@ -32199,10 +32200,12 @@ for k in 1 2 3 4; do
     printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
         ( cd "$SCD" && PATH="$SCKD:$PATH" SC_CUT=$k env -u CLAUDE_CONFIG_DIR \
             HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
+    sc_cut_got="$(sc_all)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
     sc "$SCD/a"; sc_end
     is "a read cut after field $k records nothing, and the next hook records the hand-set dir" \
-        "$SCD/w::" "$(sc_all)"
+        "$SCD/w::||$SCD/w::" "$sc_cut_got|$(sc_all)"
 done
+unset sc_cut_got
 rm -rf "$SCKD"
 is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
