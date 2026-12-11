@@ -199,7 +199,8 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
 }
 
 /// A verb at the edge: the read, then the writes. No pane, as out of a tmux pane, or a failed or
-/// cut read, writes nothing: the next hook does. A write that fails is dropped, as a hook's write always was.
+/// cut read, writes nothing: the next hook does. A write that fails is dropped, as a hook's write
+/// always was.
 pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) -> Result<(), String> {
     let Some(pane) = pane else { return Ok(()) };
     let s = seen(payload, config, full);
