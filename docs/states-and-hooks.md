@@ -844,11 +844,11 @@ cause end, and only while the option holds that exact text, so no writer takes b
   another writer's message (#1997). So a read error whose cause lasts comes back at the next
   failing tick when another poller takes the same text back, by a good read or by leaving, a dir
   poller that took on the default poller's at its start among them. One left by a poller killed
-  with no release stays until a poller started later takes it on and reads well, and so does one
-  a poller took on when its first tick gives no state, as its release has no tick's state to take
-  it back from. A read error is said only while a pane waits on a read, a marked agent view or a
-  bound pane, so it also goes at
-  the first tick where none waits, whether that tick reads or not (#2272). One whose cause lasts
+  with no release stays until a poller started later takes it on and reads well. A poller whose
+  first tick gives no state takes back the one it took on at its start as it leaves, while the
+  option still holds it, and its E_STEP goes in its place. A read error is said only while a pane
+  waits on a read, a marked agent view or a bound pane, so it also goes at the first tick where
+  none waits, whether that tick reads or not (#2272). One whose cause lasts
   is said again when a pane waits once more.
 - `no wake FIFO for the poller in the state folder` and `cockpit-tui could not claim the slot for
   the poller` stay when their poller leaves. The next poller takes either on at its start, and
@@ -951,7 +951,7 @@ mode with the same function, `switch_mode`.
     `@cockpit_fg`, which the poller reads only as set or unset (`scripts/agent-poll:119`).
     The poller drops it once the pane runs no agent (`scripts/agent-poll:213`), and the
     next session's start writes a new one (`scripts/agent-state:629`).
-  - `tui/src/poll.rs:405` and `:637`, the poller slot's claim and release: a
+  - `tui/src/poll.rs:405` and `:646`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
     poller's slot. That poller exits at its next tick (`scripts/agent-poll:423`), and the next
     hook starts one if none runs.
@@ -999,7 +999,7 @@ mode with the same function, `switch_mode`.
   - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. A foreground session's screen shows no job marker, so the poller's next tick
     takes the bind off.
-  - `tui/src/poll.rs:637` and `scripts/agent-poll:394`, the slot's release and a job's bind:
+  - `tui/src/poll.rs:646` and `scripts/agent-poll:394`, the slot's release and a job's bind:
     the next claim clears a dead pid, and the next tick compares the bind and sets it again.
   - `scripts/lib/hook.sh:340` and `:365`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
