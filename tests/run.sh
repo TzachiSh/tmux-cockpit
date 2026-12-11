@@ -31498,25 +31498,39 @@ SSBIG="$SSD/big.json"; {
     printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s","prompt":"' \
         $SSU1 "$SSROOT/-p/$SSU1.jsonl"
     head -c 500000 /dev/zero | tr '\0' x; printf '"}\n'; } > "$SSBIG"
-# The hook reads 4096 bytes and leaves: GNU cat, SIGPIPE ignored, reports the rest (#1137).
+# The hook reads 262144 bytes, input::MAX, and leaves: GNU cat, SIGPIPE ignored, reports the rest
+# (#1137, #2112).
 cat "$SSBIG" 2>/dev/null | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a 500 KB prompt after the ids: both still found" "$SSU1 $SSROOT/-p/$SSU1.jsonl" \
     "$(ss_opt session) $(ss_opt transcript)"
 ss_unread() { { env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"; wc -c
     } < "$1" | tail -n 1 | tr -d ' '
 }
-ss_want=$(( $(wc -c < "$SSBIG") - 4096 ))
-is "and the hook leaves all but 4096 bytes of it unread" "$ss_want" "$(ss_unread "$SSBIG")"
+ss_want=$(( $(wc -c < "$SSBIG") - 262144 ))
+is "and the hook leaves all but 262144 bytes of it unread" "$ss_want" "$(ss_unread "$SSBIG")"
 SSEMO="$SSD/emoji.json"; {
     printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s","prompt":"' \
         $SSU1 "$SSROOT/-p/$SSU1.jsonl"
-    for _ in $(seq 1 20000); do printf '\360\237\230\200\342\202\254\303\251'; done; printf '"}\n'
+    for _ in $(seq 1 40000); do printf '\360\237\230\200\342\202\254\303\251'; done; printf '"}\n'
 } > "$SSEMO"
 ss_clear
-is "a multibyte prompt (UTF-8 locale): the cap is 4096 bytes, not characters" \
-    "$(( $(wc -c < "$SSEMO") - 4096 ))" \
+is "a multibyte prompt (UTF-8 locale): the cap is 262144 bytes, not characters" \
+    "$(( $(wc -c < "$SSEMO") - 262144 ))" \
    "$(LC_ALL=C.utf8 ss_unread "$SSEMO")"
 is "and its ids are found" "$SSU1 $SSROOT/-p/$SSU1.jsonl" "$(ss_opt session) $(ss_opt transcript)"
+# #2112: a pretty-printed payload, one member a line, is read to the close of its value, not to the
+# newline after its ids. Its event name comes after the cwd's line, and its prompt runs past the
+# cap, so the hook reads to the cap.
+SSPP="$SSD/pretty.json"; {
+    printf '{\n"session_id": "%s",\n"transcript_path": "%s",\n"cwd": "%s",\n' $SSU1 \
+        "$SSROOT/-p/$SSU1.jsonl" "$SSD"
+    printf '"hook_event_name": "UserPromptSubmit",\n"prompt": "'
+    head -c 500000 /dev/zero | tr '\0' x; printf '"\n}\n'; } > "$SSPP"
+ss_clear
+is "a pretty-printed payload with a 500 KB prompt: the hook leaves all but 262144 bytes unread" \
+    "$(( $(wc -c < "$SSPP") - 262144 ))" "$(ss_unread "$SSPP")"
+is "and the pretty-printed payload's ids are found" "$SSU1 $SSROOT/-p/$SSU1.jsonl" \
+    "$(ss_opt session) $(ss_opt transcript)"
 # The closing quote of transcript_path at byte N: in the cap saved, past it the path is cut.
 ss_edge() {                   # <closing-quote byte> <pad char bytes: 1|2|3|4>
     local pre="{\"hook_event_name\":\"UserPromptSubmit\",\"pad\":\"" mid sfx pad n
@@ -31525,27 +31539,31 @@ ss_edge() {                   # <closing-quote byte> <pad char bytes: 1|2|3|4>
     case $2 in 1) mid=x ;; 2) mid=$'\303\251' ;; 3) mid=$'\342\202\254' ;;
         4) mid=$'\360\237\230\200' ;;
     esac
-    pad=$(for _ in $(seq 1 $(( n / $2 ))); do printf '%s' "$mid"; done; \
-        for _ in $(seq 1 $(( n % $2 ))); do printf x; done)
+    pad=$(head -c $(( n / $2 )) /dev/zero | tr '\0' x | LC_ALL=C sed "s/x/$mid/g"
+        head -c $(( n % $2 )) /dev/zero | tr '\0' x)
     printf '%s%s%s"}\n' "$pre" "$pad" "$sfx" |
         env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 }
 for w in 1 2 3 4; do
-    ss_clear; ss_edge 4096 $w
-    is "ids ending with their quote at byte 4096, ${w}-byte chars before: saved" \
+    ss_clear; ss_edge 262144 $w
+    is "ids ending with their quote at byte 262144, ${w}-byte chars before: saved" \
         "$SSU1 $SSROOT/-p/$SSU1.jsonl" "$(ss_opt session) $(ss_opt transcript)"
-    ss_clear; ss_edge 4100 $w
+    ss_clear; ss_edge 262148 $w
     is "a transcript_path cut inside by the cap, ${w}-byte chars before: not saved" "$SSU1 ." \
         "$(ss_opt session) .$(ss_opt transcript)"
 done
 ss_clear
-{ printf '{"hook_event_name":"UserPromptSubmit","prompt":"'; head -c 5000 /dev/zero | tr '\0' x
+{ printf '{"hook_event_name":"UserPromptSubmit","prompt":"'; head -c 270000 /dev/zero | tr '\0' x
     printf '","session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl"; } \
     | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
-is "ids past the 4 KB cap are skipped: nothing is saved" "" "$(ss_opt session)$(ss_opt transcript)"
-{ printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s' $SSU1 \
-    "$SSROOT/-p/"; head -c 5000 /dev/zero | tr '\0' x; printf '"}\n'; } \
+is "ids past the 256 KB cap are skipped: nothing is saved" "" "$(ss_opt session)$(ss_opt transcript)"
+# The cap cuts the path 4 bytes into its file name, after its folder: read whole, it would be saved.
+ss_pre="{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SSU1\",\"pad\":\""
+ss_mid="\",\"transcript_path\":\"$SSROOT/-p/"
+{ printf '%s' "$ss_pre"; head -c $(( 262144 - ${#ss_pre} - ${#ss_mid} - 4 )) /dev/zero | tr '\0' x
+    printf '%s%s.jsonl"}\n' "$ss_mid" $SSU1; } \
     | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
+unset ss_pre ss_mid
 is "a transcript_path cut by the cap is not a value: the session alone is saved" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
@@ -32006,7 +32024,7 @@ elif [ -n "${CLAUDE_CONFIG_DIR:-}" ] || [ -z "$SCREAL" ] || [ "${HOME%/}" = "${S
     bad "the cwd block runs on a private HOME with CLAUDE_CONFIG_DIR unset" "HOME!=$SCREAL, unset" \
         "HOME=$HOME CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-}"
 else
-SCD=$(mktmpd); SCH="$SCD/h"; mkdir -p "$SCH" "$SCD/a" "$SCD/b" "$SCD/w" "$SCD/cut" "$SCD/semi;"
+SCD=$(mktmpd); SCH="$SCD/h"; mkdir -p "$SCH" "$SCD/a" "$SCD/b" "$SCD/w" "$SCD/cut/deeper" "$SCD/semi;"
 SCU1=11111111-2222-4333-8444-555555555555; SCU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 SCTM="$SOCKDIR/$SUITE_SOCK,0,0"   # TMUX: the hook writes only in a tmux pane (#2069)
 SCHASH="$SCD/x#(touch $SCD/F)"; SCTAB=$(printf '%s/t\tab' "$SCD"); SCSOH="$SCD/"$'\001'x
@@ -32064,19 +32082,33 @@ is "a UserPromptSubmit's new_cwd names no folder: its cwd is saved (#2112)" "$SC
 tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"
 printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s' "$SCU1" "$SCD/cut" | sc_raw
 is "a payload that ends inside the cwd (its writer died) is not saved" "$SCD/w" "$(sc_dir)"
-# The cap cuts the value right after "$SCD/cut", a real directory: a cut value is not a value.
+# The cap, input::MAX, cuts the value right after "$SCD/cut", a real directory: a cut value is
+# not a value. The whole value, "$SCD/cut/deeper", is a real directory too, so a read past the cap
+# saves it.
 sc_cut() {                    # <bytes before the cut> <tail>
     local pre='{"hook_event_name":"UserPromptSubmit","pad":"' sfx="\",\"cwd\":\"$SCD/cut" pad
     pad=$(head -c $(( $1 - ${#pre} - ${#sfx} )) /dev/zero | tr '\0' x)
     printf '%s%s%s%s"}\n' "$pre" "$pad" "$sfx" "$2" | sc_raw; }
-sc_clear; sc_cut 4095 '"'
-is "a cwd whose closing quote is byte 4096 is saved" "$SCD/cut" "$(sc_dir)"
-sc_clear; sc_cut 4096 '/deeper"'
-is "a cwd cut by the 4 KB cap is not saved, though its prefix is a directory" "" "$(sc_dir)"
+sc_clear; sc_cut 262143 '"'
+is "a cwd whose closing quote is byte 262144 is saved" "$SCD/cut" "$(sc_dir)"
+sc_clear; sc_cut 262144 '/deeper"'
+is "a cwd cut by the 256 KB cap is not saved, though its prefix is a directory" "" "$(sc_dir)"
 sc_clear
+# The payload is read to the close of its JSON value, on one line or several (#2340, #2112).
 { printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s",\n"transcript_path":"%s",\n' \
     "$SCU1" "$SCH/t.jsonl"; printf '"cwd":"%s"}\n' "$SCD/a"; } | sc_raw
 is "a payload over several lines: the cwd after both ids is still read" "$SCD/a" "$(sc_dir)"
+# #2112: a payload on one line in the order Claude Code sends it, the ids, the cwd and the
+# scratchpad folder under it before the event name. A cwd of 11 folders of 200 bytes puts the event
+# name past byte 4096. The hook reads to the close of the value, so it is typed and the cwd saved.
+sc_seg=$(head -c 200 /dev/zero | tr '\0' l)
+SCLONG="$SCD/long"; for _ in 1 2 3 4 5 6 7 8 9 10 11; do SCLONG="$SCLONG/$sc_seg"; done
+mkdir -p "$SCLONG"; unset sc_seg
+sc_clear
+printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","scratchpad_dir":"%s/s",%s}\n' \
+    "$SCU1" "$SCH/t.jsonl" "$SCLONG" "$SCLONG" \
+    '"permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"hi"' | sc_raw
+is "a cwd long enough to put the event name past byte 4096 is saved (#2112)" "$SCLONG" "$(sc_dir)"
 sc_clear; sc "$SCD/a"; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"
 sc "$SCD/a"
 is "a prompt in the same cwd keeps a @cockpit_dir the agent set by hand" "$SCD/w" "$(sc_dir)"

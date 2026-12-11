@@ -230,23 +230,23 @@ fn ends(done: Result<(), String>) -> Exit {
 }
 
 /// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
-/// work. `launch` has none and reads no stdin: its answer is the gate's. `session` and
-/// `session-id` read the payload's first [`session::CAP`] bytes, up to the newline after its ids
-/// ([`session::ids_in`]). `session` types it by the event it names ([`event::session`]), and a
-/// payload that names none of its events is the verb's error. `session-id` reads its id alone, a
-/// second payload reader that S2a-2 of #2112 removes with the verb. Both read and write the
-/// pane's options ([`session::run`]), with no state folder and no clock, and only in a tmux pane
-/// ([`env::Env::tmux_pane`]): a hook outside tmux reaches no server (#2069). The others
-/// plan their writes and make them in the hook's folders ([`files`]).
+/// work. `launch` has none and reads no stdin: its answer is the gate's. `session` reads its
+/// payload as the sub verbs do, typed by the event it names ([`event::session`]), and a payload
+/// that names none of its events is the verb's error. `session-id` keeps its own read of the
+/// first [`session::CAP`] bytes, a second payload reader that S2a-2 of #2112 removes with the
+/// verb. Both read and write the pane's options ([`session::run`]), with no state folder and
+/// no clock, and only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside tmux reaches no
+/// server (#2069). The others plan their writes and make them in the hook's folders ([`files`]).
 /// A sub verb's trace line counts its time from the edge's start, so the payload read is in it.
-/// A sub verb's payload ends at the close of its JSON value, on one line or several (#2340).
+/// A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one line or
+/// several (#2340, #2112).
 /// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();
     let (max, end) = match c {
         Call::Launch => return Ok(()),
-        Call::Session | Call::SessionId => (session::CAP, input::End::Line(session::ids_in)),
-        Call::Sub(_) => (input::MAX, input::End::Value),
+        Call::SessionId => (session::CAP, input::End::Line(session::ids_in)),
+        Call::Session | Call::Sub(_) => (input::MAX, input::End::Value),
         Call::AcctNote => (input::MAX, input::End::Line(input::first_line)),
     };
     let payload = input::read(input::stdin(), input::WAIT, max, end);

@@ -3122,7 +3122,9 @@ note.
   once `session_id`, `transcript_path` and `cwd` have all come, as agent-state's capped read
   did. The pane is `TMUX_PANE`: neither verb takes an argument. Each exits 0 and prints nothing,
   except that `session` exits 1 with the reason on stderr for a payload that names no event, or
-  an event other than `SessionStart`, `UserPromptSubmit` and `CwdChanged` (#2112).
+  an event other than `SessionStart`, `UserPromptSubmit` and `CwdChanged` (#2112). Since #2112
+  `session` reads to the close of its JSON value, 256 KB at most, as the sub verbs do, and
+  `session-id` alone keeps the read above.
 - `session` is `agent-state session`'s work, moved: the session id, the folder and the
   transcript as pane options, with the same tmux calls in the same order
   (docs/states-and-hooks.md "Session identity"). `session-id` is `review-gate`'s save at
