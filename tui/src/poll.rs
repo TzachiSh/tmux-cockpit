@@ -9,8 +9,13 @@ use crate::data::agents::{all_digits, claude_agents};
 use crate::data::{global_option, tmux, tmux_set};
 use crate::out;
 use serde_json::Value;
-use std::fs;
-use std::io::{ErrorKind, Read};
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
 /// How long claude has to answer. It takes about 0.3 s, and one that hangs must not hold the
@@ -155,32 +160,163 @@ pub fn jobs(json: &[u8], panes: &str) -> Option<Vec<String>> {
     Some(lines)
 }
 
-// The poller's slot (#174, #194, #2219): one poller per tmux server and Claude config dir, its
-// pid in the global @cockpit_poll_pid, or @cockpit_poll_pid_<key> for a dir's (COCKPIT_POLL_KEY,
-// the dir's cksum). scripts/agent-poll takes it with `cockpit-tui poll-claim`, lets go of it
-// with `cockpit-tui poll-release` and makes its wake FIFO with `cockpit-tui poll-wake`. The three
-// verbs are interim, with agent-poll their one caller: #2255 PR 3b-1b moves the poller's loop
-// into cockpit-tui and removes them.
+// The poller (#174, #448, #2255): one per tmux server and Claude config dir (#194), its pid in
+// the global @cockpit_poll_pid, or @cockpit_poll_pid_<key> for a dir's (COCKPIT_POLL_KEY, the
+// dir's cksum). lib/hook.sh's start_poller starts it from the load and window-event sweeps and
+// from a relayed agent notification. It stays for the life of the server: nothing a background
+// job does may touch tmux (#174), so no hook could start it when a job appears. It ticks every
+// @cockpit_bg_poll seconds ("off" ends it), and 250 ms after a poke on its wake FIFO, which
+// tmux's hooks send (push::poke). Each tick is one run of scripts/agent-poll, which reads and
+// writes the panes and keeps what the next tick needs in the poller's state. That script names
+// the slot, a dir's option and the messages: those rules are the shell's, and come here in the
+// state. #2255 PR 3b-2 moves the scan and the bind here.
 
-/// What `/proc/<pid>/comm` reads for a live poller: scripts/agent-poll runs by its own path
-/// (#!/bin/bash), so the kernel names the process after it. lib/hook.sh's poll_alive is the
-/// same check for the sweeps. AGENTS.md:115-119 asks a reader of the slot to call poll_alive
-/// rather than write a copy, and names this one as its twin: the claim runs here, in the binary,
-/// which cannot call a shell function. Keep the two in step.
-const POLLER: &[u8] = b"agent-poll";
+/// The name the poller runs under, the `/proc/<pid>/comm` that prctl(2)'s PR_SET_NAME sets: every
+/// board is a cockpit-tui too, so a pid in the slot is a live poller only under this name.
+/// lib/hook.sh's poll_alive is the same check for the sweeps. AGENTS.md:115-119 asks a reader of
+/// the slot to call poll_alive rather than write a copy, and names [`alive`] as its twin: the
+/// claim runs here, in the binary, which cannot call a shell function. Keep the two in step.
+const NAME: &std::ffi::CStr = c"cockpit-poll";
 
-/// The three verbs' usage lines, each with the PR that removes it.
-fn usage(verb: &str) {
-    let gone = "agent-poll's; #2255 PR 3b-1b removes it";
-    out::err_line(format_args!("usage: cockpit-tui {verb}  ({gone})"));
+/// The script a tick runs, in the scripts folder the poller is given.
+const SCAN: &str = "agent-poll";
+
+/// After a poke, how long the poller waits for the rest of a burst before its one tick.
+const BURST: Duration = Duration::from_millis(250);
+
+/// HUP, INT and TERM end the poller once it has let go of its slot (#2219).
+const SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
+
+/// The signal that is to end the poller, 0 while none came.
+static STOP: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn on_signal(sig: libc::c_int) {
+    STOP.store(sig, Ordering::SeqCst);
 }
-const CLAIM: &str = "poll-claim <pid> <slot> [<dir option> <dir> <clash message>]";
-const RELEASE: &str = "poll-release <guard> <slot> [<dir option>]";
 
-/// COCKPIT_POLL_KEY: "" for the default dir, else the dir's cksum. None when it is not digits.
-fn poll_key() -> Option<String> {
+fn stopped() -> bool {
+    STOP.load(Ordering::SeqCst) != 0
+}
+
+/// Says why the poller stops on stderr, which run-shell -b drops (no -E): job.c sends it to
+/// /dev/null.
+fn said(why: impl std::fmt::Display) {
+    out::err_line(format_args!("cockpit-tui poll: {why}"));
+}
+
+/// `cockpit-tui poll <scripts dir> [--once]`: the poller. --once runs one tick and its timed
+/// save, with no claim, no wake and no release, for the tests. 0 when it ends by itself, a fault
+/// too, 2 for an argument. One ended by a signal dies by it, after release.
+///
+/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:280) starts the poller with
+/// `tmux run-shell -b`, and tmux shows a -b job that exits non-zero as `'<cmd>' returned N` on a
+/// pane, which it puts in view mode (tmux 3.8 cmd-run-shell.c:278-288, #493). Each fault says why
+/// on stderr and, from a step, in @cockpit_poll_err and a message instead.
+pub fn poll_main(args: &[String]) -> i32 {
+    let (scripts, once) = match args {
+        [d] => (d, false),
+        [d, o] if o == "--once" => (d, true),
+        _ => {
+            out::err_line("usage: cockpit-tui poll <scripts dir> [--once]");
+            return 2;
+        }
+    };
     let key = std::env::var("COCKPIT_POLL_KEY").unwrap_or_default();
-    (key.is_empty() || all_digits(&key)).then_some(key)
+    if !key.is_empty() && !all_digits(&key) {
+        said(format_args!("COCKPIT_POLL_KEY is not a number: [{key}]"));
+        return 0;
+    }
+    // SAFETY: PR_SET_NAME reads a NUL-terminated name, cut at 16 bytes with the NUL.
+    unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr() as libc::c_ulong, 0, 0, 0) };
+    let scan = Path::new(scripts).join(SCAN);
+    let state = match run_scan(&scan, &["start"], "") {
+        Ok((0, s)) if field(&s, "slot").is_some_and(|v| !v.is_empty()) => s,
+        Ok((rc, s)) if s.starts_with("every\t") => {
+            said(format_args!("{} start exited {rc}, with no slot", scan.display()));
+            return 0;
+        }
+        r => {
+            match r {
+                Ok((rc, _)) => said(format_args!("{} start exited {rc} with no state", scan.display())),
+                Err(e) => said(e),
+            }
+            // A start that gave no state leaves none to name E_STEP: the scan's fail step prints one.
+            match run_scan(&scan, &["fail", "step"], "") {
+                Ok((0, s)) => say_norec(&s),
+                Ok((rc, _)) => said(format_args!("{} fail step exited {rc}", scan.display())),
+                Err(e) => said(e),
+            }
+            return 0;
+        }
+    };
+    if field(&state, "every") == Some("off") {
+        return 0;
+    }
+    let mut p = Poller {
+        scan,
+        me: std::process::id().to_string(),
+        key,
+        state,
+        wake: None,
+        norec: false,
+    };
+    if once {
+        if p.step(&["tick", "once"]) == Some(0) {
+            p.timed_save();
+        }
+        p.norec_say();
+        return 0;
+    }
+    // Before the claim: a signal just after it publishes the pid must still end in release.
+    for s in SIGNALS {
+        // SAFETY: on_signal only stores an atomic. No SA_RESTART: ppoll(2) is never restarted
+        // after a handler anyway (signal(7)).
+        unsafe {
+            let mut a: libc::sigaction = std::mem::zeroed();
+            a.sa_sigaction = on_signal as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut a.sa_mask);
+            libc::sigaction(s, &a, std::ptr::null_mut());
+        }
+    }
+    p.run();
+    p.release();
+    p.norec_say();
+    let sig = STOP.load(Ordering::SeqCst);
+    if sig == 0 {
+        return 0;
+    }
+    // SAFETY: the default action for the signal that came, then that signal, so the exit status
+    // is that signal's (#2219).
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+    128 + sig
+}
+
+/// One run of the scan script with `state` on stdin: its exit code and its stdout, the state for
+/// the next run. Err when it did not run, or a signal ended it.
+fn run_scan(scan: &Path, args: &[&str], state: &str) -> Result<(i32, String), String> {
+    let mut child = Command::new(scan)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", scan.display()))?;
+    // The script reads all of its stdin before it writes, so the whole state goes first.
+    if let Some(mut i) = child.stdin.take() {
+        let _ = i.write_all(state.as_bytes());
+    }
+    let o = child.wait_with_output().map_err(|e| format!("{}: {e}", scan.display()))?;
+    match o.status.code() {
+        Some(rc) => Ok((rc, String::from_utf8_lossy(&o.stdout).into_owned())),
+        None => Err(format!("{} {} ended by a signal", scan.display(), args.join(" "))),
+    }
+}
+
+/// The fields of the record `name` in the scan's state, a line of `name TAB fields`.
+fn field<'a>(state: &'a str, name: &str) -> Option<&'a str> {
+    state.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('\t'))
 }
 
 /// tmux's equality format: 1 while the option `option` holds `value`. The scripts write it
@@ -190,47 +326,19 @@ fn equals(option: &str, value: &str) -> String {
     format!("#{{==:#{{{option}}},{value}}}")
 }
 
-/// Whether `pid` is a live poller: its /proc comm is [`POLLER`]. A pid published in a tmux option
+/// Whether `pid` is a live poller: its /proc comm is [`NAME`]. A pid published in a tmux option
 /// outlives its process and the kernel hands the number on (AGENTS.md).
 fn alive(pid: &str) -> bool {
     let comm = format!("/proc/{pid}/comm");
-    all_digits(pid) && fs::read(comm).is_ok_and(|c| c.trim_ascii_end() == POLLER)
+    all_digits(pid) && fs::read(comm).is_ok_and(|c| c.trim_ascii_end() == NAME.to_bytes())
 }
 
-/// `cockpit-tui poll-claim <pid> <slot> [<dir option> <dir> <clash message>]`: takes `slot` for
-/// `pid`, agent-poll's own, by a compare-and-set inside the tmux server, which runs one command
-/// at a time: taken only if it still holds what was read, nothing or a dead poller's pid, so two
-/// pollers racing for it cannot both win. agent-poll rechecks it every tick, so a wrong answer
-/// from [`alive`] costs one tick. agent-poll names the slot and a dir's option: those names are
-/// its rule. A dir poller's slot is its dir's alone: while `dir option` names another dir, the
-/// claim writes `clash message` to @cockpit_poll_err and is refused (#194). 0 when the slot is
-/// `pid`'s, 1 when not, 2 for an argument, 3 with why on stderr when a tmux read fails.
-pub fn claim_main(args: &[String]) -> i32 {
-    let (pid, slot, dir) = match args {
-        [pid, slot] => (pid, slot, None),
-        [pid, slot, opt, dir, clash] if !opt.is_empty() => {
-            let d = (opt.as_str(), dir.as_str(), clash.as_str());
-            (pid, slot, Some(d))
-        }
-        _ => {
-            usage(CLAIM);
-            return 2;
-        }
-    };
-    if !all_digits(pid) || slot.is_empty() {
-        usage(CLAIM);
-        return 2;
-    }
-    match claim(pid, slot, dir) {
-        Ok(won) => i32::from(!won),
-        Err(e) => {
-            out::err_line(format_args!("cockpit-tui poll-claim: {e}"));
-            3
-        }
-    }
-}
-
-/// The claim of [`claim_main`]: whether `slot` is `pid`'s, or why a tmux read failed.
+/// The claim: whether `slot` is `pid`'s, or why a tmux read failed. A compare-and-set inside
+/// the tmux server, which runs one command at a time: taken only if it still holds what was read,
+/// nothing or a dead poller's pid, so two pollers racing for it cannot both win. Each tick
+/// rechecks it (the scan's tick), so a wrong answer from [`alive`] costs one tick. A dir
+/// poller's slot is its dir's alone: while `dir option` names another dir, the claim writes
+/// `clash message` to @cockpit_poll_err and is refused (#194).
 fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool, String> {
     if let Some((opt, mine, clash)) = dir
         && global_option(opt)? != mine
@@ -251,65 +359,255 @@ fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool,
     Ok(global_option(slot)? == pid)
 }
 
-/// `cockpit-tui poll-release <guard> <slot> [<dir option>]`: drops `slot`, and a dir's option,
-/// only while `guard` reads 1: agent-poll's "the slot is still ours", the format its take-backs
-/// of @cockpit_poll_err use first (a later poller's slot stays). Harmless before a claim.
-/// agent-poll runs it from its traps, which ignore HUP, INT and TERM, and so does this process,
-/// which inherits that (#1411). 0, or 2 for an argument.
-pub fn release_main(args: &[String]) -> i32 {
-    let (guard, slot, opt) = match args {
-        [guard, slot] => (guard, slot, None),
-        [guard, slot, opt] if !opt.is_empty() => (guard, slot, Some(opt)),
-        _ => {
-            usage(RELEASE);
-            return 2;
-        }
-    };
-    if guard.is_empty() || slot.is_empty() {
-        usage(RELEASE);
-        return 2;
-    }
-    let mut drop = format!("set-option -gu {slot}");
-    if let Some(opt) = opt {
-        drop += &format!(" ; set-option -gu {opt}");
-    }
-    tmux_set(&["if-shell", "-F", guard, &drop]);
-    0
-}
-
-/// `cockpit-tui poll-wake`: makes agent-poll's wake FIFO ([`crate::push::wake_make`]) for this
-/// server and COCKPIT_POLL_KEY, and prints its path; agent-poll opens it. 1 with why on stderr,
-/// 2 for an argument.
-pub fn wake_main(args: &[String]) -> i32 {
-    let (true, Some(key)) = (args.is_empty(), poll_key()) else {
-        usage("poll-wake");
-        return 2;
-    };
+/// The poller's wake FIFO ([`crate::push::wake_make`]) for this server and `key`, open read and
+/// write, so neither the open nor a poke waits for the other end. Made after the claim: a FIFO of
+/// this name is then a dead poller's. Err with why when a step fails.
+fn wake_open(key: &str) -> Result<(PathBuf, File), String> {
     let state = std::env::var("XDG_STATE_HOME").ok();
     let home = std::env::var("HOME").ok();
-    let made = crate::msg::state_root(state.as_deref(), home.as_deref()).and_then(|root| {
-        let server = tmux(&["display-message", "-p", "#{pid}"]).unwrap_or_default();
-        let server = server.trim_end_matches('\n');
-        if !all_digits(server) {
-            return Err("no tmux server pid".to_string());
-        }
-        crate::push::wake_make(&root.join("wake"), server, &key)
-    });
-    match made {
-        Ok(f) => {
-            out::line(f.display());
-            0
-        }
+    let root = crate::msg::state_root(state.as_deref(), home.as_deref())?;
+    let server = tmux(&["display-message", "-p", "#{pid}"]).unwrap_or_default();
+    let server = server.trim_end_matches('\n');
+    if !all_digits(server) {
+        return Err("no tmux server pid".to_string());
+    }
+    let f = crate::push::wake_make(&root.join("wake"), server, key)?;
+    match OpenOptions::new().read(true).write(true).open(&f) {
+        Ok(file) => Ok((f, file)),
         Err(e) => {
-            out::err_line(format_args!("cockpit-tui poll-wake: {e}"));
-            1
+            let _ = fs::remove_file(&f);
+            Err(format!("cannot open {}: {e}", f.display()))
         }
     }
+}
+
+/// How a wait ended.
+#[derive(Debug, PartialEq)]
+enum Woke {
+    Ready,
+    Timeout,
+    Signal,
+    Failed,
+}
+
+/// Waits up to `dur` for `fd` to be readable, or only for the time with none. std's sleep cannot
+/// be cut short: it calls nanosleep again with the time left when a signal ends it, and ppoll(2)
+/// returns EINTR. The three signals are blocked from the STOP check until ppoll, which lets them
+/// in only while it waits, so one that comes in between still ends the wait.
+fn pause(fd: Option<&File>, dur: Duration) -> Woke {
+    // SAFETY: sigset and pollfd are plain C structs, set before each call reads them.
+    unsafe {
+        let mut block: libc::sigset_t = std::mem::zeroed();
+        let mut old: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut block);
+        for s in SIGNALS {
+            libc::sigaddset(&mut block, s);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &block, &mut old);
+        let woke = if stopped() {
+            Woke::Signal
+        } else {
+            let mut p = libc::pollfd {
+                fd: fd.map_or(-1, |f| f.as_raw_fd()),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ts = libc::timespec {
+                tv_sec: dur.as_secs().min(libc::time_t::MAX as u64) as libc::time_t,
+                tv_nsec: dur.subsec_nanos() as _,
+            };
+            match libc::ppoll(&mut p, libc::nfds_t::from(fd.is_some()), &ts, &old) {
+                0 => Woke::Timeout,
+                n if n > 0 => Woke::Ready,
+                _ if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) => Woke::Signal,
+                _ => Woke::Failed,
+            }
+        };
+        libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+        woke
+    }
+}
+
+struct Poller {
+    scan: PathBuf,
+    me: String,
+    key: String,
+    /// The scan's state, from its last run that ended by itself.
+    state: String,
+    /// The wake FIFO and its fd, once made.
+    wake: Option<(PathBuf, File)>,
+    /// A step gave no state: it printed no record, or a signal ended it alone.
+    norec: bool,
+}
+
+impl Poller {
+    /// Claim, wake, then a tick and a wait until a tick says stop, @cockpit_bg_poll says off or a
+    /// signal came. A step that failed says so on stderr and, for the claim and the wake, in
+    /// @cockpit_poll_err through the scan's `fail`.
+    fn run(&mut self) {
+        if stopped() {
+            return;
+        }
+        let dir = (!self.key.is_empty()).then(|| {
+            let f = |n| field(&self.state, n).unwrap_or_default();
+            (f("diropt"), f("dir"), f("clash"))
+        });
+        let slot = field(&self.state, "slot").unwrap_or_default();
+        match claim(&self.me, slot, dir) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                said(format_args!("cannot claim {slot}: {e}"));
+                self.step(&["fail", "claim"]);
+                return;
+            }
+        }
+        if stopped() {
+            return;
+        }
+        match wake_open(&self.key) {
+            Ok(w) => self.wake = Some(w),
+            Err(e) => {
+                said(format_args!("no wake FIFO: {e}"));
+                self.step(&["fail", "wake"]);
+                return;
+            }
+        }
+        let me = self.me.clone();
+        while !stopped() {
+            match self.step(&["tick", &me]) {
+                Some(0) => {}
+                Some(_) | None => return,
+            }
+            // off ends it
+            let Some(every) = field(&self.state, "every").and_then(|v| v.parse().ok()) else {
+                return;
+            };
+            self.timed_save();
+            if !self.wait(Duration::from_secs(every)) {
+                return;
+            }
+        }
+    }
+
+    /// One scan run on this poller's state, which a run that ends by itself with 0 or 1 and a state
+    /// record replaces. Its exit code, or None with why said when it did not run or exited
+    /// otherwise. A run that printed no record, as one that could not load the libraries, or that
+    /// a signal ended alone, gave no state: norec, which [`Self::norec_say`] says once released.
+    fn step(&mut self, args: &[&str]) -> Option<i32> {
+        match run_scan(&self.scan, args, &self.state) {
+            Ok((rc, out)) if !out.starts_with("every\t") => {
+                said(format_args!("{} {} exited {rc} with no state", self.scan.display(), args.join(" ")));
+                self.norec = true;
+                None
+            }
+            Ok((rc @ (0 | 1), out)) => {
+                self.state = out;
+                Some(rc)
+            }
+            Ok((rc, _)) => {
+                said(format_args!("{} {} exited {rc}", self.scan.display(), args.join(" ")));
+                None
+            }
+            Err(e) => {
+                // A tick a signal ended is no failure: the poller stops by that signal.
+                if !stopped() {
+                    said(e);
+                    self.norec = true;
+                }
+                None
+            }
+        }
+    }
+
+    /// The timed layout save (#1691 task 6), when the scan's last interval read found it due: the
+    /// default poller's alone, with a cockpit-tui that meets TUI_MIN. The binary records what came
+    /// of it, a skip or a failure too, so the next one is a whole interval later.
+    fn timed_save(&self) {
+        if field(&self.state, "due") != Some("1") {
+            return;
+        }
+        let run = std::env::current_exe().and_then(|exe| {
+            Command::new(exe)
+                .args(["layout", "save", "--auto", "timer"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        });
+        if let Err(e) = run {
+            said(format_args!("cannot run the timed layout save: {e}"));
+        }
+    }
+
+    /// Until a poke or the tick. After a poke, BURST for the rest of a burst, then what came in
+    /// meanwhile is read: one tick for all of it. false, said, when the wait failed.
+    fn wait(&self, every: Duration) -> bool {
+        let Some((_, f)) = &self.wake else { return false };
+        let woke = match pause(Some(f), every) {
+            Woke::Ready => pause(None, BURST),
+            w => w,
+        };
+        if woke == Woke::Failed {
+            said(format_args!("the wait failed: {}", std::io::Error::last_os_error()));
+            return false;
+        }
+        let mut buf = [0u8; 4096];
+        while pause(Some(f), Duration::ZERO) == Woke::Ready && (&*f).read(&mut buf).is_ok_and(|n| n > 0) {}
+        true
+    }
+
+    /// Lets go: the scan's `release`, which takes back this poller's messages and drops its slot,
+    /// each only while the slot still holds this pid (a later poller's stays), then the wake FIFO
+    /// while the name is still this one's: a poller that took the slot over makes its own under
+    /// the same name. HUP, INT and TERM are ignored from here, and the scan inherits that, so a
+    /// signal cannot cut it short (#1411). Harmless before a claim.
+    fn release(&mut self) {
+        for s in SIGNALS {
+            // SAFETY: SIG_IGN, no handler.
+            unsafe { libc::signal(s, libc::SIG_IGN) };
+        }
+        let me = self.me.clone();
+        if let Err(e) = run_scan(&self.scan, &["release", &me], &self.state) {
+            said(e);
+        }
+        if let Some((path, f)) = self.wake.take()
+            && let (Ok(a), Ok(b)) = (fs::metadata(&path), f.metadata())
+            && (a.dev(), a.ino()) == (b.dev(), b.ino())
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+
+    /// After a step that gave no state, once released: [`say_norec`] on the last whole state. The
+    /// release has taken back that state's read error first.
+    fn norec_say(&self) {
+        if self.norec {
+            say_norec(&self.state);
+        }
+    }
+}
+
+/// What the norec records of `state` give: E_STEP written only into an empty @cockpit_poll_err and
+/// said once in a message. The scan names the message, the empty slot's test and the write, so a
+/// scan that can no longer load its libraries still has them said.
+fn say_norec(state: &str) {
+    let f = |n| field(state, n).filter(|v| !v.is_empty());
+    let (Some(empty), Some(set), Some(say)) = (f("norec_if"), f("norec_set"), f("norec_say")) else {
+        said("a step gave no state, and the last state names no message for it");
+        return;
+    };
+    tmux_set(&["if-shell", "-F", empty, set]);
+    tmux_set(&["display-message", "-l", &crate::pick::shown_text(say)]);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{alive, equals, jobs};
+    use super::{File, STOP, Woke, alive, equals, field, jobs, pause};
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
 
     fn run(json: &str, panes: &str) -> Option<Vec<String>> {
         jobs(json.as_bytes(), panes)
@@ -407,14 +705,14 @@ mod tests {
     }
 
     #[test]
-    fn a_live_poller_is_a_pid_whose_comm_is_agent_poll() {
+    fn a_live_poller_is_a_pid_whose_comm_is_cockpit_poll() {
         assert!(!alive(""));
         assert!(!alive("1x"));
         assert!(!alive("../self"));
         // This test's own process runs, under the test binary's name.
         assert!(!alive(&std::process::id().to_string()));
         // The kernel names a process after the file it ran: a sleep run through a link named
-        // agent-poll is a live poller by its comm.
+        // cockpit-poll is a live poller by its comm, as the poller is by its PR_SET_NAME.
         let d = std::env::temp_dir().join(format!("cockpit-alive-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -422,8 +720,8 @@ mod tests {
             .into_iter()
             .find(|p| std::path::Path::new(p).exists())
             .unwrap();
-        std::os::unix::fs::symlink(sleep, d.join("agent-poll")).unwrap();
-        let mut child = std::process::Command::new(d.join("agent-poll")).arg("30").spawn().unwrap();
+        std::os::unix::fs::symlink(sleep, d.join("cockpit-poll")).unwrap();
+        let mut child = std::process::Command::new(d.join("cockpit-poll")).arg("30").spawn().unwrap();
         let pid = child.id().to_string();
         let live = alive(&pid);
         child.kill().unwrap();
@@ -431,5 +729,34 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
         assert!(live);
         assert!(!alive(&pid));
+    }
+
+    #[test]
+    fn a_state_record_is_found_by_its_whole_name() {
+        let s = "every\t10\nlasterr\t\neveryone\tx\nclash\tconfig dirs share a poller key: 7\n";
+        assert_eq!(field(s, "every"), Some("10"));
+        assert_eq!(field(s, "lasterr"), Some(""));
+        assert_eq!(field(s, "clash"), Some("config dirs share a poller key: 7"));
+        assert_eq!(field(s, "idle"), None);
+        assert_eq!(field(s, "every\t1"), None);
+    }
+
+    #[test]
+    fn a_wait_ends_at_its_time_when_the_fifo_reads_or_once_a_stop_came() {
+        let (r, mut w) = std::io::pipe().unwrap();
+        let r = File::from(OwnedFd::from(r));
+        let t = Instant::now();
+        assert_eq!(pause(Some(&r), Duration::from_millis(60)), Woke::Timeout);
+        assert!(t.elapsed() >= Duration::from_millis(60));
+        assert_eq!(pause(None, Duration::from_millis(1)), Woke::Timeout);
+        w.write_all(b"x").unwrap();
+        let t = Instant::now();
+        assert_eq!(pause(Some(&r), Duration::from_secs(5)), Woke::Ready);
+        assert!(t.elapsed() < Duration::from_secs(4));
+        // A signal that came before the wait: no wait at all.
+        STOP.store(libc::SIGTERM, Ordering::SeqCst);
+        let stopped = pause(None, Duration::from_secs(5));
+        STOP.store(0, Ordering::SeqCst);
+        assert_eq!(stopped, Woke::Signal);
     }
 }

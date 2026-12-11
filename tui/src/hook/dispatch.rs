@@ -816,7 +816,7 @@ mod tests {
         }
     }
 
-    /// A FIFO at `p`, opened for reading without waiting for a writer, as agent-poll holds one.
+    /// A FIFO at `p`, opened for reading without waiting for a writer, as the poller holds one.
     fn fifo(p: &Path) -> std::fs::File {
         use std::os::unix::fs::OpenOptionsExt;
         let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).expect("no NUL in a temp path");

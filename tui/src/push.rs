@@ -271,7 +271,7 @@ impl Drop for Push {
     }
 }
 
-// The poller's wake (#2255, docs/tui.md "Push wakeups"). `scripts/agent-poll` has one FIFO made
+// The poller's wake (#2255, docs/tui.md "Push wakeups"). `cockpit-tui poll` makes one FIFO
 // in `wake` under [`crate::msg::state_root`], `<server pid>.<key or 0>` ([`wake_make`]), and
 // waits on it with its tick as the timeout; `cockpit-tui poke` writes one byte to each, and is the
 // one writer. A FIFO and not a tmux channel: an agent-view worker's hook may not touch tmux
@@ -323,10 +323,9 @@ fn poke_one(p: &Path) -> io::Result<()> {
 }
 
 /// The poller's own wake FIFO in `dir`, `wake` under [`crate::msg::state_root`]:
-/// `<server>.<key>`, the key 0 for the default dir. agent-poll has it made after its claim
-/// (`cockpit-tui poll-wake`), so a FIFO of this name is then a dead poller's and goes first, as
-/// does one whose server pid is not running. Its path, or why a step failed: the poller then
-/// does not start (agent-poll's E_WAKE).
+/// `<server>.<key>`, the key 0 for the default dir. The poller makes it after its claim, so a
+/// FIFO of this name is then a dead poller's and goes first, as does one whose server pid is not
+/// running. Its path, or why a step failed: the poller then does not start (E_WAKE).
 /// The folder is made private, as the FIFOs in it are.
 pub fn wake_make(dir: &Path, server: &str, key: &str) -> Result<PathBuf, String> {
     DirBuilder::new()

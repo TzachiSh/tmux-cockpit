@@ -148,7 +148,7 @@ suite's own `HOME`, which it deletes.
 
 A load of `cockpit.tmux` and every window or pane change run `agent-state sweep`,
 and a relayed agent notification (`agent_needs_input`, `agent_completed`) runs
-`agent-state notify`. Each can start `scripts/agent-poll`, which runs
+`agent-state notify`. Each can start the poller, `cockpit-tui poll`, which runs
 `claude agents --json --all` by `PATH` (#448, #174). With `COCKPIT_NO_AUTOSTART`
 set and not empty, none of them starts a poller (#1111). A notification still
 marks its pane as an agent view, so a poller a block starts itself serves it.

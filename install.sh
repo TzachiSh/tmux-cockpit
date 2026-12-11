@@ -497,7 +497,7 @@ set*\ @catppuccin_window_current_text\ *)
     # `layout pinned` was refused as it started, that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
     # board missing or older than TUI_MIN runs no verb: the row skips (#1899). One on another
-    # hook ABI still answers `layout last`. The timed saves run in the default agent-poll: with
+    # hook ABI still answers `layout last`. The timed saves run in the default poller: with
     # @cockpit_bg_poll off, or @cockpit_layout_interval off, only the event and exit saves run,
     # and the row says so. An interval lib/tui.sh's layout_every refuses runs no timed save, and
     # the row warns with its words.

@@ -13,7 +13,7 @@
 #                                          @cockpit_layout_bump, a layout save a second later
 #                                          (#1691); cockpit-tui's hook does it (#1624)
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
-#                                          the agent-poll that serves the server (#448)
+#                                          the poller that serves the server (#448)
 #          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (agent-poll)
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
 #                                          pane's own done or error hook has run-shell run (#1604)

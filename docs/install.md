@@ -133,7 +133,7 @@ It is `skip` with no save on the server yet, with no server, and with a `cockpit
 missing, will not run, does not answer `--version` within 2 s or is older than `TUI_MIN`, or with
 no `timeout` on PATH to ask it with (#2154), which the `cockpit-tui` row fails with its fix:
 the row then runs no verb, and says why with no fix (#1899, #2102). The timed saves run in the
-default agent-poll: with
+default poller: with
 `@cockpit_bg_poll off`, or `@cockpit_layout_interval off`, only the event and exit saves run,
 and the row adds `only event and exit saves run: @cockpit_bg_poll is off` (or
 `@cockpit_layout_interval is off`), `ok` still. A `@cockpit_layout_interval` that is neither minutes from 1 to 999999 nor `off`

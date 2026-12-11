@@ -38,7 +38,7 @@ enum Trigger {
     /// `session-id`) and a launch of claude under the id the pane holds (`hook session`, #2077)
     /// run
     Event,
-    /// `layout save --auto timer`: the default agent-poll, every `@cockpit_layout_interval`
+    /// `layout save --auto timer`: the default poller, every `@cockpit_layout_interval`
     /// minutes
     Timer,
     /// `layout save --auto exit`: the same bump as [`Trigger::Event`]'s, from cockpit.tmux's
@@ -2885,7 +2885,7 @@ mod tests {
     }
 
     /// #1691 task 6: `--auto` takes `event`, the trigger of the window and pane hooks' saves,
-    /// `timer`, agent-poll's, and `exit`, the hooks' on a pane or window that went away, each of
+    /// `timer`, the poller's, and `exit`, the hooks' on a pane or window that went away, each of
     /// which names its save and its record. Any other word, `manual` too, is a usage error. Red
     /// without `Trigger::Exit`: `--auto exit` is then a usage error.
     #[test]
@@ -2949,7 +2949,7 @@ mod tests {
         );
     }
 
-    /// A save agent-poll's timer made is one like the others: listed with its trigger, named by
+    /// A save the poller's timer made is one like the others: listed with its trigger, named by
     /// `layout pinned` when it is the newest from before the server started, and kept past the
     /// count then, with the save just before it.
     #[test]
