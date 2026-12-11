@@ -2640,15 +2640,13 @@ fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
     assert!(calls.contains("display-message -p -t %1 "), "the control: {calls}");
 }
 
-/// #2112: `session` on pane %1 in a tmux pane, its tmux a stub that logs each call: the exit, the
-/// stdout, the stderr and the calls logged, for `payload`.
+/// #2112: `session` on pane %1 in a tmux pane, its tmux a stub ([`fake::stub_tmux`]) that logs
+/// each call after the `-u`: the exit, the stdout, the stderr and the calls logged, for `payload`.
 fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, String) {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(name);
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
-    std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::stub_tmux(&stub, &format!("printf '%s\\n' \"$*\" >> '{}'\n", log.display()));
     let env = [
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
@@ -2679,7 +2677,7 @@ fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
     let ok = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ID}","cwd":"/"}}"#);
     let (code, _, _, calls) = session_logged("session-no-event", &ok);
     assert_eq!(code, Some(0));
-    assert!(calls.starts_with("-u display-message -p -t %1 "), "the control: {calls}");
+    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
 }
 
 /// #2112: a `session` payload that names an event other than SessionStart, UserPromptSubmit and
@@ -2699,7 +2697,7 @@ fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
     }
     let (code, _, _, calls) = session_logged("session-other-event", &pay("SessionStart"));
     assert_eq!(code, Some(0));
-    assert!(calls.starts_with("-u display-message -p -t %1 "), "the control: {calls}");
+    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
 }
 
 /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane holds.
