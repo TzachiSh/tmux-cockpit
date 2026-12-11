@@ -206,7 +206,10 @@ async function uidOf($) {
 }
 
 // statPair: the token file and its folder as stat sees them, links not followed: why it is
-// refused, or the file's stat line (kind, mode, owner, size, inode, mtime) as `sig`.
+// refused, or the file's stat line (kind, mode, owner, size, inode, mtime) as `sig`. Its twin is
+// refusal in tui/src/fleet/accounts_token.rs, which accounts switch asks before it bills a pane
+// (#2334). This module cannot call the board, so the two keep the same checks, in the same order
+// and the same words, and a change to one is made to both.
 async function statPair($, file, dir) {
   const argv = ['/usr/bin/stat', '-c', '%F|%a|%u|%s|%i|%Y', '--', file, dir]
   const r = await $.process.run(argv, { env: { LC_ALL: 'C' }, timeoutMs: RUN_MS })

@@ -3382,9 +3382,10 @@ note.
   login account <b> again`. Any other pick sets `@cockpit_bill <b>` and `@cockpit_bill_file
   <path>`, the path by `accounts_token::path_for`, unsets `@cockpit_bill_said`, and says `%N is
   billed to <b> through the account mod`. Both run as one tmux call and restart nothing.
-  `loaded` with any other pick whose token file `path_for` names is not a file
-  (`Path::is_file`, the token never read) restarts, with the reason `<b> has no setup-token file
-  at <path>` (`fleet::token_kept`), as the mod would refuse the bill at the pane's next prompt.
+  `loaded` with any other pick whose token file `path_for` names fails the mod's stat check
+  (`accounts_token::kept`, the twin of the mod's `statPair`, the token never read) restarts,
+  with the reason `<b>'s setup-token file at <path> is refused: <why>` (`fleet::token_kept`), in
+  the mod's own words, as the mod would refuse the bill at the pane's next prompt.
   `held`, the account mod's mark when Claude Code's built-in guard keeps the pane's model requests
   from it (#2331, docs/mod.md), restarts with the reason `Claude Code's built-in guard keeps the
   account mod off this pane's model requests`. No mark restarts with the reason `its claude has not

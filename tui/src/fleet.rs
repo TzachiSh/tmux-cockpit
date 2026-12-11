@@ -441,12 +441,12 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 ///
 /// #1817: a claude whose account mod is loaded is not restarted. [`switch_way`] decides from the
 /// pane's `@cockpit_bill_mod` and `@cockpit_bill_said`, which the mod writes through agent-state's
-/// `account-mod`, and [`token_kept`] restarts a pick that has no token file. The switch writes
-/// the next account and its token file ([`path_for`](accounts_token::path_for)) into
-/// `@cockpit_bill` and `@cockpit_bill_file`, and the mod sends the pane's model requests on that
-/// token. A pick that is the pane's own login account unsets them. Otherwise it restarts as above,
-/// the one fallback the owner allowed: "The restart switch stays as the fallback when the mod is
-/// off or a token is dead"
+/// `account-mod`, and [`token_kept`] restarts a pick whose token file the mod would refuse. The
+/// switch writes the next account and its token file ([`path_for`](accounts_token::path_for))
+/// into `@cockpit_bill` and `@cockpit_bill_file`, and the mod sends the pane's model requests on
+/// that token. A pick that is the pane's own login account unsets them. Otherwise it restarts as
+/// above, the one fallback the owner allowed: "The restart switch stays as the fallback when the
+/// mod is off or a token is dead"
 /// (<https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223>, answer 3).
 /// Each way returns one line in `said` that says what it did, and the restart's line says why. The
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
@@ -596,21 +596,21 @@ enum Way {
     Restart(String),
 }
 
-/// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when `next` has no token file at
-/// [`path_for`](accounts_token::path_for), as the account mod would refuse the bill at the pane's
-/// next prompt and that prompt would be lost. The check is
-/// [`Path::is_file`](std::path::Path::is_file) alone: the switch never reads a token. Err when no
-/// config folder names the path.
+/// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when the account mod would refuse
+/// `next`'s token file at [`path_for`](accounts_token::path_for), by the mod's own rule on its
+/// metadata ([`kept`](accounts_token::kept), #2334), as the mod would refuse the bill at the pane's
+/// next prompt and that prompt would be lost. The switch never reads a token. Err when no config
+/// folder names the path.
 fn token_kept(way: Way, next: &str) -> Result<Way, String> {
     if way != Way::Mod {
         return Ok(way);
     }
     let file = accounts_token::path_for(next)?;
-    if file.is_file() {
+    let Some(why) = accounts_token::kept(&file) else {
         return Ok(Way::Mod);
-    }
+    };
     let shown = crate::store::shown(&file);
-    Ok(Way::Restart(format!("{next} has no setup-token file at {shown}")))
+    Ok(Way::Restart(format!("{next}'s setup-token file at {shown} is refused: {why}")))
 }
 
 /// #2331: why a switch restarts a pane whose account mod is marked `held`.

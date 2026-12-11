@@ -24364,8 +24364,9 @@ echo "== accounts switch hands a pane with the account mod to the mod (#1817) ==
 # with no reading, so 2 is next. A second switch picks main, its own login, and drops the bill. A
 # token the mod refused restarts the pane, naming the refusal. The restart forgets
 # what the mod wrote with the claude it ends, and so does a SessionEnd that ends claude, so a new
-# claude without the mod restarts. Account 2's token file is a fake, as the switch only checks that
-# it is a file. A pick with no token file restarts, naming the file.
+# claude without the mod restarts. Account 2's token file is a fake, as the switch checks only its
+# metadata, by the mod's own stat rule (#2334). A pick whose token file is missing, or not mode
+# 600, restarts and says why in the mod's words.
 if need_tmux "accounts switch through the account mod"; then :; else
 AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
 amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
@@ -24431,9 +24432,19 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 mv "$amstok" "$amstok.off"
 ams_done loaded
 is "a pane whose next account has no token file restarts, and stderr names the file (#1817)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2 has no setup-token file at $amstok;|||" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: the file is missing or not reachable;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 mv "$amstok.off" "$amstok"
+# A token file the mod's stat check refuses restarts the same way, in the mod's words (#2334).
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+chmod 644 "$amstok"
+ams_done loaded
+is "a pane whose next account's token file is not mode 600 restarts, and stderr says why in the mod's words (#2334)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: file mode 644, not 600;|||" \
+    "$(ams_run "$amsp");$(ams_bill)"
+chmod 600 "$amstok"
 # The rows after it start with no bill, whatever this switch wrote.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" \; \
     set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \

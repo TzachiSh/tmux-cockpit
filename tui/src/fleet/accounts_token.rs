@@ -92,6 +92,79 @@ pub(crate) fn path_for(account: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "no config folder: neither XDG_CONFIG_HOME nor HOME is an absolute path".to_string())
 }
 
+/// Why the account mod would refuse a token file whose stat it could not take.
+const MISSING: &str = "the file is missing or not reachable";
+
+/// What [`refusal`] reads of the token file and of its folder: the kind of entry, links not
+/// followed, its permission bits and its owner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Meta {
+    kind: Kind,
+    mode: u32,
+    uid: u32,
+}
+
+/// The kind of entry [`Meta`] holds, as `/usr/bin/stat -c %F` tells them apart for the mod.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    File,
+    Dir,
+    Link,
+    Other,
+}
+
+impl Meta {
+    fn of(m: &std::fs::Metadata) -> Meta {
+        use std::os::unix::fs::MetadataExt;
+        let t = m.file_type();
+        let kind = if t.is_symlink() {
+            Kind::Link
+        } else if t.is_file() {
+            Kind::File
+        } else if t.is_dir() {
+            Kind::Dir
+        } else {
+            Kind::Other
+        };
+        Meta {
+            kind,
+            mode: m.mode() & 0o7777,
+            uid: m.uid(),
+        }
+    }
+}
+
+/// #2334: why the account mod would refuse a token file of metadata `file` in a folder of
+/// metadata `dir`, for user `me`, or `None`. Its twin is `statPair` in
+/// `mods/cockpit-events/hooks/account.js`: the mod cannot call this crate, so the two keep the
+/// same checks, in the same order and the same words, and a change to one is made to both. The
+/// token is never read: whether the file holds a setup-token is left to the mod, which refuses it
+/// at the pane's next prompt and says so.
+fn refusal(file: Meta, dir: Meta, me: u32) -> Option<String> {
+    let why = match () {
+        _ if file.kind == Kind::Link => "it is a symbolic link".to_string(),
+        _ if file.kind != Kind::File => "not a regular file".to_string(),
+        _ if file.mode != 0o600 => format!("file mode {:o}, not 600", file.mode),
+        _ if file.uid != me => "the file is not owned by this user".to_string(),
+        _ if dir.kind != Kind::Dir => "its folder is a symbolic link or not a folder".to_string(),
+        _ if dir.mode != 0o700 => format!("folder mode {:o}, not 700", dir.mode),
+        _ if dir.uid != me => "the folder is not owned by this user".to_string(),
+        _ => return None,
+    };
+    Some(why)
+}
+
+/// #2334: [`refusal`] of the token file at `path` and its folder, as they are on disk now, links
+/// not followed, for this process's user: the switch asks it before it bills a pane to the
+/// account. `None` when the mod would take the file.
+pub(crate) fn kept(path: &Path) -> Option<String> {
+    let meta = |p: &Path| std::fs::symlink_metadata(p).ok().map(|m| Meta::of(&m));
+    match (meta(path), path.parent().and_then(meta)) {
+        (Some(f), Some(d)) => refusal(f, d, crate::store::euid()),
+        _ => Some(MISSING.to_string()),
+    }
+}
+
 /// `token` as the whole of `path`, a line, in its private folder: made when missing, refused when
 /// it is no private folder of this user, and the file written 0600 through `<account>~tmp` beside it.
 pub fn place(path: &Path, token: &str) -> Result<(), String> {
@@ -121,4 +194,101 @@ pub(crate) fn capture(account: &str) -> Result<(), String> {
         crate::store::shown(&path)
     ));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: u32 = 1000;
+    const FILE: Meta = Meta {
+        kind: Kind::File,
+        mode: 0o600,
+        uid: ME,
+    };
+    const DIR: Meta = Meta {
+        kind: Kind::Dir,
+        mode: 0o700,
+        uid: ME,
+    };
+
+    #[test]
+    fn refusal_takes_a_private_file_in_a_private_folder() {
+        assert_eq!(refusal(FILE, DIR, ME), None);
+    }
+
+    #[test]
+    fn refusal_names_each_case_in_the_mods_words() {
+        let why = |f: Meta, d: Meta| refusal(f, d, ME);
+        let cases = [
+            (why(Meta { kind: Kind::Link, ..FILE }, DIR), "it is a symbolic link"),
+            (why(Meta { kind: Kind::Dir, ..FILE }, DIR), "not a regular file"),
+            (why(Meta { kind: Kind::Other, ..FILE }, DIR), "not a regular file"),
+            (why(Meta { mode: 0o644, ..FILE }, DIR), "file mode 644, not 600"),
+            (why(Meta { mode: 0o4600, ..FILE }, DIR), "file mode 4600, not 600"),
+            (why(Meta { mode: 0, ..FILE }, DIR), "file mode 0, not 600"),
+            (why(Meta { uid: ME + 1, ..FILE }, DIR), "the file is not owned by this user"),
+            (
+                why(FILE, Meta { kind: Kind::Link, ..DIR }),
+                "its folder is a symbolic link or not a folder",
+            ),
+            (
+                why(FILE, Meta { kind: Kind::File, ..DIR }),
+                "its folder is a symbolic link or not a folder",
+            ),
+            (why(FILE, Meta { mode: 0o750, ..DIR }), "folder mode 750, not 700"),
+            (why(FILE, Meta { uid: ME + 1, ..DIR }), "the folder is not owned by this user"),
+            // the file's first refusal wins, as statPair returns at its first
+            (
+                why(
+                    Meta {
+                        mode: 0o644,
+                        uid: ME + 1,
+                        ..FILE
+                    },
+                    Meta { mode: 0o755, ..DIR },
+                ),
+                "file mode 644, not 600",
+            ),
+            (
+                why(
+                    FILE,
+                    Meta {
+                        mode: 0o755,
+                        uid: ME + 1,
+                        ..DIR
+                    },
+                ),
+                "folder mode 755, not 700",
+            ),
+        ];
+        for (got, want) in cases {
+            assert_eq!(got.as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn kept_reads_the_disk() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let set = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        let root = std::env::temp_dir().join(format!("cockpit-kept-{}", std::process::id()));
+        let dir = root.join("tokens");
+        std::fs::create_dir_all(&dir).unwrap();
+        set(&dir, 0o700);
+        let file = dir.join("2");
+        std::fs::write(&file, "x\n").unwrap();
+        set(&file, 0o600);
+        assert_eq!(kept(&file), None);
+        set(&file, 0o644);
+        assert_eq!(kept(&file).as_deref(), Some("file mode 644, not 600"));
+        set(&file, 0o600);
+        set(&dir, 0o755);
+        assert_eq!(kept(&file).as_deref(), Some("folder mode 755, not 700"));
+        set(&dir, 0o700);
+        let link = dir.join("3");
+        symlink(&file, &link).unwrap();
+        assert_eq!(kept(&link).as_deref(), Some("it is a symbolic link"));
+        assert_eq!(kept(&dir.join("4")).as_deref(), Some(MISSING));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

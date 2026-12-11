@@ -488,7 +488,9 @@ request, and sends nothing, with
 - the token file or its folder fails `/usr/bin/stat`'s check, before and after
   the read, links not followed: a regular file of mode 600 owned by this user,
   in a folder of mode 700 owned by this user, unchanged across the read, and a
-  folder that is a symbolic link or no folder has its own why,
+  folder that is a symbolic link or no folder has its own why. `accounts switch`
+  makes the same check, in the same words, before it bills a pane, and
+  restarts the pane instead (#2334),
 - the file holds no setup-token, in `cockpit-tui accounts token`'s shape,
 - the file was refused before, by its path and stat line.
 
