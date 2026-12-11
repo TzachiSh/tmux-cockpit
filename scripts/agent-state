@@ -24,6 +24,8 @@
 #          agent-state dir <path> [pane-id]   <path> as the pane's folder set by hand, and its
 #                                          name published with it: cockpit-tui's workdir --set
 #                                          (#2118)
+#          agent-state token-kept <file>   cockpit-tui's accounts kept, for the account mod's
+#                                          token file: its sig, or why it is refused (#2334)
 # The pane defaults to $TMUX_PANE; tmux hooks have no TMUX_PANE, so they pass it.
 # Every @panestate write must go through here, or the window/fleet counters go stale.
 set -u
@@ -170,6 +172,38 @@ dir)
     fi
     [ -z "$err" ] || printf '%s\n' "$err" >&2
     exit "$rc"
+    ;;
+# token-kept <file>: cockpit-tui's accounts kept for the cockpit-events mod's account module
+# (mods/cockpit-events/hooks/account.js, #2334), which runs it before and after it reads a token
+# file. The verb's stdout and exit are handed on: 0 and the file's sig, or 1 and why the file is
+# refused, one line. The board is checked first, as #1899 asks of a script that runs a verb: one
+# tui_state refuses runs none, and stale_fix's line goes to stderr with exit 3. So does an answer
+# tui_stale reads as a board older than the plugin, one with no kept, and any other exit of the
+# verb, with its first stderr line. The mod refuses the request on any exit but 0 and 1.
+token-kept)
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" || { printf 'agent-state token-kept: lib/tui.sh did not load\n' >&2; exit 3; }
+    if ! tui_state; then
+        stale_fix
+        printf 'agent-state token-kept: %s\n' "$REPLY" >&2
+        exit 3
+    fi
+    # stdout goes straight on through fd 3, and stderr alone is read.
+    exec 3>&1
+    err=$("$COCKPIT_TUI_BIN" accounts kept "${2:-}" 2>&1 >&3)
+    rc=$?
+    exec 3>&-
+    if tui_stale "$rc" /dev/stdin <<< "$err"; then
+        stale_fix
+        printf 'agent-state token-kept: %s\n' "$REPLY" >&2
+        exit 3
+    fi
+    case $rc in
+        0|1) [ -z "$err" ] || printf '%s\n' "$err" >&2; exit "$rc" ;;
+    esac
+    printf 'agent-state token-kept: cockpit-tui accounts kept exited %s: %s\n' "$rc" \
+        "${err%%$'\n'*}" >&2
+    exit 3
     ;;
 esac
 

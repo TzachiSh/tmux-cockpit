@@ -191,9 +191,9 @@ Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not throu
 <why>`. The reason is that its claude has not loaded the account mod, that Claude Code's built-in
 guard keeps the pane's model requests from the mod, that the mod would refuse the account's
 setup-token file (`<b>'s setup-token file at <path> is refused: <why>`, as the mod would refuse the
-bill at the next prompt: missing, a symbolic link, not mode 600 in a folder of mode 700, or not
-yours), or that the mod refused the account's token, with the mod's own reason. It restarts claude
-under that account, in the same pane and folder, as a new session. Onto an account other than
+bill at the next prompt: missing, empty, a symbolic link, not mode 600 in a folder of mode 700, or
+not yours), or that the mod refused the account's token, with the mod's own reason. It restarts
+claude under that account, in the same pane and folder, as a new session. Onto an account other than
 `main`, it first copies main's trust the same way a start from the picker does, and restarts the
 pane either way. The old conversation stays in the old account's folder, and the new claude does not
 resume it. The pane then runs claude directly, as a window from the picker does, so a shell you had

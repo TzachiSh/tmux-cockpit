@@ -114,8 +114,8 @@ email is drawn on screen, and nothing logs it.
      (https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223, answer 3). It
      is taken in four cases, each named in the switch's words: the claude has not loaded the mod,
      Claude Code's built-in guard keeps the pane's model requests from the mod (#2331), the
-     account's setup-token file fails the mod's stat check, which the mod would refuse at the next
-     prompt (#2334), and the mod refused the bill's token.
+     account's setup-token file is refused by `accounts kept`, the rule the mod asks too, so the mod
+     would refuse it at the next prompt (#2334), and the mod refused the bill's token.
 5. **PR 5, #1604: auto mode,** off by default, in two parts. The owner took the cooldown out of
    its scope on 2026-12-04 (#1604).
    - **5a: `@cockpit_switch auto`.** At each turn end of a pane's own claude, done or error, the

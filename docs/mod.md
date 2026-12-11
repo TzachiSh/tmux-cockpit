@@ -485,14 +485,20 @@ request, and sends nothing, with
 
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set,
 - the request is not to `https://api.anthropic.com`,
-- the token file or its folder fails `/usr/bin/stat`'s check, before and after
-  the read, links not followed: a regular file of mode 600 owned by this user,
-  in a folder of mode 700 owned by this user, unchanged across the read, and a
-  folder that is a symbolic link or no folder has its own why. `accounts switch`
-  makes the same check, in the same words, before it bills a pane, and
-  restarts the pane instead (#2334),
+- the token file or its folder is refused by `cockpit-tui accounts kept`, which
+  the mod runs through `agent-state token-kept` before and after the read, links
+  not followed, with its why: the file must be a regular file of mode 600 owned
+  by this user that is not empty, in a folder of mode 700 owned by this user,
+  and the same file, by its sig, after the read as before it. `accounts switch`
+  asks the same rule before it bills a pane, and restarts the pane instead
+  (#2334),
+- `agent-state token-kept` gives no answer of the verb's, with `the token file
+  could not be checked: <why>`: a board that is missing, or older than the
+  plugin and so without `accounts kept`, says its fix there, `run make tui`. So
+  until a release carries `accounts kept`, a fetched board refuses every billed
+  request,
 - the file holds no setup-token, in `cockpit-tui accounts token`'s shape,
-- the file was refused before, by its path and stat line.
+- the file was refused before, by its path and its sig from `accounts kept`.
 
 No check before the send can tell a dead token in the setup-token shape, so its
 first request goes out. A switched response of 401 marks the file refused in

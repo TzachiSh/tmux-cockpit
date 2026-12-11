@@ -96,15 +96,20 @@ pub(crate) fn path_for(account: &str) -> Result<PathBuf, String> {
 const MISSING: &str = "the file is missing or not reachable";
 
 /// What [`refusal`] reads of the token file and of its folder: the kind of entry, links not
-/// followed, its permission bits and its owner.
+/// followed, its permission bits, its owner and its size, and for [`kept`]'s sig its inode and
+/// mtime.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Meta {
     kind: Kind,
     mode: u32,
     uid: u32,
+    size: u64,
+    ino: u64,
+    mtime: i64,
+    mtime_ns: i64,
 }
 
-/// The kind of entry [`Meta`] holds, as `/usr/bin/stat -c %F` tells them apart for the mod.
+/// The kind of entry [`Meta`] holds, links not followed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     File,
@@ -130,20 +135,24 @@ impl Meta {
             kind,
             mode: m.mode() & 0o7777,
             uid: m.uid(),
+            size: m.size(),
+            ino: m.ino(),
+            mtime: m.mtime(),
+            mtime_ns: m.mtime_nsec(),
         }
     }
 }
 
-/// #2334: why the account mod would refuse a token file of metadata `file` in a folder of
-/// metadata `dir`, for user `me`, or `None`. Its twin is `statPair` in
-/// `mods/cockpit-events/hooks/account.js`: the mod cannot call this crate, so the two keep the
-/// same checks, in the same order and the same words, and a change to one is made to both. The
-/// token is never read: whether the file holds a setup-token is left to the mod, which refuses it
-/// at the pane's next prompt and says so.
+/// #2334: why a token file of metadata `file` in a folder of metadata `dir` is refused, for user
+/// `me`, or `None`. The one rule for it: the switch asks it through [`kept`] before it bills a
+/// pane, and the account mod through `accounts kept` ([`kept_main`]) before and after it reads
+/// the file. The token is never read here: whether the file holds a setup-token is left to the
+/// mod, which refuses it at the pane's next prompt and says so.
 fn refusal(file: Meta, dir: Meta, me: u32) -> Option<String> {
     let why = match () {
         _ if file.kind == Kind::Link => "it is a symbolic link".to_string(),
         _ if file.kind != Kind::File => "not a regular file".to_string(),
+        _ if file.size == 0 => "the file is empty".to_string(),
         _ if file.mode != 0o600 => format!("file mode {:o}, not 600", file.mode),
         _ if file.uid != me => "the file is not owned by this user".to_string(),
         _ if dir.kind != Kind::Dir => "its folder is a symbolic link or not a folder".to_string(),
@@ -155,13 +164,43 @@ fn refusal(file: Meta, dir: Meta, me: u32) -> Option<String> {
 }
 
 /// #2334: [`refusal`] of the token file at `path` and its folder, as they are on disk now, links
-/// not followed, for this process's user: the switch asks it before it bills a pane to the
-/// account. `None` when the mod would take the file.
-pub(crate) fn kept(path: &Path) -> Option<String> {
+/// not followed, for this process's user. `Ok` holds the file's sig,
+/// `file|<mode>|<owner>|<size>|<inode>|<mtime>.<ns>`, which the mod compares before and after its
+/// read, and `Err` why it is refused. A path that is not absolute or holds a control character is
+/// [`MISSING`], as is a file or folder that cannot be read.
+pub(crate) fn kept(path: &Path) -> Result<String, String> {
+    use std::os::unix::ffi::OsStrExt;
+    if !path.is_absolute() || path.as_os_str().as_bytes().iter().any(u8::is_ascii_control) {
+        return Err(MISSING.to_string());
+    }
     let meta = |p: &Path| std::fs::symlink_metadata(p).ok().map(|m| Meta::of(&m));
-    match (meta(path), path.parent().and_then(meta)) {
-        (Some(f), Some(d)) => refusal(f, d, crate::store::euid()),
-        _ => Some(MISSING.to_string()),
+    let (Some(f), Some(d)) = (meta(path), path.parent().and_then(meta)) else {
+        return Err(MISSING.to_string());
+    };
+    match refusal(f, d, crate::store::euid()) {
+        Some(why) => Err(why),
+        None => Ok(format!(
+            "file|{:o}|{}|{}|{}|{}.{:09}",
+            f.mode, f.uid, f.size, f.ino, f.mtime, f.mtime_ns
+        )),
+    }
+}
+
+/// `cockpit-tui accounts kept <file>` (#2334): [`kept`] of `file` on one line of stdout, the
+/// sig with exit 0 or why with exit 1. agent-state's token-kept runs it for the account mod. A line
+/// that cannot be printed is said on stderr, with exit 1 and nothing on stdout the mod can take.
+pub(crate) fn kept_main(file: &str) -> i32 {
+    let (line, rc) = match kept(Path::new(file)) {
+        Ok(sig) => (sig, 0),
+        Err(why) => (why, 1),
+    };
+    let mut so = std::io::stdout().lock();
+    match writeln!(so, "{line}").and_then(|()| so.flush()) {
+        Ok(()) => rc,
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui: accounts: kept: cannot print: {e}"));
+            1
+        }
     }
 }
 
@@ -205,11 +244,16 @@ mod tests {
         kind: Kind::File,
         mode: 0o600,
         uid: ME,
+        size: 108,
+        ino: 42,
+        mtime: 1_700_000_000,
+        mtime_ns: 0,
     };
     const DIR: Meta = Meta {
         kind: Kind::Dir,
         mode: 0o700,
         uid: ME,
+        ..FILE
     };
 
     #[test]
@@ -218,12 +262,13 @@ mod tests {
     }
 
     #[test]
-    fn refusal_names_each_case_in_the_mods_words() {
+    fn refusal_names_each_case() {
         let why = |f: Meta, d: Meta| refusal(f, d, ME);
         let cases = [
             (why(Meta { kind: Kind::Link, ..FILE }, DIR), "it is a symbolic link"),
             (why(Meta { kind: Kind::Dir, ..FILE }, DIR), "not a regular file"),
             (why(Meta { kind: Kind::Other, ..FILE }, DIR), "not a regular file"),
+            (why(Meta { size: 0, ..FILE }, DIR), "the file is empty"),
             (why(Meta { mode: 0o644, ..FILE }, DIR), "file mode 644, not 600"),
             (why(Meta { mode: 0o4600, ..FILE }, DIR), "file mode 4600, not 600"),
             (why(Meta { mode: 0, ..FILE }, DIR), "file mode 0, not 600"),
@@ -238,7 +283,18 @@ mod tests {
             ),
             (why(FILE, Meta { mode: 0o750, ..DIR }), "folder mode 750, not 700"),
             (why(FILE, Meta { uid: ME + 1, ..DIR }), "the folder is not owned by this user"),
-            // the file's first refusal wins, as statPair returns at its first
+            // the file's first refusal wins
+            (
+                why(
+                    Meta {
+                        size: 0,
+                        mode: 0o644,
+                        ..FILE
+                    },
+                    DIR,
+                ),
+                "the file is empty",
+            ),
             (
                 why(
                     Meta {
@@ -267,28 +323,63 @@ mod tests {
         }
     }
 
-    #[test]
-    fn kept_reads_the_disk() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-        let set = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
-        let root = std::env::temp_dir().join(format!("cockpit-kept-{}", std::process::id()));
+    /// A private folder under the temp folder, for one test, and its token file `2` holding
+    /// `body` at mode 0600.
+    fn tokens(name: &str, body: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("cockpit-{name}-{}", std::process::id()));
         let dir = root.join("tokens");
         std::fs::create_dir_all(&dir).unwrap();
         set(&dir, 0o700);
         let file = dir.join("2");
-        std::fs::write(&file, "x\n").unwrap();
+        std::fs::write(&file, body).unwrap();
         set(&file, 0o600);
-        assert_eq!(kept(&file), None);
+        (root, file)
+    }
+
+    fn set(p: &Path, m: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    }
+
+    #[test]
+    fn kept_reads_the_disk() {
+        use std::os::unix::fs::MetadataExt;
+        let (root, file) = tokens("kept", "x\n");
+        let dir = file.parent().unwrap().to_path_buf();
+        let m = std::fs::metadata(&file).unwrap();
+        let sig = format!(
+            "file|600|{}|2|{}|{}.{:09}",
+            crate::store::euid(),
+            m.ino(),
+            m.mtime(),
+            m.mtime_nsec()
+        );
+        assert_eq!(kept(&file), Ok(sig));
         set(&file, 0o644);
-        assert_eq!(kept(&file).as_deref(), Some("file mode 644, not 600"));
+        assert_eq!(kept(&file), Err("file mode 644, not 600".to_string()));
         set(&file, 0o600);
         set(&dir, 0o755);
-        assert_eq!(kept(&file).as_deref(), Some("folder mode 755, not 700"));
+        assert_eq!(kept(&file), Err("folder mode 755, not 700".to_string()));
         set(&dir, 0o700);
         let link = dir.join("3");
-        symlink(&file, &link).unwrap();
-        assert_eq!(kept(&link).as_deref(), Some("it is a symbolic link"));
-        assert_eq!(kept(&dir.join("4")).as_deref(), Some(MISSING));
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(kept(&link), Err("it is a symbolic link".to_string()));
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(kept(&file), Err("the file is empty".to_string()));
+        for p in [dir.join("4"), PathBuf::from("tokens/2"), dir.join("a\tb")] {
+            assert_eq!(kept(&p), Err(MISSING.to_string()), "{}", p.display());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn kept_sig_moves_with_a_rewrite_of_the_same_size() {
+        let (root, file) = tokens("kept-sig", "x\n");
+        let before = kept(&file).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&file, "y\n").unwrap();
+        let after = kept(&file).unwrap();
+        assert_ne!(before, after);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
