@@ -500,7 +500,9 @@ set*\ @catppuccin_window_current_text\ *)
     # hook ABI still answers `layout last`. The timed saves run in the default poller: with
     # @cockpit_bg_poll off, or @cockpit_layout_interval off, only the event and exit saves run,
     # and the row says so. An interval `cockpit-tui layout every` refuses runs no timed save, and
-    # the row warns with its words: the board's rule, the one the poller runs.
+    # the row warns with its words: the board's rule, the one the poller runs. A board with no
+    # layout every answers with layout's usage, which tui_stale reads as an older board's: the
+    # row warns with stale_fix's line.
     if ! tui_gate layout-save; then :
     elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
         case $lsave in
@@ -511,10 +513,17 @@ set*\ @catppuccin_window_current_text\ *)
         lrow=ok lfix='' lival=$(tmux show -gqv @cockpit_layout_interval 2>/dev/null)
         if [ "$(tmux show -gqv @cockpit_bg_poll 2>/dev/null)" = off ]; then
             lfix='only event and exit saves run: @cockpit_bg_poll is off'
-        elif ! lival=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" layout every "$lival" 2>&1); then
-            lrow=warn lfix=${lival#cockpit-tui: layout: }
-        elif [ "$lival" = off ]; then
-            lfix='only event and exit saves run: @cockpit_layout_interval is off'
+        else
+            lival=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" layout every "$lival" 2>&1)
+            lrc=$?
+            if tui_stale "$lrc" /dev/stdin <<< "$lival"; then
+                stale_fix
+                lrow=warn lfix=$REPLY
+            elif [ "$lrc" != 0 ]; then
+                lrow=warn lfix=${lival#cockpit-tui: layout: }
+            elif [ "$lival" = off ]; then
+                lfix='only event and exit saves run: @cockpit_layout_interval is off'
+            fi
         fi
         case $lsave in
             '') [ "$lrow" = warn ] || lrow=skip

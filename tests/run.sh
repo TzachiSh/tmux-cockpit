@@ -7471,6 +7471,18 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE "\\] layout-save +[0-9]+d ago \\(event\\): saved 1700000000000-event\\.json +@cockpit_layout_interval is 'x': minutes from 1 to 999999, or off$")"
     "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_layout_interval
+    # A board older than the plugin has no layout every and answers with layout's usage, exit 2
+    # (#2255): the row warns with stale_fix's line, not that usage. The stub runs the real board
+    # for every other verb.
+    dc_old='usage: cockpit-tui layout save [--auto event|--auto timer|--auto exit]'
+    printf '#!/bin/sh\n[ "$1 $2" != "layout every" ] || { echo %s >&2; exit 2; }\nexec %s "$@"\n' \
+        "$(tq "$dc_old")" "$(tq "$COCKPIT_TUI_BIN")" > "$DC/old-every"
+    chmod +x "$DC/old-every"
+    dcout=$(COCKPIT_TUI_BIN="$DC/old-every" dc "$DCP")
+    is "#2255: a board with no layout every: a warn layout-save row that says to run make tui" \
+       "1|1" "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -E '\] layout-save +' |
+          grep -cF -- 'cockpit-tui is older than the plugin: run make tui')"
     # A save the binary itself makes on this server records itself: the round trip through
     # tmux, tabs and all. The server has no cockpit loaded, and a kept count of 0 refuses any
     # save that gets that far, so this one fails.
@@ -7633,7 +7645,7 @@ is "and layout-save and reconcile skip with its words and run no verb (#2154)" "
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -E '\] layout-save +' |
       grep -cF -- "$dc_why")|$(dcrow "$dcout" "skip reconcile")|$(printf '%s\n' "$dcout" |
       grep -E '\] reconcile +' | grep -cF -- "$dc_why")"
-unset dc_min dcrec dc_fix dc_why dc_how
+unset dc_min dcrec dc_fix dc_why dc_how dc_old
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"

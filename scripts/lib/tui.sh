@@ -194,15 +194,17 @@ stale_fix() {
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
 # is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
 # the verb a caller gives it is new (tui/src/fleet.rs, #2087), or "cockpit-tui: workdir [--source]
-# needs one pane id like %3", the whole line, when workdir has no --set (#2118). Exit 2 alone is
-# not enough: pick also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it,
+# needs one pane id like %3", the whole line, when workdir has no --set (#2118), or layout's usage
+# when layout has no every (#2255). Exit 2 alone is not enough: pick also exits 2 when stdout is
+# gone. Wrappers capture stderr to a file, replay it,
 # then ask here; hook_run and agent-state's account arms, dir and SessionEnd hand what they read in
 # on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
 # a current board takes. So does workdir's: its callers, agent-state's dir and SessionEnd, give
-# workdir --set, and a current board's usage line reads otherwise. A board below TUI_MIN runs no
-# verb to answer: tui_check refuses it first (#1899).
+# workdir --set, and a current board's usage line reads otherwise. So does layout's: its caller,
+# install.sh's layout-save row, gives layout every one value, which a current board never answers
+# with usage. A board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
@@ -211,6 +213,7 @@ tui_stale() {
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
             "cockpit-tui: accounts: usage: "*) return 0 ;;
             "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
+            "usage: cockpit-tui layout save "*) return 0 ;;
         esac
     done < "$2"
     return 1
