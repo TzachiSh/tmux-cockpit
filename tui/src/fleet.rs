@@ -613,12 +613,17 @@ fn token_kept(way: Way, next: &str) -> Result<Way, String> {
     Ok(Way::Restart(format!("{next} has no setup-token file at {shown}")))
 }
 
+/// #2331: why a switch restarts a pane whose account mod is marked `held`.
+const GUARD: &str = "Claude Code's built-in guard keeps the account mod off this pane's model requests";
+
 /// #1817: the way a switch to `next` goes for a pane whose login account is `login`, off what
 /// the account mod wrote through agent-state's `account-mod`: `mark`, `@cockpit_bill_mod`, and
 /// `said`, `@cockpit_bill_said`. A refusal in `said` (`refused <account> <why>`) restarts and
 /// names it, and one that names no reason is an error that names `@cockpit_bill_said`, which
 /// agent-state never writes. A mod marked `loaded` takes the switch, or drops the bill when `next`
-/// is the login. No mark is a claude without the mod, and it restarts.
+/// is the login. A mod marked `held` gets none of the pane's model requests, as Claude Code's
+/// built-in guard keeps them from it, and it restarts and says so (#2331). No mark is a claude
+/// without the mod, and it restarts.
 fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Result<Way, String> {
     if let Some(r) = said.strip_prefix("refused ") {
         let (bill, why) = r
@@ -630,6 +635,7 @@ fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Result
     Ok(match mark {
         "loaded" if login == Some(next) => Way::Clear,
         "loaded" => Way::Mod,
+        "held" => Way::Restart(GUARD.to_string()),
         _ => Way::Restart("its claude has not loaded the account mod".to_string()),
     })
 }
@@ -1053,6 +1059,15 @@ mod tests {
         let none = Ok(Way::Restart("its claude has not loaded the account mod".into()));
         assert_eq!(switch_way("3", Some("main"), "", ""), none);
         assert_eq!(switch_way("3", Some("main"), "on", ""), none);
+    }
+
+    /// #2331: a mod the built-in guard holds off restarts the pane and names the guard, even onto
+    /// the login.
+    #[test]
+    fn a_held_account_mod_restarts_and_names_the_guard() {
+        let why = "Claude Code's built-in guard keeps the account mod off this pane's model requests";
+        assert_eq!(switch_way("3", Some("main"), "held", ""), Ok(Way::Restart(why.into())));
+        assert_eq!(switch_way("main", Some("main"), "held", ""), Ok(Way::Restart(why.into())));
     }
 
     /// #1817: a token the mod refused restarts the pane and names the refusal, even onto the login.
