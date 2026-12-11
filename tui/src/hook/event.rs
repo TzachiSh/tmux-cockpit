@@ -315,12 +315,14 @@ pub fn session(payload: &[u8]) -> Result<HookEvent<'_>, String> {
         Some(Event::SessionStart) => Body::SessionStart(typed(&m).map_err(fault)?),
         Some(Event::UserPromptSubmit) => Body::UserPromptSubmit(typed(&m).map_err(fault)?),
         Some(Event::CwdChanged) => Body::CwdChanged(typed(&m).map_err(fault)?),
-        _ => match head.hook_event_name {
-            Some(got) => {
+        _ => match (head.hook_event_name, m.get("hook_event_name")) {
+            (Some(got), _) => {
                 let [a, b, c] = SESSION.map(Event::name);
                 return Err(format!("the payload's hook_event_name is {got}, not {a}, {b} or {c}"));
             }
-            None => return Err("the payload names no event in hook_event_name".into()),
+            (None, None) => return Err("the payload names no hook_event_name".into()),
+            (None, Some(v)) if !v.get().starts_with('"') => return Err("the payload's hook_event_name is not a string".into()),
+            (None, Some(_)) => return Err("the payload's hook_event_name names no event".into()),
         },
     };
     Ok(HookEvent { head, body })
@@ -495,10 +497,15 @@ mod tests {
                 ..
             }))
         ));
-        let none = Err("the payload names no event in hook_event_name".to_string());
-        for v in ["null", "7", r#""a b""#] {
-            assert_eq!(session(p(v).as_bytes()).map(|_| ()), none, "{v}");
+        let not_a_string = Err("the payload's hook_event_name is not a string".to_string());
+        for v in ["null", "7"] {
+            assert_eq!(session(p(v).as_bytes()).map(|_| ()), not_a_string, "{v}");
         }
+        assert_eq!(
+            session(p(r#""a b""#).as_bytes()).map(|_| ()),
+            Err("the payload's hook_event_name names no event".to_string())
+        );
+        let none = Err("the payload names no hook_event_name".to_string());
         assert_eq!(session(br#"{"session_id":"s1"}"#).map(|_| ()), none);
         assert_eq!(session(b"").map(|_| ()), none, "no payload");
         assert_eq!(

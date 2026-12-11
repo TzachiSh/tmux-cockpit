@@ -2657,20 +2657,23 @@ fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, St
 }
 
 /// #2112: a `session` payload that names no event exits 1 and says so, before any tmux call: no
-/// event is guessed. A name that is no plain id names none, and so does no payload. The control,
-/// the same payload as a UserPromptSubmit, reads the pane.
+/// event is guessed. No name and no payload each say so, and a name that is not a string says
+/// that. The control, the same payload as a UserPromptSubmit, reads the pane.
 #[test]
 fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
     const ID: &str = "11111111-2222-4333-8444-555555555555";
-    let why = "cockpit-tui: hook: the payload names no event in hook_event_name\n".to_string();
-    for p in [
-        format!(r#"{{"session_id":"{ID}","cwd":"/"}}"#),
-        format!(r#"{{"hook_event_name":7,"session_id":"{ID}","cwd":"/"}}"#),
-        String::new(),
+    let none = "the payload names no hook_event_name";
+    for (p, why) in [
+        (format!(r#"{{"session_id":"{ID}","cwd":"/"}}"#), none),
+        (
+            format!(r#"{{"hook_event_name":7,"session_id":"{ID}","cwd":"/"}}"#),
+            "the payload's hook_event_name is not a string",
+        ),
+        (String::new(), none),
     ] {
         assert_eq!(
             session_logged("session-no-event", &p),
-            (Some(1), String::new(), why.clone(), String::new()),
+            (Some(1), String::new(), format!("cockpit-tui: hook: {why}\n"), String::new()),
             "{p}"
         );
     }
