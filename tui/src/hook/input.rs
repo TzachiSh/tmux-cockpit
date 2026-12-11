@@ -1,8 +1,9 @@
 //! The hook's payload, read under two bounds so no writer holds the hook (#320, #322, #746). At
-//! most `max` bytes, and what arrived within [`WAIT`]: a writer that sends neither a newline nor
-//! EOF is cut there, and the verb reads what came. A read error ends the payload as EOF does. The
-//! read ends at a newline where its verb's test passes on the bytes before it: for most verbs the
-//! first one ([`first_line`]), as the shell's `bound 2 head -n 1 | head -c 262144` read it.
+//! most `max` bytes, and what arrived within [`WAIT`]: a writer that sends neither the
+//! payload's end nor EOF is cut there, and the verb reads what came. A read error ends the payload
+//! as EOF does. Where the payload ends is its verb's [`End`]. A sub verb's ends at the close of
+//! its one JSON value, on one line or pretty-printed over several (#2340). acct-note's ends at its
+//! first newline ([`first_line`]), as the shell's `bound 2 head -n 1 | head -c 262144` read it.
 //! Nothing past `max` is taken from the pipe: it stays for its writer, as bash's capped read left
 //! it (#1137). So the read takes stdin through a file of its own ([`stdin`]).
 use std::io::{ErrorKind, Read};
@@ -16,13 +17,49 @@ pub const WAIT: Duration = Duration::from_secs(2);
 pub const MAX: usize = 256 * 1024;
 /// The most one read takes from the pipe.
 const CHUNK: usize = 8192;
+/// The most bytes the reader parses for one payload, its parses together: 4 times [`MAX`]. With
+/// the final parse of at most [`MAX`] in [`read`], a payload costs at most 1310720 bytes parsed,
+/// whatever the size of each read (#2340).
+const BUDGET: usize = 4 * MAX;
 
 /// A verb's test of the bytes read so far, at each newline: true ends the read there.
 pub type Done = fn(&[u8]) -> bool;
 
+/// Where a verb's payload ends.
+#[derive(Debug, Clone, Copy)]
+pub enum End {
+    /// At the close of the one JSON value it starts with ([`close_of`], #2340).
+    Value,
+    /// At a newline where the verb's test passes on the bytes before it.
+    Line(Done),
+}
+
 /// Ends the payload at its first newline.
 pub fn first_line(_: &[u8]) -> bool {
     true
+}
+
+/// What [`close_of`] found in the bytes so far.
+#[derive(Debug, PartialEq, Eq)]
+enum Close {
+    /// The value closes after this many bytes.
+    At(usize),
+    /// The bytes so far are the start of a value, or none: more may close it.
+    More,
+    /// The bytes are no JSON value, and no more bytes can make them one.
+    Not,
+}
+
+/// The first JSON value in `b`, by serde_json's StreamDeserializer, which reads a value that comes
+/// in parts: an EOF error asks for more bytes, and `byte_offset` is where a whole value ends
+/// (<https://docs.rs/serde_json/1.0.151/serde_json/struct.StreamDeserializer.html>).
+fn close_of(b: &[u8]) -> Close {
+    let mut s = serde_json::Deserializer::from_slice(b).into_iter::<serde::de::IgnoredAny>();
+    match s.next() {
+        Some(Ok(_)) => Close::At(s.byte_offset()),
+        Some(Err(e)) if !e.is_eof() => Close::Not,
+        _ => Close::More,
+    }
 }
 
 /// Stdin as a file of its own, which takes from the pipe only what each read asks for:
@@ -35,31 +72,68 @@ pub fn stdin() -> Box<dyn Read + Send> {
     }
 }
 
-/// The bytes of `r` before the first newline where `done` passes on them, at most `max`, as much
-/// of them as arrived within `wait`. A newline where `done` fails stays in. A thread reads, so a
-/// read that never returns holds only that thread, which ends with the process.
-pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, done: Done) -> Vec<u8> {
+/// The bytes of `r` up to where `end` says the payload ends, at most `max`, as much of them as
+/// arrived within `wait`. A thread reads, so a read that never returns holds only that thread,
+/// which ends with the process.
+///
+/// [`End::Line`]: before the first newline where its test passes. A newline where it fails stays
+/// in.
+///
+/// [`End::Value`]: up to the close of the one JSON value, and bytes after it are dropped. The
+/// thread parses what it holds once a close brace has arrived since its last parse, after a short
+/// read, one that gave fewer bytes than it asked for: the source had no more ready
+/// (<https://doc.rust-lang.org/std/io/trait.Read.html#tymethod.read>, read(2)). Its parses
+/// together stay within [`BUDGET`], so a writer of one byte at a time costs no more than one of
+/// a whole payload at once. On a close it stops reading, and bytes after it in the same read are
+/// dropped. Text that is no JSON value stops it too. A read that is full when the pipe has no more
+/// bytes, or a budget spent, leaves the close to the end of the read, at EOF, `max` or `wait`:
+/// then one parse here drops the bytes after the value.
+pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, end: End) -> Vec<u8> {
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut buf = [0u8; CHUNK];
         let mut seen = Vec::new();
+        let (mut brace, mut parsed) = (false, 0);
         while seen.len() < max {
-            let n = match r.read(&mut buf[..(max - seen.len()).min(CHUNK)]) {
+            let ask = (max - seen.len()).min(CHUNK);
+            let n = match r.read(&mut buf[..ask]) {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(_) => break,
             };
             let from = seen.len();
-            let mut end = false;
-            for &b in &buf[..n] {
-                if b == b'\n' && done(&seen) {
-                    end = true;
-                    break;
+            let mut stop = false;
+            match end {
+                End::Line(done) => {
+                    for &b in &buf[..n] {
+                        if b == b'\n' && done(&seen) {
+                            stop = true;
+                            break;
+                        }
+                        seen.push(b);
+                    }
                 }
-                seen.push(b);
+                End::Value => {
+                    seen.extend_from_slice(&buf[..n]);
+                    brace |= buf[..n].contains(&b'}');
+                    if brace && n < ask && parsed + seen.len() <= BUDGET {
+                        parsed += seen.len();
+                        brace = false;
+                        match close_of(&seen) {
+                            Close::At(len) => {
+                                seen.truncate(len);
+                                stop = true;
+                            }
+                            Close::Not => stop = true,
+                            Close::More => {}
+                        }
+                    }
+                }
             }
-            if tx.send(seen[from..].to_vec()).is_err() || end {
+            // a close found late can fall in a part already sent: the parse below drops it
+            let part = seen.get(from..).unwrap_or_default().to_vec();
+            if tx.send(part).is_err() || stop {
                 break;
             }
         }
@@ -71,6 +145,9 @@ pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, done
             Ok(part) => line.extend(part),
             Err(_) => break,
         }
+    }
+    if let (End::Value, Close::At(len)) = (end, close_of(&line)) {
+        line.truncate(len);
     }
     line
 }
@@ -106,20 +183,20 @@ mod tests {
     #[test]
     fn the_first_line_alone_without_its_newline() {
         let r = Cursor::new(b"{\"a\":1}\n{\"b\":2}\n".to_vec());
-        assert_eq!(read(r, WAIT, MAX, first_line), b"{\"a\":1}");
+        assert_eq!(read(r, WAIT, MAX, End::Line(first_line)), b"{\"a\":1}");
     }
 
     #[test]
     fn a_line_past_the_bound_is_cut_there() {
         let r = Cursor::new(vec![b'x'; 3 * MAX]);
-        assert_eq!(read(r, WAIT, MAX, first_line).len(), MAX);
-        assert_eq!(read(Cursor::new(b"abcdef\n".to_vec()), WAIT, 4, first_line), b"abcd");
+        assert_eq!(read(r, WAIT, MAX, End::Line(first_line)).len(), MAX);
+        assert_eq!(read(Cursor::new(b"abcdef\n".to_vec()), WAIT, 4, End::Line(first_line)), b"abcd");
     }
 
     #[test]
     fn a_payload_read_to_its_bound_is_cut() {
-        assert!(cut(&read(Cursor::new(b"abcdef\n".to_vec()), WAIT, 4, first_line), 4));
-        assert!(!cut(&read(Cursor::new(b"abc\n".to_vec()), WAIT, 4, first_line), 4));
+        assert!(cut(&read(Cursor::new(b"abcdef\n".to_vec()), WAIT, 4, End::Line(first_line)), 4));
+        assert!(!cut(&read(Cursor::new(b"abc\n".to_vec()), WAIT, 4, End::Line(first_line)), 4));
     }
 
     #[test]
@@ -129,7 +206,7 @@ mod tests {
             Held(Some(b"{\"session_id\":\"s\"".to_vec())),
             Duration::from_millis(200),
             MAX,
-            first_line,
+            End::Line(first_line),
         );
         assert_eq!(got, b"{\"session_id\":\"s\"");
         assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
@@ -149,12 +226,118 @@ mod tests {
     #[test]
     fn nothing_past_the_bound_is_taken_from_the_pipe() {
         let taken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let got = read(Counted(Cursor::new(vec![b'x'; 20_000]), taken.clone()), WAIT, 4096, first_line);
+        let got = read(
+            Counted(Cursor::new(vec![b'x'; 20_000]), taken.clone()),
+            WAIT,
+            4096,
+            End::Line(first_line),
+        );
         assert_eq!((got.len(), taken.load(std::sync::atomic::Ordering::SeqCst)), (4096, 4096));
     }
 
     #[test]
     fn no_payload_is_an_empty_one() {
-        assert_eq!(read(Cursor::new(Vec::new()), WAIT, MAX, first_line), b"");
+        assert_eq!(read(Cursor::new(Vec::new()), WAIT, MAX, End::Line(first_line)), b"");
+    }
+
+    /// Gives its parts one read each, then EOF, and counts the bytes taken from it.
+    struct Parts(std::collections::VecDeque<Vec<u8>>, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Read for Parts {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(mut p) = self.0.pop_front() else { return Ok(0) };
+            let n = p.len().min(buf.len());
+            buf[..n].copy_from_slice(&p[..n]);
+            if n < p.len() {
+                self.0.push_front(p.split_off(n));
+            }
+            self.1.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+            Ok(n)
+        }
+    }
+
+    /// [`read`] of `parts` with [`End::Value`], and the bytes it took from them.
+    fn value_of(parts: &[&[u8]]) -> (Vec<u8>, usize) {
+        let taken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let r = Parts(parts.iter().map(|p| p.to_vec()).collect(), taken.clone());
+        let got = read(r, WAIT, MAX, End::Value);
+        (got, taken.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// `v` and then `tail`, one byte per read.
+    fn bytes_of(v: &str, tail: &str) -> Vec<Vec<u8>> {
+        v.bytes().chain(tail.bytes()).map(|b| vec![b]).collect()
+    }
+
+    /// #2340: a payload on one line reads as its value, without the newline or what follows.
+    #[test]
+    fn a_value_on_one_line_reads_without_its_newline() {
+        assert_eq!(value_of(&[b"{\"a\":1}\n{\"b\":2}\n"]).0, b"{\"a\":1}");
+    }
+
+    /// #2340: a pretty-printed payload, one member per line, reads whole: the read ends at its
+    /// close, not at its first newline.
+    #[test]
+    fn a_pretty_printed_value_reads_whole() {
+        let v = "{\n  \"session_id\": \"s1\",\n  \"tool_input\": {\n    \"task_id\": \"t1\"\n  }\n}";
+        assert_eq!(value_of(&[format!("{v}\n").as_bytes()]).0, v.as_bytes());
+    }
+
+    /// #2340: bytes after the value, a second value or text, are not in the payload, and nothing
+    /// after the read that holds the close is taken from the pipe.
+    #[test]
+    fn bytes_after_the_value_are_dropped_and_no_later_read_is_taken() {
+        for first in [&b"{\"a\":1} {\"b\":2}"[..], b"{\"a\":1}xyz"] {
+            assert_eq!(value_of(&[first, b"more"]), (b"{\"a\":1}".to_vec(), first.len()));
+        }
+    }
+
+    /// #2340: a close that arrives in a later read than the value's start reads whole.
+    #[test]
+    fn a_value_split_across_reads_reads_whole() {
+        assert_eq!(value_of(&[b"{\"a\":", b"1}", b"tail"]), (b"{\"a\":1}".to_vec(), 7));
+    }
+
+    /// #2340: text that is no JSON value ends the read at the read that shows it.
+    #[test]
+    fn text_that_is_no_value_ends_the_read() {
+        assert_eq!(value_of(&[b"x}", b"more"]), (b"x}".to_vec(), 2));
+    }
+
+    /// #2340: a pretty-printed value written one byte at a time parses, and the read stops at
+    /// its close: no byte after it is taken.
+    #[test]
+    fn a_pretty_printed_value_in_one_byte_reads_parses_and_stops_at_its_close() {
+        let v = format!(
+            "{{\n  \"session_id\": \"s1\",\n  \"m\": \"{}\",\n  \"o\": {{\"k\": 1}}\n}}",
+            "x".repeat(250)
+        );
+        let parts = bytes_of(&v, "\ntext after");
+        let (got, taken) = value_of(&parts.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        assert!(serde_json::from_slice::<serde_json::Value>(&got).is_ok());
+        assert_eq!((got, taken), (v.as_bytes().to_vec(), v.len()));
+    }
+
+    /// #2340: the reader's parses stay within [`BUDGET`]. One byte at a time, with a close brace
+    /// every 4 bytes, the parses pass it before the value closes: the reader then parses no more
+    /// and reads to EOF, and the parse at the end drops the bytes after the value.
+    #[test]
+    fn one_byte_reads_spend_the_parse_budget_then_read_to_the_end() {
+        let v = format!("{{\n\"a\": [\n{}{{}}\n]\n}}", "{},\n".repeat(1500));
+        let tail = "\ntext after";
+        let parts = bytes_of(&v, tail);
+        let (got, taken) = value_of(&parts.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        assert_eq!((got, taken), (v.as_bytes().to_vec(), v.len() + tail.len()));
+    }
+
+    /// #2340: an unclosed value longer than `max` is cut at `max`, and nothing past it is taken.
+    #[test]
+    fn an_unclosed_value_is_cut_at_the_bound() {
+        let taken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut p = b"{\"m\":\"".to_vec();
+        p.resize(20_000, b'x');
+        let got = read(Counted(Cursor::new(p), taken.clone()), WAIT, 4096, End::Value);
+        assert_eq!((got.len(), taken.load(std::sync::atomic::Ordering::SeqCst)), (4096, 4096));
+        assert!(cut(&got, 4096));
     }
 }

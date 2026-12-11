@@ -518,8 +518,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   dir is made 0700, and one found that is a link, another user's or open to others gets no
   write (`store::own_leaf`, #1921), and the board puts the first such folder on its footer,
   once per run (`hook::refused_dir`). The log is 0600 whatever the umask, a symlink in the
-  way is never followed, the payload is read for 2 s and 256 KB at most, and the hook always
-  exits 0. A `cockpit-tui` that cannot run the verb (missing, or older than the scripts)
+  way is never followed, the payload is read up to the close of its JSON value, on one line or
+  pretty-printed (#2340), for 2 s and 256 KB at most, and the hook always exits 0. A `cockpit-tui` that cannot run the verb (missing, or older than the scripts)
   writes nothing, and the hook says so on the client on each call in tmux.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check`'s `hooks` row warns
