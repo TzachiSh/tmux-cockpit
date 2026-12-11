@@ -504,17 +504,61 @@ since a hook that fails is skipped and the request would go out on the login
 (API types, http.fetch).
 
 What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
-awaited with a 1500 ms bound, on its own pane alone: `loaded` at the session's
-start into `@cockpit_bill_mod`, and into `@cockpit_bill_said` `on <account>`
+awaited with a 1500 ms bound, on its own pane alone. Into `@cockpit_bill_mod` it
+writes `loaded` at the first engine request its `http.fetch` hook gets, and
+`held` at the end of a main-loop turn the model answered when it has got none
+since the session started (#2331), and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
 agent-state takes no such name and writes nothing.
 
-A mark that agent-state did not write is said on the transcript through
-`$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
-like a system notice", dim and not sent to the model, which the debug log also
-has. It goes through `$.session.redact`, and names the mark's first word and its
-option, never the account or the why:
+The `loaded` write starts at the session's first engine request, and no request
+waits for it: the request goes on beside it. The main turn's end awaits it in
+`accountTurn` before anything else, so the mod's own turn end never reads past
+it. Auto mode's Stop hook reads the mark at that end too, and nothing orders it
+against the mod's `turn.complete`: the mark is in place for it when the write,
+bounded at 1500 ms, ends while the model answers that first request. Every
+engine request counts, `count_tokens` and a pane with no bill too: a pane on its
+login needs the mark, or its first switch restarts it. The write runs once a
+session, so an agent-state that fails or hangs holds up no request. Its failure
+goes to the debug log alone, and the main turn's end, after it awaits the write,
+tries it once more, never in a request path. A retry that fails too is said on
+the transcript, once per pane, with `So %N restarts on its next switch.` after
+its why, as a pane with no `loaded` mark restarts. A retry that writes the mark
+says nothing. A `held` comes only before that first request, which then writes
+`loaded`. The mod also keeps, per pane, whether its hook has got an engine
+request since the session's start. At a main turn's end (`turn.complete` with no
+`agentId`) on a pane that has got none, a turn the model answered
+(`TurnCompleteReason` `answer`, API types) writes `held`, from `accountTurn`
+alone, and agent-state then also unsets the pane's `@cockpit_bill`,
+`@cockpit_bill_file` and `@cockpit_bill_said`. A bill it drops is said on the
+transcript: `cockpit: %N's bill to <account> was dropped: Claude Code's built-in
+guard keeps the account mod off this pane's model requests, so they go on its
+login.` A read of the pane or the bill that fails there writes no mark and says
+`cockpit: the account mod wrote no mark at this turn's end: its read of the pane
+or the bill failed`, on the transcript once, then in the debug log. A turn that
+was interrupted, refused or ended on an error may have sent no request, and
+writes nothing. An answered turn may send none too: a `turn.step` hook can
+answer without the model (API types, `TurnCompleteFields.usage`), and no doc
+says whether a local command such as `/cost` ends a turn. So one engine request
+in the session keeps the pane `loaded`: such a turn after it writes nothing, and
+before it the claude has sent nothing, so the restart a `held` brings loses no
+conversation. `held` is the built-in guard's mark: where Claude Code's built-in
+guard loads, only its organization's mods get the engine's own requests
+(code.claude.com/docs/en/plugins/mods/reference.md, "Fields on Claude Code's own
+http.fetch requests"), so this mod's bill would change nothing. `turn.complete`
+still reaches the mod there: #2331 records a run with the guard seated, whose
+debug log has the mod's `turn.complete` and no `http.fetch` of it. The mark
+rests on a guess no doc states: a session's first turn the model answered sent
+at least one engine request. Claude Code 2.1.339's debug log shows one before
+each answered turn's end. A session start writes no mark, so a claude that has
+sent no request yet has none.
+
+A mark that agent-state did not write is said on the transcript, but for the
+`loaded` write's first try, through `$.ui.log`. The API types of Claude Code
+2.1.339 give that line as one "drawn like a system notice", dim and not sent to
+the model, which the debug log also has. It goes through `$.session.redact`, and
+names the mark's first word and its option, never the account or the why:
 
 - A run of agent-state that rejects: `cockpit: the account mod's <word> mark,
   <option>, was not written on %N: agent-state account-mod was refused, did not
@@ -535,17 +579,18 @@ option, never the account or the why:
 `register.js` does not catch what `accountStart` rejects with, so Claude Code
 reports that hook's failure by name (API types, the events' hook failures).
 
-A session start with no `TMUX_PANE` writes no `loaded` mark, and says
-`cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set` in the
+A session start with no `TMUX_PANE` says
+`cockpit: the account mod writes no mark: TMUX_PANE is not set` in the
 debug log alone, "nothing on screen" (API types, UiLogSink), as outside tmux no
 switch reaches the claude.
 
-A mark that was not written is tried again the next time it is due: `loaded`
-at the next session start, `on` and `refused` at the next request that writes
-them. Its failure is said on the transcript once per pane and mark word. Each
-failure after that goes to the debug log alone, until a write of that word
-succeeds on that pane. The debug log has every one of these lines, as the
-transcript's lines go there too (API types, UiLogSink).
+A mark that was not written is tried again the next time it is due: `loaded` at
+the next engine request, `held` at the next main turn's end that writes it, `on`
+and `refused` at the next request that writes them. Its failure is said on the
+transcript once per pane and mark word. Each failure after that goes to the
+debug log alone, until a write of that word succeeds on that pane. The debug log
+has every one of these lines, as the transcript's lines go there too (API types,
+UiLogSink).
 
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go
@@ -558,14 +603,16 @@ and a redacted name would no longer match its account.
 ## How it runs
 
 - `register.js` hooks `turn.complete`, and keeps no state between those events.
+  At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook
   starts the wake count through `wakes.js` and registers the send tool through
   `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
   `prompt.submit`, `session.load` and `session.end`, and keeps its queue
-  in a module variable. The start hook also awaits `account.js`'s `loaded`
-  mark, and `account.js` adds the account mod's `http.fetch` hook. `send.js`
-  adds the send tool's hook on `tool.run`,
+  in a module variable. The start hook also awaits `account.js`'s start, which
+  forgets the pane's engine requests and marks nothing, and `account.js` adds
+  the account mod's `http.fetch` hook. `send.js` adds the send tool's hook on
+  `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
   output.

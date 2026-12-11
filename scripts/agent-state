@@ -19,7 +19,7 @@
 #                                          pane's own done or error hook has run-shell run (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
 #                                          acct-note has run-shell run when the account closes
-#          agent-state account-mod <pane-id> loaded|on <account>|refused <account> <why>
+#          agent-state account-mod <pane-id> loaded|held|on <account>|refused <account> <why>
 #                                          what the account mod saw (#1817)
 #          agent-state dir <path> [pane-id]   <path> as the pane's folder set by hand, and its
 #                                          name published with it: cockpit-tui's workdir --set
@@ -118,9 +118,11 @@ account-auto|account-auto-all)
 # So does an answer tui_stale reads as a board older than the plugin, one with no --set (#2118).
 # Else the verb's stderr and exit are handed on: 2 and one line for a <path> that is not an
 # absolute path to a folder that is there, or holds a control character. It prints no stdout.
-# account-mod <pane> loaded|on <account>|refused <account> <why>: what the cockpit-events mod's
-# account module (mods/cockpit-events/hooks/account.js, #1817) saw, on that pane alone. loaded is
-# @cockpit_bill_mod: the mod loaded. on and refused are @cockpit_bill_said: a request went out on
+# account-mod <pane> loaded|held|on <account>|refused <account> <why>: what the cockpit-events mod's
+# account module (mods/cockpit-events/hooks/account.js, #1817) saw, on that pane alone. loaded and
+# held are @cockpit_bill_mod: the mod got the engine's requests, or Claude Code's built-in guard
+# keeps them from it (#2331). held also unsets the pane's bill, its file and what the mod said, as
+# no request goes out on that bill. on and refused are @cockpit_bill_said: a request went out on
 # the account's token, or the mod refused that token and why.
 # A word it does not know, a pane that is no pane id, an account name with a character accounts
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
@@ -131,15 +133,22 @@ account-mod)
     is_pane "$pane" || pane=
     case $am_acct in ''|*[!A-Za-z0-9_-]*) am_acct= ;; esac
     case $#:${3:-} in
-        3:loaded) am_opt=@cockpit_bill_mod am_val=$3 ;;
+        3:loaded|3:held) am_opt=@cockpit_bill_mod am_val=$3 ;;
         4:on) am_opt=@cockpit_bill_said am_val="on $am_acct" ;;
         5:refused) am_opt=@cockpit_bill_said am_val="refused $am_acct $5"
             case $5 in ''|*[[:cntrl:]]*) am_acct= ;; esac ;;
         *) am_opt= ;;
     esac
     if [ -z "$pane" ] || [ -z "$am_opt" ] || { [ $# -gt 3 ] && [ -z "$am_acct" ]; }; then
-        printf 'agent-state account-mod: usage: account-mod %%N loaded|on <account>|refused <account> <why>\n' >&2
+        printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>\n' >&2
         exit 1
+    fi
+    if [ "$am_val" = held ]; then
+        tmux set-option -p -t "$pane" "$am_opt" held \; \
+            set-option -pqu -t "$pane" @cockpit_bill \; \
+            set-option -pqu -t "$pane" @cockpit_bill_file \; \
+            set-option -pqu -t "$pane" @cockpit_bill_said
+        exit
     fi
     tmux set-option -p -t "$pane" "$am_opt" "$am_val"
     exit

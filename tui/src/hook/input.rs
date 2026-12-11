@@ -1,9 +1,11 @@
 //! The hook's payload, read under two bounds so no writer holds the hook (#320, #322, #746). At
 //! most `max` bytes, and what arrived within [`WAIT`]: a writer that sends neither the
 //! payload's end nor EOF is cut there, and the verb reads what came. A read error ends the payload
-//! as EOF does. Where the payload ends is its verb's [`End`]. A sub verb's ends at the close of
-//! its one JSON value, on one line or pretty-printed over several (#2340). acct-note's ends at its
-//! first newline ([`first_line`]), as the shell's `bound 2 head -n 1 | head -c 262144` read it.
+//! as EOF does. Where the payload ends is its verb's [`End`]. A sub verb's and `session`'s end at
+//! the close of the one JSON value, on one line or pretty-printed over several (#2340, #2112).
+//! acct-note's ends at its first newline ([`first_line`]), as the shell's
+//! `bound 2 head -n 1 | head -c 262144` read it. `session-id`'s ends at the newline after its ids
+//! (`super::session::ids_in`) until S2a-2 of #2112 removes the verb.
 //! Nothing past `max` is taken from the pipe: it stays for its writer, as bash's capped read left
 //! it (#1137). So the read takes stdin through a file of its own ([`stdin`]).
 use std::io::{ErrorKind, Read};
