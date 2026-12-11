@@ -3125,9 +3125,9 @@ note.
   except that `session` exits 1 with the reason on stderr for a payload that names no event, or
   an event other than `SessionStart`, `UserPromptSubmit` and `CwdChanged` (#2112). Since #2112
   `session` reads to the close of its JSON value, 256 KB at most, as the sub verbs do, and
-  `session-id` is gone at ABI 7, its read with it. Since #2112 `session` also exits 1 where a sub
-  verb does: a failed read of `@cockpit_trace` and the switches in a tmux pane, a value that names
-  no mode or no switch, and a clock before 1970 (the hook trace's section below).
+  `session-id` is gone at ABI 7. Since #2112 `session` also exits 1 where a sub verb
+  does: a failed read of `@cockpit_trace` and the switches in a tmux pane, a value that names no
+  mode or no switch, and a clock before 1970 (the hook trace's section below).
 - `session` is `agent-state session`'s work, moved: the session id, the folder and the
   transcript as pane options, with the same tmux calls in the same order
   (docs/states-and-hooks.md "Session identity"). Since #2112 the session plugin makes those calls
@@ -3138,8 +3138,8 @@ note.
 - The transcript's projects dir is the board's (#1623): `$CLAUDE_CONFIG_DIR/projects`, else
   `$HOME/.claude/projects`. With `CLAUDE_CONFIG_DIR` set and no HOME, the transcript is now
   saved, where `agent-state` refused it.
-- An id with a control byte inside is refused on `session` and on `Stop`. `review-gate` dropped
-  control bytes from the id before its test, so such an id could be saved.
+- An id with a control byte inside is refused on `session` and `Stop`. `review-gate` dropped control
+  bytes from the id before its test, so such an id could be saved.
 - A folder or a transcript path that is not UTF-8 is not saved. A hand-set `@cockpit_dir` that
   is not UTF-8 reads back with U+FFFD for each bad byte, and `@cockpit_dir_before` records it
   so: the board reads tmux as UTF-8 (`data::tmux`).
@@ -3159,10 +3159,10 @@ note.
   exits 0, 1 or 4. `scripts/agent-state` runs it through `hook_run` before it writes on its own
   pane, and writes nothing unless it exits 0. The poller's writes and a call for another pane ask
   nothing. `scripts/review-gate` runs it at its top. On 4 its Stop runs nothing. On a fault the
-  concession and the `/goal` rewake cap still run, and the drain and the ◆ wait for a Stop whose
-  launch answers. Since #2112 the session id is `sub-reconcile`'s, whose own gate answers for it.
-  `scripts/agent-context`, the status line, runs it before it writes on the pane (#2091), after it
-  reads its payload (#2115), and on 4 or a fault writes nothing on the pane and prints nothing.
+  concession and the `/goal` rewake cap still run, and the drain and the ◆ wait
+  for a Stop whose launch answers. `scripts/agent-context`, the status line, runs it before it
+  writes on the pane (#2091), after it reads its payload (#2115), and on 4 or a fault writes
+  nothing on the pane and prints nothing.
 - `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
   other exit, shown on each call in tmux. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
@@ -3207,8 +3207,8 @@ note.
   (`data::roll`), so one generation is kept. `sub-end` deletes the trace files nobody wrote for 7
   days, `*.jsonl` and `*.jsonl.1`, in every mode and with no tmux call of its own.
 - The ABI is checked per binary. A board built before this change answers ABI 5, so it refuses
-  every hook verb the scripts call with ABI 6: `launch`, `session`, `session-id` (gone since
-  #2112, at ABI 7), `acct-note` and the sub verbs. Each call exits 3. On each call in tmux, `hook_run` shows `tmux-cockpit:
+  every hook verb the scripts call with ABI 6: `launch`, `session`, `session-id`, `acct-note` and
+  the sub verbs. Each call exits 3. On each call in tmux, `hook_run` shows `tmux-cockpit:
   cockpit-tui hook <verb> exited 3; cockpit-tui is not on the plugin's hook ABI 6: run make tui`.
   The config load and `install.sh --check` say the same. Agent-state's hooks then write no pane
   state and no subagent log row, while the poller's writes go on. Such a board still meets

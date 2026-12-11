@@ -1039,13 +1039,14 @@ then runs the `session` plugin (`tui/src/hook/plugins/session.rs`, #2112), as it
 verbs' plugins, so `@cockpit_trace` and `@cockpit_plugin_session` hold for it (docs/configuration.md,
 "Hook trace" and "Plugin switches"). Its grant is the pane's options on these three events, and on
 `Stop`, which `agent-state sub-reconcile` hands it: a `Stop` saves `session_id` alone, by the same
-rules, and no folder or transcript (#2112). It writes on the pane only when `TMUX` is set too, as in
-a tmux pane, so a hook outside tmux reaches no server (#2069). With no state folder it still writes
-on the pane, and the hook writes no file and no trace line. Its one read of the pane's options
-carries the pane's own id, and it writes only when that id is the pane asked for: tmux answers that
-read for a pane it cannot find as for no pane (#2336). A read that fails, is cut (#707) or is of no
-pane writes nothing and is the plugin's fault, which the trace line names. It reads these fields of
-the hook payload and writes them with `set-option -p`, which does not expand formats:
+rules, and no folder or transcript (#2112). It
+writes on the pane only when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches
+no server (#2069). With no state folder it still writes on the pane, and the hook writes no file
+and no trace line. Its one read of the pane's options carries the pane's own id, and it writes only
+when that id is the pane asked for: tmux answers that read for a pane it cannot find as for no
+pane (#2336). A read that fails, is cut (#707) or is of no pane writes nothing and is the plugin's
+fault, which the trace line names. It reads these fields of the hook payload and writes them with
+`set-option -p`, which does not expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
@@ -1062,16 +1063,16 @@ one, so the new folder never sits beside the old id. A `SessionStart` that launc
 the one the pane holds (#2077). `SessionEnd` keeps `@cockpit_session`, so `claude --resume` in
 the pane that ran that session carries the same id, and its `cwd` is the folder claude was
 started in, where `--resume` found the session. So a pane whose id was saved with no folder gets
-one at the next launch of claude in it. Such an id was saved before `@cockpit_resume_dir` existed,
-by a `Stop` first (it drops the option and writes none), or with a `cwd` the hook refused.
-`compact`, a prompt and a cd leave the folder, as their `cwd` follows
+one at the next launch of claude in it. Such an id was saved before `@cockpit_resume_dir`
+existed, by a `Stop` first (it drops the option and writes none), or with
+a `cwd` the hook refused. `compact`, a prompt and a cd leave the folder, as their `cwd` follows
 the agent. A new `session_id`, and a launch with a valid folder, also run `@cockpit_layout_bump`,
 the event bump the `window-linked` and `after-split-window` hooks run, so the session is in a
 layout save a second later (docs/tui.md "Layout saves"). A prompt, a cd or a `compact` in the
 same session runs none. The bump is in cockpit-tui's hook, the one place that decides an id is
 new or claude launched, and is its last write. It comes after `@cockpit_resume_dir`, so the save
-keeps that folder even when the hook stalls past that second. A `Stop`'s save (below) runs the
-bump too. A missing or refused field leaves the option as it was. The reader
+keeps that folder even when the hook stalls past that second. The save at `Stop`
+(below) runs the bump too. A missing or refused field leaves the option as it was. The reader
 (`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
@@ -1120,11 +1121,12 @@ missing, stale or on another hook ABI gets an empty status line, with no context
 title, until the binary is fixed, and `hook_run` says why on the client at each render in tmux. A
 wrapped one still shows the user's own line (#2115). The hooks stop the same way.
 
-`hook session` and `hook sub-reconcile` read the payload up to the close of its JSON value, on
-one line or several, and 256 KB at most, as every typed verb reads one (#2340, #2112).
-`UserPromptSubmit` carries the whole prompt. `review-gate` reads the `Stop` payload's whole
-line with `head`, for the `background_tasks` after the final message. Claude sends the ids
-first. One past the cap, or cut by it, is skipped and the old value stays. The hook checks
+`hook session` reads the payload up to the close of its JSON value, on one line or several, and
+256 KB at most, as every typed verb reads one (#2340, #2112). `UserPromptSubmit` carries the
+whole prompt. `review-gate` reads the `Stop` payload's whole line with `head`, for the
+`background_tasks` after the final message, and `hook sub-reconcile` reads it as `hook session`
+does (#2112). Claude sends the ids first. One past the cap, or cut by it, is skipped and the old
+value stays. The hook checks
 the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with, else
 `~/.claude` under its HOME, by the reader's rule (#1623). With `CLAUDE_CONFIG_DIR` set the hook
 needs no HOME (#1624). The reader

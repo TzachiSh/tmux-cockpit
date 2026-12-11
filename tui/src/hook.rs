@@ -1,10 +1,10 @@
 //! The Claude Code hooks' verbs (epic #1618). `hook_run` in `scripts/lib/tui.sh`, the thin entry,
-//! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far are
-//! agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), agent-context's
+//! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far
+//! are agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), agent-context's
 //! `acct-note`, which keeps each account's newest reading (#1603), the session's id, folder and
-//! transcript as pane options: agent-state's `session`, and Stop's `sub-reconcile` for the id alone
-//! ([`session`], #1624, #2112), and `launch`, which agent-state, review-gate and agent-context run
-//! before they write on the pane (#1992, #2091). `--abi` alone is what the config load asks.
+//! transcript as pane options: agent-state's `session` and, for Stop's id, `sub-reconcile`
+//! ([`session`], #1624), and `launch`, which agent-state, review-gate and agent-context run before
+//! they write on the pane (#1992, #2091). `--abi` alone is what the config load asks.
 //!
 //! Every verb but `acct-note` first asks how the claude above the hook was started (`gate`): a
 //! nested claude's hook does nothing and exits 4 (#1750, #1992).
@@ -27,8 +27,8 @@
 //! ([`plugin::Switch`]). A call also appends one line to the hook's `trace/` folder when
 //! `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux pane reads both with one tmux call.
 //! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
-//! account, after tmux names that account. The session plugin writes tmux options, not
-//! files, by the rules [`session`] holds.
+//! account, after tmux names that account. The session plugin writes tmux options,
+//! not files, by the rules [`session`] holds.
 use crate::data::{Launch, global_options};
 use std::io::Write;
 use std::time::{Instant, SystemTime};
@@ -127,10 +127,10 @@ impl Verb {
     }
 }
 
-/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`, which
-/// keeps a pane's reading for its account (#1603), or `launch`, the gate alone, which agent-state
-/// and review-gate run before they write on the pane (#1992). None takes an argument: the pane
-/// comes in TMUX_PANE.
+/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`,
+/// which keeps a pane's reading for its account (#1603), or
+/// `launch`, the gate alone, which agent-state and review-gate run before they write on the pane
+/// (#1992). None takes an argument: the pane comes in TMUX_PANE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Sub(Verb),
@@ -230,15 +230,16 @@ fn ends(done: Result<(), String>) -> Exit {
     }
 }
 
-/// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its work.
-/// `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
+/// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
+/// work. `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
 /// `session`'s too, is typed ([`event::read`]), `session`'s by the event it names, and one that
 /// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
-/// its trace line counts its time from the edge's start, so the payload read is in it. The session
-/// plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside
-/// tmux reaches no server (#2069). `acct-note` plans its writes and makes them in the hook's
-/// folders ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value,
-/// on one line or several (#2340, #2112).
+/// its trace line counts its time from the edge's start, so the payload read is in it. The
+/// session plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook
+/// outside tmux reaches no server (#2069).
+/// `acct-note` plans its writes and makes them in the hook's folders
+/// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
+/// line or several (#2340, #2112).
 /// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();

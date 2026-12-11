@@ -31692,21 +31692,17 @@ is "the poller's write for the pane in TMUX_PANE asks no launch (#1992)" "" \
     "$(grep '^hook ' "$SSD/tui.log")"
 tmux kill-pane -t "$SSQ"
 unset -f ss_hooks
-# #2112: Stop's session id is the session plugin's, under agent-state sub-reconcile, by the rule
-# agent-state session keeps (#1624). review-gate saves none.
-ss_rec() {                    # <session_id> [notmux]: one Stop through sub-reconcile, on $SSP
-    local t=(TMUX="$SSTM")
-    [ -z "${2:-}" ] || t=(-u TMUX)
-    printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
-        "$1" "$SSROOT/-p/$1.jsonl" "$SSD" hook_event_name stop_hook_active |
-        env "${t[@]}" HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
-        "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
-}
-ss_rec $SSU1
+# #2112: agent-state sub-reconcile saves Stop's session id, under the session plugin's Stop grant.
+printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' $SSU1 |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
 is "Stop's sub-reconcile saves a session id the pane has not saved (#2112)" "$SSU1" \
     "$(ss_opt session)"
 ss_clear
-ss_rec "${SSU1:0:8}$(printf '\001')${SSU1:8}"
+printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' \
+    "${SSU1:0:8}$(printf '\001')${SSU1:8}" |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
 is "Stop's sub-reconcile saves no session_id with a control byte inside: none is stripped (#1624)" \
     "" "$(ss_opt session)"
 ss_clear
@@ -31716,13 +31712,18 @@ ss_clear
 for o in dir cwd resume_dir dir_before; do tmux set-option -pu -t "$SSP" "@cockpit_$o"; done
 tmux set-option -p -t "$SSP" @cockpit_session $SSU1
 tmux set-option -p -t "$SSP" @cockpit_transcript "$SSROOT/-p/$SSU1.jsonl"
-ss_rec $SSU2
+printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
+    $SSU2 "$SSROOT/-p/$SSU2.jsonl" "$SSD" hook_event_name stop_hook_active |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
 is "a new id at Stop is saved alone and drops the old transcript: no folder or record (#2112)" \
     "$SSU2|||||" "$(for o in session transcript dir cwd resume_dir dir_before; do
         printf '%s|' "$(ss_opt "$o")"; done | sed 's/|$//')"
 ss_clear
 # #2069: a Stop with the pane in TMUX_PANE and no TMUX, as outside tmux, saves no id.
-ss_rec $SSU2 notmux
+printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' $SSU2 |
+    env -u TMUX HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
 is "Stop's sub-reconcile with TMUX_PANE and no TMUX saves no session id (#2069)" "" \
     "$(ss_opt session)"
 ss_clear

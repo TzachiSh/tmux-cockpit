@@ -3,11 +3,11 @@
 //! SessionStart, UserPromptSubmit and CwdChanged, typed by the event it names
 //! ([`super::event::read`], #2112). `sub-reconcile` takes the id alone from Stop's. Both go through
 //! the session plugin under the dispatcher ([`super::plugins`]), which reads and plans with
-//! [`READ`], [`had`], [`seen`] and [`calls`]. Every value is untrusted: each is checked, then set
-//! with `set-option -p`, which expands no format, in a call of its own. The pane comes in
-//! TMUX_PANE, which each thin entry sets, and the verbs write on it only in a tmux pane, with TMUX
-//! set too ([`super::env::Env::tmux_pane`], #2069). A nested claude's hook never gets here: the
-//! hook's gate stops it first (#1750, #1992).
+//! [`READ`], [`had`], [`seen`] and [`calls`]. Every value is
+//! untrusted: each is checked, then set with `set-option -p`, which expands no format, in a call
+//! of its own. The pane comes in TMUX_PANE, which each thin entry sets, and the verbs write on it
+//! only in a tmux pane, with TMUX set too ([`super::env::Env::tmux_pane`], #2069). A nested
+//! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
 use super::event::{Body, HookEvent};
 use std::path::Path;
 
