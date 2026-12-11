@@ -1,12 +1,14 @@
 //! agent-state session and review-gate's Stop: the pane's session id, its folder and its
 //! transcript as pane options (#302, #312, #323, #1691, #1624). `session` takes all three from
 //! the payload of SessionStart, UserPromptSubmit and CwdChanged, typed by the event it names
-//! ([`super::event::session`], #2112). `session-id` takes the id alone, from review-gate's Stop,
-//! with a reader of its own ([`seen_id`]). Every value is untrusted: each is checked, then set with
-//! `set-option -p`, which expands no format, in a call of its own. The pane comes in TMUX_PANE,
-//! which each thin entry sets, and the verbs write on it only in a tmux pane, with TMUX set too
-//! ([`super::env::Env::tmux_pane`], #2069). A nested claude's hook never gets here: the hook's
-//! gate stops it first (#1750, #1992).
+//! ([`super::event::read`], #2112), through the session plugin under the dispatcher
+//! ([`super::plugins`]), which reads and plans with [`READ`], [`had`], [`seen`] and [`calls`].
+//! `session-id` takes the id alone, from review-gate's Stop, with a reader of its own
+//! ([`seen_id`]) and its own read and writes ([`run`]), until S2a-2 of #2112. Every value is
+//! untrusted: each is checked, then set with `set-option -p`, which expands no format, in a call
+//! of its own. The pane comes in TMUX_PANE, which each thin entry sets, and the verbs write on it
+//! only in a tmux pane, with TMUX set too ([`super::env::Env::tmux_pane`], #2069). A nested
+//! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
 use super::event::{Body, HookEvent};
 use std::path::Path;
 
@@ -44,7 +46,8 @@ pub struct Seen {
 /// The ids and the folder in `ev`, `session`'s typed payload, under the config dir `config`
 /// ([`crate::data::config_dir_for`]). One of two readers of a payload's session id: the other is
 /// [`seen_id`], `session-id`'s, which S2a-2 of #2112 removes when Stop's save moves into the
-/// session plugin. Another event's body, which [`super::event::session`] never gives, sees nothing.
+/// session plugin. Another event's body, which [`super::event::read`] never gives for `session`,
+/// sees nothing.
 pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
     let (cwd, new_cwd, tp, launch) = match &ev.body {
         Body::SessionStart(e) => (e.cwd, None, e.transcript_path, matches!(e.source, Some("startup" | "resume"))),
@@ -193,10 +196,11 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     c
 }
 
-/// A verb at the edge, `s` what its payload holds: the pane's read, then the writes. No pane, as
-/// out of a tmux pane, a failed or cut read, or a read of no pane, as of one that is gone, writes
-/// nothing: the next hook does. A write that fails is dropped, as a hook's write always was.
-pub fn run(s: &Seen, pane: Option<&str>, full: bool) -> Result<(), String> {
+/// `session-id` at the edge, `s` what its payload holds: the pane's read, then the id's writes.
+/// No pane, as out of a tmux pane, a failed or cut read, or a read of no pane, as of one that is
+/// gone, writes nothing: the next hook does. A write that fails is dropped, as a hook's write
+/// always was. S2a-2 of #2112 removes it with the verb.
+pub fn run(s: &Seen, pane: Option<&str>) -> Result<(), String> {
     let Some(pane) = pane else { return Ok(()) };
     let Some(h) = crate::data::tmux(&["display-message", "-p", "-t", pane, READ])
         .as_deref()
@@ -205,7 +209,7 @@ pub fn run(s: &Seen, pane: Option<&str>, full: bool) -> Result<(), String> {
         return Ok(());
     };
     let folder = |d: &str| crate::data::folder_name(d, s.tp.as_deref());
-    for c in calls(pane, s, &h, full, &folder) {
+    for c in calls(pane, s, &h, false, &folder) {
         crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
     }
     Ok(())
@@ -243,9 +247,10 @@ mod tests {
         assert_eq!(json_str(br#"{"b":"x"}"#, "a"), None);
     }
 
-    /// `session`'s payload `p` typed ([`super::super::event::session`]), then what [`seen`] takes.
+    /// `session`'s payload `p` typed ([`super::super::event::read`]), then what [`seen`] takes.
     fn typed(p: &str, config: Option<&Path>) -> Seen {
-        seen(&super::super::event::session(p.as_bytes()).expect("the payload types"), config)
+        let ev = super::super::event::read(super::super::Verb::Session, p.as_bytes()).expect("the payload types");
+        seen(&ev, config)
     }
 
     /// What the edge reads for `session-id`: the payload's first [`CAP`] bytes, up to the newline

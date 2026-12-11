@@ -241,8 +241,8 @@ fn caller(w: &dyn World, given: &str) -> Result<String, String> {
     Ok(me)
 }
 
-/// The pane a run is in: `$TMUX` names its server, `$TMUX_PANE` the pane. A hook's sub verb asks
-/// it too ([`crate::hook`], #2119).
+/// The pane a run is in: `$TMUX` names its server, `$TMUX_PANE` the pane. A hook's dispatched
+/// verb, a sub verb or `session`, asks it too ([`crate::hook`], #2119, #2112).
 pub(crate) fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, String> {
     match (tmux, pane) {
         (Some(t), Some(p)) if !t.is_empty() && crate::panel::is_pane(p) => Ok(p.to_string()),

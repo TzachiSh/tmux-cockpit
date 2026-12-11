@@ -32181,8 +32181,10 @@ is "no pane: exit 0, nothing printed" "0:" \
    "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE TMUX="$SCTM" \
        "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
 # #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's read
-# carries the pane's id. A gone pane costs that one read and no write: each call is logged here.
-# The payload's new session id would plan the layout bump's run-shell too, were the read taken.
+# carries the pane's id. A gone pane costs that one read and no write, beside the dispatcher's read
+# of the switches (#2112): each call is logged here. The switches' read holds a newline in each of
+# its formats, so it spans lines, and the count is of the lines that start a call, "-u ". The
+# payload's new session id would plan the layout bump's run-shell too, were the read taken.
 SCG=$(mktmpd); : > "$SCG/calls"
 cat > "$SCG/tmux" <<SCGEOF
 #!/bin/sh
@@ -32194,7 +32196,7 @@ sc_o=$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s
     COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
     "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
 is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
-    "0:|1|1|0|0" "$sc_o|$(wc -l < "$SCG/calls" | tr -d ' ')|$(
+    "0:|2|1|0|0" "$sc_o|$(grep -c '^-u ' "$SCG/calls")|$(
         grep -c -F 'display-message -p -t %999999 ' "$SCG/calls")|$(
         grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
 rm -rf "$SCG"; unset sc_o
@@ -32204,6 +32206,14 @@ printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "
         "$DIR/scripts/agent-state" session "$SCP" )
 is "a pane in TMUX_PANE with no TMUX, as outside tmux: nothing saved (#2069)" "|" \
     "$(sc_dir)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
+# #2112: with no state folder, no HOME and no XDG_STATE_HOME, the session plugin still runs: its
+# pane writes need no folder (Q11 of the S2 plan), and only the hook's files are skipped.
+sc_clear
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
+    ( cd "$SCD" && env -u HOME -u XDG_STATE_HOME -u CLAUDE_CONFIG_DIR TMUX="$SCTM" \
+        "$DIR/scripts/agent-state" session "$SCP" )
+is "no HOME and no XDG_STATE_HOME: the session id is still saved (#2112)" "$SCU2" \
+    "$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
 sc_clear; sc "$SCD/a"
 is "the pane's state is untouched" "" "$(tmux show-option -pqv -t "$SCP" @panestate)"
 is "tmux-review --dir follows the saved tree" "$SCD/a" \
@@ -32350,7 +32360,8 @@ is "#2118: a board that answers workdir --set with its old usage says run make t
     "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|2,2" "$sc_end9|$?|$sc_o|$(sc_board)"
 rm -rf "$SCF"; unset -f sc_endf sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call, so a prompt makes as many tmux calls as
-# before: the one read where nothing moved, the read and two writes where it moved.
+# before: the pane read where nothing moved, the read and two writes where it moved. Each also
+# makes the dispatcher's read of the switches (#2112).
 SCN=$(mktmpd)
 cat > "$SCN/tmux" <<SCNEOF
 #!/bin/sh
@@ -32366,7 +32377,7 @@ sc_calls() {                  # <cwd>: how many tmux calls one prompt there make
     wc -l < "$SCN/calls" | tr -d ' '
 }
 sc_clear; sc "$SCD/a"
-is "#2116: a prompt makes one tmux call where it was and three where it moved, as before" "1 3" \
+is "#2116: a prompt makes two tmux calls where it was and four where it moved (#2112)" "2 4" \
     "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read

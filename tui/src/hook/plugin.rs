@@ -1,28 +1,32 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes and no wake. The scopes are what subagent-log and wake use
-//! (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not
+//! and keeps none of its writes and no wake. The scopes are what subagent-log, session and wake
+//! use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not
 //! run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is kept and its
 //! wake is dropped (#2119, #2255). The trace line names either switch ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
+use std::path::Path;
 
 /// Where a plugin may write, and what a record keeps or drops ([`super::dispatch::Ran`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// One of the hook's folders in the state folder's `tmux-cockpit/`.
     Files(Dir),
+    /// The options of the hook's own pane, set with `set-option -p` on it (#2112).
+    PaneOpts,
     /// The board's wake (#2112 goal 3): a byte to each poller's FIFO, through
     /// [`crate::push::poke`] (#2255).
     Board,
 }
 
 impl Scope {
-    /// Its name in the trace line: the folder's, or `board`.
+    /// Its name in the trace line: the folder's, `pane` or `board`.
     pub fn name(self) -> &'static str {
         match self {
             Scope::Files(d) => d.name(),
+            Scope::PaneOpts => "pane",
             Scope::Board => "board",
         }
     }
@@ -49,6 +53,11 @@ impl Grant {
     /// Whether the grant's caps hold `op`: its folder is one they name.
     pub fn holds(&self, op: &Op) -> bool {
         self.caps.contains(&Cap::State(Scope::Files(op.dir())))
+    }
+
+    /// Whether the grant's caps hold writes on the pane's options.
+    pub fn sets(&self) -> bool {
+        self.caps.contains(&Cap::State(Scope::PaneOpts))
     }
 
     /// Whether the grant's caps hold the board's wake.
@@ -101,17 +110,25 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
     })
 }
 
-/// What a plugin hands back for one event: the writes it plans in the hook's folders, and whether
-/// it asks the board's wake.
+/// What a plugin hands back for one event: the writes it plans in the hook's folders, the tmux
+/// calls it plans on the pane's options, each an argv, and whether it asks the board's wake.
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
+    pub tmux: Vec<Vec<String>>,
     pub wake: bool,
 }
 
-/// What a plugin reads beside the payload: the unix second of the call.
-pub struct Ctx {
+/// What a plugin reads beside the payload: the unix second of the call, the pane the hook runs in
+/// when it runs in a tmux pane ([`super::env::Env::tmux_pane`]), Claude Code's config dir, and
+/// tmux's answer to the plugin's pane read ([`Plugin::reads`]). That answer is none when the
+/// plugin names no read, there is no pane, or tmux did not answer.
+#[derive(Clone, Copy)]
+pub struct Ctx<'a> {
     pub now: u64,
+    pub pane: Option<&'a str>,
+    pub config: Option<&'a Path>,
+    pub said: Option<&'a str>,
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans
@@ -123,6 +140,12 @@ pub trait Plugin: Sync + RefUnwindSafe {
     fn name(&self) -> &'static str;
     fn grants(&self) -> &'static [Grant];
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()>;
+
+    /// The format of the plugin's read of the pane, one `display-message -p` the dispatcher makes
+    /// before its `on` when the hook runs in a tmux pane. None, the default, reads nothing.
+    fn reads(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 #[cfg(test)]

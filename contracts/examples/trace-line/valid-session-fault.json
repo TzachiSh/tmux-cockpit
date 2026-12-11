@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "at": "2026-12-06T05:05:57Z",
+  "session": "3fd5f063a82e4ed99645b1d2864fe1a3",
+  "pane": "%5",
+  "event": "SessionStart",
+  "cut": false,
+  "us": 2410,
+  "tmux_calls": 2,
+  "plugins": [
+    { "name": "session", "us": 3, "effects": [], "dropped": [], "fault": { "kind": "error" } }
+  ]
+}

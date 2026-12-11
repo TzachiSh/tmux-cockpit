@@ -24,6 +24,9 @@ impl Plugin for Wake {
     }
 
     fn on(&self, _: &HookEvent, _: &Ctx) -> Result<Effects, ()> {
-        Ok(Effects { files: vec![], wake: true })
+        Ok(Effects {
+            wake: true,
+            ..Effects::default()
+        })
     }
 }
