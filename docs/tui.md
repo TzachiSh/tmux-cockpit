@@ -2936,7 +2936,8 @@ note.
   nothing on stdout and exits 0 whatever the payload, but for one whose `hook_event_name`
   names another event. That one writes nothing and exits 1 with both names on stderr (#2119).
   So does a call in a tmux pane whose read of `@cockpit_trace` and the plugin switches fails, or
-  names no mode or no switch (the hook trace's section below).
+  names no mode or no switch (the hook trace's section below), and since #2112 a call whose clock
+  is before 1970.
 - `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
   docs/review.md), and every list nobody has written in 7 days, when `writes/` is a private
   folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
@@ -3124,7 +3125,9 @@ note.
   except that `session` exits 1 with the reason on stderr for a payload that names no event, or
   an event other than `SessionStart`, `UserPromptSubmit` and `CwdChanged` (#2112). Since #2112
   `session` reads to the close of its JSON value, 256 KB at most, as the sub verbs do, and
-  `session-id` alone keeps the read above.
+  `session-id` alone keeps the read above. Since #2112 `session` also exits 1 where a sub verb
+  does: a failed read of `@cockpit_trace` and the switches in a tmux pane, a value that names no
+  mode or no switch, and a clock before 1970 (the hook trace's section below).
 - `session` is `agent-state session`'s work, moved: the session id, the folder and the
   transcript as pane options, with the same tmux calls in the same order
   (docs/states-and-hooks.md "Session identity"). Since #2112 the session plugin makes those calls
@@ -3164,32 +3167,37 @@ note.
 
 ### Contract changes for the hook trace (#2119, epic #2112)
 
-- The hook ABI is 6, from 5. A `sub-*` verb appends one line to `trace/<session_id>.jsonl` in the
-  hook's folders, after the writes the grants allow, as `@cockpit_trace` asks: `errors`, its
-  default, for a call whose plugin fails, panics or plans a write beyond its grant, `on` for every
-  call, `off` for none. A verb whose plugin faults is done: it exits 0 and prints nothing, so its
-  line is the fault's one record. With `off`, or when no line is written (no state folder, a
-  session id that is no UUID, a `trace/` the store refuses), the fault leaves no sign but the
-  board's `✕ hooks:` note on a refused `trace/`.
-- In a tmux pane, TMUX set and TMUX_PANE a pane id, a sub verb reads `@cockpit_trace` and each
-  plugin's `@cockpit_plugin_<name>` with one tmux call, `show-options -gq -F`, once it has a state
-  folder and before any plugin runs. A read that fails, a mode other than `off`, `on` and
-  `errors`, or a switch other than `on`, `off` and `observe`, fails the call with exit 1 and why on
-  stderr: no plugin runs and nothing is written. Outside a pane it makes no tmux call, the mode is
-  `errors` and every switch `on`.
+- The hook ABI is 6, from 5. A `sub-*` verb, and since #2112 `session`, appends one line to
+  `trace/<session_id>.jsonl` in the hook's folders, after the writes the grants allow, as
+  `@cockpit_trace` asks: `errors`, its default, for a call whose plugin fails, panics or plans a
+  write beyond its grant, `on` for every call, `off` for none. A verb whose plugin faults is
+  done: it exits 0 and prints nothing, so its line is the fault's one record. With `off`, or when
+  no line is written (no state folder, a session id that is no UUID, a `trace/` the store
+  refuses), the fault leaves no sign but the board's `✕ hooks:` note on a refused `trace/`. A clock before 1970 fails the call with exit 1
+  before any read, and nothing is written, as the line's `at` could not be (#2112).
+- In a tmux pane, TMUX set and TMUX_PANE a pane id, a dispatched verb, a sub verb or since #2112
+  `session`, reads `@cockpit_trace` and each plugin's `@cockpit_plugin_<name>` with one tmux
+  call, `show-options -gq -F`, before any plugin runs, with a state folder or without one
+  (#2112). A read that fails, a mode other than `off`, `on` and `errors`, or a switch other than
+  `on`, `off` and `observe`, fails the call with exit 1 and why on stderr: no plugin runs and
+  nothing is written. Outside a pane it makes no tmux call, the mode is `errors` and every switch
+  `on`.
 - An `off` plugin does not run. Its entry in the line holds `"switch": "off"`, `us` 0, empty
   `effects` and `dropped`, and no fault. An observed one runs under a grant that holds no write
-  and no wake, so each folder it planned is in its `dropped`, then `board` for a wake it asked
-  (#2255). Its entry holds `"switch": "observe"`, and under `errors` its call leaves a line. An
-  `on` plugin's entry has no `switch`. The ABI stays 6: the scripts call nothing new.
+  and no wake, so each folder it planned is in its `dropped`, then `pane` for pane writes it
+  planned (#2112), then `board` for a wake it asked (#2255). Its entry holds
+  `"switch": "observe"`, and under `errors` its call leaves a line. An `on` plugin's entry has no
+  `switch`. The ABI stays 6: the scripts call nothing new.
 - The line's `schema_version` is 2, as the `switch` key (#2119) and `board` in `effects` and
-  `dropped` (#2255) are new. Lines of version 1, without either, were written by 0.8.5-rc.3,
-  and no shipped reader reads them.
+  `dropped` (#2255) are new. `pane` there and the events SessionStart, UserPromptSubmit and
+  CwdChanged join version 2 too (#2112), as no release writes 2 yet. Lines of version 1, without
+  the switch or `board`, were written by 0.8.5-rc.3, and no shipped reader reads them.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
   crate's `src/`. `tmux_calls` is 1 for a call that read `@cockpit_trace` and the switches, and 0
-  for one that did not.
+  for one that did not. Since #2112 it also counts each plugin's pane read and each pane write
+  the call makes after its line.
 - `trace/` is a hook folder like the other three: made 0700, its files 0600, and one that is a
   link, another user's or open to others gets no line. The board's `✕ hooks:` note names it too.
   A file past `LOG_CAP`, 1 MiB, moves to its name with `.1` added, by tui.log's rotation
