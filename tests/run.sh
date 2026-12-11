@@ -3982,7 +3982,7 @@ is "a Stop with a 10 KB final message still saves the session id and flags ◆" 
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 # A #707 cut empties every expansion after it, the \037s kept. This tmux keeps the first
-# RG_CUT fields of hook session-id's display-message read, whose fourth and last is its
+# RG_CUT fields of hook session-id's display-message read, whose fifth and last is its
 # whole-read test (#1624): a read not whole saves no session, so it drops no transcript either.
 RGIKD=$(mktmpd)
 cat > "$RGIKD/tmux" <<RGIKEOF
@@ -3993,7 +3993,7 @@ case "\$*" in *display-message*cockpit_session*) ;; *) exec "$SHIM/tmux" "\$@" ;
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 RGIKEOF
 chmod +x "$RGIKD/tmux"
-for rgi_k in 1 2 3; do
+for rgi_k in 1 2 3 4; do
     rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"
     RG_PRE="PATH=$(printf '%q' "$RGIKD"):\$PATH RG_CUT=$rgi_k " rg_run "$RGIF"
     is "a Stop whose read is cut after field $rgi_k saves no session, keeps the transcript" \
@@ -31995,9 +31995,24 @@ is "no payload: exit 0, nothing printed, nothing saved" "0:." \
 is "no pane: exit 0, nothing printed" "0:" \
    "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE TMUX="$SCTM" \
        "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
-is "a pane that is gone: exit 0, nothing printed" "0:" \
-   "$(printf '{"cwd":"%s"}\n' "$SCD/a" | TMUX="$SCTM" "$DIR/scripts/agent-state" session %999999 \
-       2>&1; echo "$?:")"
+# #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's read
+# carries the pane's id. A gone pane costs that one read and no write: each call is logged here.
+# The payload's new session id would plan the layout bump's run-shell too, were the read taken.
+SCG=$(mktmpd); : > "$SCG/calls"
+cat > "$SCG/tmux" <<SCGEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SCG/calls"
+exec "$SHIM/tmux" "\$@"
+SCGEOF
+chmod +x "$SCG/tmux"
+sc_o=$(printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
+    COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
+    "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
+is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
+    "0:|1|1|0|0" "$sc_o|$(wc -l < "$SCG/calls" | tr -d ' ')|$(
+        grep -c -F 'display-message -p -t %999999 ' "$SCG/calls")|$(
+        grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
+rm -rf "$SCG"; unset sc_o
 sc_clear
 printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" | ( cd "$SCD" &&
     env -u CLAUDE_CONFIG_DIR -u TMUX HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
@@ -32169,7 +32184,8 @@ is "#2116: a prompt makes one tmux call where it was and three where it moved, a
     "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read
-# not whole writes nothing; the next whole hook records the hand-set dir.
+# not whole writes nothing, read right after it: a later whole hook would write the same options
+# either way. Then the next whole hook records the hand-set dir.
 SCKD=$(mktmpd)
 cat > "$SCKD/tmux" <<SCKEOF
 #!/bin/sh
@@ -32179,15 +32195,17 @@ case "\$*" in *display-message*cockpit_dir_before*) ;; *) exec "$SHIM/tmux" "\$@
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 SCKEOF
 chmod +x "$SCKD/tmux"
-for k in 1 2 3; do
+for k in 1 2 3 4; do
     sc_clear; sc_hand "$SCD/w"
     printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
         ( cd "$SCD" && PATH="$SCKD:$PATH" SC_CUT=$k env -u CLAUDE_CONFIG_DIR \
             HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
+    sc_cut_got="$(sc_all)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
     sc "$SCD/a"; sc_end
     is "a read cut after field $k records nothing, and the next hook records the hand-set dir" \
-        "$SCD/w::" "$(sc_all)"
+        "$SCD/w::||$SCD/w::" "$sc_cut_got|$(sc_all)"
 done
+unset sc_cut_got
 rm -rf "$SCKD"
 is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
