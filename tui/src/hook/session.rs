@@ -265,7 +265,12 @@ mod tests {
 
     /// What the edge reads: the payload's first [`CAP`] bytes, up to the newline after the ids.
     fn capped(p: Vec<u8>) -> Vec<u8> {
-        super::super::input::read(std::io::Cursor::new(p), super::super::input::WAIT, CAP, ids_in)
+        super::super::input::read(
+            std::io::Cursor::new(p),
+            super::super::input::WAIT,
+            CAP,
+            super::super::input::End::Line(ids_in),
+        )
     }
 
     #[test]

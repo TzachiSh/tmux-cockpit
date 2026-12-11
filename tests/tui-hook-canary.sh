@@ -64,12 +64,15 @@ line=$(trace "$st/a")
 [[ $line =~ $tre ]] || fail "the binary left [$line] in trace/$sid.jsonl, want the canary's"
 
 # The binary again in pane %5, TMUX still unset, so it reads no @cockpit_trace, on a payload of
-# input::MAX bytes, 262144 (tui/src/hook/input.rs): the ids first, then spaces to the bound and no
-# newline, so the read stops at its bound with nothing left in the pipe. Its line must name the
-# pane and the cut, and match tre with those two keys.
-printf -v pad '%*s' $((262144 - ${#pay})) ''
-err=$(printf '%s' "$pay$pad" | run TMUX_PANE=%5 XDG_STATE_HOME="$st/c" "$exe" hook \
-    --abi "$HOOK_ABI" sub-start 2>&1 > /dev/null)
+# input::MAX bytes, 262144 (tui/src/hook/input.rs), with nothing left in the pipe. Its one value
+# runs past the bound: the ids first, then a string member padded to the bound with no closing
+# quote or brace. So the read stops at the bound with the value cut, and the walk still finds the
+# ids. A whole value with blanks after it is no cut: the read drops the blanks (#2340). Its line
+# must name the pane and the cut, and match tre with those two keys.
+cut_pre='{"session_id":"'"$sid"'","agent_id":"a1","pad":"'
+err=$({ printf '%s' "$cut_pre"; head -c $((262144 - ${#cut_pre})) /dev/zero | tr '\0' x; } |
+    run TMUX_PANE=%5 XDG_STATE_HOME="$st/c" "$exe" hook --abi "$HOOK_ABI" sub-start \
+    2>&1 > /dev/null)
 rc=$?
 [ "$rc" = 0 ] || fail "the binary in pane %5 on a cut payload exited $rc, want 0: $err"
 line=$(trace "$st/c")
