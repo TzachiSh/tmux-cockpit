@@ -504,30 +504,38 @@ since a hook that fails is skipped and the request would go out on the login
 (API types, http.fetch).
 
 What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
-awaited with a 1500 ms bound, on its own pane alone. Into `@cockpit_bill_mod`
-it writes `loaded` or `held` at the end of each main-loop turn (#2331), and
-into `@cockpit_bill_said` `on <account>` after a request went out on a token
-and `refused <account> <why>` when it refused one. A bill that names no account
-is refused with no mark, since agent-state takes no such name and writes
-nothing.
+awaited with a 1500 ms bound, on its own pane alone. Into `@cockpit_bill_mod` it
+writes `loaded` at the first engine request its `http.fetch` hook gets, and
+`held` at the end of a main-loop turn that got none (#2331), and into
+`@cockpit_bill_said` `on <account>` after a request went out on a token and
+`refused <account> <why>` when it refused one. A bill that names no account is
+refused with no mark, since agent-state takes no such name and writes nothing.
 
-The mod counts the engine requests its `http.fetch` hook gets, per pane, from
-the session's start or the main loop's last turn end. At a main turn's end
-(`turn.complete` with no `agentId`) a count above 0 writes `loaded`. A count of
-0 on a turn the model answered (`TurnCompleteReason` `answer`, API types) writes
-`held`, and agent-state then also unsets the pane's `@cockpit_bill`,
-`@cockpit_bill_file` and `@cockpit_bill_said`. A turn that was interrupted,
-refused or ended on an error may have sent no request, and writes nothing.
-`held` is the built-in guard's mark: where Claude Code's built-in guard loads,
-only its organization's mods get the engine's own requests
+The `loaded` mark is written before that request goes on, so it is in place
+before the first turn ends, whichever turn-end hook reads it first: auto mode's
+Stop hook reads it there. It is written once, and again after a `held`. The mod
+also counts the engine requests its hook gets, per pane, from the session's
+start or the main loop's last turn end. At a main turn's end (`turn.complete`
+with no `agentId`) a count of 0 on a turn the model answered
+(`TurnCompleteReason` `answer`, API types) writes `held`, from `accountTurn`
+alone, and agent-state then also unsets the pane's `@cockpit_bill`,
+`@cockpit_bill_file` and `@cockpit_bill_said`. A bill it drops is said on the
+transcript: `cockpit: %N's bill to <account> was dropped: Claude Code's built-in
+guard keeps the account mod off this pane's model requests, so they go on its
+login.` A read of the pane or the bill that fails there writes no mark and says
+`cockpit: the account mod wrote no mark at this turn's end: its read of the pane
+or the bill failed`, on the transcript once, then in the debug log. A turn that
+was interrupted, refused or ended on an error may have sent no request, and
+writes nothing. `held` is the built-in guard's mark: where Claude Code's
+built-in guard loads, only its organization's mods get the engine's own requests
 (code.claude.com/docs/en/plugins/mods/reference.md, "Fields on Claude Code's own
 http.fetch requests"), so this mod's bill would change nothing. `turn.complete`
 still reaches the mod there: #2331 records a run with the guard seated, whose
 debug log has the mod's `turn.complete` and no `http.fetch` of it. The mark
 rests on a guess no doc states: a turn the model answered sent at least one
 engine request. Claude Code 2.1.339's debug log shows one before each answered
-turn's end. A session start writes no mark, so a claude whose first turn has not
-ended has none.
+turn's end. A session start writes no mark, so a claude that has sent no request
+yet has none.
 
 A mark that agent-state did not write is said on the transcript through
 `$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
@@ -559,12 +567,13 @@ A session start with no `TMUX_PANE` says
 debug log alone, "nothing on screen" (API types, UiLogSink), as outside tmux no
 switch reaches the claude.
 
-A mark that was not written is tried again the next time it is due: `loaded` and
-`held` at the next main turn's end that writes them, `on` and `refused` at the
-next request that writes them. Its failure is said on the transcript once per
-pane and mark word. Each failure after that goes to the debug log alone, until a
-write of that word succeeds on that pane. The debug log has every one of these
-lines, as the transcript's lines go there too (API types, UiLogSink).
+A mark that was not written is tried again the next time it is due: `loaded` at
+the next engine request, `held` at the next main turn's end that writes it, `on`
+and `refused` at the next request that writes them. Its failure is said on the
+transcript once per pane and mark word. Each failure after that goes to the
+debug log alone, until a write of that word succeeds on that pane. The debug log
+has every one of these lines, as the transcript's lines go there too (API types,
+UiLogSink).
 
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go

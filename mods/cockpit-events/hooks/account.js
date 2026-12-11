@@ -7,10 +7,10 @@
 // https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
-// the end of a main turn when this hook got an engine request since the last one, held at the end
-// of one the model answered when it got none (#2331), on <account> after a request went out on a
-// token, and refused <account> <why> when it refused one. A bill that names no account gets no
-// mark: agent-state refuses that name and writes nothing.
+// the first engine request this hook gets, held at the end of a main turn the model answered when
+// it got none (#2331), on <account> after a request went out on a token, and refused <account>
+// <why> when it refused one. A bill that names no account gets no mark: agent-state refuses that
+// name and writes nothing.
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
@@ -30,6 +30,8 @@ const RUN_MS = 1500
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
 const NO_PANE = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
+// What a main turn's end says when its read of the pane or of the bill fails (accountTurn).
+const NO_TURN = "cockpit: the account mod wrote no mark at this turn's end: its read of the pane or the bill failed"
 // What a mark's line says in place of its why for a run of agent-state that rejects (refused by a
 // hook, not started, or still running at RUN_MS: API types, $.process.run).
 const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
@@ -71,11 +73,11 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // said with REJECTED alone: the types give a rejection no shape, only a message, and a hook's deny
 // is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A line that
 // redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word
-// and its option, never the account or the why.
+// and its option, never the account or the why. True when this call wrote the word.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
-  if (told.get(at) === word) return
+  if (told.get(at) === word) return false
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
   const key = `${pane} ${words[0]}`
   let why
@@ -83,7 +85,8 @@ async function tell($, pane, option, words) {
     const r = await $.process.run(argv, { timeoutMs: RUN_MS })
     if (r.exitCode === 0) {
       failing.delete(key)
-      return void told.set(at, word)
+      told.set(at, word)
+      return true
     }
     why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
   } catch {
@@ -93,6 +96,7 @@ async function tell($, pane, option, words) {
   const to = failing.has(key) ? 'debug' : 'transcript'
   failing.add(key)
   $.ui.log(await masked($, `${lead} ${why}`, `${lead} ${NO_MASK}`), { to })
+  return false
 }
 
 // masked: `text` through $.session.redact, or `fixed`, a text of the mod's own with no why in it,
@@ -107,7 +111,7 @@ async function masked($, text, fixed) {
 }
 
 // The session's start: no mark yet, as the mod is loaded only for the requests its hook gets
-// (accountTurn). The count and the last mod mark start again. register.js's one session.start hook
+// (engine). The count and the last mod mark start again. register.js's one session.start hook
 // awaits it.
 export async function accountStart($) {
   const pane = await $.env.get('TMUX_PANE')
@@ -118,21 +122,35 @@ export async function accountStart($) {
   seen.delete(pane)
 }
 
-// The end of a main-loop turn, from register.js's turn.complete hook (#2331): loaded when this
-// hook got an engine request since the last one, held when it got none and the model answered
-// (TurnCompleteReason 'answer', API types). Where Claude Code's built-in guard loads, a user's mod
+// The end of a main-loop turn, from register.js's turn.complete hook (#2331): held when this hook
+// got no engine request since the last one and the model answered (TurnCompleteReason 'answer',
+// API types). held is written here alone. Where Claude Code's built-in guard loads, a user's mod
 // gets none of the engine's own requests (code.claude.com/docs/en/plugins/mods/reference.md,
 // "Fields on Claude Code's own http.fetch requests"), so its bill would change nothing. A turn
 // that was interrupted, refused or ended on an error may have sent no request, and marks nothing.
 // The guess: a turn the model answered sent at least one engine request. Claude Code's debug log
 // of 2.1.339 shows one before each answered turn's end, and no doc says so.
+// agent-state's held drops the pane's bill, and a bill it drops is said on the transcript, as a
+// refusal is said in its deny. A read of the pane or the bill that fails writes no mark and says
+// NO_TURN, on the transcript once, then in the debug log alone, as tell says a mark's failure.
 export async function accountTurn($, e) {
-  const pane = await $.env.get('TMUX_PANE')
-  if (!pane) return
-  const n = seen.get(pane) ?? 0
-  seen.delete(pane)
-  if (n > 0) return tell($, pane, 'mod', ['loaded'])
-  if (e.reason === 'answer') await tell($, pane, 'mod', ['held'])
+  try {
+    const pane = await $.env.get('TMUX_PANE')
+    if (!pane) return
+    const n = seen.get(pane) ?? 0
+    seen.delete(pane)
+    if (n > 0 || e.reason !== 'answer') return
+    const { name } = await billOf($, pane)
+    if (!(await tell($, pane, 'mod', ['held'])) || name === '') return
+    const said = w =>
+      `cockpit: ${w} was dropped: Claude Code's built-in guard keeps the account mod off this ` +
+      "pane's model requests, so they go on its login."
+    const text = await masked($, said(`${pane}'s bill to ${name}`), said(`${pane}'s bill`))
+    $.ui.log(text, { to: 'transcript' })
+  } catch {
+    $.ui.log(NO_TURN, { to: failing.has('turn') ? 'debug' : 'transcript' })
+    failing.add('turn')
+  }
 }
 
 // refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
@@ -244,7 +262,12 @@ async function billOf($, pane) {
 async function engine($, e, next) {
   const method = (e.init?.method ?? 'GET').toUpperCase()
   const pane = await $.env.get('TMUX_PANE')
-  if (pane) seen.set(pane, (seen.get(pane) ?? 0) + 1)
+  // loaded at the first engine request, awaited, so it is in place before that turn ends and a
+  // turn-end hook reads it (#2331). tell writes it once, and again after a held.
+  if (pane) {
+    seen.set(pane, (seen.get(pane) ?? 0) + 1)
+    await tell($, pane, 'mod', ['loaded'])
+  }
   // /v1/messages/count_tokens and every other request stay on the login (#1817 rig, check 3).
   if (method !== 'POST' || pathOf(e.url) !== MODEL_PATH || !pane) return next(e)
   const { name, file } = await billOf($, pane)

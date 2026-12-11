@@ -44,6 +44,8 @@ function world($: Engine, on: On, w: World = {}) {
       marks.push(e.argv.slice(1))
       return { value: OK }
     }
+    // the account mod's read of the pane's bill: none
+    if (e.argv[0] === 'tmux') return { value: { ...OK, stdout: '\x1f\n' } }
     runs.push({ argv: e.argv, stdin: e.init?.stdin ?? '', timeoutMs: e.init?.timeoutMs })
     for (const [n, done] of waits) if (runs.length >= n) done()
     if (w.run === 'throw') throw new Error('no core here')
@@ -231,7 +233,7 @@ test('a main turn the model answered tells the account mod held, and a subagent 
 // read (wakes.js countAtStart, send.js sendTool, account.js accountStart). A failure of the
 // account mod's start is not caught there, so the hook rejects and Claude Code reports it by name
 // (API types, "the failure is reported by name").
-test('a session start whose account mark rejects makes the start hook reject, uncaught', async () => {
+test('a session start whose TMUX_PANE read rejects makes the start hook reject, uncaught', async () => {
   type Hook = (...args: unknown[]) => Promise<unknown>
   let start: Hook | undefined
   register((event: string, ...rest: unknown[]) => {

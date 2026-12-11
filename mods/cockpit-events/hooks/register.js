@@ -15,13 +15,13 @@ const SCRIPTS = '/../../scripts/'
 const MSG = SCRIPTS + 'cockpit-msg'
 
 // turn.complete keeps no state of its own: the line depends only on the event itself. The account
-// mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), and its
-// failure loses no line. The wake limit's other hooks, and its queue, are wakes.js's, and the send
+// mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), which
+// says its own failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send
 // tool's tool.run hook is send.js's.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
-      await accountTurn($, e).catch(() => {})
+      await accountTurn($, e)
       await push($, e).catch(() => {})
     }
     return next(e)

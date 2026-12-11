@@ -182,17 +182,53 @@ test('a session start writes no mark', async ($, on) => {
 })
 
 // A turn's requests here are on a pane with no bill, so only the turn's end tells a mark.
-test('a turn whose engine requests the mod got marks it loaded', async ($, on) => {
-  const w = world($, on, { bill: '' })
-  expect(await w.ask()).toEqual({ status: 200 })
-  await w.turn()
-  expect(w.told).toEqual([w.mark('loaded')])
-})
+// The mark is in place at the first request, so a read of it at the end of that first turn, as
+// auto mode's Stop hook makes, finds loaded whichever turn-end hook runs first (#2331).
+test('on a first turn the mark is loaded at its first engine request, before the turn ends',
+  async ($, on) => {
+    const w = world($, on, { bill: '' })
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.told).toEqual([w.mark('loaded')])
+    await w.ask()
+    await w.turn()
+    expect(w.told).toEqual([w.mark('loaded')])
+  })
 
 test('an answered turn whose engine requests the mod never got marks it held', async ($, on) => {
   const w = world($, on)
   await w.turn()
   expect(w.told).toEqual([w.mark('held')])
+})
+
+test('a held mark that drops a bill says so on the transcript, once', async ($, on) => {
+  const w = world($, on)
+  await w.turn()
+  await w.turn()
+  expect(w.told).toEqual([w.mark('held')])
+  const text =
+    `cockpit: ${w.pane}'s bill to 2 was dropped: Claude Code's built-in guard keeps the account ` +
+    "mod off this pane's model requests, so they go on its login."
+  expect(w.logs).toEqual([{ text, to: 'transcript' }])
+})
+
+test('a held mark on a pane with no bill says nothing', async ($, on) => {
+  const w = world($, on, { bill: '' })
+  await w.turn()
+  expect(w.told).toEqual([w.mark('held')])
+  expect(w.logs).toEqual([])
+})
+
+// The one test of NO_TURN: the module says it on the transcript once for as long as it is loaded.
+test('a turn end whose bill read fails writes no mark, and says so, on the transcript once', async ($, on) => {
+  const w = world($, on, { tmux: 'fail' })
+  await w.turn()
+  await w.turn()
+  expect(w.told).toEqual([])
+  const text = "cockpit: the account mod wrote no mark at this turn's end: its read of the pane or the bill failed"
+  expect(w.logs).toEqual([
+    { text, to: 'transcript' },
+    { text, to: 'debug' },
+  ])
 })
 
 test('a turn that ends on no answer, with no engine request, marks nothing', async ($, on) => {
@@ -217,7 +253,7 @@ test('a session start counts the engine requests from none', async ($, on) => {
   await w.ask()
   await w.restart()
   await w.turn()
-  expect(w.told).toEqual([w.mark('held')])
+  expect(w.told).toEqual([w.mark('loaded'), w.mark('held')])
 })
 
 test('with no TMUX_PANE a turn end writes no mark', async ($, on) => {
@@ -273,7 +309,9 @@ test('a mark that keeps failing is said on the transcript once, then in the debu
 // Every step goes through ask, so every mark here is told by the module this file imports.
 test('a mark failing on two words of one pane is said once per word, and a write clears its own word alone',
   async ($, on) => {
-    const w = world($, on, { state: 'fail', file: 'regular file|644|1000|108|42|1700000000' })
+    const w = world($, on, { file: 'regular file|644|1000|108|42|1700000000' })
+    expect(await w.ask(COUNT)).toEqual({ status: 200 }) // the loaded mark, written
+    w.w.state = 'fail'
     expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
     w.w.file = undefined
     expect(await w.ask()).toEqual({ status: 200 })
@@ -295,6 +333,7 @@ test('a mark failing on two words of one pane is said once per word, and a write
       { text: line('on'), to: 'transcript' },
     ])
     expect(w.told).toEqual([
+      w.mark('loaded'),
       w.mark('refused', '2', 'file mode 644, not 600'),
       w.mark('on', '2'),
       w.mark('on', '2'),
@@ -318,7 +357,7 @@ test('a refusal whose why redact rejects is denied and marked with a fixed why',
     const why = 'its why could not be masked'
     expect(await w.ask()).toEqual({ denied: refused(why) })
     expect(w.sent).toEqual([])
-    expect(w.told).toEqual([w.mark('refused', '2', why)])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
   })
 
 test('an on mark whose agent-state cannot be run is said on the transcript, and the request stands',
@@ -326,8 +365,12 @@ test('an on mark whose agent-state cannot be run is said on the transcript, and 
     const w = world($, on, { state: 'throw' })
     expect(await w.ask()).toEqual({ status: 200 })
     const why = 'agent-state account-mod was refused, did not start or timed out'
+    const loaded = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     const text = `cockpit: the account mod's on mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
-    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+    expect(w.logs).toEqual([
+      { text: loaded, to: 'transcript' },
+      { text, to: 'transcript' },
+    ])
   })
 
 test('with no @cockpit_bill a model request reaches the engine as it came, authorization included',
@@ -336,14 +379,14 @@ test('with no @cockpit_bill a model request reaches the engine as it came, autho
     expect(await w.ask()).toEqual({ status: 200 })
     const init = { method: 'POST', headers: LOGIN, body: '{}' }
     expect(w.sent).toEqual([{ url: MODEL, headers: LOGIN, init }])
-    expect(w.told).toEqual([])
+    expect(w.told).toEqual([w.mark('loaded')])
   })
 
 test('count_tokens on a billed pane stays on the login', async ($, on) => {
   const w = world($, on)
   expect(await w.ask(COUNT)).toEqual({ status: 200 })
   expect(w.sent.map(s => s.headers)).toEqual([LOGIN])
-  expect(w.told).toEqual([])
+  expect(w.told).toEqual([w.mark('loaded')])
 })
 
 test('a model request goes out on the billed token',
@@ -353,7 +396,7 @@ test('a model request goes out on the billed token',
     expect(w.sent.map(s => s.headers)).toEqual([
       { authorization: `Bearer ${TOKEN}`, 'anthropic-beta': 'b1,b2' },
     ])
-    expect(w.told).toEqual([w.mark('on', '2')])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2')])
   })
 
 const files: [World, string][] = [
@@ -374,7 +417,7 @@ for (const [how, why] of files) {
     const w = world($, on, how)
     expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
     expect(w.sent).toEqual([])
-    expect(w.told).toEqual([w.mark('refused', '2', why)])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
   })
 }
 
@@ -386,7 +429,7 @@ test('a 401 on the token refuses it, and the next prompt is refused before it is
     expect(await w.ask()).toEqual({ denied: expect.stringContaining(answered(why)) })
     expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
     expect(w.sent).toHaveLength(1)
-    expect(w.told).toEqual([w.mark('refused', '2', why)])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
   })
 
 test('with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set a bill is refused and nothing is sent',
@@ -403,7 +446,7 @@ test('a model request to another host is refused with the host, masked, and noth
     const r = await w.ask('https://maskme.example/v1/messages')
     const why = 'a model request to [masked].example is not to https://api.anthropic.com'
     expect(r).toEqual({ denied: expect.stringContaining(refused(why)) })
-    expect(w.told).toEqual([w.mark('refused', '2', why)])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
     expect(w.sent).toEqual([])
   })
 
@@ -428,7 +471,7 @@ test('a bill that names no account is refused, and nothing is sent', async ($, o
   const said = `cockpit: a b's token was refused: ${why}. Nothing was sent.`
   expect(await w.ask()).toEqual({ denied: expect.stringContaining(said) })
   expect(w.sent).toEqual([])
-  expect(w.told).toEqual([])
+  expect(w.told).toEqual([w.mark('loaded')])
 })
 
 test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',
@@ -449,19 +492,20 @@ test('a store that cannot be read before the send refuses the token, and nothing
     const why = 'the switch hook failed'
     expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
     expect(w.sent).toEqual([])
-    expect(w.told).toEqual([w.mark('refused', '2', why)])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
   })
 
-const untouched: [string, string, string, World][] = [
-  ['with no TMUX_PANE', MODEL, 'POST', { nopane: true }],
-  ['a GET to the model path', MODEL, 'GET', {}],
+// A request from a pane is the engine's all the same: it marks the mod loaded.
+const untouched: [string, string, string, World, string[][]][] = [
+  ['with no TMUX_PANE', MODEL, 'POST', { nopane: true }, []],
+  ['a GET to the model path', MODEL, 'GET', {}, [['loaded']]],
 ]
-for (const [what, url, method, how] of untouched) {
+for (const [what, url, method, how, marks] of untouched) {
   test(`${what}: a billed pane's request goes on to the engine as it came`, async ($, on) => {
     const w = world($, on, how)
     expect(await w.ask(url, method)).toEqual({ status: 200 })
     expect(w.sent.map(s => s.headers)).toEqual([LOGIN])
-    expect(w.told).toEqual([])
+    expect(w.told).toEqual(marks.map(m => w.mark(...m)))
   })
 }
 

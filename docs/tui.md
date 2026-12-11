@@ -3384,8 +3384,8 @@ note.
   `held`, the account mod's mark when Claude Code's built-in guard keeps the pane's model requests
   from it (#2331, docs/mod.md), restarts with the reason `Claude Code's built-in guard keeps the
   account mod off this pane's model requests`. No mark restarts with the reason `its claude has not
-  loaded the account mod`, and so does a claude whose first turn has not ended, as the mod writes
-  its mark at a main turn's end. The restart is the fallback the owner allowed
+  loaded the account mod`, and so does a claude that has sent no model request yet, as the mod
+  writes `loaded` at its first one. The restart is the fallback the owner allowed
   (https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223, answer 3). A read
   tmux does not answer refuses the switch.
 - The bill and the marks go with the claude they were written for. agent-state's `off` at a
@@ -3399,7 +3399,7 @@ note.
 - The pane's account, for the switch's pick, `account_at` and auto mode, is its bill when
   `@cockpit_bill` names a listed account, else its login. A bill that names no account names
   none.
-- - `agent-state account-mod %N loaded` and `account-mod %N held` set `@cockpit_bill_mod`, and
+- `agent-state account-mod %N loaded` and `account-mod %N held` set `@cockpit_bill_mod`, and
   `held` also unsets `@cockpit_bill`, `@cockpit_bill_file` and `@cockpit_bill_said` (#2331).
   `account-mod %N on <account>` and `account-mod %N refused <account> <why>` set
   `@cockpit_bill_said` to the words after the pane, on that pane alone. A pane that is not
