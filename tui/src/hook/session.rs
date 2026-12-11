@@ -118,20 +118,17 @@ pub struct Had {
     pub rec: bool,
 }
 
-/// [`READ`]'s answer for `pane`, parsed from the right first, since a hand-set folder may hold
-/// any byte. None unless the last field is 0 or 1, a cut read or no answer, and unless the first
-/// is `pane`: a pane that is gone answers with no id (#2336).
+/// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
+/// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
+/// hand-set folder may hold any byte. None unless the last field is 0 or 1: a cut read.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
-    let (rest, rec) = out.trim_end_matches('\n').rsplit_once('\u{1f}')?;
+    let rest = crate::data::pane_answer(pane, out)?;
+    let (rest, rec) = rest.rsplit_once('\u{1f}')?;
     let rec = match rec {
         "0" => false,
         "1" => true,
         _ => return None,
     };
-    let (id, rest) = rest.split_once('\u{1f}')?;
-    if id != pane {
-        return None;
-    }
     let (cur, rest) = rest.split_once('\u{1f}')?;
     let (seen, was) = rest.split_once('\u{1f}')?;
     Some(Had {

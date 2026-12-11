@@ -3993,7 +3993,7 @@ case "\$*" in *display-message*cockpit_session*) ;; *) exec "$SHIM/tmux" "\$@" ;
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 RGIKEOF
 chmod +x "$RGIKD/tmux"
-for rgi_k in 1 2 3; do
+for rgi_k in 1 2 3 4; do
     rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"
     RG_PRE="PATH=$(printf '%q' "$RGIKD"):\$PATH RG_CUT=$rgi_k " rg_run "$RGIF"
     is "a Stop whose read is cut after field $rgi_k saves no session, keeps the transcript" \
@@ -31997,6 +31997,7 @@ is "no pane: exit 0, nothing printed" "0:" \
        "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
 # #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's read
 # carries the pane's id. A gone pane costs that one read and no write: each call is logged here.
+# The payload's new session id would plan the layout bump's run-shell too, were the read taken.
 SCG=$(mktmpd); : > "$SCG/calls"
 cat > "$SCG/tmux" <<SCGEOF
 #!/bin/sh
@@ -32004,7 +32005,8 @@ printf '%s\n' "\$*" >> "$SCG/calls"
 exec "$SHIM/tmux" "\$@"
 SCGEOF
 chmod +x "$SCG/tmux"
-sc_o=$(printf '{"cwd":"%s"}\n' "$SCD/a" | COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
+sc_o=$(printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
+    COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
     "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
 is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
     "0:|1|1|0|0" "$sc_o|$(wc -l < "$SCG/calls" | tr -d ' ')|$(
@@ -32192,7 +32194,7 @@ case "\$*" in *display-message*cockpit_dir_before*) ;; *) exec "$SHIM/tmux" "\$@
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 SCKEOF
 chmod +x "$SCKD/tmux"
-for k in 1 2 3; do
+for k in 1 2 3 4; do
     sc_clear; sc_hand "$SCD/w"
     printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
         ( cd "$SCD" && PATH="$SCKD:$PATH" SC_CUT=$k env -u CLAUDE_CONFIG_DIR \

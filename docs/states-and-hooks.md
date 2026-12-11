@@ -1027,8 +1027,8 @@ state. cockpit-tui's hook does the work (`hook session`, `tui/src/hook/session.r
 when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches no server (#2069). Its
 one read of the pane's options carries the pane's own id, and it writes only when that id is the
 pane asked for: tmux answers that read for a pane it cannot find as for no pane, so a pane that is
-gone costs the read and no write (#2336). It reads these fields of the hook payload and writes them with `set-option -p`, which does
-not expand formats:
+gone costs the read and no write (#2336). It reads these fields of the hook payload and writes
+them with `set-option -p`, which does not expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
@@ -1060,8 +1060,8 @@ projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assis
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `review-gate`, with the same UUID test and transcript drop
 (#315): it pipes the payload's first 4 KB to `hook session-id`, which reads the pane's
-options for itself and saves only when that read is whole (#707) and of that pane (#2336). An id with a control byte
-inside is refused there as on `session` (#1624).
+options for itself and saves only when that read is whole (#707) and of that pane (#2336). An
+id with a control byte inside is refused there as on `session` (#1624).
 
 A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inherits the pane's
 `TMUX_PANE`, and its hooks run as an interactive session's do: `claude -p` loads them "as an
