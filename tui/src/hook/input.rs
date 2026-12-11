@@ -17,10 +17,10 @@ pub const WAIT: Duration = Duration::from_secs(2);
 pub const MAX: usize = 256 * 1024;
 /// The most one read takes from the pipe.
 const CHUNK: usize = 8192;
-/// The most bytes the reader parses for one payload, its parses together: 4 times [`MAX`]. With
-/// the final parse of at most [`MAX`] in [`read`], a payload costs at most 1310720 bytes parsed,
-/// whatever the size of each read (#2340).
-const BUDGET: usize = 4 * MAX;
+/// The most bytes the reader parses for one payload, its parses together: 3 times [`MAX`]. With
+/// the final parse in [`read`] and the one in [`cut`], each of at most [`MAX`], a payload costs at
+/// most 1310720 bytes parsed, 5 times [`MAX`], whatever the size of each read (#2340).
+const BUDGET: usize = 3 * MAX;
 
 /// A verb's test of the bytes read so far, at each newline: true ends the read there.
 pub type Done = fn(&[u8]) -> bool;
@@ -84,10 +84,11 @@ pub fn stdin() -> Box<dyn Read + Send> {
 /// read, one that gave fewer bytes than it asked for: the source had no more ready
 /// (<https://doc.rust-lang.org/std/io/trait.Read.html#tymethod.read>, read(2)). Its parses
 /// together stay within [`BUDGET`], so a writer of one byte at a time costs no more than one of
-/// a whole payload at once. On a close it stops reading, and bytes after it in the same read are
-/// dropped. Text that is no JSON value stops it too. A read that is full when the pipe has no more
-/// bytes, or a budget spent, leaves the close to the end of the read, at EOF, `max` or `wait`:
-/// then one parse here drops the bytes after the value.
+/// a whole payload at once. On a close it stops reading, and so does text that is no JSON value. A
+/// read that is full when the pipe has no more bytes, or a budget spent, leaves the close to the
+/// end of the read, at EOF, `max` or `wait`. One parse here then drops the bytes after the value,
+/// the one place that drops them: `close_of` of a prefix that holds the whole value gives the
+/// same offset as of all the bytes.
 pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, end: End) -> Vec<u8> {
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
@@ -120,20 +121,11 @@ pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, end:
                     if brace && n < ask && parsed + seen.len() <= BUDGET {
                         parsed += seen.len();
                         brace = false;
-                        match close_of(&seen) {
-                            Close::At(len) => {
-                                seen.truncate(len);
-                                stop = true;
-                            }
-                            Close::Not => stop = true,
-                            Close::More => {}
-                        }
+                        stop = close_of(&seen) != Close::More;
                     }
                 }
             }
-            // a close found late can fall in a part already sent: the parse below drops it
-            let part = seen.get(from..).unwrap_or_default().to_vec();
-            if tx.send(part).is_err() || stop {
+            if tx.send(seen[from..].to_vec()).is_err() || stop {
                 break;
             }
         }
@@ -154,10 +146,12 @@ pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, end:
     line
 }
 
-/// Whether a payload [`read`] gave stopped at its bound `max`. The read never takes more, so one
-/// of `max` bytes may have had more behind it.
+/// Whether a payload [`read`] gave stopped at its bound `max`, the one rule for the trace and the
+/// verbs. The read never takes more, so one of `max` bytes may have had more behind it, unless it
+/// is one whole JSON value, as [`End::Value`] reads it: then its close is in, and nothing of it is
+/// cut (#2340). So in that mode a payload is cut only when its value is still open at `max`.
 pub fn cut(payload: &[u8], max: usize) -> bool {
-    payload.len() >= max
+    payload.len() >= max && close_of(payload) != Close::At(payload.len())
 }
 
 #[cfg(test)]
@@ -330,6 +324,17 @@ mod tests {
         let parts = bytes_of(&v, tail);
         let (got, taken) = value_of(&parts.iter().map(Vec::as_slice).collect::<Vec<_>>());
         assert_eq!((got, taken), (v.as_bytes().to_vec(), v.len() + tail.len()));
+    }
+
+    /// #2340: a whole value of exactly `max` bytes, with more bytes behind it, reads whole and is
+    /// no cut: its close is in.
+    #[test]
+    fn a_whole_value_of_exactly_max_bytes_is_no_cut() {
+        let mut v = b"{\"m\":\"".to_vec();
+        v.resize(62, b'x');
+        v.extend_from_slice(b"\"}");
+        let got = read(Cursor::new([v.as_slice(), b"tail"].concat()), WAIT, 64, End::Value);
+        assert_eq!((got.len(), cut(&got, 64)), (64, false));
     }
 
     /// #2340: an unclosed value longer than `max` is cut at `max`, and nothing past it is taken.
