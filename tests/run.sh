@@ -26768,11 +26768,11 @@ pid_sig TERM "$AVA" "$AVAS" >/dev/null
 av_reap "$AVA" || :
 is "while a tick waits on tmux, the poller is still one cockpit-poll process" "1" "$AVN"
 # A step that a signal ends alone gives no state (#2255): the poller says so and leaves, with 0
-# as every fault (poll_main says why). Its release works from the last whole state, a tick's:
-# here none, as the first tick is the one cut. So the read error a poller before it left, which
-# that tick was to take on, stays for the next poller, and the poller's own message goes into no
-# option but an empty one. The same shim holds the tick's first list-panes, and the TERM goes to
-# the step alone, the poller's one child.
+# as every fault (poll_main says why). Its release works from the last whole state, here none
+# from a tick, as the first tick is the one cut. So it takes back the read error it took on at its
+# start, while the option still holds it, and its own message goes into the empty option. The
+# same shim holds the tick's first list-panes, and the TERM goes to the step alone, the poller's
+# one child.
 AVES="a step of the poller gave no state"
 rm -f "$AVSLOW/held"
 av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "claude agents failed"
@@ -26782,8 +26782,8 @@ AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
 pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
 av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
 wait "$AVA" 2>/dev/null; AVRC=$?
-is "a tick a signal ends alone: the poller leaves, and the read error before it stays" \
-    "yes|0|claude agents failed|" \
+is "a tick a signal ends alone: the poller takes back its read error, then says so" \
+    "yes|0|$AVES|" \
     "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
 # A step that cannot load the libraries gives no state either (#2255): the poller says so and
 # leaves. A copy of scripts/ loses lib/job.sh after the first tick, and a poke asks for the next.
