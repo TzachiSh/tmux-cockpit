@@ -979,14 +979,14 @@ cleanup() {
 }
 trap cleanup EXIT
 sv()    { tmux show-option -pqv -t "$PANE" @panestate 2>/dev/null; }
-# How many of the given /proc/<pid> folders are agent-poll processes of the private server on
+# How many of the given /proc/<pid> folders are poller processes of the private server on
 # socket <name>. The folders are an argument, so a row can hand it one whose process is gone
 # (#1137): the walk then counts it out and prints nothing, whichever read the exit beat.
 polls_on() {                  # <socket name> <proc dir>... -> the count
     local s=$1 p n=0
     shift
     for p in "$@"; do
-        [ "$(cat "$p/comm" 2>/dev/null)" = agent-poll ] || continue
+        [ "$(cat "$p/comm" 2>/dev/null)" = cockpit-poll ] || continue
         tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -q "^TMUX=$SOCKDIR/$s," && n=$((n + 1))
     done
     echo "$n"
@@ -7093,13 +7093,13 @@ rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
 scripts/agent-context:1
-scripts/agent-poll:1
 scripts/agent-state:4
 scripts/cockpit-board:1
 scripts/cockpit-event:1
 scripts/cockpit-info:1
 scripts/cockpit-msg:1
 scripts/cockpit-panel:1
+scripts/agent-poll:1
 scripts/review-gate:1
 scripts/tm:2
 scripts/tmux-branch:1
@@ -7450,7 +7450,7 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded skip is an ok layout-save row, with its line" "1|1" \
        "$(dcrow "$dcout" "ok layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(event\): skipped: the restore is not decided yet *$')"
-    # The timed saves run in the default agent-poll (#1691 task 6). With @cockpit_bg_poll off, or
+    # The timed saves run in the default poller (#1691 task 6). With @cockpit_bg_poll off, or
     # @cockpit_layout_interval off, only the event saves run: the row is ok, and says so. A bad
     # interval runs no timed save, and the row warns with its words.
     "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tevent\tsaved 1700000000000-event.json'
@@ -9688,7 +9688,8 @@ lt_tm() { "$TMUX_REAL" -L "$LTS" "$@"; }
 lt_env=(env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$LTS,0,0"
     HOME="$LTD/h" XDG_STATE_HOME="$LTD/state")
 lt_once() {                   # [NAME=value...]: one tick of the poller; its exit code
-    "${lt_env[@]}" "$@" timeout 20 "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
+    "${lt_env[@]}" "$@" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
+        </dev/null >/dev/null 2>&1
     echo $?
 }
 lt_list() { XDG_STATE_HOME="$LTD/state" "$COCKPIT_TUI_BIN" layout list 2>/dev/null; }
@@ -9790,7 +9791,7 @@ printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || exec sleep 15\n' \
     "$(tq "$LTD/hanglog")" > "$LTD/hang"
 chmod +x "$LTD/hang"
 lt_n=$(lt_saves); lt_r=$(lt_last); lt_win
-"${lt_env[@]}" COCKPIT_TUI_BIN="$LTD/hang" timeout 8 "$DIR/scripts/agent-poll" --once \
+"${lt_env[@]}" COCKPIT_TUI_BIN="$LTD/hang" timeout 8 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
     </dev/null >/dev/null 2>&1
 lt_rc=$?
 is "a cockpit-tui silent on --version for 2 s: the tick ends, no save, its version asked once" \
@@ -9798,7 +9799,7 @@ is "a cockpit-tui silent on --version for 2 s: the tick ends, no save, its versi
 unset lt_n lt_r lt_rc
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
-"${lt_env[@]}" "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+"${lt_env[@]}" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 lt_p=$!
 until_out '*timer*' lt_last
 is "a poller that stays saves on its first tick, by the timer" \
@@ -15708,7 +15709,7 @@ rm -rf "$RX"; unset -f rx_run; unset RX
 echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411) =="
 # Six scripts clean up in an EXIT trap: tmux-open-path removes the stderr file of its picker,
 # its viewer and its files browser (#2190), tmux-branch its picker's, cockpit-panel and
-# cockpit-board their private dir, agent-poll's release unsets its slot, and tui-fetch removes
+# cockpit-board their private dir, the poller's release unsets its slot, and tui-fetch removes
 # its download dir and build log. Each ran that cleanup with
 # HUP, INT and TERM caught by a trap or by bash's own handler, so the commands it started took
 # them at their default: a closed popup (tmux sends TERM, then the pty hangs up), a Ctrl-C in a
@@ -15726,7 +15727,7 @@ echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411
 # on after a Ctrl-C to the group unless its child died by SIGINT. In the caller rows a stand-in
 # caller of that kind runs the board, the panel, tui-fetch, install.sh or bootstrap.sh: it must
 # stop, after the cleanup. Four rows read the wait status itself (xt_py, below): two the board's
-# and two agent-poll's.
+# and two the poller's.
 # install.sh writes settings.json through a temp file beside it, and bootstrap.sh builds tmux
 # and fetches revdiff in a temp dir. Each is removed by an EXIT trap of the same shape (#1417).
 # Their rows run install.sh in a HOME whose settings.json is mode 0400: cp -p gives the temp
@@ -15821,12 +15822,16 @@ xt_env() {                    # <hold glob> <command> [args...]
         XT_GO="$XT/go" XT_DONE="$XT/done" XT_W="$XT/w" XT_RM="$XT_RM" "$@"
 }
 # What xt_run and xt_py start, in XT_CMD, and the comm /proc names it by, in XT_COMM: a script
-# (a name in scripts/, or a path) as bash runs it.
-xt_cmd() {                    # <script|path>
+# (a name in scripts/, or a path) as bash runs it, or for "poll" this tree's cockpit-tui poll on
+# scripts/ (#2255), named before xt_env sets the stand-in as COCKPIT_TUI_BIN.
+xt_cmd() {                    # <script|path|poll>
     XT_CMD=(bash "$DIR/scripts/$1") XT_COMM=bash
-    case $1 in /*) XT_CMD=(bash "$1") ;; esac
+    case $1 in
+        /*) XT_CMD=(bash "$1") ;;
+        poll) XT_CMD=("$COCKPIT_TUI_BIN" poll "$DIR/scripts") XT_COMM=cockpit-poll ;;
+    esac
 }
-xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> mark|status|left
+xt_run() {                    # <signal> <hold glob> <script|path|poll> [args...] -> mark|rc|left
     local sig=$1 hold=$2 c="" a="" rc p
     xt_cmd "$3"; shift 3
     rm -rf "${XT:?}/t" "$XT/p"; rm -f "$XT/mark" "$XT/go" "$XT/done"; mkdir -p "$XT/t"
@@ -15848,8 +15853,8 @@ xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> 
 }
 # xt_run for the waiter above: the signal goes to the script's pid alone, the process python3
 # started, once /proc names it as xt_cmd says. Its trap waits for the held command:
-# the board's binary, or agent-poll's tmux read.
-xt_py() {                     # <signal> <hold glob> <script|path> [args...] -> mark|rc|left
+# the board's binary, or the poller's tmux read.
+xt_py() {                     # <signal> <hold glob> <script|poll> [args...] -> mark|rc|left
     local sig=$1 hold=$2 c="" a="" p w
     xt_cmd "$3"; shift 3
     rm -rf "${XT:?}/t"; rm -f "$XT/mark" "$XT/go" "$XT/pid" "$XT/rc"; mkdir -p "$XT/t"
@@ -15947,9 +15952,8 @@ else
             "held|0|" 'rm -rf *' cockpit-panel -p %1
         xt_is "$xt_s" "cockpit-board: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' cockpit-board -p %1 -c c0
-        XT_BIN=$COCKPIT_TUI_BIN xt_is "$xt_s" \
-            "agent-poll: a $xt_s to the group cannot cut its EXIT trap's release short" \
-            "held|0|unset" 'tmux -u if-shell *set-option -gu*' agent-poll
+        xt_is "$xt_s" "the poller: a $xt_s to the group cannot cut its release short" \
+            "held|0|unset" 'tmux if-shell *set-option -gu*' poll
         XT_BIN=$XT/p/bin/cockpit-tui \
             xt_is "$xt_s" "tui-fetch: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' tui-fetch
@@ -15991,17 +15995,16 @@ else
         else is "$xt_n" "held|$xt_w|" "$(xt_py "$xt_s" 'tui board*' cockpit-board -p %1 -c c0)"
         fi
     done
-    # agent-poll held at its claim's read of the slot, after its traps are armed: a HUP or a TERM
+    # The poller held at its claim's read of the slot, after its handlers are set: a HUP or a TERM
     # to its pid alone ends it by that signal once release has run (#2219), which only its waiter
     # can read. Before #2219 its traps exited 129 and 143. The stand-in marks release's unset.
     for xt_s in HUP TERM; do
-        xt_n="agent-poll: a $xt_s to its pid alone during its claim ends it by that signal,"
+        xt_n="the poller: a $xt_s to its pid alone during its claim ends it by that signal,"
         xt_n+=" after release"
         case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
         if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
-        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(XT_BIN=$COCKPIT_TUI_BIN \
-            xt_py "$xt_s" 'tmux -u show-options -gq -F *@cockpit_poll_pid' agent-poll)|$(cat \
-            "$XT/done" 2>/dev/null)"
+        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(xt_py "$xt_s" \
+            'tmux -u show-options -gq -F *@cockpit_poll_pid' poll)|$(cat "$XT/done" 2>/dev/null)"
         fi
     done
     # A HUP while mktemp's answer is held inside own_tmpdir or own_tmpfile, before the script's
@@ -25768,7 +25771,7 @@ av_term() {                   # av_term <pid> <socket name>: TERM it if it is th
     local p=${1:-} c="" e on=""
     case "$p" in ''|*[!0-9]*) printf 'no signal: pid [%s]' "$p"; return 1 ;; esac
     [ -r "/proc/$p/comm" ] && read -r c 2>/dev/null < "/proc/$p/comm"
-    [ "$c" = agent-poll ] || { printf 'no signal: comm [%s]' "$c"; return 1; }
+    [ "$c" = cockpit-poll ] || { printf 'no signal: comm [%s]' "$c"; return 1; }
     while IFS= read -r -d '' e; do
         case "$e" in "TMUX=$SOCKDIR/${2:-},"*) on=1 ;; esac
     done 2>/dev/null < "/proc/$p/environ"
@@ -25841,7 +25844,7 @@ unset -f avctx avgate; unset AVMARK AVCTX avout
 is "review-gate --concede in a bg worker still refuses, with no tmux call" "1 0" \
    "$(av_bg "$DIR/scripts/review-gate" --concede why </dev/null)"
 
-echo "== agent-view: agent-poll --once writes the worst background state (#174) =="
+echo "== agent-view: cockpit-tui poll --once writes the worst background state (#174) =="
 av_setup
 av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
     AV="cockpit-av-$$-$1"; SOCKS="$SOCKS $AV"
@@ -25857,7 +25860,8 @@ avo()   { av_tm show-option -pqv -t "${2:-$AVP}" "$1"; }
 av_once() {                   # av_once <fixture.json> [env NAME=value...]: one poll, its exit code
     local j=$1; shift
     env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$AVT" PATH="$AVSLP:$AVBIN:$PATH" \
-        AV_JSON="$AVF/$j" "$@" "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
+        AV_JSON="$AVF/$j" "$@" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
+            </dev/null >/dev/null 2>&1
     echo $?
 }
 if need_tmux "agent-view poll"; then :; else
@@ -25934,7 +25938,7 @@ printf '#!/bin/sh\nexec cat "$AV_JSON"\n' > "$AVMIN/claude"; chmod +x "$AVMIN/cl
 av_tm set-option -p -t "$AVP" @panestate running
 av_min() {                    # av_min <PATH dir>: a poll with only that PATH -> "<rc> <state>"
     env -u TMUX_PANE TMUX="$AVT" PATH="$1" AV_JSON="$AVF/blocked.json" \
-        "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once </dev/null >/dev/null 2>&1
     printf '%s %s' "$?" "$(avo @panestate)"
 }
 is "no claude on PATH: exit 0, no write" "0 running" "$(av_min "$AVMIN3")"
@@ -26261,7 +26265,7 @@ jc_poll() {                   # [J]: one poll, the unbind's call armed at J
     [ -z "${1:-}" ] || printf '%s\n' "$1" > "$JCD/cutj"
     env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND -u CLAUDE_CONFIG_DIR \
         TMUX="$SOCKDIR/$JCS,0,0" PATH="$JCD/bin:$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
-        "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once </dev/null >/dev/null 2>&1
     rm -f "$JCD/cutj"
     jc_tm list-panes -a -F '#{pane_id}' >/dev/null        # reads the disarm
 }
@@ -26339,10 +26343,10 @@ av_hook() {                   # av_hook <type>: a front end's relayed notificati
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 av_runs() { grep -c '^run-shell -b ' "$AVLOG"; }
-av_polls() { polls_on "$AV" /proc/[0-9]*; }   # live agent-poll processes on this server
-av_published() {              # the published pid is a live agent-poll
+av_polls() { polls_on "$AV" /proc/[0-9]*; }   # live poller processes on this server
+av_published() {              # the published pid is a live poller
     local p; p=$(av_tm show-option -gqv @cockpit_poll_pid)
-    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ]
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ]
 }
 av_hook permission_prompt
 is "an ordinary permission prompt is not an agent view: no mark, no poller" "|0" \
@@ -26371,7 +26375,7 @@ is "the poller is sent a TERM, its pid checked at the kill (#1213)" "" \
    "$(av_term "$AVPOLLPID" "$AV")"
 av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_pid)" ]'
 is "SIGTERM unpublishes the poller's pid" "" "$(av_tm show-option -gqv @cockpit_poll_pid)"
-# A published pid that is not an agent-poll is not trusted, and not signalled.
+# A published pid that is not a poller is not trusted, and not signalled.
 sleep 300 & AVSLEEP=$!; AVSLEEPS=$(pid_start "$AVSLEEP")
 av_tm set-option -g @cockpit_poll_pid "$AVSLEEP"
 av_hook agent_needs_input
@@ -26404,8 +26408,8 @@ echo "== agent-view: av_term sends its TERM only to the named server's poller (#
 # its execve, before it opens its fifo, and a line written to a fifo nobody holds is dropped.
 if [ ! -d /proc/self ]; then skip_ "av_term's decoys (no /proc)"; else
 AVTD=$(mktmpd); AVTS="cockpit-av-$$-term"
-printf '#!/bin/bash\nexec 3<> "$1"; read -r -t 20 -u 3 _\n' > "$AVTD/agent-poll"
-cp "$AVTD/agent-poll" "$AVTD/holder"; chmod +x "$AVTD/agent-poll" "$AVTD/holder"
+printf '#!/bin/bash\nexec 3<> "$1"; read -r -t 20 -u 3 _\n' > "$AVTD/cockpit-poll"
+cp "$AVTD/cockpit-poll" "$AVTD/holder"; chmod +x "$AVTD/cockpit-poll" "$AVTD/holder"
 mkfifo "$AVTD/a.f" "$AVTD/h.f"
 exec 7<>"$AVTD/a.f" 8<>"$AVTD/h.f"
 av_tc() {                     # <pid> -> its comm, or nothing
@@ -26416,12 +26420,12 @@ av_tpend() {                  # <pid> -> 1 if a TERM (bit 14, 0x4000) is pending
     awk '/^(ShdPnd|SigPnd):/ { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
          END { print t + 0 }' "/proc/$1/status" 2>/dev/null
 }
-# an agent-poll by name, of another server whose name only extends this one's (so the "," after
+# a poller by name, of another server whose name only extends this one's (so the "," after
 # the name is what tells them apart); and a process of this server, by another name
-env TMUX="$SOCKDIR/${AVTS}x,0,0" "$AVTD/agent-poll" "$AVTD/a.f" </dev/null 7>&- 8>&- & AVTA=$!
+env TMUX="$SOCKDIR/${AVTS}x,0,0" "$AVTD/cockpit-poll" "$AVTD/a.f" </dev/null 7>&- 8>&- & AVTA=$!
 env TMUX="$SOCKDIR/$AVTS,0,0" "$AVTD/holder" "$AVTD/h.f" </dev/null 7>&- 8>&- & AVTH=$!
-av_wait '[ "$(av_tc "$AVTA")" = agent-poll ] && [ "$(av_tc "$AVTH")" = holder ]'
-[ "$(av_tc "$AVTA")" = agent-poll ] && kill -STOP "$AVTA"
+av_wait '[ "$(av_tc "$AVTA")" = cockpit-poll ] && [ "$(av_tc "$AVTH")" = holder ]'
+[ "$(av_tc "$AVTA")" = cockpit-poll ] && kill -STOP "$AVTA"
 [ "$(av_tc "$AVTH")" = holder ] && kill -STOP "$AVTH"
 av_wait '[ "$(av_tst "$AVTA")$(av_tst "$AVTH")" = TT ]'
 is "the decoys are up and stopped" "TT" "$(av_tst "$AVTA")$(av_tst "$AVTH")"
@@ -26429,11 +26433,11 @@ is "an empty pid: no signal, and said" "no signal: pid []" "$(av_term "" "$AVTS"
 is "a pid that is no number: no signal, and said" "no signal: pid [1x]" "$(av_term 1x "$AVTS")"
 is "this server's process by another name: no TERM, its name said" \
    "no signal: comm [holder]|0" "$(av_term "$AVTH" "$AVTS")|$(av_tpend "$AVTH")"
-is "an agent-poll of another server: no TERM, the server said" \
+is "a poller of another server: no TERM, the server said" \
    "no signal: not on [$AVTS]|0" "$(av_term "$AVTA" "$AVTS")|$(av_tpend "$AVTA")"
 # each gets its line, kept in its held fifo until it reads it, then runs on and exits 0
 printf '\n' >&7; printf '\n' >&8
-[ "$(av_tc "$AVTA")" = agent-poll ] && kill -CONT "$AVTA"
+[ "$(av_tc "$AVTA")" = cockpit-poll ] && kill -CONT "$AVTA"
 [ "$(av_tc "$AVTH")" = holder ] && kill -CONT "$AVTH"
 wait "$AVTA" 2>/dev/null; AVTRC=$?; wait "$AVTH" 2>/dev/null
 is "...and each decoy then exits by itself, 0" "0 0" "$AVTRC $?"
@@ -26509,7 +26513,7 @@ fi
 # Text only, a revert guard: no line sends a bare kill to a pid variable that #1227 put behind
 # pid_sig. It sees those named sites only, not a pid reaching a kill under another name or a new
 # site. Its own pattern line holds "kill(", which the pattern, wanting a blank after it, skips.
-SQRE='(^|[^A-Za-z_])kill( +-[A-Z1-9][A-Z0-9]*)? +"\$(SGP|SCP|ps_to|pc|AVNP|AVSC|AVCH|AVA|AVB|'
+SQRE='(^|[^A-Za-z_])kill( +-[A-Z1-9][A-Z0-9]*)? +"\$(SGP|SCP|ps_to|pc|AVNP|AVCH|AVA|AVB|'
 SQRE="${SQRE}AVC|AVL|AVTP|AVSLEEP|PDSLEEP|PSW1|PSW2|rg_holder|holder)\""
 is "text-only revert guard: no bare kill of the named pid variables" "0" \
    "$(grep -cE "$SQRE" "$DIR/tests/run.sh")"
@@ -26523,7 +26527,7 @@ av_tm set-option -g @cockpit_bg_poll 1
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 av_start() {                  # a poller outside the hook path; its pid in AVPID
     "${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
-        "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
     AVPID=$!; AVPS=$(pid_start "$AVPID")
 }
 av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
@@ -26643,7 +26647,7 @@ av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 AVRACE=$(mktmpd); ln -s "$AVF/tmux-race" "$AVRACE/tmux"
 av_startx() {                 # av_startx [NAME=value...]: a poller of our own; pid in AVPID
     env -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" "$@" \
-        "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
     AVPID=$!; AVPS=$(pid_start "$AVPID")
 }
 av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
@@ -26675,71 +26679,42 @@ av_tm set-option -g @cockpit_poll_pid 999999
 av_reap "$AVA" && AVLEFT=yes || AVLEFT=no
 is "a poller whose slot was taken over leaves by itself" "yes" "$AVLEFT"
 is "...without touching the new owner's pid" "999999" "$(av_pub)"
-# A poller that ends normally has no child to stop: its sleep was reaped by `wait`, and a kill
-# of that number would hit whatever the kernel handed it next (AGENTS.md). Traced with bash -x,
-# since kill is a builtin, its ticks counted from its tmux calls: after two full ticks the poller
-# is told to stop by the option.
-AVTR="$AVREC/trace"; : > "$AVTR"; : > "$AVTR.tick"
-env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTR.tick" \
-    AV_JSON="$AVF/done.json" bash -x "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>"$AVTR" &
-AVA=$!
-av_wait '[ "$(av_tickn "$AVTR.tick")" -ge 3 ]'
+# A poller told to stop by the option leaves by itself, through its release: the slot is empty.
+av_startx; AVA=$AVPID
+av_wait '[ "$(av_pub)" = "$AVA" ]'
 av_tm set-option -g @cockpit_bg_poll off
 av_reap "$AVA" && AVLEFT=yes || AVLEFT=no
 is "a poller told to stop by the option leaves by itself" "yes" "$AVLEFT"
-is "...and signals nothing on the way out" "0" "$(grep -c '^+* kill ' "$AVTR")"
-is "...after running its exit trap" "1" "$(grep -c '^+* release$' "$AVTR")"
-av_tm set-option -g @cockpit_bg_poll 1
-# A signal can land after `sleep &` has forked and before `sleeper=$!` has saved the pid. A DEBUG
-# trap (set -T carries it into the sourced script) makes that moment exact: it sends the poller
-# its own TERM just before that assignment. The sleep is the 250 ms after a poke (#2255), so the
-# wait pokes until the poller is gone.
-# The sleep must not outlive the poller. The trap records the sleep's pid from $! itself: a sleep
-# that records its own pid can be killed before it first runs, and then there is nothing to read.
-# It records the sleep's start beside it, read while the sleep is the poller's child, for the
-# kill below that cleans up after a sleep that did outlive it (#1227).
-# Under a folder whose name holds $ and ': the trap's text quotes the path (#1227).
-AVSP="$AVREC/a\$x'b"; mkdir -p "$AVSP"; AVSP="$AVSP/sleep.pid"; rm -f "$AVSP"
-# The 250 ms is an hour in this row and the "no child behind" row: a sleep shim first on PATH
-# makes 0.25 into 3600. A sleep that ended by itself inside av_wait's 30 s would leave the rows
-# green with release's kills gone (review-2312).
-AVSLD="$AVREC/longsleep"; mkdir -p "$AVSLD"
-printf '#!/bin/sh\n[ "$1" = 0.25 ] && set -- 3600\nexec %s "$@"\n' "$(tq "$(command -v sleep)")" \
-    > "$AVSLD/sleep"
-chmod +x "$AVSLD/sleep"
-AVST='[ "$BASH_COMMAND" = "sleeper=\$!" ] && { echo "$! $(sed "s/.*) //" /proc/$!/stat'
-AVST="$AVST | cut -d' ' -f20)\" > $(tq "$AVSP"); kill -TERM \$\$; }"
+is "...after its release empties the slot" "" "$(av_pub)"
+# From here the tick is an hour, so only a signal can end a poller.
 av_tm set-option -g @cockpit_bg_poll 3600
+# A TERM in its wait, the ppoll on its wake FIFO (#2255): the poller dies by it (#2219), after its
+# release has emptied the slot and removed the FIFO. Sent once its first tick is done, its tmux
+# calls logged as the sweeps block counts them, and no child of it runs: a TERM just before the
+# ppoll waits, blocked, for the ppoll to take it.
+AVWS=$(mktmpd); AVWF="$AVWS/tmux-cockpit/wake/$(av_tm display-message -p '#{pid}').0"
+AVWT="$AVREC/wait.trace"; : > "$AVWT"
 av_tm set-option -gu @cockpit_poll_pid
-env -u TMUX_PANE TMUX="$AVT" PATH="$AVSLD:$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
-    bash -c 'set -T; trap "$1" DEBUG; . "$0"' "$DIR/scripts/agent-poll" "$AVST" \
-    </dev/null >/dev/null 2>&1 &
-AVA=$!
-av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1; av_gone "$AVA"'
-av_reap "$AVA" && AVLEFT=yes || AVLEFT=no
-is "a TERM between the fork and the saved pid still ends the poller" "yes" "$AVLEFT"
-AVSC="" AVSCS=""; read -r AVSC AVSCS 2>/dev/null < "$AVSP"
-is "...the sleep it had started was reached" "yes" "$([ -n "$AVSC" ] && echo yes || echo no)"
-is "...its pid and start written under a folder named with \$ and '" "1|1" \
-   "${AVSC:+1}|${AVSCS:+1}"
-av_wait "av_gone ${AVSC:-0}" && AVLEFT=yes || AVLEFT=no
-[ -z "$AVSC" ] || av_gone "$AVSC" || pid_sig TERM "$AVSC" "$AVSCS" >/dev/null
-is "...and did not outlive it" "yes" "$AVLEFT"
-av_tm set-option -g @cockpit_bg_poll 1
+av_startx PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVWT" XDG_STATE_HOME="$AVWS"
+AVA=$AVPID AVAS=$AVPS
+av_wait '[ "$(av_pub)" = "$AVA" ] && [ -p "$AVWF" ] && [ "$(av_tickn "$AVWT")" -ge 2 ] &&
+    ! pgrep -P "$AVA" >/dev/null'
+pid_sig TERM "$AVA" "$AVAS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a TERM in its wait ends the poller by TERM, its slot empty and no FIFO left (#2255)" \
+    "yes|143||no" "$AVLEFT|$AVRC|$(av_pub)|$([ -e "$AVWF" ] && echo yes || echo no)"
 # A HUP that lands right after the claim has published the pid must not leave it there: the
-# traps are in place before the claim. The DEBUG trap sends it at wake_open, the first command
-# after the claim, which cockpit-tui poll-claim makes (#2255).
-AVHUP='case "$BASH_COMMAND" in wake_open) kill -HUP $$ ;; esac'
-av_tm set-option -g @cockpit_bg_poll 3600
+# handlers are set before the claim. Whatever it then runs, its tick or its wait, it ends by the
+# HUP after its release.
 av_tm set-option -gu @cockpit_poll_pid
-"${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
-    bash -c 'set -T; trap "$1" DEBUG; . "$0"' "$DIR/scripts/agent-poll" "$AVHUP" \
-    </dev/null >/dev/null 2>&1 &
-AVA=$!
-av_reap "$AVA" && AVLEFT=yes || AVLEFT=no
-is "a HUP right after the claim ends the poller" "yes" "$AVLEFT"
+av_startx; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -n "$(av_pub)" ]'
+[ "$(av_pub)" != "$AVA" ] || pid_sig HUP "$AVA" "$AVAS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a HUP right after the claim ends the poller by HUP" "yes|129" "$AVLEFT|$AVRC"
 is "...and the slot it had just taken is empty again" "" "$(av_pub)"
-av_tm set-option -g @cockpit_bg_poll 1
 # A TERM to the poller's pid during a tick acts once that tick is done (#2255): the tick is a step
 # of its own, which the TERM does not reach, so it still reads claude, and then the poller
 # releases and ends by the TERM. A tmux first on PATH holds the tick's first list-panes, its scan,
@@ -26760,10 +26735,10 @@ av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null;
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "a TERM to the poller's pid during a tick ends it by TERM after the tick" "yes|143|1|" \
     "$AVLEFT|$AVRC|$(wc -l < "$AVTCL" | tr -d ' ')|$(av_pub)"
-# While a tick waits on tmux, the poller is still one agent-poll process (#2255). The step's
-# command substitution execs bash, so no subshell of the poller, named agent-poll, waits on the
-# step: bash keeps such a subshell for a command with a redirection. The same shim holds the
-# tick's first list-panes, and polls_on counts once the shim marks that it holds.
+# While a tick waits on tmux, the poller is still one cockpit-poll process (#2255). The poller
+# runs each step by the script's path, so the step is agent-poll and no copy of the poller, named
+# cockpit-poll, waits on it. The same shim holds the tick's first list-panes, and polls_on counts
+# once the shim marks that it holds.
 rm -f "$AVSLOW/held"
 av_tm set-option -gu @cockpit_poll_pid
 av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
@@ -26771,15 +26746,11 @@ av_wait '[ -e "$AVSLOW/held" ]'
 AVN=$(polls_on "$AV" /proc/[0-9]*)
 pid_sig TERM "$AVA" "$AVAS" >/dev/null
 av_reap "$AVA" || :
-is "while a tick waits on tmux, the poller is still one agent-poll process" "1" "$AVN"
-av_tm set-option -g @cockpit_bg_poll 1
-# Two starts at once: one poller is left, and it holds the slot. From here the tick is an
-# hour, so only a signal can end a poller and only release can end its sleep, the 250 ms after
-# a poke (#2255), an hour too through AVSLD's shim.
-av_tm set-option -g @cockpit_bg_poll 3600
+is "while a tick waits on tmux, the poller is still one cockpit-poll process" "1" "$AVN"
+# Two starts at once: one poller is left, and it holds the slot.
 av_tm set-option -gu @cockpit_poll_pid
-av_startx PATH="$AVSLD:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
-av_startx PATH="$AVSLD:$AVBIN:$PATH"; AVB=$AVPID AVBS=$AVPS
+av_startx; AVA=$AVPID AVAS=$AVPS
+av_startx; AVB=$AVPID AVBS=$AVPS
 av_alive_count() {
     local n=0; av_gone "$AVA" || n=$((n + 1)); av_gone "$AVB" || n=$((n + 1)); echo "$n"
 }
@@ -26787,19 +26758,7 @@ av_wait '[ "$(av_alive_count)" = 1 ]'
 is "two simultaneous starts leave exactly one poller" "1" "$(av_alive_count)"
 if av_gone "$AVA"; then AVL=$AVB AVLS=$AVBS; else AVL=$AVA AVLS=$AVAS; fi
 is "...and it holds the slot" "$AVL" "$(av_pub)"
-# Its sleep child goes with it.
-# The sleep itself, in one look: a first look that found a tick's short-lived child and a second
-# that found nothing left AVCH empty, and `av_gone` then died on its missing pid.
-# Each look pokes first, so the poller is in that sleep most of the time. Only that sleep counts,
-# by its argv, 3600 through AVSLD's shim (at master, the tick's own 3600): the first tick's
-# retry sleeps, 0.05 to 0.4, are children named sleep too, and end by themselves.
-av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
-    AVCH=$(pgrep -P "$AVL" -f "^[^ ]*sleep 3600\$" | head -1); [ -n "$AVCH" ]'
-AVCHS=$(pid_kid "$AVCH" "$AVL")   # read while the poller is its parent (#1227)
 pid_sig TERM "$AVL" "$AVLS" >/dev/null; av_reap "$AVL"
-av_wait "av_gone $AVCH" && AVLEFT=yes || AVLEFT=no
-av_gone "$AVCH" || pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
-is "a poller stopped by a signal leaves no child behind" "yes" "$AVLEFT"
 wait "$AVA" "$AVB" 2>/dev/null
 av_tm kill-server >/dev/null 2>&1
 fi
@@ -26853,7 +26812,7 @@ av_after() {                  # av_after <n>: n more ticks of the counted poller
 }
 av_published() {
     local p; p=$(av_pub)
-    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ]
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ]
 }
 # Where a poller starts.
 av_sweep COCKPIT_NO_AUTOSTART=1
@@ -26886,7 +26845,7 @@ is "the sweep's poller leaves when the option says off" "|0" \
 av_tm set-option -g @cockpit_bg_poll 1
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTRACE" \
     AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" AV_DELAY=0.3 \
-    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 AVTP=$!; AVTPS=$(pid_start "$AVTP")
 av_wait '[ "$(av_pub)" = "$AVTP" ]'
 av_wait '[ "$(av_reads)" -ge 1 ]'
@@ -26951,7 +26910,7 @@ av_wait "av_gone $AVTP" || av_kill "$AVTP"; wait "$AVTP" 2>/dev/null
 : > "$AVTRACE"; : > "$AVCLOG"
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTRACE" \
     AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" AV_RC=1 \
-    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 AVTP=$!
 av_wait '[ "$(av_reads)" -ge 1 ]'
 av_after 5
@@ -27008,7 +26967,7 @@ exec 8<&-
 wk_mkfifo "$WK/99999999.0"; wk_mkfifo "$WK/$$.7"; : > "$WK/99999998.0"
 env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVREC/tick:$AVBIN:$PATH" \
     AV_TICKLOG="$WKTR" AV_JSON="$AVF/bind.json" "${AVDFL[@]}" \
-    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 WKP=$!; WKPS=$(pid_start "$WKP")
 av_wait '[ -p "$WK/$WKSP.0" ] && [ "$(wk_ticks)" -ge 2 ]'
 is "#2255: a starting poller makes its FIFO and drops one whose server is not running" \
@@ -27046,12 +27005,12 @@ is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "
     "$WKHAD|$([ -e "$WK/$WKSP.0" ] && echo yes || echo no)|$(
         av_tm show-option -gqv @cockpit_poll_pid)"
 # W12: a poller that took the slot over makes its FIFO under the same name, and the one before it
-# leaves that FIFO alone: release removes the name only while it is the FIFO on its own fd 7. Here
+# leaves that FIFO alone: release removes the name only while it is the FIFO it holds open. Here
 # the name is made anew while the poller runs, then the poller gets TERM.
 wk_start() {                  # wk_start [NAME=value...]: a poller on WKS, no trace; pid in WKQ,
     # start in WKQS
     env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" \
-        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$@" "$DIR/scripts/agent-poll" \
+        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$@" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
         </dev/null >/dev/null 2>&1 &
     WKQ=$!; WKQS=$(pid_start "$WKQ")
 }
@@ -27076,7 +27035,8 @@ wk_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -cF --
 WKE="no wake FIFO for the poller in the state folder"
 av_tm set-option -gu @cockpit_poll_err
 env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
-    AV_JSON="$AVF/bind.json" timeout 20 "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1
+    AV_JSON="$AVF/bind.json" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+        </dev/null >/dev/null 2>&1
 wkrc=$?
 is "#2255: a poller with no state folder does not start, and says why in @cockpit_poll_err" \
     "0||$WKE" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
@@ -27117,23 +27077,22 @@ is "#2255: ...and a dir poller with no pane of its dir takes it back at its star
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
-# #2255: a cockpit-tui whose poll-claim exits with neither 0 nor 1, as an older one does for a
-# verb it lacks: no poller starts, and it says why. The stand-in runs the real binary for every
-# other verb.
+# #2255: a claim whose tmux read fails starts no poller, and says why: E_CLAIM, through the scan's
+# fail, and the read's error on stderr. A dir poller does not read the failure as an empty dir
+# option, another dir's, and write the key clash. COCKPIT_TMUX=false fails the poller's own tmux
+# calls alone: the scan's go through tmux on PATH.
 WKC="cockpit-tui could not claim the slot for the poller"
-WKCB=$(mktmpd)
-printf '#!/bin/sh\n[ "$1" != poll-claim ] || exit 2\nexec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" \
-    > "$WKCB/cockpit-tui"
-chmod +x "$WKCB/cockpit-tui"
-av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -gu @cockpit_poll_err \; \
+    set-option -gu @cockpit_poll_pid_7
 env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
-    "${AVDFL[@]}" COCKPIT_TUI_BIN="$WKCB/cockpit-tui" timeout 20 "$DIR/scripts/agent-poll" \
-    </dev/null >/dev/null 2>&1
+    "${AVDFL[@]}" COCKPIT_TMUX=false COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg" \
+    timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>"$WKS/claim.err"
 wkrc=$?
-is "#2255: a cockpit-tui whose poll-claim exits 2 starts no poller, and says why" "0||$WKC|1" \
-    "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
+is "#2255: a claim whose tmux read fails starts no poller, and says why, not as a key clash" \
+    "1||$WKC|1|1" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid_7)|$(
         av_tm show-option -gqv @cockpit_poll_err)|$(
-        wk_said "tmux-cockpit: the agent view cannot poll: $WKC")"
+        wk_said "tmux-cockpit: the agent view cannot poll: $WKC")|$(
+        grep -c '^cockpit-tui poll: cannot claim @cockpit_poll_pid_7: ' "$WKS/claim.err")"
 # ...and a dir poller with no pane of its dir takes it back once it has its slot and wake, as
 # W15's does for E_WAKE: no tick of its takes a message back. Set here, so the row does not lean
 # on the one above.
@@ -27144,23 +27103,17 @@ is "#2255: ...and the next poller takes it back once it has its slot and wake" "
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
-# #2255: a claim whose tmux read fails exits 3, which agent-poll says as E_CLAIM. It does not read
-# the failure as an empty dir option, another dir's, and write the key clash.
-wkrc=$(COCKPIT_TMUX=false "$COCKPIT_TUI_BIN" poll-claim 1 @cockpit_poll_pid_7 \
-    @cockpit_poll_dir_7 "$WKS/cfg" "x 7" </dev/null >/dev/null 2>&1; echo $?)
-is "#2255: a poll-claim whose tmux read fails exits 3, not refused as a key clash" "3" "$wkrc"
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC
-unset WKCB
 fi
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
 # An agent-view worker's turn ends with Stop, whose agent-state sub-reconcile runs the wake plugin.
 # Out of a pane the hook reads no option, so it makes no tmux call (the av_bg shim logs any), and
 # it pokes each FIFO in wake/ of its state folder once its writes are made. fd 8 holds the FIFO
-# open read-write, as agent-poll's fd 7 does, so a byte waits there to be counted.
+# open read-write, as the poller does, so a byte waits there to be counted.
 av_setup
 HW=$(mktmpd); HWF="$HW/tmux-cockpit/wake/1.0"
 mkdir -p "${HWF%/*}" && mkfifo -m 600 "$HWF"
@@ -27195,8 +27148,7 @@ av_srv err
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 av_path() {                   # av_path <dir> <claude|no>: a PATH of just what it needs
     local c
-    # mkdir, mkfifo and rm make the poller's wake (#2255)
-    for c in env bash timeout sleep cat mkdir mkfifo rm; do ln -s "$(command -v $c)" "$1/$c"; done
+    for c in env bash timeout sleep cat; do ln -s "$(command -v $c)" "$1/$c"; done
     ln -s "$TMUX_REAL" "$1/tmux"
     [ "$2" = claude ] && ln -s "$AVF/claude" "$1/claude"
     return 0
@@ -27211,7 +27163,7 @@ until_out '?*' "$TMUX_REAL" -L "$AV" list-clients -F '#{client_name}'
 av_err() {                    # av_err <PATH dir> <fixture> [env...] -> @cockpit_poll_err
     local pdir=$1 j=$2; shift 2
     env -u TMUX_PANE TMUX="$AVT" PATH="$pdir" AV_JSON="$AVF/$j" "$@" \
-        "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once </dev/null >/dev/null 2>&1
     av_tm show-option -gqv @cockpit_poll_err
 }
 is "no claude: the reason is recorded" "no claude on PATH" "$(av_err "$AVE2" blocked.json)"
@@ -27299,7 +27251,7 @@ AVCL="$AVREC/claude-1978.log"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err \; set-option -g @cockpit_bg_poll 1 \; \
     set-option -g @cockpit_layout_interval off
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/blocked.json" AV_CLAUDELOG="$AVCL" \
-    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(wc -l < "$AVCL")" -ge 1 ]'
 av_tm set-option -g @cockpit_poll_err "$AVCFGMSG"
@@ -27315,7 +27267,7 @@ is "#1978: a running poller's good reads leave a hook's message it did not say" 
 AVJ="$AVREC/live-1978.json"; cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
     && AVR=yes || AVR=no
@@ -27335,7 +27287,7 @@ cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err
 AVS0=$(av_said 'claude agents gave unreadable json')
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
     && AVR=yes || AVR=no
@@ -27358,7 +27310,7 @@ is "#1997: ...and leaves a hook's message written over it while its read fails" 
 cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err \; set-option -g @cockpit_bg_poll 1
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
     && AVR=yes || AVR=no
@@ -27367,7 +27319,7 @@ AVN=$(wc -l < "$AVCL")
 av_wait "[ \$(wc -l < \"\$AVCL\") -ge $((AVN + 1)) ]" && AVR="$AVR yes" || AVR="$AVR no"
 sleep 2
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    timeout 20 "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1
+    timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1
 is "#2009: a poller refused at its claim leaves the read error it took on" \
    "yes yes|claude agents gave unreadable json" "$AVR|$(av_tm show-option -gqv @cockpit_poll_err)"
 pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
@@ -36318,7 +36270,8 @@ is "--deliver to snooze is refused: no spool, no mark" "|" \
 av_setup
 for p in "$ACU" "$ACO" "$ACL" "$ACS"; do ac set -p -t "$p" @cockpit_agentview 1; done
 env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$ACSP,0,0" PATH="$AVBIN:$PATH" \
-    AV_JSON="$AVF/none.json" "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
+    AV_JSON="$AVF/none.json" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
+        </dev/null >/dev/null 2>&1
 is "agent-poll keeps the agent view of cursor, OPENCODE, CLAUDE, drops snooze's" "1 1 1  " \
     "$(ac_each '#{@cockpit_agentview}')"
 
@@ -36789,9 +36742,9 @@ pd_hook() {                   # pd_hook <pane> [env...]: a relayed agent_needs_i
             PATH="$PD/cks:$AVREC:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 pd_key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
-pd_live() {                   # pd_live <slot option>: a live agent-poll holds it
+pd_live() {                   # pd_live <slot option>: a live poller holds it
     local p; p=$(pd_tm show-option -gqv "$1")
-    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ]
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ]
 }
 pd_yn() { "$@" && echo yes || echo no; }
 pd_opt() { pd_tm show-option -gqv "$1"; }
@@ -36849,7 +36802,8 @@ is "a second dir on a key another dir holds starts nothing and says why" \
    "$(grep -c '^run-shell -b ' "$AVLOG")|$(pd_opt @cockpit_poll_dir_7)|$(pd_opt @cockpit_poll_err)"
 pd_tm set -gu @cockpit_poll_err
 env -u TMUX_PANE TMUX="$PDT" PATH="$PD/bin:$AVBIN:$PATH" COCKPIT_POLL_KEY=7 \
-    CLAUDE_CONFIG_DIR="$PD/second" timeout 20 "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1
+    CLAUDE_CONFIG_DIR="$PD/second" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+        </dev/null >/dev/null 2>&1
 is "...and a poller for it refuses the slot at its claim" "|config dirs share a poller key: 7" \
    "$(pd_opt @cockpit_poll_pid_7)|$(pd_opt @cockpit_poll_err)"
 rm -f "$PD/cks/cksum"
@@ -36871,7 +36825,7 @@ is "#1908: a dir that ends in ; is recorded whole beside its slot, and its polle
 pd_leave() {                  # pd_leave <message>: a key 7 poller on $PD/first runs and leaves
     pd_tm set -g @cockpit_poll_dir_7 "$PD/first" \; set -g @cockpit_poll_err "$1"
     env -u TMUX_PANE TMUX="$PDT" PATH="$PD/bin:$AVBIN:$PATH" COCKPIT_POLL_KEY=7 \
-        CLAUDE_CONFIG_DIR="$PD/first" timeout 20 "$DIR/scripts/agent-poll" \
+        CLAUDE_CONFIG_DIR="$PD/first" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
         </dev/null >/dev/null 2>&1
 }
 pd_leave "config dirs share a poller key: 7"
@@ -36882,7 +36836,7 @@ is "#1978: a dir poller that leaves takes back its own key's message, and no oth
 pd_tm set -gu @cockpit_poll_err
 unset -f pd_leave
 pd_tm kill-server
-pd_polls() { polls_on "$PDS" /proc/[0-9]*; }   # live agent-poll processes on this block's server
+pd_polls() { polls_on "$PDS" /proc/[0-9]*; }   # live poller processes on this block's server
 av_wait '[ "$(pd_polls)" = 0 ]'
 is "the pollers leave with their server" "0" "$(pd_polls)"
 rm -rf "$PD"
@@ -37106,12 +37060,12 @@ ep_hook() {
         [ -z "${1:-}" ] || export CLAUDE_CONFIG_DIR="$1"
         exec "$EPP/scripts/agent-state" notify ) >/dev/null 2>&1
 }
-# <slot option> -> <config dir>|<poll key>|<parent> of the live agent-poll that holds it, each
+# <slot option> -> <config dir>|<poll key>|<parent> of the live poller that holds it, each
 # variable <unset> when absent, and the parent "server" when it is the server. 1 when none does.
 ep_poller() {
     local p l s ep_f cfg='<unset>' key='<unset>'
     p=$(ep_tm show-option -gqv "$1")
-    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ] || return 1
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ] || return 1
     while IFS= read -r -d '' l; do
         case $l in
             CLAUDE_CONFIG_DIR=*) cfg=${l#*=} ;;
@@ -37158,11 +37112,11 @@ cat "$RD/default.json"
 RDEOF
 chmod +x "$RD/bin/claude"
 rd_tm() { "$TMUX_REAL" -L "$RDS" "$@"; }
-rd_live() {                   # a live agent-poll holds the default dir's slot
+rd_live() {                   # a live poller holds the default dir's slot
     local p; p=$(rd_tm show-option -gqv @cockpit_poll_pid)
-    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ]
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ]
 }
-rd_polls() { polls_on "$RDS" /proc/[0-9]*; }   # live agent-poll processes on this block's server
+rd_polls() { polls_on "$RDS" /proc/[0-9]*; }   # live poller processes on this block's server
 for rdbad in "newline:"$'\n' "ESC:"$'\e'; do
     fresh_server -L "$RDS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$RD" 'exec -a claude bash'
     rd_tm set -g @cockpit_agents_glob '|claude|' \; set -g @cockpit_bg_poll 1 \; \
@@ -37713,7 +37667,7 @@ nt_run stop 16 env -u CLAUDE_CONFIG_DIR PATH="$PATH" TMUX="$NTK,0,0" TMUX_PANE="
 nt_run workdir 8 env PATH="$PATH" COCKPIT_TUI_BIN="$NT/fake/tui" \
     bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0' _ "$DIR"
 nt_run poll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/fake:$PATH" TMUX="$NTK,0,0" \
-    "$DIR/scripts/agent-poll" --once
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once
 nt_run nworkdir 8 env PATH="$NT/bin" NT_BLOG="$NT/n3.blog" COCKPIT_TUI_BIN="$NT/fake/tui" \
     bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0 > "$2"; echo "rc=$?" >> "$2"
         tui_refusal "$TUI_RC"; echo "$REPLY" >> "$2"' _ "$DIR" "$NT/n3.out"
@@ -37722,7 +37676,7 @@ nt_run nstop 16 env -u CLAUDE_CONFIG_DIR PATH="$NT/w:$NT/bin" NT_TMUX="$TMUX_REA
     bash -c 'exec "$1/scripts/agent-state" done < "$2"' _ "$DIR" "$NT/nstop"
 nt_run npoll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/w:$NT/fake:$NT/bin" NT_TMUX="$TMUX_REAL" \
     NT_TLOG="$NT/npoll.tlog" NT_CLOG="$NT/npoll.clog" TMUX="$NTK,0,0" \
-    "$DIR/scripts/agent-poll" --once
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once
 nt_run nrg 16 env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_KIND PATH="$NT/w:$NT/bin" \
     NT_TMUX="$TMUX_REAL" NT_TLOG="$NT/nrg.tlog" TMUX="$NTK,0,0" TMUX_PANE="$NTQ" \
     XDG_STATE_HOME="$NT/state" COCKPIT_TUI_BIN="$NT/fake/tui" \
@@ -37858,8 +37812,8 @@ echo "== polls_on: a poller gone in mid-walk is not counted, and nothing reaches
 # A redirect applies left to right: with 2>/dev/null after `< file`, a pid gone between the
 # comm read and the environ read had bash report the failed open on the suite's stderr. Both
 # moments a poller can exit in: before its comm is read (a child already reaped, its /proc
-# folder gone) and after (a folder whose comm says agent-poll, with no environ left).
-PO=$(mktmpd); mkdir "$PO/9"; echo agent-poll > "$PO/9/comm"
+# folder gone) and after (a folder whose comm says cockpit-poll, with no environ left).
+PO=$(mktmpd); mkdir "$PO/9"; echo cockpit-poll > "$PO/9/comm"
 po_pid=$(sh -c 'echo "$$"')   # reaped once the substitution returns
 is "a poller gone before its comm or its environ is read: not counted, nothing on stderr" \
    "0|" "$(polls_on x "/proc/$po_pid" "$PO/9" 2>"$PO/err")|$(cat "$PO/err")"

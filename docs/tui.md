@@ -304,7 +304,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
 | `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
-| `@cockpit_layout_interval` | `15` | minutes between the default agent-poll's timed layout saves (#1691, [Layout saves](#layout-saves-1691)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
+| `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves (#1691, [Layout saves](#layout-saves-1691)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -4174,8 +4174,8 @@ workspace, no crate split.
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
-| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which `wake_make` makes (#2255) |
-| `poll` | `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255). And agent-poll's slot and wake, until #2255 PR 3b-1b removes them: `poll-claim`, the slot's compare-and-set with its own copy of `poll_alive`; `poll-release`, the slot's drop; `poll-wake`, the FIFO made and its path printed |
+| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
+| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick, and its start, failures and release, is one run of `scripts/agent-poll` with the poller's state on stdin and out; the timed layout save it runs as `layout save --auto timer`. A signal ends it by that signal, after release. And `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255) |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
@@ -4254,9 +4254,9 @@ entries of the exact form `cockpit-board-<digits>` are read.
 
 #### The poller's wake
 
-`scripts/agent-poll` is woken through a FIFO, not a tmux channel: an agent-view worker's hook
-may not touch tmux (#174), and the worker's poke comes next (#2255).
-Each poller has `cockpit-tui poll-wake` make `<server pid>.<key or 0>` (mode 600) in
+The poller, `cockpit-tui poll`, is woken through a FIFO, not a tmux channel: an agent-view
+worker's hook may not touch tmux (#174), and the worker's poke comes next (#2255).
+Each poller makes `<server pid>.<key or 0>` (mode 600) in
 `tmux-cockpit/wake` in the state folder, holds it open read-write, and waits on it with its tick
 as the timeout.
 `cockpit-tui poke` opens each FIFO there `O_WRONLY | O_NONBLOCK | O_NOFOLLOW` and writes one
@@ -5039,7 +5039,7 @@ on top.
   take included. Only the record tells. A usage error still exits 2.
 
 - **The timed saves.** `cockpit-tui layout save --auto timer` is the save the default
-  agent-poll runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
+  poller runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
   runs none). Each tick reads `@cockpit_bg_poll`, `@cockpit_layout_interval`,
   `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
   forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the

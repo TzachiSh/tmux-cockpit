@@ -106,14 +106,15 @@ json_str() {                  # <key>
 # so a run with a pane is a pane session's whatever CLAUDE_JOB_DIR says.
 job_worker() { [ -n "${CLAUDE_JOB_DIR-}" ] && [ -z "${TMUX_PANE-}" ]; }
 
-# Is <pid> a live agent-poll? A pid published in a tmux option outlives its process and the
+# Is <pid> a live poller? A pid published in a tmux option outlives its process and the
 # kernel reuses the number, so the name is checked before anything trusts it (AGENTS.md).
-# agent-poll is run by its own path (#!/bin/bash), so the kernel names the process after it.
+# `cockpit-tui poll` names itself cockpit-poll (PR_SET_NAME), as a board is a cockpit-tui too.
+# tui/src/poll.rs's alive is the Rust twin, for the claim: keep the two in step.
 poll_alive() {                # <pid>
     local comm=""
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     read -r comm 2>/dev/null < "/proc/$1/comm"
-    [ "$comm" = agent-poll ]
+    [ "$comm" = cockpit-poll ]
 }
 
 # One poller per Claude config dir (#194): a pane's hooks run with the CLAUDE_CONFIG_DIR its
@@ -231,16 +232,19 @@ scrub_note() {
 # does not choose the dir for panes whose claude used the default. Every automatic start comes
 # here, the sweeps' and a relayed notification's, so COCKPIT_NO_AUTOSTART in the caller's
 # environment stops each of them (#1111). run-shell runs the command with /bin/sh, which sets
-# the variables and then execs the poller by its path. Never env: env reads a word that holds =
-# before its command as a setting, and the install path may hold one (#1762). The export is
-# written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
+# the variables and then execs `cockpit-tui poll` (lib/tui.sh's COCKPIT_TUI_BIN) by its path,
+# which runs the scripts folder's agent-poll each tick. A binary without the verb exits 2, and
+# run-shell says so. Never env: env reads a word that holds = before its command as a setting,
+# and the install path may hold one (#1762). The export is written out, as POSIX leaves it
+# unspecified whether an assignment before exec is exported.
 start_poller() {              # <scripts dir> [<config dir>]
-    local cmd key have dir=${2:-}
+    local cmd poll key have dir=${2:-}
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
-    # shellcheck source=fmt.sh
-    . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 0
+    # shellcheck source=tui.sh
+    . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null || return 0
+    poll="$(shq "$COCKPIT_TUI_BIN") poll $(shq "$1")"
     if [ -z "$dir" ]; then
-        cmd="unset CLAUDE_CONFIG_DIR; exec $(shq "$1/agent-poll")"
+        cmd="unset CLAUDE_CONFIG_DIR; exec $poll"
     else
         case "$dir" in *[[:cntrl:]]*) return 0 ;; esac
         key=$(poll_key "$dir") && [ -n "$key" ] || return 0
@@ -256,7 +260,7 @@ start_poller() {              # <scripts dir> [<config dir>]
         [ -n "$have" ] ||
             tmux set-option -g "@cockpit_poll_dir_$key" "$(cockpit_key_arg "$dir")" 2>/dev/null
         cmd="export CLAUDE_CONFIG_DIR=$(shq "$dir") COCKPIT_POLL_KEY=$(shq "$key")"
-        cmd="$cmd; exec $(shq "$1/agent-poll")"
+        cmd="$cmd; exec $poll"
     fi
     # run-shell expands formats: a # in the install path or the dir must stay a #.
     tmux run-shell -b "$(fesc "$cmd")" 2>/dev/null
