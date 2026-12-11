@@ -164,7 +164,7 @@ pub fn sub(
     let Some(now) = super::clock() else {
         return Ok(());
     };
-    let (mode, switches, mut tmux_calls) = if env.in_pane() {
+    let (mode, switches, mut tmux_calls): (Mode, Vec<Switch>, u32) = if env.in_pane() {
         let (mode, switches) = settings(plugins, read)?;
         (mode, switches, 1)
     } else {

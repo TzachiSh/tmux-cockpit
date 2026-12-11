@@ -2748,7 +2748,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
     let (code, _) = verb_on(&state, "session", &p, &env);
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{ROUTED}.jsonl"))).ok();
-    let line = trace.map(|t| {
+    let line: Option<serde_json::Value> = trace.map(|t| {
         assert_eq!(t.lines().count(), 1, "{t}");
         serde_json::from_str(&t).expect("a JSON line")
     });
