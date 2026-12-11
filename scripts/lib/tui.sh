@@ -36,8 +36,8 @@ TUI_BOUND=2
 # board was not asked, which bound gives as 125 (#2154). The one answer to whether the board is
 # too old (#1899). tui_state keeps it for the run, and the scripts that ask before a verb,
 # agent-state's arms, hook_run and stale_fix read it there (#2109, #2146, #2155). The load, the
-# doctor, agent-poll and cockpit-msg ask here once a run, and tui-fetch asks again after it
-# installs a binary. tui_refusal words its code.
+# doctor and cockpit-msg ask here once a run, and tui-fetch asks again after it installs a
+# binary. tui_refusal words its code.
 tui_check() {
     local v
     v=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" --version 2>/dev/null)
@@ -83,23 +83,6 @@ TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui
 # before it and exports in the subshell that execs the binary (#1969).
 tui_glyphs() { TUI_GLYPHS=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null); }
 tui_glyphs_export() { [ -z "$TUI_GLYPHS" ] || export COCKPIT_GLYPHS="$TUI_GLYPHS"; }
-
-# layout_every <value>: the seconds between the poller's timed layout saves (#1691 task 6) for
-# a @cockpit_layout_interval of <value>, in REPLY, or off. The value is minutes, 15 when unset,
-# from 1 to 999999 (six digits at most, so bash's arithmetic never overflows), leading zeros
-# allowed; off turns the timer off. 1 for any other value, with REPLY the words that say so:
-# the poller then runs no timed save, and the doctor's layout-save row warns with those words.
-layout_every() {
-    local m=${1#"${1%%[!0]*}"}
-    case $1 in
-        off) REPLY=off; return 0 ;;
-        '') REPLY=900; return 0 ;;
-        *[!0-9]*) ;;
-        *) if [ -n "$m" ] && [ ${#m} -le 6 ]; then REPLY=$((m * 60)); return 0; fi ;;
-    esac
-    REPLY="@cockpit_layout_interval is '$1': minutes from 1 to 999999, or off"
-    return 1
-}
 
 # pinned_fields <answer>: cockpit-tui layout pinned's answer, its save's layout list line, as
 # $(...) leaves it (#1827): one line of four tab-separated fields, none empty. Sets PIN_SAVE,

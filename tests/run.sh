@@ -9679,7 +9679,7 @@ echo "== agent-poll: the default poller saves the layout every @cockpit_layout_i
 # tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last's time
 # is at least @cockpit_layout_interval minutes old (15 when unset), or there is no record, and
 # the binary records what came of it. A record `layout last` refuses is no save, and no tick
-# writes over it. A dir poller never saves, nor does one whose board is older than TUI_MIN.
+# writes over it. A dir poller never saves.
 # A window is added before each row, so a save that ran would write a new file.
 # The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
 if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
@@ -9751,52 +9751,21 @@ lt_saved "a record time of 5 behind leading zeros, 22 digits, is a time in 1970:
 # Zeros alone are 0: nothing is left once they are stripped.
 lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
 lt_saved "a record time of 0 is a time in 1970: a tick saves"
+# Which values @cockpit_layout_interval takes is the binary's rule (tui/src/layout.rs's every,
+# with its cargo test), the doctor's too: one value here, end to end. The doctor asks it as
+# `layout every`, which prints the seconds between saves or off, or refuses with its words.
+lt_why="cockpit-tui: layout: @cockpit_layout_interval is '0': minutes from 1 to 999999, or off"
+is "#2255: layout every gives the seconds between timed saves, or off, or refuses a bad value" \
+   "900|120|off|$lt_why|1" \
+   "$("$COCKPIT_TUI_BIN" layout every '')|$("$COCKPIT_TUI_BIN" layout every 002)|$(
+       "$COCKPIT_TUI_BIN" layout every off)|$("$COCKPIT_TUI_BIN" layout every 0 2>&1 >/dev/null)|$(
+       "$COCKPIT_TUI_BIN" layout every 0 >/dev/null 2>&1; echo $?)"
 lt_tm set -g @cockpit_layout_interval 2
-lt_ago 100
-lt_none "@cockpit_layout_interval 2: a record 100 s old, no save"
 lt_ago 130
 lt_saved "@cockpit_layout_interval 2: a record 130 s old, a tick saves"
-lt_tm set -g @cockpit_layout_interval 002
-lt_ago 130
-lt_saved "@cockpit_layout_interval 002 is 2 minutes too: a record 130 s old, a tick saves"
-# A record from 1970: any interval the rule took would find a save due.
-lt_tm set -g @cockpit_layout_interval off
-lt_tm set -g @cockpit_layout_last $'1\tevent\tsaved x'
-lt_none "@cockpit_layout_interval off: no save, however old the record"
-for lt_bad in 0 00 -5 1.5 x 1000000; do
-    lt_tm set -g @cockpit_layout_interval "$lt_bad"
-    lt_none "@cockpit_layout_interval '$lt_bad', not minutes from 1 to 999999: no save"
-done
 lt_tm set -gu @cockpit_layout_interval
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
-# A cockpit-tui older than TUI_MIN whose layout usage has --auto timer all the same, as the
-# probe the poller asked before #1899 read it: asked its version once, never run to save.
-cat > "$LTD/old" <<STUB
-#!/bin/sh
-printf '%s\n' "\$*" >> $(tq "$LTD/oldlog")
-case \$* in
-    --version) echo 'cockpit-tui 0.8.1' ;;
-    layout) printf 'usage: cockpit-tui layout save [--auto event|--auto timer]\n' >&2; exit 2 ;;
-esac
-exit 0
-STUB
-chmod +x "$LTD/old"
-lt_none "a cockpit-tui below TUI_MIN: no save, and the tick still runs" \
-    COCKPIT_TUI_BIN="$LTD/old"
-is "...its version asked once, and no save run" "--version" "$(cat "$LTD/oldlog")"
-# #2152: one that does not answer --version within TUI_BOUND: no save either, its version asked
-# once, and the tick ends by the bound, inside a cap the board alone would pass.
-printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || exec sleep 15\n' \
-    "$(tq "$LTD/hanglog")" > "$LTD/hang"
-chmod +x "$LTD/hang"
-lt_n=$(lt_saves); lt_r=$(lt_last); lt_win
-"${lt_env[@]}" COCKPIT_TUI_BIN="$LTD/hang" timeout 8 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
-    </dev/null >/dev/null 2>&1
-lt_rc=$?
-is "a cockpit-tui silent on --version for 2 s: the tick ends, no save, its version asked once" \
-   "0|$lt_n|$lt_r|--version" "$lt_rc|$(lt_saves)|$(lt_last)|$(paste -sd' ' "$LTD/hanglog")"
-unset lt_n lt_r lt_rc
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
@@ -9815,7 +9784,7 @@ is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[
 lt_tm kill-server >/dev/null 2>&1
 wait "$lt_p" 2>/dev/null
 unset -f lt_tm lt_once lt_list lt_saves lt_last lt_win lt_ago lt_saved lt_none
-unset LTD LTS lt_env lt_bad lt_p lt_d lt_rec
+unset LTD LTS lt_env lt_p lt_d lt_rec lt_why
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
