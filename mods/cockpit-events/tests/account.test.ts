@@ -20,6 +20,8 @@ const RUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isS
 // accounts kept's sig for a token file it keeps
 const SIG_OK = 'file|600|1000|108|42|1700000000.000000000'
 // what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, TUI_BUILD_MSG)
+// what token-kept answers for a token file of mode 644
+const KEEP_644 = { exitCode: 1, stdout: 'file mode 644, not 600\n' }
 const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run make tui'
 
 type Answer = { status: number }
@@ -382,18 +384,18 @@ test('a loaded write that hangs holds up no engine request, and the turn end wai
 // Every step goes through ask, so every mark here is told by the module this file imports.
 test('a mark failing on two words of one pane is said once per word, and a write clears its own word alone',
   async ($, on) => {
-    const w = world($, on, { file: 'regular file|644|1000|108|42|1700000000' })
+    const w = world($, on, { keep: KEEP_644 })
     expect(await w.ask(COUNT)).toEqual({ status: 200 }) // the loaded mark, written
     w.w.state = 'fail'
     expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
-    w.w.file = undefined
+    w.w.keep = undefined
     expect(await w.ask()).toEqual({ status: 200 })
     w.w.state = undefined
     expect(await w.ask()).toEqual({ status: 200 })
     w.w.state = 'fail'
-    w.w.file = 'regular file|644|1000|108|42|1700000000'
+    w.w.keep = KEEP_644
     expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
-    w.w.file = undefined
+    w.w.keep = undefined
     w.w.bill = '3'
     expect(await w.ask()).toEqual({ status: 200 })
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
@@ -429,7 +431,7 @@ test('a mark whose line redact rejects is said with a fixed line, and no stderr'
 
 test('a refusal whose why redact rejects is denied and marked with a fixed why',
   async ($, on) => {
-    const w = world($, on, { file: 'regular file|644|1000|108|42|1700000000', redact: 'throw' })
+    const w = world($, on, { keep: KEEP_644, redact: 'throw' })
     const why = 'its why could not be masked'
     expect(await w.ask()).toEqual({ denied: refused(why) })
     expect(w.sent).toEqual([])
