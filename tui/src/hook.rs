@@ -65,9 +65,9 @@ pub enum Exit {
     /// way (#1750, #1992), a `sub-*` verb whose payload names another event, `session` whose
     /// payload names none of its events (#2112), or a `sub-*` verb or `session` whose read of
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
-    /// no mode or no switch (#2119), and `acct-note` at a closing edge whose `@cockpit_switch`
-    /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or whose
-    /// `if-shell` tmux refuses (#1604).
+    /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), and `acct-note` at a
+    /// closing edge whose `@cockpit_switch` [`switch_mode`](crate::data::accounts::switch_mode)
+    /// refuses or tmux does not answer, or whose `if-shell` tmux refuses (#1604).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
@@ -316,7 +316,8 @@ fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Result<Vec<p
     Ok(())
 }
 
-/// The unix second of the call, or none for a clock before 1970, which writes nothing.
+/// The unix second of the call, or none for a clock before 1970. Then [`files`] writes nothing and
+/// says nothing (#2351), and a dispatched verb fails ([`dispatch::sub`]).
 fn clock() -> Option<u64> {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs())
 }

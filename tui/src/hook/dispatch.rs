@@ -148,11 +148,11 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// fails, or names no mode or no switch, is the verb's error before any plugin runs, and nothing is
 /// written (ruling 7 on #2119). With no state folder the plugins still run and the pane writes are
 /// made, as they need no folder, and no file and no line is written (Q11 of #2112's S2 plan). A
-/// clock before 1970 runs nothing. When a grant kept a wake, the writes are followed by a poke of
-/// the board's FIFOs in the root's `wake/` ([`crate::push::poke`], #2255), and a poke that fails
-/// is the verb's error. `start` is when the call began, before its payload read, and `cut` is
-/// whether that read stopped at its bound. The line's `tmux_calls` counts the pane writes it is
-/// written before.
+/// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
+/// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
+/// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error. `start` is
+/// when the call began, before its payload read, and `cut` is whether that read stopped at its
+/// bound. The line's `tmux_calls` counts the pane writes it is written before.
 pub fn sub(
     env: &Env,
     ev: &HookEvent,
@@ -161,9 +161,7 @@ pub fn sub(
     cut: bool,
     read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
 ) -> Result<(), String> {
-    let Some(now) = super::clock() else {
-        return Ok(());
-    };
+    let now = now_of(super::clock())?;
     let (mode, switches, mut tmux_calls) = if env.in_pane() {
         let (mode, switches) = settings(plugins, read)?;
         (mode, switches, 1u32)
@@ -200,6 +198,13 @@ pub fn sub(
         crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
     }
     wake.map_or(Ok(()), |dir| crate::push::poke(&dir))
+}
+
+/// The call's unix second from `clock` ([`super::clock`]), or the verb's error for a clock before
+/// 1970. The trace line's `at` needs that second, so no line can name this fault, and a value in
+/// its place would be a fallback (#2112).
+fn now_of(clock: Option<u64>) -> Result<u64, String> {
+    clock.ok_or_else(|| "the clock is before 1970, so no plugin runs".to_string())
 }
 
 /// The trace's mode and each of `plugins`' switches, in their order, as `read` answers for the
@@ -615,6 +620,14 @@ mod tests {
         assert!(!root.join("subs").exists());
         let want = json!([{"name": "next", "us": 0, "effects": [], "dropped": ["subs"], "switch": "observe"}]);
         assert_eq!(traced(&root)["plugins"], want);
+    }
+
+    /// #2112: a clock before 1970 is the verb's error, as no trace line can name it. A clock after
+    /// 1970 gives its second.
+    #[test]
+    fn a_clock_before_1970_is_the_verbs_error() {
+        assert_eq!(now_of(Some(5)), Ok(5));
+        assert_eq!(now_of(None), Err("the clock is before 1970, so no plugin runs".to_string()));
     }
 
     /// #2119: the one read asks for `@cockpit_trace`, then each plugin's switch, in plugin order.

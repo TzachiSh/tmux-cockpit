@@ -1,6 +1,6 @@
 //! The environment a verb reads, once: the state folder's two variables, by the rule of
 //! lib/xdg.sh's `state_home` (#1588), the pane, and for `session` and `session-id` Claude Code's
-//! config dir (#1624). TMUX with the pane says a sub verb runs in a tmux pane (#2119). Under
+//! config dir (#1624). TMUX with the pane says a dispatched verb runs in a tmux pane (#2119). Under
 //! Claude Code's env scrub
 //! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own. The sub-*
 //! verbs' entry, scripts/agent-state, sets it from the tmux server's global environment first
@@ -66,8 +66,9 @@ impl Env {
     }
 
     /// Whether the hook runs in a tmux pane, by cockpit-msg's rule ([`crate::msg::in_pane`]): TMUX
-    /// set and the pane an id. Only then does a sub verb read `@cockpit_trace` and the plugins'
-    /// switches (#2119), so a hook outside tmux reaches no server (#2069).
+    /// set and the pane an id. Only then does a dispatched verb, a sub verb or `session`, read
+    /// `@cockpit_trace` and the plugins' switches (#2119, #2112), so a hook outside tmux reaches no
+    /// server (#2069).
     pub fn in_pane(&self) -> bool {
         crate::msg::in_pane(self.tmux.as_deref(), self.pane()).is_ok()
     }

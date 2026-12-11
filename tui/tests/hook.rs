@@ -2778,6 +2778,14 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     assert_eq!(line["event"], serde_json::json!("UserPromptSubmit"), "{line}");
     let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
     assert_eq!(session_entry(&line), want);
+    // the line's tmux calls: the switches' read, the pane read and the 8 writes a new id plans on a
+    // pane with no record, in "/" with no transcript: @cockpit_dir_before, the two unsets, the id,
+    // @cockpit_resume_dir, the bump, @cockpit_dir, and @cockpit_cwd with @cockpit_folder in one call
+    let writes = calls
+        .lines()
+        .filter(|l| l.starts_with("set-option ") || l.starts_with("run-shell "))
+        .count();
+    assert_eq!((writes, &line["tmux_calls"]), (8, &serde_json::json!(10)), "{calls}");
 }
 
 /// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes are

@@ -361,7 +361,8 @@ mode, and its fault is lost. So is the fault of a call whose `trace/` the store 
 the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin
 switches below at each call, with one tmux call, so a change counts from the next call. A hook outside tmux does not read the option and keeps the default. A value
 other than the three, or a server that does not answer the read, fails the call: no plugin runs and
-nothing is written, and `hook_run` shows why on the hook's client while the server answers.
+nothing is written, and `hook_run` shows why on the hook's client while the server answers. A clock
+before 1970 fails the call the same way, with exit 1, since a line's time could not be written.
 
 A trace file past 1 MiB moves to its name with `.1` added, so one older file is kept beside it.
 When a session ends, the hook deletes the trace files nobody wrote for 7 days, whatever the mode.

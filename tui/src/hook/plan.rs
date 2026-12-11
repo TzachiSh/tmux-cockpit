@@ -13,7 +13,7 @@ pub enum Dir {
     /// `accounts/`: each listed account's newest status-line reading (#1603), which `acct-note`
     /// replaces whole. Nothing sweeps it: it holds one small file per account.
     Accounts,
-    /// `trace/`: a line for each sub verb call `@cockpit_trace` asks for, in `<session_id>.jsonl`
+    /// `trace/`: a line for each dispatched call `@cockpit_trace` asks for, in `<session_id>.jsonl`
     /// ([`super::trace`], #2119). A file past its [`Dir::cap`] moves to `.1`, and `sub-end` sweeps
     /// both.
     Trace,
