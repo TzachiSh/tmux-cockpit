@@ -26740,6 +26740,72 @@ av_reap "$AVA" && AVLEFT=yes || AVLEFT=no
 is "a HUP right after the claim ends the poller" "yes" "$AVLEFT"
 is "...and the slot it had just taken is empty again" "" "$(av_pub)"
 av_tm set-option -g @cockpit_bg_poll 1
+# A TERM to the poller's pid during a tick acts once that tick is done (#2255): the tick is a step
+# of its own, which the TERM does not reach, so it still reads claude, and then the poller
+# releases and ends by the TERM. A tmux first on PATH holds the tick's first list-panes, its scan,
+# for 3 s, and marks that it did.
+AVSLOW="$AVREC/slowtick"; mkdir -p "$AVSLOW"; rm -f "$AVSLOW/held"
+AVHELD=$(tq "$AVSLOW/held")
+printf '#!/bin/sh\nif [ "$1" = list-panes ] && [ ! -e %s ]; then : > %s; sleep 3; fi\n' \
+    "$AVHELD" "$AVHELD" > "$AVSLOW/tmux"
+printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$AVSLOW/tmux"
+chmod +x "$AVSLOW/tmux"
+AVTCL="$AVREC/termtick.claude"; : > "$AVTCL"
+av_tm set-option -g @cockpit_bg_poll 3600
+av_tm set-option -gu @cockpit_poll_pid
+av_startx PATH="$AVSLOW:$AVBIN:$PATH" AV_CLAUDELOG="$AVTCL"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSLOW/held" ]'
+pid_sig TERM "$AVA" "$AVAS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a TERM to the poller's pid during a tick ends it by TERM after the tick" "yes|143|1|" \
+    "$AVLEFT|$AVRC|$(wc -l < "$AVTCL" | tr -d ' ')|$(av_pub)"
+# While a tick waits on tmux, the poller is still one agent-poll process (#2255). The step's
+# command substitution execs bash, so no subshell of the poller, named agent-poll, waits on the
+# step: bash keeps such a subshell for a command with a redirection. The same shim holds the
+# tick's first list-panes, and polls_on counts once the shim marks that it holds.
+rm -f "$AVSLOW/held"
+av_tm set-option -gu @cockpit_poll_pid
+av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSLOW/held" ]'
+AVN=$(polls_on "$AV" /proc/[0-9]*)
+pid_sig TERM "$AVA" "$AVAS" >/dev/null
+av_reap "$AVA" || :
+is "while a tick waits on tmux, the poller is still one agent-poll process" "1" "$AVN"
+# A step that a signal ends alone gives no state (#2255): the poller says so and leaves. Its
+# release still works from the last whole state, here the start's, which took on a read error from
+# the option, so release takes that error back and the poller's own message goes into the empty
+# option. The same shim holds the tick's first list-panes, and the TERM goes to the tick alone.
+AVES="a step of the poller gave no state"
+rm -f "$AVSLOW/held"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "claude agents failed"
+av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSLOW/held" ]'
+AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
+pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a tick a signal ends alone: the poller takes back its read error, then says so" \
+    "yes|0|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
+# A step that cannot load the libraries gives no state either (#2255): the poller says so and
+# leaves, where it ticked on before on an empty state, with no wait between ticks. A copy of
+# scripts/ loses lib/job.sh after the first tick, and a poke asks for the next. Its release step
+# cannot load them either, so the slot keeps the dead pid, which the next claim clears.
+AVCP=$(mktmpd); cp -R "$DIR/scripts" "$AVCP/"; AVCT="$AVREC/norec.tick"; : > "$AVCT"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVCT" \
+    AV_JSON="$AVF/done.json" "$AVCP/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+AVA=$!
+av_wait '[ "$(av_pub)" = "$AVA" ] && [ "$(av_tickn "$AVCT")" -ge 2 ] &&
+    ! pgrep -P "$AVA" >/dev/null'
+rm -f "$AVCP/scripts/lib/job.sh"
+av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1; av_gone "$AVA"' && AVLEFT=yes ||
+    { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a step that cannot load the libraries ends the poller, which says so" "yes|0|$AVES" \
+    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
+av_tm set-option -g @cockpit_bg_poll 1
 # Two starts at once: one poller is left, and it holds the slot. From here the tick is an
 # hour, so only a signal can end a poller and only release can end its sleep, the 250 ms after
 # a poke (#2255), an hour too through AVSLD's shim.
@@ -26895,6 +26961,13 @@ is "a pane whose marker goes, bound to no job, is not read for (#2273)" "$n0" "$
 n0=$(av_reads); av_tm select-pane -t "$AVV" -T "a new title"; av_after 3
 is "a title change on a pane with no marker, nothing waiting, is not read for (#2255)" "$n0" \
    "$(av_reads)"
+# A title is the retry's trigger only when it moved since the last tick, which each tick hands to
+# the next in its title records (#2255): with the title unchanged, a tick lists the panes once and
+# scans none again. Counted over three ticks: a tick under way when the count starts adds one.
+av_after 1; AVK0=$(av_ticks); AVL0=$(grep -c '^list-panes -a -f ' "$AVTRACE"); av_after 3
+AVDT=$(( $(av_ticks) - AVK0 )); AVDL=$(( $(grep -c '^list-panes -a -f ' "$AVTRACE") - AVL0 ))
+is "a claude pane with no marker and the same title is listed once a tick, not scanned again" \
+   "yes" "$([ "$AVDL" -le $((AVDT + 1)) ] && echo yes || echo "no: $AVDL lists in $AVDT ticks")"
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
 # is read again when a marker shows on its screen, its title unchanged.
 AVMKS=$(av_mk ""); av_tm select-pane -t "$AVMKS" -T "nothing"
@@ -27108,6 +27181,17 @@ av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_pol
 wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
 av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
 is "#2255: ...and the next poller takes it back once it has its slot and wake" "|yes" \
+    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+wk_stop
+av_tm set-option -gu @cockpit_poll_dir_7
+# ...and so is an E_STEP, which a poller leaves when a step of its gave no state: the next
+# poller takes it on at its start and takes it back once its steps run. A dir poller with no pane
+# of its dir, as above, so that no read of its takes the message back.
+WKST="a step of the poller gave no state"
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKST"
+wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+is "#2255: ...and the next poller takes back the E_STEP a poller before it left" "|yes" \
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
