@@ -15820,17 +15820,23 @@ xt_env() {                    # <hold glob> <command> [args...]
         COCKPIT_LOG="$XT/log" XDG_STATE_HOME="$XT/state" XT_HOLD="$hold" XT_MARK="$XT/mark" \
         XT_GO="$XT/go" XT_DONE="$XT/done" XT_W="$XT/w" XT_RM="$XT_RM" "$@"
 }
+# What xt_run and xt_py start, in XT_CMD, and the comm /proc names it by, in XT_COMM: a script
+# (a name in scripts/, or a path) as bash runs it.
+xt_cmd() {                    # <script|path>
+    XT_CMD=(bash "$DIR/scripts/$1") XT_COMM=bash
+    case $1 in /*) XT_CMD=(bash "$1") ;; esac
+}
 xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> mark|status|left
-    local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" rc p
-    case $3 in /*) f=$3 ;; esac; shift 3
+    local sig=$1 hold=$2 c="" a="" rc p
+    xt_cmd "$3"; shift 3
     rm -rf "${XT:?}/t" "$XT/p"; rm -f "$XT/mark" "$XT/go" "$XT/done"; mkdir -p "$XT/t"
-    ( xt_env "$hold" setsid bash "$f" "$@" ) </dev/null >/dev/null 2>&1 & p=$!
-    # signalled only once /proc names it, its comm bash and its argv[1] the script (#1208)
+    ( xt_env "$hold" setsid "${XT_CMD[@]}" "$@" ) </dev/null >/dev/null 2>&1 & p=$!
+    # signalled only once /proc names it, by XT_COMM and XT_CMD's argv[1] (#1208)
     if ! until_file "$XT/mark" held; then c="no hold"
     else
         read -r c 2>/dev/null < "/proc/$p/comm"
         a=$(tr '\0' '\n' 2>/dev/null < "/proc/$p/cmdline" | sed -n 2p)
-        if [ "$c" != bash ] || [ "$a" != "$f" ]; then
+        if [ "$c" != "$XT_COMM" ] || [ "$a" != "${XT_CMD[1]}" ]; then
             c="no signal: comm [$c] argv [$a]"
         else c=""; kill -"$sig" -- "-$p" 2>/dev/null || c="no signal: kill $sig"
         fi
@@ -15840,13 +15846,14 @@ xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> 
     printf '%s|%s|%s%s' "$(cat "$XT/mark" 2>/dev/null)" "${c:-$rc}" \
         "$(ls -A "$XT/t" | tr '\n' ,)" "$(cat "$XT/done" 2>/dev/null)"
 }
-# xt_run for the waiter above: the signal goes to the script's pid alone, the bash python3
-# started, once /proc names it bash running the script. Its trap waits for the held command:
+# xt_run for the waiter above: the signal goes to the script's pid alone, the process python3
+# started, once /proc names it as xt_cmd says. Its trap waits for the held command:
 # the board's binary, or agent-poll's tmux read.
-xt_py() {                     # <signal> <hold glob> <script> [args...] -> mark|return code|left
-    local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" p w; shift 3
+xt_py() {                     # <signal> <hold glob> <script|path> [args...] -> mark|rc|left
+    local sig=$1 hold=$2 c="" a="" p w
+    xt_cmd "$3"; shift 3
     rm -rf "${XT:?}/t"; rm -f "$XT/mark" "$XT/go" "$XT/pid" "$XT/rc"; mkdir -p "$XT/t"
-    ( xt_env "$hold" python3 -I "$XT/wait.py" "$XT/pid" "$XT/rc" bash "$f" "$@" ) \
+    ( xt_env "$hold" python3 -I "$XT/wait.py" "$XT/pid" "$XT/rc" "${XT_CMD[@]}" "$@" ) \
         </dev/null >/dev/null 2>&1 & w=$!
     if ! until_file "$XT/mark" held; then c="no hold"
     elif ! until_file "$XT/pid" '[123456789]*'; then c="no pid"
@@ -15854,7 +15861,7 @@ xt_py() {                     # <signal> <hold glob> <script> [args...] -> mark|
         p=$(cat "$XT/pid")
         read -r c 2>/dev/null < "/proc/$p/comm"
         a=$(tr '\0' '\n' 2>/dev/null < "/proc/$p/cmdline" | sed -n 2p)
-        if [ "$c" != bash ] || [ "$a" != "$f" ]; then
+        if [ "$c" != "$XT_COMM" ] || [ "$a" != "${XT_CMD[1]}" ]; then
             c="no signal: comm [$c] argv [$a]"
         else c=""; kill -"$sig" "$p" 2>/dev/null || c="no signal: kill $sig"
         fi
@@ -25689,6 +25696,15 @@ SHIMEOF
 printf '%s\n' "\$*" >> $(tq "$AVREC/slept")
 AVSLEOF
     chmod +x "$AVSLP/sleep"
+    # A tmux first on PATH for a poller whose ticks a row counts: it logs each call in AV_TICKLOG,
+    # and av_tickn counts the interval read in it, one at the start and one after each tick.
+    mkdir -p "$AVREC/tick"
+    cat > "$AVREC/tick/tmux" <<AVTKEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "\$AV_TICKLOG"
+exec "$TMUX_REAL" "\$@"
+AVTKEOF
+    chmod +x "$AVREC/tick/tmux"
     # av_mk's pane: the screen cleared, the job marker of session $1 drawn as a worker's status
     # line draws it (none for ""), then text $5, wait-for channel $2 signalled through tmux $4,
     # then $3 runs.
@@ -25701,6 +25717,7 @@ exec -a "$3" sleep 300
 AVNPEOF
 }
 
+av_tickn() { grep -c '^display-message -p %s.#{@cockpit_bg_poll}' "$1"; }   # <log>: ticks + 1
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
 }
@@ -26660,12 +26677,13 @@ is "a poller whose slot was taken over leaves by itself" "yes" "$AVLEFT"
 is "...without touching the new owner's pid" "999999" "$(av_pub)"
 # A poller that ends normally has no child to stop: its sleep was reaped by `wait`, and a kill
 # of that number would hit whatever the kernel handed it next (AGENTS.md). Traced with bash -x,
-# since kill is a builtin: after two full ticks the poller is told to stop by the option.
-AVTR="$AVREC/trace"; : > "$AVTR"
-env -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
-    bash -x "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>"$AVTR" &
+# since kill is a builtin, its ticks counted from its tmux calls: after two full ticks the poller
+# is told to stop by the option.
+AVTR="$AVREC/trace"; : > "$AVTR"; : > "$AVTR.tick"
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTR.tick" \
+    AV_JSON="$AVF/done.json" bash -x "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>"$AVTR" &
 AVA=$!
-av_wait '[ "$(grep -c "^+* tick\$" "$AVTR")" -ge 2 ]'
+av_wait '[ "$(av_tickn "$AVTR.tick")" -ge 3 ]'
 av_tm set-option -g @cockpit_bg_poll off
 av_reap "$AVA" && AVLEFT=yes || AVLEFT=no
 is "a poller told to stop by the option leaves by itself" "yes" "$AVLEFT"
@@ -26791,13 +26809,13 @@ av_tm set-environment -g AV_CLAUDELOG "$AVCLOG"
 av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
 av_runs() { grep -c '^run-shell -b ' "$AVLOG"; }
 av_reads() { wc -l < "$AVCLOG" | tr -d ' '; }
-av_ticks() { grep -c '^+* tick$' "$AVTRACE"; }
+av_ticks() { av_tickn "$AVTRACE"; }
 av_sweep() {                  # av_sweep [env...]: the sweep a window event or the load runs
     : > "$AVLOG"
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE "$@" TMUX="$AVT" PATH="$AVREC:$AVBIN:$PATH" \
         "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
 }
-av_after() {                  # av_after <n>: n more ticks of the traced poller have run
+av_after() {                  # av_after <n>: n more ticks of the counted poller have run
     local t0; t0=$(av_ticks); av_wait "[ \$(av_ticks) -ge $((t0 + $1)) ]"
 }
 av_published() {
@@ -26830,11 +26848,12 @@ av_tm set-option -g @cockpit_bg_poll off
 av_wait '[ -z "$(av_pub)" ] && [ "$(polls_on "$AV" /proc/[0-9]*)" = 0 ]'
 is "the sweep's poller leaves when the option says off" "|0" \
    "$(av_pub)|$(polls_on "$AV" /proc/[0-9]*)"
-# A poller of our own, traced: the ticks are counted, never timed.
+# A poller of our own, its tmux calls logged: the ticks are counted, never timed.
 : > "$AVTRACE"; : > "$AVCLOG"
 av_tm set-option -g @cockpit_bg_poll 1
-env -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" \
-    AV_DELAY=0.3 bash -x "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>"$AVTRACE" &
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTRACE" \
+    AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" AV_DELAY=0.3 \
+    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
 AVTP=$!; AVTPS=$(pid_start "$AVTP")
 av_wait '[ "$(av_pub)" = "$AVTP" ]'
 av_wait '[ "$(av_reads)" -ge 1 ]'
@@ -26897,8 +26916,9 @@ unset AVZ
 pid_sig TERM "$AVTP" "$AVTPS" >/dev/null
 av_wait "av_gone $AVTP" || av_kill "$AVTP"; wait "$AVTP" 2>/dev/null
 : > "$AVTRACE"; : > "$AVCLOG"
-env -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" \
-    AV_RC=1 bash -x "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>"$AVTRACE" &
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTRACE" \
+    AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" AV_RC=1 \
+    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
 AVTP=$!
 av_wait '[ "$(av_reads)" -ge 1 ]'
 av_after 5
@@ -26921,7 +26941,7 @@ echo "== agent-poll: a poke wakes the poller through its FIFO at once (#2255) ==
 # HOME), and cockpit-tui poke writes it a byte. tmux pokes it from cockpit.tmux's [11] hooks,
 # loaded on this private server, whose global XDG_STATE_HOME is WKS. @cockpit_bg_poll is 30, so a
 # tick within 5 s of a title change is the wake's. Each poke is under timeout: one that waits on a
-# FIFO ends 124. The ticks are counted from the poller's bash -x trace, as the sweeps block does.
+# FIFO ends 124. The ticks are counted from the poller's tmux calls, as the sweeps block does.
 av_setup
 if need_tmux "the poller's wake" || [ ! -d /proc/self ]; then :; else
 av_srv wake
@@ -26932,7 +26952,10 @@ WKSP=$(av_tm display-message -p '#{pid}')
 wk_poke() {                   # <state folder>: one poke, its exit status
     XDG_STATE_HOME="$1" timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
 }
-wk_ticks() { grep -c '^+* tick$' "$WKTR"; }
+wk_ticks() { av_tickn "$WKTR"; }
+wk_holds() {                  # <pid>: one of its fds is the poller's FIFO
+    local f; for f in /proc/"$1"/fd/*; do [ "$WK/$WKSP.0" -ef "$f" ] && return 0; done; return 1
+}
 wk_mkfifo() { mkdir -p "${1%/*}" && mkfifo -m 600 "$1"; }
 # W2, W3, W6: poke alone, each on a state folder of its own.
 WK2=$(mktmpd); wk_mkfifo "$WK2/tmux-cockpit/wake/1.0"
@@ -26950,10 +26973,11 @@ exec 8<&-
 # W5: a FIFO named for a pid that is not running goes when a poller starts; one named for a
 # running pid stays, and so does a file that is no FIFO.
 wk_mkfifo "$WK/99999999.0"; wk_mkfifo "$WK/$$.7"; : > "$WK/99999998.0"
-env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
-    "${AVDFL[@]}" bash -x "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>"$WKTR" &
+env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVREC/tick:$AVBIN:$PATH" \
+    AV_TICKLOG="$WKTR" AV_JSON="$AVF/bind.json" "${AVDFL[@]}" \
+    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
 WKP=$!; WKPS=$(pid_start "$WKP")
-av_wait '[ -p "$WK/$WKSP.0" ] && [ "$(wk_ticks)" -ge 1 ]'
+av_wait '[ -p "$WK/$WKSP.0" ] && [ "$(wk_ticks)" -ge 2 ]'
 is "#2255: a starting poller makes its FIFO and drops one whose server is not running" \
     "yes|no|yes|yes" "$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)|$(
         [ -e "$WK/99999999.0" ] && echo yes || echo no)|$([ -p "$WK/$$.7" ] && echo yes ||
@@ -27001,7 +27025,7 @@ wk_start() {                  # wk_start [NAME=value...]: a poller on WKS, no tr
 wk_stop() { pid_sig TERM "$WKQ" "$WKQS" >/dev/null; av_wait "av_gone $WKQ" || av_kill "$WKQ"
     wait "$WKQ" 2>/dev/null; }
 wk_start
-av_wait '[ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ]' && WKHAD=yes || WKHAD=no
+av_wait 'wk_holds "$WKQ"' && WKHAD=yes || WKHAD=no
 rm -f -- "$WK/$WKSP.0"; wk_mkfifo "$WK/$WKSP.0"
 wk_stop
 is "#2255: a poller that leaves keeps a FIFO of its name it does not hold" "yes|yes" \
@@ -27043,10 +27067,10 @@ av_tm set-option -g @cockpit_agents_glob '|none|'
 wk_mkfifo "$WK/$WKSP.0"
 WKE0=$(av_tm show-option -gqv @cockpit_poll_err)
 wk_start
-av_wait '{ [ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ] &&
+av_wait '{ wk_holds "$WKQ" &&
     [ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ]; } || av_gone "$WKQ"'
 is "#2255: a poller starts over a FIFO of its own name that a killed one left" "yes" \
-    "$([ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ] && echo yes || echo no)"
+    "$(wk_holds "$WKQ" && echo yes || echo no)"
 is "#2255: ...and takes back the E_WAKE the poller before it left" "$WKE|" \
     "$WKE0|$(av_tm show-option -gqv @cockpit_poll_err)"
 wk_stop
@@ -27094,7 +27118,7 @@ wkrc=$(COCKPIT_TMUX=false "$COCKPIT_TUI_BIN" poll-claim 1 @cockpit_poll_pid_7 \
 is "#2255: a poll-claim whose tmux read fails exits 3, not refused as a key clash" "3" "$wkrc"
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
-unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop
+unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC
 unset WKCB
 fi
