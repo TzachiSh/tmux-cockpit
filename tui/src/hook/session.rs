@@ -100,11 +100,13 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// The one read of the pane's options: the id saved before, the folder the hooks saw last, the
-/// folder, and whether the folder as found at the session's start is recorded. A #707 cut
-/// empties every expansion after it, so the record test goes last: read whole, it vouches for
-/// every field before it.
-pub const READ: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_dir_before},1,0}";
+/// The one read of the pane's options: the pane's own id, the id saved before, the folder the
+/// hooks saw last, the folder, and whether the folder as found at the session's start is
+/// recorded. tmux answers display-message for a target it cannot find as for no pane, every field
+/// empty (#2336), so the pane's id names the pane that answered. A #707 cut empties every
+/// expansion after it, so the record test goes last: read whole, it vouches for every field
+/// before it.
+pub const READ: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_dir_before},1,0}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -116,15 +118,20 @@ pub struct Had {
     pub rec: bool,
 }
 
-/// [`READ`]'s answer, parsed from the right first, since a hand-set folder may hold any byte.
-/// None unless the last field is 0 or 1: a cut read, or no pane.
-pub fn had(out: &str) -> Option<Had> {
+/// [`READ`]'s answer for `pane`, parsed from the right first, since a hand-set folder may hold
+/// any byte. None unless the last field is 0 or 1, a cut read or no answer, and unless the first
+/// is `pane`: a pane that is gone answers with no id (#2336).
+pub fn had(out: &str, pane: &str) -> Option<Had> {
     let (rest, rec) = out.trim_end_matches('\n').rsplit_once('\u{1f}')?;
     let rec = match rec {
         "0" => false,
         "1" => true,
         _ => return None,
     };
+    let (id, rest) = rest.split_once('\u{1f}')?;
+    if id != pane {
+        return None;
+    }
     let (cur, rest) = rest.split_once('\u{1f}')?;
     let (seen, was) = rest.split_once('\u{1f}')?;
     Some(Had {
@@ -198,15 +205,15 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     c
 }
 
-/// A verb at the edge: the read, then the writes. No pane, as out of a tmux pane, or a failed or
-/// cut read, writes nothing: the next hook does. A write that fails is dropped, as a hook's write
-/// always was.
+/// A verb at the edge: the read, then the writes. No pane, as out of a tmux pane, a failed or cut
+/// read, or a read of no pane, as of one that is gone, writes nothing: the next hook does. A write
+/// that fails is dropped, as a hook's write always was.
 pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) -> Result<(), String> {
     let Some(pane) = pane else { return Ok(()) };
     let s = seen(payload, config, full);
     let Some(h) = crate::data::tmux(&["display-message", "-p", "-t", pane, READ])
         .as_deref()
-        .and_then(had)
+        .and_then(|o| had(o, pane))
     else {
         return Ok(());
     };
@@ -315,8 +322,8 @@ mod tests {
     }
 
     #[test]
-    fn the_read_is_whole_only_when_its_last_field_is_0_or_1() {
-        let h = had("s\u{1f}/seen\u{1f}/a\u{1f}b\u{1f}1\n").unwrap();
+    fn the_read_is_whole_only_when_its_last_field_is_0_or_1_and_its_first_the_pane() {
+        let h = had("%3\u{1f}s\u{1f}/seen\u{1f}/a\u{1f}b\u{1f}1\n", "%3").unwrap();
         assert_eq!(
             h,
             Had {
@@ -326,9 +333,12 @@ mod tests {
                 rec: true
             }
         );
-        assert!(!had("s\u{1f}/x\u{1f}/y\u{1f}0").unwrap().rec);
-        assert_eq!(had("s\u{1f}/x\u{1f}/y\u{1f}"), None, "a cut read");
-        assert_eq!(had(""), None, "no pane");
+        assert!(!had("%3\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3").unwrap().rec);
+        assert_eq!(had("%3\u{1f}s\u{1f}/x\u{1f}/y\u{1f}", "%3"), None, "a cut read");
+        assert_eq!(had("", "%3"), None, "no answer");
+        // #2336: tmux reads a gone pane as no pane, every field empty, and the record test 0
+        assert_eq!(had("\u{1f}\u{1f}\u{1f}\u{1f}0\n", "%3"), None, "a gone pane");
+        assert_eq!(had("%4\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3"), None, "another pane");
     }
 
     fn argv(c: &[Vec<String>]) -> Vec<String> {

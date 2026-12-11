@@ -3982,7 +3982,7 @@ is "a Stop with a 10 KB final message still saves the session id and flags ◆" 
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 # A #707 cut empties every expansion after it, the \037s kept. This tmux keeps the first
-# RG_CUT fields of hook session-id's display-message read, whose fourth and last is its
+# RG_CUT fields of hook session-id's display-message read, whose fifth and last is its
 # whole-read test (#1624): a read not whole saves no session, so it drops no transcript either.
 RGIKD=$(mktmpd)
 cat > "$RGIKD/tmux" <<RGIKEOF
@@ -31995,9 +31995,22 @@ is "no payload: exit 0, nothing printed, nothing saved" "0:." \
 is "no pane: exit 0, nothing printed" "0:" \
    "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE TMUX="$SCTM" \
        "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
-is "a pane that is gone: exit 0, nothing printed" "0:" \
-   "$(printf '{"cwd":"%s"}\n' "$SCD/a" | TMUX="$SCTM" "$DIR/scripts/agent-state" session %999999 \
-       2>&1; echo "$?:")"
+# #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's read
+# carries the pane's id. A gone pane costs that one read and no write: each call is logged here.
+SCG=$(mktmpd); : > "$SCG/calls"
+cat > "$SCG/tmux" <<SCGEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SCG/calls"
+exec "$SHIM/tmux" "\$@"
+SCGEOF
+chmod +x "$SCG/tmux"
+sc_o=$(printf '{"cwd":"%s"}\n' "$SCD/a" | COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
+    "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
+is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
+    "0:|1|1|0|0" "$sc_o|$(wc -l < "$SCG/calls" | tr -d ' ')|$(
+        grep -c -F 'display-message -p -t %999999 ' "$SCG/calls")|$(
+        grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
+rm -rf "$SCG"; unset sc_o
 sc_clear
 printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" | ( cd "$SCD" &&
     env -u CLAUDE_CONFIG_DIR -u TMUX HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
