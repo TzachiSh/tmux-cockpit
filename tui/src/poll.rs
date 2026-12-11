@@ -315,7 +315,7 @@ fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
     let rec = f.next().unwrap_or("");
     let every = match poll {
         "off" => None,
-        p => Some(p.parse().ok().filter(|&s| s > 0 && all_digits(p)).unwrap_or(10)),
+        p => Some(p.parse::<u64>().ok().filter(|&s| s > 0 && all_digits(p)).unwrap_or(10)),
     };
     (every, timer && due(now, ival, rec.strip_suffix('\x1f').unwrap_or(rec)))
 }
