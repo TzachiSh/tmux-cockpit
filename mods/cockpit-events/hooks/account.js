@@ -67,17 +67,19 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 
 // tell: agent-state account-mod for `pane`, unless that option already holds the word. Bounded, and
 // awaited before the turn-end hooks read the mark: loaded by accountTurn, the others by the
-// request. A run that fails is told again at the next call, and loaded is called once a session
-// (engine). Each failure is said through $.ui.log, a line "drawn like a system notice", dim and not
-// sent to the model, which the debug log has too (API types of Claude Code 2.1.339, $.ui.log). On
-// the transcript once per pane and mark word, until a write of that word succeeds, and in the debug
-// log alone each time after, "nothing on screen" (UiLogSink). An exit but 0 is said with its code
-// and the first line of stderr, through $.session.redact. A run that rejects is said with REJECTED
-// alone: the types give a rejection no shape, only a message, and a hook's deny is any text
-// (process.run, ValueOrDeny), so it could hold the argv and its account. A line that redact rejects
-// says NO_MASK in place of its why (masked). The line names the mark's first word and its option,
-// never the account or the why. True when this call wrote the word.
-async function tell($, pane, option, words) {
+// request. A run that fails is told again at the next call. loaded is called once a session at its
+// first request (engine), quiet: its failure goes to the debug log alone, and accountTurn tries it
+// once more (loaded). Each other failure is said through $.ui.log, a line "drawn like a system
+// notice", dim and not sent to the model, which the debug log has too (API types of Claude Code
+// 2.1.339, $.ui.log). On the transcript once per pane and mark word, until a write of that word
+// succeeds, and in the debug log alone each time after, "nothing on screen" (UiLogSink). An exit
+// but 0 is said with its code and the first line of stderr, through $.session.redact. A run that
+// rejects is said with REJECTED alone: the types give a rejection no shape, only a message, and a
+// hook's deny is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A
+// line that redact rejects says NO_MASK in place of its why (masked). The line names the mark's
+// first word and its option, never the account or the why, and ends with how.then when there is
+// one. True when this call wrote the word.
+async function tell($, pane, option, words, how = {}) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
   if (told.get(at) === word) return false
@@ -96,9 +98,14 @@ async function tell($, pane, option, words) {
     why = REJECTED
   }
   const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, was not written on ${pane}:`
-  const to = failing.has(key) ? 'debug' : 'transcript'
-  failing.add(key)
-  $.ui.log(await masked($, `${lead} ${why}`, `${lead} ${NO_MASK}`), { to })
+  const then = how.then === undefined ? '' : `. ${how.then}`
+  let to = 'debug'
+  if (!how.quiet) {
+    to = failing.has(key) ? 'debug' : 'transcript'
+    failing.add(key)
+  }
+  const text = await masked($, `${lead} ${why}${then}`, `${lead} ${NO_MASK}${then}`)
+  $.ui.log(text, { to })
   return false
 }
 
@@ -114,8 +121,8 @@ async function masked($, text, fixed) {
 }
 
 // The session's start: no mark yet, as the mod is loaded only for the requests its hook gets
-// (engine). The pane's engine requests and its last mod mark start again. register.js's one session.start hook
-// awaits it.
+// (engine). The pane's engine requests and its last mod mark start again. register.js's one
+// session.start hook awaits it.
 export async function accountStart($) {
   const pane = await $.env.get('TMUX_PANE')
   // Outside tmux no switch can reach the claude, so the debug log alone, "nothing on screen" (API
@@ -141,11 +148,12 @@ export async function accountStart($) {
 // agent-state's held drops the pane's bill, and a bill it drops is said on the transcript, as a
 // refusal is said in its deny. A read of the pane or the bill that fails writes no mark and says
 // NO_TURN, on the transcript once, then in the debug log alone, as tell says a mark's failure.
+// It first awaits the session's loaded write, and its one retry (loaded).
 export async function accountTurn($, e) {
   try {
     const pane = await $.env.get('TMUX_PANE')
     if (!pane) return
-    await loading.get(pane)
+    await loaded($, pane)
     if (fetched.has(pane) || e.reason !== 'answer') return
     const { name } = await billOf($, pane)
     if (!(await tell($, pane, 'mod', ['held'])) || name === '') return
@@ -158,6 +166,21 @@ export async function accountTurn($, e) {
     $.ui.log(NO_TURN, { to: failing.has('turn') ? 'debug' : 'transcript' })
     failing.add('turn')
   }
+}
+
+// loaded: at a main turn's end, the loaded write the session's first engine request started
+// (engine), awaited, and tried once more when it did not write the mark: here alone, never in a
+// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0. A
+// retry that fails too is said once per pane, with the restart that a pane with no loaded mark gets
+// at its next switch (fleet::switch_way). Once a session: the write is forgotten after its turn
+// end.
+async function loaded($, pane) {
+  const started = loading.get(pane)
+  if (started === undefined) return
+  loading.delete(pane)
+  await started
+  if (told.get(`${pane} mod`) === 'loaded') return
+  await tell($, pane, 'mod', ['loaded'], { then: `So ${pane} restarts on its next switch.` })
 }
 
 // refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
@@ -270,11 +293,13 @@ async function engine($, e, next) {
   const method = (e.init?.method ?? 'GET').toUpperCase()
   const pane = await $.env.get('TMUX_PANE')
   // loaded, started at the session's first engine request, so it is in place before that turn
-  // ends and a turn-end hook reads it (#2331). No request waits for it: accountTurn awaits it. It
-  // runs once a session, so an agent-state that fails is said once and holds up no request.
+  // ends and a turn-end hook reads it (#2331). No request waits for it: accountTurn awaits it, and
+  // tries it once more if it failed (loaded). It runs once a session, quiet, so an agent-state that
+  // fails holds up no request. Every engine request counts, count_tokens and an unbilled pane's
+  // too: a pane on its login needs the mark, or its first switch restarts it.
   if (pane && !fetched.has(pane)) {
     fetched.add(pane)
-    loading.set(pane, tell($, pane, 'mod', ['loaded']))
+    loading.set(pane, tell($, pane, 'mod', ['loaded'], { quiet: true }))
   }
   // /v1/messages/count_tokens and every other request stay on the login (#1817 rig, check 3).
   if (method !== 'POST' || pathOf(e.url) !== MODEL_PATH || !pane) return next(e)

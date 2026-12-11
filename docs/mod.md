@@ -517,9 +517,15 @@ waits for it: the request goes on beside it. The main turn's end awaits it in
 `accountTurn` before anything else, so the mod's own turn end never reads past
 it. Auto mode's Stop hook reads the mark at that end too, and nothing orders it
 against the mod's `turn.complete`: the mark is in place for it when the write,
-bounded at 1500 ms, ends while the model answers that first request. The write
-runs once a session, so an agent-state that fails is said once and holds up no
-request. A `held` comes only before that first request, which then writes
+bounded at 1500 ms, ends while the model answers that first request. Every
+engine request counts, `count_tokens` and a pane with no bill too: a pane on its
+login needs the mark, or its first switch restarts it. The write runs once a
+session, so an agent-state that fails or hangs holds up no request. Its failure
+goes to the debug log alone, and the main turn's end, after it awaits the write,
+tries it once more, never in a request path. A retry that fails too is said on
+the transcript, once per pane, with `So %N restarts on its next switch.` after
+its why, as a pane with no `loaded` mark restarts. A retry that writes the mark
+says nothing. A `held` comes only before that first request, which then writes
 `loaded`. The mod also keeps, per pane, whether its hook has got an engine
 request since the session's start. At a main turn's end (`turn.complete` with no
 `agentId`) on a pane that has got none, a turn the model answered
@@ -548,11 +554,11 @@ at least one engine request. Claude Code 2.1.339's debug log shows one before
 each answered turn's end. A session start writes no mark, so a claude that has
 sent no request yet has none.
 
-A mark that agent-state did not write is said on the transcript through
-`$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
-like a system notice", dim and not sent to the model, which the debug log also
-has. It goes through `$.session.redact`, and names the mark's first word and its
-option, never the account or the why:
+A mark that agent-state did not write is said on the transcript, but for the
+`loaded` write's first try, through `$.ui.log`. The API types of Claude Code
+2.1.339 give that line as one "drawn like a system notice", dim and not sent to
+the model, which the debug log also has. It goes through `$.session.redact`, and
+names the mark's first word and its option, never the account or the why:
 
 - A run of agent-state that rejects: `cockpit: the account mod's <word> mark,
   <option>, was not written on %N: agent-state account-mod was refused, did not

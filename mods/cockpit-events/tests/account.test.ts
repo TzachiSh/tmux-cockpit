@@ -289,17 +289,35 @@ test('a session start with no TMUX_PANE writes no mark, and says so in the debug
     expect(w.logs).toEqual([{ text, to: 'debug' }])
   })
 
-test('a loaded mark that agent-state exits 1 on is said on the transcript, with its first stderr line masked',
+// The request's own try is quiet: only a turn end's retry that fails too is said on the
+// transcript, with the restart the pane gets at its next switch (#2331).
+test('a loaded write that fails is tried once more at the turn end, and that failure is said once, naming the restart',
   async ($, on) => {
     const w = world($, on, { state: 'fail', bill: '' })
-    await w.ask()
+    expect(await w.ask()).toEqual({ status: 200 })
     await w.turn()
+    await w.turn()
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('loaded')])
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
-    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+    expect(w.logs).toEqual([
+      { text, to: 'debug' },
+      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+    ])
   })
 
-test('a loaded mark that keeps failing is tried once a session, said on the transcript once, then in the debug log, until it is written',
+test("a turn end's retry writes the loaded mark the request's try could not", async ($, on) => {
+  const w = world($, on, { state: 'fail', bill: '' })
+  await w.ask()
+  w.w.state = undefined
+  await w.turn()
+  await w.turn()
+  expect(w.told).toEqual([w.mark('loaded'), w.mark('loaded')])
+  const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: agent-state account-mod exited 1: no server running on [masked]`
+  expect(w.logs).toEqual([{ text, to: 'debug' }])
+})
+
+test('a loaded mark that keeps failing is tried twice a session, said on the transcript once, then in the debug log, until it is written',
   async ($, on) => {
     const w = world($, on, { state: 'fail', bill: '' })
     const session = async () => {
@@ -316,18 +334,22 @@ test('a loaded mark that keeps failing is tried once a session, said on the tran
     await session()
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
+    const retry = `${text}. So ${w.pane} restarts on its next switch.`
     expect(w.logs).toEqual([
-      { text, to: 'transcript' },
       { text, to: 'debug' },
-      { text, to: 'transcript' },
+      { text: retry, to: 'transcript' },
+      { text, to: 'debug' },
+      { text: retry, to: 'debug' },
+      { text, to: 'debug' },
+      { text: retry, to: 'transcript' },
     ])
-    expect(w.told).toHaveLength(4)
+    expect(w.told).toHaveLength(7)
   })
 
 // The loaded write starts at a session's first engine request and no request waits for it, so an
-// agent-state that hangs holds up nothing, and it is not tried again. The turn's end waits for it,
-// so it lands before that end goes on (#2331).
-test('a loaded write that hangs holds up no engine request, is tried once, and the turn end waits for it',
+// agent-state that hangs holds up nothing, and no request tries it again. The turn's end waits for
+// it, so it lands before that end goes on, and tries it once more (#2331).
+test('a loaded write that hangs holds up no engine request, and the turn end waits for it and tries it once more',
   async ($, on) => {
     let open = () => {}
     const w = world($, on, { bill: '', state: 'hang', gate: new Promise<void>(r => (open = r)) })
@@ -343,10 +365,13 @@ test('a loaded write that hangs holds up no engine request, is tried once, and t
     expect(ended).toBe(false)
     open()
     await end
-    expect(w.told).toEqual([w.mark('loaded')])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('loaded')])
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
-    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+    expect(w.logs).toEqual([
+      { text, to: 'debug' },
+      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+    ])
   })
 
 // Every step goes through ask, so every mark here is told by the module this file imports.
@@ -391,7 +416,10 @@ test('a mark whose line redact rejects is said with a fixed line, and no stderr'
     await w.ask()
     await w.turn()
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: its why could not be masked`
-    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+    expect(w.logs).toEqual([
+      { text, to: 'debug' },
+      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+    ])
   })
 
 test('a refusal whose why redact rejects is denied and marked with a fixed why',
@@ -411,7 +439,7 @@ test('an on mark whose agent-state cannot be run is said on the transcript, and 
     const loaded = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     const text = `cockpit: the account mod's on mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
-      { text: loaded, to: 'transcript' },
+      { text: loaded, to: 'debug' },
       { text, to: 'transcript' },
     ])
   })
