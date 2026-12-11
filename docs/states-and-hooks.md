@@ -1033,15 +1033,17 @@ state. cockpit-tui's hook does the work (`hook session`, `tui/src/hook/session.r
 when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches no server (#2069). Its
 one read of the pane's options carries the pane's own id, and it writes only when that id is the
 pane asked for: tmux answers that read for a pane it cannot find as for no pane, so a pane that is
-gone costs the read and no write (#2336). It reads these fields of the hook payload and writes
-them with `set-option -p`, which does not expand formats:
+gone costs the read and no write (#2336). The hook types the payload by its `hook_event_name`.
+One that names no event, or an event other than these three, is the verb's error: it writes
+nothing, and `hook_run` shows the fault on the client (#2112). It reads these fields of the hook
+payload and writes them with `set-option -p`, which does not expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
 | `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
-| `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
-| `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
+| `@cockpit_dir` | `CwdChanged`'s `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
+| `@cockpit_resume_dir` | `CwdChanged`'s `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
 pane never points at the previous session's file or folder. It then saves the id, and only then

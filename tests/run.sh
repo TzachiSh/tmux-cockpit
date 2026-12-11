@@ -31399,7 +31399,7 @@ ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
 }
 # <session_id> <transcript_path> [extra json]  one payload through the hook
 ss() {
-    printf '{"session_id":"%s","transcript_path":"%s","hook_event_name":"UserPromptSubmit"%s}\n' \
+    printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s"%s}\n' \
         "$1" "$2" "${3:-}" \
         | env -u CLAUDE_CONFIG_DIR HOME="$SSH" TMUX="$SSTM" \
             "$DIR/scripts/agent-state" session "$SSP"; }
@@ -31452,10 +31452,10 @@ is "agent-state session and lib/claudedir.sh take each case of transcript-rule.t
     "$ss_wrong"
 is "no command in a #(...) path ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
-printf '{"transcript_path":"%s"}\n' "$SSROOT/-p/$SSU1.jsonl" |
+printf '{"hook_event_name":"UserPromptSubmit","transcript_path":"%s"}\n' "$SSROOT/-p/$SSU1.jsonl" |
     env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a payload with no session_id saves no session" "" "$(ss_opt session)"
-printf '{"session_id":"%s"}\n' "$SSU1" |
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' "$SSU1" |
     env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a payload with no transcript_path saves the session alone" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
@@ -31495,7 +31495,8 @@ is "last_assistant_message and the prompt never reach a tmux option" "0" \
     "$(tmux show-options -p -t "$SSP" | grep -c SECRET)"
 ss_clear
 SSBIG="$SSD/big.json"; {
-    printf '{"session_id":"%s","transcript_path":"%s","prompt":"' $SSU1 "$SSROOT/-p/$SSU1.jsonl"
+    printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s","prompt":"' \
+        $SSU1 "$SSROOT/-p/$SSU1.jsonl"
     head -c 500000 /dev/zero | tr '\0' x; printf '"}\n'; } > "$SSBIG"
 # The hook reads 4096 bytes and leaves: GNU cat, SIGPIPE ignored, reports the rest (#1137).
 cat "$SSBIG" 2>/dev/null | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
@@ -31507,7 +31508,8 @@ ss_unread() { { env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session 
 ss_want=$(( $(wc -c < "$SSBIG") - 4096 ))
 is "and the hook leaves all but 4096 bytes of it unread" "$ss_want" "$(ss_unread "$SSBIG")"
 SSEMO="$SSD/emoji.json"; {
-    printf '{"session_id":"%s","transcript_path":"%s","prompt":"' $SSU1 "$SSROOT/-p/$SSU1.jsonl"
+    printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s","prompt":"' \
+        $SSU1 "$SSROOT/-p/$SSU1.jsonl"
     for _ in $(seq 1 20000); do printf '\360\237\230\200\342\202\254\303\251'; done; printf '"}\n'
 } > "$SSEMO"
 ss_clear
@@ -31517,7 +31519,7 @@ is "a multibyte prompt (UTF-8 locale): the cap is 4096 bytes, not characters" \
 is "and its ids are found" "$SSU1 $SSROOT/-p/$SSU1.jsonl" "$(ss_opt session) $(ss_opt transcript)"
 # The closing quote of transcript_path at byte N: in the cap saved, past it the path is cut.
 ss_edge() {                   # <closing-quote byte> <pad char bytes: 1|2|3|4>
-    local pre="{\"pad\":\"" mid sfx pad n
+    local pre="{\"hook_event_name\":\"UserPromptSubmit\",\"pad\":\"" mid sfx pad n
     sfx="\",\"session_id\":\"$SSU1\",\"transcript_path\":\"$SSROOT/-p/$SSU1.jsonl"
     n=$(( $1 - ${#pre} - ${#sfx} - 1 ))
     case $2 in 1) mid=x ;; 2) mid=$'\303\251' ;; 3) mid=$'\342\202\254' ;;
@@ -31537,31 +31539,32 @@ for w in 1 2 3 4; do
         "$(ss_opt session) .$(ss_opt transcript)"
 done
 ss_clear
-{ printf '{"prompt":"'; head -c 5000 /dev/zero | tr '\0' x
+{ printf '{"hook_event_name":"UserPromptSubmit","prompt":"'; head -c 5000 /dev/zero | tr '\0' x
     printf '","session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl"; } \
     | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "ids past the 4 KB cap are skipped: nothing is saved" "" "$(ss_opt session)$(ss_opt transcript)"
-{ printf '{"session_id":"%s","transcript_path":"%s' $SSU1 "$SSROOT/-p/"
-    head -c 5000 /dev/zero | tr '\0' x; printf '"}\n'; } \
+{ printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s' $SSU1 \
+    "$SSROOT/-p/"; head -c 5000 /dev/zero | tr '\0' x; printf '"}\n'; } \
     | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a transcript_path cut by the cap is not a value: the session alone is saved" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
 SSCFG="$SSD/cfg"; mkdir -p "$SSCFG/projects/-p"; : > "$SSCFG/projects/-p/$SSU2.jsonl"
-printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
-    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s"}\n' $SSU2 \
+    "$SSCFG/projects/-p/$SSU2.jsonl" | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
         "$DIR/scripts/agent-state" session "$SSP"
 is "CLAUDE_CONFIG_DIR's projects dir is the tree when set" "$SSCFG/projects/-p/$SSU2.jsonl" \
     "$(ss_opt transcript)"
 ss_clear
-printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl" \
-    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s"}\n' $SSU1 \
+    "$SSROOT/-p/$SSU1.jsonl" | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
         "$DIR/scripts/agent-state" session "$SSP"
 is "and ~/.claude/projects is then outside it" "" "$(ss_opt transcript)"
 ss_clear
 # #1624: the hook takes the board's rule for the config dir (#1623), so CLAUDE_CONFIG_DIR needs
 # no HOME.
-printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","transcript_path":"%s"}\n' $SSU2 \
+    "$SSCFG/projects/-p/$SSU2.jsonl" \
     | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is saved (#1624)" \
     "$SSU2 $SSCFG/projects/-p/$SSU2.jsonl" "$(ss_opt session) $(ss_opt transcript)"
@@ -32047,15 +32050,23 @@ tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"; sc "$SCD/semi;"
 is "and a prompt again there keeps a hand-set @cockpit_dir: @cockpit_cwd kept its ; too" "$SCD/w" \
     "$(sc_dir)"
 sc_clear; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"
-printf '{"session_id":"%s","cwd":null,"%s":"x"}\n' "$SCU1" "$SCD/a" | sc_raw
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":null,"%s":"x"}\n' "$SCU1" \
+    "$SCD/a" | sc_raw
 is "a cwd that is not a string is not read" "$SCD/w" "$(sc_dir)"
-printf '{"session_id":"%s","cwd":7,"new_cwd":5,"x":"%s"}\n' "$SCU1" "$SCD/a" | sc_raw
+printf '{"hook_event_name":"CwdChanged","session_id":"%s","cwd":7,"new_cwd":5,"x":"%s"}\n' "$SCU1" \
+    "$SCD/a" | sc_raw
 is "nor a number in either key" "$SCD/w" "$(sc_dir)"
-printf '{"session_id":"%s","cwd":"%s' "$SCU1" "$SCD/cut" | sc_raw
+# #2112: new_cwd is CwdChanged's alone: a UserPromptSubmit's names no folder.
+sc_clear
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s","new_cwd":"%s"}\n' \
+    "$SCU1" "$SCD/a" "$SCD/b" | sc_raw
+is "a UserPromptSubmit's new_cwd names no folder: its cwd is saved (#2112)" "$SCD/a" "$(sc_dir)"
+tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s' "$SCU1" "$SCD/cut" | sc_raw
 is "a payload that ends inside the cwd (its writer died) is not saved" "$SCD/w" "$(sc_dir)"
 # The cap cuts the value right after "$SCD/cut", a real directory: a cut value is not a value.
 sc_cut() {                    # <bytes before the cut> <tail>
-    local pre='{"pad":"' sfx="\",\"cwd\":\"$SCD/cut" pad
+    local pre='{"hook_event_name":"UserPromptSubmit","pad":"' sfx="\",\"cwd\":\"$SCD/cut" pad
     pad=$(head -c $(( $1 - ${#pre} - ${#sfx} )) /dev/zero | tr '\0' x)
     printf '%s%s%s%s"}\n' "$pre" "$pad" "$sfx" "$2" | sc_raw; }
 sc_clear; sc_cut 4095 '"'
@@ -32063,8 +32074,8 @@ is "a cwd whose closing quote is byte 4096 is saved" "$SCD/cut" "$(sc_dir)"
 sc_clear; sc_cut 4096 '/deeper"'
 is "a cwd cut by the 4 KB cap is not saved, though its prefix is a directory" "" "$(sc_dir)"
 sc_clear
-printf '{"session_id":"%s",\n"transcript_path":"%s",\n"cwd":"%s"}\n' "$SCU1" "$SCH/t.jsonl" \
-    "$SCD/a" | sc_raw
+{ printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s",\n"transcript_path":"%s",\n' \
+    "$SCU1" "$SCH/t.jsonl"; printf '"cwd":"%s"}\n' "$SCD/a"; } | sc_raw
 is "a payload over several lines: the cwd after both ids is still read" "$SCD/a" "$(sc_dir)"
 sc_clear; sc "$SCD/a"; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"
 sc "$SCD/a"
@@ -32089,7 +32100,7 @@ printf '%s\n' "\$*" >> "$SCG/calls"
 exec "$SHIM/tmux" "\$@"
 SCGEOF
 chmod +x "$SCG/tmux"
-sc_o=$(printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
+sc_o=$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
     COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
     "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
 is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
@@ -32098,8 +32109,9 @@ is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#
         grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
 rm -rf "$SCG"; unset sc_o
 sc_clear
-printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" | ( cd "$SCD" &&
-    env -u CLAUDE_CONFIG_DIR -u TMUX HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
+    ( cd "$SCD" && env -u CLAUDE_CONFIG_DIR -u TMUX HOME="$SCH" \
+        "$DIR/scripts/agent-state" session "$SCP" )
 is "a pane in TMUX_PANE with no TMUX, as outside tmux: nothing saved (#2069)" "|" \
     "$(sc_dir)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
 sc_clear; sc "$SCD/a"
@@ -32281,7 +32293,7 @@ SCKEOF
 chmod +x "$SCKD/tmux"
 for k in 1 2 3 4; do
     sc_clear; sc_hand "$SCD/w"
-    printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
+    printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
         ( cd "$SCD" && PATH="$SCKD:$PATH" SC_CUT=$k env -u CLAUDE_CONFIG_DIR \
             HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
     sc_cut_got="$(sc_all)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"

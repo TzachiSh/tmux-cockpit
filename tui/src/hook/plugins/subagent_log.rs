@@ -84,6 +84,8 @@ fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
             },
             writes_swept,
         ],
+        // the session verb's events, which no grant of this plugin names (GRANTS)
+        Body::SessionStart(_) | Body::UserPromptSubmit(_) | Body::CwdChanged(_) => vec![],
     }
 }
 
