@@ -2662,7 +2662,7 @@ fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, St
 #[test]
 fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
     const ID: &str = "11111111-2222-4333-8444-555555555555";
-    let why = "cockpit-tui: hook: the payload names no hook_event_name\n".to_string();
+    let why = "cockpit-tui: hook: the payload names no event in hook_event_name\n".to_string();
     for p in [
         format!(r#"{{"session_id":"{ID}","cwd":"/"}}"#),
         format!(r#"{{"hook_event_name":7,"session_id":"{ID}","cwd":"/"}}"#),

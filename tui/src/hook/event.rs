@@ -300,6 +300,9 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, serde_json::Err
     Ok(HookEvent { head, body })
 }
 
+/// The events `session` types, each by its [`Event::name`], in the order its error names them.
+const SESSION: [Event; 3] = [Event::SessionStart, Event::UserPromptSubmit, Event::CwdChanged];
+
 /// The payload typed for `session`, which SessionStart, UserPromptSubmit and CwdChanged each run:
 /// the walk once, the head, then the struct its `hook_event_name` names. A payload that names no
 /// event, or one that is no plain id ([`Head`]), or another event, is the error: no event is
@@ -308,16 +311,17 @@ pub fn session(payload: &[u8]) -> Result<HookEvent<'_>, String> {
     let m = Members::of(payload);
     let fault = |e: serde_json::Error| format!("the payload does not type: {e}");
     let head: Head = typed(&m).map_err(fault)?;
-    let body = match head.hook_event_name {
-        Some("SessionStart") => Body::SessionStart(typed(&m).map_err(fault)?),
-        Some("UserPromptSubmit") => Body::UserPromptSubmit(typed(&m).map_err(fault)?),
-        Some("CwdChanged") => Body::CwdChanged(typed(&m).map_err(fault)?),
-        Some(got) => {
-            return Err(format!(
-                "the payload's hook_event_name is {got}, not SessionStart, UserPromptSubmit or CwdChanged"
-            ));
-        }
-        None => return Err("the payload names no hook_event_name".into()),
+    let body = match SESSION.into_iter().find(|e| head.hook_event_name == Some(e.name())) {
+        Some(Event::SessionStart) => Body::SessionStart(typed(&m).map_err(fault)?),
+        Some(Event::UserPromptSubmit) => Body::UserPromptSubmit(typed(&m).map_err(fault)?),
+        Some(Event::CwdChanged) => Body::CwdChanged(typed(&m).map_err(fault)?),
+        _ => match head.hook_event_name {
+            Some(got) => {
+                let [a, b, c] = SESSION.map(Event::name);
+                return Err(format!("the payload's hook_event_name is {got}, not {a}, {b} or {c}"));
+            }
+            None => return Err("the payload names no event in hook_event_name".into()),
+        },
     };
     Ok(HookEvent { head, body })
 }
@@ -491,7 +495,7 @@ mod tests {
                 ..
             }))
         ));
-        let none = Err("the payload names no hook_event_name".to_string());
+        let none = Err("the payload names no event in hook_event_name".to_string());
         for v in ["null", "7", r#""a b""#] {
             assert_eq!(session(p(v).as_bytes()).map(|_| ()), none, "{v}");
         }
