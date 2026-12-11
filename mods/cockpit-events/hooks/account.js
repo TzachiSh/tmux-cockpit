@@ -295,11 +295,12 @@ async function engine($, e, next) {
   const method = (e.init?.method ?? 'GET').toUpperCase()
   const pane = await $.env.get('TMUX_PANE')
   // loaded, started at the session's first engine request (#2331). No request waits for it:
-  // accountTurn awaits it before the mod's own turn end goes on, and tries it once more if it failed
-  // (loaded). Auto mode's Stop hook is not ordered against that turn end, so it finds the mark only
-  // when the write, bounded at RUN_MS, ends while the model answers that first request. It runs once a session, quiet, so an agent-state that
-  // fails holds up no request. Every engine request counts, count_tokens and an unbilled pane's
-  // too: a pane on its login needs the mark, or its first switch restarts it.
+  // accountTurn awaits it before the mod's own turn end goes on, and tries it once more if it
+  // failed (loaded). Auto mode's Stop hook is not ordered against that turn end, so it finds the
+  // mark only when the write, bounded at RUN_MS, ends while the model answers that first request.
+  // It runs once a session, quiet, so an agent-state that fails holds up no request. Every engine
+  // request counts, count_tokens and an unbilled pane's too: a pane on its login needs the mark, or
+  // its first switch restarts it.
   if (pane && !fetched.has(pane)) {
     fetched.add(pane)
     loading.set(pane, tell($, pane, 'mod', ['loaded'], { quiet: true }))
