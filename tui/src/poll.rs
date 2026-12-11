@@ -226,12 +226,21 @@ pub fn poll_main(args: &[String]) -> i32 {
     let scan = Path::new(scripts).join(SCAN);
     let state = match run_scan(&scan, &["start"], "") {
         Ok((0, s)) if field(&s, "slot").is_some_and(|v| !v.is_empty()) => s,
-        Ok((rc, _)) => {
+        Ok((rc, s)) if s.starts_with("every\t") => {
             said(format_args!("{} start exited {rc}, with no slot", scan.display()));
             return 1;
         }
-        Err(e) => {
-            said(e);
+        r => {
+            match r {
+                Ok((rc, _)) => said(format_args!("{} start exited {rc} with no state", scan.display())),
+                Err(e) => said(e),
+            }
+            // A start that gave no state leaves none to name E_STEP: the scan's fail step prints one.
+            match run_scan(&scan, &["fail", "step"], "") {
+                Ok((0, s)) => say_norec(&s),
+                Ok((rc, _)) => said(format_args!("{} fail step exited {rc}", scan.display())),
+                Err(e) => said(e),
+            }
             return 1;
         }
     };
@@ -567,23 +576,26 @@ impl Poller {
         }
     }
 
-    /// After a step that gave no state, once released: what the norec records of the last whole
-    /// state give, E_STEP written only into an empty @cockpit_poll_err and said once in a message.
-    /// The release has taken back that state's read error first. The scan names the message, the
-    /// empty slot's test and the write, so a scan that can no longer load its libraries still has
-    /// them said.
+    /// After a step that gave no state, once released: [`say_norec`] on the last whole state. The
+    /// release has taken back that state's read error first.
     fn norec_say(&self) {
-        if !self.norec {
-            return;
+        if self.norec {
+            say_norec(&self.state);
         }
-        let f = |n| field(&self.state, n).filter(|v| !v.is_empty());
-        let (Some(empty), Some(set), Some(say)) = (f("norec_if"), f("norec_set"), f("norec_say")) else {
-            said("a step gave no state, and the last state names no message for it");
-            return;
-        };
-        tmux_set(&["if-shell", "-F", empty, set]);
-        tmux_set(&["display-message", "-l", &crate::pick::shown_text(say)]);
     }
+}
+
+/// What the norec records of `state` give: E_STEP written only into an empty @cockpit_poll_err and
+/// said once in a message. The scan names the message, the empty slot's test and the write, so a
+/// scan that can no longer load its libraries still has them said.
+fn say_norec(state: &str) {
+    let f = |n| field(state, n).filter(|v| !v.is_empty());
+    let (Some(empty), Some(set), Some(say)) = (f("norec_if"), f("norec_set"), f("norec_say")) else {
+        said("a step gave no state, and the last state names no message for it");
+        return;
+    };
+    tmux_set(&["if-shell", "-F", empty, set]);
+    tmux_set(&["display-message", "-l", &crate::pick::shown_text(say)]);
 }
 
 #[cfg(test)]

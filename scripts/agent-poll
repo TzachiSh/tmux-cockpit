@@ -14,7 +14,7 @@
 # this script.
 #   usage: agent-poll start
 #          agent-poll tick <poller pid>|once
-#          agent-poll fail claim|wake
+#          agent-poll fail claim|wake|step
 #          agent-poll release <poller pid>
 # What a tick keeps for the next one (lasterr, lastsig, LT, idle, timer) is the poller's state:
 # each step but start reads it on stdin, and each prints it on stdout, one tab-separated record a
@@ -24,7 +24,8 @@
 # of its dir for three ticks. fail says why the poller does not start (E_CLAIM, E_WAKE). release
 # takes back this poller's messages and drops its slot. Any other exit is a fault the poller says.
 # A step that prints no state is a fault too, one the poller also writes and says as the norec
-# records of the last whole state give them (E_STEP, state_out).
+# records of the last whole state give them (E_STEP, state_out). A start that printed none leaves
+# no such state: fail step prints one, and writes nothing itself.
 set -u
 
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -532,13 +533,19 @@ tick)                         # <poller pid>|once
     state_out
     exit "$rc"
     ;;
-fail)                         # claim|wake
+fail)                         # claim|wake|step
     # A poller with no slot it could claim, or no wake, would leave the dir with no poller, or
     # read only every @cockpit_bg_poll seconds. It says so and does not start, rather than poll
     # on its tick alone. The message outlives it: the next poller takes it on at its start, and
-    # takes it back once its own slot and wake are made.
+    # takes it back once its own slot and wake are made. step writes nothing: a start that gave no
+    # state takes its norec records from here.
     state_in
-    case ${2:-} in claim) poll_err "$E_CLAIM" ;; wake) poll_err "$E_WAKE" ;; *) exit 2 ;; esac
+    case ${2:-} in
+        claim) poll_err "$E_CLAIM" ;;
+        wake) poll_err "$E_WAKE" ;;
+        step) ;;
+        *) exit 2 ;;
+    esac
     lasterr=""
     state_out
     exit 0

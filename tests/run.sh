@@ -26697,8 +26697,11 @@ AVWT="$AVREC/wait.trace"; : > "$AVWT"
 av_tm set-option -gu @cockpit_poll_pid
 av_startx PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVWT" XDG_STATE_HOME="$AVWS"
 AVA=$AVPID AVAS=$AVPS
-av_wait '[ "$(av_pub)" = "$AVA" ] && [ -p "$AVWF" ] && [ "$(av_tickn "$AVWT")" -ge 2 ] &&
-    ! pgrep -P "$AVA" >/dev/null'
+av_wait '[ "$(av_pub)" = "$AVA" ] && [ -p "$AVWF" ] && [ "$(av_tickn "$AVWT")" -ge 2 ]'
+# Each step is waited for (#2255): once its ticks are done, the poller in its wait has no child.
+av_wait '! pgrep -P "$AVA" >/dev/null' && AVKID=none || AVKID=$(pgrep -P "$AVA" | paste -sd,)
+is "#2255: once its ticks are done, the poller holds its slot and has no child left" \
+    "$AVA|none" "$(av_pub)|$AVKID"
 pid_sig TERM "$AVA" "$AVAS" >/dev/null
 av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
 wait "$AVA" 2>/dev/null; AVRC=$?
@@ -26762,6 +26765,25 @@ pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
 av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "a tick a signal ends alone: the poller takes back its read error, then says so" \
+    "yes|1|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
+# A start a signal ends alone gives no state either (#2255): none yet names E_STEP, so the poller
+# takes the norec records from the scan's fail step, writes E_STEP into the empty option, says it,
+# and leaves with 1, its slot never taken. A tmux first on PATH holds the start's read of
+# @cockpit_bg_poll, and the TERM goes to the start alone, the poller's one child.
+AVSS="$AVREC/slowstart"; mkdir -p "$AVSS"; rm -f "$AVSS/held"
+AVSH=$(tq "$AVSS/held")
+printf '#!/bin/sh\ncase "$*" in *@cockpit_bg_poll*) [ -e %s ] || { : > %s; sleep 3; } ;; esac\n' \
+    "$AVSH" "$AVSH" > "$AVSS/tmux"
+printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$AVSS/tmux"
+chmod +x "$AVSS/tmux"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
+av_startx PATH="$AVSS:$AVBIN:$PATH"; AVA=$AVPID
+av_wait '[ -e "$AVSS/held" ]'
+AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
+pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a start a signal ends alone: the poller says so in the empty option, with no slot taken" \
     "yes|1|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
 # A step that cannot load the libraries gives no state either (#2255): the poller says so and
 # leaves. A copy of scripts/ loses lib/job.sh after the first tick, and a poke asks for the next.
