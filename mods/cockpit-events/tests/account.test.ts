@@ -19,17 +19,21 @@ const LOGIN = { authorization: '[redacted]', 'x-api-key': '[redacted]', 'anthrop
 const RUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 // accounts kept's sig for a token file it keeps
 const SIG_OK = 'file|600|1000|108|42|1700000000.000000000'
-// what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, TUI_BUILD_MSG)
-// what token-kept answers for a token file of mode 644
+// what token-kept answers for a token file it keeps, and for one of mode 644. A world that reaches
+// token-kept sets one of them, or another answer, as keep: the stub has no default.
+const KEPT = { exitCode: 0, stdout: `${SIG_OK}\n` }
 const KEEP_644 = { exitCode: 1, stdout: 'file mode 644, not 600\n' }
+// what a test fails with when its world reaches token-kept with no keep
+const NO_KEEP = 'world has no keep for token-kept'
+// what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, TUI_BUILD_MSG)
 const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run make tui'
 
 type Answer = { status: number }
 type World = {
   bill?: string // the pane's @cockpit_bill
   quiet?: boolean // CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set
-  // agent-state token-kept's answer before the read (SIG_OK and exit 0 when absent), or a run
-  // that rejects
+  // agent-state token-kept's answer before the read, or a run that rejects. A world without one
+  // that reaches token-kept fails its test with NO_KEEP.
   keep?: { exitCode: number; stdout?: string; stderr?: string } | 'throw'
   after?: string // token-kept's sig after the read, when the file changed
   text?: string // what the token file holds
@@ -58,6 +62,7 @@ function world($: Engine, on: On, w: World = {}) {
   const answers: Answer[] = []
   const store: Record<string, unknown> = {}
   let keeps = 0
+  let stray = false // token-kept was reached in a world with no keep
   const pane = `%${++panes}`
   const env = (name: string) =>
     name === 'TMUX_PANE' ? (w.nopane ? undefined : pane)
@@ -81,9 +86,13 @@ function world($: Engine, on: On, w: World = {}) {
     if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'token-kept') {
       kept.push(args)
       keeps += 1
+      if (w.keep === undefined) {
+        stray = true
+        throw new Error(NO_KEEP)
+      }
       if (w.keep === 'throw') throw new Error('spawn EACCES')
       if (keeps > 1 && w.after !== undefined) return { ...RUN, stdout: `${w.after}\n` }
-      return { ...RUN, ...(w.keep ?? { stdout: `${SIG_OK}\n` }) }
+      return { ...RUN, ...w.keep }
     }
     if (cmd?.endsWith('/../../scripts/agent-state')) {
       if (w.state === 'throw') throw new Error('spawn EACCES')
@@ -169,6 +178,8 @@ function world($: Engine, on: On, w: World = {}) {
       const replay = async (x: typeof e) => (called ? last : beneath(x))
       r = caught ? await caught(mod, e, Object.assign(replay, { origin, called, error })) : await beneath(e)
     }
+    // The mod catches the stub's throw and refuses, so a stray token-kept fails here, by name.
+    if (stray) throw new Error(NO_KEEP)
     if (r?.deny !== undefined) return { denied: String(r.deny) }
     return { status: r?.value?.status }
   }
@@ -388,14 +399,14 @@ test('a mark failing on two words of one pane is said once per word, and a write
     expect(await w.ask(COUNT)).toEqual({ status: 200 }) // the loaded mark, written
     w.w.state = 'fail'
     expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
-    w.w.keep = undefined
+    w.w.keep = KEPT
     expect(await w.ask()).toEqual({ status: 200 })
     w.w.state = undefined
     expect(await w.ask()).toEqual({ status: 200 })
     w.w.state = 'fail'
     w.w.keep = KEEP_644
     expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
-    w.w.keep = undefined
+    w.w.keep = KEPT
     w.w.bill = '3'
     expect(await w.ask()).toEqual({ status: 200 })
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
@@ -440,7 +451,7 @@ test('a refusal whose why redact rejects is denied and marked with a fixed why',
 
 test('an on mark whose agent-state cannot be run is said on the transcript, and the request stands',
   async ($, on) => {
-    const w = world($, on, { state: 'throw' })
+    const w = world($, on, { state: 'throw', keep: KEPT })
     expect(await w.ask()).toEqual({ status: 200 })
     const why = 'agent-state account-mod was refused, did not start or timed out'
     const loaded = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
@@ -469,7 +480,7 @@ test('count_tokens on a billed pane stays on the login', async ($, on) => {
 
 test('a model request goes out on the billed token',
   async ($, on) => {
-    const w = world($, on)
+    const w = world($, on, { keep: KEPT })
     expect(await w.ask()).toEqual({ status: 200 })
     expect(w.sent.map(s => s.headers)).toEqual([
       { authorization: `Bearer ${TOKEN}`, 'anthropic-beta': 'b1,b2' },
@@ -483,9 +494,9 @@ test('a model request goes out on the billed token',
 const unchecked = 'the token file could not be checked'
 const files: [World, string][] = [
   [{ keep: { exitCode: 1, stdout: 'the file is empty\n' } }, 'the file is empty'],
-  [{ after: 'file|600|1000|108|43|1700000001.000000000' }, 'the file changed while it was read'],
-  [{ text: 'sk-ant-api03-zzFAKEnotasetuptoken\n' }, 'it does not hold a setup-token'],
-  [{ read: 'throw' }, 'the file could not be read'],
+  [{ keep: KEPT, after: 'file|600|1000|108|43|1700000001.000000000' }, 'the file changed while it was read'],
+  [{ keep: KEPT, text: 'sk-ant-api03-zzFAKEnotasetuptoken\n' }, 'it does not hold a setup-token'],
+  [{ keep: KEPT, read: 'throw' }, 'the file could not be read'],
   [{ keep: 'throw' }, `${unchecked}: agent-state token-kept was refused, did not start or timed out`],
   [{ keep: { exitCode: 2, stderr: 'boom\nmore\n' } }, `${unchecked}: boom`],
   [{ keep: { exitCode: 0 } }, `${unchecked}: agent-state token-kept exited 0`],
@@ -512,7 +523,7 @@ test('a board older than the plugin refuses the request, and the deny names make
 
 test('a 401 on the token refuses it, and the next prompt is refused before it is sent',
   async ($, on) => {
-    const w = world($, on)
+    const w = world($, on, { keep: KEPT })
     w.answers.push({ status: 401 })
     const why = 'it was answered 401'
     expect(await w.ask()).toEqual({ denied: expect.stringContaining(answered(why)) })
@@ -565,7 +576,7 @@ test('a bill that names no account is refused, and nothing is sent', async ($, o
 
 test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',
   async ($, on) => {
-    const w = world($, on, { store: 'set' })
+    const w = world($, on, { store: 'set', keep: KEPT })
     w.answers.push({ status: 401 })
     const why = 'it was answered 401, and the mod could not keep that mark'
     const again = 'It was sent once, and the next prompt goes out on it again'
@@ -577,7 +588,7 @@ test('a 401 whose mark the store cannot keep says so, and the next prompt goes o
 
 test('a store that cannot be read before the send refuses the token, and nothing is sent',
   async ($, on) => {
-    const w = world($, on, { store: 'get' })
+    const w = world($, on, { store: 'get', keep: KEPT })
     const why = 'the switch hook failed'
     expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
     expect(w.sent).toEqual([])
@@ -606,7 +617,7 @@ test("a request that is not the engine's goes on as it came on a billed pane", a
 })
 
 test('no token is in anything the mod hands on', async ($, on) => {
-  const w = world($, on)
+  const w = world($, on, { keep: KEPT })
   await w.started()
   w.answers.push({ status: 200 }, { status: 401 })
   const said = [await w.ask(), await w.ask(), await w.ask()]
