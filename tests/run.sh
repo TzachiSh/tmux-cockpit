@@ -26760,6 +26760,18 @@ av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null;
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "a TERM to the poller's pid during a tick ends it by TERM after the tick" "yes|143|1|" \
     "$AVLEFT|$AVRC|$(wc -l < "$AVTCL" | tr -d ' ')|$(av_pub)"
+# While a tick waits on tmux, the poller is still one agent-poll process (#2255). The step's
+# command substitution execs bash, so no subshell of the poller, named agent-poll, waits on the
+# step: bash keeps such a subshell for a command with a redirection. The same shim holds the
+# tick's first list-panes, and polls_on counts once the shim marks that it holds.
+rm -f "$AVSLOW/held"
+av_tm set-option -gu @cockpit_poll_pid
+av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSLOW/held" ]'
+AVN=$(polls_on "$AV" /proc/[0-9]*)
+pid_sig TERM "$AVA" "$AVAS" >/dev/null
+av_reap "$AVA" || :
+is "while a tick waits on tmux, the poller is still one agent-poll process" "1" "$AVN"
 av_tm set-option -g @cockpit_bg_poll 1
 # Two starts at once: one poller is left, and it holds the slot. From here the tick is an
 # hour, so only a signal can end a poller and only release can end its sleep, the 250 ms after
