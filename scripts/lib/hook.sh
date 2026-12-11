@@ -164,6 +164,11 @@ SCRUB_MSG="$SCRUB_MSG panes are polled on the default dir"
 SCRUB_MARK=1
 # A config dir refused a poller, as its key's slot holds another dir (#194): "$KEY_CLASH <key>".
 KEY_CLASH="config dirs share a poller key:"
+# The words of start_poller's message when no poller can start, and those before each poller
+# message: the shell's one copy of tui/src/poll.rs's E_CLAIM and E_SAY. A run.sh row pins them to
+# poll.rs, as it pins KEY_CLASH, poll_slot's names and POLL_ERR_EMPTY.
+E_CLAIM="cockpit-tui could not claim the slot for the poller"
+E_SAY="tmux-cockpit: the agent view cannot poll:"
 
 # The state folder under the scrub (#1622): the hook's own XDG_STATE_HOME is gone, so it takes
 # the tmux server's global one, the folder a board started there reads (#1619's E4a). Only the
@@ -237,7 +242,7 @@ scrub_note() {
 # before its command as a setting, and the install path may hold one (#1762). The export is
 # written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
 start_poller() {              # <scripts dir> [<config dir>]
-    local cmd poll key have err rc=1 dir=${2:-}
+    local cmd poll key have err is rc=1 dir=${2:-}
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     # shellcheck source=tui.sh
     . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null || return 0
@@ -245,15 +250,17 @@ start_poller() {              # <scripts dir> [<config dir>]
     # would show its exit as "returned" on a pane in view mode, on each sweep with no live poller.
     # "poll" with no argument, under bound as tui_check asks, is a usage exit 2 that starts nothing.
     # A 124 (no answer), a 125 (tui_state caught it) or tui_stale's "unknown screen poll" refuses.
-    # fail claim says E_CLAIM once: its lasterr is the option's text. The next poller takes it back.
+    # It writes E_CLAIM and says it, both only while the option holds another text, so two sweeps
+    # say it once. The next poller takes it back.
     if tui_state; then
         err=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" poll 2>&1 >/dev/null)
         rc=$?
         case $rc in 124|125) ;; *) tui_stale "$rc" /dev/stdin <<< "$err" || rc=0 ;; esac
     fi
     if [ "$rc" != 0 ]; then
-        printf 'lasterr\t%s\n' "$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)" |
-            "$1/agent-poll" fail claim >/dev/null 2>&1
+        poll_err_is "$E_CLAIM"; is="#{?$REPLY,0,1}"
+        poll_err_write "$E_CLAIM"
+        tmux if-shell -F "$is" "$REPLY ; display-message -l '$E_SAY $E_CLAIM'" 2>/dev/null
         return 0
     fi
     poll="$(shq "$COCKPIT_TUI_BIN") poll $(shq "$1")"

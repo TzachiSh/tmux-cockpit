@@ -6,7 +6,7 @@
 //! marker names one background job by its sessionId, and nothing else binds.
 
 use crate::data::agents::{all_digits, claude_agents};
-use crate::data::{global_option, tmux, tmux_set};
+use crate::data::{global_option, global_options, tmux, tmux_set};
 use crate::out;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
@@ -167,9 +167,9 @@ pub fn jobs(json: &[u8], panes: &str) -> Option<Vec<String>> {
 // job does may touch tmux (#174), so no hook could start it when a job appears. It ticks every
 // @cockpit_bg_poll seconds ("off" ends it), and 250 ms after a poke on its wake FIFO, which
 // tmux's hooks send (push::poke). Each tick is one run of scripts/agent-poll, which reads and
-// writes the panes and keeps what the next tick needs in the poller's state. That script names
-// the slot, a dir's option and the messages: those rules are the shell's, and come here in the
-// state. #2255 PR 3b-2 moves the scan and the bind here.
+// writes the panes and keeps what the next tick needs in the poller's state. The slot, the
+// messages of its start and end and the timed layout save are the poller's own. #2255 PR 3b-2
+// moves the tick here.
 
 /// The name the poller runs under, the `/proc/<pid>/comm` that prctl(2)'s PR_SET_NAME sets: every
 /// board is a cockpit-tui too, so a pid in the slot is a live poller only under this name.
@@ -180,6 +180,25 @@ const NAME: &std::ffi::CStr = c"cockpit-poll";
 
 /// The script a tick runs, in the scripts folder the poller is given.
 const SCAN: &str = "agent-poll";
+
+/// The slot, and a dir poller's `<SLOT>_<key>` beside `<DIR_OPT>_<key>`, the dir it is for. The
+/// sweeps read them through lib/hook.sh's twins, poll_slot and its dir option, which a run.sh row
+/// pins to these, as it pins the texts below.
+const SLOT: &str = "@cockpit_poll_pid";
+const DIR_OPT: &str = "@cockpit_poll_dir";
+
+/// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/states-and-hooks.md).
+/// lib/hook.sh's E_CLAIM, which start_poller writes, and E_SAY are the shell's one copy.
+const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
+const E_CLAIM: &str = "cockpit-tui could not claim the slot for the poller";
+const E_STEP: &str = "a step of the poller gave no state";
+/// The words before each one in its message.
+const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
+/// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.
+const KEY_CLASH: &str = "config dirs share a poller key:";
+/// lib/hook.sh's POLL_ERR_EMPTY: 1 while @cockpit_poll_err holds nothing, so a write under it
+/// replaces no other writer's message.
+const EMPTY: &str = "#{?#{@cockpit_poll_err},0,1}";
 
 /// After a poke, how long the poller waits for the rest of a burst before its one tick.
 const BURST: Duration = Duration::from_millis(250);
@@ -208,7 +227,7 @@ fn said(why: impl std::fmt::Display) {
 /// save, with no claim, no wake and no release, for the tests. 0 when it ends by itself, a fault
 /// too, 2 for an argument. One ended by a signal dies by it, after release.
 ///
-/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:280) starts the poller with
+/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:287) starts the poller with
 /// `tmux run-shell -b`, and tmux shows a -b job that exits non-zero as `'<cmd>' returned N` on a
 /// pane, which it puts in view mode (tmux 3.8 cmd-run-shell.c:278-288, #493). Each fault says why
 /// on stderr and, from a step, in @cockpit_poll_err and a message instead.
@@ -228,38 +247,35 @@ pub fn poll_main(args: &[String]) -> i32 {
     }
     // SAFETY: PR_SET_NAME reads a NUL-terminated name, cut at 16 bytes with the NUL.
     unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr() as libc::c_ulong, 0, 0, 0) };
-    let scan = Path::new(scripts).join(SCAN);
-    let state = match run_scan(&scan, &["start"], "") {
-        Ok((0, s)) if field(&s, "slot").is_some_and(|v| !v.is_empty()) => s,
-        Ok((rc, s)) if s.starts_with("every\t") => {
-            said(format_args!("{} start exited {rc}, with no slot", scan.display()));
-            return 0;
-        }
-        r => {
-            match r {
-                Ok((rc, _)) => said(format_args!("{} start exited {rc} with no state", scan.display())),
-                Err(e) => said(e),
-            }
-            // A start that gave no state leaves none to name E_STEP: the scan's fail step prints one.
-            match run_scan(&scan, &["fail", "step"], "") {
-                Ok((0, s)) => say_norec(&s),
-                Ok((rc, _)) => said(format_args!("{} fail step exited {rc}", scan.display())),
-                Err(e) => said(e),
-            }
-            return 0;
-        }
-    };
-    if field(&state, "every") == Some("off") {
-        return 0;
-    }
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut p = Poller {
-        scan,
+        scan: Path::new(scripts).join(SCAN),
         me: std::process::id().to_string(),
+        slot: format!("{SLOT}{}", if key.is_empty() { "" } else { "_" }) + &key,
+        dir: (!key.is_empty()).then(|| (format!("{DIR_OPT}_{key}"), dir, format!("{KEY_CLASH} {key}"))),
         key,
-        state,
+        state: String::new(),
         wake: None,
         norec: false,
     };
+    // @cockpit_bg_poll off starts no poller, as agent-poll's interval reads it. A message the
+    // option holds may be one a poller before this one said: this one takes it on, so it does not
+    // say it again, and takes it back once it no longer holds. Its own (E_WAKE, E_CLAIM, E_STEP) go
+    // once its slot and wake are made (run). The rest goes to the tick, which keeps a read error of
+    // its own and takes it back at a good read; another writer's message, with its own take-back,
+    // it leaves (#1978). A read that fails says why on stderr and reads as unset options, as the
+    // tick's own interval read does: the poller starts and takes nothing on.
+    let read = global_options(&["@cockpit_bg_poll", "@cockpit_poll_err"]).unwrap_or_else(|e| {
+        said(e);
+        vec![]
+    });
+    if read.first().is_some_and(|v| v == "off") {
+        return 0;
+    }
+    let held = read.get(1).map_or("", String::as_str);
+    p.state = format!("takeon\t{held}\n");
     if once {
         if p.step(&["tick", "once"]) == Some(0) {
             p.timed_save();
@@ -278,7 +294,7 @@ pub fn poll_main(args: &[String]) -> i32 {
             libc::sigaction(s, &a, std::ptr::null_mut());
         }
     }
-    p.run();
+    p.run(held);
     p.release();
     p.norec_say();
     let sig = STOP.load(Ordering::SeqCst);
@@ -324,6 +340,41 @@ fn field<'a>(state: &'a str, name: &str) -> Option<&'a str> {
 /// compare-and-set needs the value this process has just read.
 fn equals(option: &str, value: &str) -> String {
     format!("#{{==:#{{{option}}},{value}}}")
+}
+
+/// The set-option that writes `why`, one of ours with no ' in it, to @cockpit_poll_err.
+fn err_write(why: &str) -> String {
+    format!("set-option -g @cockpit_poll_err '{why}'")
+}
+
+/// Says `why` once in a message, after E_SAY.
+fn err_say(why: &str) {
+    tmux_set(&["display-message", "-l", &crate::pick::shown_text(&format!("{E_SAY} {why}"))]);
+}
+
+/// Why the poller does not start (E_CLAIM, E_WAKE), in @cockpit_poll_err and once in a message: a
+/// poller with no slot or no wake would leave the dir with no poller, or read only on its tick.
+/// The message outlives it: the next poller takes it on, and takes it back once its own slot and
+/// wake are made. `held`, the poller's own message the option held at its start, goes back only
+/// into an empty option, unsaid: the poller before this one said it, and another's take-back of
+/// the same text would otherwise leave it said nowhere (#1997).
+fn fail(why: &str, held: &str) {
+    if why == held {
+        tmux_set(&["if-shell", "-F", EMPTY, &err_write(why)]);
+    } else {
+        tmux_set(&["set-option", "-g", "@cockpit_poll_err", why]);
+        err_say(why);
+    }
+}
+
+/// @cockpit_poll_err's take-back, lib/hook.sh's poll_err_back: unset only while it holds `msg`,
+/// and while the format `guard` reads 1 too. The server compares, so a message written since the
+/// poller looked stays (#1978). `msg` is one of ours, with no , # or }, which a format would
+/// read.
+fn take_back(msg: &str, guard: Option<&str>) {
+    let is = equals("@cockpit_poll_err", msg);
+    let test = guard.map_or_else(|| is.clone(), |g| format!("#{{?{g},{is},0}}"));
+    tmux_set(&["if-shell", "-F", &test, "set-option -gu @cockpit_poll_err"]);
 }
 
 /// Whether `pid` is a live poller: its /proc comm is [`NAME`]. A pid published in a tmux option
@@ -432,6 +483,9 @@ struct Poller {
     scan: PathBuf,
     me: String,
     key: String,
+    /// This poller's slot, and a dir poller's dir option, its dir and its clash message.
+    slot: String,
+    dir: Option<(String, String, String)>,
     /// The scan's state, from its last run that ended by itself.
     state: String,
     /// The wake FIFO and its fd, once made.
@@ -442,23 +496,20 @@ struct Poller {
 
 impl Poller {
     /// Claim, wake, then a tick and a wait until a tick says stop, @cockpit_bg_poll says off or a
-    /// signal came. A step that failed says so on stderr and, for the claim and the wake, in
-    /// @cockpit_poll_err through the scan's `fail`.
-    fn run(&mut self) {
+    /// signal came. A claim or a wake that failed says so on stderr and in @cockpit_poll_err
+    /// ([`fail`]). `held` is what @cockpit_poll_err held at the start.
+    fn run(&mut self, held: &str) {
         if stopped() {
             return;
         }
-        let dir = (!self.key.is_empty()).then(|| {
-            let f = |n| field(&self.state, n).unwrap_or_default();
-            (f("diropt"), f("dir"), f("clash"))
-        });
-        let slot = field(&self.state, "slot").unwrap_or_default();
-        match claim(&self.me, slot, dir) {
+        let own = if [E_WAKE, E_CLAIM, E_STEP].contains(&held) { held } else { "" };
+        let dir = self.dir.as_ref().map(|(o, d, c)| (o.as_str(), d.as_str(), c.as_str()));
+        match claim(&self.me, &self.slot, dir) {
             Ok(true) => {}
             Ok(false) => return,
             Err(e) => {
-                said(format_args!("cannot claim {slot}: {e}"));
-                self.step(&["fail", "claim"]);
+                said(format_args!("cannot claim {}: {e}", self.slot));
+                fail(E_CLAIM, own);
                 return;
             }
         }
@@ -469,15 +520,19 @@ impl Poller {
             Ok(w) => self.wake = Some(w),
             Err(e) => {
                 said(format_args!("no wake FIFO: {e}"));
-                self.step(&["fail", "wake"]);
+                fail(E_WAKE, own);
                 return;
             }
         }
+        // The slot and the wake are made, and the steps run: an E_CLAIM, E_WAKE or E_STEP taken on
+        // goes, before the first tick's binds. The tick keeps none of them.
+        if !own.is_empty() {
+            take_back(own, None);
+        }
         let me = self.me.clone();
         while !stopped() {
-            match self.step(&["tick", &me]) {
-                Some(0) => {}
-                Some(_) | None => return,
+            if self.step(&["tick", &me]) != Some(0) {
+                return;
             }
             // off ends it
             let Some(every) = field(&self.state, "every").and_then(|v| v.parse().ok()) else {
@@ -520,9 +575,9 @@ impl Poller {
         }
     }
 
-    /// The timed layout save (#1691 task 6), when the scan's last interval read found it due: the
-    /// default poller's alone, with a cockpit-tui that meets TUI_MIN. The binary records what came
-    /// of it, a skip or a failure too, so the next one is a whole interval later.
+    /// The timed layout save (#1691 task 6), when the tick's interval read found it due. This
+    /// binary records what came of it, a skip or a failure too, so the next one is a whole
+    /// interval later.
     fn timed_save(&self) {
         if field(&self.state, "due") != Some("1") {
             return;
@@ -557,20 +612,33 @@ impl Poller {
         true
     }
 
-    /// Lets go: the scan's `release`, which takes back this poller's messages and drops its slot,
-    /// each only while the slot still holds this pid (a later poller's stays), then the wake FIFO
-    /// while the name is still this one's: a poller that took the slot over makes its own under
-    /// the same name. HUP, INT and TERM are ignored from here, and the scan inherits that, so a
-    /// signal cannot cut it short (#1411). Harmless before a claim.
+    /// Lets go: takes back this poller's messages and drops its slot, each only while the slot
+    /// still holds this pid (a later poller's stays), then the wake FIFO while the name is still
+    /// this one's: a poller that took the slot over makes its own under the same name. A dir
+    /// refused for sharing this key (the claim, start_poller) may take the slot now, so that
+    /// message goes, but a poller refused at its claim keeps the one it wrote (#1978). The last
+    /// tick's read error goes on the same terms (#2009): another poller that fails the same way
+    /// puts it back at its next failing tick (#1997). Both first, as the drop empties the slot. A
+    /// drop tmux refused leaves our pid in the slot, which [`alive`] reads as no poller once we are
+    /// gone. HUP, INT and TERM are ignored from here, so a signal cannot cut it short (#1411).
+    /// Harmless before a claim.
     fn release(&mut self) {
         for s in SIGNALS {
             // SAFETY: SIG_IGN, no handler.
             unsafe { libc::signal(s, libc::SIG_IGN) };
         }
-        let me = self.me.clone();
-        if let Err(e) = run_scan(&self.scan, &["release", &me], &self.state) {
-            said(e);
+        let mine = equals(&self.slot, &self.me);
+        if let Some((_, _, clash)) = &self.dir {
+            take_back(clash, Some(&mine));
         }
+        if let Some(e) = field(&self.state, "lasterr").filter(|e| !e.is_empty()) {
+            take_back(e, Some(&mine));
+        }
+        let drop = match &self.dir {
+            Some((opt, _, _)) => format!("set-option -gu {} ; set-option -gu {opt}", self.slot),
+            None => format!("set-option -gu {}", self.slot),
+        };
+        tmux_set(&["if-shell", "-F", &mine, &drop]);
         if let Some((path, f)) = self.wake.take()
             && let (Ok(a), Ok(b)) = (fs::metadata(&path), f.metadata())
             && (a.dev(), a.ino()) == (b.dev(), b.ino())
@@ -579,26 +647,15 @@ impl Poller {
         }
     }
 
-    /// After a step that gave no state, once released: [`say_norec`] on the last whole state. The
-    /// release has taken back that state's read error first.
+    /// After a step that gave no state, once released: E_STEP, only into an empty
+    /// @cockpit_poll_err, and said once. The release has taken back the last whole state's read
+    /// error first.
     fn norec_say(&self) {
         if self.norec {
-            say_norec(&self.state);
+            tmux_set(&["if-shell", "-F", EMPTY, &err_write(E_STEP)]);
+            err_say(E_STEP);
         }
     }
-}
-
-/// What the norec records of `state` give: E_STEP written only into an empty @cockpit_poll_err and
-/// said once in a message. The scan names the message, the empty slot's test and the write, so a
-/// scan that can no longer load its libraries still has them said.
-fn say_norec(state: &str) {
-    let f = |n| field(state, n).filter(|v| !v.is_empty());
-    let (Some(empty), Some(set), Some(say)) = (f("norec_if"), f("norec_set"), f("norec_say")) else {
-        said("a step gave no state, and the last state names no message for it");
-        return;
-    };
-    tmux_set(&["if-shell", "-F", empty, set]);
-    tmux_set(&["display-message", "-l", &crate::pick::shown_text(say)]);
 }
 
 #[cfg(test)]
@@ -733,10 +790,10 @@ mod tests {
 
     #[test]
     fn a_state_record_is_found_by_its_whole_name() {
-        let s = "every\t10\nlasterr\t\neveryone\tx\nclash\tconfig dirs share a poller key: 7\n";
+        let s = "every\t10\nlasterr\t\neveryone\tx\ntakeon\tclaude agents failed\n";
         assert_eq!(field(s, "every"), Some("10"));
         assert_eq!(field(s, "lasterr"), Some(""));
-        assert_eq!(field(s, "clash"), Some("config dirs share a poller key: 7"));
+        assert_eq!(field(s, "takeon"), Some("claude agents failed"));
         assert_eq!(field(s, "idle"), None);
         assert_eq!(field(s, "every\t1"), None);
     }
