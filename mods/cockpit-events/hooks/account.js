@@ -8,7 +8,7 @@
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
 // the first engine request this hook gets, held at the end of a main turn the model answered when
-// it got none (#2331), on <account> after a request went out on a token, and refused <account>
+// it has got none since the session started (#2331), on <account> after a request went out on a token, and refused <account>
 // <why> when it refused one. A bill that names no account gets no mark: agent-state refuses that
 // name and writes nothing.
 //
@@ -44,8 +44,8 @@ const MARKS_KEY = 'account.refused'
 
 let uid // this user's id, read once per load
 const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
-// pane -> the engine requests this hook got since the main loop's last turn end
-const seen = new Map()
+// The panes whose hook got an engine request since their session started.
+const fetched = new Set()
 const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
 
 // pathOf: a URL's path, '' for no URL.
@@ -111,7 +111,7 @@ async function masked($, text, fixed) {
 }
 
 // The session's start: no mark yet, as the mod is loaded only for the requests its hook gets
-// (engine). The count and the last mod mark start again. register.js's one session.start hook
+// (engine). The pane's engine requests and its last mod mark start again. register.js's one session.start hook
 // awaits it.
 export async function accountStart($) {
   const pane = await $.env.get('TMUX_PANE')
@@ -119,17 +119,22 @@ export async function accountStart($) {
   // types, UiLogSink).
   if (!pane) return $.ui.log(NO_PANE, { to: 'debug' })
   told.delete(`${pane} mod`)
-  seen.delete(pane)
+  fetched.delete(pane)
 }
 
-// The end of a main-loop turn, from register.js's turn.complete hook (#2331): held when this hook
-// got no engine request since the last one and the model answered (TurnCompleteReason 'answer',
-// API types). held is written here alone. Where Claude Code's built-in guard loads, a user's mod
-// gets none of the engine's own requests (code.claude.com/docs/en/plugins/mods/reference.md,
-// "Fields on Claude Code's own http.fetch requests"), so its bill would change nothing. A turn
-// that was interrupted, refused or ended on an error may have sent no request, and marks nothing.
-// The guess: a turn the model answered sent at least one engine request. Claude Code's debug log
-// of 2.1.339 shows one before each answered turn's end, and no doc says so.
+// The end of a main-loop turn, from register.js's turn.complete hook (#2331): held when the model
+// answered (TurnCompleteReason 'answer', API types) and this hook has got no engine request since
+// the session started. held is written here alone. Where Claude Code's built-in guard loads, a
+// user's mod gets none of the engine's own requests
+// (code.claude.com/docs/en/plugins/mods/reference.md, "Fields on Claude Code's own http.fetch
+// requests"), so its bill would change nothing. A turn that was interrupted, refused or ended on an
+// error may have sent no request, and marks nothing.
+// An answered turn may send none too: a turn.step hook can answer without the model (API types,
+// TurnCompleteFields.usage), and no doc says whether a local command such as /cost ends a turn. So
+// one engine request in the session keeps the pane loaded: such a turn after it marks nothing, and
+// before it the claude has sent nothing, so a restart loses no conversation.
+// The guess: a session's first answered turn sent at least one engine request. Claude Code's debug
+// log of 2.1.339 shows one before each answered turn's end, and no doc says so.
 // agent-state's held drops the pane's bill, and a bill it drops is said on the transcript, as a
 // refusal is said in its deny. A read of the pane or the bill that fails writes no mark and says
 // NO_TURN, on the transcript once, then in the debug log alone, as tell says a mark's failure.
@@ -137,9 +142,7 @@ export async function accountTurn($, e) {
   try {
     const pane = await $.env.get('TMUX_PANE')
     if (!pane) return
-    const n = seen.get(pane) ?? 0
-    seen.delete(pane)
-    if (n > 0 || e.reason !== 'answer') return
+    if (fetched.has(pane) || e.reason !== 'answer') return
     const { name } = await billOf($, pane)
     if (!(await tell($, pane, 'mod', ['held'])) || name === '') return
     const said = w =>
@@ -265,7 +268,7 @@ async function engine($, e, next) {
   // loaded at the first engine request, awaited, so it is in place before that turn ends and a
   // turn-end hook reads it (#2331). tell writes it once, and again after a held.
   if (pane) {
-    seen.set(pane, (seen.get(pane) ?? 0) + 1)
+    fetched.add(pane)
     await tell($, pane, 'mod', ['loaded'])
   }
   // /v1/messages/count_tokens and every other request stay on the login (#1817 rig, check 3).

@@ -237,18 +237,26 @@ test('a turn that ends on no answer, with no engine request, marks nothing', asy
   expect(w.told).toEqual([])
 })
 
-test('each turn end marks what that turn got: loaded, then held, then loaded again',
+// A turn that sent no request, such as one a turn.step hook answered, after one that did (#2331).
+test('an answered turn with no engine request, after a turn that had one, stays loaded',
   async ($, on) => {
     const w = world($, on, { bill: '' })
     await w.ask()
     await w.turn()
     await w.turn()
-    await w.ask(COUNT)
-    await w.turn()
-    expect(w.told).toEqual([w.mark('loaded'), w.mark('held'), w.mark('loaded')])
+    expect(w.told).toEqual([w.mark('loaded')])
   })
 
-test('a session start counts the engine requests from none', async ($, on) => {
+test('a held pane is loaded again at its next engine request, and its turn end marks nothing',
+  async ($, on) => {
+    const w = world($, on, { bill: '' })
+    await w.turn()
+    await w.ask(COUNT)
+    await w.turn()
+    expect(w.told).toEqual([w.mark('held'), w.mark('loaded')])
+  })
+
+test('a session start forgets the engine requests before it', async ($, on) => {
   const w = world($, on, { bill: '' })
   await w.ask()
   await w.restart()

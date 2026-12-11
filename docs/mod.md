@@ -506,36 +506,42 @@ since a hook that fails is skipped and the request would go out on the login
 What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
 awaited with a 1500 ms bound, on its own pane alone. Into `@cockpit_bill_mod` it
 writes `loaded` at the first engine request its `http.fetch` hook gets, and
-`held` at the end of a main-loop turn that got none (#2331), and into
-`@cockpit_bill_said` `on <account>` after a request went out on a token and
-`refused <account> <why>` when it refused one. A bill that names no account is
-refused with no mark, since agent-state takes no such name and writes nothing.
+`held` at the end of a main-loop turn the model answered when it has got none
+since the session started (#2331), and into `@cockpit_bill_said` `on <account>`
+after a request went out on a token and `refused <account> <why>` when it
+refused one. A bill that names no account is refused with no mark, since
+agent-state takes no such name and writes nothing.
 
 The `loaded` mark is written before that request goes on, so it is in place
 before the first turn ends, whichever turn-end hook reads it first: auto mode's
 Stop hook reads it there. It is written once, and again after a `held`. The mod
-also counts the engine requests its hook gets, per pane, from the session's
-start or the main loop's last turn end. At a main turn's end (`turn.complete`
-with no `agentId`) a count of 0 on a turn the model answered
-(`TurnCompleteReason` `answer`, API types) writes `held`, from `accountTurn`
-alone, and agent-state then also unsets the pane's `@cockpit_bill`,
-`@cockpit_bill_file` and `@cockpit_bill_said`. A bill it drops is said on the
-transcript: `cockpit: %N's bill to <account> was dropped: Claude Code's built-in
-guard keeps the account mod off this pane's model requests, so they go on its
-login.` A read of the pane or the bill that fails there writes no mark and says
-`cockpit: the account mod wrote no mark at this turn's end: its read of the pane
-or the bill failed`, on the transcript once, then in the debug log. A turn that
-was interrupted, refused or ended on an error may have sent no request, and
-writes nothing. `held` is the built-in guard's mark: where Claude Code's
-built-in guard loads, only its organization's mods get the engine's own requests
+also keeps, per pane, whether its hook has got an engine request since the
+session's start. At a main turn's end (`turn.complete` with no `agentId`) on a
+pane that has got none, a turn the model answered (`TurnCompleteReason`
+`answer`, API types) writes `held`, from `accountTurn` alone, and agent-state
+then also unsets the pane's `@cockpit_bill`, `@cockpit_bill_file` and
+`@cockpit_bill_said`. A bill it drops is said on the transcript: `cockpit: %N's
+bill to <account> was dropped: Claude Code's built-in guard keeps the account
+mod off this pane's model requests, so they go on its login.` A read of the pane
+or the bill that fails there writes no mark and says `cockpit: the account mod
+wrote no mark at this turn's end: its read of the pane or the bill failed`, on
+the transcript once, then in the debug log. A turn that was interrupted, refused
+or ended on an error may have sent no request, and writes nothing. An answered
+turn may send none too: a `turn.step` hook can answer without the model (API
+types, `TurnCompleteFields.usage`), and no doc says whether a local command such
+as `/cost` ends a turn. So one engine request in the session keeps the pane
+`loaded`: such a turn after it writes nothing, and before it the claude has sent
+nothing, so the restart a `held` brings loses no conversation. `held` is the
+built-in guard's mark: where Claude Code's built-in guard loads, only its
+organization's mods get the engine's own requests
 (code.claude.com/docs/en/plugins/mods/reference.md, "Fields on Claude Code's own
 http.fetch requests"), so this mod's bill would change nothing. `turn.complete`
 still reaches the mod there: #2331 records a run with the guard seated, whose
 debug log has the mod's `turn.complete` and no `http.fetch` of it. The mark
-rests on a guess no doc states: a turn the model answered sent at least one
-engine request. Claude Code 2.1.339's debug log shows one before each answered
-turn's end. A session start writes no mark, so a claude that has sent no request
-yet has none.
+rests on a guess no doc states: a session's first turn the model answered sent
+at least one engine request. Claude Code 2.1.339's debug log shows one before
+each answered turn's end. A session start writes no mark, so a claude that has
+sent no request yet has none.
 
 A mark that agent-state did not write is said on the transcript through
 `$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
