@@ -7,9 +7,10 @@
 // https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
-// the session's start, on <account> after a request went out on a token, and refused <account>
-// <why> when it refused one. A bill that names no account gets no mark: agent-state refuses that
-// name and writes nothing.
+// the end of a main turn when this hook got an engine request since the last one, held at the end
+// of one the model answered when it got none (#2331), on <account> after a request went out on a
+// token, and refused <account> <why> when it refused one. A bill that names no account gets no
+// mark: agent-state refuses that name and writes nothing.
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
@@ -28,7 +29,7 @@ const STATE = '/../../scripts/agent-state'
 const RUN_MS = 1500
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
-const NO_PANE = 'cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set'
+const NO_PANE = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
 // What a mark's line says in place of its why for a run of agent-state that rejects (refused by a
 // hook, not started, or still running at RUN_MS: API types, $.process.run).
 const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
@@ -41,6 +42,8 @@ const MARKS_KEY = 'account.refused'
 
 let uid // this user's id, read once per load
 const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
+// pane -> the engine requests this hook got since the main loop's last turn end
+const seen = new Map()
 const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
 
 // pathOf: a URL's path, '' for no URL.
@@ -103,15 +106,33 @@ async function masked($, text, fixed) {
   }
 }
 
-// The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits
-// it.
+// The session's start: no mark yet, as the mod is loaded only for the requests its hook gets
+// (accountTurn). The count and the last mod mark start again. register.js's one session.start hook
+// awaits it.
 export async function accountStart($) {
   const pane = await $.env.get('TMUX_PANE')
   // Outside tmux no switch can reach the claude, so the debug log alone, "nothing on screen" (API
   // types, UiLogSink).
   if (!pane) return $.ui.log(NO_PANE, { to: 'debug' })
   told.delete(`${pane} mod`)
-  await tell($, pane, 'mod', ['loaded'])
+  seen.delete(pane)
+}
+
+// The end of a main-loop turn, from register.js's turn.complete hook (#2331): loaded when this
+// hook got an engine request since the last one, held when it got none and the model answered
+// (TurnCompleteReason 'answer', API types). Where Claude Code's built-in guard loads, a user's mod
+// gets none of the engine's own requests (code.claude.com/docs/en/plugins/mods/reference.md,
+// "Fields on Claude Code's own http.fetch requests"), so its bill would change nothing. A turn
+// that was interrupted, refused or ended on an error may have sent no request, and marks nothing.
+// The guess: a turn the model answered sent at least one engine request. Claude Code's debug log
+// of 2.1.339 shows one before each answered turn's end, and no doc says so.
+export async function accountTurn($, e) {
+  const pane = await $.env.get('TMUX_PANE')
+  if (!pane) return
+  const n = seen.get(pane) ?? 0
+  seen.delete(pane)
+  if (n > 0) return tell($, pane, 'mod', ['loaded'])
+  if (e.reason === 'answer') await tell($, pane, 'mod', ['held'])
 }
 
 // refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
@@ -223,6 +244,7 @@ async function billOf($, pane) {
 async function engine($, e, next) {
   const method = (e.init?.method ?? 'GET').toUpperCase()
   const pane = await $.env.get('TMUX_PANE')
+  if (pane) seen.set(pane, (seen.get(pane) ?? 0) + 1)
   // /v1/messages/count_tokens and every other request stay on the login (#1817 rig, check 3).
   if (method !== 'POST' || pathOf(e.url) !== MODEL_PATH || !pane) return next(e)
   const { name, file } = await billOf($, pane)

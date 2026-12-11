@@ -7,7 +7,7 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
-import { account } from '../hooks/account.js'
+import { account, accountStart, accountTurn } from '../hooks/account.js'
 
 const TOKEN = 'sk-ant-oat01-zzFAKEaccountmod0123456789abcdefghijklmnopqrstuvwxyz_-0123'
 const FILE = '/c/tmux-cockpit/tokens/2'
@@ -164,17 +164,67 @@ function world($: Engine, on: On, w: World = {}) {
   }
   // What account-mod was told for this pane.
   const mark = (...words: string[]) => ['account-mod', pane, ...words]
-  return { sent, told, logs, answers, store, started, ask, mark, pane, w }
+  // The end of a main-loop turn, as register.js's turn.complete hook hands it on, and a session's
+  // start, both to the module this file imports, which keeps ask's count.
+  const turn = (reason = 'answer') => accountTurn(mod, { reason })
+  const restart = () => accountStart(mod)
+  return { sent, told, logs, answers, store, started, ask, turn, restart, mark, pane, w }
 }
 
 const refused = (why: string) => `cockpit: 2's token was refused: ${why}. Nothing was sent.`
 const answered = (why: string) =>
   `cockpit: 2's token was refused: ${why}. It was sent once, and nothing more goes on it.`
 
-test('the session start marks the mod loaded', async ($, on) => {
+test('a session start writes no mark', async ($, on) => {
   const w = world($, on)
   await w.started()
+  expect(w.told).toEqual([])
+})
+
+// A turn's requests here are on a pane with no bill, so only the turn's end tells a mark.
+test('a turn whose engine requests the mod got marks it loaded', async ($, on) => {
+  const w = world($, on, { bill: '' })
+  expect(await w.ask()).toEqual({ status: 200 })
+  await w.turn()
   expect(w.told).toEqual([w.mark('loaded')])
+})
+
+test('an answered turn whose engine requests the mod never got marks it held', async ($, on) => {
+  const w = world($, on)
+  await w.turn()
+  expect(w.told).toEqual([w.mark('held')])
+})
+
+test('a turn that ends on no answer, with no engine request, marks nothing', async ($, on) => {
+  const w = world($, on)
+  for (const reason of ['aborted', 'error', 'refusal']) await w.turn(reason)
+  expect(w.told).toEqual([])
+})
+
+test('each turn end marks what that turn got: loaded, then held, then loaded again',
+  async ($, on) => {
+    const w = world($, on, { bill: '' })
+    await w.ask()
+    await w.turn()
+    await w.turn()
+    await w.ask(COUNT)
+    await w.turn()
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('held'), w.mark('loaded')])
+  })
+
+test('a session start counts the engine requests from none', async ($, on) => {
+  const w = world($, on, { bill: '' })
+  await w.ask()
+  await w.restart()
+  await w.turn()
+  expect(w.told).toEqual([w.mark('held')])
+})
+
+test('with no TMUX_PANE a turn end writes no mark', async ($, on) => {
+  const w = world($, on, { nopane: true })
+  await w.ask()
+  await w.turn()
+  expect(w.told).toEqual([])
 })
 
 test('a session start with no TMUX_PANE writes no mark, and says so in the debug log alone',
@@ -182,14 +232,15 @@ test('a session start with no TMUX_PANE writes no mark, and says so in the debug
     const w = world($, on, { nopane: true })
     await w.started()
     expect(w.told).toEqual([])
-    const text = 'cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set'
+    const text = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
     expect(w.logs).toEqual([{ text, to: 'debug' }])
   })
 
 test('a loaded mark that agent-state exits 1 on is said on the transcript, with its first stderr line masked',
   async ($, on) => {
-    const w = world($, on, { state: 'fail' })
-    await w.started()
+    const w = world($, on, { state: 'fail', bill: '' })
+    await w.ask()
+    await w.turn()
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([{ text, to: 'transcript' }])
@@ -197,13 +248,18 @@ test('a loaded mark that agent-state exits 1 on is said on the transcript, with 
 
 test('a mark that keeps failing is said on the transcript once, then in the debug log, until it is written',
   async ($, on) => {
-    const w = world($, on, { state: 'fail' })
-    await w.started()
-    await w.started()
+    const w = world($, on, { state: 'fail', bill: '' })
+    const loadedTurn = async () => {
+      await w.ask()
+      await w.turn()
+    }
+    await loadedTurn()
+    await loadedTurn()
     w.w.state = undefined
-    await w.started()
+    await loadedTurn()
     w.w.state = 'fail'
-    await w.started()
+    await w.restart()
+    await loadedTurn()
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
@@ -214,9 +270,7 @@ test('a mark that keeps failing is said on the transcript once, then in the debu
     expect(w.told).toHaveLength(4)
   })
 
-// Every step goes through ask, so every mark here is told by the module this file imports. A
-// session start reaches the hooks module the kit loaded, whose failing marks are its own: a start
-// and a request never share one, so only requests can show two words on one key.
+// Every step goes through ask, so every mark here is told by the module this file imports.
 test('a mark failing on two words of one pane is said once per word, and a write clears its own word alone',
   async ($, on) => {
     const w = world($, on, { state: 'fail', file: 'regular file|644|1000|108|42|1700000000' })
@@ -251,8 +305,9 @@ test('a mark failing on two words of one pane is said once per word, and a write
 
 test('a mark whose line redact rejects is said with a fixed line, and no stderr',
   async ($, on) => {
-    const w = world($, on, { state: 'fail', redact: 'throw' })
-    await w.started()
+    const w = world($, on, { state: 'fail', redact: 'throw', bill: '' })
+    await w.ask()
+    await w.turn()
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: its why could not be masked`
     expect(w.logs).toEqual([{ text, to: 'transcript' }])
   })

@@ -24479,6 +24479,15 @@ is "a session's end forgets the bill, its file, the mod's mark and what the mod 
 is "a new claude in the pane after that end restarts on a switch, as it has not loaded the account mod (#1817)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
+# #2331: a mod marked held, as Claude Code's built-in guard keeps the engine's requests from it,
+# would bill nothing: the switch restarts and names the guard, and forgets the mark.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_done held
+is "a pane whose account mod the built-in guard holds off restarts, and stderr names the guard (#2331)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: Claude Code's built-in guard keeps the account mod off this pane's model requests;|||" \
+    "$(ams_run "$amsp");$(ams_bill)"
 "$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
 rm -rf "$amsd"
 unset -f ams_done ams_run ams_pid ams_bill ams_end ams_fail
@@ -24486,8 +24495,9 @@ fi
 
 echo "== agent-state account-mod writes what the account mod said, on its own pane (#1817) =="
 # The account mod (mods/cockpit-events/hooks/account.js) runs agent-state account-mod for its own
-# pane: loaded goes to @cockpit_bill_mod, on <account> and refused <account> <why> to
-# @cockpit_bill_said. Two panes, and each write names the first: the second keeps nothing. A word
+# pane: loaded and held go to @cockpit_bill_mod, on <account> and refused <account> <why> to
+# @cockpit_bill_said, and held also unsets the pane's bill, its file and what the mod said (#2331).
+# Two panes, and each write names the first: the second keeps nothing. A word
 # it does not know, a pane that is no pane id, an account name with a character accounts never
 # hold, a why with a control character, and a word with an argument too many or too few write
 # nothing and exit 1.
@@ -24516,12 +24526,19 @@ is "account-mod writes what the mod said on its own pane alone (#1817)" \
     "$ammo"
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
-ammu='agent-state account-mod: usage: account-mod %N loaded|on <account>|refused <account> <why>|rc=1'
+ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
 ammo="$ammo $(amm_run "$amma" on) $(amm_run "$amma" refused 2) $(amm_opts)"
 is "account-mod refuses a word it does not know and writes nothing (#1817)" \
     "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/" "$ammo"
+# The second pane's bill stays: held unsets the first pane's alone.
+"$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
+    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
+ammo="$(amm_run "$amma" held) $(amm_opts) $("$TMUX_REAL" -L "$AMM" list-panes -t t: \
+    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}' 2>/dev/null | paste -sd' ')"
+is "account-mod held marks the mod held and unsets the pane's bill, its file and what the mod said (#2331)" \
+    "|rc=0 $amma=held/ $ammb=/ $amma=/ $ammb=3/" "$ammo"
 "$TMUX_REAL" -L "$AMM" kill-server >/dev/null 2>&1
 rm -rf "$ammd"
 unset -f amm_run amm_opts

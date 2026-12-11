@@ -504,11 +504,30 @@ since a hook that fails is skipped and the request would go out on the login
 (API types, http.fetch).
 
 What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
-awaited with a 1500 ms bound, on its own pane alone: `loaded` at the session's
-start into `@cockpit_bill_mod`, and into `@cockpit_bill_said` `on <account>`
-after a request went out on a token and `refused <account> <why>` when it
-refused one. A bill that names no account is refused with no mark, since
-agent-state takes no such name and writes nothing.
+awaited with a 1500 ms bound, on its own pane alone. Into `@cockpit_bill_mod`
+it writes `loaded` or `held` at the end of each main-loop turn (#2331), and
+into `@cockpit_bill_said` `on <account>` after a request went out on a token
+and `refused <account> <why>` when it refused one. A bill that names no account
+is refused with no mark, since agent-state takes no such name and writes
+nothing.
+
+The mod counts the engine requests its `http.fetch` hook gets, per pane, from
+the session's start or the main loop's last turn end. At a main turn's end
+(`turn.complete` with no `agentId`) a count above 0 writes `loaded`. A count of
+0 on a turn the model answered (`TurnCompleteReason` `answer`, API types) writes
+`held`, and agent-state then also unsets the pane's `@cockpit_bill`,
+`@cockpit_bill_file` and `@cockpit_bill_said`. A turn that was interrupted,
+refused or ended on an error may have sent no request, and writes nothing.
+`held` is the built-in guard's mark: where Claude Code's built-in guard loads,
+only its organization's mods get the engine's own requests
+(code.claude.com/docs/en/plugins/mods/reference.md, "Fields on Claude Code's own
+http.fetch requests"), so this mod's bill would change nothing. `turn.complete`
+still reaches the mod there: #2331 records a run with the guard seated, whose
+debug log has the mod's `turn.complete` and no `http.fetch` of it. The mark
+rests on a guess no doc states: a turn the model answered sent at least one
+engine request. Claude Code 2.1.339's debug log shows one before each answered
+turn's end. A session start writes no mark, so a claude whose first turn has not
+ended has none.
 
 A mark that agent-state did not write is said on the transcript through
 `$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
@@ -535,17 +554,17 @@ option, never the account or the why:
 `register.js` does not catch what `accountStart` rejects with, so Claude Code
 reports that hook's failure by name (API types, the events' hook failures).
 
-A session start with no `TMUX_PANE` writes no `loaded` mark, and says
-`cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set` in the
+A session start with no `TMUX_PANE` says
+`cockpit: the account mod writes no mark: TMUX_PANE is not set` in the
 debug log alone, "nothing on screen" (API types, UiLogSink), as outside tmux no
 switch reaches the claude.
 
-A mark that was not written is tried again the next time it is due: `loaded`
-at the next session start, `on` and `refused` at the next request that writes
-them. Its failure is said on the transcript once per pane and mark word. Each
-failure after that goes to the debug log alone, until a write of that word
-succeeds on that pane. The debug log has every one of these lines, as the
-transcript's lines go there too (API types, UiLogSink).
+A mark that was not written is tried again the next time it is due: `loaded` and
+`held` at the next main turn's end that writes them, `on` and `refused` at the
+next request that writes them. Its failure is said on the transcript once per
+pane and mark word. Each failure after that goes to the debug log alone, until a
+write of that word succeeds on that pane. The debug log has every one of these
+lines, as the transcript's lines go there too (API types, UiLogSink).
 
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go
@@ -558,14 +577,15 @@ and a redacted name would no longer match its account.
 ## How it runs
 
 - `register.js` hooks `turn.complete`, and keeps no state between those events.
+  At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook
   starts the wake count through `wakes.js` and registers the send tool through
   `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
   `prompt.submit`, `session.load` and `session.end`, and keeps its queue
-  in a module variable. The start hook also awaits `account.js`'s `loaded`
-  mark, and `account.js` adds the account mod's `http.fetch` hook. `send.js`
-  adds the send tool's hook on `tool.run`,
+  in a module variable. The start hook also awaits `account.js`'s start, which
+  starts its count again, and `account.js` adds the account mod's `http.fetch`
+  hook. `send.js` adds the send tool's hook on `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
   output.

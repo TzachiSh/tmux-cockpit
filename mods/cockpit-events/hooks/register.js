@@ -5,7 +5,7 @@
 // limit (wakes.js, #1583) and the send tool, which wakes another session (send.js, #1583). The
 // account mod sends the pane's model requests on the account the cockpit bills it to (account.js,
 // #1817).
-import { account, accountStart } from './account.js'
+import { account, accountStart, accountTurn } from './account.js'
 import { toEvent } from './map.js'
 import { send, sendTool } from './send.js'
 import { countAtStart, wakes } from './wakes.js'
@@ -14,18 +14,23 @@ import { countAtStart, wakes } from './wakes.js'
 const SCRIPTS = '/../../scripts/'
 const MSG = SCRIPTS + 'cockpit-msg'
 
-// turn.complete keeps no state: the line depends only on the event itself. The wake limit's
-// other hooks, and its queue, are wakes.js's, and the send tool's tool.run hook is send.js's.
+// turn.complete keeps no state of its own: the line depends only on the event itself. The account
+// mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), and its
+// failure loses no line. The wake limit's other hooks, and its queue, are wakes.js's, and the send
+// tool's tool.run hook is send.js's.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) await push($, e).catch(() => {})
+    if (e.agentId === undefined) {
+      await accountTurn($, e).catch(() => {})
+      await push($, e).catch(() => {})
+    }
     return next(e)
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
   // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
   // (wakes.js). The send tool is registered before the start goes on, as the API types'
-  // example does, so it is listed by turn one (send.js). The account mod's loaded mark lands
-  // before any request it could switch (account.js).
+  // example does, so it is listed by turn one (send.js). The account mod starts its count and
+  // marks nothing (account.js).
   on('session.start', async ($, e, next) => {
     void countAtStart($)
     await sendTool($, MSG)

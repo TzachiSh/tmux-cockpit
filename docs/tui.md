@@ -3381,10 +3381,13 @@ note.
   `loaded` with any other pick whose token file `path_for` names is not a file
   (`Path::is_file`, the token never read) restarts, with the reason `<b> has no setup-token file
   at <path>` (`fleet::token_kept`), as the mod would refuse the bill at the pane's next prompt.
-  No mark restarts with the reason `its claude has not loaded the account mod`. The restart is
-  the fallback the owner allowed
-  (https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223, answer 3). A
-  read tmux does not answer refuses the switch.
+  `held`, the account mod's mark when Claude Code's built-in guard keeps the pane's model requests
+  from it (#2331, docs/mod.md), restarts with the reason `Claude Code's built-in guard keeps the
+  account mod off this pane's model requests`. No mark restarts with the reason `its claude has not
+  loaded the account mod`, and so does a claude whose first turn has not ended, as the mod writes
+  its mark at a main turn's end. The restart is the fallback the owner allowed
+  (https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223, answer 3). A read
+  tmux does not answer refuses the switch.
 - The bill and the marks go with the claude they were written for. agent-state's `off` at a
   SessionEnd unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and
   `@cockpit_bill_said` for every reason but `clear` and `resume`, after which the same claude goes
@@ -3396,11 +3399,12 @@ note.
 - The pane's account, for the switch's pick, `account_at` and auto mode, is its bill when
   `@cockpit_bill` names a listed account, else its login. A bill that names no account names
   none.
-- `agent-state account-mod %N loaded` sets `@cockpit_bill_mod`, and `account-mod %N on
-  <account>` and `account-mod %N refused <account> <why>` set `@cockpit_bill_said` to the words
-  after the pane, on that pane alone. A pane that is not `%<digits>`, an account outside letters,
-  digits, `_` and `-`, a why with a control character, or any other word prints the usage on
-  stderr, exits 1 and writes nothing.
+- - `agent-state account-mod %N loaded` and `account-mod %N held` set `@cockpit_bill_mod`, and
+  `held` also unsets `@cockpit_bill`, `@cockpit_bill_file` and `@cockpit_bill_said` (#2331).
+  `account-mod %N on <account>` and `account-mod %N refused <account> <why>` set
+  `@cockpit_bill_said` to the words after the pane, on that pane alone. A pane that is not
+  `%<digits>`, an account outside letters, digits, `_` and `-`, a why with a control character, or
+  any other word prints the usage on stderr, exits 1 and writes nothing.
 - `acct-note` files no reading for a pane with `@cockpit_bill` set
   (`data::note_account_at`), as no run has shown whose allowance the status line reports then.
 - Auto mode's client line gains `, restarted: <why>` when the move took the restart. The

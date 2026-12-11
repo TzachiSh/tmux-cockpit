@@ -36,9 +36,14 @@ function world($: Engine, on: On, w: World = {}) {
   const approvals: boolean[] = []
   const pane = { now: 'pane' in w ? w.pane : '%7' }
   const held = { release: () => {}, settled: false } // a hung run, until the test lets it go
+  const marks: (readonly string[])[] = [] // what the account mod told agent-state (account.js)
   on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? pane.now : undefined }))
   on('session.id', () => ({ value: SID }))
   on('process.run', (_, e) => {
+    if (e.argv[0]?.endsWith('/scripts/agent-state')) {
+      marks.push(e.argv.slice(1))
+      return { value: OK }
+    }
     runs.push({ argv: e.argv, stdin: e.init?.stdin ?? '', timeoutMs: e.init?.timeoutMs })
     for (const [n, done] of waits) if (runs.length >= n) done()
     if (w.run === 'throw') throw new Error('no core here')
@@ -68,7 +73,7 @@ function world($: Engine, on: On, w: World = {}) {
   const lines = () => runs.map(r => JSON.parse(r.stdin))
   const outcomes = () => lines().map(l => l.outcome)
   const kinds = () => lines().map(l => l.kind)
-  return { runs, answers, approvals, pane, held, until, lines, outcomes, kinds }
+  return { runs, marks, answers, approvals, pane, held, until, lines, outcomes, kinds }
 }
 
 let turns = 0
@@ -207,11 +212,25 @@ test('outside tmux nothing is run', async ($, on) => {
   expect(w.outcomes()).toEqual(['error'])
 })
 
+// The account mod's mark at a main turn's end (account.js, accountTurn), on a pane of its own: the
+// mod keeps its last mark per pane for as long as it is loaded. The kit's $ carries no http.fetch,
+// so no engine request reaches the mod and an answered turn is held.
+test('a main turn the model answered tells the account mod held, and a subagent turn tells nothing',
+  async ($, on) => {
+    const w = world($, on, { pane: '%71' })
+    await $.turn.complete(end('answer', { agentId: 'a-sub' }))
+    expect(w.marks).toEqual([])
+    await $.turn.complete(end('answer'))
+    expect(w.marks).toEqual([['account-mod', '%71', 'held']])
+    await w.until(1)
+    expect(w.kinds()).toEqual(['input.ended'])
+  })
+
 // register.js's session.start hook, called by hand: register() with an on of the test's own keeps
 // that hook, as account.test.ts keeps account()'s. Its $ holds only what the start's three parts
-// read (wakes.js countAtStart, send.js sendTool, account.js accountStart). A failure of the account
-// mark is not caught there, so the hook rejects and Claude Code reports it by name (API types,
-// "the failure is reported by name").
+// read (wakes.js countAtStart, send.js sendTool, account.js accountStart). A failure of the
+// account mod's start is not caught there, so the hook rejects and Claude Code reports it by name
+// (API types, "the failure is reported by name").
 test('a session start whose account mark rejects makes the start hook reject, uncaught', async () => {
   type Hook = (...args: unknown[]) => Promise<unknown>
   let start: Hook | undefined
