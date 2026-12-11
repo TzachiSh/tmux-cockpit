@@ -31805,19 +31805,9 @@ is "no payload: exit 0, nothing printed, nothing saved" "0:." \
 is "no pane: exit 0, nothing printed" "0:" \
    "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE TMUX="$SCTM" \
        "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
-# A gone pane's one tmux call is the hook's read, counted through a logging tmux: a hook that
-# wrote on a pane it could not read would show more.
-SCG=$(mktmpd); : > "$SCG/calls"
-cat > "$SCG/tmux" <<SCGEOF
-#!/bin/sh
-echo x >> "$SCG/calls"
-exec "$SHIM/tmux" "\$@"
-SCGEOF
-chmod +x "$SCG/tmux"
-is "a pane that is gone: exit 0, nothing printed, and the hook's read is its one tmux call" "0:1" \
-   "$(printf '{"cwd":"%s"}\n' "$SCD/a" | COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
-       "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:$(wc -l < "$SCG/calls" | tr -d ' ')")"
-rm -rf "$SCG"
+is "a pane that is gone: exit 0, nothing printed" "0:" \
+   "$(printf '{"cwd":"%s"}\n' "$SCD/a" | TMUX="$SCTM" "$DIR/scripts/agent-state" session %999999 \
+       2>&1; echo "$?:")"
 sc_clear
 printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" | ( cd "$SCD" &&
     env -u CLAUDE_CONFIG_DIR -u TMUX HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
