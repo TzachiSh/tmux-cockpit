@@ -5,6 +5,7 @@
 //! that panicked.
 #[cfg(feature = "hook-canary")]
 mod canary;
+mod session;
 mod subagent_log;
 mod wake;
 
@@ -13,5 +14,6 @@ pub static ALL: &[&dyn super::plugin::Plugin] = &[
     #[cfg(feature = "hook-canary")]
     &canary::Canary,
     &subagent_log::SubagentLog,
+    &session::Session,
     &wake::Wake,
 ];

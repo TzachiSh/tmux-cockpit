@@ -649,7 +649,8 @@ The plugin pokes each poller's FIFO in `tmux-cockpit/wake/` under the worker's s
 (docs/tui.md, "The poller's wake"), so the poller reads the job at once and not at its next tick.
 
 - A job's start and its prompt still wait for the tick. `SessionStart` and `UserPromptSubmit`
-  do not go through the dispatcher yet, and the plugin gains those grants when they do. See the
+  go through the dispatcher only in a pane (#2112): in a worker, `agent-state session` stops at
+  its pane check first, and the wake plugin holds no grant for them. Both change together. See the
   note on #2112: https://github.com/TzachiSh/tmux-cockpit/issues/2112#issuecomment-7573574620
 - A poke that fails is the call's error, but in a worker it shows nowhere, as with every
   `sub-*` verb there: `hook_run` shows a fault only in tmux, and agent-state exits 0.
@@ -1030,15 +1031,20 @@ mode with the same function, `switch_mode`.
 
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
 new `session_id`; not `compact`, which keeps it), at `UserPromptSubmit` and at `CwdChanged`. It changes no
-state. cockpit-tui's hook does the work (`hook session`, `tui/src/hook/session.rs`, #1624), which
-`agent-state` calls through `hook_run` with the pane in `TMUX_PANE`. It writes on that pane only
-when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches no server (#2069). Its
-one read of the pane's options carries the pane's own id, and it writes only when that id is the
-pane asked for: tmux answers that read for a pane it cannot find as for no pane, so a pane that is
-gone costs the read and no write (#2336). The hook types the payload by its `hook_event_name`.
-One that names no event, or an event other than these three, is the verb's error: it writes
-nothing, and `hook_run` shows the fault on the client (#2112). It reads these fields of the hook
-payload and writes them with `set-option -p`, which does not expand formats:
+state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-state` calls
+through `hook_run` with the pane in `TMUX_PANE`. The hook types the payload by its
+`hook_event_name`. One that names no event, or an event other than these three, is the verb's
+error: it writes nothing, and `hook_run` shows the fault on the client (#2112). The dispatcher
+then runs the `session` plugin (`tui/src/hook/plugins/session.rs`, #2112), as it runs the sub
+verbs' plugins, so `@cockpit_trace` and `@cockpit_plugin_session` hold for it (docs/configuration.md,
+"Hook trace" and "Plugin switches"). Its grant is the pane's options on these three events. It
+writes on the pane only when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches
+no server (#2069). With no state folder it still writes on the pane, and the hook writes no file
+and no trace line. Its one read of the pane's options carries the pane's own id, and it writes only
+when that id is the pane asked for: tmux answers that read for a pane it cannot find as for no
+pane (#2336). A read that fails, is cut (#707) or is of no pane writes nothing and is the plugin's
+fault, which the trace line names. It reads these fields of the hook payload and writes them with
+`set-option -p`, which does not expand formats:
 
 | option | from | saved when |
 |--------|------|------------|

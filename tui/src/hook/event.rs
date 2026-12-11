@@ -282,39 +282,43 @@ fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option
 }
 
 /// The payload typed for `verb`: the walk once, then the head and the verb's struct from that one
-/// list. The error is derive's, which the field readers above leave no way to reach.
-pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, serde_json::Error> {
+/// list. `session`'s struct is the one its payload names ([`session`]). The error is derive's,
+/// which the field readers above leave no way to reach, or `session`'s.
+pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
     let m = Members::of(payload);
-    let head = typed(&m)?;
+    let head: Head = typed(&m).map_err(fault)?;
     let body = match verb {
-        Verb::SubStart => Body::SubagentStart(typed(&m)?),
-        Verb::SubStop => Body::SubagentStop(typed(&m)?),
-        Verb::SubIdle => Body::TeammateIdle(typed(&m)?),
-        Verb::SubTaskstop => Body::PostToolUse(typed(&m)?),
+        Verb::SubStart => Body::SubagentStart(typed(&m).map_err(fault)?),
+        Verb::SubStop => Body::SubagentStop(typed(&m).map_err(fault)?),
+        Verb::SubIdle => Body::TeammateIdle(typed(&m).map_err(fault)?),
+        Verb::SubTaskstop => Body::PostToolUse(typed(&m).map_err(fault)?),
         Verb::SubReconcile => Body::Stop(Stop {
             broke: m.broke_at("background_tasks"),
-            ..typed(&m)?
+            ..typed(&m).map_err(fault)?
         }),
         Verb::SubEnd => Body::SessionEnd,
+        Verb::Session => session(&m, &head)?,
     };
     Ok(HookEvent { head, body })
+}
+
+/// Derive's error, as the verb says it.
+fn fault(e: serde_json::Error) -> String {
+    format!("the payload does not type: {e}")
 }
 
 /// The events `session` types, each by its [`Event::name`], in the order its error names them.
 const SESSION: [Event; 3] = [Event::SessionStart, Event::UserPromptSubmit, Event::CwdChanged];
 
-/// The payload typed for `session`, which SessionStart, UserPromptSubmit and CwdChanged each run:
-/// the walk once, the head, then the struct its `hook_event_name` names. A payload that names no
+/// `session`'s struct, for a payload that SessionStart, UserPromptSubmit or CwdChanged runs: the
+/// one its `hook_event_name` names, from the walk `m` and its head. A payload that names no
 /// event, or one that is no plain id ([`Head`]), or another event, is the error: no event is
 /// guessed (#2112).
-pub fn session(payload: &[u8]) -> Result<HookEvent<'_>, String> {
-    let m = Members::of(payload);
-    let fault = |e: serde_json::Error| format!("the payload does not type: {e}");
-    let head: Head = typed(&m).map_err(fault)?;
-    let body = match SESSION.into_iter().find(|e| head.hook_event_name == Some(e.name())) {
-        Some(Event::SessionStart) => Body::SessionStart(typed(&m).map_err(fault)?),
-        Some(Event::UserPromptSubmit) => Body::UserPromptSubmit(typed(&m).map_err(fault)?),
-        Some(Event::CwdChanged) => Body::CwdChanged(typed(&m).map_err(fault)?),
+fn session<'a>(m: &Members<'a>, head: &Head<'a>) -> Result<Body<'a>, String> {
+    Ok(match SESSION.into_iter().find(|e| head.hook_event_name == Some(e.name())) {
+        Some(Event::SessionStart) => Body::SessionStart(typed(m).map_err(fault)?),
+        Some(Event::UserPromptSubmit) => Body::UserPromptSubmit(typed(m).map_err(fault)?),
+        Some(Event::CwdChanged) => Body::CwdChanged(typed(m).map_err(fault)?),
         _ => match (head.hook_event_name, m.get("hook_event_name")) {
             (Some(got), _) => {
                 let [a, b, c] = SESSION.map(Event::name);
@@ -324,8 +328,7 @@ pub fn session(payload: &[u8]) -> Result<HookEvent<'_>, String> {
             (None, Some(v)) if !v.get().starts_with('"') => return Err("the payload's hook_event_name is not a string".into()),
             (None, Some(_)) => return Err("the payload's hook_event_name names no event".into()),
         },
-    };
-    Ok(HookEvent { head, body })
+    })
 }
 
 #[cfg(test)]
@@ -478,7 +481,7 @@ mod tests {
     fn a_session_payload_types_by_its_own_name_and_needs_one() {
         let p = |e: &str| format!(r#"{{"hook_event_name":{e},"session_id":"s1","cwd":"/a","new_cwd":"/b","source":"resume"}}"#);
         assert!(matches!(
-            session(p(r#""SessionStart""#).as_bytes()).map(|e| e.body),
+            read(Verb::Session, p(r#""SessionStart""#).as_bytes()).map(|e| e.body),
             Ok(Body::SessionStart(SessionStart {
                 cwd: Some("/a"),
                 source: Some("resume"),
@@ -486,11 +489,11 @@ mod tests {
             }))
         ));
         assert!(matches!(
-            session(p(r#""UserPromptSubmit""#).as_bytes()).map(|e| e.body),
+            read(Verb::Session, p(r#""UserPromptSubmit""#).as_bytes()).map(|e| e.body),
             Ok(Body::UserPromptSubmit(UserPromptSubmit { cwd: Some("/a"), .. }))
         ));
         assert!(matches!(
-            session(p(r#""CwdChanged""#).as_bytes()).map(|e| e.body),
+            read(Verb::Session, p(r#""CwdChanged""#).as_bytes()).map(|e| e.body),
             Ok(Body::CwdChanged(CwdChanged {
                 cwd: Some("/a"),
                 new_cwd: Some("/b"),
@@ -499,17 +502,17 @@ mod tests {
         ));
         let not_a_string = Err("the payload's hook_event_name is not a string".to_string());
         for v in ["null", "7"] {
-            assert_eq!(session(p(v).as_bytes()).map(|_| ()), not_a_string, "{v}");
+            assert_eq!(read(Verb::Session, p(v).as_bytes()).map(|_| ()), not_a_string, "{v}");
         }
         assert_eq!(
-            session(p(r#""a b""#).as_bytes()).map(|_| ()),
+            read(Verb::Session, p(r#""a b""#).as_bytes()).map(|_| ()),
             Err("the payload's hook_event_name names no event".to_string())
         );
         let none = Err("the payload names no hook_event_name".to_string());
-        assert_eq!(session(br#"{"session_id":"s1"}"#).map(|_| ()), none);
-        assert_eq!(session(b"").map(|_| ()), none, "no payload");
+        assert_eq!(read(Verb::Session, br#"{"session_id":"s1"}"#).map(|_| ()), none);
+        assert_eq!(read(Verb::Session, b"").map(|_| ()), none, "no payload");
         assert_eq!(
-            session(p(r#""Stop""#).as_bytes()).map(|_| ()),
+            read(Verb::Session, p(r#""Stop""#).as_bytes()).map(|_| ()),
             Err("the payload's hook_event_name is Stop, not SessionStart, UserPromptSubmit or CwdChanged".into())
         );
     }
@@ -518,7 +521,11 @@ mod tests {
     /// before (#2112): the walk keeps the escape, and a borrowed str cannot.
     #[test]
     fn a_session_folder_with_an_escape_reads_as_none() {
-        let e = session(br#"{"hook_event_name":"CwdChanged","cwd":"/a\\b","new_cwd":"\/b","transcript_path":"/t"}"#).unwrap();
+        let e = read(
+            Verb::Session,
+            br#"{"hook_event_name":"CwdChanged","cwd":"/a\\b","new_cwd":"\/b","transcript_path":"/t"}"#,
+        )
+        .unwrap();
         let Body::CwdChanged(c) = e.body else { panic!("not a CwdChanged") };
         assert_eq!((c.cwd, c.new_cwd, c.transcript_path), (None, None, Some("/t")));
     }

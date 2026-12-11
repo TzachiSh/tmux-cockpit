@@ -228,7 +228,7 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     assert_eq!(
         calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_wake\n".repeat(2)
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake\n".repeat(2)
     );
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
@@ -253,7 +253,7 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
     for (stub, why) in [
         (
             ("STUB_FAIL", "1"),
-            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_wake: no server running on /zz",
+            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake: no server running on /zz",
         ),
         (("STUB_TRACE", "loud"), r#"@cockpit_trace is "loud": off, on or errors"#),
     ] {
@@ -280,7 +280,7 @@ fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     assert_eq!(
         calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_wake\n".repeat(2)
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake\n".repeat(2)
     );
     assert!(!state.join("tmux-cockpit/subs").exists(), "subagent-log ran");
 }
@@ -2680,7 +2680,8 @@ fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
     let ok = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ID}","cwd":"/"}}"#);
     let (code, _, _, calls) = session_logged("session-no-event", &ok);
     assert_eq!(code, Some(0));
-    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
+    let read = calls.lines().nth(1).unwrap_or_default();
+    assert!(read.starts_with("display-message -p -t %1 "), "the control: {calls}");
 }
 
 /// #2112: a `session` payload that names an event other than SessionStart, UserPromptSubmit and
@@ -2700,7 +2701,108 @@ fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
     }
     let (code, _, _, calls) = session_logged("session-other-event", &pay("SessionStart"));
     assert_eq!(code, Some(0));
-    assert!(calls.starts_with("display-message -p -t %1 "), "the control: {calls}");
+    let read = calls.lines().nth(1).unwrap_or_default();
+    assert!(read.starts_with("display-message -p -t %1 "), "the control: {calls}");
+}
+
+/// The session id of the rows below, a UUID.
+const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
+
+/// The session plugin's pane read for %5 as tmux answers it whole (`READ` in
+/// tui/src/hook/session.rs): the pane's id, no id saved, no folder, and no record of one.
+const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}0";
+
+/// That read cut by #707 before its last field, the record test.
+const CUT: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}";
+
+/// #2112: a UserPromptSubmit of [`ROUTED`] through `session` in pane %5, its tmux a stub
+/// ([`fake::stub_tmux`]) that logs each call. The stub answers the switches' read with
+/// `@cockpit_trace` `trace` and `@cockpit_plugin_session` `switch`, each unset when empty, and
+/// the session plugin's pane read with `read`. It gives the exit, the calls logged, and the one
+/// trace line, read right after the hook.
+fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, String, Option<serde_json::Value>) {
+    let f = fixture(name);
+    let d = f.0.display();
+    let body = format!(
+        "printf '%s\\n' \"$*\" >> '{d}/calls'\n\
+         case $1 in\n\
+         show-options)\n\
+         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
+         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\n' \"$STUB_SWITCH\" ;;\n\
+         display-message) printf '%s\\n' \"$STUB_READ\" ;;\n\
+         esac\n"
+    );
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let stub = f.0.join("stub-tmux");
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%5"),
+        ("STUB_TRACE", trace),
+        ("STUB_SWITCH", switch),
+        ("STUB_READ", read),
+    ];
+    let state = f.0.join("state");
+    let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
+    let (code, _) = verb_on(&state, "session", &p, &env);
+    let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
+    let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{ROUTED}.jsonl"))).ok();
+    let line = trace.map(|t| {
+        assert_eq!(t.lines().count(), 1, "{t}");
+        serde_json::from_str(&t).expect("a JSON line")
+    });
+    (code, calls, line)
+}
+
+/// The session plugin's entry in `line`, the one plugin a UserPromptSubmit runs, its time left out.
+fn session_entry(line: &serde_json::Value) -> serde_json::Value {
+    assert_eq!(line["plugins"].as_array().map(Vec::len), Some(1), "{line}");
+    let mut e = line["plugins"][0].clone();
+    e.as_object_mut().expect("an entry").remove("us");
+    e
+}
+
+/// #2112: a UserPromptSubmit through `session` in a tmux pane runs the session plugin under the
+/// dispatcher. It saves the id, and with `@cockpit_trace` `on` its line names the event and the
+/// plugin's one effect, `pane`.
+#[test]
+fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
+    let (code, calls, line) = routed("session-route", "on", "", WHOLE);
+    assert_eq!(code, Some(0));
+    assert!(
+        calls.contains(&format!("set-option -p -t %5 @cockpit_session {ROUTED}\n")),
+        "{calls}"
+    );
+    let line = line.expect("a trace line");
+    assert_eq!(line["event"], serde_json::json!("UserPromptSubmit"), "{line}");
+    let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
+    assert_eq!(session_entry(&line), want);
+}
+
+/// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes are
+/// dropped, so the id is not saved, and under the default `errors` the line names the drop.
+#[test]
+fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
+    let (code, calls, line) = routed("session-observe", "", "observe", WHOLE);
+    assert_eq!(code, Some(0));
+    assert!(!calls.contains("set-option") && !calls.contains("run-shell"), "{calls}");
+    let line = line.expect("a trace line for the drop");
+    let want = serde_json::json!({"name": "session", "effects": [], "dropped": ["pane"], "switch": "observe"});
+    assert_eq!(session_entry(&line), want);
+}
+
+/// #2112: a pane read that tmux cuts (#707) is the session plugin's fault. It writes nothing, the
+/// verb is done, and under the default `errors` the line names the fault.
+#[test]
+fn a_cut_pane_read_is_a_fault_in_the_line_and_writes_nothing() {
+    let (code, calls, line) = routed("session-cut", "", "", CUT);
+    assert_eq!(code, Some(0));
+    assert!(calls.contains("display-message -p -t %5 "), "the read: {calls}");
+    assert!(!calls.contains("set-option") && !calls.contains("run-shell"), "{calls}");
+    let line = line.expect("a trace line for the fault");
+    let want = serde_json::json!({"name": "session", "effects": [], "dropped": [], "fault": {"kind": "error"}});
+    assert_eq!(session_entry(&line), want);
 }
 
 /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane holds.
