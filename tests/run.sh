@@ -3932,7 +3932,7 @@ printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",%s}\n' \
     '"hook_event_name":"Stop","stop_hook_active":false' > "$RGPAY"
 printf '{"type":"ai-title","aiTitle":"First topic"}\n{"type":"user"}\n{"type":"ai-title","aiTitle":"Fix the parser"}\n{"type":"assistant"}\n' \
     > "$RGSTATE/tx.jsonl"
-# Clean tree: nothing to flag; the payload's fields are stashed.
+# Clean tree: nothing to flag.
 rg_run "$RGPAY"; is "a clean tree exits 0" "GRC=0" "$(rg_rc)"
 is "no review is pending on a clean tree" "" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)"
@@ -3941,74 +3941,32 @@ is "no review is pending on a clean tree" "" \
 # transcript's ai-title records any more.
 is "#2091: a Stop writes no @cockpit_title, whatever its transcript holds" "" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)"
-is "the session id is stashed for prefix i" "11111111-2222-4333-8444-555555555555" \
-    "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_session)"
-# #315: the Stop's session id goes through agent-state session's checks (#308), now cockpit-tui's
-# hook session-id (#1624): a UUID only, a new id drops the old transcript, and the ids come from
-# the payload's first 4 KB.
-RGIU1=11111111-2222-4333-8444-555555555555 RGIU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 RGIF=$(mktmpf); RGIPAD=$(printf '%10240s' '' | tr ' ' x)
 RGILOOP="$RGSTATE/tmux-cockpit/review/loop-$(gate_key "$RG" "$RGAP")"
-rgi_pay() {                   # <session_id> [stop_hook_active] [pad first] [message] -> $RGIF
-    printf '{%s"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",' \
-        "${3:+\"pad\":\"$3\",}" "$1" "$RGSTATE" "$RGDIR" > "$RGIF"
+rgi_pay() {                   # <session_id> [stop_hook_active] [message] -> $RGIF
+    printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",' \
+        "$1" "$RGSTATE" "$RGDIR" > "$RGIF"
     printf '"hook_event_name":"Stop","stop_hook_active":%s,"last_assistant_message":"%s"}\n' \
-        "${2:-false}" "${4:-ok}" >> "$RGIF"
+        "${2:-false}" "${3:-ok}" >> "$RGIF"
 }
-rgi_set() {                   # <session> <transcript>: the pair the pane saved before
-    "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_session "$1"
-    "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_transcript "$2"
-}
-rgi_get() {                   # -> <session>|<transcript>
-    printf '%s|%s' "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_session)" \
-        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_transcript)"
-}
-rgi_set "$RGIU1" T1; rgi_pay sid-123; rg_run "$RGIF"
-is "a Stop session id that is no UUID is not saved" "$RGIU1|T1" "$(rgi_get)"
-rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"; rg_run "$RGIF"
-is "a new Stop session id is saved and drops the old transcript" "$RGIU2|" "$(rgi_get)"
-rgi_set "$RGIU1" T1; rgi_pay "$RGIU1"; rg_run "$RGIF"
-is "the same Stop session id keeps the transcript" "$RGIU1|T1" "$(rgi_get)"
-rgi_set "$RGIU1" T1; rgi_pay "$RGIU2" false "$RGIPAD"; rg_run "$RGIF"
-is "a session id past the payload's first 4 KB is not read" "$RGIU1|T1" "$(rgi_get)"
 # Every field the hook reads comes before last_assistant_message in the Stop payload, so a
 # 10 KB final message leaves them all inside the cap. On a dirty tree, then back to clean;
 # the RGPAY Stops around it reset the rewake count.
 rg_run "$RGPAY"; printf 'a\nb\n' > "$RGDIR/f"
-rgi_set "$RGIU1" ""; rgi_pay "$RGIU2" true "" "$RGIPAD"; rg_run "$RGIF"
-is "a Stop with a 10 KB final message still saves the session id and flags ◆" \
-    "$RGIU2||pending" \
-    "$(rgi_get)|$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)"
+rgi_pay 11111111-2222-4333-8444-555555555555 true "$RGIPAD"; rg_run "$RGIF"
+is "a Stop with a 10 KB final message still flags ◆" "pending" \
+    "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)"
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
-# A #707 cut empties every expansion after it, the \037s kept. This tmux keeps the first
-# RG_CUT fields of hook session-id's display-message read, whose fifth and last is its
-# whole-read test (#1624): a read not whole saves no session, so it drops no transcript either.
-RGIKD=$(mktmpd)
-cat > "$RGIKD/tmux" <<RGIKEOF
-#!/bin/sh
-case "\$*" in *display-message*cockpit_session*) ;; *) exec "$SHIM/tmux" "\$@" ;; esac
-"$SHIM/tmux" "\$@" |
-    awk -v k="\$RG_CUT" 'BEGIN { FS = OFS = "\037" }
-        { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
-RGIKEOF
-chmod +x "$RGIKD/tmux"
-for rgi_k in 1 2 3 4; do
-    rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"
-    RG_PRE="PATH=$(printf '%q' "$RGIKD"):\$PATH RG_CUT=$rgi_k " rg_run "$RGIF"
-    is "a Stop whose read is cut after field $rgi_k saves no session, keeps the transcript" \
-        "$RGIU1|T1" "$(rgi_get)"
-done
-"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_transcript
-rm -rf -- "$RGIKD"; unset RGIU1 RGIU2 RGIF RGIPAD RGILOOP RGIKD rgi_k
+unset RGIF RGIPAD RGILOOP; unset -f rgi_pay
 # #315: a Stop paused on background subagents is no turn's end. Claude Code wakes the session
 # as each one reports back, and the Stop that ends the last of them sets or clears the ◆.
 # background_tasks comes after last_assistant_message, so the hook reads the whole line.
 RGB=$(mktmpf); RGBH=$(mktmpd)
 RGBT='{"id":"a1","type":"subagent","status":"running","description":"lane"}'
-rgb_pay() {                   # <background_tasks body> [message] [session_id] -> $RGB
+rgb_pay() {                   # <background_tasks body> [message] -> $RGB
     printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",' \
-        "${3:-11111111-2222-4333-8444-555555555555}" "$RGSTATE" "$RGDIR" > "$RGB"
+        11111111-2222-4333-8444-555555555555 "$RGSTATE" "$RGDIR" > "$RGB"
     printf '"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"%s",' \
         "${2:-ok}" >> "$RGB"
     printf '"background_tasks":[%s],"session_crons":[]}\n' "$1" >> "$RGB"
@@ -4035,12 +3993,10 @@ is "#315: the Stop after the last subagent reports back clears it" "|" "$(rgb_ge
 # A read that fails cannot tell a paused Stop from a finished one. Here head passes the payload
 # on and then exits 1: the ◆ stays as it was, the reason is said, and nothing read is used.
 printf '#!/bin/sh\ncat\nexit 1\n' > "$RGBH/head"; chmod +x "$RGBH/head"
-printf 'a\nb\n' > "$RGDIR/f"; rgb_pay "" ok 22222222-3333-4444-8555-666666666666
+printf 'a\nb\n' > "$RGDIR/f"; rgb_pay ""
 RG_PRE="PATH=$(printf '%q' "$RGBH"):\$PATH " rg_run "$RGB"
 is "#315: a Stop whose payload cannot be read sets no ◆ and says why" \
     "|the Stop payload cannot be read" "$(rgb_get)"
-is "#315: and saves no session id from it" "11111111-2222-4333-8444-555555555555" \
-    "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_session)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 rm -rf -- "$RGBH"; unset RGB RGBH RGBT; unset -f rgb_pay rgb_get
 # Dirty tree: ◆.
@@ -4180,8 +4136,7 @@ RG_PRE="PATH=$(printf '%q' "$RGE"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPA
 is "the same reason on the next Stop gives no second message" "1" "$(rge_n M)"
 is "and writes the option no second time" "1" "$(rge_n S)"
 # A #707 cut after field 1 empties the reason read back: no whole read, no write (#1312). The
-# stub finds review-gate's own read by @cockpit_review_err, which hook session-id's read lacks
-# (#1624).
+# stub finds review-gate's own read by @cockpit_review_err.
 mkdir "$RGE/cut"
 cat > "$RGE/cut/tmux" <<RGEEOF
 #!/bin/sh
@@ -7539,11 +7494,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 6 (#2119).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 7 (#2112).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 6 (#2119).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 7 (#2112).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -7554,11 +7509,11 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.2 answers hook --abi 3, and the scripts call ABI 6 (#2119).
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 7 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.3 answers hook --abi 4, and the scripts call ABI 6 (#2119).
+# 0.8.3 answers hook --abi 4, and the scripts call ABI 7 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.3" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -9419,7 +9374,7 @@ fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
-# with a new session id (agent-state session and review-gate's Stop, #1624) or a launch of
+# with a new session id (agent-state session and sub-reconcile's Stop, #1624, #2112) or a launch of
 # claude under the id the pane holds (agent-state session, #2077), run
 # @cockpit_layout_bump; its hooks on window-unlinked, pane-exited and after-kill-pane run
 # @cockpit_layout_bump_exit. Each bumps @cockpit_layout_seq, and a second later runs
@@ -9471,11 +9426,11 @@ as_sess() {                   # <session id> <event> [key:value]: one hook paylo
         env -u CLAUDE_CONFIG_DIR HOME="$ASD/h" TMUX="$SOCKDIR/$ASS,0,0" \
             "$DIR/scripts/agent-state" session "$as_pane" 2>&1
 }
-as_stop() {                   # <session id>: one Stop payload through review-gate, its state in $ASD/rg
+as_stop() {                   # <session id>: one Stop payload through agent-state sub-reconcile
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' \
         "$1" "$ASD/w" |
         env -u CLAUDE_CONFIG_DIR HOME="$ASD/h" TMUX="$SOCKDIR/$ASS,0,0" TMUX_PANE="$as_pane" \
-            XDG_STATE_HOME="$ASD/rg" "$DIR/scripts/review-gate" 2>&1
+            XDG_STATE_HOME="$ASD/rg" "$DIR/scripts/agent-state" sub-reconcile 2>&1
 }
 as_settle() {                 # <tmux command...>: the command, and the save run its change makes
     : > "$ASD/log"
@@ -9599,8 +9554,8 @@ sleep 1.5
 is "the same id again, a prompt and a cd: the cd's folder written, no bump, no save run" \
    "rc=0|rc=0|$ASD/w2|$as_s|0" \
    "$as_out|$as_out2|$(as_tm show -pqv -t "$as_pane" @cockpit_dir)|$(as_seq)|$(as_runs)"
-# review-gate's Stop saves an id the pane has not saved by the same rule (hook session-id), as for a
-# session whose SessionStart and UserPromptSubmit both missed: the same bump. A new role gives
+# Stop's sub-reconcile saves an id the pane has not saved by the same rule (the session plugin,
+# #2112), as for a session whose SessionStart and UserPromptSubmit both missed: the same bump. A new role gives
 # the save something new to write.
 as_tm set-option -p -t "$as_pane" @cockpit_role s2
 : > "$ASD/log"; as_n=$(as_saves); as_s=$(as_seq); as_t0=$(as_ms)
@@ -9608,7 +9563,7 @@ as_out=$(as_stop "$as_u3"; echo "rc=$?")
 until_out 1 as_runs
 until_out "$((as_n + 1))" as_saves
 as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | head -1 | cut -f1)
-is "a new session id at Stop (review-gate): the id saved, one bump, one save run, by the event trigger" \
+is "a new session id at Stop (sub-reconcile): the id saved, one bump, one save run, by the event trigger" \
    "rc=0|$as_u3|$((as_s + 1))|1|$((as_n + 1))|event	saved $as_save" \
    "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)|$(as_runs)|$(as_saves)|$(as_last)"
 is "the Stop's save comes one to five seconds after its hook" "1" "$(as_gap "$as_save" 5000)"
@@ -19897,7 +19852,7 @@ case "$tfout" in
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
 # Unpinned with no binary, the fetch asks for the floor's release. v0.8.4 answers hook ABI 5, and
-# the scripts call ABI 6 (#2119). The floor stays v0.8.4 until the release that carries 6.
+# the scripts call ABI 7 (#2112). The floor stays v0.8.4 until the release that carries 7.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.4, the floor"
@@ -31678,18 +31633,16 @@ printf '{"session_id":"%s"}\n' $SSU1 | env -u TMUX_PANE COCKPIT_TUI_BIN="$SSD/tu
     "$DIR/scripts/agent-state" session "$SSQ"
 COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
 SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
-is "agent-state session and review-gate's Stop run cockpit-tui's hook, the pane in TMUX_PANE (#1624)" \
+is "agent-state session runs the hook on TMUX_PANE, and review-gate's Stop launch alone (#2112)" \
     "commits[1] tree[] ◆[]
 hook --abi $SSABI session $SSQ
-hook --abi $SSABI launch $SSQ
-hook --abi $SSABI session-id $SSQ" "$(ss_hooks)"
+hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
 printf 'b\n' > "$SSR/new"; : > "$SSD/tui.log"
 COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
 is "a Stop that sets the pane's ◆ recounts it, and agent-state's gate asks launch again (#1992)" \
     "commits[1] tree[?? new] ◆[pending]
 hook --abi $SSABI launch $SSQ
-hook --abi $SSABI launch $SSQ
-hook --abi $SSABI session-id $SSQ" "$(ss_hooks)"
+hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
 # #2146: a board below TUI_MIN can still run the hook (its ABI is this one), so the gate reaches
 # tmux-review --delta, which refuses that board with exit 5. The ◆ stays as it was, and the
 # reason is tui_refusal's line, not "cannot run (exit 5)".
@@ -31739,29 +31692,38 @@ is "the poller's write for the pane in TMUX_PANE asks no launch (#1992)" "" \
     "$(grep '^hook ' "$SSD/tui.log")"
 tmux kill-pane -t "$SSQ"
 unset -f ss_hooks
-ss_stop $SSU1
-is "review-gate's Stop saves a session id the pane has not saved" "$SSU1" "$(ss_opt session)"
+# #2112: Stop's session id is the session plugin's, under agent-state sub-reconcile, by the rule
+# agent-state session keeps (#1624). review-gate saves none.
+ss_rec() {                    # <session_id> [notmux]: one Stop through sub-reconcile, on $SSP
+    local t=(TMUX="$SSTM")
+    [ -z "${2:-}" ] || t=(-u TMUX)
+    printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
+        "$1" "$SSROOT/-p/$1.jsonl" "$SSD" hook_event_name stop_hook_active |
+        env "${t[@]}" HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+        "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
+}
+ss_rec $SSU1
+is "Stop's sub-reconcile saves a session id the pane has not saved (#2112)" "$SSU1" \
+    "$(ss_opt session)"
 ss_clear
-ss_stop "${SSU1:0:8}$(printf '\001')${SSU1:8}"
-is "review-gate's Stop saves no session_id with a control byte inside: none is stripped (#1624)" \
+ss_rec "${SSU1:0:8}$(printf '\001')${SSU1:8}"
+is "Stop's sub-reconcile saves no session_id with a control byte inside: none is stripped (#1624)" \
     "" "$(ss_opt session)"
 ss_clear
-# #1624: session-id saves the id alone. A Stop that carries a folder and a transcript under the
-# projects dir writes neither, nor a record of the folder.
+# #1624: a Stop saves the id alone. A new id drops the transcript the pane held, and a Stop that
+# carries a folder and a transcript under the projects dir writes neither, nor a record of the
+# folder.
 for o in dir cwd resume_dir dir_before; do tmux set-option -pu -t "$SSP" "@cockpit_$o"; done
-printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
-    $SSU2 "$SSROOT/-p/$SSU2.jsonl" "$SSD" hook_event_name stop_hook_active |
-    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
-    "$DIR/scripts/review-gate" >/dev/null 2>&1
-is "review-gate's Stop saves the id alone: no folder, record or transcript (#1624)" \
+tmux set-option -p -t "$SSP" @cockpit_session $SSU1
+tmux set-option -p -t "$SSP" @cockpit_transcript "$SSROOT/-p/$SSU1.jsonl"
+ss_rec $SSU2
+is "a new id at Stop is saved alone and drops the old transcript: no folder or record (#2112)" \
     "$SSU2|||||" "$(for o in session transcript dir cwd resume_dir dir_before; do
         printf '%s|' "$(ss_opt "$o")"; done | sed 's/|$//')"
 ss_clear
 # #2069: a Stop with the pane in TMUX_PANE and no TMUX, as outside tmux, saves no id.
-printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' $SSU2 |
-    env -u TMUX HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
-    "$DIR/scripts/review-gate" >/dev/null 2>&1
-is "review-gate's Stop with TMUX_PANE and no TMUX saves no session id (#2069)" "" \
+ss_rec $SSU2 notmux
+is "Stop's sub-reconcile with TMUX_PANE and no TMUX saves no session id (#2069)" "" \
     "$(ss_opt session)"
 ss_clear
 tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
@@ -31905,8 +31867,8 @@ echo "== agent-state session: a nested claude -p leaves the pane's session id (#
 # saves its id first, then the claude -p it runs fires SessionStart, or its Stop, with its own. The
 # fourth pane's claude inherited CLAUDE_CODE_CHILD_SESSION=1 from its pane, as from a server that a
 # tool started, with no claude above it. The fifth's environment holds a byte that is not UTF-8.
-# Since #1992 a nested claude -p's hooks stop at the shell's launch gate, before session or
-# session-id runs: the Rust gate inside those verbs is hook::tests' unit test.
+# Since #1992 a nested claude -p's hooks stop at the launch gate, before session or Stop's
+# sub-reconcile runs a plugin: the Rust gate inside those verbs is hook::tests' unit test.
 if need_tmux "agent-state session under a nested claude -p"; then :; else
 NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
 cp "$(command -v bash)" "$NSD/bin/claude"
@@ -31915,7 +31877,8 @@ fire() {                      # <SessionStart|Stop> <session_id>: the hook Claud
     local p
     p=$(printf '{"session_id":"%s","hook_event_name":"%s","stop_hook_active":false}' "$2" "$1")
     if [ "$1" = Stop ]; then
-        printf '%s\n' "$p" | CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/review-gate"
+        printf '%s\n' "$p" |
+            CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" sub-reconcile
     else
         printf '%s\n' "$p" |
             CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" session
@@ -31951,8 +31914,8 @@ is "a claude -p that the pane's claude runs leaves the pane's session id (#1750)
     "$(ns_sess "$NSP2")"
 NSP3=$(ns_pane "$NSD/m3" - nest "$NSU1" "$NSU2" Stop)
 until_file "$NSD/m3" ok
-is "and so does its Stop: review-gate's launch answers 4 before session-id runs (#1992)" "$NSU1" \
-    "$(ns_sess "$NSP3")"
+is "and so does its Stop: sub-reconcile's gate answers 4 before any plugin runs (#1992, #2112)" \
+    "$NSU1" "$(ns_sess "$NSP3")"
 NSP4=$(ns_pane "$NSD/m4" CLAUDE_CODE_CHILD_SESSION=1 own "$NSU1")
 until_file "$NSD/m4" ok
 is "a pane's claude that inherited the marker, no claude above it, saves its session id (#1750)" \
@@ -35366,7 +35329,7 @@ is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing 
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
-# ABI 6, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 7, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"
@@ -37874,7 +37837,7 @@ done | xargs -0 ln -s -t "$NT/bin" 2>/dev/null
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$NT_TLOG"' 'exec "$NT_TMUX" "$@"' > "$NT/w/tmux"
 # claude logs each call to $NT_CLOG and the board to $NT_BLOG, when set. The board answers
 # --version, which lib/workdir.sh asks as it loads (#2146), and exits 0 on hook, as review-gate's
-# launch and session-id ask it. Both hang on anything else.
+# launch asks it. Both hang on anything else.
 printf '%s\n' '#!/bin/sh' '[ -z "${NT_CLOG-}" ] || echo "$*" >> "$NT_CLOG"' 'exec sleep 20' \
     > "$NT/fake/claude"
 printf '%s\n' '#!/bin/sh' '[ -z "${NT_BLOG-}" ] || echo "$*" >> "$NT_BLOG"' \

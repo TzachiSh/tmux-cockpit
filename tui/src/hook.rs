@@ -1,10 +1,10 @@
 //! The Claude Code hooks' verbs (epic #1618). `hook_run` in `scripts/lib/tui.sh`, the thin entry,
-//! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far
-//! are agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), agent-context's
+//! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far are
+//! agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), agent-context's
 //! `acct-note`, which keeps each account's newest reading (#1603), the session's id, folder and
-//! transcript as pane options: agent-state's `session` and review-gate's `session-id`
-//! ([`session`], #1624), and `launch`, which agent-state, review-gate and agent-context run before
-//! they write on the pane (#1992, #2091). `--abi` alone is what the config load asks.
+//! transcript as pane options: agent-state's `session`, and Stop's `sub-reconcile` for the id alone
+//! ([`session`], #1624, #2112), and `launch`, which agent-state, review-gate and agent-context run
+//! before they write on the pane (#1992, #2091). `--abi` alone is what the config load asks.
 //!
 //! Every verb but `acct-note` first asks how the claude above the hook was started (`gate`): a
 //! nested claude's hook does nothing and exits 4 (#1750, #1992).
@@ -27,8 +27,8 @@
 //! ([`plugin::Switch`]). A call also appends one line to the hook's `trace/` folder when
 //! `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux pane reads both with one tmux call.
 //! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
-//! account, after tmux names that account. `session`'s plugin and `session-id` write tmux options,
-//! not files, by the rules [`session`] holds.
+//! account, after tmux names that account. The session plugin writes tmux options, not
+//! files, by the rules [`session`] holds.
 use crate::data::{Launch, global_options};
 use std::io::Write;
 use std::time::{Instant, SystemTime};
@@ -47,10 +47,11 @@ mod trace;
 
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
-/// verb is called, its arguments or what it writes raises both in one PR. It was 5 from `launch`
-/// and the nested claude's exit 4 (#1992). It is 6 since a sub verb whose plugin faults or drops a
-/// write appends a line to the hook's `trace/` folder (#2119).
-pub const ABI: u32 = 6;
+/// verb is called, its arguments or what it writes raises both in one PR. It was 6 from a sub verb
+/// whose plugin faults or drops a write appending a line to the hook's `trace/` folder (#2119). It
+/// is 7 since Stop's session id moved from review-gate's `session-id`, gone, into the session
+/// plugin under `sub-reconcile` (#2112).
+pub const ABI: u32 = 7;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,15 +127,14 @@ impl Verb {
     }
 }
 
-/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`,
-/// which keeps a pane's reading for its account (#1603), review-gate's `session-id` (#1624), or
-/// `launch`, the gate alone, which agent-state and review-gate run before they write on the pane
-/// (#1992). None takes an argument: the pane comes in TMUX_PANE.
+/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`, which
+/// keeps a pane's reading for its account (#1603), or `launch`, the gate alone, which agent-state
+/// and review-gate run before they write on the pane (#1992). None takes an argument: the pane
+/// comes in TMUX_PANE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Sub(Verb),
     AcctNote,
-    SessionId,
     Launch,
 }
 
@@ -142,7 +142,6 @@ impl Call {
     fn of(name: &str) -> Option<Call> {
         match name {
             "acct-note" => Some(Call::AcctNote),
-            "session-id" => Some(Call::SessionId),
             "launch" => Some(Call::Launch),
             _ => Verb::of(name).map(Call::Sub),
         }
@@ -231,31 +230,26 @@ fn ends(done: Result<(), String>) -> Exit {
     }
 }
 
-/// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
-/// work. `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
+/// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its work.
+/// `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
 /// `session`'s too, is typed ([`event::read`]), `session`'s by the event it names, and one that
 /// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
-/// its trace line counts its time from the edge's start, so the payload read is in it. The
-/// session plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook
-/// outside tmux reaches no server (#2069). `session-id` keeps its own read of the first
-/// [`session::CAP`] bytes, a second payload reader that S2a-2 of #2112 removes with the verb, and
-/// reads and writes the pane's options itself ([`session::run`]), with no state folder and no
-/// clock, in a tmux pane alone. `acct-note` plans its writes and makes them in the hook's folders
-/// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
-/// line or several (#2340, #2112).
+/// its trace line counts its time from the edge's start, so the payload read is in it. The session
+/// plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside
+/// tmux reaches no server (#2069). `acct-note` plans its writes and makes them in the hook's
+/// folders ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value,
+/// on one line or several (#2340, #2112).
 /// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();
     let (max, end) = match c {
         Call::Launch => return Ok(()),
-        Call::SessionId => (session::CAP, input::End::Line(session::ids_in)),
         Call::Sub(_) => (input::MAX, input::End::Value),
         Call::AcctNote => (input::MAX, input::End::Line(input::first_line)),
     };
     let payload = input::read(input::stdin(), input::WAIT, max, end);
     let env = env::read();
     match c {
-        Call::SessionId => session::run(&session::seen_id(&payload), env.tmux_pane()),
         Call::Sub(v) => {
             let ev = event::read(v, &payload)?;
             ev.agrees()?;
@@ -341,7 +335,7 @@ mod tests {
     #[test]
     fn a_nested_claudes_hook_exits_4_and_acct_note_never_asks() {
         let why = "cannot read the environment of claude 8";
-        for c in [Call::Launch, Call::Sub(Verb::Session), Call::SessionId, Call::Sub(Verb::SubStart)] {
+        for c in [Call::Launch, Call::Sub(Verb::Session), Call::Sub(Verb::SubStart)] {
             assert_eq!(gate(c, || Launch::Nested), Some(Exit::Nested), "{c:?}");
             assert_eq!(gate(c, || Launch::Unread(why.into())), Some(Exit::Failed), "{c:?}");
             assert_eq!(gate(c, || Launch::Top), None, "{c:?}");

@@ -409,8 +409,8 @@ session stops (#2255, docs/states-and-hooks.md, "Agent view and background jobs"
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
   session's end it deletes nothing either: the session's log stays, and so do the logs and lists
   nobody wrote for 7 days, as that sweep is the plugin's. The trace's own sweep still runs.
-  `session` off saves no session id, folder or transcript on the pane. With `@cockpit_trace`
-  `on`, each call's line names the plugin as `off`.
+  `session` off saves no session id, folder or transcript on the pane, at a `Stop` either
+  (#2112). With `@cockpit_trace` `on`, each call's line names the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
   `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as
   `observe`, the dropped folders, `pane` for the pane's options, and `board` for the wake.

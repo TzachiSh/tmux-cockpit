@@ -52,7 +52,8 @@ lib_fault() {
 # cockpit-tui's hook writes them all (tui/src/hook/subs.rs, #1621), through hook_run: no pane,
 # no state, no tmux call but hook_run's error, lib_fault's, under the env scrub lib/hook.sh's
 # scrub_state read of the state folder (#1622), and in a pane cockpit-tui's one read of
-# @cockpit_trace and the plugin switches (#2119); always exit 0.
+# @cockpit_trace and the plugin switches (#2119). In a pane, sub-reconcile's Stop also runs the
+# session plugin, which reads the pane's options and saves a new session id (#2112). Always exit 0.
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
     # shellcheck source=lib/tui.sh
@@ -563,7 +564,8 @@ session)
     # then right from turn 1 and after /clear or --resume, before any Stop. They and
     # CwdChanged carry its cwd, the tree the board shows (#312). No state change. cockpit-tui's
     # hook checks each value and saves it, through hook_run, with the pane in TMUX_PANE: the
-    # session plugin under the dispatcher (tui/src/hook/plugins/session.rs, #1624, #2112). review-gate's Stop saves the id by the same rule (session-id).
+    # session plugin under the dispatcher (tui/src/hook/plugins/session.rs, #1624, #2112). Stop's
+    # sub-reconcile saves the id alone by the same rule.
     d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
     [ -L "$d" ] && d=$(n=0
         while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do

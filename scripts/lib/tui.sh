@@ -65,9 +65,10 @@ tui_state() {
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 6 since a sub verb whose plugin faults or
-# drops a write leaves a trace line (#2119), 5 before it from launch (#1992).
-HOOK_ABI=6
+# number, refuses every hook verb the scripts move to it. 7 since Stop's session id moved from
+# review-gate's session-id, gone, into the session plugin under sub-reconcile (#2112), 6 before it
+# since a sub verb whose plugin faults or drops a write leaves a trace line (#2119).
+HOOK_ABI=7
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
@@ -135,7 +136,7 @@ pinned_fields() {
 # that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
 # binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
-# TUI_MIN (0.6.0 to 0.8.3 on ABI 6), which tui-fetch replaces, for one that is missing or whose
+# TUI_MIN (0.6.0 to 0.8.3 on ABI 7), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
 # otherwise.
