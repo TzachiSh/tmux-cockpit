@@ -324,9 +324,9 @@ fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
 /// [`crate::layout::every`], is not off, and the record `rec` is none or its time is at least
 /// that many seconds before `now`. A record `layout last` refuses (not a time in seconds, a
 /// trigger and an outcome split by tabs) is no save: the doctor warns about it, and it stays until
-/// a save by hand or an event writes a good one. Leading zeros are no octal, and a time of more
-/// than 18 digits is never due: `layout last` refuses one past 2^64 - 1 and reads the rest as in
-/// the future (#1875).
+/// a save by hand or an event writes a good one. Leading zeros are no octal, and a time of 19
+/// digits or more is in the future, so never due: `layout last` refuses one past 2^64 - 1 and
+/// reads the rest as in the future too (#1875).
 fn due(now: &str, ival: &str, rec: &str) -> bool {
     let (Ok(Some(secs)), true) = (crate::layout::every(ival), all_digits(now)) else {
         return false;
@@ -338,11 +338,10 @@ fn due(now: &str, ival: &str, rec: &str) -> bool {
     let (Some(t), Some(_), Some(_)) = (f.next(), f.next(), f.next()) else {
         return false;
     };
-    let digits = t.trim_start_matches('0');
-    if !all_digits(t) || digits.len() > 18 {
+    if !all_digits(t) {
         return false;
     }
-    match (now.parse::<i128>(), format!("0{digits}").parse::<i128>()) {
+    match (now.parse::<i128>(), t.parse::<i128>()) {
         (Ok(now), Ok(t)) => now - t >= i128::from(secs),
         _ => false,
     }
