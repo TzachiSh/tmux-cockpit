@@ -617,10 +617,10 @@ esac
 # that one prints in st. bash runs the step, not its path: a step is no poller, and does not
 # carry the poller's name. Without fd 7: the wake is the poller's alone. The exec makes the
 # command substitution's subshell that bash: with a redirection, bash keeps the subshell and
-# forks again (should_optimize_fork, builtins/evalstring.c:106-117 in bash 5.3), and that
-# subshell, still named agent-poll, would count as a second poller for the whole step. Sets every
-# and due from the record, and keeps the last whole state in whole. A step that gave no record,
-# as one that could not load the libraries or that a signal ended alone, returns 3.
+# forks again (should_optimize_fork, builtins/evalstring.c:106-117 in bash 5.3, its line 114),
+# and that subshell, still named agent-poll, would count as a second poller for the whole step.
+# Sets every and due from the record, and keeps the last whole state in whole. A step that gave no
+# record, as one that could not load the libraries or that a signal ended alone, returns 3.
 self=$d
 st="" whole=""
 step() {                      # <step> [<arg>]
