@@ -819,8 +819,10 @@ its `poller` row while it is set, and points here (#1738).
   no state folder, or the FIFO could not be made or opened. It does not start, and says so once
   in a message (#2255).
 - `cockpit-tui could not claim the slot for the poller`: a tmux read in the poller's claim
-  failed (#2255). The poller does not start, says so once in a message, and gives tmux's words on
-  stderr.
+  failed, or the hook that starts the poller found no cockpit-tui at its path, or one with no
+  `poll`, or one that gave no answer in time (#2255). Run `make tui` for the binary case. The
+  poller does not start and says so once in a message. A failed tmux read also gives tmux's words
+  on stderr.
 - `a step of the poller gave no state`: a step of the poller, one run of `scripts/agent-poll`,
   printed no state: it could not load the libraries, or a signal ended it alone (#2255). The
   poller leaves, after its release once it has a slot, and says so once in a message, only into
