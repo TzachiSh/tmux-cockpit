@@ -27184,6 +27184,17 @@ is "#2255: ...and the next poller takes it back once it has its slot and wake" "
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
+# ...and so is an E_STEP, which a poller leaves when a step of its gave no state: the next
+# poller takes it on at its start and takes it back once its steps run. A dir poller with no pane
+# of its dir, as above, so that no read of its takes the message back.
+WKST="a step of the poller gave no state"
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKST"
+wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+is "#2255: ...and the next poller takes back the E_STEP a poller before it left" "|yes" \
+    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+wk_stop
+av_tm set-option -gu @cockpit_poll_dir_7
 # #2255: a claim whose tmux read fails exits 3, which agent-poll says as E_CLAIM. It does not read
 # the failure as an empty dir option, another dir's, and write the key clash.
 wkrc=$(COCKPIT_TMUX=false "$COCKPIT_TUI_BIN" poll-claim 1 @cockpit_poll_pid_7 \
