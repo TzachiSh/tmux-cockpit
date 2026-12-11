@@ -146,7 +146,9 @@ pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, end:
             Err(_) => break,
         }
     }
-    if let (End::Value, Close::At(len)) = (end, close_of(&line)) {
+    if matches!(end, End::Value)
+        && let Close::At(len) = close_of(&line)
+    {
         line.truncate(len);
     }
     line
