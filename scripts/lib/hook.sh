@@ -242,14 +242,14 @@ start_poller() {              # <scripts dir> [<config dir>]
     # shellcheck source=tui.sh
     . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null || return 0
     # A cockpit-tui that is missing (tui_state) or has no poll verb starts nothing: run-shell -b
-    # would show its exit 127 or 2 as "returned" on a pane in view mode, on every sweep that finds
-    # no live poller. "poll" with no argument is a usage exit 2 that starts nothing, and tui_stale
-    # reads an older board's "unknown screen poll" in it. agent-poll's fail claim says E_CLAIM, as
-    # a claim that fails does. Its lasterr is the option's text, so a second sweep, which finds
-    # E_CLAIM there, says nothing, and the next poller that starts takes it back.
+    # would show its exit as "returned" on a pane in view mode, on each sweep with no live poller.
+    # "poll" with no argument, under bound as tui_check asks, is a usage exit 2 that starts nothing.
+    # A 124 (no answer), a 125 (tui_state caught it) or tui_stale's "unknown screen poll" refuses.
+    # fail claim says E_CLAIM once: its lasterr is the option's text. The next poller takes it back.
     if tui_state; then
-        err=$("$COCKPIT_TUI_BIN" poll 2>&1 >/dev/null)
-        tui_stale "$?" /dev/stdin <<< "$err" || rc=0
+        err=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" poll 2>&1 >/dev/null)
+        rc=$?
+        case $rc in 124|125) ;; *) tui_stale "$rc" /dev/stdin <<< "$err" || rc=0 ;; esac
     fi
     if [ "$rc" != 0 ]; then
         printf 'lasterr\t%s\n' "$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)" |
