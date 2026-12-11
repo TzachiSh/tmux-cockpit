@@ -473,6 +473,7 @@ state_in() {
     local k a b
     while IFS=$T read -r k a b; do
         case $k in
+            every) every=$a ;;
             lasterr) lasterr=$a ;;
             idle) idle=${a:-0} ;;
             timer) timer=$a ;;

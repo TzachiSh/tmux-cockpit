@@ -7093,13 +7093,13 @@ rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
 scripts/agent-context:1
+scripts/agent-poll:1
 scripts/agent-state:4
 scripts/cockpit-board:1
 scripts/cockpit-event:1
 scripts/cockpit-info:1
 scripts/cockpit-msg:1
 scripts/cockpit-panel:1
-scripts/agent-poll:1
 scripts/review-gate:1
 scripts/tm:2
 scripts/tmux-branch:1
