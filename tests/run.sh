@@ -26750,11 +26750,11 @@ AVN=$(polls_on "$AV" /proc/[0-9]*)
 pid_sig TERM "$AVA" "$AVAS" >/dev/null
 av_reap "$AVA" || :
 is "while a tick waits on tmux, the poller is still one cockpit-poll process" "1" "$AVN"
-# A step that a signal ends alone gives no state (#2255): the poller says so and leaves, with 1, a
-# step's fault. Its release still works from the last whole state, here the start's, which took on
-# a read error from the option, so release takes that error back and the poller's own message goes
-# into the empty option. The same shim holds the tick's first list-panes, and the TERM goes to the
-# step alone, the poller's one child.
+# A step that a signal ends alone gives no state (#2255): the poller says so and leaves, with 0
+# as every fault (poll_main says why). Its release still works from the last whole state, here
+# the start's, which took on a read error from the option, so release takes that error back and
+# the poller's own message goes into the empty option. The same shim holds the tick's first
+# list-panes, and the TERM goes to the step alone, the poller's one child.
 AVES="a step of the poller gave no state"
 rm -f "$AVSLOW/held"
 av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "claude agents failed"
@@ -26765,10 +26765,10 @@ pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
 av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "a tick a signal ends alone: the poller takes back its read error, then says so" \
-    "yes|1|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
+    "yes|0|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
 # A start a signal ends alone gives no state either (#2255): none yet names E_STEP, so the poller
 # takes the norec records from the scan's fail step, writes E_STEP into the empty option, says it,
-# and leaves with 1, its slot never taken. A tmux first on PATH holds the start's read of
+# and leaves with 0, its slot never taken. A tmux first on PATH holds the start's read of
 # @cockpit_bg_poll, and the TERM goes to the start alone, the poller's one child.
 AVSS="$AVREC/slowstart"; mkdir -p "$AVSS"; rm -f "$AVSS/held"
 AVSH=$(tq "$AVSS/held")
@@ -26784,7 +26784,7 @@ pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
 av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "a start a signal ends alone: the poller says so in the empty option, with no slot taken" \
-    "yes|1|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
+    "yes|0|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
 # A step that cannot load the libraries gives no state either (#2255): the poller says so and
 # leaves. A copy of scripts/ loses lib/job.sh after the first tick, and a poke asks for the next.
 # Its release step cannot load them either, so the slot keeps the dead pid, which the next claim
@@ -26800,7 +26800,7 @@ rm -f "$AVCP/scripts/lib/job.sh"
 av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1; av_gone "$AVA"' && AVLEFT=yes ||
     { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
 wait "$AVA" 2>/dev/null; AVRC=$?
-is "a step that cannot load the libraries ends the poller, which says so" "yes|1|$AVES" \
+is "a step that cannot load the libraries ends the poller, which says so" "yes|0|$AVES" \
     "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
 # Two starts at once: one poller is left, and it holds the slot.
@@ -27102,7 +27102,7 @@ env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
         </dev/null >/dev/null 2>&1
 wkrc=$?
 is "#2255: a poller with no state folder does not start, and says why in @cockpit_poll_err" \
-    "1||$WKE" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
+    "0||$WKE" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
         av_tm show-option -gqv @cockpit_poll_err)"
 is "#2255: ...and install.sh --check's poller row warns with it" "1" \
    "$(env -u TMUX_PANE TMUX="$AVT" "$DIR/install.sh" --check 2>&1 </dev/null |
@@ -27115,6 +27115,28 @@ env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel \
 wkrc=$?
 is "#2255: poke in tmux with no state folder exits 1 and says so on the client" "1|1" \
    "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
+# W11: the sweeps start the poller through run-shell -b (lib/hook.sh's start_poller), and tmux
+# shows a -b job that exits non-zero as "'<cmd>' returned N" on a pane in view mode (#493). A
+# poller with no state folder exits 0 and says why in @cockpit_poll_err, so no pane goes into a
+# mode, and no pane shows "returned". The job's HOME and XDG_STATE_HOME are the server's.
+# shellcheck disable=SC2034  # WKSRV is read by av_wait's eval
+WKSRV=$(av_tm display-message -p '#{pid}')
+av_tm set-option -gu @cockpit_poll_err \; set-environment -g HOME rel \; \
+    set-environment -gu XDG_STATE_HOME \; set-environment -g AV_JSON "$AVF/bind.json"
+env -u TMUX_PANE -u COCKPIT_NO_AUTOSTART TMUX="$AVT" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" \
+    bash -c '. "$1/scripts/lib/hook.sh"; start_poller "$1/scripts"' _ "$DIR" \
+        </dev/null >/dev/null 2>&1
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$WKE" ] &&
+    ! pgrep -P "$WKSRV" -f " poll $DIR/scripts" >/dev/null'
+# Three round trips after the job is gone: tmux has handled its exit by then (#493).
+for _ in 1 2 3; do av_tm display-message -p '#{pid}' >/dev/null 2>&1; done
+is "#2255: a poller run-shell -b starts with no state folder puts no pane in a mode" \
+    "$WKE|0|0" "$(av_tm show-option -gqv @cockpit_poll_err)|$(
+        av_tm list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)|$(
+        for p in $(av_tm list-panes -a -F '#{pane_id}'); do av_tm capture-pane -p -M -t "$p"
+        done | grep -c returned)"
+av_tm set-environment -g HOME "$HOME" \; set-environment -gu AV_JSON
+[ -z "${XDG_STATE_HOME+x}" ] || av_tm set-environment -g XDG_STATE_HOME "$XDG_STATE_HOME"
 # W13, W14: a poller killed by SIGKILL leaves its FIFO, and its server runs on, so the sweep keeps
 # it. The next poller removes its own name before mkfifo, and starts. It takes back the E_WAKE W7
 # left once its FIFO is made. This default poller's first tick, with no pane waiting, would take
@@ -27152,7 +27174,7 @@ env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" AV_JSON="
     timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>"$WKS/claim.err"
 wkrc=$?
 is "#2255: a claim whose tmux read fails starts no poller, and says why, not as a key clash" \
-    "1||$WKC|1|1" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid_7)|$(
+    "0||$WKC|1|1" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid_7)|$(
         av_tm show-option -gqv @cockpit_poll_err)|$(
         wk_said "tmux-cockpit: the agent view cannot poll: $WKC")|$(
         grep -c '^cockpit-tui poll: cannot claim @cockpit_poll_pid_7: ' "$WKS/claim.err")"
@@ -27180,7 +27202,7 @@ av_tm set-option -gu @cockpit_poll_dir_7
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop
-unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC
+unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC WKSRV
 fi
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="

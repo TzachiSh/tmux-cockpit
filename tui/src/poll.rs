@@ -198,15 +198,20 @@ fn stopped() -> bool {
     STOP.load(Ordering::SeqCst) != 0
 }
 
-/// Says why the poller stops on stderr, which tmux's run-shell shows.
+/// Says why the poller stops on stderr, which run-shell -b drops (no -E): job.c sends it to
+/// /dev/null.
 fn said(why: impl std::fmt::Display) {
     out::err_line(format_args!("cockpit-tui poll: {why}"));
 }
 
 /// `cockpit-tui poll <scripts dir> [--once]`: the poller. --once runs one tick and its timed
-/// save, with no claim, no wake and no release, for the tests. 0 when it ends by itself, 1 with
-/// why on stderr when a step fails, 2 for an argument. One ended by a signal dies by it, after
-/// release.
+/// save, with no claim, no wake and no release, for the tests. 0 when it ends by itself, a fault
+/// too, 2 for an argument. One ended by a signal dies by it, after release.
+///
+/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:266) starts the poller with
+/// `tmux run-shell -b`, and tmux shows a -b job that exits non-zero as "'<cmd>' returned N" on a
+/// pane, which it puts in view mode (tmux 3.8 cmd-run-shell.c:278-288, #493). Each fault says why
+/// on stderr and, from a step, in @cockpit_poll_err and a message instead.
 pub fn poll_main(args: &[String]) -> i32 {
     let (scripts, once) = match args {
         [d] => (d, false),
@@ -219,7 +224,7 @@ pub fn poll_main(args: &[String]) -> i32 {
     let key = std::env::var("COCKPIT_POLL_KEY").unwrap_or_default();
     if !key.is_empty() && !all_digits(&key) {
         said(format_args!("COCKPIT_POLL_KEY is not a number: [{key}]"));
-        return 1;
+        return 0;
     }
     // SAFETY: PR_SET_NAME reads a NUL-terminated name, cut at 16 bytes with the NUL.
     unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr() as libc::c_ulong, 0, 0, 0) };
@@ -228,7 +233,7 @@ pub fn poll_main(args: &[String]) -> i32 {
         Ok((0, s)) if field(&s, "slot").is_some_and(|v| !v.is_empty()) => s,
         Ok((rc, s)) if s.starts_with("every\t") => {
             said(format_args!("{} start exited {rc}, with no slot", scan.display()));
-            return 1;
+            return 0;
         }
         r => {
             match r {
@@ -241,7 +246,7 @@ pub fn poll_main(args: &[String]) -> i32 {
                 Ok((rc, _)) => said(format_args!("{} fail step exited {rc}", scan.display())),
                 Err(e) => said(e),
             }
-            return 1;
+            return 0;
         }
     };
     if field(&state, "every") == Some("off") {
@@ -273,12 +278,12 @@ pub fn poll_main(args: &[String]) -> i32 {
             libc::sigaction(s, &a, std::ptr::null_mut());
         }
     }
-    let rc = p.run();
+    p.run();
     p.release();
     p.norec_say();
     let sig = STOP.load(Ordering::SeqCst);
     if sig == 0 {
-        return rc;
+        return 0;
     }
     // SAFETY: the default action for the signal that came, then that signal, so the exit status
     // is that signal's (#2219).
@@ -437,11 +442,11 @@ struct Poller {
 
 impl Poller {
     /// Claim, wake, then a tick and a wait until a tick says stop, @cockpit_bg_poll says off or a
-    /// signal came. 0, or 1 when a step failed, said on stderr and, for the claim and the wake,
-    /// in @cockpit_poll_err through the scan's `fail`.
-    fn run(&mut self) -> i32 {
+    /// signal came. A step that failed says so on stderr and, for the claim and the wake, in
+    /// @cockpit_poll_err through the scan's `fail`.
+    fn run(&mut self) {
         if stopped() {
-            return 0;
+            return;
         }
         let dir = (!self.key.is_empty()).then(|| {
             let f = |n| field(&self.state, n).unwrap_or_default();
@@ -450,41 +455,39 @@ impl Poller {
         let slot = field(&self.state, "slot").unwrap_or_default();
         match claim(&self.me, slot, dir) {
             Ok(true) => {}
-            Ok(false) => return 0,
+            Ok(false) => return,
             Err(e) => {
                 said(format_args!("cannot claim {slot}: {e}"));
                 self.step(&["fail", "claim"]);
-                return 1;
+                return;
             }
         }
         if stopped() {
-            return 0;
+            return;
         }
         match wake_open(&self.key) {
             Ok(w) => self.wake = Some(w),
             Err(e) => {
                 said(format_args!("no wake FIFO: {e}"));
                 self.step(&["fail", "wake"]);
-                return 1;
+                return;
             }
         }
         let me = self.me.clone();
         while !stopped() {
             match self.step(&["tick", &me]) {
                 Some(0) => {}
-                Some(_) => return 0,
-                None => return 1,
+                Some(_) | None => return,
             }
             // off ends it
             let Some(every) = field(&self.state, "every").and_then(|v| v.parse().ok()) else {
-                return 0;
+                return;
             };
             self.timed_save();
             if !self.wait(Duration::from_secs(every)) {
-                return 1;
+                return;
             }
         }
-        0
     }
 
     /// One scan run on this poller's state, which a run that ends by itself with 0 or 1 and a state
