@@ -617,9 +617,9 @@ impl Poller {
     /// this one's: a poller that took the slot over makes its own under the same name. A dir
     /// refused for sharing this key (the claim, start_poller) may take the slot now, so that
     /// message goes, but a poller refused at its claim keeps the one it wrote (#1978). The last
-    /// tick's read error goes on the same terms (#2009), or before any tick gave state the one
-    /// taken on at the start: another poller that fails the same way puts it back at its next
-    /// failing tick (#1997). Both first, as the drop empties the slot. A
+    /// tick's read error goes on the same terms (#2009), or after a first tick that gave no state
+    /// the one taken on at the start: another poller that fails the same way puts it back at its
+    /// next failing tick (#1997). Both first, as the drop empties the slot. A
     /// drop tmux refused leaves our pid in the slot, which [`alive`] reads as no poller once we are
     /// gone. HUP, INT and TERM are ignored from here, so a signal cannot cut it short (#1411).
     /// Harmless before a claim.
@@ -632,10 +632,14 @@ impl Poller {
         if let Some((_, _, clash)) = &self.dir {
             take_back(clash, Some(&mine));
         }
-        // With no tick's state, the read error is the one this poller took on at its start
-        // (takeon), taken back while the option still holds it, so a first tick that gave no state
-        // still leaves E_STEP ([`Self::norec_say`]).
-        let err = field(&self.state, "lasterr").or_else(|| field(&self.state, "takeon"));
+        // A first tick that gave no state leaves no tick's state: the read error is then the one
+        // this poller took on at its start (takeon), taken back while the option still holds it,
+        // so its E_STEP goes into an empty option ([`Self::norec_say`]). A poller that failed
+        // before any tick keeps the message it took on.
+        let err = match field(&self.state, "lasterr") {
+            None if self.norec => field(&self.state, "takeon"),
+            e => e,
+        };
         if let Some(e) = err.filter(|e| !e.is_empty()) {
             take_back(e, Some(&mine));
         }

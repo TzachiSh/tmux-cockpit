@@ -27126,6 +27126,14 @@ is "#2255: ...and install.sh --check's poller row warns with it" "1" \
       grep -cE "\] poller +$WKE ")"
 is "#2255: ...and says it once in a message on the client" "1" \
    "$(wk_said "tmux-cockpit: the agent view cannot poll: $WKE")"
+# W9b: a second poller that fails the same way, with that message still held, puts it back only
+# into an empty option and says it no more: the poller before it said it (#1997).
+env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
+    AV_JSON="$AVF/bind.json" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+        </dev/null >/dev/null 2>&1
+is "#2255: ...and a second poller that fails the same way does not say it again" "$WKE|1" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)|$(
+       wk_said "tmux-cockpit: the agent view cannot poll: $WKE")"
 # W10: poke with no state folder, in tmux, says so on the client: tmux's hooks drop its output.
 env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel \
     timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
