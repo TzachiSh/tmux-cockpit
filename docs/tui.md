@@ -4207,7 +4207,7 @@ workspace, no crate split.
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason (#1933), with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
-| `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
+| `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last`, `layout pinned` and `layout every` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 | `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault in the trace (#2119) |
 | `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits (#2164). On stderr through `out::err_line()` (#2165), which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. A failed restore of a screen `backend::init()` opens goes through it too (#2170). A failed cursor show at a screen's exit goes through it too: the backend writes it and returns `Ok`, so ratatui-core's `Terminal` drop prints nothing (#2176) |
@@ -5059,9 +5059,9 @@ on top.
 
 - **The timed saves.** `cockpit-tui layout save --auto timer` is the save the default
   poller runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
-  runs none). Each tick reads `@cockpit_bg_poll`, `@cockpit_layout_interval`,
-  `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
-  forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the
+  runs none). As it starts and after each tick, the poller reads `@cockpit_bg_poll`,
+  `@cockpit_layout_interval`, `@cockpit_layout_last` and tmux's own clock (`%s`) in one
+  `display-message`, so the record's time and now are on one clock. The save is due when the
   interval is not `off` and the record's time is at least that many minutes old, or there is no
   record. A record `layout last` refuses, such as one of newlines alone, or one whose time is
   not a number or is past 2^64 - 1, is no save: the doctor's row warns about it, and it stays
@@ -5074,10 +5074,11 @@ on top.
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
   `layout-save` row warns, even before any save exists, with
   `@cockpit_layout_interval is '<value>': minutes from 1 to 999999, or off`. The one rule is
-  `layout_every` in `scripts/lib/tui.sh`, which the poller and the doctor both call. The poller
-  asks once, as it starts, whether the binary meets `TUI_MIN` (`tui_check`, #1899); with an
-  older binary it runs no timer and polls as before. The timer runs only in the poller: with
-  `@cockpit_bg_poll off` only the event and exit saves run, as with
+  `layout::every` in the binary (#2255). The poller runs it in-process, and the doctor asks
+  `cockpit-tui layout every <value>`, which prints the seconds between saves or `off`, and
+  refuses any other value with those words. A board that gives no answer to it within
+  `TUI_BOUND` (2 s) gets a warn row that names it and the bound. The timer runs only in the
+  poller: with `@cockpit_bg_poll off` only the event and exit saves run, as with
   `@cockpit_layout_interval off`, and the doctor's row says so.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
