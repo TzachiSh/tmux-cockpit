@@ -831,10 +831,10 @@ mod tests {
         })
     }
 
-    /// `ev` through `plugins` with each one's `switch`: whether a wake was kept, and the records
-    /// with each `on`'s time set to 0.
-    fn woke(verb: Verb, plugins: &[&dyn Plugin], switches: &[Switch]) -> (bool, Vec<Ran>) {
-        let ev = read(verb, S1.as_bytes()).expect("the payload types");
+    /// `verb`'s `payload` through `plugins` with each one's `switch`: whether a wake was kept, and
+    /// the records with each `on`'s time set to 0.
+    fn woke(verb: Verb, payload: &str, plugins: &[&dyn Plugin], switches: &[Switch]) -> (bool, Vec<Ran>) {
+        let ev = read(verb, payload.as_bytes()).expect("the payload types");
         let r = run(&ev, &at(), plugins, switches, &mut unasked);
         (r.wake, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
     }
@@ -859,14 +859,14 @@ mod tests {
     fn a_wake_is_kept_under_a_board_grant_and_dropped_and_named_beyond_one() {
         let (wakes, files) = (P("wakes", WAKES, wake), P("files", START, wake));
         assert_eq!(
-            woke(Verb::SubStart, &[&wakes], &[Switch::On]),
+            woke(Verb::SubStart, S1, &[&wakes], &[Switch::On]),
             (true, vec![rec("wakes", &[Scope::Board], &[])])
         );
         assert_eq!(
-            woke(Verb::SubStart, &[&files], &[Switch::On]),
+            woke(Verb::SubStart, S1, &[&files], &[Switch::On]),
             (false, vec![rec("files", &[], &[Scope::Board])])
         );
-        let observed = woke(Verb::SubStart, &[&wakes], &[Switch::Observe]);
+        let observed = woke(Verb::SubStart, S1, &[&wakes], &[Switch::Observe]);
         let dropped = Ran {
             switch: Switch::Observe,
             ..rec("wakes", &[], &[Scope::Board])
@@ -876,7 +876,7 @@ mod tests {
             switch: Switch::Off,
             ..rec("wakes", &[], &[])
         };
-        assert_eq!(woke(Verb::SubStart, &[&wakes], &[Switch::Off]), (false, vec![off]));
+        assert_eq!(woke(Verb::SubStart, S1, &[&wakes], &[Switch::Off]), (false, vec![off]));
     }
 
     /// A grant of the pane's options on SubagentStart.
@@ -912,18 +912,24 @@ mod tests {
         assert_eq!(dispatched(PANE, Switch::Observe), (vec![], vec![observed]));
     }
 
-    /// #2255: the wake plugin asks the board's wake on Stop, sub-reconcile's event, and its grant
-    /// keeps it. No other sub verb runs it.
+    /// #2255, #2112: the wake plugin asks the board's wake on SessionStart and UserPromptSubmit,
+    /// `session`'s events, and on Stop, sub-reconcile's, and its grants keep it. `session`'s
+    /// CwdChanged and the other sub verbs do not run it.
     #[test]
-    fn the_wake_plugin_wakes_the_board_on_stop_alone() {
+    fn the_wake_plugin_wakes_the_board_on_start_prompt_and_stop_alone() {
         let all = crate::hook::plugins::ALL;
         let on = vec![Switch::On; all.len()];
-        let (stop, ran) = woke(Verb::SubReconcile, all, &on);
-        assert!(stop, "{ran:?}");
-        assert!(ran.contains(&rec("wake", &[Scope::Board], &[])), "{ran:?}");
-        for verb in [Verb::SubStart, Verb::SubStop, Verb::SubIdle, Verb::SubEnd, Verb::SubTaskstop] {
-            let (got, ran) = woke(verb, all, &on);
-            assert!(!got && ran.iter().all(|r| r.name != "wake"), "{verb:?} {ran:?}");
+        let named = |e: &str| format!(r#"{{"session_id":"s1","hook_event_name":"{e}"}}"#);
+        let (start, prompt, cwd) = (named("SessionStart"), named("UserPromptSubmit"), named("CwdChanged"));
+        for (verb, p) in [(Verb::Session, start.as_str()), (Verb::Session, prompt.as_str()), (Verb::SubReconcile, S1)] {
+            let (got, ran) = woke(verb, p, all, &on);
+            assert!(got, "{p} {ran:?}");
+            assert!(ran.contains(&rec("wake", &[Scope::Board], &[])), "{p} {ran:?}");
+        }
+        let subs = [Verb::SubStart, Verb::SubStop, Verb::SubIdle, Verb::SubEnd, Verb::SubTaskstop];
+        for (verb, p) in [(Verb::Session, cwd.as_str())].into_iter().chain(subs.map(|v| (v, S1))) {
+            let (got, ran) = woke(verb, p, all, &on);
+            assert!(!got && ran.iter().all(|r| r.name != "wake"), "{verb:?} {p} {ran:?}");
         }
     }
 

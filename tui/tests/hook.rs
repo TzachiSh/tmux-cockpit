@@ -2764,10 +2764,15 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
     (code, calls, line)
 }
 
-/// The session plugin's entry in `line`, the one plugin a UserPromptSubmit runs, its time left out.
+/// The session plugin's entry in `line`, its time left out. A UserPromptSubmit runs the wake plugin
+/// too (#2112).
 fn session_entry(line: &serde_json::Value) -> serde_json::Value {
-    assert_eq!(line["plugins"].as_array().map(Vec::len), Some(1), "{line}");
-    let mut e = line["plugins"][0].clone();
+    let plugins = line["plugins"].as_array().expect("a plugin list");
+    let mut e = plugins
+        .iter()
+        .find(|e| e["name"] == "session")
+        .expect("the session plugin's entry")
+        .clone();
     e.as_object_mut().expect("an entry").remove("us");
     e
 }

@@ -12,7 +12,9 @@
 #                                          a SessionStart that launched claude (#2077), also
 #                                          saves that dir as @cockpit_resume_dir and runs
 #                                          @cockpit_layout_bump, a layout save a second later
-#                                          (#1691); cockpit-tui's hook does it (#1624)
+#                                          (#1691); cockpit-tui's hook does it (#1624), and
+#                                          its SessionStart or prompt wakes the board's poller,
+#                                          in a pane or not (#2112)
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448)
 #          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (agent-poll)
@@ -65,6 +67,24 @@ sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
     . "${d%/*}/lib/hook.sh" 2>/dev/null ||
         { lib_fault hook.sh "the subagent log is unchanged"; exit 0; }
     scrub_state && hook_run "$1"
+    exit 0
+    ;;
+# session [pane]: SessionStart and UserPromptSubmit carry the session's identity (#302): the
+# reader is then right from turn 1 and after /clear or --resume, before any Stop. They and
+# CwdChanged carry its cwd, the tree the board shows (#312). No state change. cockpit-tui's hook
+# checks each value and saves it, through hook_run, with the pane in TMUX_PANE: the session plugin
+# under the dispatcher (tui/src/hook/plugins/session.rs, #1624, #2112). Stop's sub-reconcile saves
+# the id alone by the same rule. Here, before the pane checks below and under scrub_state's state
+# folder, as the sub verbs, so an agent-view worker, which has no pane, reaches the dispatcher too:
+# its start and its prompt wake the board's poller through the wake plugin (#2112, #2255). The
+# hook asks the launch gate itself (#1992). Always exit 0.
+
+session)
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "it saved no session id"; exit 0; }
+    # shellcheck source=lib/hook.sh
+    . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh "it saved no session id"; exit 0; }
+    scrub_state && TMUX_PANE=${2:-${TMUX_PANE:-}} hook_run session
     exit 0
     ;;
 # account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). The pane's own done or
@@ -560,24 +580,6 @@ notify)
             tmux set-option -pu -t "$pane" @panestate_msg 2>/dev/null
         fi
     fi
-    ;;
-session)
-    # SessionStart and UserPromptSubmit carry the session's identity (#302): the reader is
-    # then right from turn 1 and after /clear or --resume, before any Stop. They and
-    # CwdChanged carry its cwd, the tree the board shows (#312). No state change. cockpit-tui's
-    # hook checks each value and saves it, through hook_run, with the pane in TMUX_PANE: the
-    # session plugin under the dispatcher (tui/src/hook/plugins/session.rs, #1624, #2112). Stop's
-    # sub-reconcile saves the id alone by the same rule.
-    d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
-    [ -L "$d" ] && d=$(n=0
-        while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
-            case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
-    # A hook's own call meets the pane check first, which says a broken lib/tui.sh for it: this
-    # text is for a call that names another pane (#2053).
-    # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "it saved no session id"; exit 0; }
-    TMUX_PANE=$pane hook_run session
-    exit 0
     ;;
 wake)
     # TeammateIdle wakes the lead with no hook of its own, so lift done back to running.
