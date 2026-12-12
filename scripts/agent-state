@@ -68,21 +68,25 @@ lib_fault() {
 # the id alone by the same rule. It shares the sub verbs' path, before the pane checks below, so an
 # agent-view worker, which has no pane, reaches the dispatcher too: its start and its prompt wake
 # the board's poller through the wake plugin (#2112, #2255). The hook asks the launch gate itself
-# (#1992). A pane argument that is no %N id is refused on stderr before any hook runs: -t
-# prefix-matches session names, and the hook would take it for a call out of a pane (#2112).
-# Always exit 0.
+# (#1992). Its pane argument, session's alone, is refused on stderr before any hook runs when it
+# is no %N id: -t prefix-matches session names, and the hook would take it for a call out of a pane
+# (#2112). A sub verb ignores a second argument and keeps the hook's own TMUX_PANE. Always exit 0.
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile|session)
-    lost="the subagent log is unchanged"; [ "$1" != session ] || lost="it saved no session id"
-    case ${2:-} in
-        ''|%[0-9]*) ;;
-        *) printf 'agent-state %s: %s is no pane id, so %s\n' "$1" "$2" "$lost" >&2; exit 0 ;;
-    esac
+    lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
+    if [ "$1" = session ]; then
+        lost="it saved no session id"
+        case ${2:-} in
+            '') ;;
+            %[0-9]*) hp=$2 ;;
+            *) printf 'agent-state %s: %s is no pane id, so %s\n' "$1" "$2" "$lost" >&2; exit 0 ;;
+        esac
+    fi
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "$lost"; exit 0; }
     # shellcheck source=lib/hook.sh
     . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh "$lost"; exit 0; }
-    scrub_state && TMUX_PANE=${2:-${TMUX_PANE:-}} hook_run "$1"
+    scrub_state && TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;
 # account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). The pane's own done or

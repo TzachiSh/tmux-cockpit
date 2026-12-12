@@ -27385,6 +27385,10 @@ is "#2112: agent-state session with a pane argument that is no pane id says so o
     "$(hw_hook session "$HW" UserPromptSubmit main)|$(cat "$HWE")|$(hw_bytes)"
 is "#2112: agent-state session with a pane id runs the hook and puts one byte" \
     "0 0||1" "$(hw_hook session "$HW" UserPromptSubmit %9)|$(cat "$HWE")|$(hw_bytes)"
+# The pane argument is session's alone: a sub verb ignores a second argument, so a worker's Stop
+# with one runs as with none.
+is "#2112: a worker's Stop with a second argument runs as with none: nothing on stderr, no tmux call and one byte" \
+    "0 0||1" "$(hw_hook sub-reconcile "$HW" '' main)|$(cat "$HWE")|$(hw_bytes)"
 # A wake/ that is a file fails the poke: the verb exits 1 (tui/tests/hook.rs), and in a worker
 # that shows nowhere, as with every sub verb there. agent-state still exits 0, and the log row
 # the poke comes after is written.
