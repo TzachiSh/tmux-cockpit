@@ -27192,16 +27192,20 @@ is "#2255: ...and the next poller takes it back once it has its slot and wake" "
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
-# ...and so is an E_STEP, which a poller leaves when a step of its gave no state: the next
-# poller takes it on at its start and takes it back once its steps run. A dir poller with no pane
-# of its dir, as above, so that no read of its takes the message back.
+# ...but not an E_STEP, which only a poller before #2255 PR 3b-2 wrote, when a run of its tick
+# script gave no state: no poller at this head writes it, so none takes it back, as for "no
+# timeout on PATH" below. A dir poller with no pane of its dir, as above, so that no read of its
+# takes the message back. Its own texts go just after its slot and wake are made, and its TERM
+# comes once both are there.
 WKST="a step of the poller gave no state"
 av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKST"
 wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
-av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
-is "#2255: ...and the next poller takes back the E_STEP a poller before it left" "|yes" \
-    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid_7)" = "$WKQ" ] && [ -p "$WK/$WKSP.7" ]' &&
+    WKHAD=yes || WKHAD=no
 wk_stop
+is "#2255: ...but an E_STEP a poller before #2255 PR 3b-2 left stays" "yes|$WKST" \
+    "$WKHAD|$(av_tm show-option -gqv @cockpit_poll_err)"
+av_tm set-option -gu @cockpit_poll_err
 av_tm set-option -gu @cockpit_poll_dir_7
 # #2255: a cockpit-tui with no poll verb (0.8.4 meets TUI_MIN), or none at its path, starts no
 # poller from start_poller: run-shell -b would show its exit 2 or 127 as "returned" on a pane in
@@ -27341,12 +27345,16 @@ unset AVE5
 is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
-# #2255: no writer at this head puts "no timeout on PATH" in @cockpit_poll_err. The text is an
-# older poller's read error, which this poller does not take back, so a good read leaves it.
-av_tm set-option -g @cockpit_poll_err "no timeout on PATH"
-is "#2255: a good read leaves a no-timeout message, which is no poller's read error" \
-   "no timeout on PATH" "$(av_err "$AVE3" blocked.json)"
+# #2255: no writer at this head puts "no timeout on PATH" or "cockpit-tui could not read the jobs"
+# in @cockpit_poll_err. Each text is an older poller's read error, which this poller does not take
+# back, so a good read leaves it.
+for avold in "no timeout on PATH" "cockpit-tui could not read the jobs"; do
+    av_tm set-option -g @cockpit_poll_err "$avold"
+    is "#2255: a good read leaves [$avold], which is no poller's read error" \
+       "$avold" "$(av_err "$AVE3" blocked.json)"
+done
 av_tm set-option -gu @cockpit_poll_err
+unset avold
 # #1978: a hook's message for a pane whose dir is not known, the control character's and the
 # scrub's, stays while a pane holds its cause's mark in @cockpit_cfg_unseen, bad or 1 (#1996),
 # through a poller's good read, and goes at the first sweep after the last such pane.
@@ -27472,9 +27480,9 @@ is "#2009: a poller that leaves takes back its own read error" "" \
    "$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
-# #2255: poll.rs's fail is a second copy of its tick's err (tui/src/poll/tick.rs). Each copy,
-# reached through its own entry, gets the same cases: its own text held, another writer's text
-# held, and none. With its own held it writes nothing and says nothing;
+# #2255: poll.rs's err is the one rule for the poller's texts, from its start and from its tick
+# (tui/src/poll/tick.rs). Each entry gets the same cases: its own text held, another writer's
+# text held, and none. With its own held it writes nothing and says nothing;
 # with another or none it writes its own and says it. The tick's text is E_CLAUDE (no claude), on
 # the marked agent view; the poller's is E_WAKE (no state folder), before its first tick.
 av_twin() {                   # <why> <held> <cmd...>: "<option after> <messages said>"
@@ -27493,7 +27501,7 @@ av_twins() {                  # <why> <cmd...>: av_twin with its own text, anoth
         "$(av_twin "$why" "a message another writer left" "$@")" "$(av_twin "$why" "" "$@")"
 }
 AVWE="no wake FIFO for the poller in the state folder"
-is "#2255: poll.rs's fail puts back and says as its tick's err does, case by case" \
+is "#2255: the poller's start and its tick put back and say by one rule, case by case" \
    "own 0,own 1,own 1|own 0,own 1,own 1" \
    "$(av_twins "no claude on PATH" av_err "$AVE2" blocked.json)|$(av_twins "$AVWE" \
        env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVE2" \

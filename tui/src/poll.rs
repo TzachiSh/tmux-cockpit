@@ -224,17 +224,12 @@ const DIR_OPT: &str = "@cockpit_poll_dir";
 /// lib/hook.sh's E_CLAIM, which start_poller writes, and E_SAY are the shell's one copy.
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
 const E_CLAIM: &str = "cockpit-tui could not claim the slot for the poller";
-/// What a poller before #2255 PR 3b-2 wrote when a run of its tick script gave no state: one it
-/// left is taken on and taken back like the two above.
-const E_STEP: &str = "a step of the poller gave no state";
-/// The read errors a tick takes on and takes back ([`tick`]): E_TUI is what a poller before
-/// #2255 PR 3b-2 wrote when its jobs read could not run, which this one takes back at a good read.
+/// The read errors a tick takes on and takes back ([`tick`]).
 const E_CLAUDE: &str = "no claude on PATH";
 const E_FAIL: &str = "claude agents failed";
 const E_JSON: &str = "claude agents gave unreadable json";
-const E_TUI: &str = "cockpit-tui could not read the jobs";
 const E_CAP: &str = "tmux could not read the claude panes' screens";
-const READ_ERRS: [&str; 5] = [E_CLAUDE, E_FAIL, E_JSON, E_TUI, E_CAP];
+const READ_ERRS: [&str; 4] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP];
 /// The words before each one in its message.
 const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 /// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.
@@ -305,10 +300,10 @@ pub fn poll_main(args: &[String]) -> i32 {
         .unwrap_or_default();
     let slot = format!("{SLOT}{}", if key.is_empty() { "" } else { "_" }) + &key;
     // A message the option holds may be one a poller before this one said: this one takes it on, so
-    // it does not say it again, and takes it back once it no longer holds. Its own (E_WAKE, E_CLAIM,
-    // E_STEP) go once its slot and wake are made (run). A read error (READ_ERRS) goes to the tick,
-    // which takes it back at a good read; another writer's message, with its own take-back, it
-    // leaves (#1978). A read that fails says why on stderr and reads as unset, as the interval read
+    // it does not say it again, and takes it back once it no longer holds. Its own (E_WAKE, E_CLAIM)
+    // go once its slot and wake are made (run). A read error (READ_ERRS) goes to the tick, which
+    // takes it back at a good read. Another writer's message, with its own take-back, it leaves
+    // (#1978), and so does a text only an older poller wrote. A read that fails says why on stderr and reads as unset, as the interval read
     // does: the poller starts and takes nothing on.
     let held = global_option("@cockpit_poll_err").unwrap_or_else(|e| {
         said(e);
@@ -427,15 +422,21 @@ fn err_say(why: &str) {
     tmux_set(&["display-message", "-l", &crate::pick::shown_text(&format!("{E_SAY} {why}"))]);
 }
 
-/// Why the poller does not start (E_CLAIM, E_WAKE), in @cockpit_poll_err and once in a message: a
-/// poller with no slot or no wake would leave the dir with no poller, or read only on its tick.
-/// The message outlives it: the next poller takes it on, and takes it back once its own slot and
-/// wake are made. `held`, the poller's own message the option held at its start, goes back only
-/// into an empty option, unsaid: the poller before this one said it, and another's take-back of
-/// the same text would otherwise leave it said nowhere (#1997).
-fn fail(why: &str, held: &str) {
+/// @cockpit_poll_err's one rule for the poller's own texts: `why`, or "" for none, where `held` is
+/// the text of this poller's it holds, the one it took on at its start or wrote last. Why the
+/// poller does not start (E_CLAIM, E_WAKE): a poller with no slot or no wake would leave the dir
+/// with no poller, or read only on its tick. A tick's read error ([`tick`]). The message outlives
+/// its poller: the next one takes it on, and takes it back once it no longer holds. The same text
+/// as `held` goes back only into an empty option, unsaid: the poller before this one said it, and
+/// another's take-back of the same text would otherwise leave it said nowhere (#1997). Another text
+/// is written and said, and "" takes `held` back ([`take_back`]).
+fn err(why: &str, held: &str) {
     if why == held {
-        tmux_set(&["if-shell", "-F", EMPTY, &err_write(why)]);
+        if !why.is_empty() {
+            tmux_set(&["if-shell", "-F", EMPTY, &err_write(why)]);
+        }
+    } else if why.is_empty() {
+        take_back(held, None);
     } else {
         tmux_set(&["set-option", "-g", "@cockpit_poll_err", why]);
         err_say(why);
@@ -568,19 +569,19 @@ struct Poller {
 impl Poller {
     /// Claim, wake, then a tick and a wait until a tick says stop, @cockpit_bg_poll says off or a
     /// signal came. A claim or a wake that failed says so on stderr and in @cockpit_poll_err
-    /// ([`fail`]). `held` is what @cockpit_poll_err held at the start.
+    /// ([`err`]). `held` is what @cockpit_poll_err held at the start.
     fn run(&mut self, held: &str) {
         if stopped() {
             return;
         }
-        let own = if [E_WAKE, E_CLAIM, E_STEP].contains(&held) { held } else { "" };
+        let own = if [E_WAKE, E_CLAIM].contains(&held) { held } else { "" };
         let dir = self.dir.as_ref().map(|(o, d, c)| (o.as_str(), d.as_str(), c.as_str()));
         match claim(&self.me, &self.slot, dir) {
             Ok(true) => {}
             Ok(false) => return,
             Err(e) => {
                 said(format_args!("cannot claim {}: {e}", self.slot));
-                fail(E_CLAIM, own);
+                err(E_CLAIM, own);
                 return;
             }
         }
@@ -591,15 +592,13 @@ impl Poller {
             Ok(w) => self.wake = Some(w),
             Err(e) => {
                 said(format_args!("no wake FIFO: {e}"));
-                fail(E_WAKE, own);
+                err(E_WAKE, own);
                 return;
             }
         }
-        // The slot and the wake are made: an E_CLAIM, E_WAKE or E_STEP taken on goes, before the
-        // first tick's binds. The tick keeps none of them.
-        if !own.is_empty() {
-            take_back(own, None);
-        }
+        // The slot and the wake are made: an E_CLAIM or E_WAKE taken on goes, before the first
+        // tick's binds. The tick keeps neither.
+        err("", own);
         let me = self.me.clone();
         while !stopped() {
             if !self.tick.run(&me) {

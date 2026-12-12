@@ -2,7 +2,7 @@
 //! config dir, binds a claude pane whose screen shows a job marker to that background job, and
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
-use super::{DEADLINE, E_CAP, E_CLAUDE, E_FAIL, E_JSON, EMPTY, Jobs, err_say, err_write, jobs, take_back};
+use super::{DEADLINE, E_CAP, E_CLAUDE, E_FAIL, E_JSON, Jobs, jobs};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::claude_agents;
@@ -368,22 +368,10 @@ impl Tick {
             .status();
     }
 
-    /// @cockpit_poll_err for a read: `why`, or "" when the read was good. The same error again goes
-    /// back only into an empty option, unsaid. Another is written and said, and "" takes back the
-    /// last one, only while the option still holds it.
+    /// @cockpit_poll_err for a read, by the poller's one rule ([`super::err`]): `why`, or "" when
+    /// the read was good.
     fn err(&mut self, why: &str) {
-        if why == self.lasterr {
-            if !why.is_empty() {
-                tmux_set(&["if-shell", "-F", EMPTY, &err_write(why)]);
-            }
-            return;
-        }
-        if why.is_empty() {
-            take_back(&self.lasterr, None);
-        } else {
-            tmux_set(&["set-option", "-g", "@cockpit_poll_err", why]);
-            err_say(why);
-        }
+        super::err(why, &self.lasterr);
         self.lasterr = why.to_string();
     }
 }
