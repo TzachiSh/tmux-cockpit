@@ -921,7 +921,11 @@ mod tests {
         let on = vec![Switch::On; all.len()];
         let named = |e: &str| format!(r#"{{"session_id":"s1","hook_event_name":"{e}"}}"#);
         let (start, prompt, cwd) = (named("SessionStart"), named("UserPromptSubmit"), named("CwdChanged"));
-        for (verb, p) in [(Verb::Session, start.as_str()), (Verb::Session, prompt.as_str()), (Verb::SubReconcile, S1)] {
+        for (verb, p) in [
+            (Verb::Session, start.as_str()),
+            (Verb::Session, prompt.as_str()),
+            (Verb::SubReconcile, S1),
+        ] {
             let (got, ran) = woke(verb, p, all, &on);
             assert!(got, "{p} {ran:?}");
             assert!(ran.contains(&rec("wake", &[Scope::Board], &[])), "{p} {ran:?}");
