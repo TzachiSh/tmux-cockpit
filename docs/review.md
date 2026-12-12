@@ -10,8 +10,9 @@ prompt that follows. revdiff is required: without it `r` says
 ([install](install.md) has the steps).
 
 The board lists every agent pane, on every session, blocked ones first. Each row
-shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `?N new`) and branch, so
-"which of my agents needs my eyes" is answered without visiting each pane.
+shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `git slow`,
+`?N new`) and branch, so "which of my agents needs my eyes" is answered without
+visiting each pane.
 
 The tree a row diffs is the pane option `@cockpit_dir` when it names a
 directory, else the session transcript's newest `cwd`, else the pane's cwd.

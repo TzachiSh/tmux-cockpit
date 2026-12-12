@@ -2957,6 +2957,21 @@ fn an_unresolved_row_says_so_in_meta_with_no_branch_cell() {
     assert_eq!(cells[0].style.fg, Some(th.meta));
 }
 
+/// #2363: a folder whose git scan outlived the read's wait, with no facts yet, reads
+/// `git slow` in the meta color, and has no branch cell until the scan lands.
+#[test]
+fn a_git_slow_row_says_so_in_meta_with_no_branch_cell() {
+    let th = Theme::fixed();
+    let p = Pane {
+        pm: "git slow".into(),
+        ..Pane::default()
+    };
+    let cells = board::row_extra(&p, &th, 40, &Default::default());
+    let text: String = cells.iter().map(|s| s.content.to_string()).collect();
+    assert_eq!(text, " git slow");
+    assert_eq!(cells[0].style.fg, Some(th.meta));
+}
+
 /// With room, a worktree row names the repo, the branch and the worktree;
 /// a main checkout's row keeps its `⑂branch` alone.
 #[test]
