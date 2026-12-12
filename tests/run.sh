@@ -8896,7 +8896,9 @@ case $HA in
 esac
 is "cockpit-tui hook --abi answers scripts/lib/tui.sh's HOOK_ABI" "$HA" "$("$COCKPIT_TUI_BIN" hook --abi)"
 # launch is a real verb, which exits 0 on the right ABI and writes nothing, so the 3 comes from
-# the ABI alone (#2112).
+# the ABI alone (#2112). The same call on the scripts' ABI is its control.
+is "hook with the scripts' ABI: status 0, nothing on stdout" "0:" \
+   "$("$COCKPIT_TUI_BIN" hook --abi "$HA" launch </dev/null 2>/dev/null; printf '%s:' "$?")"
 is "hook with another ABI: status 3, nothing on stdout" "3:" \
    "$("$COCKPIT_TUI_BIN" hook --abi "$((HA + 1))" launch </dev/null 2>/dev/null; printf '%s:' "$?")"
 # The fix for a binary on another hook ABI names make tui alone: unpinned, tui-fetch keeps a
