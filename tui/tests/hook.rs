@@ -2950,8 +2950,7 @@ fn the_session_verb_publishes_the_folder_the_rule_picks_on_a_real_tmux() {
         ("CLAUDE_CONFIG_DIR", cfg.to_str().unwrap()),
     ];
     let prompt = |cwd: &Path, tp: Option<&Path>| {
-        let mut p = serde_json::json!({"session_id": ID, "cwd": cwd, "hook_event_name": "UserPromptSubmit",
-            "prompt": "hi"});
+        let mut p = serde_json::json!({"session_id": ID, "cwd": cwd, "hook_event_name": "UserPromptSubmit"});
         if let Some(t) = tp {
             p["transcript_path"] = serde_json::json!(t);
         }
