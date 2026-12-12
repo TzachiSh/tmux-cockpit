@@ -103,8 +103,8 @@ here=$(cd -P "$(dirname "$d")" && pwd)
 # on PATH, is named in the reason (#2154).
 read_stop 2; stop_rc=$?
 if [ "$stop_rc" = 0 ]; then subs_count; else HELD=""; fi
-# The fields come from its first 4 KB, as hook session-id reads its id (#308, #315): an id
-# past the cap is not seen, and the glob below never walks a long final message.
+# The fields come from its first 4 KB (#308, #315), so the glob below never walks a long final
+# message.
 # The Stop example puts the fields used here before last_assistant_message. Common fields it
 # does not place (scratchpad_dir and others) may come earlier: if the stop_hook_active token
 # does not end within the first 4096 bytes, it reads false and that Stop resets the rewake
@@ -113,7 +113,7 @@ first_bytes() { local LC_ALL=C; payload=${payload:0:$1}; }
 first_bytes 4096
 case "$payload" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) active=true ;; *) active=false ;; esac
 
-# --- the ◆ flag and the session id; also run when a turn is cut short -----------
+# --- the ◆ flag; also run when a turn is cut short ------------------------------
 flag_pane() {
     # One read, and a write only per changed value: every set-option redraws. A #707 cut
     # empties every expansion after it, so the last field reads 1 only on a whole read, and
@@ -173,11 +173,6 @@ flag_pane() {
             fi
         else tmux set-option -pu -t "$pane" @cockpit_review_err 2>/dev/null; fi
     fi
-    # The session id, by agent-state session's rule in cockpit-tui's hook (tui/src/hook/session.rs,
-    # #1624): the UUID test, the transcript drop and a new id's layout bump (#315, #1691). The hook
-    # reads the pane's options itself and saves only on a whole read (#707), from the payload's
-    # first 4096 bytes, with the pane in TMUX_PANE. lib/tui.sh is in since the gate above.
-    printf '%s\n' "$payload" | TMUX_PANE=$pane hook_run session-id
 }
 
 # --- the rewake cap ------------------------------------------------------------
