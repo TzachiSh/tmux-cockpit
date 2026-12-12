@@ -31654,7 +31654,9 @@ else
     bad "agent-state session: a UTF-8 locale whose regex [0-9] matches ² loads (#1589)" \
         "loaded" "none"
 fi
-ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" ',"last_assistant_message":"SECRETREPLY","prompt":"SECRETPROMPT"'
+# Its stdout, the title the prompt gives the session, is not this row's (#2112).
+ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" \
+    ',"last_assistant_message":"SECRETREPLY","prompt":"SECRETPROMPT"' >/dev/null
 is "last_assistant_message and the prompt never reach a tmux option" "0" \
     "$(tmux show-options -p -t "$SSP" | grep -c SECRET)"
 ss_clear
@@ -32221,7 +32223,7 @@ sc_raw() { ( cd "$SCD" &&
             "$DIR/scripts/agent-state" session "$SCP" )
 }
 sc() {                        # <cwd> [session id]  one UserPromptSubmit through the hook
-    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit"}\n' \
         "${2:-$SCU1}" "$1" | sc_raw; }
 scc() {                       # <cwd> <new_cwd> [session id]  one CwdChanged
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"CwdChanged","old_cwd":"/","new_cwd":"%s"}\n' \
@@ -32287,7 +32289,7 @@ mkdir -p "$SCLONG"; unset sc_seg
 sc_clear
 printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","scratchpad_dir":"%s/s",%s}\n' \
     "$SCU1" "$SCH/t.jsonl" "$SCLONG" "$SCLONG" \
-    '"permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"hi"' | sc_raw
+    '"permission_mode":"default","hook_event_name":"UserPromptSubmit"' | sc_raw
 is "a cwd long enough to put the event name past byte 4096 is saved (#2112)" "$SCLONG" "$(sc_dir)"
 sc_clear; sc "$SCD/a"; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"
 sc "$SCD/a"
@@ -32493,7 +32495,7 @@ SCNEOF
 chmod +x "$SCN/tmux"
 sc_calls() {                  # <cwd>: how many tmux calls one prompt there makes
     : > "$SCN/calls"
-    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit"}\n' \
         "$SCU1" "$1" | ( cd "$SCD" && COCKPIT_TMUX="$SCN/tmux" env -u CLAUDE_CONFIG_DIR \
             HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
     wc -l < "$SCN/calls" | tr -d ' '
