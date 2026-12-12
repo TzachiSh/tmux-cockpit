@@ -1,5 +1,5 @@
 //! The title a session with no custom title takes from its work (#2078, #2112), which the
-//! session plugin hands Claude Code at a prompt ([`mod@super::plugins::session`]). In this first part
+//! session plugin hands Claude Code at a prompt (`plugins::session`). In this first part
 //! the title is the prompt's first three words. It holds only `[a-z0-9-]`, [`MAX`] bytes at most.
 //! No IO.
 
