@@ -27347,6 +27347,10 @@ is "#2255: a read asks claude agents --json --all, and a list with exit 0 is a g
    "$(av_err "$AVE5" blocked.json AV5_RC=0)"
 is "#2255: ...and a claude that prints the list and exits 1 failed" "claude agents failed" \
    "$(av_err "$AVE5" blocked.json AV5_RC=1)"
+# ...and one that cannot run, with no exec bit, failed too: its spawn fails, and not as no claude.
+chmod 644 "$AVE5/claude"; av_tm set-option -gu @cockpit_poll_err
+is "#2255: ...and a claude that cannot run failed" "claude agents failed" \
+   "$(av_err "$AVE5" blocked.json AV5_RC=0)"
 unset AVE5
 is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
