@@ -14,8 +14,8 @@
 //! behavior per event"). `hook_run` passes this binary's stdout on to Claude Code on an exit 0
 //! and drops it on any other (#2112), shows its stderr's first line on an exit 1 (#1986), says
 //! nothing on an exit 4, and returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns,
-//! and this side never offers it a 2. Nothing goes to stdout but `--abi`'s number, so no verb has
-//! a hook output to pass on yet.
+//! and this side never offers it a 2. Nothing goes to stdout but `--abi`'s number and the
+//! dispatcher's one hook output, the session's title that a grant kept ([`mod@dispatch`], #2112).
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds,
 //! [`mod@env`] reads the environment once, the writes are planned with no IO, and [`apply`] makes
@@ -44,6 +44,7 @@ mod plugin;
 mod plugins;
 mod session;
 pub mod subs;
+mod title;
 mod trace;
 
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
@@ -192,7 +193,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
                 Err(format!("no verb {verb} in this binary"))
             };
             match v {
-                Ok(v) => gate(v, crate::data::launch).unwrap_or_else(|| ends(edge(v))),
+                Ok(v) => gate(v, crate::data::launch).unwrap_or_else(|| ends(edge(v, out))),
                 Err(why) => refuse(&why),
             }
         }
@@ -241,8 +242,9 @@ fn ends(done: Result<(), String>) -> Exit {
 /// `acct-note` plans its writes and makes them in the hook's folders
 /// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
 /// line or several (#2340, #2112).
-/// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
-fn edge(c: Call) -> Result<(), String> {
+/// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes. The
+/// dispatcher's one hook output goes on `out`.
+fn edge(c: Call, out: &mut impl Write) -> Result<(), String> {
     let start = Instant::now();
     let (max, end) = match c {
         Call::Launch => return Ok(()),
@@ -255,7 +257,7 @@ fn edge(c: Call) -> Result<(), String> {
         Call::Sub(v) => {
             let ev = event::read(v, &payload)?;
             ev.agrees()?;
-            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), global_options)
+            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), global_options, out)
         }
         Call::AcctNote => {
             let mut edge = None;
