@@ -230,11 +230,11 @@ const TMUX_WAIT: Duration = Duration::from_secs(2);
 /// argv, and the call fails, as for a server that is gone. A write tmux took before the kill
 /// still lands: the caller sees it as failed.
 fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
-    use crate::panel::capture::{bounded, ended};
+    use crate::panel::capture::{ErrOut, bounded, ended};
     let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
     let mut cmd = Command::new(prog);
-    cmd.args(&c[1..]).args(args).stderr(std::process::Stdio::piped());
-    let g = bounded(cmd).map_err(|_| UNREACHABLE.to_string())?;
+    cmd.args(&c[1..]).args(args);
+    let g = bounded(cmd, ErrOut::Piped).map_err(|_| UNREACHABLE.to_string())?;
     let Some((st, out, err)) = ended(g, Instant::now() + TMUX_WAIT) else {
         let secs = TMUX_WAIT.as_secs();
         log(&format!("tmux {} did not answer in {secs} s, killed", args.first().unwrap_or(&"")));
@@ -3615,6 +3615,33 @@ mod tests {
             }
         }
         assert_eq!((pids.lines().count(), left), (2, vec![]), "{pids:?}");
+    }
+
+    /// A child of [`bounded`](crate::panel::capture::bounded) given `err`: what its fd 2 is, as
+    /// readlink reads it in the child, and the stderr [`ended`](crate::panel::capture::ended)
+    /// hands back. The child also says "said" on its stderr.
+    fn bounded_fd2(err: crate::panel::capture::ErrOut) -> (String, String) {
+        use crate::panel::capture::{bounded, ended};
+        let mut c = Command::new("sh");
+        c.args(["-c", "readlink /proc/self/fd/2; echo said >&2"]);
+        let g = bounded(c, err).expect("sh starts");
+        let (st, out, said) = ended(g, Instant::now() + Duration::from_secs(10)).expect("sh ends in 10 s");
+        assert!(st.success(), "{st:?}");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (text(&out), text(&said))
+    }
+
+    #[test]
+    fn a_bounded_child_given_null_has_dev_null_for_stderr() {
+        let got = bounded_fd2(crate::panel::capture::ErrOut::Null);
+        assert_eq!(got, ("https://gh.072103.xyz/dev/null\n".to_string(), String::new()));
+    }
+
+    #[test]
+    fn a_bounded_child_given_piped_hands_its_stderr_back() {
+        let (fd2, said) = bounded_fd2(crate::panel::capture::ErrOut::Piped);
+        assert!(fd2.starts_with("pipe:["), "fd 2 is {fd2:?}");
+        assert_eq!(said, "said\n");
     }
 
     #[test]

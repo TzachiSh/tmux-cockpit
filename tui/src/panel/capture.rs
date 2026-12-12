@@ -265,17 +265,28 @@ pub(crate) fn spawn_git(dir: &str, extra: &[String], args: &[&str]) -> Option<Gi
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .stderr(Stdio::null());
-    bounded(c).ok()
+        .env("GIT_ALLOW_PROTOCOL", "");
+    bounded(c, ErrOut::Null).ok()
+}
+
+/// Where [`bounded`] sends a child's stderr. Each caller names one, so none
+/// leaves it at Command's default, the caller's own stderr (#2364).
+pub(crate) enum ErrOut {
+    /// Read on a thread of its own, and handed back by [`ended`].
+    Piped,
+    /// Thrown away.
+    Null,
 }
 
 /// `c` started with no stdin, in its own process group so a timeout kills
-/// what it forked, its stdout read on a thread of its own. Its stderr is the
-/// caller's to set: null for none, or piped, read on a thread of its own too
-/// (#2364).
-pub(crate) fn bounded(mut c: Command) -> std::io::Result<Git> {
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0);
+/// what it forked, its stdout read on a thread of its own, its stderr where
+/// `err` says.
+pub(crate) fn bounded(mut c: Command, err: ErrOut) -> std::io::Result<Git> {
+    let to = match err {
+        ErrOut::Piped => Stdio::piped(),
+        ErrOut::Null => Stdio::null(),
+    };
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(to).process_group(0);
     // The panel quitting mid-block takes its git calls with it.
     {
         let parent = std::process::id() as libc::pid_t;

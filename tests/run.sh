@@ -27667,18 +27667,27 @@ av_tm set-option -gu @cockpit_poll_err
 unset AVHT AVR AVRC
 # #2364: a wake whose read of the server pid runs past TMUX_WAIT: the poller does not start, and
 # @cockpit_poll_err and its stderr name tmux, not the state folder. Its tmux holds that read for
-# 3 s. A second tmux fails the read at once, for the one-rule row below.
+# 3 s. A second tmux fails the read at once, for the one-rule row below. A third answers it
+# with a word and exit 0, an answer that is not a pid.
 AVPW=$(mktmpd)
 printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) sleep 3 ;; esac\nexec %s "$@"\n' \
     "$(tq "$TMUX_REAL")" > "$AVPW/slow"
 printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) echo no pid >&2; exit 1 ;; esac
 exec %s "$@"\n' "$(tq "$TMUX_REAL")" > "$AVPW/fail"
-chmod +x "$AVPW/slow" "$AVPW/fail"
+printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) echo nopid; exit 0 ;; esac
+exec %s "$@"\n' "$(tq "$TMUX_REAL")" > "$AVPW/word"
+chmod +x "$AVPW/slow" "$AVPW/fail" "$AVPW/word"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
 AVPWO=$(env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" \
     COCKPIT_TMUX="$AVPW/slow" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null 2>&1)
 is "#2364: a wake whose server pid read runs past TMUX_WAIT leaves @cockpit_poll_err naming tmux" \
    "tmux gave the poller no server pid|cockpit-tui poll: no tmux server pid: tmux did not answer in 2 s" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)|$AVPWO"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+AVPWO=$(env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" \
+    COCKPIT_TMUX="$AVPW/word" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null 2>&1)
+is "#2364: a wake whose server pid read answers no pid leaves @cockpit_poll_err naming tmux" \
+   "tmux gave the poller no server pid|cockpit-tui poll: no tmux server pid: [nopid]" \
    "$(av_tm show-option -gqv @cockpit_poll_err)|$AVPWO"
 av_tm set-option -gu @cockpit_poll_err
 unset AVPWO

@@ -128,7 +128,8 @@ impl Tick {
     pub(super) fn run(&mut self, me: &str) -> bool {
         self.ticked = true;
         // tmux gave no panes: its server is gone, or since #2364 its list-panes ran past
-        // TMUX_WAIT (data.rs), which kills the call and fails it.
+        // TMUX_WAIT (data.rs), which kills the call and fails it. Both end the poller
+        // silently (#2356, case 2).
         let Some(mut s) = self.scan() else { return false };
         if me != "once" && s.own != me {
             return false;
