@@ -594,14 +594,14 @@ mod tests {
         caps: &[],
     }];
 
-    fn one() -> Result<Effects, ()> {
+    fn title_one() -> Result<Effects, ()> {
         Ok(Effects {
             title: Some("one".into()),
             ..Effects::default()
         })
     }
 
-    fn two() -> Result<Effects, ()> {
+    fn title_two() -> Result<Effects, ()> {
         Ok(Effects {
             title: Some("two".into()),
             ..Effects::default()
@@ -632,15 +632,15 @@ mod tests {
         };
         let on = Switch::On;
         assert_eq!(
-            titled(&[&P("one", TITLES, one)], &[on]),
+            titled(&[&P("one", TITLES, title_one)], &[on]),
             (Some("one".into()), vec![r("one", &[Cap::Context], &[], on)])
         );
         assert_eq!(
-            titled(&[&P("bare", BARE, one)], &[on]),
+            titled(&[&P("bare", BARE, title_one)], &[on]),
             (None, vec![r("bare", &[], &[Cap::Context], on)])
         );
         assert_eq!(
-            titled(&[&P("one", TITLES, one), &P("two", TITLES, two)], &[on, on]),
+            titled(&[&P("one", TITLES, title_one), &P("two", TITLES, title_two)], &[on, on]),
             (
                 Some("one".into()),
                 vec![r("one", &[Cap::Context], &[], on), r("two", &[], &[Cap::Context], on)]
@@ -648,7 +648,7 @@ mod tests {
         );
         let observe = Switch::Observe;
         assert_eq!(
-            titled(&[&P("one", TITLES, one)], &[observe]),
+            titled(&[&P("one", TITLES, title_one)], &[observe]),
             (None, vec![r("one", &[], &[Cap::Context], observe)])
         );
     }
