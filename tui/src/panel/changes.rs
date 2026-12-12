@@ -419,7 +419,8 @@ impl Gh {
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
             .env("NO_COLOR", "1")
-            .env_remove("GH_REPO");
+            .env_remove("GH_REPO")
+            .stderr(std::process::Stdio::null());
         if let Some(p) = &self.path {
             c.env("PATH", p);
         }

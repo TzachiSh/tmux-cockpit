@@ -21571,6 +21571,59 @@ is "#2363: the stand-in git ran for the slow repo" "ran|" \
 "$TMUX_REAL" -L "$GW" kill-server >/dev/null 2>&1
 fi
 
+echo "== cockpit-tui --json: a tmux call that does not answer in 2 s ends the read (#2364) =="
+if need_tmux "cockpit-tui --json tmux wait"; then :; else
+# A server with one agent pane, and a COCKPIT_TMUX stand-in that sleeps 10 s for list-panes and
+# runs the real tmux for any other call. The read waits 2 s for tmux (TMUX_WAIT), kills the
+# stand-in with its group, and fails as for a server that is gone. The stand-in logs its own pid
+# and its sleep's, so the row checks that neither is left, each by its /proc name.
+XW="cockpit-xw-$$"; SOCKS="$SOCKS $XW"; XWD=$(mktmpd)
+cat > "$XWD/tmux" <<XWEOF
+#!/bin/sh
+case " \$* " in *" list-panes "*)
+    printf '%s\n' "\$\$" >> "$XWD/pids"; sleep 10 & printf '%s\n' "\$!" >> "$XWD/pids"; wait; exit 0 ;;
+esac
+exec "$TMUX_REAL" "\$@"
+XWEOF
+chmod +x "$XWD/tmux"
+"$TMUX_REAL" -L "$XW" -f /dev/null new-session -d -s x -c "$XWD" 'exec -a claude sleep 3600' \
+    >/dev/null 2>&1
+xw_t0=$(date +%s%N)
+XWOUT=$(COCKPIT_TMUX="$XWD/tmux -L $XW" COCKPIT_LOG="$XWD/tui.log" timeout 20 \
+    "$COCKPIT_TUI_BIN" --json 2>"$XWD/err")
+xw_rc=$?
+xw_ms=$(( ($(date +%s%N) - xw_t0) / 1000000 ))
+is "#2364: a read whose tmux sleeps 10 s on list-panes ends in under 3 s" "under 3 s" \
+   "$([ "$xw_ms" -lt 3000 ] && echo "under 3 s" || echo "$xw_ms ms")"
+is "#2364: it fails as for an unreachable server: exit 1, no output, the one line" \
+   "1||cockpit-tui: tmux is not reachable" "$xw_rc|$XWOUT|$(cat "$XWD/err")"
+is "#2364: tui.log names the command that timed out, and no more of its argv" "1|1" \
+   "$(grep -c '^[0-9]* tmux list-panes did not answer in 2 s, killed$' "$XWD/tui.log" \
+       2>/dev/null)|$(grep -c 'list-panes' "$XWD/tui.log" 2>/dev/null)"
+# Up to 1 s for the two to go: the sleep is reaped by whoever adopted it. A pid counts as left
+# only while its /proc comm is the stand-in's or sleep's and it is no zombie.
+xw_left=
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    xw_left=
+    while IFS=' ' read -r xw_pid xw_name; do
+        read -r xw_comm 2>/dev/null < "/proc/$xw_pid/comm" || continue
+        [ "$xw_comm" = "$xw_name" ] || continue
+        xw_st=$(cat "/proc/$xw_pid/stat" 2>/dev/null) || continue
+        xw_st=${xw_st##*) }
+        [ "${xw_st%% *}" = Z ] || xw_left="$xw_left $xw_pid"
+    done < <(paste -d' ' "$XWD/pids" <(printf 'tmux\nsleep\n') 2>/dev/null)
+    [ -z "$xw_left" ] && break
+    sleep 0.1
+done
+# only a pid whose comm reads sleep just before the kill is signalled
+for xw_pid in $xw_left; do
+    read -r xw_comm 2>/dev/null < "/proc/$xw_pid/comm" && [ "$xw_comm" = sleep ] && kill "$xw_pid"
+done
+is "#2364: the stand-in ran, and neither it nor its sleep is left" "2|" \
+   "$(grep -c . "$XWD/pids" 2>/dev/null)|$xw_left"
+"$TMUX_REAL" -L "$XW" kill-server >/dev/null 2>&1
+fi
+
 echo "== prefix w: the board binds, off keeps stock, below 3.8 refuses, and one action line reaches one script =="
 # Every script cockpit.tmux names has to be in the tree. The fetch assertions
 # below write a stub over their copy, so a deleted scripts/tui-fetch would sail

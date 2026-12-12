@@ -138,11 +138,12 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Com
 /// waits up to `wait`, then kills it with its group ([`bounded`](crate::panel::capture::bounded)).
 /// Any other end is no answer and says what it was: no program to run, exit 1 with anything else
 /// (a crash of claude exits 1 too, #1862), another exit, a signal, or no exit in time.
-pub(crate) fn auth_said(c: std::process::Command, wait: std::time::Duration) -> Result<bool, String> {
+pub(crate) fn auth_said(mut c: std::process::Command, wait: std::time::Duration) -> Result<bool, String> {
     use crate::panel::capture::{bounded, ended};
     let run = format!("{} auth status", c.get_program().to_string_lossy());
+    c.stderr(std::process::Stdio::null());
     let g = bounded(c).map_err(|e| format!("{run} could not run, {e}"))?;
-    let Some((st, out)) = ended(g, std::time::Instant::now() + wait) else {
+    let Some((st, out, _)) = ended(g, std::time::Instant::now() + wait) else {
         return Err(format!("{run} gave no answer in {wait:?}"));
     };
     match st.code() {

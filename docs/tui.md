@@ -335,7 +335,7 @@ and `workdir --set` from a folder set by hand, which `agent-state dir` and `Sess
 | variable | does |
 |----------|------|
 | `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout, except `layout restore`'s, which then goes nowhere |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037` |
+| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037`. Each call waits up to 2 s (`TMUX_WAIT`, #2364): past that the client is killed with its process group and the call fails as for a server that is gone, and `COCKPIT_LOG` gets `tmux <command> did not answer in 2 s, killed`, the command's first word and no more of its argv. A write tmux took before the kill still lands, though its caller sees it fail |
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value (#1089): a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
 | `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel` and `scripts/tm`'s accounts picker set it by `tui_log` (`scripts/lib/xdg.sh`): to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and `tui_log` makes its folder. With neither, each refuses to start the binary |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`); a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
@@ -3745,10 +3745,11 @@ sits centred; on a narrow board it wraps, never cuts.
 ```
 
 **tmux not answering**, in two stages, never an instant blank screen. A read
-that fails, or none arriving for 3 s (a hung tmux fails nothing, it blocks),
-keeps the last-known tiles and the header carries `· stale 34s`, counted from
-the last good read. After 30 s or three consecutive failures this card covers
-the grid; `^L` asks again:
+that fails, or none arriving for 3 s, keeps the last-known tiles and the header
+carries `· stale 34s`, counted from the last good read. A tmux call that does
+not answer in 2 s (`TMUX_WAIT`, #2364) is killed and fails its read, so a hung
+tmux fails each read at 2 s and the reader is free for the next one. After 30 s
+or three consecutive failures this card covers the grid; `^L` asks again:
 
 ```
 ╭ board · stale 34s ─────────────────────────────────────────╮
@@ -3762,8 +3763,8 @@ the grid; `^L` asks again:
 ```
 
 When no read has worked since the board opened, there is no age and no tile
-to vouch for. The card comes as soon as the first read fails, or after 3 s if
-it hangs, and says only that:
+to vouch for. The card comes as soon as the first read fails, at 2 s for a hung
+tmux, or after 3 s if the read hangs elsewhere, and says only that:
 
 ```
 ╭ board ─────────────────────────────────────────────────────╮
@@ -4933,7 +4934,7 @@ facts it had; one with none yet reads `git slow`, with an empty `loc` and no
 branch cell. The scan is never killed: its facts land at a later read, and no
 second scan of that folder starts while it runs. The board shows "tmux is not
 answering" once a read has taken 3 s, so the wait leaves the tmux part of the
-read 2 s.
+read 2 s, the most each tmux call waits (`TMUX_WAIT`, #2364).
 
 **Where the facts come from.** `data/fleet.rs`, on a thread of its own that the
 fetch starts. One scan per distinct folder however many panes share it, at most
