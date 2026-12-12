@@ -26200,6 +26200,12 @@ avjs() {                      # avjs <pane>: "<job>|<job name>|<job session>"
 AVJU=$(av_mk s-aa); av_bind; av_tm set-option -pu -t "$AVJU" @cockpit_job_session; av_bind
 is "a bound pane missing only its job session gets it on the next poll" "aa|alpha|s-aa" \
    "$(avjs "$AVJU")"
+# #2255: a bound pane whose job left claude's list unbinds, though its marker still shows.
+jq 'map(select(.sessionId != "s-aa"))' "$AVF/bind.json" > "$AVREC/noaa.json"
+AVJL=$(av_mk s-aa); av_bind
+av_once bind.json AV_JSON="$AVREC/noaa.json" >/dev/null
+is "#2255: a bound pane whose job left the list unbinds, its marker still shown" "|||" \
+   "$(avj "$AVJL")"
 av_tm kill-server >/dev/null 2>&1
 # The retry (#2255): a claude pane with no marker that is bound, or whose title changed since the
 # last tick (every title, to a --once poll), is scanned again in the same tick, and the bind is
@@ -27480,6 +27486,24 @@ is "#2009: a poller that leaves takes back its own read error" "" \
    "$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
+# #2255: a poller that leaves before its first tick keeps the read error it took on: no read of
+# its own has said otherwise. Its tmux holds the wake's read of the server pid, after the claim,
+# for 3 s, so the TERM lands before the first tick.
+AVHT=$(mktmpd)
+printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) sleep 3 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVHT/tmux"
+chmod +x "$AVHT/tmux"
+av_tm set-option -g @cockpit_poll_err "claude agents failed" \; set-option -gu @cockpit_poll_pid
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVHT/tmux" \
+    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+AVCP=$!; AVCPS=$(pid_start "$AVCP")
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]' && AVR=yes || AVR=no
+pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
+av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null; AVRC=$?
+is "#2255: a poller that leaves before its first tick keeps the read error it took on" \
+   "yes|143|claude agents failed" "$AVR|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
+av_tm set-option -gu @cockpit_poll_err
+unset AVHT AVR AVRC
 # #2255: poll.rs's err is the one rule for the poller's texts, from its start and from its tick
 # (tui/src/poll/tick.rs). Each entry gets the same cases: its own text held, another writer's
 # text held, and none. With its own held it writes nothing and says nothing;

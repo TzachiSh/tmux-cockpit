@@ -462,6 +462,7 @@ mod tests {
             "\x1b]8;;cockpit-job:",
             "\x1b]8;\x1b;cockpit-job:abc",
             "\x1b]9;;cockpit-job:abc",
+            "\x1b]8;;xcockpit-job:abc",
             "",
         ] {
             assert_eq!(job_seen(screen), None, "{screen:?}");
