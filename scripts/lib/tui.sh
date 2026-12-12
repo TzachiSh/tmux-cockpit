@@ -156,6 +156,15 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
+# tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
+# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. The one
+# wording for both verbs it is asked: tui_refusal's 3 (--version) and the doctor's layout-save row
+# (layout every, #2255).
+tui_silent() {
+    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
+    TUI_HOW=$TUI_FIX
+    REPLY="$TUI_WHY: $TUI_HOW"
+}
 # tui_refusal CODE [VERSION]: the one rule from tui_check's code to words (#2099, #2102). TUI_WHY
 # says what is wrong, TUI_HOW is the fix, and REPLY is the line, TUI_WHY then TUI_HOW. One below
 # TUI_MIN (2), which tui-fetch replaces, is older than the plugin, with VERSION and TUI_MIN when
@@ -168,15 +177,6 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # cockpit.tmux's load hint lays out TUI_WHY with the plugin's folder and TUI_FIX, and prints REPLY
 # for 4, whose fix runs in no folder. install.sh's doctor rows put TUI_WHY and TUI_HOW in their
 # columns. tui-fetch's refused close puts TUI_WHY after the build it installed (#2205).
-# tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
-# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. The one
-# wording for both verbs it is asked: tui_refusal's 3 (--version) and the doctor's layout-save row
-# (layout every, #2255).
-tui_silent() {
-    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
-    TUI_HOW=$TUI_FIX
-    REPLY="$TUI_WHY: $TUI_HOW"
-}
 tui_refusal() {
     TUI_HOW=$TUI_FIX
     case ${1:-} in
