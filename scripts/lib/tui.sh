@@ -105,8 +105,12 @@ pinned_fields() {
 }
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
-# entry: never an exec, the binary's stdout dropped and its stderr read into a variable, so nothing
-# it prints reaches Claude Code. Its return is the contract (#1992): 0 when the verb did its work,
+# entry: never an exec, the binary's stdout and stderr read into variables apart. On an exit 0 its
+# stdout, when it printed any, goes on to the caller's byte for byte, and on any other exit it is
+# dropped (#2112). The caller's stdout is the hook's output, which Claude Code reads, for
+# agent-state and review-gate, and the status line for agent-context, which sends it to /dev/null.
+# The binary prints nothing on a verb's stdout yet, only --abi's number. Its return is the
+# contract (#1992): 0 when the verb did its work,
 # 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
 # fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
 # hook's exit 2 as a block. Any other exit but 0 is shown on the client on each call in tmux: until
@@ -124,9 +128,19 @@ pinned_fields() {
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
 # otherwise.
 hook_run() {
-    local rc said err msg sig
-    said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
-    rc=$?
+    local rc said err msg sig out
+    # stderr, then \037 and stdout, then \037 and the exit. stdout ends in a \037 of its own, so
+    # its trailing newlines stay, and that \037 alone is cut. The split holds, as stderr and the
+    # exit hold no \037 and the binary prints nothing on a verb's stdout yet.
+    out=$( { o=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&3 3>&-
+                 rc=$?; printf '\037'; exit "$rc")
+             printf '\037%s\037%s' "$o" "$?"; } 3>&1 )
+    rc=${out##*$'\037'} out=${out%$'\037'*}
+    said=${out%%$'\037'*} out=${out#*$'\037'} out=${out%$'\037'}
+    if [ "$rc" = 0 ]; then
+        [ -z "$out" ] || printf '%s' "$out"
+        return 0
+    fi
     [ "$rc" != 4 ] || return 4
     err_line "$said"
     err=$REPLY
