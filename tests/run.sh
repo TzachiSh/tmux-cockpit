@@ -31619,6 +31619,13 @@ is "a valid payload saves the session id" "$SSU1" "$(ss_opt session)"
 is "and the transcript path" "$SSROOT/-p/$SSU1.jsonl" "$(ss_opt transcript)"
 is "the hook exits 0 and prints nothing" "0:" \
     "$(ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" 2>&1; echo "$?:")"
+# #2112: a prompt of a session with no custom title prints the hook output that titles it, its
+# first three words, through hook_run on agent-state's stdout. One that carries session_title,
+# which Claude Code sends for a session with a custom title, prints nothing.
+is "a prompt with no custom title prints its title, one with session_title nothing (#2112)" \
+    '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"fix-the-boards"}}|' \
+    "$(ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" ',"prompt":"Fix the board'\''s resume now"' 2>&1)|$(
+        ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" ',"prompt":"Fix it","session_title":"mine"' 2>&1)"
 ss $SSU2 "$SSROOT/-p/$SSU2.jsonl"
 is "a second prompt in a new session replaces both" "$SSU2 $SSROOT/-p/$SSU2.jsonl" \
     "$(ss_opt session) $(ss_opt transcript)"
@@ -31701,7 +31708,9 @@ else
     bad "agent-state session: a UTF-8 locale whose regex [0-9] matches ² loads (#1589)" \
         "loaded" "none"
 fi
-ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" ',"last_assistant_message":"SECRETREPLY","prompt":"SECRETPROMPT"'
+# Its stdout, the title the prompt gives the session, is not this row's (#2112).
+ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" \
+    ',"last_assistant_message":"SECRETREPLY","prompt":"SECRETPROMPT"' >/dev/null
 is "last_assistant_message and the prompt never reach a tmux option" "0" \
     "$(tmux show-options -p -t "$SSP" | grep -c SECRET)"
 ss_clear
@@ -32268,7 +32277,7 @@ sc_raw() { ( cd "$SCD" &&
             "$DIR/scripts/agent-state" session "$SCP" )
 }
 sc() {                        # <cwd> [session id]  one UserPromptSubmit through the hook
-    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit"}\n' \
         "${2:-$SCU1}" "$1" | sc_raw; }
 scc() {                       # <cwd> <new_cwd> [session id]  one CwdChanged
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"CwdChanged","old_cwd":"/","new_cwd":"%s"}\n' \
@@ -32334,7 +32343,7 @@ mkdir -p "$SCLONG"; unset sc_seg
 sc_clear
 printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","scratchpad_dir":"%s/s",%s}\n' \
     "$SCU1" "$SCH/t.jsonl" "$SCLONG" "$SCLONG" \
-    '"permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"hi"' | sc_raw
+    '"permission_mode":"default","hook_event_name":"UserPromptSubmit"' | sc_raw
 is "a cwd long enough to put the event name past byte 4096 is saved (#2112)" "$SCLONG" "$(sc_dir)"
 sc_clear; sc "$SCD/a"; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/w"
 sc "$SCD/a"
@@ -32540,7 +32549,7 @@ SCNEOF
 chmod +x "$SCN/tmux"
 sc_calls() {                  # <cwd>: how many tmux calls one prompt there makes
     : > "$SCN/calls"
-    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit"}\n' \
         "$SCU1" "$1" | ( cd "$SCD" && COCKPIT_TMUX="$SCN/tmux" env -u CLAUDE_CONFIG_DIR \
             HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
     wc -l < "$SCN/calls" | tr -d ' '

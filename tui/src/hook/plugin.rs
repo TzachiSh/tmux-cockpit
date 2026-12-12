@@ -1,9 +1,10 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes and no wake. The scopes are what subagent-log, session and wake
-//! use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not
-//! run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is kept and its
-//! wake is dropped (#2119, #2255). The trace line names either switch ([`super::trace`]).
+//! and keeps none of its writes, no wake and no title. The scopes are what subagent-log, session
+//! and wake use, and [`Cap::Context`] is session's (AGENTS.md check 5). `@cockpit_plugin_<name>`
+//! switches a plugin ([`Switch`]): `off` does not run it, and `observe` runs it under
+//! [`Cap::Observe`], so none of its writes is kept, its wake is dropped, and so is its title
+//! (#2119, #2255, #2112). The trace line names either switch ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
@@ -32,13 +33,28 @@ impl Scope {
     }
 }
 
-/// One thing a plugin may do.
+/// One thing a plugin may do, and what a record keeps or drops ([`super::dispatch::Ran`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cap {
     /// Write in the scope.
     State(Scope),
+    /// Hand Claude Code the hook output that titles the session (`Effects::title`, #2112).
+    Context,
     /// Write nothing: an observed plugin's grant ([`Switch::Observe`]).
     Observe,
+}
+
+impl Cap {
+    /// Its name in the trace line: the scope's ([`Scope::name`]), or `title` for the title.
+    /// `observe` names [`Cap::Observe`], which no record holds, as an observed grant keeps nothing
+    /// and plans nothing of its own.
+    pub fn name(self) -> &'static str {
+        match self {
+            Cap::State(s) => s.name(),
+            Cap::Context => "title",
+            Cap::Observe => "observe",
+        }
+    }
 }
 
 /// What a plugin may do on one event. A tool event's matcher is the tool's exact name. With none,
@@ -63,6 +79,11 @@ impl Grant {
     /// Whether the grant's caps hold the board's wake.
     pub fn wakes(&self) -> bool {
         self.caps.contains(&Cap::State(Scope::Board))
+    }
+
+    /// Whether the grant's caps hold the session's title.
+    pub fn titles(&self) -> bool {
+        self.caps.contains(&Cap::Context)
     }
 }
 
@@ -111,12 +132,14 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 }
 
 /// What a plugin hands back for one event: the writes it plans in the hook's folders, the tmux
-/// calls it plans on the pane's options, each an argv, and whether it asks the board's wake.
+/// calls it plans on the pane's options, each an argv, whether it asks the board's wake, and the
+/// title it gives the session, which the dispatcher prints as the one hook output (#2112).
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
     pub tmux: Vec<Vec<String>>,
     pub wake: bool,
+    pub title: Option<String>,
 }
 
 /// What a plugin reads beside the payload: the unix second of the call, the pane the hook runs in

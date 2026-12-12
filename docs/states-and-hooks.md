@@ -63,7 +63,7 @@ timer.
 | `SessionStart` (2nd) | `session` — saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)) |
 | `SessionStart` (3rd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
 | `UserPromptSubmit` | `running`, and it unsets `@cockpit_bg` (see [Subagent count](#subagent-count)) |
-| `UserPromptSubmit` (2nd) | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt |
+| `UserPromptSubmit` (2nd) | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt, and a session with no custom title gets one from the prompt's first three words (see [Session identity](#session-identity), #2112) |
 | `CwdChanged` | `session` — saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input` — `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
 | `PostToolUse` | `running`; over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` it also adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](review.md#review-the-agents-changes), #1658) |
@@ -1042,8 +1042,20 @@ no server (#2069). With no state folder it still writes on the pane, and the hoo
 and no trace line. Its one read of the pane's options carries the pane's own id, and it writes only
 when that id is the pane asked for: tmux answers that read for a pane it cannot find as for no
 pane (#2336). A read that fails, is cut (#707) or is of no pane writes nothing and is the plugin's
-fault, which the trace line names. It reads these fields of the hook payload and writes them with
-`set-option -p`, which does not expand formats:
+fault, which the trace line names.
+
+At a `UserPromptSubmit` whose payload has no `session_title` the plugin also titles the session,
+under its grant's `Cap::Context`: the prompt's first three words, each its ASCII letters and
+digits lowercased, joined by dashes, 48 bytes at most, a word with a `/` or a `\` skipped
+(`tui/src/hook/title.rs`). The dispatcher prints it as the one hook output, `sessionTitle` in
+`hookSpecificOutput`, and `hook_run` passes it on to Claude Code (#2112). Claude Code sends
+`session_title` "when the session has a custom title"
+(<https://code.claude.com/docs/en/hooks>, "UserPromptSubmit input"), and a title a hook sets is
+one, so a session is titled once, and a title the user set with `/rename` stays. The title needs
+no pane, and a pane read that fails gives none.
+
+It reads these fields of the hook payload and writes them with `set-option -p`, which does not
+expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
