@@ -1249,7 +1249,7 @@ The tiles (`v`) take no filter: `/` is a list key, and a kept filter waits in
 the list for `v` to come back.
 
 **Background jobs (#448).** A pane that shows a background job (the agent view,
-`claude attach`) takes its state from the job, not from hooks: `scripts/agent-poll`
+`claude attach`) takes its state from the job, not from hooks: the poller (tui/src/poll/tick.rs)
 binds it by the job marker on its screen (#2255), never by its title, and records the job on
 the pane as `@cockpit_job` (id), `@cockpit_job_name` (name)
 and `@cockpit_job_session` (the job's session id), all cleared when the bind ends. The
@@ -3858,7 +3858,7 @@ session id is found is each one's own: `@cockpit_session`, else a bound viewer's
 `@cockpit_job_session` (#448), else `claude agents` on the board and the info screen,
 and never for `workdir`.
 
-**`job` (#460):** `@cockpit_job_name`, the background job agent-poll bound this
+**`job` (#460):** `@cockpit_job_name`, the background job the poller bound this
 viewer pane to by its job marker (docs/states-and-hooks.md), with control and bidi
 characters dropped since a job's name is untrusted; `""` when unbound. The board
 draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
@@ -4232,7 +4232,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
-| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick is one run of `scripts/agent-poll` with the poller's state on stdin and out. The rest is the poller's own: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`) and for a tick that gave no state (`E_STEP`), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
+| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states through `scripts/agent-state poll`. The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |

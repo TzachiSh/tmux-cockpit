@@ -15,7 +15,7 @@
 #                                          (#1691); cockpit-tui's hook does it (#1624)
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448)
-#          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (agent-poll)
+#          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (the poller)
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
 #                                          pane's own done or error hook has run-shell run (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
@@ -714,7 +714,7 @@ if [ "$state" = off ] || [ "$state" = interrupted ]; then
     # row_pane). The next session's hooks write it again: its session hook reads
     # @cockpit_session to tell a relaunch of that id (#2077) and writes @cockpit_transcript and
     # @cockpit_resume_dir, unmark
-    # writes @cockpit_cfg (which agent-poll reads meanwhile, #194) and @cockpit_cfg_unseen, and its
+    # writes @cockpit_cfg (which the poller reads meanwhile, #194) and @cockpit_cfg_unseen, and its
     # status line writes @panestate_ctx, @panestate_rl and @cockpit_title (#2091). #1312 keeps
     # @cockpit_review_err. data::CLAUDE_RECORD is the restart's list. A forget
     # here could race a new session's writes. At SessionStart it would unset the @cockpit_cfg that
@@ -763,7 +763,7 @@ esac
 # visit would have the poller overwrite its states every tick (#174). The same invocation, and
 # outside `when`, so a pane that is already in the state still loses it.
 # It is a foreground session's pane too (#448): @cockpit_fg, the epoch second of its last state
-# change, tells agent-poll not to bind it to a background job of the same name, which would
+# change, tells the poller not to bind it to a background job of the same name, which would
 # overwrite what these hooks write. The poller binds it only to a job that started after that
 # second: the session itself, sent to the background with the left arrow (no hook says so).
 # Set when the pane has none (with any bind it had), refreshed with each state change, inside

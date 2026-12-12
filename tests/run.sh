@@ -7524,7 +7524,7 @@ dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # 0.8.1 lacks msg send --launcher, which cockpit-msg hands a send, and the layout verbs
-# restore, layouts, pinned, save --auto and last, which tm, cockpit.tmux, agent-poll and the
+# restore, layouts, pinned, save --auto and last, which tm, cockpit.tmux, the poller and the
 # doctor call (#1897).
 dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
@@ -25826,7 +25826,7 @@ is "review-gate Stop in a bg worker: exit 0, no tmux call" "0 0" \
 is "agent-context in a bg worker: exit 0, no tmux call" "0 0" \
    "$(av_bg "$DIR/scripts/agent-context" < "$DIR/tests/fixtures/statusline.json")"
 # Its status line is the one the pane that shows the job draws: it carries the job marker, an
-# OSC 8 link to cockpit-job:<session_id> on the "·", for agent-poll's bind (#2255). Under --pass
+# OSC 8 link to cockpit-job:<session_id> on the "·", for the poller's bind (#2255). Under --pass
 # the marker goes to fd 3, the wrap's own stdout, and the payload on to the user's line.
 AVMARK=$'\e]8;;cockpit-job:s-aa\e\\\xc2\xb7\e]8;;\e\\'
 AVCTX='{"session_id":"s-aa","model":{"display_name":"Opus"},'
@@ -26336,7 +26336,7 @@ is "an unknown poll state, an empty one and no pane at all are ignored" "running
 av_st poll off "$AVP"
 is "poll off clears the state and keeps the pending review" " pending" \
    "$(avo @panestate) $(avo @cockpit_review)"
-# #1908: the ask agent-poll hands over, "<name> needs you" cut at 120 bytes, ends in ; when the
+# #1908: the ask the poller hands over, "<name> needs you" cut at 120 bytes, ends in ; when the
 # name's 120th byte is one. tmux reads an argument that ends in ; as the end of its command, so
 # the ask lost the ;, never read back the same, and each poll wrote it again. The shim logs them.
 av_n="$(printf '%119s' '' | tr ' ' x);"
@@ -27192,18 +27192,18 @@ is "#2255: ...and the next poller takes it back once it has its slot and wake" "
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
-# ...but not an E_STEP, which only a poller before #2255 PR 3b-2 wrote, when a run of its tick
-# script gave no state: no poller at this head writes it, so none takes it back, as for "no
-# timeout on PATH" below. A dir poller with no pane of its dir, as above, so that no read of its
-# takes the message back. Its own texts go just after its slot and wake are made, and its TERM
-# comes once both are there.
+# ...but not "a step of the poller gave no state", which only a poller before #2255 wrote, when
+# a run of its tick script gave no state: no poller at this head writes it, so none takes it
+# back, as for "no timeout on PATH" below. A dir poller with no pane of its dir, as above, so
+# that no read of its takes the message back. Its own texts go just after its slot and wake are
+# made, and its TERM comes once both are there.
 WKST="a step of the poller gave no state"
 av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKST"
 wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid_7)" = "$WKQ" ] && [ -p "$WK/$WKSP.7" ]' &&
     WKHAD=yes || WKHAD=no
 wk_stop
-is "#2255: ...but an E_STEP a poller before #2255 PR 3b-2 left stays" "yes|$WKST" \
+is "#2255: ...but a step message a poller before #2255 left stays" "yes|$WKST" \
     "$WKHAD|$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err
 av_tm set-option -gu @cockpit_poll_dir_7
@@ -27236,7 +27236,7 @@ is "#2255: a cockpit-tui with no poll verb starts no poller, and two sweeps say 
 is "#2255: ...and so does a cockpit-tui path with no binary at it" \
     "start 0|0, $WKC|0|0|1" "$(wk_nopoll "$WKS/none")"
 # One below TUI_MIN with a poll verb all the same: tui_state refuses it before it can run a poll
-# whose steps this agent-poll no longer has (start, fail, release). Its --version alone is old.
+# whose tick runs scripts/agent-poll, which #2255 deleted. Its --version alone is old.
 printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 0.0.1"; exit 0; }\n' \
     > "$WKS/low-tui"
 printf 'exec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" >> "$WKS/low-tui"
@@ -36549,7 +36549,7 @@ ac_deliver "$ACS"
 is "--deliver to snooze is refused: no spool, no mark" "|" \
     "$(ac show -pqv -t "$ACS" @cockpit_review_spool)|$(ac show -pqv -t "$ACS" @cockpit_review)"
 
-# agent-poll unmarks an agent view whose pane no longer runs an agent: only snooze's goes.
+# The poller unmarks an agent view whose pane no longer runs an agent: only snooze's goes.
 av_setup
 for p in "$ACU" "$ACO" "$ACL" "$ACS"; do ac set -p -t "$p" @cockpit_agentview 1; done
 env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$ACSP,0,0" PATH="$AVBIN:$PATH" \

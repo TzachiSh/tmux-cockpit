@@ -478,7 +478,7 @@ set*\ @catppuccin_window_current_text\ *)
     else row ok resurrect 'not loaded'
     fi
 
-    # Why the agent view cannot poll (#1738): agent-poll and the hooks keep it in
+    # Why the agent view cannot poll (#1738): the poller and the hooks keep it in
     # @cockpit_poll_err. Only the poller's failed reads are said, once, in a message, so after that
     # a broken poller looks like a quiet one. While it is set the row warns with it: the board and
     # the hooks still work. One fix line for every message, the docs that say what each means and
