@@ -252,8 +252,8 @@ start_poller() {              # <scripts dir> [<config dir>]
     # A 124 (no answer), a 125 (tui_state caught it) or tui_stale's "unknown screen poll" refuses.
     # It writes E_CLAIM only while the option holds another text, a compare-and-set in the server.
     # It says it through dmsg only when a read just before found another text, so two sweeps one
-    # after the other say it once; two at the same moment may both say it, as on master. The next
-    # poller takes it back.
+    # after the other say it once; two at the same moment may both say it. The next poller
+    # takes it back.
     if tui_state; then
         err=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" poll 2>&1 >/dev/null)
         rc=$?

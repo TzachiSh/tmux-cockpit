@@ -952,7 +952,7 @@ mode with the same function, `switch_mode`.
     `@cockpit_fg`, which the poller reads only as set or unset (`scripts/agent-poll:82`).
     The poller drops it once the pane runs no agent (`scripts/agent-poll:176`), and the
     next session's start writes a new one (`scripts/agent-state:629`).
-  - `tui/src/poll.rs:471` and `:721`, the poller slot's claim and release: a
+  - `tui/src/poll.rs:475` and `:725`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
     poller's slot. That poller exits at its next tick (`scripts/agent-poll:386`), and the next
     hook starts one if none runs.
@@ -1000,7 +1000,7 @@ mode with the same function, `switch_mode`.
   - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. A foreground session's screen shows no job marker, so the poller's next tick
     takes the bind off.
-  - `tui/src/poll.rs:721` and `scripts/agent-poll:357`, the slot's release and a job's bind:
+  - `tui/src/poll.rs:725` and `scripts/agent-poll:357`, the slot's release and a job's bind:
     the next claim clears a dead pid, and the next tick compares the bind and sets it again.
   - `scripts/lib/hook.sh:340` and `:365`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
