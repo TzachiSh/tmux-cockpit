@@ -94,9 +94,8 @@ they too write nothing, and the message says which file. The poller's writes rea
 and load neither.
 
 The other verbs say a lib that fails to load the same way, through `hook_fault` (#2053). The
-`sub-*` verbs say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own pane for
-`lib/tui.sh`. That pane check comes first, so it speaks for a hook's `session` call too, and
-`session`'s own text is for a call that names another pane. `notify` and the sweep say it for
+`sub-*` verbs and `session` say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own
+pane for `lib/tui.sh`. `notify` and the sweep say it for
 `lib/hook.sh`, and the sweep
 still exits with its own status. The sweep runs on each window or pane change, and the pane check
 on every hook, so the message comes back each time until the install is fixed, as
@@ -643,20 +642,21 @@ read job state from outside, and writes each pane through `agent-state poll`. A 
 `state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
 `error`, `working` to `running`, `done` to `done`; anything else is idle.
 
-**The worker's wake (#2255).** A job's turn ends with `Stop` in its worker, whose
-`sub-reconcile` runs the `wake` plugin with no tmux call: out of a pane the hook reads no option.
-The plugin pokes each poller's FIFO in `tmux-cockpit/wake/` under the worker's state folder
-(docs/tui.md, "The poller's wake"), so the poller reads the job at once and not at its next tick.
+**The worker's wake (#2255).** A job's start, each of its prompts and each turn's end run the
+`wake` plugin in its worker, with no tmux call: out of a pane the hook reads no option.
+`SessionStart` and `UserPromptSubmit` run it through `agent-state session` (#2112), and `Stop`
+through `sub-reconcile`. The plugin pokes each poller's FIFO in `tmux-cockpit/wake/` under the
+worker's state folder (docs/tui.md, "The poller's wake"), so the poller reads the job at once and
+not at its next tick.
 
-- A job's start and its prompt still wait for the tick. `SessionStart` and `UserPromptSubmit`
-  go through the dispatcher only in a pane (#2112): in a worker, `agent-state session` stops at
-  its pane check first, and the wake plugin holds no grant for them. Both change together. See the
-  note on #2112: https://github.com/TzachiSh/tmux-cockpit/issues/2112#issuecomment-7573574620
+- Every claude runs the hook, in tmux or not: one cockpit-tui process at each `SessionStart`,
+  `UserPromptSubmit` and `CwdChanged`, as at each `Stop`. A poke writes only to a FIFO a
+  running poller made, so with no poller it writes nothing.
 - A poke that fails is the call's error, but in a worker it shows nowhere, as with every
   `sub-*` verb there: `hook_run` shows a fault only in tmux, and agent-state exits 0.
-- A pane's `Stop` pokes too. It costs one more poller tick in that 250 ms window: one
-  `tmux list-panes` and the screen read. The `claude agents --json` read runs only when the
-  panes changed or a bound pane waits.
+- A pane's `SessionStart`, prompt and `Stop` poke too. Each costs one more poller tick in that
+  250 ms window: one `tmux list-panes` and the screen read. The `claude agents --json` read
+  runs only when the panes changed or a bound pane waits.
 - With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, a worker's wake is not measured.
 - A worker whose `XDG_STATE_HOME` differs from the tmux server's pokes a folder no poller
   waits on, and nothing detects it. A worker can't learn the server's folder without tmux, so
@@ -1033,7 +1033,11 @@ mode with the same function, `switch_mode`.
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
 new `session_id`; not `compact`, which keeps it), at `UserPromptSubmit` and at `CwdChanged`. It changes no
 state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-state` calls
-through `hook_run` with the pane in `TMUX_PANE`. The hook types the payload by its
+through `hook_run` with the pane in `TMUX_PANE`. It calls it before its pane checks, as the
+`sub-*` verbs, so it runs out of a pane too, as in an agent-view worker, whose start and prompt
+then wake the poller (#2112, see [Agent view and background jobs](#agent-view-and-background-jobs)).
+A pane argument that is no `%N` id is refused: one line on stderr, exit 0, and no hook runs.
+The hook types the payload by its
 `hook_event_name`. One that names no event, or an event other than these three, is the verb's
 error: it writes nothing, and `hook_run` shows the fault on the client (#2112). The dispatcher
 then runs the `session` plugin (`tui/src/hook/plugins/session.rs`, #2112), as it runs the sub

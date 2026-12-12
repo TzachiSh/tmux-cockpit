@@ -2809,6 +2809,9 @@ is "#2053: notify without lib/hook.sh says so" \
 lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2053: session for a pane not its own without lib/tui.sh says so" \
     "$LQM session could not load scripts/lib/tui.sh, so it saved no session id" "$(cat "$LQLOG")"
+lqs nohook '{"session_id":"s1","hook_event_name":"SessionStart"}' "$LQP" session
+is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
+    "$LQM session could not load scripts/lib/hook.sh, so it saved no session id" "$(cat "$LQLOG")"
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate running
 lqs nohook '{"hook_event_name":"SessionStart","source":"startup"}' "$LQP" off
 is "#2053: the scrub note without lib/hook.sh stays unsaid, as the running path does (#2051)" \
@@ -7038,18 +7041,19 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 27 sites
+# Every site, listed by file: a new one means a line here, never only a new total. 26 sites
 # in 22 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
 # #1330 added cockpit-event, #1583 cockpit-msg and #2107 cockpit-info. #315 moved agent-state's
 # Stop read, and its site, into lib/hook.sh, which finds bound.sh from its own path. #2053
 # dropped the sub-* verbs' own site in agent-state: the one at its top, with lib/fmt.sh's load,
-# serves every verb.
+# serves every verb. #2112 dropped the session verb's own site there too, as its arm moved up
+# beside the sub-* verbs, where the top's is still fresh.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
 scripts/agent-context:1
 scripts/agent-poll:1
-scripts/agent-state:4
+scripts/agent-state:3
 scripts/cockpit-board:1
 scripts/cockpit-event:1
 scripts/cockpit-info:1
@@ -7066,7 +7070,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 27 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 26 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -20849,6 +20853,12 @@ ss_new
 printf '%s\n' "$SSUSUB" | ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
 is "the scrub on and @cockpit_trace on: a clean call's line is in the server's folder (#2119)" \
     "srv/tmux-cockpit/subs/$SSU.log srv/tmux-cockpit/trace/$SSU.jsonl " "$(ss_all)"
+# #2112: agent-state session runs scrub_state too, as the sub verbs do.
+ss_new
+printf '{"session_id":"%s","hook_event_name":"SessionStart"}\n' "$SSU" |
+    ss_hook srv 1 "$DIR/scripts/agent-state" session >/dev/null 2>&1
+is "the scrub on and @cockpit_trace on: a session call's line is in the server's folder (#2112)" \
+    "srv/tmux-cockpit/trace/$SSU.jsonl " "$(ss_all)"
 "$TMUX_REAL" -L "$SS" set-option -gu @cockpit_trace
 ss_new
 SSRC=$(printf '%s\n' "$SSSUB" |
@@ -27346,18 +27356,39 @@ av_setup
 HW=$(mktmpd); HWF="$HW/tmux-cockpit/wake/1.0"
 mkdir -p "${HWF%/*}" && mkfifo -m 600 "$HWF"
 exec 8<>"$HWF"
-hw_hook() {                   # <verb> <state folder>: a worker's hook, "<rc> <tmux calls>"
+HWE="$(mktmpd)/err"
+hw_hook() {                   # <verb> <state folder> [event] [pane]: a worker's hook, "<rc> <tmux calls>"
     : > "$AVLOG"
-    printf '%s\n' '{"session_id":"s1"}' |
+    printf '{"session_id":"s1"%s}\n' "${3:+,\"hook_event_name\":\"$3\"}" |
         env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB \
             CLAUDE_JOB_DIR="$AVREC/job" PATH="$AVREC:$PATH" XDG_STATE_HOME="$2" \
-            "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1
+            "$DIR/scripts/agent-state" "$1" "${@:4}" >/dev/null 2>"$HWE"
     printf '%s %s' "$?" "$(wc -l < "$AVLOG" | tr -d ' ')"
 }
 hw_bytes() { timeout 1 cat <&8 | wc -c | tr -d ' '; }   # what waits in the FIFO, in 1 s
 is "#2255: a worker's Stop exits 0, makes no tmux call and puts one byte in the FIFO" \
     "0 0|1" "$(hw_hook sub-reconcile "$HW")|$(hw_bytes)"
 is "#2255: a worker's SubagentStart puts none" "0 0|0" "$(hw_hook sub-start "$HW")|$(hw_bytes)"
+# #2112: a worker's SessionStart and UserPromptSubmit run agent-state session, whose arm comes
+# before the pane checks, and the wake plugin's grants poke the FIFO for both. CwdChanged, the
+# control, takes the same arm and the plugin holds no grant for it.
+for hw_e in SessionStart UserPromptSubmit; do
+    is "#2112: a worker's $hw_e through agent-state session exits 0, makes no tmux call and puts one byte in the FIFO" \
+        "0 0|1" "$(hw_hook session "$HW" "$hw_e")|$(hw_bytes)"
+done
+is "#2112: a worker's CwdChanged through agent-state session exits 0, makes no tmux call and puts none" \
+    "0 0|0" "$(hw_hook session "$HW" CwdChanged)|$(hw_bytes)"
+# #2112: a pane argument that is no %N id is refused on stderr before the hook runs, so the prompt
+# pokes nothing. A pane id is the control: out of tmux the hook runs, writes on no pane and pokes.
+is "#2112: agent-state session with a pane argument that is no pane id says so on stderr, runs no hook and puts no byte" \
+    "0 0|agent-state session: main is no pane id, so it saved no session id|0" \
+    "$(hw_hook session "$HW" UserPromptSubmit main)|$(cat "$HWE")|$(hw_bytes)"
+is "#2112: agent-state session with a pane id runs the hook and puts one byte" \
+    "0 0||1" "$(hw_hook session "$HW" UserPromptSubmit %9)|$(cat "$HWE")|$(hw_bytes)"
+# The pane argument is session's alone: a sub verb ignores a second argument, so a worker's Stop
+# with one runs as with none.
+is "#2112: a worker's Stop with a second argument runs as with none: nothing on stderr, no tmux call and one byte" \
+    "0 0||1" "$(hw_hook sub-reconcile "$HW" '' main)|$(cat "$HWE")|$(hw_bytes)"
 # A wake/ that is a file fails the poke: the verb exits 1 (tui/tests/hook.rs), and in a worker
 # that shows nowhere, as with every sub verb there. agent-state still exits 0, and the log row
 # the poke comes after is written.
@@ -27367,7 +27398,7 @@ is "#2255: a worker's Stop whose poke fails exits 0, makes no tmux call and keep
         [ -f "$HWX/tmux-cockpit/subs/s1.log" ] && echo yes || echo no)"
 exec 8<&-
 unset -f hw_hook hw_bytes
-unset HW HWF HWX
+unset HW HWF HWX HWE hw_e
 
 echo "== agent-view: a poller that cannot read the sessions leaves the reason (#174) =="
 av_setup
@@ -31782,6 +31813,13 @@ is "agent-state session runs the hook on TMUX_PANE, and review-gate's Stop launc
     "commits[1] tree[] ◆[]
 hook --abi $SSABI session $SSQ
 hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
+# #2112: a pane's own session hook (TMUX_PANE its pane, no pane argument) starts cockpit-tui once,
+# for hook session, which asks the launch gate itself. agent-state asks no launch before it.
+: > "$SSD/tui.log"
+printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit"}\n' $SSU1 |
+    env COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" TMUX_PANE="$SSQ" "$DIR/scripts/agent-state" session
+is "a pane's own session hook starts cockpit-tui once, for hook session, and asks no launch first (#2112)" \
+    "hook --abi $SSABI session $SSQ" "$(grep '^hook ' "$SSD/tui.log")"
 printf 'b\n' > "$SSR/new"; : > "$SSD/tui.log"
 COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
 is "a Stop that sets the pane's ◆ recounts it, and agent-state's gate asks launch again (#1992)" \

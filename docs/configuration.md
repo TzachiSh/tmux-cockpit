@@ -404,7 +404,8 @@ cockpit-tui trace %3
 `subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log"),
 `session`, which keeps a pane's session id, folder and transcript as its options (#2112,
 docs/states-and-hooks.md, "Session identity"), and `wake`, which wakes the board's poller when a
-session stops (#2255, docs/states-and-hooks.md, "Agent view and background jobs").
+session starts, takes a prompt or stops (#2255, #2112, docs/states-and-hooks.md, "Agent view and
+background jobs").
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a

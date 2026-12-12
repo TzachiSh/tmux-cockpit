@@ -4327,10 +4327,11 @@ shows a failed `run-shell`'s status in the pane. docs/states-and-hooks.md, "The 
 poller's side.
 
 The hook pokes too: the `wake` plugin (`hook/plugins/wake.rs`) holds the board's wake on
-`Stop`, `Cap::State(Scope::Board)`, and asks for it on each one. After the call's writes the
-dispatcher pokes `wake/` in the hook's state folder, as `cockpit-tui poke` does
-(`push::poke`), so the poller reads a job's ended turn without waiting for its tick. A poke
-that fails is the `sub-reconcile` call's error, exit 1. A wake beyond a plugin's grant, or an
+`SessionStart`, `UserPromptSubmit` and `Stop`, `Cap::State(Scope::Board)`, and asks for it on
+each one (#2112). After the call's writes the dispatcher pokes `wake/` in the hook's state
+folder, as `cockpit-tui poke` does (`push::poke`), so the poller reads a job's start, prompt or
+ended turn without waiting for its tick. A poke that fails is the `session` or `sub-reconcile`
+call's error, exit 1. A wake beyond a plugin's grant, or an
 observed plugin's, is dropped and named `board` in the trace line. docs/states-and-hooks.md,
 "Agent view and background jobs", has the worker's side.
 
