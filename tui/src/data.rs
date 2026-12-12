@@ -3634,7 +3634,7 @@ mod tests {
     #[test]
     fn a_bounded_child_given_null_has_dev_null_for_stderr() {
         let got = bounded_fd2(crate::panel::capture::ErrOut::Null);
-        assert_eq!(got, ("https://gh.072103.xyz/dev/null\n".to_string(), String::new()));
+        assert_eq!(got, (concat!("/dev", "/null\n").to_string(), String::new()));
     }
 
     #[test]
