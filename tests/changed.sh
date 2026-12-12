@@ -63,7 +63,7 @@ FNR == NR {                                       # pass 1: the top-level helper
 }
 # Between the passes: a helper inherits the files of every helper it calls, and theirs,
 # to a fixed point (#838). av_bindrow names no script, but calls av_once, which runs
-# agent-poll. Only a word in command position is a call -- after a newline, ; & | ( ` {
+# the poller. Only a word in command position is a call -- after a newline, ; & | ( ` {
 # and any then, do, else, if, while, until or ! -- so the `local st` in av_gone does not
 # make it a caller of st().
 FNR == 1 && !closed {

@@ -58,7 +58,7 @@ miss by reading the diff alone:
 - Check 2: for each renamed or replaced name, option or format,
   `git grep` the old spelling at `H`. Then follow each holder of it: a
   variable or option set to it, or a function that prints it, and grep
-  each holder too. `SLOT` in scripts/agent-poll and `poll_slot` in
+  each holder too. `SLOT` in tui/src/poll.rs and `poll_slot` in
   scripts/lib/hook.sh hold `@cockpit_poll_pid`, and `@cockpit_state_cmd`
   in cockpit.tmux holds the path of scripts/agent-state. Count literal
   and held uses apart, as in "N literal, M through `poll_slot` and

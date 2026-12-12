@@ -4,7 +4,7 @@
 # a reading that moved for the pane's account through cockpit-tui's acct-note (#1603), then prints
 # a minimal statusline. A nested claude -p's status line, should one run, writes and prints nothing.
 # In an agent-view background worker it writes nothing on tmux (#174) and prints the job marker
-# (lib/job.sh) in its line, which agent-poll binds the pane that shows the job by (#2255).
+# (lib/job.sh) in its line, which the poller binds the pane that shows the job by (#2255).
 # Bad input is a silent no-op, never an error.
 # --pass (#2115): the wrap that install.sh --hooks --wrap-statusline makes runs agent-context first
 # in a pipe, and the user's own status line after it, on agent-context's stdout. Under --pass it

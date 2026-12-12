@@ -206,7 +206,7 @@ poll_err_back() {             # <message> [<guard>]
     tmux if-shell -F "$REPLY" "$POLL_ERR_UNSET" 2>/dev/null
 }
 # The empty slot: a format that reads 1 while @cockpit_poll_err holds nothing, so a write under it
-# replaces no other writer's message. The scrub writes under it, and so does agent-poll's put-back
+# replaces no other writer's message. The scrub writes under it, and so does the poller's put-back
 # of a read error (#1997). poll_err_write sets REPLY to that write, the tmux command that sets
 # <message>, one of ours with no ' in it.
 POLL_ERR_EMPTY='#{?#{@cockpit_poll_err},0,1}'
@@ -238,8 +238,8 @@ scrub_note() {
 # here, the sweeps' and a relayed notification's, so COCKPIT_NO_AUTOSTART in the caller's
 # environment stops each of them (#1111). run-shell runs the command with /bin/sh, which sets
 # the variables and then execs `cockpit-tui poll` (lib/tui.sh's COCKPIT_TUI_BIN) by its path,
-# which runs the scripts folder's agent-poll each tick. Never env: env reads a word that holds =
-# before its command as a setting, and the install path may hold one (#1762). The export is
+# which runs the scripts folder's agent-state for each state. Never env: env reads a word that
+# holds = before its command as a setting, and the install path may hold one (#1762). The export is
 # written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
 start_poller() {              # <scripts dir> [<config dir>]
     local cmd poll key have err is say rc=1 dir=${2:-}
@@ -348,7 +348,7 @@ EOT
 }
 
 # <pane> shows an agent view (#174): its turn runs in a background worker that reports no
-# state of its own, so scripts/agent-poll owns the pane's @panestate from here on. Marks the
+# state of its own, so the poller owns the pane's @panestate from here on. Marks the
 # pane and makes sure one poller runs on this server. Costs one tmux read and, with the
 # poller alive, one /proc read; the start is detached (run-shell -b) so the hook never waits.
 mark_agentview() {            # <pane> <scripts dir>

@@ -362,7 +362,7 @@ fn gather_reads_the_bound_job_cleaned() {
     assert_eq!(gather("%1").unwrap().job, Some(("sweep".to_string(), "bg_7".to_string())));
     set_fields(&t, "display", &[(13, ""), (14, "")]);
     assert_eq!(gather("%1").unwrap().job, None);
-    // a name with no id is no bind (agent-poll sets both at once): never `(@cockpit_job )`
+    // a name with no id is no bind (the poller sets both at once): never `(@cockpit_job )`
     set_fields(&t, "display", &[(13, ""), (14, "lone")]);
     assert_eq!(gather("%1").unwrap().job, None);
 }

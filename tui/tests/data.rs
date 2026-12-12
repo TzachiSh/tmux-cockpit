@@ -2110,7 +2110,7 @@ fn the_bound_job_name_is_read_cleaned_and_absent_is_none() {
 }
 
 /// #448: a viewer pane bound to job `alpha`: `sess` is @cockpit_session (field 7),
-/// `job_sess` the job's session agent-poll recorded, @cockpit_job_session (field 18).
+/// `job_sess` the job's session the poller recorded, @cockpit_job_session (field 18).
 fn bound_row(state: &str, sess: &str, job_sess: &str) -> String {
     let base = row("%1", "claude", state, sess, "100");
     format!("{base}\u{1f}\u{1f}\u{1f}\u{1f}alpha\u{1f}\u{1f}{job_sess}")

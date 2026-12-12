@@ -429,7 +429,7 @@ pub struct Pane {
     /// #301: @panestate is set but no agent runs in the pane any more (a crash
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
-    /// #460: `@cockpit_job_name`, the background job agent-poll bound this viewer
+    /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
     /// #2116: an agent's name, field 17, the plugin's `@cockpit_agent_name`: its session's name,
@@ -1411,12 +1411,12 @@ const FIELDS: &str = concat!(
     // #313: 14 the hook's subagent count, 15 the session's transcript, for its subagents/ dir
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_subs}}}}",
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_transcript}}}}",
-    // #460: 16 the background job agent-poll bound a viewer pane to
+    // #460: 16 the background job the poller bound a viewer pane to
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_name}}}}",
     // #2116: 17 an agent's name in the tab's own format, the plugin's @cockpit_agent_name
     // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{E:@cockpit_agent_name}}}}",
-    // #448: 18 the bound job's session, agent-poll's; the session of a pane that has none
+    // #448: 18 the bound job's session, the poller's; the session of a pane that has none
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_session}}}}",
     // #1343: 19 the cwd the hooks saw last, which agent-state writes with @cockpit_dir. Last,
     // so no reader of 14 to 18 moves.
@@ -1609,7 +1609,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         title: unsentinel(f[5]),
         msg: unsentinel(f[6]),
         // #448: a viewer bound to a background job runs no hook, so it has no session
-        // of its own; the job's, which agent-poll records, finds the job's transcript
+        // of its own; the job's, which the poller records, finds the job's transcript
         sess: match unsentinel(f[7]) {
             s if s.is_empty() => f[18].to_string(),
             s => s,
@@ -2234,7 +2234,7 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817). The folder the pane works in, `@cockpit_dir`,
 /// `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it outlives the
-/// claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about the
+/// claude, and the new one starts in it. Nor are the poller's job binding, which is not about the
 /// pane's own claude, and the names and baskets a person or the plugin set.
 pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@panestate",
