@@ -1,5 +1,5 @@
 #!/bin/bash
-# agent-poll: one step of the agent-view poller (#174, #448, #2255), for `cockpit-tui poll`, the
+# agent-poll: one tick of the agent-view poller (#174, #448, #2255), for `cockpit-tui poll`, the
 # poller itself (tui/src/poll.rs). The poller claims its slot, makes its wake FIFO, waits, runs the
 # timed layout save and lets go; this script reads and writes the panes. A job's turn runs in a
 # background worker that reports no state to the terminal showing it, so the pane is written from
@@ -12,20 +12,13 @@
 # A tick is a list-panes; claude is read only when it can matter. Writes go through
 # `agent-state poll`. #2255 PR 3b-2 moves the scan and the bind into tui/src/poll.rs and removes
 # this script.
-#   usage: agent-poll start
-#          agent-poll tick <poller pid>|once
-#          agent-poll fail claim|wake|step
-#          agent-poll release <poller pid>
-# What a tick keeps for the next one (lasterr, lastsig, LT, idle) is the poller's state: each
-# step but start reads it on stdin, and each prints it on stdout, one tab-separated record a line
-# (state_in, state_out). start prints the first one, with the names the poller's claim uses
-# (the slot, a dir's option, its dir and clash message), which are this script's rule. tick exits
-# 1 when the poller is to stop: no server, the slot another poller's, or a dir poller with no pane
-# of its dir for three ticks. fail says why the poller does not start (E_CLAIM, E_WAKE). release
-# takes back this poller's messages and drops its slot. Any other exit is a fault the poller says.
-# A step that prints no state is a fault too, one the poller also writes and says as the norec
-# records of the last whole state give them (E_STEP, state_out). A start that printed none leaves
-# no such state: fail step prints one, and writes nothing itself.
+#   usage: agent-poll tick <poller pid>|once
+# What a tick keeps for the next one (lasterr, lastsig, LT, idle) is the poller's state: the tick
+# reads it on stdin and prints it on stdout, one tab-separated record a line (state_in,
+# state_out), lasterr first. The poller's first state is one takeon record: what
+# @cockpit_poll_err held as it started. A tick exits 1 when the poller is to stop: no server, the
+# slot another poller's, or a dir poller with no pane of its dir for three ticks. Any other exit is
+# a fault the poller says, and so is a tick that prints no state.
 set -u
 
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -45,12 +38,11 @@ here=${d%/*}
 . "$here/lib/job.sh" 2>/dev/null || exit 2
 
 # One poller per Claude config dir (#194). COCKPIT_POLL_KEY is the dir's cksum, empty for the
-# default dir: this poller's slot, @cockpit_poll_pid or @cockpit_poll_pid_<key>, and the panes it
-# serves, those whose @cockpit_cfg (the dir their hooks saw) is the CLAUDE_CONFIG_DIR it runs with.
+# default dir: this poller's slot, lib/hook.sh's poll_slot, and the panes it serves, those whose
+# @cockpit_cfg (the dir their hooks saw) is the CLAUDE_CONFIG_DIR it runs with.
 KEY=${COCKPIT_POLL_KEY:-}
 case "$KEY" in *[!0-9]*) exit 2 ;; esac
-SLOT=@cockpit_poll_pid${KEY:+_$KEY}
-DIROPT=${KEY:+@cockpit_poll_dir_$KEY}  # a dir's: the dir its slot is for (lib/hook.sh)
+SLOT=$(poll_slot "$KEY")
 MYDIR=${CLAUDE_CONFIG_DIR:-}
 idle=0                        # ticks in a row with no pane of this dir; a dir poller leaves at 3
 US=$'\037'
@@ -59,21 +51,16 @@ US=$'\037'
 # Why the last read failed, in @cockpit_poll_err, and said once in a message: without it a poller
 # that cannot run claude is silent, and the stuck pane looks like #174 again. A good read
 # takes back the read error this poller holds in lasterr, and only that text: a message another
-# writer put there since stays (#1978). release takes it back as the poller leaves (#2009). One
-# killed with no release leaves it, and the next poller takes it on at its start (below), so it
-# does not say it again. A read that fails as the last did puts its read error back, unsaid, while
-# the slot is empty: another poller's take-back of the same text, or a cut, would otherwise leave
-# it said nowhere while it lasts (#1997). Only into an empty slot, which the server tests in the
-# same command, so another writer's message stays. One call a tick, only while a read keeps
-# failing the same way.
+# writer put there since stays (#1978). The poller's release takes it back as it leaves (#2009).
+# One killed with no release leaves it, and the next poller takes it on at its start, as its first
+# tick keeps it (state_in), so it does not say it again. A read that fails as the last did puts
+# its read error back, unsaid, while the slot is empty: another poller's take-back of the same
+# text, or a cut, would otherwise leave it said nowhere while it lasts (#1997). Only into an empty
+# slot, which the server tests in the same command, so another writer's message stays. One call a
+# tick, only while a read keeps failing the same way. E_SAY is lib/hook.sh's.
 E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
 E_JSON="claude agents gave unreadable json" E_TUI="cockpit-tui could not read the jobs"
 E_CAP="tmux could not read the claude panes' screens"
-E_WAKE="no wake FIFO for the poller in the state folder"
-E_CLAIM="cockpit-tui could not claim the slot for the poller"
-E_STEP="a step of the poller gave no state"
-# The words before each one in its message.
-E_SAY="tmux-cockpit: the agent view cannot poll:"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
         [ -n "$1" ] && poll_err_write "$1" &&
@@ -126,7 +113,7 @@ unbind() {                    # <pane> <marked: 1|""> <fg mark|""> <@panestate> 
 }
 
 # What one tick works from, set by scan_panes and read_jobs. lastsig, LT, idle and lasterr come
-# from the last step, through state_in; ME is the poller's pid, or once.
+# from the last tick, through state_in; ME is the poller's pid, or once.
 lastsig="" lasterr="" ME=""
 S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" S_CL="" S_SKIP=""
 S_PEND=""
@@ -429,13 +416,18 @@ tick() {
     return 0
 }
 
-# The state between steps, one record a line: its name, a tab, then its fields. Each title is the
-# last field of its record: tmux escapes a tab in it. state_in reads what the last step printed,
-# on stdin.
+# The state between ticks, one record a line: its name, a tab, then its fields. Each title is the
+# last field of its record: tmux escapes a tab in it. state_in reads what the last tick printed,
+# on stdin. takeon, the poller's first state, is what @cockpit_poll_err held as it started: a read
+# error of ours is one a poller before this one said, which this one takes on, so a good read
+# takes it back. Any other message is another writer's, with its own take-back (#1978), and the
+# poller's own it takes back itself.
 state_in() {
     local k a b
     while IFS=$T read -r k a b; do
         case $k in
+            takeon)
+                case $a in "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP") lasterr=$a ;; esac ;;
             lasterr) lasterr=$a ;;
             idle) idle=${a:-0} ;;
             sig) lastsig="$lastsig$a$T$b"$'\n' ;;
@@ -443,18 +435,12 @@ state_in() {
         esac
     done
 }
-# The state for the next step, on stdout: lasterr first, which the poller reads as a state, the
-# slot, a dir's option, its dir and clash message for its claim, and norec: what
-# the poller writes and says after a step that gives no state, E_STEP only into an empty
-# @cockpit_poll_err, as dmsg says it.
+# The state for the next tick, on stdout. lasterr comes first: the poller reads a run whose
+# output starts otherwise as one that gave no state. Its release takes back the read error in
+# lasterr.
 state_out() {
     local k l
     printf 'lasterr\t%s\nidle\t%s\n' "$lasterr" "$idle"
-    printf 'slot\t%s\ndiropt\t%s\ndir\t%s\nclash\t%s\n' "$SLOT" "$DIROPT" "$MYDIR" \
-        "${KEY:+$KEY_CLASH $KEY}"
-    poll_err_write "$E_STEP"
-    printf 'norec_if\t%s\nnorec_set\t%s\nnorec_say\t%s\n' "$POLL_ERR_EMPTY" "$REPLY" \
-        "$E_SAY $E_STEP"
     while IFS= read -r l; do
         [ -z "$l" ] || printf 'sig\t%s\n' "$l"
     done <<EOT
@@ -464,64 +450,13 @@ EOT
 }
 
 case ${1:-} in
-start)
-    # A read error the option holds is one a poller before this one said: this one takes it on,
-    # and a good read takes it back. Any other message is another writer's, with its own
-    # take-back (#1978).
-    lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-    case "$lasterr" in
-        "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM"|"$E_STEP") ;;
-        *) lasterr="" ;;
-    esac
-    state_out
-    exit 0
-    ;;
 tick)                         # <poller pid>|once
     ME=${2:-}
     state_in
-    # The poller has its slot and wake now, and its steps run: an E_CLAIM, E_WAKE or E_STEP taken
-    # on at start goes, before this tick's binds.
-    if [ "$ME" != once ]; then
-        case "$lasterr" in "$E_WAKE"|"$E_CLAIM"|"$E_STEP") poll_err "" ;; esac
-    fi
     rc=0
     tick || rc=1
     state_out
     exit "$rc"
-    ;;
-fail)                         # claim|wake|step
-    # A poller with no slot it could claim, or no wake, would leave the dir with no poller, or
-    # read only every @cockpit_bg_poll seconds. It says so and does not start, rather than poll
-    # on its tick alone. The message outlives it: the next poller takes it on at its start, and
-    # takes it back once its own slot and wake are made. step writes nothing: a start that gave no
-    # state takes its norec records from here.
-    state_in
-    case ${2:-} in
-        claim) poll_err "$E_CLAIM" ;;
-        wake) poll_err "$E_WAKE" ;;
-        step) ;;
-        *) exit 2 ;;
-    esac
-    lasterr=""
-    state_out
-    exit 0
-    ;;
-release)                      # <poller pid>
-    # Our own pid only (a later poller's stays). A dir refused for sharing this key (the claim,
-    # start_poller) may take the slot now, so that message goes, but only while the slot is still
-    # ours: a poller refused at its claim keeps the message it wrote (#1978). First, as the drop
-    # below empties the slot. Its own read error goes with it, on the same terms (#2009): another
-    # poller that fails the same way puts it back at its next failing tick (#1997). A drop that
-    # tmux refused leaves our pid in the slot: poll_alive reads it as no poller once we are gone,
-    # so the next claim takes the slot over.
-    state_in
-    case ${2:-} in ''|*[!0-9]*) exit 2 ;; esac
-    # The slot still ours: the guard of the take-backs and of the drop (tmux's equality format).
-    mine="#{==:#{$SLOT},$2}"
-    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "$mine"
-    [ -z "$lasterr" ] || poll_err_back "$lasterr" "$mine"
-    tmux if-shell -F "$mine" "set-option -gu $SLOT${KEY:+ ; set-option -gu $DIROPT}" 2>/dev/null
-    exit 0
     ;;
 *) exit 2 ;;
 esac

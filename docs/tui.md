@@ -3418,9 +3418,11 @@ note.
   login account <b> again`. Any other pick sets `@cockpit_bill <b>` and `@cockpit_bill_file
   <path>`, the path by `accounts_token::path_for`, unsets `@cockpit_bill_said`, and says `%N is
   billed to <b> through the account mod`. Both run as one tmux call and restart nothing.
-  `loaded` with any other pick whose token file `path_for` names is not a file
-  (`Path::is_file`, the token never read) restarts, with the reason `<b> has no setup-token file
-  at <path>` (`fleet::token_kept`), as the mod would refuse the bill at the pane's next prompt.
+  `loaded` with any other pick whose token file `path_for` names is refused by
+  `accounts_token::kept` (the token never read), the rule the mod asks through `accounts kept`,
+  restarts, with the reason `<b>'s setup-token file at <path> is refused: <why>`
+  (`fleet::token_kept`), in the words the mod gives, as the mod would refuse the bill at the pane's
+  next prompt.
   `held`, the account mod's mark when Claude Code's built-in guard keeps the pane's model requests
   from it (#2331, docs/mod.md), restarts with the reason `Claude Code's built-in guard keeps the
   account mod off this pane's model requests`. No mark restarts with the reason `its claude has not
@@ -3445,6 +3447,15 @@ note.
   `@cockpit_bill_said` to the words after the pane, on that pane alone. A pane that is not
   `%<digits>`, an account outside letters, digits, `_` and `-`, a why with a control character, or
   any other word prints the usage on stderr, exits 1 and writes nothing.
+- `cockpit-tui accounts kept <file>` prints one line on stdout and reads no account (#2334): the
+  token file's sig, `file|<mode>|<owner>|<size>|<inode>|<mtime>.<ns>`, links not followed, with exit
+  0, or why `accounts_token::refusal` refuses it, with exit 1. In order: a symbolic link, not a
+  regular file, an empty file, a mode but 600, another owner, a folder that is a symbolic link or no
+  folder, a folder mode but 700, another owner. A path that is not absolute, holds a control
+  character or cannot be read is `the file is missing or not reachable`. `agent-state token-kept
+  <file>` runs it for the account mod and hands on its line and exit. A board that `tui_state`
+  refuses, or that answers `kept` with the accounts usage as one older than the plugin, gets exit 3
+  and `stale_fix`'s line on stderr, and so does any other exit, with its first stderr line.
 - `acct-note` files no reading for a pane with `@cockpit_bill` set
   (`data::note_account_at`), as no run has shown whose allowance the status line reports then.
 - Auto mode's client line gains `, restarted: <why>` when the move took the restart. The
@@ -4024,7 +4035,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll-jobs | trace [%N|<session-id>] [--json|--otlp] | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll-jobs | trace [%N|<session-id>] [--json|--otlp] | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -4221,7 +4232,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
-| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick, and its start, failures and release, is one run of `scripts/agent-poll` with the poller's state on stdin and out; the timed layout save it runs as `layout save --auto timer`. A signal ends it by that signal, after release. And `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255) |
+| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick is one run of `scripts/agent-poll` with the poller's state on stdin and out. The rest is the poller's own: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`) and for a tick that gave no state (`E_STEP`), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release. And `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255) |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
