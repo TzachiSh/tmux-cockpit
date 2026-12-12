@@ -168,11 +168,20 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # cockpit.tmux's load hint lays out TUI_WHY with the plugin's folder and TUI_FIX, and prints REPLY
 # for 4, whose fix runs in no folder. install.sh's doctor rows put TUI_WHY and TUI_HOW in their
 # columns. tui-fetch's refused close puts TUI_WHY after the build it installed (#2205).
+# tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
+# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. The one
+# wording for both verbs it is asked: tui_refusal's 3 (--version) and the doctor's layout-save row
+# (layout every, #2255).
+tui_silent() {
+    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
+    TUI_HOW=$TUI_FIX
+    REPLY="$TUI_WHY: $TUI_HOW"
+}
 tui_refusal() {
     TUI_HOW=$TUI_FIX
     case ${1:-} in
         2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;
-        3) TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer --version within $TUI_BOUND s" ;;
+        3) tui_silent --version ;;
         4) TUI_WHY="$BOUND_MISS, so cockpit-tui at $COCKPIT_TUI_BIN was not asked --version"
            TUI_HOW=$BOUND_FIX ;;
         *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN" ;;

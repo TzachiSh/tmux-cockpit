@@ -503,8 +503,7 @@ set*\ @catppuccin_window_current_text\ *)
     # the row warns with its words: the board's rule, the one the poller runs. A board with no
     # layout every answers with layout's usage, which tui_stale reads as an older board's: the
     # row warns with stale_fix's line. One that gives no answer within TUI_BOUND, which bound ends
-    # with 124, is named by its path and the bound, with TUI_FIX, as tui_refusal names one silent
-    # on --version.
+    # with 124, warns with tui_silent's line, as tui_refusal's for one silent on --version.
     if ! tui_gate layout-save; then :
     elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
         case $lsave in
@@ -522,8 +521,8 @@ set*\ @catppuccin_window_current_text\ *)
                 stale_fix
                 lrow=warn lfix=$REPLY
             elif [ "$lrc" = 124 ]; then
-                lrow=warn lfix="cockpit-tui at $COCKPIT_TUI_BIN did not answer layout every"
-                lfix="$lfix within $TUI_BOUND s: $TUI_FIX"
+                tui_silent "layout every"
+                lrow=warn lfix=$REPLY
             elif [ "$lrc" != 0 ]; then
                 lrow=warn lfix=${lival#cockpit-tui: layout: }
             elif [ "$lival" = off ]; then
