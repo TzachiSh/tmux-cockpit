@@ -27495,6 +27495,35 @@ is "#2009: a poller that leaves takes back its own read error" "" \
    "$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
+# #2255: poll.rs's fail is a second copy of agent-poll's poll_err until the tick moves to
+# poll.rs (PR 3-b). Each copy, reached through its own entry, gets the same cases: its own text
+# held, another writer's text held, and none. With its own held it writes nothing and says nothing;
+# with another or none it writes its own and says it. The tick's text is E_CLAUDE (no claude), on
+# the marked agent view; the poller's is E_WAKE (no state folder), before its first tick.
+av_twin() {                   # <why> <held> <cmd...>: "<option after> <messages said>"
+    local why=$1 held=$2 n0 v; shift 2
+    if [ -n "$held" ]; then av_tm set-option -g @cockpit_poll_err "$held"
+    else av_tm set-option -gu @cockpit_poll_err; fi
+    n0=$(av_said "$why")
+    "$@" </dev/null >/dev/null 2>&1
+    v=$(av_tm show-option -gqv @cockpit_poll_err)
+    case $v in "$why") v=own ;; "$held") v=held ;; esac
+    printf '%s %s' "$v" "$(($(av_said "$why") - n0))"
+}
+av_twins() {                  # <why> <cmd...>: av_twin with its own text, another's, and none
+    local why=$1; shift
+    printf '%s,%s,%s' "$(av_twin "$why" "$why" "$@")" \
+        "$(av_twin "$why" "a message another writer left" "$@")" "$(av_twin "$why" "" "$@")"
+}
+AVWE="no wake FIFO for the poller in the state folder"
+is "#2255: poll.rs's fail puts back and says as agent-poll's poll_err does, case by case" \
+   "own 0,own 1,own 1|own 0,own 1,own 1" \
+   "$(av_twins "no claude on PATH" av_err "$AVE2" blocked.json)|$(av_twins "$AVWE" \
+       env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVE2" \
+       timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts")"
+av_tm set-option -gu @cockpit_poll_err
+unset -f av_twin av_twins
+unset AVWE
 unset -f av_said
 # #448: a read nobody is waiting on (the claude panes only changed) stays quiet about a missing
 # tool; with a marked agent view waiting, it is said (above).
