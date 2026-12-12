@@ -3634,8 +3634,7 @@ mod tests {
     #[test]
     fn a_bounded_child_given_null_has_dev_null_for_stderr() {
         let got = bounded_fd2(crate::panel::capture::ErrOut::Null);
-        let null = std::path::Path::new(std::path::MAIN_SEPARATOR_STR).join("dev").join("null");
-        assert_eq!(got, (format!("{}\n", null.display()), String::new()));
+        assert_eq!(got, ("/dev/null\n".to_string(), String::new()));
     }
 
     #[test]
