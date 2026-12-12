@@ -31674,6 +31674,13 @@ is "agent-state session runs the hook on TMUX_PANE, and review-gate's Stop launc
     "commits[1] tree[] ◆[]
 hook --abi $SSABI session $SSQ
 hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
+# #2112: a pane's own session hook (TMUX_PANE its pane, no pane argument) starts cockpit-tui once,
+# for hook session, which asks the launch gate itself. agent-state asks no launch before it.
+: > "$SSD/tui.log"
+printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit"}\n' $SSU1 |
+    env COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" TMUX_PANE="$SSQ" "$DIR/scripts/agent-state" session
+is "a pane's own session hook starts cockpit-tui once, for hook session, and asks no launch first (#2112)" \
+    "hook --abi $SSABI session $SSQ" "$(grep '^hook ' "$SSD/tui.log")"
 printf 'b\n' > "$SSR/new"; : > "$SSD/tui.log"
 COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
 is "a Stop that sets the pane's ◆ recounts it, and agent-state's gate asks launch again (#1992)" \
