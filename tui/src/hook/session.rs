@@ -1,29 +1,15 @@
-//! agent-state session and review-gate's Stop: the pane's session id, its folder and its
-//! transcript as pane options (#302, #312, #323, #1691, #1624). `session` takes all three from
-//! the payload of SessionStart, UserPromptSubmit and CwdChanged, typed by the event it names
-//! ([`super::event::read`], #2112), through the session plugin under the dispatcher
-//! ([`super::plugins`]), which reads and plans with [`READ`], [`had`], [`seen`] and [`calls`].
-//! `session-id` takes the id alone, from review-gate's Stop, with a reader of its own
-//! ([`seen_id`]) and its own read and writes ([`run`]), until S2a-2 of #2112. Every value is
+//! agent-state session and sub-reconcile: the pane's session id, its folder and its transcript as
+//! pane options (#302, #312, #323, #1691, #1624). `session` takes all three from the payload of
+//! SessionStart, UserPromptSubmit and CwdChanged, typed by the event it names
+//! ([`super::event::read`], #2112). `sub-reconcile` takes the id alone from Stop's. Both go through
+//! the session plugin under the dispatcher ([`super::plugins`]), which reads and plans with
+//! [`READ`], [`had`], [`seen`] and [`calls`]. Every value is
 //! untrusted: each is checked, then set with `set-option -p`, which expands no format, in a call
 //! of its own. The pane comes in TMUX_PANE, which each thin entry sets, and the verbs write on it
 //! only in a tmux pane, with TMUX set too ([`super::env::Env::tmux_pane`], #2069). A nested
 //! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
 use super::event::{Body, HookEvent};
 use std::path::Path;
-
-/// The payload bytes the edge reads for `session-id` ([`super::input::read`]'s bound): a key
-/// past them is not seen, and its old value stays (#308). `session` reads up to
-/// [`super::input::MAX`], as every typed verb does.
-pub const CAP: usize = 4096;
-
-/// Ends `session-id`'s read at a newline once the payload holds all three keys, as agent-state's
-/// `have_ids` did: a payload over several lines is read on until they are in, within [`CAP`].
-pub fn ids_in(p: &[u8]) -> bool {
-    ["\"session_id\"", "\"transcript_path\"", "\"cwd\""]
-        .iter()
-        .all(|k| find(p, k.as_bytes()).is_some())
-}
 
 /// What the hook takes from a payload, each value checked.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -43,19 +29,19 @@ pub struct Seen {
     pub launch: bool,
 }
 
-/// The ids and the folder in `ev`, `session`'s typed payload, under the config dir `config`
-/// ([`crate::data::config_dir_for`]). One of two readers of a payload's session id: the other is
-/// [`seen_id`], `session-id`'s, which S2a-2 of #2112 removes when Stop's save moves into the
-/// session plugin. Another event's body, which [`super::event::read`] never gives for `session`,
-/// sees nothing.
+/// The ids and the folder in `ev`, a typed payload, under the config dir `config`
+/// ([`crate::data::config_dir_for`]): the one reader of a payload's session id. A Stop gives the
+/// id alone (#1624), with no folder and no transcript, as review-gate's Stop saved it. Any other
+/// event's body sees nothing.
 pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
+    let sid = ev.head.session_id.filter(|s| crate::board::is_session_id(s)).map(str::to_string);
     let (cwd, new_cwd, tp, launch) = match &ev.body {
         Body::SessionStart(e) => (e.cwd, None, e.transcript_path, matches!(e.source, Some("startup" | "resume"))),
         Body::UserPromptSubmit(e) => (e.cwd, None, e.transcript_path, false),
         Body::CwdChanged(e) => (e.cwd, e.new_cwd, e.transcript_path, false),
+        Body::Stop(_) => return Seen { sid, ..Seen::default() },
         _ => return Seen::default(),
     };
-    let sid = ev.head.session_id.filter(|s| crate::board::is_session_id(s)).map(str::to_string);
     let dir = new_cwd
         .filter(|v| !v.is_empty())
         .or(cwd)
@@ -66,32 +52,6 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         crate::data::transcript::under(&root, t)?.to_str().map(str::to_string)
     });
     Seen { sid, dir, tp, launch }
-}
-
-/// The id alone in `p`, `session-id`'s payload as read: its own scan of the bytes, a second
-/// reader of a payload's session id beside [`seen`]'s typed one. S2a-2 of #2112 removes it, with
-/// the verb, when Stop's save moves into the session plugin.
-pub fn seen_id(p: &[u8]) -> Seen {
-    let sid = json_str(p, "session_id")
-        .and_then(|v| std::str::from_utf8(v).ok())
-        .filter(|s| crate::board::is_session_id(s))
-        .map(str::to_string);
-    Seen { sid, ..Seen::default() }
-}
-
-/// `"key":"value"` in `p`, raw, as lib/hook.sh's json_str took it: the first quoted string after
-/// the first colon after the key's first `"key"`. Not a JSON parser: an escaped quote inside the
-/// value ends it. A value with no closing quote, cut by [`CAP`], is none.
-fn json_str<'a>(p: &'a [u8], key: &str) -> Option<&'a [u8]> {
-    let k = format!("\"{key}\"");
-    let rest = &p[find(p, k.as_bytes())? + k.len()..];
-    let rest = &rest[rest.iter().position(|&b| b == b':')? + 1..];
-    let rest = &rest[rest.iter().position(|&b| b == b'"')? + 1..];
-    Some(&rest[..rest.iter().position(|&b| b == b'"')?])
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// The one read of the pane's options: the pane's own id, the id saved before, the folder the
@@ -133,8 +93,8 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
     })
 }
 
-/// The tmux calls, in order, for `seen` on `pane` after the read `had`. `full` is false for
-/// `session-id`: the id alone, with no folder and no record. `folder` names a folder the hook
+/// The tmux calls, in order, for `seen` on `pane` after the read `had`. `full` is false for a
+/// Stop: the id alone, with no folder and no record. `folder` names a folder the hook
 /// saw ([`crate::data::folder_name`] at the edge).
 ///
 /// - @cockpit_dir_before (#323), the folder as this session found it, which SessionEnd's `off`
@@ -196,25 +156,6 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     c
 }
 
-/// `session-id` at the edge, `s` what its payload holds: the pane's read, then the id's writes.
-/// No pane, as out of a tmux pane, a failed or cut read, or a read of no pane, as of one that is
-/// gone, writes nothing: the next hook does. A write that fails is dropped, as a hook's write
-/// always was. S2a-2 of #2112 removes it with the verb.
-pub fn run(s: &Seen, pane: Option<&str>) -> Result<(), String> {
-    let Some(pane) = pane else { return Ok(()) };
-    let Some(h) = crate::data::tmux(&["display-message", "-p", "-t", pane, READ])
-        .as_deref()
-        .and_then(|o| had(o, pane))
-    else {
-        return Ok(());
-    };
-    let folder = |d: &str| crate::data::folder_name(d, s.tp.as_deref());
-    for c in calls(pane, s, &h, false, &folder) {
-        crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,60 +178,23 @@ mod tests {
         Tmp(t)
     }
 
-    #[test]
-    fn json_str_takes_the_first_quoted_value_after_the_key() {
-        let p = br#"{"session_id":"abc","transcript_path": "/t/x.jsonl"}"#;
-        assert_eq!(json_str(p, "session_id"), Some(&b"abc"[..]));
-        assert_eq!(json_str(p, "transcript_path"), Some(&b"/t/x.jsonl"[..]));
-        assert_eq!(json_str(br#"{"a":"x\"y"}"#, "a"), Some(&b"x\\"[..]), "an escaped quote ends it");
-        assert_eq!(json_str(br#"{"a":"cut"#, "a"), None, "no closing quote");
-        assert_eq!(json_str(br#"{"b":"x"}"#, "a"), None);
-    }
-
     /// `session`'s payload `p` typed ([`super::super::event::read`]), then what [`seen`] takes.
     fn typed(p: &str, config: Option<&Path>) -> Seen {
         let ev = super::super::event::read(super::super::Verb::Session, p.as_bytes()).expect("the payload types");
         seen(&ev, config)
     }
 
-    /// What the edge reads for `session-id`: the payload's first [`CAP`] bytes, up to the newline
-    /// after the ids.
-    fn capped(p: Vec<u8>) -> Vec<u8> {
-        super::super::input::read(
-            std::io::Cursor::new(p),
-            super::super::input::WAIT,
-            CAP,
-            super::super::input::End::Line(ids_in),
-        )
-    }
-
-    #[test]
-    fn a_payload_over_several_lines_is_read_up_to_the_newline_after_the_ids() {
-        let ids = format!("{{\"session_id\":\"{ID}\",\n\"transcript_path\":\"/t\",\n\"cwd\":\"/\"}}");
-        let got = capped(format!("{ids}\n{{\"cwd\":\"/x\"}}\n").into_bytes());
-        assert_eq!(String::from_utf8_lossy(&got), ids);
-        assert_eq!(seen_id(&got).sid.as_deref(), Some(ID));
-    }
-
-    #[test]
-    fn the_ids_count_only_within_the_cap() {
-        let mut p = br#"{"prompt":""#.to_vec();
-        p.resize(CAP, b'x');
-        p.extend_from_slice(format!(r#"","session_id":"{ID}"}}"#).as_bytes());
-        assert_eq!(seen_id(&capped(p)).sid, None);
-        let at = format!(r#"{{"session_id":"{ID}""#);
-        let mut p = vec![b' '; CAP - at.len()];
-        p.extend_from_slice(at.as_bytes());
-        assert_eq!(seen_id(&capped(p.clone())).sid.as_deref(), Some(ID), "its quote at the last byte");
-        p.insert(0, b' ');
-        assert_eq!(seen_id(&capped(p)).sid, None, "its quote one byte past");
+    /// A Stop's payload `p` typed, as `sub-reconcile` reads it, then what [`seen`] takes.
+    fn stopped(p: &str, config: Option<&Path>) -> Seen {
+        let ev = super::super::event::read(super::super::Verb::SubReconcile, p.as_bytes()).expect("the payload types");
+        seen(&ev, config)
     }
 
     /// #1624: an id with a control byte inside is no session id, and nothing strips it first.
     #[test]
     fn an_id_with_a_control_byte_is_refused() {
         let p = format!("{{\"session_id\":\"{}\u{1}{}\"}}", &ID[..10], &ID[10..]);
-        assert_eq!(seen_id(p.as_bytes()).sid, None);
+        assert_eq!(stopped(&p, None).sid, None);
     }
 
     #[test]
@@ -469,11 +373,11 @@ mod tests {
         );
     }
 
-    /// #1624: `session-id` sees the id alone in a payload that also holds a folder and a
-    /// transcript under the projects dir: [`calls`] writes whatever [`seen_id`] holds.
+    /// #1624: a Stop sees the id alone in a payload that also holds a folder and a transcript
+    /// under the projects dir: [`calls`] writes whatever [`seen`] holds.
     #[test]
-    fn session_id_sees_the_id_alone() {
-        let t = tmp("session-id");
+    fn a_stop_sees_the_id_alone() {
+        let t = tmp("stop");
         std::fs::create_dir_all(t.0.join("projects/-p")).unwrap();
         let tp = t.0.join(format!("projects/-p/{ID}.jsonl"));
         std::fs::write(&tp, "").unwrap();
@@ -484,7 +388,7 @@ mod tests {
         let all = typed(&p, Some(&t.0));
         assert_eq!((all.dir.as_deref(), all.tp.is_some()), (Some("/"), true), "session sees all three");
         assert_eq!(
-            seen_id(p.as_bytes()),
+            stopped(&p.replace("UserPromptSubmit", "Stop"), Some(&t.0)),
             Seen {
                 sid: Some(ID.into()),
                 ..Seen::default()
@@ -492,9 +396,9 @@ mod tests {
         );
     }
 
-    /// review-gate's Stop: the id alone, with no folder and no record of one.
+    /// A Stop: the id alone, with no folder and no record of one.
     #[test]
-    fn session_id_saves_the_id_alone() {
+    fn a_stop_saves_the_id_alone() {
         let s = Seen {
             sid: Some(ID.into()),
             ..Seen::default()

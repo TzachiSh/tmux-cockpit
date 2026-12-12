@@ -1,11 +1,12 @@
-//! session (#302, #312, #1624, #2112): the plugin of agent-state's `session`, which keeps the
-//! pane's session id, its folder and its transcript as pane options. Its grants are the pane's
-//! options on SessionStart, UserPromptSubmit and CwdChanged. It names one pane read,
+//! session (#302, #312, #1624, #2112): the plugin of agent-state's `session` and of Stop's
+//! `sub-reconcile`, which keeps the pane's session id, its folder and its transcript as pane
+//! options. Its grants are the pane's options on SessionStart, UserPromptSubmit, CwdChanged and
+//! Stop, which saves the id alone, as review-gate's Stop did (#1624). It names one pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed, came back cut or is of no pane, as of
 //! one that is gone, is its fault, so the trace line names it and nothing is written (#2112, S2
 //! plan section 7). No older value stands in for it.
-use crate::hook::event::{Event, HookEvent};
+use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
 
@@ -16,6 +17,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::SessionStart, matcher: None, caps: PANE },
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: PANE },
     Grant { event: Event::CwdChanged, matcher: None, caps: PANE },
+    Grant { event: Event::Stop, matcher: None, caps: PANE },
 ];
 
 /// The plugin, with no state of its own.
@@ -41,9 +43,46 @@ impl Plugin for Session {
         let had = cx.said.and_then(|o| session::had(o, pane)).ok_or(())?;
         let seen = session::seen(ev, cx.config);
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());
+        let full = !matches!(ev.body, Body::Stop(_));
         Ok(Effects {
-            tmux: session::calls(pane, &seen, &had, true, &folder),
+            tmux: session::calls(pane, &seen, &had, full, &folder),
             ..Effects::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hook::{Verb, event};
+
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    /// #2112: a Stop through `sub-reconcile` saves a new id alone, as review-gate's Stop did
+    /// (#1624). The old transcript and start folder go, the bump runs, and the payload's folder
+    /// and transcript are not written. Nor is @cockpit_dir_before, which the pane lacks.
+    #[test]
+    fn a_stop_saves_a_new_id_alone_with_no_record() {
+        let p = format!(
+            r#"{{"session_id":"{ID}","transcript_path":"/t/x.jsonl","cwd":"/","hook_event_name":"Stop","stop_hook_active":false}}"#
+        );
+        let ev = event::read(Verb::SubReconcile, p.as_bytes()).expect("the payload types");
+        let cx = Ctx {
+            now: 0,
+            pane: Some("%1"),
+            config: None,
+            said: Some("%1\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
+        };
+        let fx = Session.on(&ev, &cx).expect("a whole read");
+        let got: Vec<String> = fx.tmux.iter().map(|c| c.join(" ")).collect();
+        assert_eq!(
+            got,
+            [
+                "set-option -pu -t %1 @cockpit_transcript",
+                "set-option -pu -t %1 @cockpit_resume_dir",
+                format!("set-option -p -t %1 @cockpit_session {ID}").as_str(),
+                "run-shell -C #{@cockpit_layout_bump}",
+            ]
+        );
     }
 }

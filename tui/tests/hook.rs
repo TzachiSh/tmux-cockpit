@@ -48,6 +48,15 @@ fn a_verb_this_binary_lacks_is_refused_on_the_right_abi() {
     assert!(err.contains("no verb running"), "{err}");
 }
 
+/// #2112: review-gate's `session-id` is gone. Stop's id is the session plugin's, under
+/// `sub-reconcile`, so the binary has no such verb.
+#[test]
+fn session_id_is_a_verb_this_binary_lacks() {
+    let (code, out, err) = bin(&["--abi", &ABI.to_string(), "session-id"]);
+    assert_eq!((code, out.as_str()), (Some(3), ""));
+    assert!(err.contains("no verb session-id"), "{err}");
+}
+
 #[test]
 fn a_sub_verb_takes_no_argument() {
     let (code, out, err) = bin(&["--abi", &ABI.to_string(), "sub-start", "x"]);
