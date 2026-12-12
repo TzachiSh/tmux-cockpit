@@ -25950,7 +25950,7 @@ av_once blocked.json >/dev/null; av_once blocked.json >/dev/null
 : > "$AVSETS"; av_once blocked.json >/dev/null
 is "a poll that changes nothing writes nothing" "0" "$(wc -l < "$AVSETS" | tr -d ' ')"
 av_tm set-hook -gu after-set-option
-# Without claude: no write, and no error. The read is cockpit-tui poll-jobs' (#2255), so a PATH
+# Without claude: no write, and no error. The read is the poller's own (#2255), so a PATH
 # with claude and no jq or timeout writes. Its claude prints the answer and needs nothing more.
 AVMIN=$(mktmpd); AVMIN3=$(mktmpd)
 for c in env bash sleep cat; do
@@ -37868,12 +37868,12 @@ fi
 
 echo "== the bounded reads end by their bounds, and with no timeout on PATH run nothing and say so (#746, #2154) =="
 # agent-state's Stop payload (10 s) and workdir_ask (3 s) run under timeout (#746), and
-# agent-poll's claude agents read is cockpit-tui poll-jobs', under its own 5 s deadline (#2255). On
+# the poller's claude agents read is its own, under its own 5 s deadline (#2255). On
 # the suite's PATH the stdin read gets a writer that sends neither a newline nor EOF, and the two
 # commands a fake that never answers: each must end at its bound, and rc 124 from the outer cap is
 # a read with no bound. $NT/bin holds every command but timeout, where bound runs nothing (#2154):
 # each site here says so in its own words and ends at once, and the board and claude log each call,
-# so one that ran anyway shows. agent-poll, as a marked pane waits on its read, still reads claude
+# so one that ran anyway shows. The poller, as a marked pane waits on its read, still reads claude
 # there and ends it by its own deadline. A 125 that timeout passes on from its command is no
 # missing timeout: bound gives it back as 1. Every run starts at once, each capped from outside. A
 # log path comes in by an environment variable, so no script the block writes holds a path (#893).

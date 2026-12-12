@@ -7,12 +7,12 @@
 
 mod tick;
 
-use crate::data::agents::{all_digits, claude_agents};
+use crate::data::agents::all_digits;
 use crate::data::{global_option, tmux, tmux_said, tmux_set};
 use crate::out;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
@@ -24,47 +24,8 @@ use std::time::Duration;
 /// poller's tick (#746).
 const DEADLINE: Duration = Duration::from_secs(5);
 
-/// Exit codes agent-poll reads, each its own `@cockpit_poll_err` text there (E_CLAUDE, E_FAIL and
-/// E_JSON). Any other code, as an older binary's 2 for an unknown verb, is its E_TUI.
-const NO_CLAUDE: i32 = 3;
-const FAILED: i32 = 4;
-const BAD_JSON: i32 = 5;
-
 /// The chars of a job's name a bind keeps.
 const NAME_MAX: usize = 120;
-
-/// `cockpit-tui poll-jobs`: stdin holds one `<pane> TAB <marker's session id>` line per pane
-/// whose screen shows a marker, and stdout gets [`jobs`]'s lines. 0 with the lines, NO_CLAUDE
-/// when no claude is on PATH, FAILED when claude could not run, exited non-zero or ran past
-/// DEADLINE, BAD_JSON when its answer is no JSON array of objects. 2 for an argument.
-pub fn jobs_main(args: &[String]) -> i32 {
-    if !args.is_empty() {
-        out::err_line("cockpit-tui poll-jobs: takes no argument");
-        return 2;
-    }
-    let mut panes = String::new();
-    if let Err(e) = std::io::stdin().read_to_string(&mut panes) {
-        out::err_line(format_args!("cockpit-tui poll-jobs: cannot read the panes on stdin: {e}"));
-        return 2;
-    }
-    let answer = match claude_agents(true, DEADLINE) {
-        Ok(a) => a,
-        Err(e) if e.kind() == ErrorKind::NotFound => return NO_CLAUDE,
-        Err(_) => return FAILED,
-    };
-    let Some(json) = answer.out.filter(|_| answer.ok) else {
-        return FAILED;
-    };
-    match jobs(&json, &panes) {
-        Some(j) => {
-            for l in j.lines() {
-                out::line(l);
-            }
-            0
-        }
-        None => BAD_JSON,
-    }
-}
 
 /// What [`jobs`] reads: the worst state of every background job, the name of the first blocked
 /// one, and the binds.
@@ -81,20 +42,6 @@ struct Bind {
     state: String,
     sid: String,
     name: String,
-}
-
-impl Jobs {
-    /// The lines `poll-jobs` prints: `W <worst> <name>`, then `M <pane> <id> <state> .<sessionId>
-    /// <name>` a bind, the "." keeping an empty sessionId a field.
-    fn lines(&self) -> Vec<String> {
-        let mut l = vec![format!("W\t{}\t{}", self.worst, self.wname)];
-        l.extend(
-            self.binds
-                .iter()
-                .map(|b| format!("M\t{}\t{}\t{}\t.{}\t{}", b.pane, b.id, b.state, b.sid, b.name)),
-        );
-        l
-    }
 }
 
 /// One background job as a bind names it.
@@ -705,8 +652,17 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
+    /// [`jobs`]'s answer as lines: `W <worst> <name>`, then `M <pane> <id> <state> .<sessionId>
+    /// <name>` a bind, the "." keeping an empty sessionId a field.
     fn run(json: &str, panes: &str) -> Option<Vec<String>> {
-        jobs(json.as_bytes(), panes).map(|j| j.lines())
+        let j = jobs(json.as_bytes(), panes)?;
+        let mut l = vec![format!("W\t{}\t{}", j.worst, j.wname)];
+        l.extend(
+            j.binds
+                .iter()
+                .map(|b| format!("M\t{}\t{}\t{}\t.{}\t{}", b.pane, b.id, b.state, b.sid, b.name)),
+        );
+        Some(l)
     }
 
     fn job(id: &str, state: &str, name: &str, sid: &str) -> String {
