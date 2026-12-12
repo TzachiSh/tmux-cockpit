@@ -7483,6 +7483,16 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
        "1|1" "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -E '\] layout-save +' |
           grep -cF -- 'cockpit-tui is older than the plugin: run make tui')"
+    # One that gives no answer to layout every within TUI_BOUND: bound ends it with 124, and the row
+    # names the board, the bound and TUI_FIX, not empty words.
+    printf '#!/bin/sh\n[ "$1 $2" != "layout every" ] || exec sleep 30\nexec %s "$@"\n' \
+        "$(tq "$COCKPIT_TUI_BIN")" > "$DC/slow-every"
+    chmod +x "$DC/slow-every"
+    dcout=$(COCKPIT_TUI_BIN="$DC/slow-every" dc "$DCP")
+    is "#2255: no answer to layout every in time: a warn layout-save row that says so" \
+       "1|1" "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -E '\] layout-save +' |
+          grep -cF -- "cockpit-tui at $DC/slow-every did not answer layout every within 2 s")"
     # A save the binary itself makes on this server records itself: the round trip through
     # tmux, tabs and all. The server has no cockpit loaded, and a kept count of 0 refuses any
     # save that gets that far, so this one fails.
@@ -26581,6 +26591,16 @@ av_tm set-option -g @cockpit_bg_poll off
 av_start; AVC=$AVPID AVCS=$AVPS
 av_wait "av_gone \$AVC" || av_kill "$AVC"; wait "$AVC" 2>/dev/null
 is "@cockpit_bg_poll off: the poller never publishes" "" "$(av_pub)"
+# Started with off, the poller ends at its interval read: no start, so no read of
+# @cockpit_poll_err, no slot and no tick. Its tmux calls are logged as the sweeps block counts them.
+AVOT="$AVREC/off.trace"; : > "$AVOT"
+"${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVOT" \
+    AV_JSON="$AVF/done.json" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+    </dev/null >/dev/null 2>&1
+AVRC=$?
+is "...and, started with off, reads the interval once: no start, no slot and no tick" "0|1|0" \
+   "$AVRC|$(av_tickn "$AVOT")|$(grep -c '@cockpit_poll_' "$AVOT")"
+unset AVOT AVRC
 av_tm kill-server >/dev/null 2>&1
 fi
 

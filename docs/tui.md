@@ -5067,8 +5067,9 @@ on top.
   `@cockpit_layout_interval is '<value>': minutes from 1 to 999999, or off`. The one rule is
   `layout::every` in the binary (#2255). The poller runs it in-process, and the doctor asks
   `cockpit-tui layout every <value>`, which prints the seconds between saves or `off`, and
-  refuses any other value with those words. The timer runs only in the poller: with
-  `@cockpit_bg_poll off` only the event and exit saves run, as with
+  refuses any other value with those words. A board that gives no answer to it within
+  `TUI_BOUND` (2 s) gets a warn row that names it and the bound. The timer runs only in the
+  poller: with `@cockpit_bg_poll off` only the event and exit saves run, as with
   `@cockpit_layout_interval off`, and the doctor's row says so.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
