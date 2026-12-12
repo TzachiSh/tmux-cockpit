@@ -63,7 +63,7 @@ pub struct Facts {
     pub sid: String,
     pub title: String,
     pub tui: String,
-    /// #460: (`@cockpit_job_name`, `@cockpit_job`), the background job agent-poll
+    /// #460: (`@cockpit_job_name`, `@cockpit_job`), the background job the poller
     /// bound this viewer pane to; `None` when unbound
     pub job: Option<(String, String)>,
     /// the review dir, its pinned count and its delivered count; `None` when absent
@@ -314,7 +314,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         agent: row.is_some(),
         tui: tui_row(f[12]),
         job: match (clean(f[13]), clean(f[14]).trim().to_string()) {
-            // agent-poll sets both in one call: a name with no id is no bind
+            // the poller sets both in one call: a name with no id is no bind
             (id, name) if !name.is_empty() && !id.is_empty() => Some((name, id)),
             _ => None,
         },

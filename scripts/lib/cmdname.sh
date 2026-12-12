@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Sourced, never run. Builtins only, bash 3.2 safe: agent-poll loads it and calls
-# it once per pane on every tick, and tmux-review for each live session it reads (#1658).
+# Sourced, never run. Builtins only, bash 3.2 safe: tmux-review loads it and calls
+# it for each live session it reads (#1658).
 
 # A command name as the agent tests read it: the last path part, without its
 # leading dashes. Sets CMD_BASE, so a loop over panes forks nothing. The shell
 # twin of cmd_base in tui/src/data.rs (#799). Case is left to each caller's
-# pattern: version_cmd's holds no letter, and agent-poll's claude_cmd spells out
-# both cases.
+# pattern: version_cmd's holds no letter.
 cmd_base() {
     CMD_BASE=${1##*/}
     CMD_BASE=${CMD_BASE#"${CMD_BASE%%[!-]*}"}

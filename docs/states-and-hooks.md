@@ -637,8 +637,8 @@ its libs (above): the worker's
 parent chain ends at a supervisor shared by every job, so a walk to a pane would
 write to whichever viewer started the supervisor. That stays.
 
-Instead `scripts/agent-poll` reads `claude agents --json --all`, the supported way to
-read job state from outside, and writes each pane through `agent-state poll`. A job's
+Instead the poller (tui/src/poll/tick.rs) reads `claude agents --json --all`, the supported
+way to read job state from outside, and writes each pane through `agent-state poll`. A job's
 `state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
 `error`, `working` to `running`, `done` to `done`; anything else is idle.
 
@@ -796,7 +796,7 @@ runs only when it can matter:
 
 A box with no background job, or with `claude` panes whose markers do not change, pays those
 reads, one `capture-pane` call when it has `claude` panes, and nothing else. The read is
-`cockpit-tui poll-jobs` (tui/src/poll.rs): it runs `claude agents --json --all` under its own
+the poller's own (tui/src/poll/tick.rs): it runs `claude agents --json --all` under a
 5 s deadline and applies the bind rule, so the poller needs no `jq` and no `timeout` (#2255). A
 read nobody waits on that cannot run, with no `claude` on the server's PATH, says nothing; one a
 marked pane waits on is said once in `@cockpit_poll_err`. `install.sh --check` warns with it on
@@ -810,9 +810,6 @@ its `poller` row while it is set, and points here (#1738).
   waits on. The poller also says it once in a message.
 - `claude agents gave unreadable json`: its output was not a list the poller could read. The
   poller also says it once in a message.
-- `cockpit-tui could not read the jobs`: `cockpit-tui poll-jobs` exited with a code it never
-  gives for a read, as a binary older than the poller does for a verb it lacks (#2255). Run
-  `make tui`. The poller also says it once in a message.
 - `tmux could not read the claude panes' screens`: the one `capture-pane` call that reads the
   job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
   next good read takes it back. The poller also says it once in a message.
@@ -824,9 +821,6 @@ its `poller` row while it is set, and points here (#1738).
   `poll`, or one that gave no answer in time (#2255). Run `make tui` for the binary case. The
   poller does not start and says so once in a message. A failed tmux read also gives tmux's words
   on stderr.
-- `a step of the poller gave no state`: a tick of the poller, one run of `scripts/agent-poll`,
-  printed no state: it could not load the libraries, or a signal ended it alone (#2255). The
-  poller leaves, after its release, and says so once in a message, only into an empty option.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
@@ -845,18 +839,16 @@ cause end, and only while the option holds that exact text, so no writer takes b
   another writer's message (#1997). So a read error whose cause lasts comes back at the next
   failing tick when another poller takes the same text back, by a good read or by leaving, a dir
   poller that took on the default poller's at its start among them. One left by a poller killed
-  with no release stays until a poller started later takes it on and reads well. A poller whose
-  first tick gives no state takes back the one it took on at its start as it leaves, while the
-  option still holds it, and its E_STEP goes in its place. Another writer's message it took on
-  stays, and its E_STEP is only said. A read error is said only while a pane waits on a read, a
-  marked agent view or a bound pane, so it also goes at the first tick where none waits, whether
-  that tick reads or not (#2272). One whose cause lasts is said again when a pane waits once more.
+  with no release stays until a poller started later takes it on and reads well. A read error
+  is said only while a pane waits on a read, a marked agent view or a bound pane, so it also
+  goes at the first tick where none waits, whether that tick reads or not (#2272). One whose
+  cause lasts is said again when a pane waits once more.
 - `no wake FIFO for the poller in the state folder` and `cockpit-tui could not claim the slot for
   the poller` stay when their poller leaves. The next poller takes either on at its start, and
   takes it back once it has its own slot and wake. One that fails the same way puts it back, not
   said again.
-- `a step of the poller gave no state` stays when its poller leaves. The next poller takes it on
-  at its start, and takes it back once it has its own slot and wake, as for the two above.
+- `a step of the poller gave no state` and `cockpit-tui could not read the jobs`, which only a
+  poller before #2255 wrote, stay: no poller now writes either, so none takes them back.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
 - The control character's message goes at the first sweep that finds no pane marked
@@ -949,19 +941,19 @@ stdout is the status line, which takes no word from it (scripts/agent-context), 
     clears them (`:569`).
   - `scripts/agent-state:647-649`, the unmark guards: a cut leaves the agent view mark, or
     `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:646`) it keeps
-    `@cockpit_fg`, which the poller reads only as set or unset (`scripts/agent-poll:82`).
-    The poller drops it once the pane runs no agent (`scripts/agent-poll:176`), and the
+    `@cockpit_fg`, which the poller reads only as set or unset (`tui/src/poll/tick.rs:35`).
+    The poller drops it once the pane runs no agent (`tui/src/poll/tick.rs:207`), and the
     next session's start writes a new one (`scripts/agent-state:629`).
-  - `tui/src/poll.rs:475` and `:725`, the poller slot's claim and release: a
+  - `tui/src/poll.rs:416` and `:620`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
-    poller's slot. That poller exits at its next tick (`scripts/agent-poll:386`), and the next
+    poller's slot. That poller exits at its next tick (`tui/src/poll/tick.rs:131`), and the next
     hook starts one if none runs.
   - `scripts/lib/hook.sh:344`, the stale poller sweep, and `:212` and `:202`, `POLL_ERR_EMPTY`
     and `poll_err_is`, the empty slot's test and the compare of every take-back of
     `@cockpit_poll_err`: a cut skips an unset that the next sweep makes, or a scrub message that
     the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
     sets again. A read error taken back so comes back at its poller's next failing tick, through
-    its put-back (`scripts/agent-poll:67`), which a cut skips until the tick after.
+    its put-back (`tui/src/poll.rs:383`), which a cut skips until the tick after.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
   - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
@@ -984,7 +976,7 @@ stdout is the status line, which takes no word from it (scripts/agent-context), 
   A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tmux a \; b`
   call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
   line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So agent-state's
-  last call carries `-q` on each set at the top of its lists, agent-poll's unbind unsets
+  last call carries `-q` on each set at the top of its lists, the poller's unbind unsets
   `@cockpit_job` last, and mark_agentview (`scripts/lib/hook.sh`) sets the pane's `@cockpit_cfg`
   last. These stay as they are:
   - `scripts/agent-state:574` and `:554`, the state itself: a cut on `@panestate`'s own name
@@ -1000,7 +992,7 @@ stdout is the status line, which takes no word from it (scripts/agent-context), 
   - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. A foreground session's screen shows no job marker, so the poller's next tick
     takes the bind off.
-  - `tui/src/poll.rs:725` and `scripts/agent-poll:357`, the slot's release and a job's bind:
+  - `tui/src/poll.rs:620` and `tui/src/poll/tick.rs:316`, the slot's release and a job's bind:
     the next claim clears a dead pid, and the next tick compares the bind and sets it again.
   - `scripts/lib/hook.sh:344` and `:369`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
