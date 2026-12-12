@@ -26247,7 +26247,7 @@ is "a bound pane whose marker shows again by the last rescan keeps its job" \
    "aa|alpha|running|" "$(avj "$AVRP")"
 av_nth 7
 is "a bound pane with no marker through all 6 scans loses its job" "|||" "$(avj "$AVRP")"
-is "...after 6 scans, the 5 waits" "6|" "$(av_scans)"
+is "...6 scans in all: the first and 5 rescans" "6|" "$(av_scans)"
 av_nth 1
 is "a pane with a marker is not scanned again" "aa|1|" "$(avo @cockpit_job "$AVRP")|$(av_scans)"
 AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "claude agents"

@@ -247,11 +247,11 @@ pub fn poll_main(args: &[String]) -> i32 {
         .unwrap_or_default();
     let slot = format!("{SLOT}{}", if key.is_empty() { "" } else { "_" }) + &key;
     // A message the option holds may be one a poller before this one said: this one takes it on, so
-    // it does not say it again, and takes it back once it no longer holds. Its own (E_WAKE, E_CLAIM)
-    // go once its slot and wake are made (run). A read error (READ_ERRS) goes to the tick, which
-    // takes it back at a good read. Another writer's message, with its own take-back, it leaves
-    // (#1978), and so does a text only an older poller wrote. A read that fails says why on stderr and reads as unset, as the interval read
-    // does: the poller starts and takes nothing on.
+    // it does not say it again, and takes it back once it no longer holds. Its own (E_WAKE,
+    // E_CLAIM) go once its slot and wake are made (run). A read error (READ_ERRS) goes to the tick,
+    // which takes it back at a good read. Another writer's message, with its own take-back, it
+    // leaves (#1978), and so does a text only an older poller wrote. A read that fails says why on
+    // stderr and reads as unset, as the interval read does: the poller starts and takes nothing on.
     let held = global_option("@cockpit_poll_err").unwrap_or_else(|e| {
         said(e);
         String::new()

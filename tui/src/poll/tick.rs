@@ -433,7 +433,7 @@ fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{job_seen, job_state, list_title, pane_fmt, sig_news};
+    use super::{RETRY, job_seen, job_state, list_title, pane_fmt, sig_news};
 
     /// lib/job.sh's job_mark for `id`.
     fn mark(id: &str) -> String {
@@ -525,5 +525,11 @@ mod tests {
         assert_eq!(f.split('\t').count(), 13);
         assert_eq!(f.split('\t').nth(10), Some("#{@cockpit_poll_pid_7}"));
         assert!(f.ends_with("\t#{pane_title}"));
+    }
+
+    /// The rescans' waits, which no row reads: a row sees only how many scans a tick made.
+    #[test]
+    fn the_rescans_wait_50_50_100_200_400_ms() {
+        assert_eq!(RETRY, [50, 50, 100, 200, 400]);
     }
 }
