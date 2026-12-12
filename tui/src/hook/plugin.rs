@@ -4,7 +4,7 @@
 //! and wake use, and [`Cap::Context`] is session's (AGENTS.md check 5). `@cockpit_plugin_<name>`
 //! switches a plugin ([`Switch`]): `off` does not run it, and `observe` runs it under
 //! [`Cap::Observe`], so none of its writes is kept, its wake is dropped, and so is its title
-//! (#2119, #2255, #2112). The trace line names either switch ([`super::trace`]).
+//! (#2119, #2255, #2112). The trace line names either switch ([`mod@super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;

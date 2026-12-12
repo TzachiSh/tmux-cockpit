@@ -15,7 +15,7 @@
 //! and drops it on any other (#2112), shows its stderr's first line on an exit 1 (#1986), says
 //! nothing on an exit 4, and returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns,
 //! and this side never offers it a 2. Nothing goes to stdout but `--abi`'s number and the
-//! dispatcher's one hook output, the session's title that a grant kept ([`dispatch`], #2112).
+//! dispatcher's one hook output, the session's title that a grant kept ([`mod@dispatch`], #2112).
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds,
 //! [`mod@env`] reads the environment once, the writes are planned with no IO, and [`apply`] makes

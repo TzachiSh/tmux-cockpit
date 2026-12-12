@@ -8,7 +8,7 @@
 //! plan section 7). No older value stands in for it.
 //!
 //! On UserPromptSubmit it also titles a session that has no custom title, from the prompt's first
-//! three words ([`title`], #2112), under [`Cap::Context`]. Claude Code sends `session_title`
+//! three words ([`mod@title`], #2112), under [`Cap::Context`]. Claude Code sends `session_title`
 //! "when the session has a custom title" (<https://code.claude.com/docs/en/hooks>,
 //! "UserPromptSubmit input"), and a title a hook sets is one: `sessionTitle` "Sets the session
 //! title, with the same effect as `/rename`" ("SessionStart decision control"). So a prompt that

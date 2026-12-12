@@ -166,7 +166,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error. Last, a title
-/// a grant kept is printed on `out`, the call's one hook output ([`print`], #2112). `start` is
+/// a grant kept is printed on `out`, the call's one hook output ([`print()`], #2112). `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. The line's `tmux_calls` counts the pane writes it is written before.
 pub fn sub(
