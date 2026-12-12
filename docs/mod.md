@@ -746,8 +746,8 @@ it runs the hook and binds the id the hook hands up, is what the real-session
 slot for #1583 measures.
 `tests/send.test.ts` runs the send tool against a stub registration, store,
 process run and delivery. `tests/account.test.ts` runs the account mod against
-a stub tmux, `stat`, `id`, token file, store and network, with made-up
-tokens, so no request leaves the machine.
+a stub tmux, `agent-state` (its marks and `token-kept`), token file, store and
+network, with made-up tokens, so no request leaves the machine.
 CI does not run these, since it has no Claude Code. They run by hand, and after
 a Claude Code upgrade.
 
