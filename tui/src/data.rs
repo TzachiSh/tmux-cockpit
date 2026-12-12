@@ -3005,6 +3005,21 @@ mod tests {
         assert_eq!(ps[1].pm, "clean", "a dir with facts keeps them while its refresh runs");
     }
 
+    /// #2363: a read whose scans all land goes on at once, never waiting out
+    /// [`GIT_WAIT`]: ten reads that each scan three dirs take well under ten of it.
+    #[test]
+    fn git_a_read_ends_once_its_scans_land() {
+        let dirs: Vec<String> = (0..3).map(|i| format!("/r/{i}")).collect();
+        let mut ps: Vec<Pane> = (0..3).map(|i| pane(&format!("%{i}"), State::Running)).collect();
+        let (mut c, t0, n) = (GitCache::default(), Instant::now(), Arc::new(AtomicUsize::new(0)));
+        for s in 0..10 {
+            fill_git_at(&mut c, &mut ps, &dirs, t0 + GIT_TTL * 2 * s, &counted(&n));
+        }
+        let took = t0.elapsed();
+        assert_eq!(n.load(SeqCst), 30, "each read scans the three dirs");
+        assert!(took < GIT_WAIT * 5, "ten reads took {took:?}");
+    }
+
     /// #2363: while a dir's scan runs, a later read starts no second scan of it.
     #[test]
     fn git_a_dir_in_flight_is_not_scanned_again() {
