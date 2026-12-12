@@ -218,19 +218,33 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
     plain && !socket && (std::env::var_os("TMUX").is_some() || !folder)
 }
 
-/// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing.
+/// #2364: how long [`tmux_on`] waits for tmux. tmux answers a list-panes in ms, the board shows
+/// "tmux is not answering" once a read has taken `HUNG` (board.rs), 3 s, and a read waits up to
+/// [`GIT_WAIT`], 1 s, for its git scans: 2 s here and `GIT_WAIT` fit under the card. Past 2 s
+/// the server is stuck, not slow.
+const TMUX_WAIT: Duration = Duration::from_secs(2);
+
+/// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing. It runs
+/// under [`bounded`](crate::panel::capture::bounded) for up to [`TMUX_WAIT`]. Past that the
+/// client is killed with its group, tui.log gets the command's first word and no more of its
+/// argv, and the call fails, as for a server that is gone. A write tmux took before the kill
+/// still lands: the caller sees it as failed.
 fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
+    use crate::panel::capture::{ErrOut, bounded, ended};
     let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
-    let out = Command::new(prog)
-        .args(&c[1..])
-        .args(args)
-        .output()
-        .map_err(|_| UNREACHABLE.to_string())?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    let mut cmd = Command::new(prog);
+    cmd.args(&c[1..]).args(args);
+    let g = bounded(cmd, ErrOut::Piped).map_err(|_| UNREACHABLE.to_string())?;
+    let Some((st, out, err)) = ended(g, Instant::now() + TMUX_WAIT) else {
+        let secs = TMUX_WAIT.as_secs();
+        log(&format!("tmux {} did not answer in {secs} s, killed", args.first().unwrap_or(&"")));
+        return Err(format!("tmux did not answer in {secs} s"));
+    };
+    if st.success() {
+        return Ok(String::from_utf8_lossy(&out).into_owned());
     }
-    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    Err(match out.status.code() {
+    let said = String::from_utf8_lossy(&err).trim().to_string();
+    Err(match st.code() {
         _ if !said.is_empty() => said,
         Some(code) => format!("tmux exited {code}"),
         None => "tmux was killed by a signal".into(),
@@ -3542,6 +3556,92 @@ mod tests {
             tmux_on(&["/nonexistent/tmux".to_string()], &[]),
             Err("tmux is not reachable".into())
         );
+    }
+
+    /// `tmux_on` on `c` and `args`, on a thread of its own: a wait with no end fails the test at
+    /// [`TMUX_WAIT`] and a margin rather than hang it.
+    fn tmux_on_bounded(c: Vec<String>, args: Vec<String>) -> Result<Result<String, String>, mpsc::RecvTimeoutError> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let _ = tx.send(tmux_on(&c, &args));
+        });
+        rx.recv_timeout(TMUX_WAIT + Duration::from_millis(1500))
+    }
+
+    /// #2364: a tmux that does not answer in 2 s fails the call with the words that say so, no
+    /// sooner than that.
+    #[test]
+    fn a_tmux_silent_past_its_wait_fails_the_call() {
+        let t0 = Instant::now();
+        let got = tmux_on_bounded(vec!["sh".into(), "-c".into(), "exec sleep 10".into()], vec![]);
+        let took = t0.elapsed();
+        assert_eq!(got, Ok(Err("tmux did not answer in 2 s".into())), "after {took:?}");
+        assert!(took >= TMUX_WAIT, "it ended after {took:?}");
+    }
+
+    /// #2364: the call past its wait is killed with its group: the stand-in and the sleep it
+    /// started are both gone. Each pid counts as alive only while its /proc comm names what the
+    /// stand-in started and it is no zombie, and only such a sleep is signalled.
+    #[test]
+    fn a_tmux_silent_past_its_wait_is_killed_with_its_group() {
+        let f = std::env::temp_dir().join(format!("cockpit-tmuxwait-{}", std::process::id()));
+        let _ = std::fs::remove_file(&f);
+        let script = "echo $$ >> \"$1\"; sleep 10 & echo $! >> \"$1\"; wait";
+        let c = ["sh", "-c", script, "sh"].map(String::from).to_vec();
+        let got = tmux_on_bounded(c, vec![f.display().to_string()]);
+        let pids = std::fs::read_to_string(&f).unwrap_or_default();
+        let _ = std::fs::remove_file(&f);
+        assert_eq!(got, Ok(Err("tmux did not answer in 2 s".into())));
+        let runs_as = |pid: &str, name: &str| {
+            let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == name);
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+            comm && stat.is_ok_and(|s| s.rsplit(") ").next().is_some_and(|t| !t.starts_with('Z')))
+        };
+        // up to 1 s for each to go: a killed process is reaped by whoever adopted it
+        let goes = |p: &str, n: &str| {
+            (0..200).any(|_| {
+                let live = runs_as(p, n);
+                if live {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                !live
+            })
+        };
+        let left: Vec<(&str, &str)> = pids.lines().zip(["sh", "sleep"]).filter(|&(p, n)| !goes(p, n)).collect();
+        for &(p, n) in &left {
+            if n == "sleep" && runs_as(p, n) {
+                let _ = Command::new("kill").arg(p).status();
+            }
+        }
+        assert_eq!((pids.lines().count(), left), (2, vec![]), "{pids:?}");
+    }
+
+    /// A child of [`bounded`](crate::panel::capture::bounded) given `err`: what its fd 2 is, as
+    /// readlink reads it in the child, and the stderr [`ended`](crate::panel::capture::ended)
+    /// hands back. The child also says "said" on its stderr.
+    fn bounded_fd2(err: crate::panel::capture::ErrOut) -> (String, String) {
+        use crate::panel::capture::{bounded, ended};
+        let mut c = Command::new("sh");
+        c.args(["-c", "readlink /proc/self/fd/2; echo said >&2"]);
+        let g = bounded(c, err).expect("sh starts");
+        let (st, out, said) = ended(g, Instant::now() + Duration::from_secs(10)).expect("sh ends in 10 s");
+        assert!(st.success(), "{st:?}");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (text(&out), text(&said))
+    }
+
+    #[test]
+    fn a_bounded_child_given_null_has_dev_null_for_stderr() {
+        let got = bounded_fd2(crate::panel::capture::ErrOut::Null);
+        assert_eq!(got, ("/dev/null\n".to_string(), String::new()));
+    }
+
+    #[test]
+    fn a_bounded_child_given_piped_hands_its_stderr_back() {
+        let (fd2, said) = bounded_fd2(crate::panel::capture::ErrOut::Piped);
+        assert!(fd2.starts_with("pipe:["), "fd 2 is {fd2:?}");
+        assert_eq!(said, "said\n");
     }
 
     #[test]

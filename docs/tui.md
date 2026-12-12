@@ -335,7 +335,7 @@ and `workdir --set` from a folder set by hand, which `agent-state dir` and `Sess
 | variable | does |
 |----------|------|
 | `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout, except `layout restore`'s, which then goes nowhere |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037` |
+| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037`. Each call waits up to 2 s (`TMUX_WAIT`, #2364): past that the client is killed with its process group and the call fails as for a server that is gone, and `COCKPIT_LOG` gets `tmux <command> did not answer in 2 s, killed`, the command's first word and no more of its argv. A write tmux took before the kill still lands, though its caller sees it fail |
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value (#1089): a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
 | `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel` and `scripts/tm`'s accounts picker set it by `tui_log` (`scripts/lib/xdg.sh`): to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and `tui_log` makes its folder. With neither, each refuses to start the binary |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`); a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
@@ -3745,10 +3745,14 @@ sits centred; on a narrow board it wraps, never cuts.
 ```
 
 **tmux not answering**, in two stages, never an instant blank screen. A read
-that fails, or none arriving for 3 s (a hung tmux fails nothing, it blocks),
-keeps the last-known tiles and the header carries `· stale 34s`, counted from
-the last good read. After 30 s or three consecutive failures this card covers
-the grid; `^L` asks again:
+that fails, or none arriving for 3 s, keeps the last-known tiles and the header
+carries `· stale 34s`, counted from the last good read. A tmux call that does
+not answer in 2 s (`TMUX_WAIT`, #2364) is killed and fails its read, so a tmux
+that is hung when a read starts fails it at 2 s, and the reader is free for the
+next one. The tile previews still have no limit: the same worker reads them
+right after the panes, through `run_raw` in board.rs (#2369). A tmux that hangs
+after its list-panes answered holds the worker until it answers. After 30 s
+or three consecutive failures this card covers the grid; `^L` asks again:
 
 ```
 ╭ board · stale 34s ─────────────────────────────────────────╮
@@ -3762,8 +3766,8 @@ the grid; `^L` asks again:
 ```
 
 When no read has worked since the board opened, there is no age and no tile
-to vouch for. The card comes as soon as the first read fails, or after 3 s if
-it hangs, and says only that:
+to vouch for. The card comes as soon as the first read fails, at 2 s for a hung
+tmux, or after 3 s if the read hangs elsewhere, and says only that:
 
 ```
 ╭ board ─────────────────────────────────────────────────────╮
@@ -4274,7 +4278,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
-| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states through `scripts/agent-state poll`. The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
+| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states through `scripts/agent-state poll`. The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`, and `E_PID` for the wake's read of the server pid, #2364), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2, with `hook_run` passing the binary's stdout on to its caller's after an exit 0 alone, which agent-context sends to /dev/null as its own stdout is the status line, where the dispatcher prints the one hook output a grant kept, the session's title (#2112). Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and to the session plugin's title at a prompt of a session with no custom title, the prompt's first three words (`hook::title`, #2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
@@ -4933,7 +4937,7 @@ facts it had; one with none yet reads `git slow`, with an empty `loc` and no
 branch cell. The scan is never killed: its facts land at a later read, and no
 second scan of that folder starts while it runs. The board shows "tmux is not
 answering" once a read has taken 3 s, so the wait leaves the tmux part of the
-read 2 s.
+read 2 s, the most each tmux call waits (`TMUX_WAIT`, #2364).
 
 **Where the facts come from.** `data/fleet.rs`, on a thread of its own that the
 fetch starts. One scan per distinct folder however many panes share it, at most

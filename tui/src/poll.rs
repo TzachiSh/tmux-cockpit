@@ -8,7 +8,7 @@
 mod tick;
 
 use crate::data::agents::all_digits;
-use crate::data::{global_option, tmux, tmux_said, tmux_set};
+use crate::data::{global_option, tmux_said, tmux_set};
 use crate::out;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
@@ -170,6 +170,9 @@ const DIR_OPT: &str = "@cockpit_poll_dir";
 /// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/states-and-hooks.md).
 /// lib/hook.sh's E_CLAIM, which start_poller writes, and E_SAY are the shell's one copy.
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
+/// The wake's read of the tmux server's pid failed (#2364): tmux said why, or gave no answer in
+/// `TMUX_WAIT` (data.rs).
+const E_PID: &str = "tmux gave the poller no server pid";
 const E_CLAIM: &str = "cockpit-tui could not claim the slot for the poller";
 /// The read errors a tick takes on and takes back ([`tick`]).
 const E_CLAUDE: &str = "no claude on PATH";
@@ -248,7 +251,7 @@ pub fn poll_main(args: &[String]) -> i32 {
     let slot = format!("{SLOT}{}", if key.is_empty() { "" } else { "_" }) + &key;
     // A message the option holds may be one a poller before this one said: this one takes it on, so
     // it does not say it again, and takes it back once it no longer holds. Its own (E_WAKE,
-    // E_CLAIM) go once its slot and wake are made (run). A read error (READ_ERRS) goes to the tick,
+    // E_PID, E_CLAIM) go once its slot and wake are made (run). A read error (READ_ERRS) goes to the tick,
     // which takes it back at a good read. Another writer's message, with its own take-back, it
     // leaves (#1978), and so does a text only an older poller wrote. A read that fails says why on
     // stderr and reads as unset, as the interval read does: the poller starts and takes nothing on.
@@ -371,7 +374,7 @@ fn err_say(why: &str) {
 
 /// @cockpit_poll_err's one rule for the poller's own texts: `why`, or "" for none, where `held` is
 /// the text of this poller's it holds, the one it took on at its start or wrote last. Why the
-/// poller does not start (E_CLAIM, E_WAKE): a poller with no slot or no wake would leave the dir
+/// poller does not start (E_CLAIM, E_WAKE, E_PID): a poller with no slot or no wake would leave the dir
 /// with no poller, or read only on its tick. A tick's read error ([`tick`]). The message outlives
 /// its poller: the next one takes it on, and takes it back once it no longer holds. The same text
 /// as `held` goes back only into an empty option, unsaid: the poller before this one said it, and
@@ -435,22 +438,26 @@ fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool,
 
 /// The poller's wake FIFO ([`crate::push::wake_make`]) for this server and `key`, open read and
 /// write, so neither the open nor a poke waits for the other end. Made after the claim: a FIFO of
-/// this name is then a dead poller's. Err with why when a step fails.
-fn wake_open(key: &str) -> Result<(PathBuf, File), String> {
+/// this name is then a dead poller's. When a step fails, Err holds the text for
+/// @cockpit_poll_err and the line to say: [`E_PID`] with tmux's words when the read of the
+/// server's pid fails, [`E_WAKE`] when a step in the state folder does.
+fn wake_open(key: &str) -> Result<(PathBuf, File), (&'static str, String)> {
     let state = std::env::var("XDG_STATE_HOME").ok();
     let home = std::env::var("HOME").ok();
-    let root = crate::msg::state_root(state.as_deref(), home.as_deref())?;
-    let server = tmux(&["display-message", "-p", "#{pid}"]).unwrap_or_default();
+    let no_fifo = |e: String| (E_WAKE, format!("no wake FIFO: {e}"));
+    let root = crate::msg::state_root(state.as_deref(), home.as_deref()).map_err(no_fifo)?;
+    let no_pid = |e: String| (E_PID, format!("no tmux server pid: {e}"));
+    let server = tmux_said(&["display-message", "-p", "#{pid}"]).map_err(no_pid)?;
     let server = server.trim_end_matches('\n');
     if !all_digits(server) {
-        return Err("no tmux server pid".to_string());
+        return Err(no_pid(format!("[{server}]")));
     }
-    let f = crate::push::wake_make(&root.join("wake"), server, key)?;
+    let f = crate::push::wake_make(&root.join("wake"), server, key).map_err(no_fifo)?;
     match OpenOptions::new().read(true).write(true).open(&f) {
         Ok(file) => Ok((f, file)),
         Err(e) => {
             let _ = fs::remove_file(&f);
-            Err(format!("cannot open {}: {e}", f.display()))
+            Err(no_fifo(format!("cannot open {}: {e}", f.display())))
         }
     }
 }
@@ -521,7 +528,7 @@ impl Poller {
         if stopped() {
             return;
         }
-        let own = if [E_WAKE, E_CLAIM].contains(&held) { held } else { "" };
+        let own = if [E_WAKE, E_PID, E_CLAIM].contains(&held) { held } else { "" };
         let dir = self.dir.as_ref().map(|(o, d, c)| (o.as_str(), d.as_str(), c.as_str()));
         match claim(&self.me, &self.slot, dir) {
             Ok(true) => {}
@@ -537,14 +544,14 @@ impl Poller {
         }
         match wake_open(&self.key) {
             Ok(w) => self.wake = Some(w),
-            Err(e) => {
-                said(format_args!("no wake FIFO: {e}"));
-                err(E_WAKE, own);
+            Err((why, e)) => {
+                said(e);
+                err(why, own);
                 return;
             }
         }
-        // The slot and the wake are made: an E_CLAIM or E_WAKE taken on goes, before the first
-        // tick's binds. The tick keeps neither.
+        // The slot and the wake are made: an E_CLAIM, E_WAKE or E_PID taken on goes, before the first
+        // tick's binds. The tick keeps none of them.
         err("", own);
         let me = self.me.clone();
         while !stopped() {

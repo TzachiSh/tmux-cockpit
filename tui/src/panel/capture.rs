@@ -235,10 +235,12 @@ impl std::fmt::Debug for Repo {
     }
 }
 
-/// A child started by [`bounded`], and its stdout once that closes.
+/// A child started by [`bounded`], its stdout once that closes, and its stderr
+/// once that closes when the caller piped it.
 pub(crate) struct Git {
     child: Child,
     out: Receiver<Vec<u8>>,
+    err: Option<Receiver<Vec<u8>>>,
 }
 
 /// Every call's flags past gitsafe's: no colour, whatever the user's or the
@@ -264,13 +266,27 @@ pub(crate) fn spawn_git(dir: &str, extra: &[String], args: &[&str]) -> Option<Gi
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "");
-    bounded(c).ok()
+    bounded(c, ErrOut::Null).ok()
 }
 
-/// `c` started with no stdin and no stderr, in its own process group so a
-/// timeout kills what it forked, its stdout read on a thread of its own.
-pub(crate) fn bounded(mut c: Command) -> std::io::Result<Git> {
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+/// Where [`bounded`] sends a child's stderr. Each caller names one, so none
+/// leaves it at Command's default, the caller's own stderr (#2364).
+pub(crate) enum ErrOut {
+    /// Read on a thread of its own, and handed back by [`ended`].
+    Piped,
+    /// Thrown away.
+    Null,
+}
+
+/// `c` started with no stdin, in its own process group so a timeout kills
+/// what it forked, its stdout read on a thread of its own, its stderr where
+/// `err` says.
+pub(crate) fn bounded(mut c: Command, err: ErrOut) -> std::io::Result<Git> {
+    let to = match err {
+        ErrOut::Piped => Stdio::piped(),
+        ErrOut::Null => Stdio::null(),
+    };
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(to).process_group(0);
     // The panel quitting mid-block takes its git calls with it.
     {
         let parent = std::process::id() as libc::pid_t;
@@ -287,14 +303,21 @@ pub(crate) fn bounded(mut c: Command) -> std::io::Result<Git> {
         }
     }
     let mut child = c.spawn()?;
-    let mut stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout pipe"))?;
-    let (tx, out) = channel();
+    let stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout pipe"))?;
+    let out = drain(stdout);
+    let err = child.stderr.take().map(drain);
+    Ok(Git { child, out, err })
+}
+
+/// What `r` gives until it closes, read on a thread of its own.
+fn drain(mut r: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut b = Vec::new();
-        let _ = stdout.read_to_end(&mut b);
+        let _ = r.read_to_end(&mut b);
         let _ = tx.send(b);
     });
-    Ok(Git { child, out })
+    rx
 }
 
 /// A call dropped unfinished, on an early return say, is killed with its group.
@@ -333,23 +356,28 @@ pub(crate) fn wait(g: Option<Git>, end: Instant) -> Ran {
         return Ran::Failed(None);
     };
     match ended(g, end) {
-        Some((st, b)) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
-        Some((st, _)) => Ran::Failed(st.code()),
+        Some((st, b, _)) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Some((st, _, _)) => Ran::Failed(st.code()),
         None => Ran::TimedOut,
     }
 }
 
-/// How `g` ended by `end`: its exit status and its stdout, whatever the exit
-/// (#1862). `None` when it did not exit by then, killed with its group. Prints
-/// nothing.
-pub(crate) fn ended(mut g: Git, end: Instant) -> Option<(ExitStatus, Vec<u8>)> {
-    let Ok(b) = g.out.recv_timeout(end.saturating_duration_since(Instant::now())) else {
+/// How `g` ended by `end`: its exit status, its stdout and its stderr (empty
+/// when not piped), whatever the exit (#1862). `None` when it did not exit by
+/// then, killed with its group. Prints nothing.
+pub(crate) fn ended(mut g: Git, end: Instant) -> Option<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    let left = || end.saturating_duration_since(Instant::now());
+    let Ok(b) = g.out.recv_timeout(left()) else {
         return None; // g dropped: the kill
+    };
+    let e = match &g.err {
+        Some(err) => err.recv_timeout(left()).ok()?, // None drops g: the kill
+        None => vec![],
     };
     // stdout closed is not exited: wait out what is left of the budget
     loop {
         match g.child.try_wait() {
-            Ok(Some(st)) => return Some((st, b)),
+            Ok(Some(st)) => return Some((st, b, e)),
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(1)),
             _ => return None, // g dropped: the kill
         }

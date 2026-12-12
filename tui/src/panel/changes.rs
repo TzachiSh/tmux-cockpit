@@ -423,7 +423,7 @@ impl Gh {
         if let Some(p) = &self.path {
             c.env("PATH", p);
         }
-        capture::bounded(c)
+        capture::bounded(c, capture::ErrOut::Null)
     }
 }
 
