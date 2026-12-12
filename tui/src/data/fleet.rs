@@ -1,7 +1,9 @@
 //! The board's per-agent git facts (#253): which repo each pane works in, its
-//! branch and its diff stat. Runs on the fetch thread, never on the render path.
-//! One diff scan per distinct repo root however many panes share it, at most
-//! `PARALLEL` git processes in flight (the old `COCKPIT_FLEET_PARALLEL=8`).
+//! branch and its diff stat. Runs on a thread the fetch starts, never on the
+//! render path. [`scan`] makes one diff scan per distinct repo root among the
+//! paths it is given, at most `PARALLEL` git processes in flight (the old
+//! `COCKPIT_FLEET_PARALLEL=8`). The board gives it one folder per call, so a
+//! slow repo holds up no other (#2363).
 use super::gitsafe::{git, tree_stat};
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,6 +23,12 @@ pub type Facts = (String, String, String);
 /// whether it is a linked worktree, then are not known, so the row names no
 /// repo and no branch, and no diff scan runs for it.
 pub const UNRESOLVED: &str = "unresolved";
+
+/// The `±` string, and the stat the row shows, of a folder with no facts yet
+/// whose scan was still running when the read stopped waiting for it, after
+/// `GIT_WAIT` in data.rs (#2363). Its loc and root are empty, so the row names
+/// no repo and no branch until the scan lands at a later read.
+pub const GIT_SLOW: &str = "git slow";
 
 /// What one scan found, and how many diff scans it took to find it.
 pub struct Scan {
@@ -115,11 +123,14 @@ pub(crate) fn probe(p: &str) -> Option<(String, String, Option<String>)> {
 }
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
-/// [`UNRESOLVED`], or `?N new` when untracked files are all there is. `pm` is
-/// `Pane.pm`.
+/// [`UNRESOLVED`], [`GIT_SLOW`], or `?N new` when untracked files are all
+/// there is. `pm` is `Pane.pm`.
 pub fn stat_text(loc: &str, pm: &str) -> String {
     if pm == UNRESOLVED {
         return UNRESOLVED.into();
+    }
+    if pm == GIT_SLOW {
+        return GIT_SLOW.into();
     }
     if loc.is_empty() {
         return "no repo".into();
@@ -228,6 +239,11 @@ mod tests {
         assert_eq!(t("r⑂main", "+4 -0  ?3 new"), "+4 -0 ?3 new");
         assert_eq!(t("r⑂main", ""), "?");
         assert_eq!(t("", UNRESOLVED), "unresolved", "#2094: no loc, and not no repo");
+    }
+
+    #[test]
+    fn a_folder_whose_scan_outlived_the_wait_reads_git_slow() {
+        assert_eq!(stat_text("", GIT_SLOW), "git slow", "#2363: no loc, and not no repo");
     }
 
     #[test]

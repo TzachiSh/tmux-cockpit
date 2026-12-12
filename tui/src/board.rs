@@ -2258,13 +2258,14 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 /// `repo⑂branch · wt name` (#312) and narrows in steps: the repo goes, then
 /// the worktree name is cut to at least one character, then it goes, then the
 /// branch. Any other row's branch cell is `⑂branch`, and a row with no loc,
-/// `no repo` or [`facts::UNRESOLVED`] (#2094), has none. The facts come off
-/// `Pane`, filled on the fetch thread by `data::fleet`: nothing here forks.
+/// `no repo`, [`facts::UNRESOLVED`] (#2094) or [`facts::GIT_SLOW`] (#2363), has
+/// none. The facts come off `Pane`, filled on the fetch thread by
+/// `data::fleet`: nothing here forks.
 pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'static>> {
     let g = &th.g;
     let stat = facts::stat_text(&p.loc, &p.pm);
     let stat_c = match stat.as_str() {
-        "clean" | "no repo" | "?" | facts::UNRESOLVED => th.meta,
+        "clean" | "no repo" | "?" | facts::UNRESOLVED | facts::GIT_SLOW => th.meta,
         _ => th.running,
     };
     let mut left = room as usize;

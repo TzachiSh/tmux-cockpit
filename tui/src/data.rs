@@ -24,6 +24,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::process::Command;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Claude Code's config dir for the variables `cfg`, CLAUDE_CONFIG_DIR, and `home`, HOME: `cfg`
@@ -1169,6 +1170,16 @@ const GIT_TTL: Duration = Duration::from_secs(10);
 /// gap. The flip waits for the gap to pass, so a burst of flips costs one fetch.
 const GIT_FLIP_GAP: Duration = Duration::from_secs(3);
 
+/// #2363: how long a read waits for the git scans it starts. A normal scan
+/// takes well under a second (gitsafe's `STALE`), and the board shows "tmux is
+/// not answering" once a read has taken `HUNG` (board.rs), 3 s: 1 s leaves the
+/// tmux part of the read 2 s. A scan still running then lands at a later read.
+const GIT_WAIT: Duration = Duration::from_secs(1);
+
+/// What [`fill_git_at`] asks for the facts of some dirs: [`fleet::scan`]'s, or a
+/// test's fake. Shared with the thread the scans run on.
+type GitScan = Arc<dyn Fn(&[String]) -> HashMap<String, fleet::Facts> + Send + Sync>;
+
 struct GitEntry {
     at: Instant,
     /// when the entry expires: [`GIT_TTL`] after a refetch, a spread of
@@ -1187,6 +1198,11 @@ struct GitCache {
     seen: HashMap<String, State>,
     /// dirs met for the first time so far, the jitter's salt
     firsts: u64,
+    /// dirs whose scan has started and not been taken from `landed` yet
+    flight: HashSet<String>,
+    /// facts the scan threads found, by path, until a read takes them; the
+    /// condvar wakes a read waiting on them
+    landed: Arc<(Mutex<HashMap<String, fleet::Facts>>, Condvar)>,
 }
 
 thread_local! {
@@ -1211,22 +1227,25 @@ fn first_life(path: &str, n: u64) -> Duration {
 fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
     // the tree each pane works in (#253, #452, #1343)
     let dirs: Vec<String> = dirs.iter().map(|c| workdir::choose(c).dir).collect();
-    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), &|m| fleet::scan(m).facts));
+    let scan: GitScan = Arc::new(|m: &[String]| fleet::scan(m).facts);
+    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), &scan));
 }
 
 /// [`fill_git`] at time `now`, asking `scan` for the dirs that need facts. An
 /// entry is refetched when it is past its `due`, or when a pane in it changed
 /// state and the entry is at least [`GIT_FLIP_GAP`] old. Nothing else is
-/// refetched, so no entry is ever older than [`GIT_TTL`] plus one tick: the
-/// unstaged edits and untracked files of the diff stat show up within the
-/// same bound as before the stagger.
-fn fill_git_at(
-    c: &mut GitCache,
-    ps: &mut [Pane],
-    dirs: &[String],
-    now: Instant,
-    scan: &dyn Fn(&[String]) -> HashMap<String, fleet::Facts>,
-) {
+/// refetched, so no entry is older than [`GIT_TTL`] plus one tick plus the time
+/// its refresh scan takes: an entry stays until that scan lands. gitsafe's git
+/// has no time limit, so a git that hangs keeps the old facts on the row for
+/// as long as it hangs, with nothing to mark them.
+///
+/// #2363: one slow repo holds up no read. The scans run on a thread of their
+/// own, one dir per call of `scan`, and the read waits for the ones it started
+/// up to [`GIT_WAIT`]. A dir whose scan is still running then keeps what it
+/// had, and one with no facts yet reads [`fleet::GIT_SLOW`]. That scan is never
+/// killed: its facts land at a later read, and no second scan of the dir starts
+/// while it runs.
+fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant, scan: &GitScan) {
     for (p, d) in ps.iter().zip(dirs) {
         if c.seen.get(&p.id) != Some(&p.state)
             && let Some(e) = c.facts.get_mut(d)
@@ -1238,24 +1257,53 @@ fn fill_git_at(
     let mut missing: Vec<String> = dirs
         .iter()
         .filter(|d| {
-            c.facts
-                .get(*d)
-                .is_none_or(|e| now >= e.due || (e.flip && now.duration_since(e.at) >= GIT_FLIP_GAP))
+            !c.flight.contains(*d)
+                && c.facts
+                    .get(*d)
+                    .is_none_or(|e| now >= e.due || (e.flip && now.duration_since(e.at) >= GIT_FLIP_GAP))
         })
         .cloned()
         .collect();
     missing.sort();
     missing.dedup();
-    // one scan per distinct root, in parallel, however many dirs share it
-    let mut found = scan(&missing);
-    for d in missing {
+    c.flight.extend(missing.iter().cloned());
+    if !missing.is_empty() {
+        let (todo, scan, landed) = (missing.clone(), Arc::clone(scan), Arc::clone(&c.landed));
+        // one dir per call, so a slow one holds up no other; at most PARALLEL per
+        // read, and one per dir across reads
+        std::thread::spawn(move || {
+            fleet::par_map(&todo, |d| {
+                let facts = scan(std::slice::from_ref(d)).remove(d).unwrap_or_default();
+                landed.0.lock().unwrap().insert(d.clone(), facts);
+                landed.1.notify_all();
+            });
+        });
+    }
+    let until = Instant::now() + GIT_WAIT;
+    let landed = Arc::clone(&c.landed);
+    let found = {
+        let (lock, cv) = &*landed;
+        let mut got = lock.lock().unwrap();
+        while missing.iter().any(|d| !got.contains_key(d)) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            got = cv.wait_timeout(got, left).unwrap().0;
+        }
+        let mut found: Vec<(String, fleet::Facts)> = std::mem::take(&mut *got).into_iter().collect();
+        // in path order, as the jitter's salt counts arrivals
+        found.sort();
+        found
+    };
+    for (d, facts) in found {
+        c.flight.remove(&d);
         let life = if c.facts.contains_key(&d) {
             GIT_TTL
         } else {
             c.firsts += 1;
             first_life(&d, c.firsts)
         };
-        let facts = found.remove(&d).unwrap_or_default();
         c.facts.insert(
             d,
             GitEntry {
@@ -1269,8 +1317,11 @@ fn fill_git_at(
     let used: HashSet<&String> = dirs.iter().collect();
     c.facts.retain(|d, _| used.contains(d));
     for (p, d) in ps.iter_mut().zip(dirs) {
-        let (loc, pm, root) = &c.facts[d].facts;
-        (p.loc, p.pm, p.root, p.dir) = (loc.clone(), pm.clone(), root.clone(), d.clone());
+        (p.loc, p.pm, p.root) = match c.facts.get(d) {
+            Some(e) => e.facts.clone(),
+            None => (String::new(), fleet::GIT_SLOW.into(), String::new()),
+        };
+        p.dir = d.clone();
     }
 }
 
@@ -2612,6 +2663,8 @@ pub mod branches;
 mod tests {
     use super::*;
     use serde_json::Value;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::mpsc;
 
     /// tmux answers `display-message -t` for a pane that is not there with an empty line and
     /// exit 0 (its `-t` may fail quietly), so the pane's own id says whether it answered.
@@ -2795,11 +2848,12 @@ mod tests {
     }
 
     /// A scan that answers each path with itself as its root and counts the paths asked.
-    fn counted(n: &std::cell::Cell<usize>) -> impl Fn(&[String]) -> HashMap<String, fleet::Facts> + '_ {
-        move |m| {
-            n.set(n.get() + m.len());
+    fn counted(n: &Arc<AtomicUsize>) -> GitScan {
+        let n = Arc::clone(n);
+        Arc::new(move |m: &[String]| {
+            n.fetch_add(m.len(), SeqCst);
             m.iter().map(|d| (d.clone(), ("loc".into(), "clean".into(), d.clone()))).collect()
-        }
+        })
     }
 
     /// 50 dirs met in one tick must not all expire in one tick: over 30 s of
@@ -2810,13 +2864,13 @@ mod tests {
         let dirs: Vec<String> = (0..50).map(|i| format!("/r/{i}")).collect();
         let mut ps: Vec<Pane> = (0..50).map(|i| pane(&format!("%{i}"), State::Running)).collect();
         let (mut c, t0) = (GitCache::default(), Instant::now());
-        let (n, mut last) = (std::cell::Cell::new(0), HashMap::new());
+        let (n, mut last) = (Arc::new(AtomicUsize::new(0)), HashMap::new());
         let (mut worst_tick, mut worst_gap) = (0, 0);
         for s in 0..=30u64 {
-            let (before, now) = (n.get(), t0 + Duration::from_secs(s));
+            let (before, now) = (n.load(SeqCst), t0 + Duration::from_secs(s));
             fill_git_at(&mut c, &mut ps, &dirs, now, &counted(&n));
             if s > 0 {
-                worst_tick = worst_tick.max(n.get() - before); // tick 0 is the cold fetch of all 50
+                worst_tick = worst_tick.max(n.load(SeqCst) - before); // tick 0 is the cold fetch of all 50
             }
             for d in dirs.iter().filter(|d| c.facts[*d].at == now) {
                 worst_gap = worst_gap.max(s - last.insert(d, s).unwrap_or(s));
@@ -2845,7 +2899,7 @@ mod tests {
         let dir = d.display().to_string();
         let mut ps = vec![pane("%1", State::Running)];
         let (mut c, t0) = (GitCache::default(), Instant::now());
-        let real = |m: &[String]| fleet::scan(m).facts;
+        let real: GitScan = Arc::new(|m: &[String]| fleet::scan(m).facts);
         fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), t0, &real);
         assert_eq!(ps[0].pm, "clean");
         // past the first (jittered) expiry, so the 10 s period is what is tested
@@ -2869,24 +2923,118 @@ mod tests {
     fn git_state_flips_debounce_to_one_fetch_per_dir() {
         let dirs = vec!["/r/a".to_string(), "/r/a".to_string()];
         let mut ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
-        let (mut c, t0, n) = (GitCache::default(), Instant::now(), std::cell::Cell::new(0));
+        let (mut c, t0, n) = (GitCache::default(), Instant::now(), Arc::new(AtomicUsize::new(0)));
         let ms = |m| t0 + Duration::from_millis(m);
         fill_git_at(&mut c, &mut ps, &dirs, ms(0), &counted(&n));
-        assert_eq!(n.get(), 1, "two panes, one dir, one fetch");
+        assert_eq!(n.load(SeqCst), 1, "two panes, one dir, one fetch");
         c.facts.get_mut("/r/a").unwrap().due = ms(60_000); // only flips can refetch now
         for (i, m) in [200, 400, 600, 800, 1000].into_iter().enumerate() {
             let st = if i % 2 == 0 { State::Done } else { State::Running };
             (ps[0].state, ps[1].state) = (st, st);
             fill_git_at(&mut c, &mut ps, &dirs, ms(m), &counted(&n));
         }
-        assert_eq!(n.get(), 1, "flips inside the gap fetched");
+        assert_eq!(n.load(SeqCst), 1, "flips inside the gap fetched");
         fill_git_at(&mut c, &mut ps, &dirs, ms(3000), &counted(&n));
-        assert_eq!(n.get(), 2, "the debounced flip is fetched once, at the gap");
+        assert_eq!(n.load(SeqCst), 2, "the debounced flip is fetched once, at the gap");
         fill_git_at(&mut c, &mut ps, &dirs, ms(3500), &counted(&n));
-        assert_eq!(n.get(), 2, "and not again");
+        assert_eq!(n.load(SeqCst), 2, "and not again");
         ps[0].state = State::Error; // an entry older than the gap refetches at once
         fill_git_at(&mut c, &mut ps, &dirs, ms(7000), &counted(&n));
-        assert_eq!(n.get(), 3);
+        assert_eq!(n.load(SeqCst), 3);
+    }
+
+    /// #2363: a fake scan that answers each path as [`counted`] does, except
+    /// `/r/slow`, which answers only once `go` sends (or after 30 s), and counts
+    /// the calls for each path.
+    fn gated(go: mpsc::Receiver<()>, calls: &Arc<Mutex<HashMap<String, usize>>>) -> GitScan {
+        let (go, calls) = (Mutex::new(go), Arc::clone(calls));
+        Arc::new(move |m: &[String]| {
+            for d in m {
+                *calls.lock().unwrap().entry(d.clone()).or_default() += 1;
+                if d == "/r/slow" {
+                    let _ = go.lock().unwrap().recv_timeout(Duration::from_secs(30));
+                }
+            }
+            m.iter().map(|d| (d.clone(), ("loc".into(), "clean".into(), d.clone()))).collect()
+        })
+    }
+
+    /// One [`fill_git_at`] on a thread of its own, so a read that waits on the slow
+    /// scan fails here instead of hanging the test: the cache and panes back, or a
+    /// panic past [`GIT_WAIT`] and a margin.
+    fn read_bounded(mut c: GitCache, mut ps: Vec<Pane>, dirs: &[String], now: Instant, scan: &GitScan) -> (GitCache, Vec<Pane>) {
+        let (tx, rx) = mpsc::channel();
+        let (dirs, scan) = (dirs.to_vec(), Arc::clone(scan));
+        std::thread::spawn(move || {
+            fill_git_at(&mut c, &mut ps, &dirs, now, &scan);
+            let _ = tx.send((c, ps));
+        });
+        rx.recv_timeout(GIT_WAIT + Duration::from_millis(1500))
+            .expect("the read waited on the slow scan")
+    }
+
+    /// #2363: one slow dir holds up no read. The read ends near [`GIT_WAIT`], the
+    /// other dir has its facts, and the slow one, with none yet, reads git slow.
+    /// Once its scan lands, a later read has its facts, and keeps them while a
+    /// refresh of the dir outlives the wait.
+    #[test]
+    fn git_a_slow_scan_holds_up_no_read() {
+        let dirs = vec!["/r/fast".to_string(), "/r/slow".to_string()];
+        let ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
+        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
+        let scan = gated(go.1, &calls);
+        let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, Instant::now(), &scan);
+        let got = |ps: &[Pane]| ps.iter().map(|p| (p.loc.clone(), p.pm.clone())).collect::<Vec<_>>();
+        let slow = (String::new(), fleet::GIT_SLOW.to_string());
+        assert_eq!(got(&ps), [("loc".into(), "clean".into()), slow]);
+        go.0.send(()).unwrap();
+        let (mut c, mut ps) = (c, ps);
+        for _ in 0..50 {
+            (c, ps) = read_bounded(c, ps, &dirs, Instant::now(), &scan);
+            if ps[1].pm != fleet::GIT_SLOW {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(
+            (ps[1].loc.as_str(), ps[1].pm.as_str(), ps[1].root.as_str()),
+            ("loc", "clean", "/r/slow")
+        );
+        // a refresh that outlives the wait keeps the facts the dir had
+        c.facts.get_mut("/r/slow").unwrap().due = Instant::now();
+        let (_, ps) = read_bounded(c, ps, &dirs, Instant::now(), &scan);
+        let _ = go.0.send(());
+        assert_eq!(ps[1].pm, "clean", "a dir with facts keeps them while its refresh runs");
+    }
+
+    /// #2363: a read whose scans all land goes on at once, never waiting out
+    /// [`GIT_WAIT`]: ten reads that each scan three dirs take well under ten of it.
+    #[test]
+    fn git_a_read_ends_once_its_scans_land() {
+        let dirs: Vec<String> = (0..3).map(|i| format!("/r/{i}")).collect();
+        let mut ps: Vec<Pane> = (0..3).map(|i| pane(&format!("%{i}"), State::Running)).collect();
+        let (mut c, t0, n) = (GitCache::default(), Instant::now(), Arc::new(AtomicUsize::new(0)));
+        for s in 0..10 {
+            fill_git_at(&mut c, &mut ps, &dirs, t0 + GIT_TTL * 2 * s, &counted(&n));
+        }
+        let took = t0.elapsed();
+        assert_eq!(n.load(SeqCst), 30, "each read scans the three dirs");
+        assert!(took < GIT_WAIT * 5, "ten reads took {took:?}");
+    }
+
+    /// #2363: while a dir's scan runs, a later read starts no second scan of it.
+    #[test]
+    fn git_a_dir_in_flight_is_not_scanned_again() {
+        let dirs = vec!["/r/slow".to_string()];
+        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
+        let scan = gated(go.1, &calls);
+        let ps = vec![pane("%1", State::Running)];
+        let t0 = Instant::now();
+        let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, t0, &scan);
+        let (_, ps) = read_bounded(c, ps, &dirs, t0 + GIT_TTL * 2, &scan);
+        let n = calls.lock().unwrap().get("/r/slow").copied();
+        let _ = go.0.send(());
+        assert_eq!((n, ps[0].pm.as_str()), (Some(1), fleet::GIT_SLOW));
     }
 
     /// A fake `/proc`: `kids` maps pid to one `children` string per task.
