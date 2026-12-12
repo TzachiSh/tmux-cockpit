@@ -2815,12 +2815,13 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     assert_eq!(session_entry(&line), want);
 }
 
-/// #2112: a pane read that tmux cuts (#707) is the session plugin's fault. It writes nothing, the
-/// verb is done, and under the default `errors` the line names the fault.
+/// #2112: a pane read that tmux cuts (#707) is the session plugin's fault. It writes nothing and
+/// prints no title, as the dispatcher keeps no effect of a plugin that fails, the verb is done,
+/// and under the default `errors` the line names the fault.
 #[test]
 fn a_cut_pane_read_is_a_fault_in_the_line_and_writes_nothing() {
-    let (code, calls, line, _) = routed("session-cut", "", "", CUT, "");
-    assert_eq!(code, Some(0));
+    let (code, calls, line, out) = routed("session-cut", "", "", CUT, "");
+    assert_eq!((code, out.as_str()), (Some(0), ""));
     assert!(calls.contains("display-message -p -t %5 "), "the read: {calls}");
     assert!(!calls.contains("set-option") && !calls.contains("run-shell"), "{calls}");
     let line = line.expect("a trace line for the fault");
@@ -2852,6 +2853,23 @@ fn a_prompt_out_of_tmux_prints_its_title_too() {
     let want = r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"fix-the-boards"}}"#;
     let (code, out, err) = verb_said(&f.0, "session", p, &[]);
     assert_eq!((code, out, err), (Some(0), format!("{want}\n"), String::new()));
+}
+
+/// #2112: a prompt with JSON escapes in it, an escaped quote, a backslash and a `\u` escape, is
+/// read whole by the binary, so it is titled. Its text is `Fix "the" C:\x été board`. The word
+/// with the backslash is skipped as a path, and `été` keeps its ASCII `t` alone, so the title is
+/// `fix-the-t`. The line printed is one JSON object.
+#[test]
+fn a_prompt_with_json_escapes_is_read_whole_and_titled() {
+    let f = fixture("session-title-escapes");
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"aaaaaaaa-1111-4222-8333-444444444444","cwd":"/","prompt":"Fix \"the\" C:\\x \u00e9t\u00e9 board"}"#;
+    let (code, out, err) = verb_said(&f.0, "session", p, &[]);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let line = out.strip_suffix('\n').expect("one line");
+    assert!(!line.contains('\n'), "{out}");
+    let got: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+    let want = serde_json::json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": "fix-the-t"}});
+    assert_eq!(got, want);
 }
 
 /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane holds.
