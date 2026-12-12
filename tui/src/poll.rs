@@ -6,7 +6,7 @@
 //! marker names one background job by its sessionId, and nothing else binds.
 
 use crate::data::agents::{all_digits, claude_agents};
-use crate::data::{global_option, global_options, tmux, tmux_set};
+use crate::data::{global_option, tmux, tmux_said, tmux_set};
 use crate::out;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
@@ -200,6 +200,11 @@ const KEY_CLASH: &str = "config dirs share a poller key:";
 /// replaces no other writer's message.
 const EMPTY: &str = "#{?#{@cockpit_poll_err},0,1}";
 
+/// The interval read, one as the poller starts and one a tick: tmux's clock in seconds, @cockpit_bg_poll,
+/// @cockpit_layout_interval and @cockpit_layout_last, each ended by a US. The record is last: its
+/// outcome may hold anything, newlines too (#1875).
+const INTERVAL: &str = "%s\x1f#{@cockpit_bg_poll}\x1f#{@cockpit_layout_interval}\x1f#{@cockpit_layout_last}\x1f";
+
 /// After a poke, how long the poller waits for the rest of a burst before its one tick.
 const BURST: Duration = Duration::from_millis(250);
 
@@ -247,6 +252,11 @@ pub fn poll_main(args: &[String]) -> i32 {
     }
     // SAFETY: PR_SET_NAME reads a NUL-terminated name, cut at 16 bytes with the NUL.
     unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr() as libc::c_ulong, 0, 0, 0) };
+    // @cockpit_bg_poll off starts no poller: no slot and no tick. The read after each tick decides
+    // the wait and the timed save.
+    if read_interval(&interval_read(), false).0.is_none() {
+        return 0;
+    }
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -260,25 +270,21 @@ pub fn poll_main(args: &[String]) -> i32 {
         wake: None,
         norec: false,
     };
-    // @cockpit_bg_poll off starts no poller, as agent-poll's interval reads it. A message the
-    // option holds may be one a poller before this one said: this one takes it on, so it does not
-    // say it again, and takes it back once it no longer holds. Its own (E_WAKE, E_CLAIM, E_STEP) go
-    // once its slot and wake are made (run). The rest goes to the tick, which keeps a read error of
-    // its own and takes it back at a good read; another writer's message, with its own take-back,
-    // it leaves (#1978). A read that fails says why on stderr and reads as unset options, as the
-    // tick's own interval read does: the poller starts and takes nothing on.
-    let read = global_options(&["@cockpit_bg_poll", "@cockpit_poll_err"]).unwrap_or_else(|e| {
+    // A message the option holds may be one a poller before this one said: this one takes it on, so
+    // it does not say it again, and takes it back once it no longer holds. Its own (E_WAKE, E_CLAIM,
+    // E_STEP) go once its slot and wake are made (run). The rest goes to the tick, which keeps a
+    // read error of its own and takes it back at a good read; another writer's message, with its
+    // own take-back, it leaves (#1978). A read that fails says why on stderr and reads as unset, as
+    // the interval read does: the poller starts and takes nothing on.
+    let held = global_option("@cockpit_poll_err").unwrap_or_else(|e| {
         said(e);
-        vec![]
+        String::new()
     });
-    if read.first().is_some_and(|v| v == "off") {
-        return 0;
-    }
-    let held = read.get(1).map_or("", String::as_str);
     p.state = format!("takeon\t{held}\n");
     if once {
         if p.step(&["tick", "once"]) == Some(0) {
-            p.timed_save();
+            let (_, due) = p.interval();
+            p.timed_save(due);
         }
         p.norec_say();
         return 0;
@@ -294,7 +300,7 @@ pub fn poll_main(args: &[String]) -> i32 {
             libc::sigaction(s, &a, std::ptr::null_mut());
         }
     }
-    p.run(held);
+    p.run(&held);
     p.release();
     p.norec_say();
     let sig = STOP.load(Ordering::SeqCst);
@@ -308,6 +314,56 @@ pub fn poll_main(args: &[String]) -> i32 {
         libc::raise(sig);
     }
     128 + sig
+}
+
+/// What an [`INTERVAL`] read gives: the seconds to the next tick, None for off (@cockpit_bg_poll:
+/// 10 when unset, 0, no number or one past u64, as for a read that failed), and whether the timed
+/// layout save is due by [`due`], which only `timer` runs.
+fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
+    let read = read.strip_suffix('\n').unwrap_or(read);
+    let mut f = read.splitn(4, '\x1f');
+    let (now, poll, ival) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+    let rec = f.next().unwrap_or("");
+    let every = match poll {
+        "off" => None,
+        p => Some(p.parse::<u64>().ok().filter(|&s| s > 0 && all_digits(p)).unwrap_or(10)),
+    };
+    (every, timer && due(now, ival, rec.strip_suffix('\x1f').unwrap_or(rec)))
+}
+
+/// Whether the timed layout save is due: @cockpit_layout_interval `ival`, by
+/// [`crate::layout::every`], is not off, and the record `rec` is none or its time is at least
+/// that many seconds before `now`. A record `layout last` refuses (not a time in seconds, a
+/// trigger and an outcome split by tabs) is no save: the doctor warns about it, and it stays until
+/// a save by hand or an event writes a good one. Leading zeros are no octal, and a time of 19
+/// digits or more is in the future, so never due: `layout last` refuses one past 2^64 - 1 and
+/// reads the rest as in the future too (#1875).
+fn due(now: &str, ival: &str, rec: &str) -> bool {
+    let (Ok(Some(secs)), true) = (crate::layout::every(ival), all_digits(now)) else {
+        return false;
+    };
+    if rec.is_empty() {
+        return true;
+    }
+    let mut f = rec.split('\t');
+    let (Some(t), Some(_), Some(_)) = (f.next(), f.next(), f.next()) else {
+        return false;
+    };
+    if !all_digits(t) {
+        return false;
+    }
+    match (now.parse::<i128>(), t.parse::<i128>()) {
+        (Ok(now), Ok(t)) => now - t >= i128::from(secs),
+        _ => false,
+    }
+}
+
+/// The [`INTERVAL`] read, or why it failed on stderr and "", which reads as unset options.
+fn interval_read() -> String {
+    tmux_said(&["display-message", "-p", INTERVAL]).unwrap_or_else(|e| {
+        said(format_args!("cannot read the interval: {e}"));
+        String::new()
+    })
 }
 
 /// One run of the scan script with `state` on stdin: its exit code and its stdout, the state for
@@ -534,11 +590,12 @@ impl Poller {
             if self.step(&["tick", &me]) != Some(0) {
                 return;
             }
+            let (every, due) = self.interval();
             // off ends it
-            let Some(every) = field(&self.state, "every").and_then(|v| v.parse().ok()) else {
+            let Some(every) = every else {
                 return;
             };
-            self.timed_save();
+            self.timed_save(due);
             if !self.wait(Duration::from_secs(every)) {
                 return;
             }
@@ -551,7 +608,7 @@ impl Poller {
     /// a signal ended alone, gave no state: norec, which [`Self::norec_say`] says once released.
     fn step(&mut self, args: &[&str]) -> Option<i32> {
         match run_scan(&self.scan, args, &self.state) {
-            Ok((rc, out)) if !out.starts_with("every\t") => {
+            Ok((rc, out)) if !out.starts_with("lasterr\t") => {
                 said(format_args!("{} {} exited {rc} with no state", self.scan.display(), args.join(" ")));
                 self.norec = true;
                 None
@@ -575,11 +632,18 @@ impl Poller {
         }
     }
 
-    /// The timed layout save (#1691 task 6), when the tick's interval read found it due. This
-    /// binary records what came of it, a skip or a failure too, so the next one is a whole
-    /// interval later.
-    fn timed_save(&self) {
-        if field(&self.state, "due") != Some("1") {
+    /// The [`INTERVAL`] read after a tick: the seconds to the next tick, None for off, and whether
+    /// the timed save is due. The timed save is the default poller's alone, as a dir poller comes
+    /// and goes.
+    fn interval(&self) -> (Option<u64>, bool) {
+        read_interval(&interval_read(), self.key.is_empty())
+    }
+
+    /// The timed layout save (#1691 task 6), when the [`INTERVAL`] read after the tick found it
+    /// `due`. This binary records what came of it, a skip or a failure too, so the next one is a
+    /// whole interval later.
+    fn timed_save(&self, due: bool) {
+        if !due {
             return;
         }
         let run = std::env::current_exe().and_then(|exe| {
@@ -669,7 +733,7 @@ impl Poller {
 
 #[cfg(test)]
 mod tests {
-    use super::{File, STOP, Woke, alive, equals, field, jobs, pause};
+    use super::{File, STOP, Woke, alive, equals, field, jobs, pause, read_interval};
     use std::io::Write;
     use std::os::fd::OwnedFd;
     use std::sync::atomic::Ordering;
@@ -799,12 +863,12 @@ mod tests {
 
     #[test]
     fn a_state_record_is_found_by_its_whole_name() {
-        let s = "every\t10\nlasterr\t\neveryone\tx\ntakeon\tclaude agents failed\n";
-        assert_eq!(field(s, "every"), Some("10"));
+        let s = "slot\t10\nlasterr\t\nslotted\tx\ntakeon\tclaude agents failed\n";
+        assert_eq!(field(s, "slot"), Some("10"));
         assert_eq!(field(s, "lasterr"), Some(""));
         assert_eq!(field(s, "takeon"), Some("claude agents failed"));
         assert_eq!(field(s, "idle"), None);
-        assert_eq!(field(s, "every\t1"), None);
+        assert_eq!(field(s, "slot\t1"), None);
     }
 
     #[test]
@@ -824,5 +888,24 @@ mod tests {
         let stopped = pause(None, Duration::from_secs(5));
         STOP.store(0, Ordering::SeqCst);
         assert_eq!(stopped, Woke::Signal);
+    }
+
+    #[test]
+    fn the_interval_read_gives_the_wait_and_whether_the_timed_save_is_due() {
+        let r = |poll: &str, ival: &str, rec: &str| read_interval(&format!("1000\x1f{poll}\x1f{ival}\x1f{rec}\x1f\n"), true);
+        assert_eq!(r("off", "", ""), (None, true));
+        assert_eq!(r("", "", "x"), (Some(10), false));
+        assert_eq!(r("18446744073709551616", "", "x"), (Some(10), false));
+        assert_eq!(r("18446744073709551615", "", "x"), (Some(u64::MAX), false));
+        assert_eq!(r("+5", "", "x"), (Some(10), false));
+        assert_eq!(r("0", "1", "940\tevent\tsaved a"), (Some(10), true));
+        assert_eq!(r("5", "1", "941\tevent\tsaved a"), (Some(5), false));
+        assert_eq!(r("5", "off", ""), (Some(5), false));
+        assert_eq!(r("5", "x", ""), (Some(5), false));
+        assert_eq!(r("5", "", "0000000000000000000005\tevent\tx"), (Some(5), true));
+        assert_eq!(r("5", "", "9999999999999999999\tevent\tx"), (Some(5), false));
+        assert_eq!(r("5", "", "1\tevent"), (Some(5), false));
+        assert_eq!(read_interval("", true), (Some(10), false));
+        assert_eq!(read_interval("1000\x1f\x1f\x1f\x1f\n", false), (Some(10), false));
     }
 }

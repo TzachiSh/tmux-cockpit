@@ -13,12 +13,12 @@
 # `agent-state poll`. #2255 PR 3b-2 moves the scan and the bind into tui/src/poll.rs and removes
 # this script.
 #   usage: agent-poll tick <poller pid>|once
-# What a tick keeps for the next one (lasterr, lastsig, LT, idle, timer) is the poller's state:
-# the tick reads it on stdin and prints it on stdout, one tab-separated record a line (state_in,
-# state_out), every and due first, for the poller's wait and timed save. The poller's first state
-# is one takeon record: what @cockpit_poll_err held as it started. A tick exits 1 when the poller
-# is to stop: no server, the slot another poller's, or a dir poller with no pane of its dir for
-# three ticks. Any other exit is a fault the poller says, and so is a tick that prints no state.
+# What a tick keeps for the next one (lasterr, lastsig, LT, idle) is the poller's state: the tick
+# reads it on stdin and prints it on stdout, one tab-separated record a line (state_in,
+# state_out), lasterr first. The poller's first state is one takeon record: what
+# @cockpit_poll_err held as it started. A tick exits 1 when the poller is to stop: no server, the
+# slot another poller's, or a dir poller with no pane of its dir for three ticks. Any other exit is
+# a fault the poller says, and so is a tick that prints no state.
 set -u
 
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -45,44 +45,7 @@ case "$KEY" in *[!0-9]*) exit 2 ;; esac
 SLOT=$(poll_slot "$KEY")
 MYDIR=${CLAUDE_CONFIG_DIR:-}
 idle=0                        # ticks in a row with no pane of this dir; a dir poller leaves at 3
-# The timed layout save (#1691 task 6) is the default poller's alone, as a dir poller comes and
-# goes, and runs only with a cockpit-tui that meets TUI_MIN, lib/tui.sh's tui_check, asked once
-# a poller, by its first tick (#1899).
-timer="" first=""
 US=$'\037'
-
-# One tmux read a tick, for all it needs. Sets every, the seconds to the next tick or "off"
-# (@cockpit_bg_poll: 10 when unset, 0 or no number), and due, set when the timed layout save is
-# due: this poller has the timer, @cockpit_layout_interval (lib/tui.sh's layout_every) is not
-# off, and @cockpit_layout_last's time is at least that many minutes old, or there is no
-# record. A record `layout last` refuses (not a time in seconds, a trigger and an outcome split
-# by tabs) is no save: the doctor warns about it, and it stays until a save by hand or an event
-# writes a good one. Now is tmux's own %s, in the same read, as bash 3.2 has no clock builtin.
-# The record is last: its outcome may hold anything. A $US ends the read, so $(...) strips
-# none of the record's own trailing newlines: one of newlines alone is refused, not taken for
-# no record (#1875).
-interval() {
-    local v now poll ival rec
-    v="%s$US#{@cockpit_bg_poll}$US#{@cockpit_layout_interval}$US#{@cockpit_layout_last}$US"
-    v=$(tmux display-message -p "$v" 2>/dev/null)
-    now=${v%%"$US"*}; v=${v#*"$US"}
-    poll=${v%%"$US"*}; v=${v#*"$US"}
-    ival=${v%%"$US"*}; rec=${v#*"$US"}; rec=${rec%"$US"}
-    case "$poll" in off) every=off ;; ''|*[!0-9]*|0) every=10 ;; *) every=$poll ;; esac
-    due=""
-    [ -n "$timer" ] && layout_every "$ival" && [ "$REPLY" != off ] || return 0
-    case "$now" in ''|*[!0-9]*) return 0 ;; esac
-    case "$rec" in '') due=1; return 0 ;; *$'\t'*$'\t'*) ;; *) return 0 ;; esac
-    rec=${rec%%$'\t'*}
-    case "$rec" in ''|*[!0-9]*) return 0 ;; esac
-    # The time without its leading zeros, as `layout last` reads it: as octal, 09 would be an
-    # arithmetic error, which ends the poller's loop. Zeros alone leave nothing, which is 0. More
-    # than 18 digits is never due: `layout last` refuses a time past 2^64 - 1 and reads the rest
-    # as in the future, and bash's arithmetic wraps past 2^63 - 1 with no error (#1875).
-    rec=${rec#"${rec%%[!0]*}"}
-    [ "${#rec}" -le 18 ] || return 0
-    [ $((now - ${rec:-0})) -lt "$REPLY" ] || due=1
-}
 
 
 # Why the last read failed, in @cockpit_poll_err, and said once in a message: without it a poller
@@ -149,8 +112,8 @@ unbind() {                    # <pane> <marked: 1|""> <fg mark|""> <@panestate> 
     "$here/agent-state" poll off "$1" >/dev/null 2>&1
 }
 
-# What one tick works from, set by scan_panes and read_jobs. lastsig, LT, idle, timer and lasterr
-# come from the last tick, through state_in; ME is the poller's pid, or once.
+# What one tick works from, set by scan_panes and read_jobs. lastsig, LT, idle and lasterr come
+# from the last tick, through state_in; ME is the poller's pid, or once.
 lastsig="" lasterr="" ME=""
 S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" S_CL="" S_SKIP=""
 S_PEND=""
@@ -463,24 +426,21 @@ state_in() {
     local k a b
     while IFS=$T read -r k a b; do
         case $k in
-            every) every=$a ;;
             takeon)
-                first=1
                 case $a in "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP") lasterr=$a ;; esac ;;
             lasterr) lasterr=$a ;;
             idle) idle=${a:-0} ;;
-            timer) timer=$a ;;
             sig) lastsig="$lastsig$a$T$b"$'\n' ;;
             title) LT[$a]=$b ;;
         esac
     done
 }
-# The state for the next tick, on stdout. every comes first: the poller reads a run whose output
-# starts otherwise as one that gave no state. Its release takes back the read error in lasterr.
+# The state for the next tick, on stdout. lasterr comes first: the poller reads a run whose
+# output starts otherwise as one that gave no state. Its release takes back the read error in
+# lasterr.
 state_out() {
     local k l
-    printf 'every\t%s\ndue\t%s\nlasterr\t%s\nidle\t%s\ntimer\t%s\n' "${every-}" "${due-}" \
-        "$lasterr" "$idle" "$timer"
+    printf 'lasterr\t%s\nidle\t%s\n' "$lasterr" "$idle"
     while IFS= read -r l; do
         [ -z "$l" ] || printf 'sig\t%s\n' "$l"
     done <<EOT
@@ -493,10 +453,8 @@ case ${1:-} in
 tick)                         # <poller pid>|once
     ME=${2:-}
     state_in
-    # The timed save's check, once a poller (#1899).
-    [ -z "$first" ] || [ -n "$KEY" ] || ! tui_check >/dev/null || timer=1
-    rc=1
-    if tick; then rc=0; interval; fi
+    rc=0
+    tick || rc=1
     state_out
     exit "$rc"
     ;;

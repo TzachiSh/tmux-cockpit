@@ -562,8 +562,8 @@ session)
     # SessionStart and UserPromptSubmit carry the session's identity (#302): the reader is
     # then right from turn 1 and after /clear or --resume, before any Stop. They and
     # CwdChanged carry its cwd, the tree the board shows (#312). No state change. cockpit-tui's
-    # hook checks each value and saves it (tui/src/hook/session.rs, #1624), through hook_run,
-    # with the pane in TMUX_PANE. review-gate's Stop saves the id by the same rule (session-id).
+    # hook checks each value and saves it, through hook_run, with the pane in TMUX_PANE: the
+    # session plugin under the dispatcher (tui/src/hook/plugins/session.rs, #1624, #2112). review-gate's Stop saves the id by the same rule (session-id).
     d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
     [ -L "$d" ] && d=$(n=0
         while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do

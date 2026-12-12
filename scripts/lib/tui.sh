@@ -36,8 +36,8 @@ TUI_BOUND=2
 # board was not asked, which bound gives as 125 (#2154). The one answer to whether the board is
 # too old (#1899). tui_state keeps it for the run, and the scripts that ask before a verb,
 # agent-state's arms, hook_run and stale_fix read it there (#2109, #2146, #2155). The load, the
-# doctor, agent-poll and cockpit-msg ask here once a run, and tui-fetch asks again after it
-# installs a binary. tui_refusal words its code.
+# doctor and cockpit-msg ask here once a run, and tui-fetch asks again after it installs a
+# binary. tui_refusal words its code.
 tui_check() {
     local v
     v=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" --version 2>/dev/null)
@@ -83,23 +83,6 @@ TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui
 # before it and exports in the subshell that execs the binary (#1969).
 tui_glyphs() { TUI_GLYPHS=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null); }
 tui_glyphs_export() { [ -z "$TUI_GLYPHS" ] || export COCKPIT_GLYPHS="$TUI_GLYPHS"; }
-
-# layout_every <value>: the seconds between the poller's timed layout saves (#1691 task 6) for
-# a @cockpit_layout_interval of <value>, in REPLY, or off. The value is minutes, 15 when unset,
-# from 1 to 999999 (six digits at most, so bash's arithmetic never overflows), leading zeros
-# allowed; off turns the timer off. 1 for any other value, with REPLY the words that say so:
-# the poller then runs no timed save, and the doctor's layout-save row warns with those words.
-layout_every() {
-    local m=${1#"${1%%[!0]*}"}
-    case $1 in
-        off) REPLY=off; return 0 ;;
-        '') REPLY=900; return 0 ;;
-        *[!0-9]*) ;;
-        *) if [ -n "$m" ] && [ ${#m} -le 6 ]; then REPLY=$((m * 60)); return 0; fi ;;
-    esac
-    REPLY="@cockpit_layout_interval is '$1': minutes from 1 to 999999, or off"
-    return 1
-}
 
 # pinned_fields <answer>: cockpit-tui layout pinned's answer, its save's layout list line, as
 # $(...) leaves it (#1827): one line of four tab-separated fields, none empty. Sets PIN_SAVE,
@@ -185,11 +168,20 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # cockpit.tmux's load hint lays out TUI_WHY with the plugin's folder and TUI_FIX, and prints REPLY
 # for 4, whose fix runs in no folder. install.sh's doctor rows put TUI_WHY and TUI_HOW in their
 # columns. tui-fetch's refused close puts TUI_WHY after the build it installed (#2205).
+# tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
+# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. The one
+# wording for both verbs it is asked: tui_refusal's 3 (--version) and the doctor's layout-save row
+# (layout every, #2255).
+tui_silent() {
+    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
+    TUI_HOW=$TUI_FIX
+    REPLY="$TUI_WHY: $TUI_HOW"
+}
 tui_refusal() {
     TUI_HOW=$TUI_FIX
     case ${1:-} in
         2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;
-        3) TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer --version within $TUI_BOUND s" ;;
+        3) tui_silent --version ;;
         4) TUI_WHY="$BOUND_MISS, so cockpit-tui at $COCKPIT_TUI_BIN was not asked --version"
            TUI_HOW=$BOUND_FIX ;;
         *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN" ;;
@@ -211,15 +203,17 @@ stale_fix() {
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
 # is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
 # the verb a caller gives it is new (tui/src/fleet.rs, #2087), or "cockpit-tui: workdir [--source]
-# needs one pane id like %3", the whole line, when workdir has no --set (#2118). Exit 2 alone is
-# not enough: pick also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it,
+# needs one pane id like %3", the whole line, when workdir has no --set (#2118), or layout's usage
+# when layout has no every (#2255). Exit 2 alone is not enough: pick also exits 2 when stdout is
+# gone. Wrappers capture stderr to a file, replay it,
 # then ask here; hook_run and agent-state's account arms, dir and SessionEnd hand what they read in
 # on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
 # a current board takes. So does workdir's: its callers, agent-state's dir and SessionEnd, give
-# workdir --set, and a current board's usage line reads otherwise. A board below TUI_MIN runs no
-# verb to answer: tui_check refuses it first (#1899).
+# workdir --set, and a current board's usage line reads otherwise. So does layout's: its caller,
+# install.sh's layout-save row, gives layout every one value, which a current board never answers
+# with usage. A board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
@@ -228,6 +222,7 @@ tui_stale() {
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
             "cockpit-tui: accounts: usage: "*) return 0 ;;
             "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
+            "usage: cockpit-tui layout save "*) return 0 ;;
         esac
     done < "$2"
     return 1

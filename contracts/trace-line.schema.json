@@ -20,7 +20,7 @@
     },
     "pane": { "type": "string", "pattern": "^%[0-9]{1,10}$" },
     "event": {
-      "enum": ["SubagentStart", "SubagentStop", "TeammateIdle", "PostToolUse", "Stop", "SessionEnd"]
+      "enum": ["SubagentStart", "SubagentStop", "TeammateIdle", "PostToolUse", "Stop", "SessionEnd", "SessionStart", "UserPromptSubmit", "CwdChanged"]
     },
     "tool": {
       "description": "A built-in tool's name as sent, or mcp for every MCP tool. Any other name writes no key.",
@@ -57,8 +57,8 @@
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
     },
     "effect": {
-      "description": "A folder of the hook's own, by its name in tmux-cockpit/, or board: the board's wake, a poke of each poller's FIFO (#2255).",
-      "enum": ["subs", "writes", "accounts", "trace", "board"]
+      "description": "A folder of the hook's own, by its name in tmux-cockpit/, pane: the options of the hook's own pane (#2112), or board: the board's wake, a poke of each poller's FIFO (#2255).",
+      "enum": ["subs", "writes", "accounts", "trace", "pane", "board"]
     },
     "plugin": {
       "type": "object",
@@ -70,13 +70,13 @@
           "minimum": 0
         },
         "effects": {
-          "description": "The folders of the writes kept, each once, then board when the wake was kept.",
+          "description": "The folders of the writes kept, each once, then pane when pane writes were kept, then board when the wake was kept.",
           "type": "array",
           "items": { "$ref": "#/$defs/effect" },
           "uniqueItems": true
         },
         "dropped": {
-          "description": "The folders of the writes beyond the plugin's grant, each once, then board when its wake was beyond it. An observed plugin's grant holds no write and no wake.",
+          "description": "The folders of the writes beyond the plugin's grant, each once, then pane when its pane writes were beyond it, then board when its wake was beyond it. An observed plugin's grant holds no write and no wake.",
           "type": "array",
           "items": { "$ref": "#/$defs/effect" },
           "uniqueItems": true

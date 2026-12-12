@@ -21,14 +21,14 @@
 //! them, the only file writes. A `sub-*` verb's payload is typed for its verb first ([`event`],
 //! #2119), and one that names another event fails there, before any write. `session`'s payload
 //! is typed by the event it names, and one that names none of its three events fails the same way
-//! (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's to each plugin that holds a
-//! grant for its event ([`plugins`]) and keeps the writes each grant allows, unless a plugin's
-//! `@cockpit_plugin_<name>` turns it off or has it observe ([`plugin::Switch`]). A call also
-//! appends one line to the hook's `trace/` folder when `@cockpit_trace` asks for it ([`trace`]). A
-//! sub verb in a tmux pane reads both with one tmux call. `acct-note`'s writes come from
-//! [`plan::note`], and its edge also reads the file of the pane's account, after tmux names that
-//! account. `session` and `session-id` write tmux
-//! options, not files: [`session`] holds their read, plan and writes.
+//! (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's, and `session`'s, to each
+//! plugin that holds a grant for its event ([`plugins`]) and keeps the writes and pane writes each
+//! grant allows, unless a plugin's `@cockpit_plugin_<name>` turns it off or has it observe
+//! ([`plugin::Switch`]). A call also appends one line to the hook's `trace/` folder when
+//! `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux pane reads both with one tmux call.
+//! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
+//! account, after tmux names that account. `session`'s plugin and `session-id` write tmux options,
+//! not files, by the rules [`session`] holds.
 use crate::data::{Launch, global_options};
 use std::io::Write;
 use std::time::{Instant, SystemTime};
@@ -56,17 +56,18 @@ pub const ABI: u32 = 6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
     /// The work is done. A verb's write that cannot happen is no failure: a hook drops it
-    /// and the next event writes again ([`apply`]). A `sub-*` verb whose plugin failed, panicked or
-    /// planned a write beyond its grant is done too: the fault is the trace's (#2119).
+    /// and the next event writes again ([`apply`]). A `sub-*` verb or `session` whose plugin
+    /// failed, panicked or planned a write beyond its grant is done too: the fault is the trace's
+    /// (#2119, #2112).
     Done,
     /// The work failed, and why on stderr: `--abi`, when it cannot write its number, every verb
     /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
     /// way (#1750, #1992), a `sub-*` verb whose payload names another event, `session` whose
-    /// payload names none of its events (#2112), or a `sub-*` verb whose read of
+    /// payload names none of its events (#2112), or a `sub-*` verb or `session` whose read of
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
-    /// no mode or no switch (#2119), and `acct-note` at a closing edge whose `@cockpit_switch`
-    /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or whose
-    /// `if-shell` tmux refuses (#1604).
+    /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), and `acct-note` at a
+    /// closing edge whose `@cockpit_switch` [`switch_mode`](crate::data::accounts::switch_mode)
+    /// refuses or tmux does not answer, or whose `if-shell` tmux refuses (#1604).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
@@ -105,6 +106,9 @@ pub enum Verb {
     SubTaskstop,
     /// Stop: the in-flight set to the `.live` file, or a `bail` row.
     SubReconcile,
+    /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
+    /// folder and transcript as the pane's options (#1624, #2112).
+    Session,
 }
 
 impl Verb {
@@ -116,21 +120,20 @@ impl Verb {
             "sub-end" => Verb::SubEnd,
             "sub-taskstop" => Verb::SubTaskstop,
             "sub-reconcile" => Verb::SubReconcile,
+            "session" => Verb::Session,
             _ => return None,
         })
     }
 }
 
 /// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`,
-/// which keeps a pane's reading for its account (#1603), agent-state's `session` or
-/// review-gate's `session-id` (#1624), or `launch`, the gate alone, which agent-state and
-/// review-gate run before they write on the pane (#1992). None takes an argument: the pane comes
-/// in TMUX_PANE.
+/// which keeps a pane's reading for its account (#1603), review-gate's `session-id` (#1624), or
+/// `launch`, the gate alone, which agent-state and review-gate run before they write on the pane
+/// (#1992). None takes an argument: the pane comes in TMUX_PANE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Sub(Verb),
     AcctNote,
-    Session,
     SessionId,
     Launch,
 }
@@ -139,7 +142,6 @@ impl Call {
     fn of(name: &str) -> Option<Call> {
         match name {
             "acct-note" => Some(Call::AcctNote),
-            "session" => Some(Call::Session),
             "session-id" => Some(Call::SessionId),
             "launch" => Some(Call::Launch),
             _ => Verb::of(name).map(Call::Sub),
@@ -230,35 +232,32 @@ fn ends(done: Result<(), String>) -> Exit {
 }
 
 /// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
-/// work. `launch` has none and reads no stdin: its answer is the gate's. `session` reads its
-/// payload as the sub verbs do, typed by the event it names ([`event::session`]), and a payload
-/// that names none of its events is the verb's error. `session-id` keeps its own read of the
-/// first [`session::CAP`] bytes, a second payload reader that S2a-2 of #2112 removes with the
-/// verb. Both read and write the pane's options ([`session::run`]), with no state folder and
-/// no clock, and only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside tmux reaches no
-/// server (#2069). The others plan their writes and make them in the hook's folders ([`files`]).
-/// A sub verb's trace line counts its time from the edge's start, so the payload read is in it.
-/// A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one line or
-/// several (#2340, #2112).
+/// work. `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
+/// `session`'s too, is typed ([`event::read`]), `session`'s by the event it names, and one that
+/// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
+/// its trace line counts its time from the edge's start, so the payload read is in it. The
+/// session plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook
+/// outside tmux reaches no server (#2069). `session-id` keeps its own read of the first
+/// [`session::CAP`] bytes, a second payload reader that S2a-2 of #2112 removes with the verb, and
+/// reads and writes the pane's options itself ([`session::run`]), with no state folder and no
+/// clock, in a tmux pane alone. `acct-note` plans its writes and makes them in the hook's folders
+/// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
+/// line or several (#2340, #2112).
 /// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();
     let (max, end) = match c {
         Call::Launch => return Ok(()),
         Call::SessionId => (session::CAP, input::End::Line(session::ids_in)),
-        Call::Session | Call::Sub(_) => (input::MAX, input::End::Value),
+        Call::Sub(_) => (input::MAX, input::End::Value),
         Call::AcctNote => (input::MAX, input::End::Line(input::first_line)),
     };
     let payload = input::read(input::stdin(), input::WAIT, max, end);
     let env = env::read();
     match c {
-        Call::Session => {
-            let ev = event::session(&payload)?;
-            session::run(&session::seen(&ev, env.config()), env.tmux_pane(), true)
-        }
-        Call::SessionId => session::run(&session::seen_id(&payload), env.tmux_pane(), false),
+        Call::SessionId => session::run(&session::seen_id(&payload), env.tmux_pane()),
         Call::Sub(v) => {
-            let ev = event::read(v, &payload).map_err(|e| format!("the payload does not type: {e}"))?;
+            let ev = event::read(v, &payload)?;
             ev.agrees()?;
             dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), global_options)
         }
@@ -310,11 +309,17 @@ fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Result<Vec<p
     let Some(root) = env.root() else {
         return Ok(());
     };
-    let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
+    let Some(now) = clock() else {
         return Ok(());
     };
-    apply::apply(&root, &ops(&root, now.as_secs())?);
+    apply::apply(&root, &ops(&root, now)?);
     Ok(())
+}
+
+/// The unix second of the call, or none for a clock before 1970. Then [`files`] writes nothing and
+/// says nothing (#2351), and a dispatched verb fails ([`dispatch::sub`]).
+fn clock() -> Option<u64> {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
 #[cfg(test)]
@@ -336,7 +341,7 @@ mod tests {
     #[test]
     fn a_nested_claudes_hook_exits_4_and_acct_note_never_asks() {
         let why = "cannot read the environment of claude 8";
-        for c in [Call::Launch, Call::Session, Call::SessionId, Call::Sub(Verb::SubStart)] {
+        for c in [Call::Launch, Call::Sub(Verb::Session), Call::SessionId, Call::Sub(Verb::SubStart)] {
             assert_eq!(gate(c, || Launch::Nested), Some(Exit::Nested), "{c:?}");
             assert_eq!(gate(c, || Launch::Unread(why.into())), Some(Exit::Failed), "{c:?}");
             assert_eq!(gate(c, || Launch::Top), None, "{c:?}");

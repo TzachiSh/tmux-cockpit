@@ -17,6 +17,7 @@ pub(crate) mod restore;
 const USAGE: &str = "usage: cockpit-tui layout save [--auto event|--auto timer|--auto exit]
        cockpit-tui layout list
        cockpit-tui layout last
+       cockpit-tui layout every <@cockpit_layout_interval>
        cockpit-tui layout pinned
        cockpit-tui layout plan <save>|latest
        cockpit-tui layout restore <save>|latest";
@@ -333,6 +334,7 @@ enum Cmd {
     List,
     Last,
     Pinned,
+    Every(String),
     Plan(String),
     Restore(String),
 }
@@ -364,6 +366,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
         ["list"] => Ok(Cmd::List),
         ["last"] => Ok(Cmd::Last),
         ["pinned"] => Ok(Cmd::Pinned),
+        ["every", v] => Ok(Cmd::Every(v.to_string())),
         ["plan", save] => Ok(Cmd::Plan(save.to_string())),
         ["restore", save] => Ok(Cmd::Restore(save.to_string())),
         _ => Err(Fail::Usage),
@@ -382,6 +385,7 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail>
         Cmd::List => (list(w)?, 0),
         Cmd::Last => (last(w)?, 0),
         Cmd::Pinned => (pinned_line(w)?, 0),
+        Cmd::Every(v) => (every(&v)?.map_or_else(|| "off\n".into(), |s| format!("{s}\n")), 0),
         Cmd::Plan(save) => (restore::plan_lines(&restore::plan(w, &save)?), 0),
         Cmd::Restore(save) => restore::restore(w, &save)?,
     };
@@ -389,6 +393,22 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail>
         .and_then(|()| out.flush())
         .map_err(|e| format!("cannot print: {e}"))?;
     Ok(code)
+}
+
+/// @cockpit_layout_interval's rule (#1691 task 6): the seconds between the poller's timed saves for
+/// the value `v`, or None for off. Minutes, 15 when unset, from 1 to 999999, leading zeros
+/// allowed. Any other value is Err with the words that say so: the poller then runs no timed save,
+/// and install.sh's layout-save row warns with them, through `layout every`.
+pub(crate) fn every(v: &str) -> Result<Option<u64>, String> {
+    match v {
+        "off" => return Ok(None),
+        "" => return Ok(Some(900)),
+        _ => {}
+    }
+    match v.trim_start_matches('0').parse::<u64>() {
+        Ok(m) if v.bytes().all(|b| b.is_ascii_digit()) && (1..=999_999).contains(&m) => Ok(Some(m * 60)),
+        _ => Err(format!("@cockpit_layout_interval is '{v}': minutes from 1 to 999999, or off")),
+    }
 }
 
 /// `$XDG_STATE_HOME/tmux-cockpit/layouts`, else under `$HOME/.local/state`, by [`xdg_dir`].
@@ -1525,9 +1545,24 @@ mod tests {
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
         assert_eq!(p(&["last"]), Ok(Cmd::Last));
         assert_eq!(p(&["last", "x"]), Err(Fail::Usage));
+        assert_eq!(p(&["every", ""]), Ok(Cmd::Every(String::new())));
+        assert_eq!(p(&["every"]), Err(Fail::Usage));
         assert_eq!(p(&["pinned"]), Ok(Cmd::Pinned));
         assert_eq!(p(&["pinned", "x"]), Err(Fail::Usage));
         assert_eq!(p(&[]), Err(Fail::Usage));
+    }
+
+    #[test]
+    fn the_interval_is_minutes_from_1_to_999999_or_off() {
+        assert_eq!(every(""), Ok(Some(900)));
+        assert_eq!(every("off"), Ok(None));
+        assert_eq!(every("002"), Ok(Some(120)));
+        assert_eq!(every("1"), Ok(Some(60)));
+        assert_eq!(every("999999"), Ok(Some(59_999_940)));
+        for bad in ["x", "0", "00", "1000000", "-5", "1.5", " 2", "+2", "Off"] {
+            let why = format!("@cockpit_layout_interval is '{bad}': minutes from 1 to 999999, or off");
+            assert_eq!(every(bad), Err(why), "{bad}");
+        }
     }
 
     #[test]

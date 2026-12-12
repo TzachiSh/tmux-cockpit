@@ -293,8 +293,8 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once (#1709) |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
-| `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/` (#2119): `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A sub verb in a tmux pane reads it with the plugin switches in one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119) or `wake` (#2255): `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans and its wake. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
+| `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/` (#2119): `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A dispatched verb in a tmux pane, a sub verb or `session`, reads it with the plugin switches in one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
+| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119), `session` (#2112) or `wake` (#2255): `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes and its wake. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`; any other word shows a message and binds `auto` |
@@ -2936,7 +2936,8 @@ note.
   nothing on stdout and exits 0 whatever the payload, but for one whose `hook_event_name`
   names another event. That one writes nothing and exits 1 with both names on stderr (#2119).
   So does a call in a tmux pane whose read of `@cockpit_trace` and the plugin switches fails, or
-  names no mode or no switch (the hook trace's section below).
+  names no mode or no switch (the hook trace's section below), and since #2112 a call whose clock
+  is before 1970.
 - `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
   docs/review.md), and every list nobody has written in 7 days, when `writes/` is a private
   folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
@@ -3124,11 +3125,14 @@ note.
   except that `session` exits 1 with the reason on stderr for a payload that names no event, or
   an event other than `SessionStart`, `UserPromptSubmit` and `CwdChanged` (#2112). Since #2112
   `session` reads to the close of its JSON value, 256 KB at most, as the sub verbs do, and
-  `session-id` alone keeps the read above.
+  `session-id` alone keeps the read above. Since #2112 `session` also exits 1 where a sub verb
+  does: a failed read of `@cockpit_trace` and the switches in a tmux pane, a value that names no
+  mode or no switch, and a clock before 1970 (the hook trace's section below).
 - `session` is `agent-state session`'s work, moved: the session id, the folder and the
   transcript as pane options, with the same tmux calls in the same order
-  (docs/states-and-hooks.md "Session identity"). `session-id` is `review-gate`'s save at
-  `Stop`: the id alone, with no folder.
+  (docs/states-and-hooks.md "Session identity"). Since #2112 the session plugin makes those calls
+  under the dispatcher, after its one read of `@cockpit_trace` and the switches.
+  `session-id` is `review-gate`'s save at `Stop`: the id alone, with no folder.
 - The transcript's projects dir is the board's (#1623): `$CLAUDE_CONFIG_DIR/projects`, else
   `$HOME/.claude/projects`. With `CLAUDE_CONFIG_DIR` set and no HOME, the transcript is now
   saved, where `agent-state` refused it.
@@ -3163,32 +3167,37 @@ note.
 
 ### Contract changes for the hook trace (#2119, epic #2112)
 
-- The hook ABI is 6, from 5. A `sub-*` verb appends one line to `trace/<session_id>.jsonl` in the
-  hook's folders, after the writes the grants allow, as `@cockpit_trace` asks: `errors`, its
-  default, for a call whose plugin fails, panics or plans a write beyond its grant, `on` for every
-  call, `off` for none. A verb whose plugin faults is done: it exits 0 and prints nothing, so its
-  line is the fault's one record. With `off`, or when no line is written (no state folder, a
-  session id that is no UUID, a `trace/` the store refuses), the fault leaves no sign but the
-  board's `✕ hooks:` note on a refused `trace/`.
-- In a tmux pane, TMUX set and TMUX_PANE a pane id, a sub verb reads `@cockpit_trace` and each
-  plugin's `@cockpit_plugin_<name>` with one tmux call, `show-options -gq -F`, once it has a state
-  folder and before any plugin runs. A read that fails, a mode other than `off`, `on` and
-  `errors`, or a switch other than `on`, `off` and `observe`, fails the call with exit 1 and why on
-  stderr: no plugin runs and nothing is written. Outside a pane it makes no tmux call, the mode is
-  `errors` and every switch `on`.
+- The hook ABI is 6, from 5. A `sub-*` verb, and since #2112 `session`, appends one line to
+  `trace/<session_id>.jsonl` in the hook's folders, after the writes the grants allow, as
+  `@cockpit_trace` asks: `errors`, its default, for a call whose plugin fails, panics or plans a
+  write beyond its grant, `on` for every call, `off` for none. A verb whose plugin faults is
+  done: it exits 0 and prints nothing, so its line is the fault's one record. With `off`, or when
+  no line is written (no state folder, a session id that is no UUID, a `trace/` the store
+  refuses), the fault leaves no sign but the board's `✕ hooks:` note on a refused `trace/`. A clock before 1970 fails the call with exit 1
+  before any read, and nothing is written, as the line's `at` could not be (#2112).
+- In a tmux pane, TMUX set and TMUX_PANE a pane id, a dispatched verb, a sub verb or since #2112
+  `session`, reads `@cockpit_trace` and each plugin's `@cockpit_plugin_<name>` with one tmux
+  call, `show-options -gq -F`, before any plugin runs, with a state folder or without one
+  (#2112). A read that fails, a mode other than `off`, `on` and `errors`, or a switch other than
+  `on`, `off` and `observe`, fails the call with exit 1 and why on stderr: no plugin runs and
+  nothing is written. Outside a pane it makes no tmux call, the mode is `errors` and every switch
+  `on`.
 - An `off` plugin does not run. Its entry in the line holds `"switch": "off"`, `us` 0, empty
   `effects` and `dropped`, and no fault. An observed one runs under a grant that holds no write
-  and no wake, so each folder it planned is in its `dropped`, then `board` for a wake it asked
-  (#2255). Its entry holds `"switch": "observe"`, and under `errors` its call leaves a line. An
-  `on` plugin's entry has no `switch`. The ABI stays 6: the scripts call nothing new.
+  and no wake, so each folder it planned is in its `dropped`, then `pane` for pane writes it
+  planned (#2112), then `board` for a wake it asked (#2255). Its entry holds
+  `"switch": "observe"`, and under `errors` its call leaves a line. An `on` plugin's entry has no
+  `switch`. The ABI stays 6: the scripts call nothing new.
 - The line's `schema_version` is 2, as the `switch` key (#2119) and `board` in `effects` and
-  `dropped` (#2255) are new. Lines of version 1, without either, were written by 0.8.5-rc.3,
-  and no shipped reader reads them.
+  `dropped` (#2255) are new. `pane` there and the events SessionStart, UserPromptSubmit and
+  CwdChanged join version 2 too (#2112), as no release writes 2 yet. Lines of version 1, without
+  the switch or `board`, were written by 0.8.5-rc.3, and no shipped reader reads them.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
   crate's `src/`. `tmux_calls` is 1 for a call that read `@cockpit_trace` and the switches, and 0
-  for one that did not.
+  for one that did not. Since #2112 it also counts each plugin's pane read and each pane write
+  the call makes after its line.
 - `trace/` is a hook folder like the other three: made 0700, its files 0600, and one that is a
   link, another user's or open to others gets no line. The board's `✕ hooks:` note names it too.
   A file past `LOG_CAP`, 1 MiB, moves to its name with `.1` added, by tui.log's rotation
@@ -4185,8 +4194,8 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
-| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick is one run of `scripts/agent-poll` with the poller's state on stdin and out. The rest is the poller's own: the read of `@cockpit_bg_poll` as it starts, which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`) and for a tick that gave no state (`E_STEP`), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release. And `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255) |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
+| `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick is one run of `scripts/agent-poll` with the poller's state on stdin and out. The rest is the poller's own: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`) and for a tick that gave no state (`E_STEP`), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release. And `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#2112), and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -4198,7 +4207,7 @@ workspace, no crate split.
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason (#1933), with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
-| `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
+| `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last`, `layout pinned` and `layout every` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 | `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault in the trace (#2119) |
 | `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits (#2164). On stderr through `out::err_line()` (#2165), which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. A failed restore of a screen `backend::init()` opens goes through it too (#2170). A failed cursor show at a screen's exit goes through it too: the backend writes it and returns `Ok`, so ratatui-core's `Terminal` drop prints nothing (#2176) |
@@ -5050,9 +5059,9 @@ on top.
 
 - **The timed saves.** `cockpit-tui layout save --auto timer` is the save the default
   poller runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
-  runs none). Each tick reads `@cockpit_bg_poll`, `@cockpit_layout_interval`,
-  `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
-  forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the
+  runs none). As it starts and after each tick, the poller reads `@cockpit_bg_poll`,
+  `@cockpit_layout_interval`, `@cockpit_layout_last` and tmux's own clock (`%s`) in one
+  `display-message`, so the record's time and now are on one clock. The save is due when the
   interval is not `off` and the record's time is at least that many minutes old, or there is no
   record. A record `layout last` refuses, such as one of newlines alone, or one whose time is
   not a number or is past 2^64 - 1, is no save: the doctor's row warns about it, and it stays
@@ -5065,10 +5074,11 @@ on top.
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
   `layout-save` row warns, even before any save exists, with
   `@cockpit_layout_interval is '<value>': minutes from 1 to 999999, or off`. The one rule is
-  `layout_every` in `scripts/lib/tui.sh`, which the poller and the doctor both call. The poller
-  asks once, as it starts, whether the binary meets `TUI_MIN` (`tui_check`, #1899); with an
-  older binary it runs no timer and polls as before. The timer runs only in the poller: with
-  `@cockpit_bg_poll off` only the event and exit saves run, as with
+  `layout::every` in the binary (#2255). The poller runs it in-process, and the doctor asks
+  `cockpit-tui layout every <value>`, which prints the seconds between saves or `off`, and
+  refuses any other value with those words. A board that gives no answer to it within
+  `TUI_BOUND` (2 s) gets a warn row that names it and the bound. The timer runs only in the
+  poller: with `@cockpit_bg_poll off` only the event and exit saves run, as with
   `@cockpit_layout_interval off`, and the doctor's row says so.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether

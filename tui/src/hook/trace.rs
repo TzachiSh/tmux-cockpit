@@ -1,8 +1,8 @@
-//! The hook's trace (#2119, epic #2112): one JSON line for a sub verb's call, appended to
+//! The hook's trace (#2119, epic #2112): one JSON line for a dispatched call, appended to
 //! `trace/<session_id>.jsonl` in the hook's folders, by contracts/trace-line.schema.json. A line
 //! holds ids, names, counts and times alone: no prompt, no tool input or response, and no error or
-//! panic text. Which calls write one is `@cockpit_trace`'s [`Mode`], which a sub verb in a tmux
-//! pane reads in its one tmux call, with the plugins' switches ([`super::dispatch::sub`]). A file
+//! panic text. Which calls write one is `@cockpit_trace`'s [`Mode`], which a dispatched verb in a
+//! tmux pane reads in its one tmux call, with the plugins' switches ([`super::dispatch::sub`]). A file
 //! past 1 MiB moves to `.1` ([`Dir::cap`]), and SessionEnd sweeps the files nobody wrote for 7
 //! days ([`sweep`]). `cockpit-tui trace` reads a session's lines back and writes nothing
 //! ([`main`]), as text, as the file holds them, or as OTLP JSON ([`otlp`]).
@@ -50,7 +50,7 @@ pub fn named(said: &str) -> Result<Mode, String> {
     }
 }
 
-/// One sub verb's call, as its line names it.
+/// One dispatched call, a sub verb's or `session`'s, as its line names it.
 pub struct Call<'a> {
     /// The typed payload, which gives the session, the prompt, the event and the tool.
     pub ev: &'a HookEvent<'a>,
@@ -127,7 +127,7 @@ fn line(c: &Call, ran: &[Ran]) -> Option<String> {
 }
 
 /// The entry of record `r`: its name, its `on`'s time, what it kept and what was dropped (the
-/// folders of its writes, and the board's wake), its switch when it is `off` or `observe`, and
+/// folders of its writes, the pane's options and the board's wake), its switch when it is `off` or `observe`, and
 /// its fault's kind, with a panic's place when [`place`] keeps it. Never the fault's text.
 fn entry(r: &Ran) -> Value {
     let names = |fx: &[Scope]| fx.iter().map(|e| e.name()).collect::<Vec<_>>();

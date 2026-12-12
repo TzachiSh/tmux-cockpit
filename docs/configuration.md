@@ -343,7 +343,8 @@ board's resume key, but not in the board's own list (#880).
 
 ## Hook trace
 
-`@cockpit_trace` says which calls of the subagent hooks (`agent-state sub-*`) leave a line in
+`@cockpit_trace` says which calls of the subagent hooks (`agent-state sub-*`) and the session hook
+(`agent-state session`, #2112) leave a line in
 `$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl` (`~/.local/state` if not absolute): one
 JSON object a line, by `contracts/trace-line.schema.json` (#2119).
 
@@ -361,7 +362,8 @@ mode, and its fault is lost. So is the fault of a call whose `trace/` the store 
 the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin
 switches below at each call, with one tmux call, so a change counts from the next call. A hook outside tmux does not read the option and keeps the default. A value
 other than the three, or a server that does not answer the read, fails the call: no plugin runs and
-nothing is written, and `hook_run` shows why on the hook's client while the server answers.
+nothing is written, and `hook_run` shows why on the hook's client while the server answers. A clock
+before 1970 fails the call the same way, with exit 1, since a line's time could not be written.
 
 A trace file past 1 MiB moves to its name with `.1` added, so one older file is kept beside it.
 When a session ends, the hook deletes the trace files nobody wrote for 7 days, whatever the mode.
@@ -397,19 +399,21 @@ cockpit-tui trace %3
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the subagent hooks (#2119). There are two:
+`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are three:
 `subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log"),
-and `wake`, which wakes the board's poller when a session stops (#2255, docs/states-and-hooks.md,
-"Agent view and background jobs").
+`session`, which keeps a pane's session id, folder and transcript as its options (#2112,
+docs/states-and-hooks.md, "Session identity"), and `wake`, which wakes the board's poller when a
+session stops (#2255, docs/states-and-hooks.md, "Agent view and background jobs").
 
 - `on`, the default: the plugin runs.
-- `off`: the plugin does not run, so the board gets no subagent rows. At a session's end it
-  deletes nothing either: the session's log stays, and so do the logs and lists nobody wrote for
-  7 days, as that sweep is the plugin's. The trace's own sweep still runs. With `@cockpit_trace`
+- `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
+  session's end it deletes nothing either: the session's log stays, and so do the logs and lists
+  nobody wrote for 7 days, as that sweep is the plugin's. The trace's own sweep still runs.
+  `session` off saves no session id, folder or transcript on the pane. With `@cockpit_trace`
   `on`, each call's line names the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
   `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as
-  `observe`, the dropped folders, and `board` for the wake.
+  `observe`, the dropped folders, `pane` for the pane's options, and `board` for the wake.
 
 ```tmux
 set -g @cockpit_plugin_subagent-log observe

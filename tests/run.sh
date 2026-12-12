@@ -7471,6 +7471,28 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE "\\] layout-save +[0-9]+d ago \\(event\\): saved 1700000000000-event\\.json +@cockpit_layout_interval is 'x': minutes from 1 to 999999, or off$")"
     "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_layout_interval
+    # A board older than the plugin has no layout every and answers with layout's usage, exit 2
+    # (#2255): the row warns with stale_fix's line, not that usage. The stub runs the real board
+    # for every other verb.
+    dc_old='usage: cockpit-tui layout save [--auto event|--auto timer|--auto exit]'
+    printf '#!/bin/sh\n[ "$1 $2" != "layout every" ] || { echo %s >&2; exit 2; }\nexec %s "$@"\n' \
+        "$(tq "$dc_old")" "$(tq "$COCKPIT_TUI_BIN")" > "$DC/old-every"
+    chmod +x "$DC/old-every"
+    dcout=$(COCKPIT_TUI_BIN="$DC/old-every" dc "$DCP")
+    is "#2255: a board with no layout every: a warn layout-save row that says to run make tui" \
+       "1|1" "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -E '\] layout-save +' |
+          grep -cF -- 'cockpit-tui is older than the plugin: run make tui')"
+    # One that gives no answer to layout every within TUI_BOUND: bound ends it with 124, and the row
+    # names the board, the bound and TUI_FIX, not empty words.
+    printf '#!/bin/sh\n[ "$1 $2" != "layout every" ] || exec sleep 30\nexec %s "$@"\n' \
+        "$(tq "$COCKPIT_TUI_BIN")" > "$DC/slow-every"
+    chmod +x "$DC/slow-every"
+    dcout=$(COCKPIT_TUI_BIN="$DC/slow-every" dc "$DCP")
+    is "#2255: no answer to layout every in time: a warn layout-save row that says so" \
+       "1|1" "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -E '\] layout-save +' |
+          grep -cF -- "cockpit-tui at $DC/slow-every did not answer layout every within 2 s")"
     # A save the binary itself makes on this server records itself: the round trip through
     # tmux, tabs and all. The server has no cockpit loaded, and a kept count of 0 refuses any
     # save that gets that far, so this one fails.
@@ -7633,7 +7655,7 @@ is "and layout-save and reconcile skip with its words and run no verb (#2154)" "
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -E '\] layout-save +' |
       grep -cF -- "$dc_why")|$(dcrow "$dcout" "skip reconcile")|$(printf '%s\n' "$dcout" |
       grep -E '\] reconcile +' | grep -cF -- "$dc_why")"
-unset dc_min dcrec dc_fix dc_why dc_how
+unset dc_min dcrec dc_fix dc_why dc_how dc_old
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -9679,7 +9701,7 @@ echo "== agent-poll: the default poller saves the layout every @cockpit_layout_i
 # tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last's time
 # is at least @cockpit_layout_interval minutes old (15 when unset), or there is no record, and
 # the binary records what came of it. A record `layout last` refuses is no save, and no tick
-# writes over it. A dir poller never saves, nor does one whose board is older than TUI_MIN.
+# writes over it. A dir poller never saves.
 # A window is added before each row, so a save that ran would write a new file.
 # The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
 if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
@@ -9751,52 +9773,23 @@ lt_saved "a record time of 5 behind leading zeros, 22 digits, is a time in 1970:
 # Zeros alone are 0: nothing is left once they are stripped.
 lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
 lt_saved "a record time of 0 is a time in 1970: a tick saves"
+# Which values @cockpit_layout_interval takes is the binary's rule (tui/src/layout.rs's every,
+# with its cargo test), the doctor's too: one value here, end to end. The doctor asks it as
+# `layout every`, which prints the seconds between saves or off, or refuses with its words.
+lt_why="cockpit-tui: layout: @cockpit_layout_interval is '0': minutes from 1 to 999999, or off"
+is "#2255: layout every gives the seconds between timed saves, or off, or refuses a bad value" \
+   "900|120|off|$lt_why|1" \
+   "$("$COCKPIT_TUI_BIN" layout every '')|$("$COCKPIT_TUI_BIN" layout every 002)|$(
+       "$COCKPIT_TUI_BIN" layout every off)|$("$COCKPIT_TUI_BIN" layout every 0 2>&1 >/dev/null)|$(
+       "$COCKPIT_TUI_BIN" layout every 0 >/dev/null 2>&1; echo $?)"
 lt_tm set -g @cockpit_layout_interval 2
-lt_ago 100
-lt_none "@cockpit_layout_interval 2: a record 100 s old, no save"
 lt_ago 130
 lt_saved "@cockpit_layout_interval 2: a record 130 s old, a tick saves"
-lt_tm set -g @cockpit_layout_interval 002
-lt_ago 130
-lt_saved "@cockpit_layout_interval 002 is 2 minutes too: a record 130 s old, a tick saves"
-# A record from 1970: any interval the rule took would find a save due.
-lt_tm set -g @cockpit_layout_interval off
-lt_tm set -g @cockpit_layout_last $'1\tevent\tsaved x'
-lt_none "@cockpit_layout_interval off: no save, however old the record"
-for lt_bad in 0 00 -5 1.5 x 1000000; do
-    lt_tm set -g @cockpit_layout_interval "$lt_bad"
-    lt_none "@cockpit_layout_interval '$lt_bad', not minutes from 1 to 999999: no save"
-done
 lt_tm set -gu @cockpit_layout_interval
+# No record: the default poller would save on this tick (the first row), so a save here is seen.
+lt_tm set -gu @cockpit_layout_last
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
-# A cockpit-tui older than TUI_MIN whose layout usage has --auto timer all the same, as the
-# probe the poller asked before #1899 read it: asked its version once, never run to save.
-cat > "$LTD/old" <<STUB
-#!/bin/sh
-printf '%s\n' "\$*" >> $(tq "$LTD/oldlog")
-case \$* in
-    --version) echo 'cockpit-tui 0.8.1' ;;
-    layout) printf 'usage: cockpit-tui layout save [--auto event|--auto timer]\n' >&2; exit 2 ;;
-esac
-exit 0
-STUB
-chmod +x "$LTD/old"
-lt_none "a cockpit-tui below TUI_MIN: no save, and the tick still runs" \
-    COCKPIT_TUI_BIN="$LTD/old"
-is "...its version asked once, and no save run" "--version" "$(cat "$LTD/oldlog")"
-# #2152: one that does not answer --version within TUI_BOUND: no save either, its version asked
-# once, and the tick ends by the bound, inside a cap the board alone would pass.
-printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || exec sleep 15\n' \
-    "$(tq "$LTD/hanglog")" > "$LTD/hang"
-chmod +x "$LTD/hang"
-lt_n=$(lt_saves); lt_r=$(lt_last); lt_win
-"${lt_env[@]}" COCKPIT_TUI_BIN="$LTD/hang" timeout 8 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
-    </dev/null >/dev/null 2>&1
-lt_rc=$?
-is "a cockpit-tui silent on --version for 2 s: the tick ends, no save, its version asked once" \
-   "0|$lt_n|$lt_r|--version" "$lt_rc|$(lt_saves)|$(lt_last)|$(paste -sd' ' "$LTD/hanglog")"
-unset lt_n lt_r lt_rc
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
@@ -9815,7 +9808,7 @@ is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[
 lt_tm kill-server >/dev/null 2>&1
 wait "$lt_p" 2>/dev/null
 unset -f lt_tm lt_once lt_list lt_saves lt_last lt_win lt_ago lt_saved lt_none
-unset LTD LTS lt_env lt_bad lt_p lt_d lt_rec
+unset LTD LTS lt_env lt_p lt_d lt_rec lt_why
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
@@ -25717,7 +25710,8 @@ printf '%s\n' "\$*" >> $(tq "$AVREC/slept")
 AVSLEOF
     chmod +x "$AVSLP/sleep"
     # A tmux first on PATH for a poller whose ticks a row counts: it logs each call in AV_TICKLOG,
-    # and av_tickn counts the interval read in it, one at the start and one after each tick.
+    # and av_tickn counts poll.rs's interval read in it (interval_read), one as the poller starts
+    # and one after each tick.
     mkdir -p "$AVREC/tick"
     cat > "$AVREC/tick/tmux" <<AVTKEOF
 #!/bin/sh
@@ -25737,7 +25731,8 @@ exec -a "$3" sleep 300
 AVNPEOF
 }
 
-av_tickn() { grep -c '^display-message -p %s.#{@cockpit_bg_poll}' "$1"; }   # <log>: ticks + 1
+# av_tickn <log>: ticks + 1. The read sits anywhere in the logged argv: cockpit-tui puts -u first.
+av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
 }
@@ -26596,6 +26591,16 @@ av_tm set-option -g @cockpit_bg_poll off
 av_start; AVC=$AVPID AVCS=$AVPS
 av_wait "av_gone \$AVC" || av_kill "$AVC"; wait "$AVC" 2>/dev/null
 is "@cockpit_bg_poll off: the poller never publishes" "" "$(av_pub)"
+# Started with off, the poller ends at its interval read: no start, so no read of
+# @cockpit_poll_err, no slot and no tick. Its tmux calls are logged as the sweeps block counts them.
+AVOT="$AVREC/off.trace"; : > "$AVOT"
+"${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVOT" \
+    AV_JSON="$AVF/done.json" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+    </dev/null >/dev/null 2>&1
+AVRC=$?
+is "...and, started with off, reads the interval once: no start, no slot and no tick" "0|1|0" \
+   "$AVRC|$(av_tickn "$AVOT")|$(grep -c '@cockpit_poll_' "$AVOT")"
+unset AVOT AVRC
 av_tm kill-server >/dev/null 2>&1
 fi
 
@@ -32197,8 +32202,10 @@ is "no pane: exit 0, nothing printed" "0:" \
    "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE TMUX="$SCTM" \
        "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
 # #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's read
-# carries the pane's id. A gone pane costs that one read and no write: each call is logged here.
-# The payload's new session id would plan the layout bump's run-shell too, were the read taken.
+# carries the pane's id. A gone pane costs that one read and no write, beside the dispatcher's read
+# of the switches (#2112): each call is logged here. The switches' read holds a newline in each of
+# its formats, so it spans lines, and the count is of the lines that start a call, "-u ". The
+# payload's new session id would plan the layout bump's run-shell too, were the read taken.
 SCG=$(mktmpd); : > "$SCG/calls"
 cat > "$SCG/tmux" <<SCGEOF
 #!/bin/sh
@@ -32210,7 +32217,7 @@ sc_o=$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s
     COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
     "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
 is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
-    "0:|1|1|0|0" "$sc_o|$(wc -l < "$SCG/calls" | tr -d ' ')|$(
+    "0:|2|1|0|0" "$sc_o|$(grep -c '^-u ' "$SCG/calls")|$(
         grep -c -F 'display-message -p -t %999999 ' "$SCG/calls")|$(
         grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
 rm -rf "$SCG"; unset sc_o
@@ -32220,6 +32227,14 @@ printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "
         "$DIR/scripts/agent-state" session "$SCP" )
 is "a pane in TMUX_PANE with no TMUX, as outside tmux: nothing saved (#2069)" "|" \
     "$(sc_dir)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
+# #2112: with no state folder, no HOME and no XDG_STATE_HOME, the session plugin still runs: its
+# pane writes need no folder (Q11 of the S2 plan), and only the hook's files are skipped.
+sc_clear
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
+    ( cd "$SCD" && env -u HOME -u XDG_STATE_HOME -u CLAUDE_CONFIG_DIR TMUX="$SCTM" \
+        "$DIR/scripts/agent-state" session "$SCP" )
+is "no HOME and no XDG_STATE_HOME: the session id is still saved (#2112)" "$SCU2" \
+    "$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
 sc_clear; sc "$SCD/a"
 is "the pane's state is untouched" "" "$(tmux show-option -pqv -t "$SCP" @panestate)"
 is "tmux-review --dir follows the saved tree" "$SCD/a" \
@@ -32366,7 +32381,8 @@ is "#2118: a board that answers workdir --set with its old usage says run make t
     "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|2,2" "$sc_end9|$?|$sc_o|$(sc_board)"
 rm -rf "$SCF"; unset -f sc_endf sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call, so a prompt makes as many tmux calls as
-# before: the one read where nothing moved, the read and two writes where it moved.
+# before: the pane read where nothing moved, the read and two writes where it moved. Each also
+# makes the dispatcher's read of the switches (#2112).
 SCN=$(mktmpd)
 cat > "$SCN/tmux" <<SCNEOF
 #!/bin/sh
@@ -32382,7 +32398,7 @@ sc_calls() {                  # <cwd>: how many tmux calls one prompt there make
     wc -l < "$SCN/calls" | tr -d ' '
 }
 sc_clear; sc "$SCD/a"
-is "#2116: a prompt makes one tmux call where it was and three where it moved, as before" "1 3" \
+is "#2116: a prompt makes two tmux calls where it was and four where it moved (#2112)" "2 4" \
     "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read
