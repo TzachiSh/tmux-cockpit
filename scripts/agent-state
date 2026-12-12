@@ -5,7 +5,8 @@
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361)
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
-#                                          in-flight set to its .live file (#403, #423)
+#                                          in-flight set to its .live file (#403, #423) and
+#                                          its session id to the pane (#2112)
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
 #                                          and cwd as @cockpit_dir (#312); a new session_id, or
 #                                          a SessionStart that launched claude (#2077), also
@@ -49,11 +50,12 @@ lib_fault() {
 # SubagentStop, TeammateIdle, SessionEnd) append to a per-session log the board reads
 # (#361). sub-taskstop (PostToolUse, matcher TaskStop) and sub-reconcile (Stop) add what those
 # miss: a TaskStop mid-turn, and the set still in flight at the parent's turn end (#403).
-# cockpit-tui's hook writes them all (tui/src/hook/subs.rs, #1621), through hook_run: no pane,
-# no state, no tmux call but hook_run's error, lib_fault's, under the env scrub lib/hook.sh's
+# cockpit-tui's hook writes them all (tui/src/hook/subs.rs, #1621), through hook_run, with no pane
+# argument and no tmux call but hook_run's error, lib_fault's, under the env scrub lib/hook.sh's
 # scrub_state read of the state folder (#1622), and in a pane cockpit-tui's one read of
-# @cockpit_trace and the plugin switches (#2119). In a pane, sub-reconcile's Stop also runs the
-# session plugin, which reads the pane's options and saves a new session id (#2112). Always exit 0.
+# @cockpit_trace and the plugin switches (#2119). They set no pane state, but in a pane
+# sub-reconcile's Stop also runs the session plugin, which reads the pane's options and saves a new
+# session id (#2112). Always exit 0.
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
     # shellcheck source=lib/tui.sh
