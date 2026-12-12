@@ -26791,25 +26791,29 @@ is "a tick a signal ends alone: the poller takes back its read error, then says 
     "yes|0|$AVES|" \
     "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
 # The same cut with another writer's message held at the start (#2255): a tick takes on only its
-# own read errors, so the release leaves that message in the option, and E_STEP is only said.
+# own read errors, so the release leaves that message in the option, and E_STEP is only said. No
+# client is attached here, so a tmux first on PATH, which holds the tick's first list-panes as
+# above, logs each display-message the poller sends.
 AVOW="a message another writer left"
-av_esaid() {
-    av_tm show-messages 2>/dev/null | grep -v ' command: ' |
-        grep -cF -- "tmux-cockpit: the agent view cannot poll: $AVES"
-}
-AVSN=$(av_esaid)
-rm -f "$AVSLOW/held"
+AVSAY="$AVREC/slowsay"; mkdir -p "$AVSAY"; rm -f "$AVSAY/held" "$AVSAY/said"
+AVSH=$(tq "$AVSAY/held")
+printf '#!/bin/sh\nif [ "$1" = list-panes ] && [ ! -e %s ]; then : > %s; sleep 3; fi\n' \
+    "$AVSH" "$AVSH" > "$AVSAY/tmux"
+printf 'case "$*" in *display-message*) printf "%%s\\n" "$*" >> %s ;; esac\n' \
+    "$(tq "$AVSAY/said")" >> "$AVSAY/tmux"
+printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$AVSAY/tmux"
+chmod +x "$AVSAY/tmux"
 av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "$AVOW"
-av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
-av_wait '[ -e "$AVSLOW/held" ]'
+av_startx PATH="$AVSAY:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSAY/held" ]'
 AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
 pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
 av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "...and with another writer's message held, it leaves that message and only says its own" \
-    "yes|0|$AVOW||$((AVSN + 1))" \
-    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)|$(av_esaid)"
-unset -f av_esaid
+    "yes|0|$AVOW||1" \
+    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)|$(
+        grep -cF -- "$AVES" "$AVSAY/said" 2>/dev/null)"
 # A step that cannot load the libraries gives no state either (#2255): the poller says so and
 # leaves. A copy of scripts/ loses lib/job.sh after the first tick, and a poke asks for the next.
 # Its release is the poller's own, so the slot goes all the same, and so does its message, into
