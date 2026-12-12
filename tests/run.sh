@@ -21566,7 +21566,7 @@ if [ -s "$GWD/slow.pids" ]; then
         ! kill -0 "$gw_pid" 2>/dev/null || gw_left="$gw_left $gw_pid"
     done < "$GWD/slow.pids"
 fi
-is "#2363: the stand-in git ran for the slow repo, and no sleep of it is left" "ran|" \
+is "#2363: the stand-in git ran for the slow repo" "ran|" \
    "$([ -s "$GWD/slow.pids" ] && echo ran || echo none)|$gw_left"
 "$TMUX_REAL" -L "$GW" kill-server >/dev/null 2>&1
 fi

@@ -4910,8 +4910,8 @@ read 2 s.
 
 **Where the facts come from.** `data/fleet.rs`, on a thread of its own that the
 fetch starts. One scan per distinct folder however many panes share it, at most
-8 at once, and the gitsafe flags. The tree the agent works in is the one
-`data::workdir::choose` picks, in the order the freeze's `dir` paragraph gives
+8 per read and one per folder across reads, and the gitsafe flags. The tree the
+agent works in is the one `data::workdir::choose` picks, in the order the freeze's `dir` paragraph gives
 (#452, #1343); a relative path never counts and gets no facts. The list still makes no pane capture.
 
 **Verbs.** `cockpit-board` gains one line, `kill %N` (#288 removed `request %N`).

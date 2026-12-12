@@ -1234,9 +1234,10 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
 /// [`fill_git`] at time `now`, asking `scan` for the dirs that need facts. An
 /// entry is refetched when it is past its `due`, or when a pane in it changed
 /// state and the entry is at least [`GIT_FLIP_GAP`] old. Nothing else is
-/// refetched, so no entry is ever older than [`GIT_TTL`] plus one tick: the
-/// unstaged edits and untracked files of the diff stat show up within the
-/// same bound as before the stagger.
+/// refetched, so no entry is older than [`GIT_TTL`] plus one tick plus the time
+/// its refresh scan takes: an entry stays until that scan lands. gitsafe's git
+/// has no time limit, so a git that hangs keeps the old facts on the row for
+/// as long as it hangs, with nothing to mark them.
 ///
 /// #2363: one slow repo holds up no read. The scans run on a thread of their
 /// own, one dir per call of `scan`, and the read waits for the ones it started
@@ -1268,7 +1269,8 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     c.flight.extend(missing.iter().cloned());
     if !missing.is_empty() {
         let (todo, scan, landed) = (missing.clone(), Arc::clone(scan), Arc::clone(&c.landed));
-        // one dir per call, so a slow one holds up no other; at most PARALLEL at once
+        // one dir per call, so a slow one holds up no other; at most PARALLEL per
+        // read, and one per dir across reads
         std::thread::spawn(move || {
             fleet::par_map(&todo, |d| {
                 let facts = scan(std::slice::from_ref(d)).remove(d).unwrap_or_default();
