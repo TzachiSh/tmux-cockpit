@@ -38,11 +38,14 @@ const REJECTED = 'agent-state account-mod was refused, did not start or timed ou
 // What a mark's line, a deny and a refused mark say in place of a why that $.session.redact
 // rejected.
 const NO_MASK = 'its why could not be masked'
-// $.store key: each token file refused after a send, by its path and stat line, with why. The
+// What a refusal says when agent-state token-kept gives no answer of the verb's (kept), and what
+// follows it for a run that rejects.
+const UNCHECKED = 'the token file could not be checked'
+const KEPT_REJECTED = 'agent-state token-kept was refused, did not start or timed out'
+// $.store key: each token file refused after a send, by its path and sig (kept), with why. The
 // store is the login's config folder's, and a token file that changes is a new key.
 const MARKS_KEY = 'account.refused'
 
-let uid // this user's id, read once per load
 const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
 // The panes whose hook got an engine request since their session started.
 const fetched = new Set()
@@ -196,41 +199,31 @@ async function refuse($, pane, name, why, done = 'Nothing was sent') {
   return { deny: text }
 }
 
-async function uidOf($) {
-  if (uid === undefined) {
-    const r = await $.process.run(['/usr/bin/id', '-u'], { env: { LC_ALL: 'C' }, timeoutMs: RUN_MS })
-    if (r.exitCode !== 0) throw new Error('id -u failed')
-    uid = r.stdout.trim()
+// kept: agent-state token-kept, cockpit-tui's accounts kept on the token file and its folder,
+// links not followed (#2334): `{ sig }`, the file's sig line (kind, mode, owner, size, inode,
+// mtime), or `{ why }` it is refused. The rule is refusal in tui/src/fleet/accounts_token.rs
+// alone, which accounts switch asks too before it bills a pane. Any other answer refuses with
+// UNCHECKED and why: a board that is missing or older than the plugin (exit 3, and agent-state's
+// line naming make tui), another exit, a run that rejects or is still running at RUN_MS, or an exit
+// 0 or 1 without one line of the verb's.
+async function kept($, file) {
+  let r
+  try {
+    r = await $.process.run([$.plugin.root + STATE, 'token-kept', file], { timeoutMs: RUN_MS })
+  } catch {
+    return { why: `${UNCHECKED}: ${KEPT_REJECTED}` }
   }
-  return uid
+  const line = r.stdout.replace(/\n$/, '')
+  const one = line !== '' && !line.includes('\n')
+  if (r.exitCode === 0 && one && line.startsWith('file|')) return { sig: line }
+  if (r.exitCode === 1 && one) return { why: line }
+  const said = r.stderr.split('\n')[0] || `agent-state token-kept exited ${r.exitCode}`
+  return { why: `${UNCHECKED}: ${said}` }
 }
 
-// statPair: the token file and its folder as stat sees them, links not followed: why it is
-// refused, or the file's stat line (kind, mode, owner, size, inode, mtime) as `sig`.
-async function statPair($, file, dir) {
-  const argv = ['/usr/bin/stat', '-c', '%F|%a|%u|%s|%i|%Y', '--', file, dir]
-  const r = await $.process.run(argv, { env: { LC_ALL: 'C' }, timeoutMs: RUN_MS })
-  const rows = r.stdout.trim().split('\n')
-  if (r.exitCode !== 0 || rows.length !== 2) return { why: 'the file is missing or not reachable' }
-  const [fk, fm, fu] = rows[0].split('|')
-  const [dk, dm, du] = rows[1].split('|')
-  const me = await uidOf($)
-  if (fk === 'symbolic link') return { why: 'it is a symbolic link' }
-  if (fk !== 'regular file') return { why: 'not a regular file' }
-  if (fm !== '600') return { why: `file mode ${fm}, not 600` }
-  if (fu !== me) return { why: 'the file is not owned by this user' }
-  if (dk !== 'directory') return { why: 'its folder is a symbolic link or not a folder' }
-  if (dm !== '700') return { why: `folder mode ${dm}, not 700` }
-  if (du !== me) return { why: 'the folder is not owned by this user' }
-  return { sig: rows[0] }
-}
-
-// readToken: the token in `file`, checked before and after the read, or why it is refused.
+// readToken: the token in `file`, checked by kept before and after the read, or why it is refused.
 async function readToken($, file) {
-  if (!file.startsWith('/') || [...file].some(c => c < ' '))
-    return { why: 'the file is missing or not reachable' }
-  const dir = file.slice(0, file.lastIndexOf('/')) || '/'
-  const before = await statPair($, file, dir)
+  const before = await kept($, file)
   if (before.why !== undefined) return before
   let text
   try {
@@ -238,7 +231,7 @@ async function readToken($, file) {
   } catch {
     return { why: 'the file could not be read' }
   }
-  const after = await statPair($, file, dir)
+  const after = await kept($, file)
   if (after.sig !== before.sig) return { why: 'the file changed while it was read' }
   const token = text.trim()
   if (!TOKEN.test(token)) return { why: 'it does not hold a setup-token' }

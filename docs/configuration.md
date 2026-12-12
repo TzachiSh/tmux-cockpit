@@ -189,15 +189,16 @@ files no reading for any account, as no run has shown whose allowance it reports
 
 Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not through the account mod:
 <why>`. The reason is that its claude has not loaded the account mod, that Claude Code's built-in
-guard keeps the pane's model requests from the mod, that the account has no setup-token file (`<b>
-has no setup-token file at <path>`, as the mod would refuse the bill at the next prompt), or that
-the mod refused the account's token, with the mod's own reason. It restarts claude under that
-account, in the same pane and folder, as a new session. Onto an account other than `main`, it first
-copies main's trust the same way a start from the picker does, and restarts the pane either way. The
-old conversation stays in the old account's folder, and the new claude does not resume it. The pane
-then runs claude directly, as a window from the picker does, so a shell you had in that pane ends
-with the restart, and the pane closes when that claude exits. An account left out of the pool, such
-as a work login, never takes a pane.
+guard keeps the pane's model requests from the mod, that the mod would refuse the account's
+setup-token file (`<b>'s setup-token file at <path> is refused: <why>`, as the mod would refuse the
+bill at the next prompt: missing, empty, a symbolic link, not mode 600 in a folder of mode 700, or
+not yours), or that the mod refused the account's token, with the mod's own reason. It restarts
+claude under that account, in the same pane and folder, as a new session. Onto an account other than
+`main`, it first copies main's trust the same way a start from the picker does, and restarts the
+pane either way. The old conversation stays in the old account's folder, and the new claude does not
+resume it. The pane then runs claude directly, as a window from the picker does, so a shell you had
+in that pane ends with the restart, and the pane closes when that claude exits. An account left out
+of the pool, such as a work login, never takes a pane.
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
 hits its limit ends, and none of whose background subagents still runs, since a restart would

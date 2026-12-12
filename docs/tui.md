@@ -3418,9 +3418,11 @@ note.
   login account <b> again`. Any other pick sets `@cockpit_bill <b>` and `@cockpit_bill_file
   <path>`, the path by `accounts_token::path_for`, unsets `@cockpit_bill_said`, and says `%N is
   billed to <b> through the account mod`. Both run as one tmux call and restart nothing.
-  `loaded` with any other pick whose token file `path_for` names is not a file
-  (`Path::is_file`, the token never read) restarts, with the reason `<b> has no setup-token file
-  at <path>` (`fleet::token_kept`), as the mod would refuse the bill at the pane's next prompt.
+  `loaded` with any other pick whose token file `path_for` names is refused by
+  `accounts_token::kept` (the token never read), the rule the mod asks through `accounts kept`,
+  restarts, with the reason `<b>'s setup-token file at <path> is refused: <why>`
+  (`fleet::token_kept`), in the words the mod gives, as the mod would refuse the bill at the pane's
+  next prompt.
   `held`, the account mod's mark when Claude Code's built-in guard keeps the pane's model requests
   from it (#2331, docs/mod.md), restarts with the reason `Claude Code's built-in guard keeps the
   account mod off this pane's model requests`. No mark restarts with the reason `its claude has not
@@ -3445,6 +3447,15 @@ note.
   `@cockpit_bill_said` to the words after the pane, on that pane alone. A pane that is not
   `%<digits>`, an account outside letters, digits, `_` and `-`, a why with a control character, or
   any other word prints the usage on stderr, exits 1 and writes nothing.
+- `cockpit-tui accounts kept <file>` prints one line on stdout and reads no account (#2334): the
+  token file's sig, `file|<mode>|<owner>|<size>|<inode>|<mtime>.<ns>`, links not followed, with exit
+  0, or why `accounts_token::refusal` refuses it, with exit 1. In order: a symbolic link, not a
+  regular file, an empty file, a mode but 600, another owner, a folder that is a symbolic link or no
+  folder, a folder mode but 700, another owner. A path that is not absolute, holds a control
+  character or cannot be read is `the file is missing or not reachable`. `agent-state token-kept
+  <file>` runs it for the account mod and hands on its line and exit. A board that `tui_state`
+  refuses, or that answers `kept` with the accounts usage as one older than the plugin, gets exit 3
+  and `stale_fix`'s line on stderr, and so does any other exit, with its first stderr line.
 - `acct-note` files no reading for a pane with `@cockpit_bill` set
   (`data::note_account_at`), as no run has shown whose allowance the status line reports then.
 - Auto mode's client line gains `, restarted: <why>` when the move took the restart. The
@@ -4024,7 +4035,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll-jobs | trace [%N|<session-id>] [--json|--otlp] | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll-jobs | trace [%N|<session-id>] [--json|--otlp] | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and

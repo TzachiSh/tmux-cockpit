@@ -24316,8 +24316,9 @@ echo "== accounts switch hands a pane with the account mod to the mod (#1817) ==
 # with no reading, so 2 is next. A second switch picks main, its own login, and drops the bill. A
 # token the mod refused restarts the pane, naming the refusal. The restart forgets
 # what the mod wrote with the claude it ends, and so does a SessionEnd that ends claude, so a new
-# claude without the mod restarts. Account 2's token file is a fake, as the switch only checks that
-# it is a file. A pick with no token file restarts, naming the file.
+# claude without the mod restarts. Account 2's token file is a fake, as the switch checks only its
+# metadata, by accounts kept's rule, which the mod asks too (#2334). A pick whose token file is
+# missing, empty or not mode 600 restarts and says why in the mod's words.
 if need_tmux "accounts switch through the account mod"; then :; else
 AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
 amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
@@ -24383,9 +24384,28 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 mv "$amstok" "$amstok.off"
 ams_done loaded
 is "a pane whose next account has no token file restarts, and stderr names the file (#1817)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2 has no setup-token file at $amstok;|||" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: the file is missing or not reachable;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 mv "$amstok.off" "$amstok"
+# A token file accounts kept refuses restarts the same way, in the mod's words (#2334).
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+chmod 644 "$amstok"
+ams_done loaded
+is "a pane whose next account's token file is not mode 600 restarts, and stderr says why in the mod's words (#2334)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: file mode 644, not 600;|||" \
+    "$(ams_run "$amsp");$(ams_bill)"
+chmod 600 "$amstok"
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+: > "$amstok"
+ams_done loaded
+is "a pane whose next account's token file is empty restarts, and stderr says so (#2334)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: the file is empty;|||" \
+    "$(ams_run "$amsp");$(ams_bill)"
+printf 'sk-ant-oat01-fake\n' > "$amstok"
 # The rows after it start with no bill, whatever this switch wrote.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" \; \
     set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
@@ -24498,6 +24518,47 @@ is "account-mod held marks the mod held and unsets the pane's bill, its file and
 rm -rf "$ammd"
 unset -f amm_run amm_opts
 fi
+
+echo "== agent-state token-kept hands on accounts kept for the account mod (#2334) =="
+# The account mod (mods/cockpit-events/hooks/account.js) runs agent-state token-kept on its pane's
+# token file before and after it reads it. agent-state hands on cockpit-tui accounts kept's line
+# and exit: the file's sig and 0, or why it is refused and 1. A board older than the plugin, which
+# answers kept with its accounts usage, and no board at all exit 3 with the fix on stderr and
+# nothing on stdout, and the mod refuses the request with that line.
+tkpd=$(cd -P "$(mktmpd)" && pwd)
+tkpf="$tkpd/tokens/2"
+(umask 077; mkdir -p "${tkpf%/*}" && printf 'sk-ant-oat01-fake\n' > "$tkpf")
+# [VAR=value...] <file>: agent-state token-kept on <file>, as stdout|stderr|rc=<exit>
+tkp_run() {
+    local out rc n=$#
+    out=$(env -u TMUX -u TMUX_PANE "${@:1:n-1}" "$DIR/scripts/agent-state" token-kept "${!n}" \
+        2> "$tkpd/err")
+    rc=$?
+    printf '%s|%s|rc=%s' "$out" "$(cat "$tkpd/err")" "$rc"
+}
+tkpy=$(stat -c %y "$tkpf"); tkpy=${tkpy#*.}
+is "token-kept prints a private token file's sig and exits 0 (#2334)" \
+    "file|600|$(id -u)|18|$(stat -c '%i|%Y' "$tkpf").${tkpy%% *}||rc=0" "$(tkp_run "$tkpf")"
+chmod 644 "$tkpf"
+tkpo=$(tkp_run "$tkpf")
+chmod 600 "$tkpf"
+: > "$tkpf"
+tkpo="$tkpo;$(tkp_run "$tkpf");$(tkp_run tokens/2)"
+printf 'sk-ant-oat01-fake\n' > "$tkpf"
+is "token-kept prints why accounts kept refuses a token file and exits 1 (#2334)" \
+    "file mode 644, not 600||rc=1;the file is empty||rc=1;the file is missing or not reachable||rc=1" \
+    "$tkpo"
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "cockpit-tui: accounts: usage: cockpit-tui accounts [pick]" >&2' 'exit 2' > "$tkpd/old"
+chmod +x "$tkpd/old"
+is "token-kept on a board with no accounts kept exits 3 and says make tui (#2334)" \
+    "|agent-state token-kept: cockpit-tui is older than the plugin: run make tui|rc=3" \
+    "$(tkp_run COCKPIT_TUI_BIN="$tkpd/old" "$tkpf")"
+is "token-kept with no board exits 3 and says where it looked and the fix (#2334)" \
+    "|agent-state token-kept: no cockpit-tui runs at $tkpd/nope: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)|rc=3" \
+    "$(tkp_run COCKPIT_TUI_BIN="$tkpd/nope" "$tkpf")"
+rm -rf "$tkpd"
+unset -f tkp_run
 
 echo "== accounts token keeps a piped setup-token and prints none of it (#1817) =="
 # `cockpit-tui accounts token <account>` takes the token the owner copied from `claude setup-token`,

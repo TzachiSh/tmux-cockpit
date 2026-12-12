@@ -236,11 +236,13 @@ pub fn label_main(args: &[String]) -> i32 {
 /// then runs `accounts added <dir> <dev>:<ino>` (#1815). `accounts dirs` prints each account's name
 /// and folder for a script ([`accounts_dirs`], #2062), and with no account it prints nothing and
 /// exits 0. `accounts token <name>` keeps the setup-token pasted on its terminal or piped on its
-/// stdin in account `<name>`'s token file ([`accounts_token::capture`], #1817). Exit 1, the
-/// reason on stderr, when there is no account for any other verb, when `HOME` cannot be read,
-/// when `accounts dirs` cannot print its list or a folder holds a newline, when the claude path
-/// holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or can't be
-/// entered (#1796), or when tmux refuses the window, and 2 for any other arguments.
+/// stdin in account `<name>`'s token file ([`accounts_token::capture`], #1817). `accounts kept
+/// <file>` prints why the account mod refuses that token file, or its sig, for agent-state's
+/// token-kept ([`accounts_token::kept_main`], #2334): it reads no account and has its own exits.
+/// Exit 1, the reason on stderr, when there is no account for any other verb, when `HOME` cannot be
+/// read, when `accounts dirs` cannot print its list or a folder holds a newline, when the claude
+/// path holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or
+/// can't be entered (#1796), or when tmux refuses the window, and 2 for any other arguments.
 /// `accounts switch` and `accounts token` also exit 1 for each refusal they name, and
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
 /// `accounts added` says each step it could not take and exits 1 then.
@@ -258,9 +260,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["added", dir] => return accounts_added(dir, None),
         ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
         ["token", name] => accounts_token::capture(name),
+        ["kept", file] => return accounts_token::kept_main(file),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>]",
             );
             return 2;
         }
@@ -441,12 +444,12 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 ///
 /// #1817: a claude whose account mod is loaded is not restarted. [`switch_way`] decides from the
 /// pane's `@cockpit_bill_mod` and `@cockpit_bill_said`, which the mod writes through agent-state's
-/// `account-mod`, and [`token_kept`] restarts a pick that has no token file. The switch writes
-/// the next account and its token file ([`path_for`](accounts_token::path_for)) into
-/// `@cockpit_bill` and `@cockpit_bill_file`, and the mod sends the pane's model requests on that
-/// token. A pick that is the pane's own login account unsets them. Otherwise it restarts as above,
-/// the one fallback the owner allowed: "The restart switch stays as the fallback when the mod is
-/// off or a token is dead"
+/// `account-mod`, and [`token_kept`] restarts a pick whose token file the mod would refuse. The
+/// switch writes the next account and its token file ([`path_for`](accounts_token::path_for))
+/// into `@cockpit_bill` and `@cockpit_bill_file`, and the mod sends the pane's model requests on
+/// that token. A pick that is the pane's own login account unsets them. Otherwise it restarts as
+/// above, the one fallback the owner allowed: "The restart switch stays as the fallback when the
+/// mod is off or a token is dead"
 /// (<https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223>, answer 3).
 /// Each way returns one line in `said` that says what it did, and the restart's line says why. The
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
@@ -596,21 +599,21 @@ enum Way {
     Restart(String),
 }
 
-/// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when `next` has no token file at
-/// [`path_for`](accounts_token::path_for), as the account mod would refuse the bill at the pane's
-/// next prompt and that prompt would be lost. The check is
-/// [`Path::is_file`](std::path::Path::is_file) alone: the switch never reads a token. Err when no
-/// config folder names the path.
+/// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when the account mod would refuse
+/// `next`'s token file at [`path_for`](accounts_token::path_for), by the one rule on its metadata
+/// that the mod asks too ([`kept`](accounts_token::kept), #2334), as the mod would refuse the bill
+/// at the pane's next prompt and that prompt would be lost. The switch never reads a token. Err when no config
+/// folder names the path.
 fn token_kept(way: Way, next: &str) -> Result<Way, String> {
     if way != Way::Mod {
         return Ok(way);
     }
     let file = accounts_token::path_for(next)?;
-    if file.is_file() {
+    let Err(why) = accounts_token::kept(&file) else {
         return Ok(Way::Mod);
-    }
+    };
     let shown = crate::store::shown(&file);
-    Ok(Way::Restart(format!("{next} has no setup-token file at {shown}")))
+    Ok(Way::Restart(format!("{next}'s setup-token file at {shown} is refused: {why}")))
 }
 
 /// #2331: why a switch restarts a pane whose account mod is marked `held`.
