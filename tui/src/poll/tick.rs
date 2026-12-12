@@ -1,0 +1,540 @@
+//! One tick of the poller (#174, #448, #2255): it reads every pane of this server in its Claude
+//! config dir, binds a claude pane whose screen shows a job marker to that background job, and
+//! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
+
+use super::{DEADLINE, E_CAP, E_CLAUDE, E_FAIL, E_JSON, EMPTY, Jobs, err_say, err_write, jobs, take_back};
+use crate::branch::semi_esc;
+use crate::data::agentid::claude_cmd;
+use crate::data::agents::claude_agents;
+use crate::data::{NOT_POPUP, cmd_base, tmux, tmux_set, version_shaped};
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// The waits, in ms, before each rescan while a claude pane may be redrawing its screen: a pane
+/// with no marker whose title moved, or that holds a job, is read again, 0.8 s at most. A signal
+/// does not cut them short: the tick ends whole, and the release follows it.
+const RETRY: [u64; 5] = [50, 50, 100, 200, 400];
+
+/// What display-message prints after each pane's capture in the one tmux call that reads them.
+const US: &str = "\x1f";
+
+/// list-panes' fields for the scan, tab-separated, the title last as it may hold anything: the
+/// pane, its command, whether @cockpit_agents_glob names it, its view mark, its foreground mark,
+/// its job's id, name, state and session, @panestate, the poller slot `slot` and the pane's dir.
+fn pane_fmt(slot: &str) -> String {
+    let glob = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
+    let owner = format!("#{{{slot}}}");
+    [
+        "#{pane_id}",
+        "#{pane_current_command}",
+        glob,
+        "#{@cockpit_agentview}",
+        "#{@cockpit_fg}",
+        "#{@cockpit_job}",
+        "#{@cockpit_job_name}",
+        "#{@cockpit_job_state}",
+        "#{@cockpit_job_session}",
+        "#{@panestate}",
+        &owner,
+        "#{@cockpit_cfg}",
+        "#{pane_title}",
+    ]
+    .join("\t")
+}
+
+/// One pane of this poller's dir, as the scan read it.
+#[derive(Default)]
+struct Row {
+    id: String,
+    job: String,
+    jname: String,
+    jstate: String,
+    jsess: String,
+    pstate: String,
+    fg: String,
+    marked: bool,
+    title: String,
+}
+
+/// What one scan found.
+#[derive(Default)]
+struct Scan {
+    /// The slot's pid, as every pane reads it, and whether any pane is this dir's.
+    own: String,
+    mine: bool,
+    rows: Vec<Row>,
+    /// The claude panes, by their index in rows.
+    cl: Vec<usize>,
+    /// The panes with a view mark, the bound panes whose marker holds, and the panes read again.
+    live: Vec<String>,
+    bound: Vec<String>,
+    pend: Vec<String>,
+    /// [`jobs`]'s panes: a line of pane TAB marker's session id for each pane that shows one.
+    cand: String,
+    /// Each claude pane and its marker's session id, empty for none, and each one's title.
+    sig: Vec<(String, String)>,
+    nt: HashMap<String, String>,
+    /// A pane holds a mark or a job, so a read error is said. The screens could not be read.
+    serious: bool,
+    skip: bool,
+}
+
+impl Scan {
+    fn row(&self, id: &str) -> Option<&Row> {
+        self.rows.iter().find(|r| r.id == id)
+    }
+}
+
+/// The tick's state between ticks, and what it needs to read the panes.
+pub(super) struct Tick {
+    /// The scripts folder, for agent-state.
+    here: PathBuf,
+    fmt: String,
+    /// CLAUDE_CONFIG_DIR, empty for the default, and whether this is a dir poller.
+    mydir: String,
+    keyed: bool,
+    /// The read error this tick wrote to @cockpit_poll_err, at first the one taken on.
+    pub(super) lasterr: String,
+    /// A tick ran: lasterr is a tick's.
+    pub(super) ticked: bool,
+    /// The last read's [`Scan::sig`], the titles of the last scan and the ticks in a row with no
+    /// pane of this dir: a dir poller leaves at 3.
+    lastsig: Vec<(String, String)>,
+    lt: HashMap<String, String>,
+    idle: u32,
+}
+
+impl Tick {
+    pub(super) fn new(here: PathBuf, slot: &str, mydir: String, keyed: bool, takeon: String) -> Tick {
+        Tick {
+            here,
+            fmt: pane_fmt(slot),
+            mydir,
+            keyed,
+            lasterr: takeon,
+            ticked: false,
+            lastsig: Vec::new(),
+            lt: HashMap::new(),
+            idle: 0,
+        }
+    }
+
+    /// One tick for the poller `me`, or "once" for --once, which owns no slot. false when the
+    /// poller is to stop: tmux gave no panes, the slot is another's, or a dir poller saw no pane of
+    /// its dir three ticks in a row.
+    pub(super) fn run(&mut self, me: &str) -> bool {
+        self.ticked = true;
+        let Some(mut s) = self.scan() else { return false };
+        if me != "once" && s.own != me {
+            return false;
+        }
+        if self.keyed && !s.mine {
+            self.idle += 1;
+            return self.idle < 3;
+        }
+        self.idle = 0;
+        for ms in RETRY {
+            if s.pend.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(ms));
+            let Some(again) = self.scan() else { return false };
+            s = again;
+        }
+        if !s.serious {
+            self.err("");
+        }
+        if s.skip {
+            if s.serious {
+                self.err(E_CAP);
+            }
+            return true;
+        }
+        self.lt = std::mem::take(&mut s.nt);
+        for k in s.pend.iter().filter(|k| !s.bound.contains(*k)) {
+            if let Some(r) = s.row(k)
+                && !r.job.is_empty()
+            {
+                self.unbind(r);
+            }
+        }
+        if let Some(j) = self.read(&s) {
+            self.apply(&s, &j);
+        }
+        true
+    }
+
+    /// The panes of this dir, None when tmux gave none. A view mark or a foreground mark on a pane
+    /// that runs no agent goes, and so does a job on a pane that runs no claude.
+    fn scan(&self) -> Option<Scan> {
+        let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", &self.fmt])?;
+        let mut s = Scan::default();
+        let mut seen = false;
+        for l in out.lines() {
+            let f: Vec<&str> = l.splitn(13, '\t').collect();
+            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, title] = f[..] else {
+                continue;
+            };
+            if id.is_empty() {
+                continue;
+            }
+            seen = true;
+            s.own = owner.to_string();
+            if cfg != self.mydir {
+                continue;
+            }
+            s.mine = true;
+            let glob = glob == "1" || version_shaped(&cmd_base(cmd));
+            let mut r = Row {
+                id: id.into(),
+                job: job.into(),
+                jname: jname.into(),
+                jstate: jstate.into(),
+                jsess: jsess.into(),
+                pstate: pstate.into(),
+                fg: fg.into(),
+                marked: view == "1",
+                title: title.into(),
+            };
+            if r.marked && !glob {
+                tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_agentview"]);
+                r.marked = false;
+            }
+            if !r.fg.is_empty() && !glob {
+                tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_fg"]);
+                r.fg.clear();
+            }
+            if r.marked {
+                s.live.push(r.id.clone());
+                s.serious = true;
+            }
+            let kept = glob && claude_cmd(cmd);
+            if kept {
+                s.cl.push(s.rows.len());
+            }
+            if !r.job.is_empty() && !kept {
+                self.unbind(&r);
+                (r.job, r.jname, r.jstate, r.jsess) = Default::default();
+            }
+            s.rows.push(r);
+        }
+        if !seen {
+            return None;
+        }
+        self.bind(&mut s);
+        Some(s)
+    }
+
+    /// Reads each claude pane's screen for a marker, in one tmux call. A pane with no marker and no
+    /// foreground mark whose title is no agent list goes to pend while it holds a job or its title
+    /// moved: its screen may be mid-redraw. A job whose pane shows no marker and is not read again
+    /// goes. When the call fails, skip, and serious if any of these panes holds a job.
+    fn bind(&self, s: &mut Scan) {
+        if s.cl.is_empty() {
+            return;
+        }
+        let mut args = Vec::new();
+        for &i in &s.cl {
+            args.extend(["capture-pane", "-p", "-e", "-t", s.rows[i].id.as_str()]);
+            args.extend([";", "display-message", "-p", US, ";"]);
+        }
+        args.pop();
+        let Some(caps) = tmux(&args) else {
+            s.skip = true;
+            s.serious |= s.cl.iter().any(|&i| !s.rows[i].job.is_empty());
+            return;
+        };
+        let mut caps = caps.split(US);
+        for &i in &s.cl {
+            let r = &s.rows[i];
+            let sid = job_seen(caps.next().unwrap_or("")).unwrap_or("");
+            s.nt.insert(r.id.clone(), r.title.clone());
+            if sid.is_empty()
+                && r.fg.is_empty()
+                && !list_title(&r.title)
+                && (!r.job.is_empty() || self.lt.get(&r.id).map_or("", String::as_str) != r.title)
+            {
+                s.pend.push(r.id.clone());
+            }
+            s.sig.push((r.id.clone(), sid.to_string()));
+            if !sid.is_empty() {
+                s.cand.push_str(&format!("{}\t{sid}\n", r.id));
+                if !r.job.is_empty() {
+                    s.bound.push(r.id.clone());
+                    s.serious = true;
+                }
+            } else if !r.job.is_empty() && !s.pend.contains(&r.id) {
+                self.unbind(r);
+            }
+        }
+    }
+
+    /// The jobs, from claude agents --json --all, when a pane is serious or a marker is new since the
+    /// last read. A read that fails writes its error while serious.
+    fn read(&mut self, s: &Scan) -> Option<Jobs> {
+        if !s.serious {
+            let news = sig_news(&s.sig, &self.lastsig);
+            self.lastsig = s.sig.clone();
+            if !news {
+                return None;
+            }
+        }
+        let got = match claude_agents(true, DEADLINE) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Err(E_CLAUDE),
+            Err(_) => Err(E_FAIL),
+            Ok(a) => match a.out.filter(|_| a.ok) {
+                Some(json) => jobs(&json, &s.cand).ok_or(E_JSON),
+                None => Err(E_FAIL),
+            },
+        };
+        match got {
+            Ok(j) => Some(j),
+            Err(why) => {
+                if s.serious {
+                    self.err(why);
+                }
+                None
+            }
+        }
+    }
+
+    /// A good read: the error goes, each pane binds its job, a bound pane that binds none now
+    /// unbinds, and each marked pane that binds none takes the worst job's state.
+    fn apply(&mut self, s: &Scan, j: &Jobs) {
+        self.err("");
+        self.lastsig = s.sig.clone();
+        for b in &j.binds {
+            let st = job_state(&b.state);
+            let p = b.pane.as_str();
+            if s.row(p)
+                .is_none_or(|r| r.job != b.id || r.jname != b.name || r.jstate != st || r.jsess != b.sid)
+            {
+                let name = semi_esc(b.name.clone());
+                let mut a = vec!["set-option", "-p", "-t", p, "@cockpit_job", b.id.as_str(), ";"];
+                a.extend(["set-option", "-p", "-t", p, "@cockpit_job_name", name.as_str(), ";"]);
+                a.extend(["set-option", "-p", "-t", p, "@cockpit_job_state", st, ";"]);
+                if b.sid.is_empty() {
+                    a.extend(["set-option", "-pu", "-t", p, "@cockpit_job_session", ";"]);
+                } else {
+                    a.extend(["set-option", "-p", "-t", p, "@cockpit_job_session", b.sid.as_str(), ";"]);
+                }
+                a.extend(["set-option", "-pu", "-t", p, "@cockpit_fg"]);
+                tmux_set(&a);
+            }
+            self.state(st, p, Some(format!("{} needs you", b.name).as_str()));
+        }
+        let now = |id: &&String| !j.binds.iter().any(|b| b.pane == **id);
+        for id in s.bound.iter().filter(now) {
+            if let Some(r) = s.row(id) {
+                self.unbind(r);
+            }
+        }
+        let st = job_state(j.worst);
+        for id in s.live.iter().filter(now) {
+            self.state(st, id, Some(format!("{} needs you", j.wname).as_str()));
+        }
+    }
+
+    /// Drops the pane's job. Its state goes off too when the job set it: no view mark, no
+    /// foreground mark, and @panestate (off when unset) is the job's state.
+    fn unbind(&self, r: &Row) {
+        let p = r.id.as_str();
+        let mut a = Vec::new();
+        for o in ["@cockpit_job_name", "@cockpit_job_state", "@cockpit_job_session", "@cockpit_job"] {
+            a.extend(["set-option", "-pu", "-t", p, o, ";"]);
+        }
+        a.pop();
+        tmux_set(&a);
+        if r.marked || !r.fg.is_empty() {
+            return;
+        }
+        let pstate = if r.pstate.is_empty() { "off" } else { r.pstate.as_str() };
+        if !r.jstate.is_empty() && pstate == r.jstate {
+            self.state("off", p, None);
+        }
+    }
+
+    /// scripts/agent-state poll <state> <pane> [<ask>]: it sets the pane's state and its message.
+    fn state(&self, st: &str, pane: &str, ask: Option<&str>) {
+        let _ = Command::new(self.here.join("agent-state"))
+            .args(["poll", st, pane])
+            .args(ask)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    /// @cockpit_poll_err for a read: `why`, or "" when the read was good. The same error again goes
+    /// back only into an empty option, unsaid. Another is written and said, and "" takes back the
+    /// last one, only while the option still holds it.
+    fn err(&mut self, why: &str) {
+        if why == self.lasterr {
+            if !why.is_empty() {
+                tmux_set(&["if-shell", "-F", EMPTY, &err_write(why)]);
+            }
+            return;
+        }
+        if why.is_empty() {
+            take_back(&self.lasterr, None);
+        } else {
+            tmux_set(&["set-option", "-g", "@cockpit_poll_err", why]);
+            err_say(why);
+        }
+        self.lasterr = why.to_string();
+    }
+}
+
+/// claude's job state as agent-state poll takes it.
+fn job_state(s: &str) -> &'static str {
+    match s {
+        "blocked" => "needs-input",
+        "failed" => "error",
+        "working" => "running",
+        "done" => "done",
+        _ => "off",
+    }
+}
+
+/// The session id of the last job marker on `screen`, a capture-pane -e: an OSC 8 link start
+/// (ESC ] 8 ; params ; cockpit-job:<id>) whose id, 1 to 64 of [A-Za-z0-9_-] (lib/job.sh's
+/// SID_RE), ends at any other byte or the end. lib/job.sh's job_mark writes it. The bare text
+/// names nothing.
+fn job_seen(screen: &str) -> Option<&str> {
+    const TAG: &str = "cockpit-job:";
+    let id_char = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
+    let mut end = screen.len();
+    while let Some(at) = screen[..end].rfind(TAG) {
+        end = at;
+        let head = &screen.as_bytes()[..at];
+        let link = head.iter().rposition(|&c| c == 0x1b).map(|e| &head[e..]);
+        if link.is_some_and(|l| l.len() > 4 && l.starts_with(b"\x1b]8;") && l.ends_with(b";")) {
+            let id = &screen[at + TAG.len()..];
+            let n = id.bytes().take_while(|&c| id_char(c)).count();
+            if (1..=64).contains(&n) {
+                return Some(&id[..n]);
+            }
+        }
+    }
+    None
+}
+
+/// Whether `title` is claude's agent list, which shows no marker: "claude agents", or a title
+/// ending " · claude agents", after a leading "✳ ", with control characters as blanks and blanks
+/// run together.
+fn list_title(title: &str) -> bool {
+    let t: String = title
+        .strip_prefix("✳ ")
+        .unwrap_or(title)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let words = t.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    words == "claude agents" || words.ends_with(" · claude agents")
+}
+
+/// Whether a marker in `sig` is new since `last`: a pane not there, or one that shows another
+/// marker now. A pane whose marker went is no news.
+fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
+    sig.iter()
+        .any(|p| !last.contains(p) && (!p.1.is_empty() || !last.iter().any(|(id, _)| *id == p.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{job_seen, job_state, list_title, pane_fmt, sig_news};
+
+    /// lib/job.sh's job_mark for `id`.
+    fn mark(id: &str) -> String {
+        format!("\x1b]8;;cockpit-job:{id}\x1b\\\u{b7}\x1b]8;;\x1b\\")
+    }
+
+    #[test]
+    fn the_last_marker_on_a_screen_names_its_job() {
+        assert_eq!(job_seen(&mark("a_1-Z")), Some("a_1-Z"));
+        assert_eq!(job_seen(&format!("x {} y\n{} z", mark("one"), mark("two"))), Some("two"));
+        assert_eq!(job_seen("\x1b]8;id=7:a;b;cockpit-job:s9 rest"), Some("s9"));
+        assert_eq!(
+            job_seen(&format!("{}\x1b]8;;cockpit-job:{}", mark("one"), "x".repeat(65))),
+            Some("one")
+        );
+        assert_eq!(job_seen(&mark(&"x".repeat(64))).map(str::len), Some(64));
+        assert_eq!(job_seen("\x1b]8;;cockpit-job:a.b"), Some("a"));
+    }
+
+    #[test]
+    fn bare_text_or_a_broken_link_names_no_job() {
+        for screen in [
+            "cockpit-job:abc",
+            ";cockpit-job:abc",
+            "\x1b]8;cockpit-job:abc",
+            "\x1b]8;;cockpit-job:",
+            "\x1b]8;\x1b;cockpit-job:abc",
+            "\x1b]9;;cockpit-job:abc",
+            "",
+        ] {
+            assert_eq!(job_seen(screen), None, "{screen:?}");
+        }
+        assert_eq!(job_seen(&format!("\x1b]8;;cockpit-job:{}", "x".repeat(65))), None);
+    }
+
+    #[test]
+    fn a_claude_state_maps_to_the_pane_state() {
+        let rows = [
+            ("blocked", "needs-input"),
+            ("failed", "error"),
+            ("working", "running"),
+            ("done", "done"),
+            ("idle", "off"),
+            ("", "off"),
+        ];
+        for (s, want) in rows {
+            assert_eq!(job_state(s), want, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_agent_list_title_is_known_through_its_prefix_and_blanks() {
+        for t in [
+            "claude agents",
+            "✳ claude agents",
+            "  claude\tagents ",
+            "repo · claude agents",
+            "a b\x07· claude  agents",
+        ] {
+            assert!(list_title(t), "{t:?}");
+        }
+        for t in [
+            "claude",
+            "claude agents x",
+            "repo- claude agents",
+            "✳claude agents",
+            "claude\u{a0}agents",
+        ] {
+            assert!(!list_title(t), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn a_marker_is_news_when_its_pane_is_new_or_it_names_another_job() {
+        let v = |s: &[(&str, &str)]| s.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let last = v(&[("%1", "a"), ("%2", "")]);
+        assert!(!sig_news(&v(&[("%1", "a"), ("%2", "")]), &last));
+        assert!(!sig_news(&v(&[("%1", "")]), &last));
+        assert!(sig_news(&v(&[("%1", "b")]), &last));
+        assert!(sig_news(&v(&[("%2", "c")]), &last));
+        assert!(sig_news(&v(&[("%3", "")]), &last));
+        assert!(!sig_news(&[], &last));
+    }
+
+    #[test]
+    fn the_scan_reads_thirteen_fields_the_title_last() {
+        let f = pane_fmt("@cockpit_poll_pid_7");
+        assert_eq!(f.split('\t').count(), 13);
+        assert_eq!(f.split('\t').nth(10), Some("#{@cockpit_poll_pid_7}"));
+        assert!(f.ends_with("\t#{pane_title}"));
+    }
+}

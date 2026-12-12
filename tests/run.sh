@@ -7038,17 +7038,16 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 27 sites
-# in 22 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
+# Every site, listed by file: a new one means a line here, never only a new total. 26 sites
+# in 21 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
 # #1330 added cockpit-event, #1583 cockpit-msg and #2107 cockpit-info. #315 moved agent-state's
 # Stop read, and its site, into lib/hook.sh, which finds bound.sh from its own path. #2053
 # dropped the sub-* verbs' own site in agent-state: the one at its top, with lib/fmt.sh's load,
-# serves every verb.
+# serves every verb. #2255 took agent-poll's with the script.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
 scripts/agent-context:1
-scripts/agent-poll:1
 scripts/agent-state:4
 scripts/cockpit-board:1
 scripts/cockpit-event:1
@@ -7066,7 +7065,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 27 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 26 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -25721,14 +25720,6 @@ printf '%s\n' "\$*" >> "$AVLOG"
 exec "$TMUX_REAL" "\$@"
 SHIMEOF
     chmod +x "$AVREC/tmux"
-    # The retry's waits (agent-poll's tick, #2255) for av_once: each sleep logs what it was asked
-    # and returns at once, so a poll is counted, never timed.
-    AVSLP=$(mktmpd)
-    cat > "$AVSLP/sleep" <<AVSLEOF
-#!/bin/sh
-printf '%s\n' "\$*" >> $(tq "$AVREC/slept")
-AVSLEOF
-    chmod +x "$AVSLP/sleep"
     # A tmux first on PATH for a poller whose ticks a row counts: it logs each call in AV_TICKLOG,
     # and av_tickn counts poll.rs's interval read in it (interval_read), one as the poller starts
     # and one after each tick.
@@ -25891,7 +25882,7 @@ av_tm() { "$TMUX_REAL" -L "$AV" "$@"; }
 avo()   { av_tm show-option -pqv -t "${2:-$AVP}" "$1"; }
 av_once() {                   # av_once <fixture.json> [env NAME=value...]: one poll, its exit code
     local j=$1; shift
-    env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$AVT" PATH="$AVSLP:$AVBIN:$PATH" \
+    env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$AVT" PATH="$AVBIN:$PATH" \
         AV_JSON="$AVF/$j" "$@" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
             </dev/null >/dev/null 2>&1
     echo $?
@@ -26072,7 +26063,7 @@ printf '#!/bin/sh\ncase " $* " in *" capture-pane "*) exit 1 ;; esac\nexec %s "$
     "$(tq "$TMUX_REAL")" > "$AVCAP/tmux"
 chmod +x "$AVCAP/tmux"
 AVMK3=$(av_mk s-aa); av_bind
-av_once bind.json PATH="$AVCAP:$AVSLP:$AVBIN:$PATH" >/dev/null
+av_once bind.json PATH="$AVCAP:$AVBIN:$PATH" >/dev/null
 is "a tick whose marker read fails keeps the bind" "aa|alpha|running|" "$(avj "$AVMK3")"
 is "...and says so in @cockpit_poll_err" "tmux could not read the claude panes' screens" \
    "$(av_tm show-option -gqv @cockpit_poll_err)"
@@ -26212,8 +26203,8 @@ is "a bound pane missing only its job session gets it on the next poll" "aa|alph
 av_tm kill-server >/dev/null 2>&1
 # The retry (#2255): a claude pane with no marker that is bound, or whose title changed since the
 # last tick (every title, to a --once poll), is scanned again in the same tick, and the bind is
-# applied from the last scan. Counted, never timed: AVSLP's sleep logs each wait and returns at
-# once, and AVNTH's tmux hides the markers from every capture before the Nth.
+# applied from the last scan. Counted, never timed: AVNTH's tmux hides the markers from every
+# capture before the Nth, and counts the captures.
 av_srv retry
 av_mk "" sleep "$AVP" >/dev/null
 AVNTH=$(mktmpd)
@@ -26227,20 +26218,20 @@ printf '%s\n' "\$o" | sed 's/cockpit-job:/cockpit-gone:/g'
 AVNTHEOF
 chmod +x "$AVNTH/tmux"
 av_nth() {                    # av_nth <N>: one poll whose screens show their markers from scan N on
-    echo 0 > "$AVNTH/caps"; echo "$1" > "$AVNTH/from"; : > "$AVREC/slept"
-    av_once bind.json PATH="$AVNTH:$AVSLP:$AVBIN:$PATH" >/dev/null
+    echo 0 > "$AVNTH/caps"; echo "$1" > "$AVNTH/from"
+    av_once bind.json PATH="$AVNTH:$AVBIN:$PATH" >/dev/null
 }
-av_scans() { printf '%s|%s' "$(cat "$AVNTH/caps")" "$(tr '\n' ' ' < "$AVREC/slept")"; }
+av_scans() { printf '%s|' "$(cat "$AVNTH/caps")"; }
 AVRP=$(av_mk s-aa); av_tm select-pane -t "$AVRP" -T "my own name"
 av_nth 3
 is "a marker that shows on the 3rd scan binds in that tick" "aa|alpha|running|" "$(avj "$AVRP")"
-is "...after two waits, and no scan more" "3|0.05 0.05 " "$(av_scans)"
+is "...and no scan more" "3|" "$(av_scans)"
 av_nth 6
 is "a bound pane whose marker shows again by the last rescan keeps its job" \
    "aa|alpha|running|" "$(avj "$AVRP")"
 av_nth 7
 is "a bound pane with no marker through all 6 scans loses its job" "|||" "$(avj "$AVRP")"
-is "...and the waits are 0.05 0.05 0.1 0.2 0.4" "6|0.05 0.05 0.1 0.2 0.4 " "$(av_scans)"
+is "...after 6 scans, the 5 waits" "6|" "$(av_scans)"
 av_nth 1
 is "a pane with a marker is not scanned again" "aa|1|" "$(avo @cockpit_job "$AVRP")|$(av_scans)"
 AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "claude agents"
@@ -26740,7 +26731,7 @@ av_tm set-option -gu @cockpit_poll_pid
 av_startx PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVWT" XDG_STATE_HOME="$AVWS"
 AVA=$AVPID AVAS=$AVPS
 av_wait '[ "$(av_pub)" = "$AVA" ] && [ -p "$AVWF" ] && [ "$(av_tickn "$AVWT")" -ge 2 ]'
-# Each step is waited for (#2255): once its ticks are done, the poller in its wait has no child.
+# Each child is waited for (#2255): once its ticks are done, the poller in its wait has no child.
 av_wait '! pgrep -P "$AVA" >/dev/null' && AVKID=none || AVKID=$(pgrep -P "$AVA" | paste -sd,)
 is "#2255: once its ticks are done, the poller holds its slot and has no child left" \
     "$AVA|none" "$(av_pub)|$AVKID"
@@ -26760,13 +26751,12 @@ av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null;
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "a HUP right after the claim ends the poller by HUP" "yes|129" "$AVLEFT|$AVRC"
 is "...and the slot it had just taken is empty again" "" "$(av_pub)"
-# A TERM to the poller's pid during a tick acts once that tick is done (#2255): the tick is a step
-# of its own, which the TERM does not reach, so it still reads claude, and then the poller
-# releases and ends by the TERM. A tmux first on PATH holds the tick's first list-panes, its scan,
-# for 3 s, and marks that it did.
+# A TERM to the poller's pid during a tick acts once that tick is done (#2255): the handler only
+# marks it, so the tick still reads claude, and then the poller releases and ends by the TERM. A
+# tmux first on PATH holds the tick's first list-panes, its scan, for 3 s, and marks that it did.
 AVSLOW="$AVREC/slowtick"; mkdir -p "$AVSLOW"; rm -f "$AVSLOW/held"
 AVHELD=$(tq "$AVSLOW/held")
-printf '#!/bin/sh\nif [ "$1" = list-panes ] && [ ! -e %s ]; then : > %s; sleep 3; fi\n' \
+printf '#!/bin/sh\nif [ "$1 $2" = "-u list-panes" ] && [ ! -e %s ]; then : > %s; sleep 3; fi\n' \
     "$AVHELD" "$AVHELD" > "$AVSLOW/tmux"
 printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$AVSLOW/tmux"
 chmod +x "$AVSLOW/tmux"
@@ -26780,10 +26770,9 @@ av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null;
 wait "$AVA" 2>/dev/null; AVRC=$?
 is "a TERM to the poller's pid during a tick ends it by TERM after the tick" "yes|143|1|" \
     "$AVLEFT|$AVRC|$(wc -l < "$AVTCL" | tr -d ' ')|$(av_pub)"
-# While a tick waits on tmux, the poller is still one cockpit-poll process (#2255). The poller
-# runs each step by the script's path, so the step is agent-poll and no copy of the poller, named
-# cockpit-poll, waits on it. The same shim holds the tick's first list-panes, and polls_on counts
-# once the shim marks that it holds.
+# While a tick waits on tmux, the poller is still one cockpit-poll process (#2255): the tick runs
+# in the poller, and no copy of it, named cockpit-poll, waits on it. The same shim holds the
+# tick's first list-panes, and polls_on counts once the shim marks that it holds.
 rm -f "$AVSLOW/held"
 av_tm set-option -gu @cockpit_poll_pid
 av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
@@ -26792,66 +26781,6 @@ AVN=$(polls_on "$AV" /proc/[0-9]*)
 pid_sig TERM "$AVA" "$AVAS" >/dev/null
 av_reap "$AVA" || :
 is "while a tick waits on tmux, the poller is still one cockpit-poll process" "1" "$AVN"
-# A step that a signal ends alone gives no state (#2255): the poller says so and leaves, with 0
-# as every fault (poll_main says why). Its release works from the last whole state, here none
-# from a tick, as the first tick is the one cut. So it takes back the read error it took on at its
-# start, while the option still holds it, and its own message goes into the empty option. The
-# same shim holds the tick's first list-panes, and the TERM goes to the step alone, the poller's
-# one child.
-AVES="a step of the poller gave no state"
-rm -f "$AVSLOW/held"
-av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "claude agents failed"
-av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
-av_wait '[ -e "$AVSLOW/held" ]'
-AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
-pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
-av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
-wait "$AVA" 2>/dev/null; AVRC=$?
-is "a tick a signal ends alone: the poller takes back its read error, then says so" \
-    "yes|0|$AVES|" \
-    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
-# The same cut with another writer's message held at the start (#2255): a tick takes on only its
-# own read errors, so the release leaves that message in the option, and E_STEP is only said. No
-# client is attached here, so a tmux first on PATH, which holds the tick's first list-panes as
-# above, logs each display-message the poller sends.
-AVOW="a message another writer left"
-AVSAY="$AVREC/slowsay"; mkdir -p "$AVSAY"; rm -f "$AVSAY/held" "$AVSAY/said"
-AVSH=$(tq "$AVSAY/held")
-printf '#!/bin/sh\nif [ "$1" = list-panes ] && [ ! -e %s ]; then : > %s; sleep 3; fi\n' \
-    "$AVSH" "$AVSH" > "$AVSAY/tmux"
-printf 'case "$*" in *display-message*) printf "%%s\\n" "$*" >> %s ;; esac\n' \
-    "$(tq "$AVSAY/said")" >> "$AVSAY/tmux"
-printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$AVSAY/tmux"
-chmod +x "$AVSAY/tmux"
-av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "$AVOW"
-av_startx PATH="$AVSAY:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
-av_wait '[ -e "$AVSAY/held" ]'
-AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
-pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
-av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
-wait "$AVA" 2>/dev/null; AVRC=$?
-is "...and with another writer's message held, it leaves that message and only says its own" \
-    "yes|0|$AVOW||1" \
-    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)|$(
-        grep -cF -- "$AVES" "$AVSAY/said" 2>/dev/null)"
-# A step that cannot load the libraries gives no state either (#2255): the poller says so and
-# leaves. A copy of scripts/ loses lib/job.sh after the first tick, and a poke asks for the next.
-# Its release is the poller's own, so the slot goes all the same, and so does its message, into
-# the empty option.
-AVCP=$(mktmpd); cp -R "$DIR/scripts" "$AVCP/"; AVCT="$AVREC/norec.tick"; : > "$AVCT"
-av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
-env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVCT" \
-    AV_JSON="$AVF/done.json" "$COCKPIT_TUI_BIN" poll "$AVCP/scripts" </dev/null >/dev/null 2>&1 &
-AVA=$!
-av_wait '[ "$(av_pub)" = "$AVA" ] && [ "$(av_tickn "$AVCT")" -ge 2 ] &&
-    ! pgrep -P "$AVA" >/dev/null'
-rm -f "$AVCP/scripts/lib/job.sh"
-av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1; av_gone "$AVA"' && AVLEFT=yes ||
-    { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
-wait "$AVA" 2>/dev/null; AVRC=$?
-is "a step that cannot load the libraries ends the poller, which says so and drops its slot" \
-    "yes|0|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
-av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
 # Two starts at once: one poller is left, and it holds the slot.
 av_tm set-option -gu @cockpit_poll_pid
 av_startx; AVA=$AVPID AVAS=$AVPS
@@ -26992,11 +26921,11 @@ is "a pane whose marker goes, bound to no job, is not read for (#2273)" "$n0" "$
 n0=$(av_reads); av_tm select-pane -t "$AVV" -T "a new title"; av_after 3
 is "a title change on a pane with no marker, nothing waiting, is not read for (#2255)" "$n0" \
    "$(av_reads)"
-# A title is the retry's trigger only when it moved since the last tick, which each tick hands to
-# the next in its title records (#2255): with the title unchanged, a tick lists the panes once and
-# scans none again. Counted over three ticks: a tick under way when the count starts adds one.
-av_after 1; AVK0=$(av_ticks); AVL0=$(grep -c '^list-panes -a -f ' "$AVTRACE"); av_after 3
-AVDT=$(( $(av_ticks) - AVK0 )); AVDL=$(( $(grep -c '^list-panes -a -f ' "$AVTRACE") - AVL0 ))
+# A title is the retry's trigger only when it moved since the last tick, which the poller keeps
+# from tick to tick (#2255): with the title unchanged, a tick lists the panes once and scans none
+# again. Counted over three ticks: a tick under way when the count starts adds one.
+av_after 1; AVK0=$(av_ticks); AVL0=$(grep -c '^-u list-panes -a -f ' "$AVTRACE"); av_after 3
+AVDT=$(( $(av_ticks) - AVK0 )); AVDL=$(( $(grep -c '^-u list-panes -a -f ' "$AVTRACE") - AVL0 ))
 is "a claude pane with no marker and the same title is listed once a tick, not scanned again" \
    "yes" "$([ "$AVDL" -le $((AVDT + 1)) ] && echo yes || echo "no: $AVDL lists in $AVDT ticks")"
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
@@ -27329,13 +27258,7 @@ is "#2255: lib/hook.sh's E_CLAIM, E_SAY, KEY_CLASH, slots and POLL_ERR_EMPTY are
    "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|%s|%s|%s|%s|' "$E_CLAIM" "$E_SAY" \
        "$KEY_CLASH" "$(poll_slot '')" "$(poll_slot 7)" "$POLL_ERR_EMPTY")$(
        grep -qF "\"$(pin_rs DIR_OPT)_\$key\"" "$DIR/scripts/lib/hook.sh" && echo yes)"
-# The read errors a tick takes on have a second copy in poll.rs, whose release takes back only
-# these of what the poller took on at its start, until the tick moves there (#2255 PR 3b-2).
-pin_ap() { sed -n "s/.*$1=\"\([^\"]*\)\".*/\1/p" "$DIR/scripts/agent-poll"; }
-is "#2255: agent-poll's E_CLAUDE, E_FAIL, E_JSON, E_TUI and E_CAP are poll.rs's" \
-   "$(pin_rs E_CLAUDE)|$(pin_rs E_FAIL)|$(pin_rs E_JSON)|$(pin_rs E_TUI)|$(pin_rs E_CAP)" \
-   "$(pin_ap E_CLAUDE)|$(pin_ap E_FAIL)|$(pin_ap E_JSON)|$(pin_ap E_TUI)|$(pin_ap E_CAP)"
-unset -f pin_rs pin_ap
+unset -f pin_rs
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
 # An agent-view worker's turn ends with Stop, whose agent-state sub-reconcile runs the wake plugin.
@@ -27415,13 +27338,6 @@ is "#2255: a read asks claude agents --json --all, and a list with exit 0 is a g
 is "#2255: ...and a claude that prints the list and exits 1 failed" "claude agents failed" \
    "$(av_err "$AVE5" blocked.json AV5_RC=1)"
 unset AVE5
-# #2255: a cockpit-tui that exits with a code poll-jobs never gives, as an older one does for a
-# verb it lacks, is a read error of its own.
-AVTB=$(mktmpd); printf '#!/bin/sh\nexit 2\n' > "$AVTB/cockpit-tui"; chmod +x "$AVTB/cockpit-tui"
-is "#2255: a cockpit-tui with no poll-jobs: the reason is recorded" \
-   "cockpit-tui could not read the jobs" \
-   "$(av_err "$AVE3" blocked.json COCKPIT_TUI_BIN="$AVTB/cockpit-tui")"
-unset AVTB
 is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
@@ -27556,9 +27472,9 @@ is "#2009: a poller that leaves takes back its own read error" "" \
    "$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
-# #2255: poll.rs's fail is a second copy of agent-poll's poll_err until the tick moves to
-# poll.rs (PR 3-b). Each copy, reached through its own entry, gets the same cases: its own text
-# held, another writer's text held, and none. With its own held it writes nothing and says nothing;
+# #2255: poll.rs's fail is a second copy of its tick's err (tui/src/poll/tick.rs). Each copy,
+# reached through its own entry, gets the same cases: its own text held, another writer's text
+# held, and none. With its own held it writes nothing and says nothing;
 # with another or none it writes its own and says it. The tick's text is E_CLAUDE (no claude), on
 # the marked agent view; the poller's is E_WAKE (no state folder), before its first tick.
 av_twin() {                   # <why> <held> <cmd...>: "<option after> <messages said>"
@@ -27577,7 +27493,7 @@ av_twins() {                  # <why> <cmd...>: av_twin with its own text, anoth
         "$(av_twin "$why" "a message another writer left" "$@")" "$(av_twin "$why" "" "$@")"
 }
 AVWE="no wake FIFO for the poller in the state folder"
-is "#2255: poll.rs's fail puts back and says as agent-poll's poll_err does, case by case" \
+is "#2255: poll.rs's fail puts back and says as its tick's err does, case by case" \
    "own 0,own 1,own 1|own 0,own 1,own 1" \
    "$(av_twins "no claude on PATH" av_err "$AVE2" blocked.json)|$(av_twins "$AVWE" \
        env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVE2" \
@@ -37570,7 +37486,7 @@ is "...nor handed the namespaces it runs in, as a call inside a container's woul
 rm -rf "$TRF"
 
 
-# tests: scripts/agent-poll
+# tests: tui/src/poll/tick.rs
 echo "== agent-poll: the bind rule's claude check ignores case, as the agents glob does (#756) =="
 # #508 made every @cockpit_agents_glob site match in any case, so a CLAUDE pane is an agent.
 # The bind rule's own "the pane runs claude" check must agree, or such a pane never binds.
@@ -37876,23 +37792,6 @@ gs_each() {                   # <format> -> its value on ./claude ./codex <abs> 
 }
 is "the panes show ./claude, ./codex, claude (an absolute path), claude (on PATH)" \
    "./claude ./codex claude claude " "$(gs_each '#{pane_current_command}')"
-# agent-poll: its own PANE_FMT's glob field, and the bind rule (glob and claude_cmd).
-gs_poll() {                   # <pane> -> "<glob field> <bind|no-bind>"
-    # shellcheck disable=SC2034  # SLOT is read by the PANE_FMT the eval sets
-    ( SLOT=@x; eval "$(sed -n '/^T=\$/p;/^PANE_FMT=/p' "$DIR/scripts/agent-poll")"
-      . "$DIR/scripts/lib/cmdname.sh"
-      eval "$(sed -n '/^claude_cmd() {/,/^}/p' "$DIR/scripts/agent-poll")"
-      IFS=$'\t' read -r _ cmd glob _ <<< "$(gs display -p -t "$1" "$PANE_FMT")"
-      cmd=${cmd#.}; glob=${glob#.}
-      [ "$glob" = 1 ] || ! version_cmd "$cmd" || glob=1
-      if [ "$glob" = 1 ] && claude_cmd "$cmd"; then b=bind; else b=no-bind; fi
-      printf '%s %s' "$glob" "$b" )
-}
-is "agent-poll: ./claude is an agent and binds" "1 bind" "$(gs_poll "$GS_RC")"
-is "agent-poll: ./codex is an agent (codex does not bind: not claude)" "1 no-bind" \
-   "$(gs_poll "$GS_RX")"
-is "agent-poll: and an absolute path and a plain name still are, and bind" "1 bind|1 bind" \
-   "$(gs_poll "$GS_AB")|$(gs_poll "$GS_PL")"
 # statusbar.conf: the line that sets @cockpit_is_agent, sourced as shipped.
 grep '^set -g @cockpit_is_agent ' "$DIR/scripts/lib/statusbar.conf" > "$GSD/isagent.conf"
 gs source-file "$GSD/isagent.conf" >/dev/null 2>&1
@@ -37903,8 +37802,8 @@ gs_clauses() {                # <file> -> each agent-glob clause's value on the 
     local c
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/agent-state scripts/lib/review-deliver.sh \
-            scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
+for gs_f in scripts/agent-state scripts/lib/review-deliver.sh scripts/tmux-jump cockpit.tmux \
+            examples/full.tmux.conf tui/src/data/sessions.rs tui/src/poll/tick.rs; do
     gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" | wc -l)
     is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
        "$(for _ in $(seq 1 "$gs_n"); do printf '1 1 1 1 '; done)" "$(gs_clauses "$gs_f")"
@@ -37944,7 +37843,7 @@ gs set -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
-    for f in scripts/agent-poll scripts/lib/statusbar.conf \
+    for f in tui/src/poll/tick.rs scripts/lib/statusbar.conf \
              scripts/agent-state scripts/lib/review-deliver.sh \
              scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
         while IFS= read -r c; do
@@ -37954,7 +37853,7 @@ gs_empty() {
 }
 is "an empty name is no agent at any site: every clause, 10 of them, says 0" "0:10 " "$(gs_empty)"
 gs kill-server >/dev/null 2>&1
-unset -f gs gs_typed gs_each gs_poll gs_clauses gs_agree gs_empty
+unset -f gs gs_typed gs_each gs_clauses gs_agree gs_empty
 unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
 unset gs_f gs_n
 fi
@@ -38065,7 +37964,7 @@ is "agent-state's Stop with no timeout on PATH ends at once and says it read no 
        )$nt_bm, so the Stop payload was not read" "$NT/nstop.tlog")"
 is "#2255: agent-poll with no timeout on PATH still reads claude, ends it at 5 s and says so" \
    "0|1|1" "$(cat "$NT/npoll.rc")|$(
-       grep -cxF 'set-option -g @cockpit_poll_err claude agents failed' "$NT/npoll.tlog")|$(
+       grep -cxF -- '-u set-option -g @cockpit_poll_err claude agents failed' "$NT/npoll.tlog")|$(
        wc -l < "$NT/npoll.clog")"
 is "review-gate's Stop with no timeout on PATH ends at once, and the ◆'s reason says so" "0|1" \
    "$(cat "$NT/nrg.rc")|$(grep -cxF "set-option -p -t $NTQ @cockpit_review_err the Stop payload $(
@@ -38122,7 +38021,7 @@ unset NT NTS NTP NTQ NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm n
 fi
 
 echo "== cmdname.sh: cmd_base cuts a path and leading dashes for the agent tests (#757) =="
-# The functions themselves, beside the pane rows in the agent-poll bind blocks. tmux's
+# The functions themselves, beside the pane rows in the poller's bind blocks. tmux's
 # parse_window_name (format.c) drops leading dashes, then cuts a path
 # only when the name starts with /, so ./2.1.318 and /x/--2.1.318 (shown as --2.1.318) reach
 # these cuts from a pane. The Rust twin is pinned through claude_cmd in
@@ -38130,7 +38029,6 @@ echo "== cmdname.sh: cmd_base cuts a path and leading dashes for the agent tests
 cn_run() {                    # cn_run <fn> <names...>: one word per name, 1|0 or CMD_BASE
     (
         . "$DIR/scripts/lib/cmdname.sh" || exit 1
-        eval "$(sed -n '/^claude_cmd() {/,/^}/p' "$DIR/scripts/agent-poll")"
         f=$1; shift; out=
         for n in "$@"; do
             if [ "$f" = cmd_base ]; then cmd_base "$n"; out+=" $CMD_BASE"
@@ -38139,16 +38037,10 @@ cn_run() {                    # cn_run <fn> <names...>: one word per name, 1|0 o
         printf '%s' "${out# }"
     )
 }
-is "agent-poll's claude_cmd is there to read" "1 function" \
-   "$(eval "$(sed -n '/^claude_cmd() {/,/^}/p' "$DIR/scripts/agent-poll")"
-      n=0; [ "$(type -t claude_cmd)" = function ] && n=1
-      echo "$n function")"
 is "cmd_base: /x/2.1.318, -claude and --2.1.318 lose the path and the dashes" \
    "2.1.318 claude 2.1.318" "$(cn_run cmd_base /x/2.1.318 -claude --2.1.318)"
 is "version_cmd reads the cut name: /x/2.1.318 and --2.1.318 are version titles, -claude not" \
    "1 0 1" "$(cn_run version_cmd /x/2.1.318 -claude --2.1.318)"
-is "agent-poll's claude_cmd reads the cut name: all three are claude's" \
-   "1 1 1" "$(cn_run claude_cmd /x/2.1.318 -claude --2.1.318)"
 # A glob range [0-9] matches ² in en_US.UTF-8 when globasciiranges is off, as in bash before 5;
 # version_cmd spells its digits out, so it counts ASCII digits whatever the bash (#830). utf8_loc
 # proves the regex range widens; the row first proves the glob range does too, or it answers
