@@ -1035,6 +1035,7 @@ state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-st
 through `hook_run` with the pane in `TMUX_PANE`. It calls it before its pane checks, as the
 `sub-*` verbs, so it runs out of a pane too, as in an agent-view worker, whose start and prompt
 then wake the poller (#2112, see [Agent view and background jobs](#agent-view-and-background-jobs)).
+A pane argument that is no `%N` id is refused: one line on stderr, exit 0, and no hook runs.
 The hook types the payload by its
 `hook_event_name`. One that names no event, or an event other than these three, is the verb's
 error: it writes nothing, and `hook_run` shows the fault on the client (#2112). The dispatcher

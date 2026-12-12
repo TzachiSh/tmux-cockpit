@@ -27250,12 +27250,13 @@ av_setup
 HW=$(mktmpd); HWF="$HW/tmux-cockpit/wake/1.0"
 mkdir -p "${HWF%/*}" && mkfifo -m 600 "$HWF"
 exec 8<>"$HWF"
-hw_hook() {                   # <verb> <state folder> [event]: a worker's hook, "<rc> <tmux calls>"
+HWE="$(mktmpd)/err"
+hw_hook() {                   # <verb> <state folder> [event] [pane]: a worker's hook, "<rc> <tmux calls>"
     : > "$AVLOG"
     printf '{"session_id":"s1"%s}\n' "${3:+,\"hook_event_name\":\"$3\"}" |
         env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB \
             CLAUDE_JOB_DIR="$AVREC/job" PATH="$AVREC:$PATH" XDG_STATE_HOME="$2" \
-            "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1
+            "$DIR/scripts/agent-state" "$1" "${@:4}" >/dev/null 2>"$HWE"
     printf '%s %s' "$?" "$(wc -l < "$AVLOG" | tr -d ' ')"
 }
 hw_bytes() { timeout 1 cat <&8 | wc -c | tr -d ' '; }   # what waits in the FIFO, in 1 s
@@ -27271,6 +27272,13 @@ for hw_e in SessionStart UserPromptSubmit; do
 done
 is "#2112: a worker's CwdChanged through agent-state session exits 0, makes no tmux call and puts none" \
     "0 0|0" "$(hw_hook session "$HW" CwdChanged)|$(hw_bytes)"
+# #2112: a pane argument that is no %N id is refused on stderr before the hook runs, so the prompt
+# pokes nothing. A pane id is the control: out of tmux the hook runs, writes on no pane and pokes.
+is "#2112: agent-state session with a pane argument that is no pane id says so on stderr, runs no hook and puts no byte" \
+    "0 0|agent-state session: main is no pane id, so it saved no session id|0" \
+    "$(hw_hook session "$HW" UserPromptSubmit main)|$(cat "$HWE")|$(hw_bytes)"
+is "#2112: agent-state session with a pane id runs the hook and puts one byte" \
+    "0 0||1" "$(hw_hook session "$HW" UserPromptSubmit %9)|$(cat "$HWE")|$(hw_bytes)"
 # A wake/ that is a file fails the poke: the verb exits 1 (tui/tests/hook.rs), and in a worker
 # that shows nowhere, as with every sub verb there. agent-state still exits 0, and the log row
 # the poke comes after is written.
@@ -27280,7 +27288,7 @@ is "#2255: a worker's Stop whose poke fails exits 0, makes no tmux call and keep
         [ -f "$HWX/tmux-cockpit/subs/s1.log" ] && echo yes || echo no)"
 exec 8<&-
 unset -f hw_hook hw_bytes
-unset HW HWF HWX hw_e
+unset HW HWF HWX HWE hw_e
 
 echo "== agent-view: a poller that cannot read the sessions leaves the reason (#174) =="
 av_setup
