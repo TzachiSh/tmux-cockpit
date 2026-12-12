@@ -8895,8 +8895,10 @@ case $HA in
     *) ok "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" ;;
 esac
 is "cockpit-tui hook --abi answers scripts/lib/tui.sh's HOOK_ABI" "$HA" "$("$COCKPIT_TUI_BIN" hook --abi)"
+# launch is a real verb, which exits 0 on the right ABI and writes nothing, so the 3 comes from
+# the ABI alone (#2112).
 is "hook with another ABI: status 3, nothing on stdout" "3:" \
-   "$("$COCKPIT_TUI_BIN" hook --abi "$((HA + 1))" running </dev/null 2>/dev/null; printf '%s:' "$?")"
+   "$("$COCKPIT_TUI_BIN" hook --abi "$((HA + 1))" launch </dev/null 2>/dev/null; printf '%s:' "$?")"
 # The fix for a binary on another hook ABI names make tui alone: unpinned, tui-fetch keeps a
 # binary that meets TUI_MIN, whatever ABI it answers (#1949).
 hk_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
