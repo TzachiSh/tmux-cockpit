@@ -357,7 +357,7 @@ impl Tick {
         }
     }
 
-    /// scripts/agent-state poll <state> <pane> [<ask>]: it sets the pane's state and its message.
+    /// `scripts/agent-state poll <state> <pane> [<ask>]`: it sets the pane's state and its message.
     fn state(&self, st: &str, pane: &str, ask: Option<&str>) {
         let _ = Command::new(self.here.join("agent-state"))
             .args(["poll", st, pane])
@@ -388,7 +388,7 @@ fn job_state(s: &str) -> &'static str {
 }
 
 /// The session id of the last job marker on `screen`, a capture-pane -e: an OSC 8 link start
-/// (ESC ] 8 ; params ; cockpit-job:<id>) whose id, 1 to 64 of [A-Za-z0-9_-] (lib/job.sh's
+/// (`ESC ] 8 ; params ; cockpit-job:<id>`) whose id, 1 to 64 of `[A-Za-z0-9_-]` (lib/job.sh's
 /// SID_RE), ends at any other byte or the end. lib/job.sh's job_mark writes it. The bare text
 /// names nothing.
 fn job_seen(screen: &str) -> Option<&str> {
