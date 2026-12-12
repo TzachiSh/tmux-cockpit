@@ -13842,6 +13842,22 @@ while
 do :; done
 is "a reading that did not move is not kept again (#1603)" "" \
     "$(ls -A "$cxst/tmux-cockpit/accounts" 2>/dev/null)"
+# #2112: hook_run passes a verb's stdout on after an exit 0, and agent-context's stdout is the
+# status line, so its launch and acct-note calls send hook_run's to /dev/null. A stand-in board
+# that prints for each verb it is asked, and logs the verb, leaves the line as the board built
+# from the tree draws it, for a reading that moved, so acct-note runs too.
+cxf=$(mktmpd)
+printf '#!/bin/sh\necho "$4" >> %s\n[ "$4" != acct-note ] || cat > /dev/null\nprintf "LEAK-%%s" "$4"\n' \
+    "$(printf '%q' "$cxf/calls")" > "$cxf/board"
+chmod +x "$cxf/board"
+cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
+cxj=$cxj'"five_hour":{"used_percentage":45,"resets_at":'$(( $(date +%s) + 3600 ))'}}}'
+cxo=$(printf '%s' "$cxj" | COCKPIT_TUI_BIN="$cxf/board" HOME="$cxh" XDG_STATE_HOME="$cxst" \
+    TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context")
+cxw=$(printf '%s' "$cxj" | HOME="$cxh" XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+    "$DIR/scripts/agent-context")
+is "#2112: a board that prints for launch and acct-note leaves the status line as drawn, asked both" \
+    "claude · ctx 5%|claude · ctx 5%|launch acct-note" "$cxo|$cxw|$(paste -sd' ' "$cxf/calls")"
 # Under Claude Code's env scrub the hooks see no config dir and mark the pane unseen, so the
 # board names it no account (#1601) and nothing is kept, though the reading moved. The state
 # folder stays set here, so a reading kept by mistake would show.
@@ -35481,7 +35497,7 @@ HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
 ln -s "$TMUX_REAL" "$HRD/real/tmux"
 for hr_f in 'out:echo leak' 'one:exit 1' 'two:echo leak; exit 2' 'three:exit 3' 'four:exit 4' \
-        'pthree:echo leak; exit 3' 'pfour:echo leak; exit 4' \
+        'pthree:echo leak; exit 3' 'pfour:echo leak; exit 4' 'twonl:printf "x\n\n"' 'nonl:printf x' \
         'abort:ulimit -c 0; kill -ABRT $$' 'killed:kill -KILL $$' \
         'old:[ "$1" != --version ] || { echo "cockpit-tui 0.5.0"; exit 0; }
         echo "cockpit-tui: unknown screen hook" >&2; exit 2' 'noexec:exit 0'; do
@@ -35503,6 +35519,11 @@ is "the binary built from this tree: exit 0, no stdout, no tmux call, and the ro
        tr '\t' ' ')"
 is "a binary that prints to stdout and exits 0: passed on, no error (#2112)" "0 5 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
+# The pass is byte for byte: the trailing newlines a binary prints go on, and none is added.
+is "a binary that prints x and two newlines and exits 0: those 3 bytes go on (#2112)" \
+    "0 3 0 780a0a" "$(hr "$HRD/fake/twonl" "$HRD/pay") $(od -An -tx1 < "$HRD/out" | tr -d ' \n')"
+is "a binary that prints x with no newline and exits 0: x alone goes on (#2112)" "0 1 0 78" \
+    "$(hr "$HRD/fake/nonl" "$HRD/pay") $(od -An -tx1 < "$HRD/out" | tr -d ' \n')"
 # Each case's error names the exit hook_run got from it.
 for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
         'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
