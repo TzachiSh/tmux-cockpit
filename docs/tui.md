@@ -3230,7 +3230,7 @@ note.
 - A `Stop` in a tmux pane makes the session plugin's pane read after the trace's, and its trace
   line names the session plugin and counts that read in `tmux_calls`. A read that fails, is cut
   or is of no pane is that plugin's fault: nothing is saved, and subagent-log and wake still run.
-  `@cockpit_plugin_session` set to `off` stops the `Stop` save too.
+  The session plugin's `@cockpit_plugin_<name>` switch set to `off` stops the `Stop` save too.
 - A `Stop` starts one cockpit-tui process fewer, as review-gate's second call is gone.
 - A board built before this change answers ABI 6, so it refuses every hook verb the scripts call
   with ABI 7: `launch`, `session`, `acct-note` and the sub verbs. Each call exits 3, and on each
