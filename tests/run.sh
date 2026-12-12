@@ -9654,7 +9654,7 @@ unset ASD ASS ASB as_t0 as_t1 as_save as_w as_bw as_p as_n as_burst as_u1 as_u2 
     as_out2 as_hooks_want
 fi
 
-echo "== agent-poll: the default poller saves the layout every @cockpit_layout_interval minutes (#1691 task 6) =="
+echo "== poller: the default poller saves the layout every @cockpit_layout_interval minutes (#1691 task 6) =="
 # The real poller, one tick at a time (--once), on a private server with the restore decided. A
 # tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last's time
 # is at least @cockpit_layout_interval minutes old (15 when unset), or there is no record, and
@@ -9662,7 +9662,7 @@ echo "== agent-poll: the default poller saves the layout every @cockpit_layout_i
 # writes over it. A dir poller never saves.
 # A window is added before each row, so a save that ran would write a new file.
 # The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
-if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
+if need_tmux "poller layout timer" || [ ! -d /proc/self ]; then :; else
 LTD=$(mktmpd); LTS="cockpit-lt-$$"; SOCKS="$SOCKS $LTS"; mkdir -p "$LTD/w" "$LTD/h" "$LTD/cfg"
 lt_tm() { "$TMUX_REAL" -L "$LTS" "$@"; }
 lt_env=(env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$LTS,0,0"
@@ -25970,7 +25970,7 @@ is "#2255: with claude and no jq or timeout on the minimal PATH the poll does wr
 av_tm kill-server >/dev/null 2>&1
 fi
 
-echo "== agent-poll: a pane whose screen shows a job's marker shows that job (#448, #2255) =="
+echo "== poller: a pane whose screen shows a job's marker shows that job (#448, #2255) =="
 av_setup
 # The bind rule: the pane runs claude, and its screen shows the job marker (#2255) of exactly one
 # background job with an id, done ones counted. The title never binds. Everything else keeps what
@@ -26003,7 +26003,7 @@ avj() {                       # avj <pane>: "<job>|<job name>|<state>|<ask>"
     printf '%s|%s|%s|%s' "$(avo @cockpit_job "$1")" "$(avo @cockpit_job_name "$1")" \
         "$(avo @panestate "$1")" "$(avo @panestate_msg "$1")"
 }
-if need_tmux "agent-poll bind"; then :; else
+if need_tmux "poller bind"; then :; else
 av_srv bind
 av_tm set -g @cockpit_agents_glob '|claude|codex|'
 av_bind() { av_once bind.json >/dev/null; }
@@ -26797,14 +26797,14 @@ wait "$AVA" "$AVB" 2>/dev/null
 av_tm kill-server >/dev/null 2>&1
 fi
 
-echo "== agent-poll: a bind is set before the wake, so a woken board reads it (#502) =="
+echo "== poller: a bind is set before the wake, so a woken board reads it (#502) =="
 # agent-state poll wakes every board inside its own tmux call (run-shell -C on
 # @cockpit_board_wake). The bound job and its name were set after that call, so a
 # board woken by it read the old name and showed the bind a poll late. The wake
 # here records the pane's job and name the moment it runs, in the same server
 # command: the earliest any board could read them.
 av_setup
-if need_tmux "agent-poll bind before wake"; then :; else
+if need_tmux "poller bind before wake"; then :; else
 av_srv wake
 av_tm set -g @cockpit_agents_glob '|claude|codex|'
 AVWK="$AVREC/woke"; : > "$AVWK"
@@ -26823,9 +26823,9 @@ is "a bind that moves to another job: its wake sees the new one" "cc|gamma" \
 av_tm kill-server >/dev/null 2>&1
 fi
 
-echo "== agent-poll: the sweeps start one poller, which reads claude only when it matters (#448) =="
+echo "== poller: the sweeps start one poller, which reads claude only when it matters (#448) =="
 av_setup
-if need_tmux "agent-poll lifetime" || [ ! -d /proc/self ]; then :; else
+if need_tmux "poller lifetime" || [ ! -d /proc/self ]; then :; else
 av_srv up
 av_tm set-option -g @cockpit_bg_poll 1
 AVLIVE="$AVREC/live.json"; AVCLOG="$AVREC/claude.log"; AVTRACE="$AVREC/up.trace"
@@ -26969,7 +26969,7 @@ wait "$AVTP" 2>/dev/null
 is "the poller leaves when its server does" "yes" "$AVLEFT"
 fi
 
-echo "== agent-poll: a poke wakes the poller through its FIFO at once (#2255) =="
+echo "== poller: a poke wakes the poller through its FIFO at once (#2255) =="
 # The poller waits on wake/<server pid>.<key or 0> in its state folder (WKS here, not the suite's
 # HOME), and cockpit-tui poke writes it a byte. tmux pokes it from cockpit.tmux's [11] hooks,
 # loaded on this private server, whose global XDG_STATE_HOME is WKS. @cockpit_bg_poll is 30, so a
@@ -36555,7 +36555,7 @@ for p in "$ACU" "$ACO" "$ACL" "$ACS"; do ac set -p -t "$p" @cockpit_agentview 1;
 env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$ACSP,0,0" PATH="$AVBIN:$PATH" \
     AV_JSON="$AVF/none.json" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
         </dev/null >/dev/null 2>&1
-is "agent-poll keeps the agent view of cursor, OPENCODE, CLAUDE, drops snooze's" "1 1 1  " \
+is "the poller keeps the agent view of cursor, OPENCODE, CLAUDE, drops snooze's" "1 1 1  " \
     "$(ac_each '#{@cockpit_agentview}')"
 
 # cockpit-board's resume refuses a second copy of a session that a claude runs: here CLAUDE holds
@@ -36994,9 +36994,9 @@ unset -f cc_box cc_run cc_has cc_row
 
 # --- #194 one poller per Claude config dir -----------------------------------
 
-echo "== agent-poll: a pane on another CLAUDE_CONFIG_DIR is polled against that dir (#194) =="
+echo "== poller: a pane on another CLAUDE_CONFIG_DIR is polled against that dir (#194) =="
 av_setup
-if need_tmux "agent-poll config dirs" || [ ! -d /proc/self ]; then :; else
+if need_tmux "poller config dirs" || [ ! -d /proc/self ]; then :; else
 PD=$(mktmpd); PDS="cockpit-pd-$$"; SOCKS="$SOCKS $PDS"
 PDA="$PD/cfg a #1 'q'"; mkdir -p "$PDA" "$PD/S" "$PD/bin" "$PD/cks"
 cp "$AVF/blocked.json" "$PDA/agents.json"; cp "$AVF/working.json" "$PD/S/agents.json"
@@ -37280,9 +37280,9 @@ is "#1996: pe_mark: a pane marked bad that the scrub then hides is marked 1" "|1
 rm -rf "$PE"
 fi
 
-echo "== agent-poll: with no config dir anywhere, a sweep reads no pane's dir (#194) =="
+echo "== poller: with no config dir anywhere, a sweep reads no pane's dir (#194) =="
 av_setup
-if need_tmux "agent-poll default dir" || [ ! -d /proc/self ]; then :; else
+if need_tmux "poller default dir" || [ ! -d /proc/self ]; then :; else
 PF=$(mktmpd); PFS="cockpit-pf-$$"; SOCKS="$SOCKS $PFS"
 fresh_server -L "$PFS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$PF" 'sleep 300'
 # A recorder that logs every tmux call and runs none of the run-shells: the sweep's starts are
@@ -37314,7 +37314,7 @@ fi
 
 # --- #1762 a plugin under a folder whose name holds = ------------------------------------
 
-echo "== agent-poll: a plugin under a folder whose name holds = starts its pollers (#1762) =="
+echo "== poller: a plugin under a folder whose name holds = starts its pollers (#1762) =="
 # env reads each word that holds = before its command as a setting. A poller started as env's
 # command from such a folder set a variable, printed the environment and ran no poller, for
 # the default dir and for another one alike. A copy of scripts/ sits under "p=q r", and a hook
@@ -37322,7 +37322,7 @@ echo "== agent-poll: a plugin under a folder whose name holds = starts its polle
 # config dir, each stay one word in the command. The server's own dir is set, so the default
 # poller must drop it (#194). Each poller is the server's own child: exec left no shell behind.
 av_setup
-if need_tmux "agent-poll from a folder holding =" || [ ! -d /proc/self ]; then :; else
+if need_tmux "poller from a folder holding =" || [ ! -d /proc/self ]; then :; else
 EPD=$(mktmpd); EPS="cockpit-ep-$$"; SOCKS="$SOCKS $EPS"
 EPP="$EPD/p=q r" EPC="$EPD/c d #1 'q'"; mkdir -p "$EPP" "$EPD/w" "$EPC"
 cp -r "$DIR"/scripts "$EPP/"
@@ -37379,9 +37379,9 @@ fi
 
 # --- #685 a config dir refused for a control character: the default dir polls it ---------
 
-echo "== agent-poll: a refused config dir's pane is polled on the default dir, as said (#685) =="
+echo "== poller: a refused config dir's pane is polled on the default dir, as said (#685) =="
 av_setup
-if need_tmux "agent-poll refused dir" || [ ! -d /proc/self ]; then :; else
+if need_tmux "poller refused dir" || [ ! -d /proc/self ]; then :; else
 RD=$(mktmpd); RDS="cockpit-rd-$$"; SOCKS="$SOCKS $RDS"
 RDMSG="a config dir with a control character is not used: its pane is polled on the default dir"
 mkdir -p "$RD/bin"; cp "$AVF/working.json" "$RD/default.json"; RDLOG="$RD/claude.log"
@@ -37495,11 +37495,11 @@ rm -rf "$TRF"
 
 
 # tests: tui/src/poll/tick.rs
-echo "== agent-poll: the bind rule's claude check ignores case, as the agents glob does (#756) =="
+echo "== poller: the bind rule's claude check ignores case, as the agents glob does (#756) =="
 # #508 made every @cockpit_agents_glob site match in any case, so a CLAUDE pane is an agent.
 # The bind rule's own "the pane runs claude" check must agree, or such a pane never binds.
 av_setup
-if need_tmux "agent-poll bind case"; then :; else
+if need_tmux "poller bind case"; then :; else
 av_srv bindcase
 av_tm set -g @cockpit_agents_glob '|claude|codex|'
 av_bindrow "a pane running CLAUDE binds its job" CLAUDE "aa|alpha|running"
@@ -37510,11 +37510,11 @@ av_tm kill-server >/dev/null 2>&1
 fi
 
 
-echo "== agent-poll: a version-shaped claude command binds too, as basket's claude_cmd reads it (#761) =="
+echo "== poller: a version-shaped claude command binds too, as basket's claude_cmd reads it (#761) =="
 # The native install can show in pane_current_command as its version (2.1.318). The board
 # counts such a pane as claude (basket::claude_cmd, data's agentish), so the bind rule does too.
 av_setup
-if need_tmux "agent-poll bind version"; then :; else
+if need_tmux "poller bind version"; then :; else
 av_srv bindver
 av_tm set -g @cockpit_agents_glob '|claude|codex|'
 av_bindrow "a pane whose command is a version title (2.1.318) binds its job" 2.1.318 \
@@ -37542,12 +37542,12 @@ av_tm kill-server >/dev/null 2>&1
 fi
 
 
-echo "== agent-poll: a claude pane the agents glob leaves out is no agent and does not bind (#774) =="
+echo "== poller: a claude pane the agents glob leaves out is no agent and does not bind (#774) =="
 # The user's @cockpit_agents_glob says which commands are agents (#508). A claude pane it leaves
 # out lost its foreground mark as "not an agent" and then bound anyway, unmarked. Only a version
 # title counts whatever the glob says, as on the board (#761).
 av_setup
-if need_tmux "agent-poll bind glob"; then :; else
+if need_tmux "poller bind glob"; then :; else
 av_srv bindglob
 av_tm set -g @cockpit_agents_glob '|codex|'
 av_bindrow "glob |codex|: a claude pane does not bind" claude "||"
@@ -37954,7 +37954,7 @@ is "a PATH with no timeout (the rows on it test nothing otherwise)" "" \
 for nt_f in stop workdir poll; do
     nt_n=$(case $nt_f in stop) echo "agent-state's Stop read ends by its 10 s bound" ;;
         workdir) echo "workdir_ask ends by its 3 s bound" ;;
-        poll) echo "agent-poll's claude agents read ends by its 5 s bound" ;; esac)
+        poll) echo "the poller's claude agents read ends by its 5 s bound" ;; esac)
     is "$nt_n, with timeout" "0" "$(cat "$NT/$nt_f.rc")"
 done
 is "tui_check with no timeout on PATH gives 4, prints nothing and asks the board nothing" \
@@ -37970,7 +37970,7 @@ is "workdir_ask with no timeout on PATH gives 3 and nothing, and tui_refusal 4's
 is "agent-state's Stop with no timeout on PATH ends at once and says it read no payload" "0|1" \
    "$(cat "$NT/nstop.rc")|$(grep -cxF "display-message -d 0 -l tmux-cockpit: agent-state done: $(
        )$nt_bm, so the Stop payload was not read" "$NT/nstop.tlog")"
-is "#2255: agent-poll with no timeout on PATH still reads claude, ends it at 5 s and says so" \
+is "#2255: the poller with no timeout on PATH still reads claude, ends it at 5 s and says so" \
    "0|1|1" "$(cat "$NT/npoll.rc")|$(
        grep -cxF -- '-u set-option -g @cockpit_poll_err claude agents failed' "$NT/npoll.tlog")|$(
        wc -l < "$NT/npoll.clog")"
@@ -38360,9 +38360,9 @@ mp_tm kill-server >/dev/null 2>&1
 unset -f mp_tm mpf mpw
 fi
 
-echo "== agent-poll: cockpit's own popup is no pane it polls, a user's modal pane is (#1248) =="
+echo "== poller: cockpit's own popup is no pane it polls, a user's modal pane is (#1248) =="
 av_setup
-if need_tmux "agent-poll popup"; then :; else
+if need_tmux "poller popup"; then :; else
 av_srv popup
 MPAP=$(mp_modal "$AV" "$AVWD" "$AVWD" 'COCKPIT_POPUP=1 exec -a claude bash')
 MPAU=$(mp_modal "$AV" "$AVWD" "$AVWD" 'exec -a claude bash')
