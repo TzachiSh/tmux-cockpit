@@ -15946,7 +15946,7 @@ else
         xt_is "$xt_s" "cockpit-board: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' cockpit-board -p %1 -c c0
         xt_is "$xt_s" "the poller: a $xt_s to the group cannot cut its release short" \
-            "held|0|unset" 'tmux if-shell *set-option -gu*' poll
+            "held|0|unset" 'tmux -u if-shell *set-option -gu @cockpit_poll_pid*' poll
         XT_BIN=$XT/p/bin/cockpit-tui \
             xt_is "$xt_s" "tui-fetch: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' tui-fetch
