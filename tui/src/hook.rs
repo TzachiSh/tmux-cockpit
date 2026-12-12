@@ -11,10 +11,11 @@
 //!
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
-//! behavior per event"). `hook_run` drops this binary's stdout, shows its stderr's first line on
-//! an exit 1 (#1986), says nothing on an exit 4, and returns 0 on an exit 0 alone. Its callers exit
-//! 0 whatever it returns, and this side never offers it a 2. Nothing goes to stdout but `--abi`'s
-//! number.
+//! behavior per event"). `hook_run` passes this binary's stdout on to Claude Code on an exit 0
+//! and drops it on any other (#2112), shows its stderr's first line on an exit 1 (#1986), says
+//! nothing on an exit 4, and returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns,
+//! and this side never offers it a 2. Nothing goes to stdout but `--abi`'s number, so no verb has
+//! a hook output to pass on yet.
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds,
 //! [`mod@env`] reads the environment once, the writes are planned with no IO, and [`apply`] makes

@@ -35466,10 +35466,11 @@ done
 is "none of the four commands calls tmux" "" "$(ls "$SLD/tmux-ran" 2>/dev/null)"
 
 echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
-# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout,
-# reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
-# a nested claude's hook, which shows nothing, and 1 on any fault. Each caller exits 0 whatever it
-# gets: Claude Code reads a hook's exit 2 as a block, and a UserPromptSubmit's stdout as context.
+# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It passes the binary's stdout on
+# after an exit 0 and drops it after any other (#2112), reads its stderr and returns its contract
+# (#1992): 0 when the binary exits 0, 4 when it exits 4, a nested claude's hook, which shows
+# nothing, and 1 on any fault. Each caller exits 0 whatever it gets: Claude Code reads a hook's
+# exit 2 as a block, and a UserPromptSubmit's stdout as context.
 # An exit but 0 or 4 is shown once, by one display-message, exit 1 from a binary that meets
 # TUI_MIN with its stderr's first line, and a signal's exit from one with the signal and that
 # line (#2120).
@@ -35480,6 +35481,7 @@ HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
 ln -s "$TMUX_REAL" "$HRD/real/tmux"
 for hr_f in 'out:echo leak' 'one:exit 1' 'two:echo leak; exit 2' 'three:exit 3' 'four:exit 4' \
+        'pthree:echo leak; exit 3' 'pfour:echo leak; exit 4' \
         'abort:ulimit -c 0; kill -ABRT $$' 'killed:kill -KILL $$' \
         'old:[ "$1" != --version ] || { echo "cockpit-tui 0.5.0"; exit 0; }
         echo "cockpit-tui: unknown screen hook" >&2; exit 2' 'noexec:exit 0'; do
@@ -35499,7 +35501,7 @@ is "the binary built from this tree: exit 0, no stdout, no tmux call, and the ro
     "0 0 0 start a1" \
    "$(hr "$COCKPIT_TUI_BIN" "$HRD/pay") $(cut -f2,3 "$HRD/state/tmux-cockpit/subs/s1.log" 2>/dev/null |
        tr '\t' ' ')"
-is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
+is "a binary that prints to stdout and exits 0: passed on, no error (#2112)" "0 5 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
 # Each case's error names the exit hook_run got from it.
 for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
@@ -35511,6 +35513,10 @@ for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' 
 done
 is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing shown (#1992)" \
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
+# Its stdout goes on only after an exit 0: one that prints and exits 3 or 4 leaves none (#2112).
+# A print with exit 1 or 2 is in the rows above and below.
+is "a binary that prints and exits 3 or 4: status 1 or 4, no stdout (#2112)" "1 0 1|4 0 0" \
+    "$(hr "$HRD/fake/pthree" "$HRD/pay")|$(hr "$HRD/fake/pfour" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
 # ABI 7, keeps the stale fix, since tui-fetch replaces it (#1949).
