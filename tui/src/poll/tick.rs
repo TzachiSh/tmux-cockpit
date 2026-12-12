@@ -127,6 +127,8 @@ impl Tick {
     /// its dir three ticks in a row.
     pub(super) fn run(&mut self, me: &str) -> bool {
         self.ticked = true;
+        // tmux gave no panes: its server is gone, or since #2364 its list-panes ran past
+        // TMUX_WAIT (data.rs), which kills the call and fails it.
         let Some(mut s) = self.scan() else { return false };
         if me != "once" && s.own != me {
             return false;

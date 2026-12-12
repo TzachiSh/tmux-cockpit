@@ -816,6 +816,9 @@ its `poller` row while it is set, and points here (#1738).
 - `no wake FIFO for the poller in the state folder`: a poller could not make its wake (below):
   no state folder, or the FIFO could not be made or opened. It does not start, and says so once
   in a message (#2255).
+- `tmux gave the poller no server pid`: the wake's read of the server's pid, which names its
+  FIFO, failed: tmux said no, or gave no answer in 2 s (`TMUX_WAIT`, #2364). The poller does not
+  start, says so once in a message, and gives tmux's words on stderr.
 - `cockpit-tui could not claim the slot for the poller`: a tmux read in the poller's claim
   failed, or the hook that starts the poller found no cockpit-tui at its path, or one with no
   `poll`, or one that gave no answer in time (#2255). Run `make tui` for the binary case. The
@@ -843,10 +846,10 @@ cause end, and only while the option holds that exact text, so no writer takes b
   is said only while a pane waits on a read, a marked agent view or a bound pane, so it also
   goes at the first tick where none waits, whether that tick reads or not (#2272). One whose
   cause lasts is said again when a pane waits once more.
-- `no wake FIFO for the poller in the state folder` and `cockpit-tui could not claim the slot for
-  the poller` stay when their poller leaves. The next poller takes either on at its start, and
-  takes it back once it has its own slot and wake. One that fails the same way puts it back, not
-  said again.
+- `no wake FIFO for the poller in the state folder`, `tmux gave the poller no server pid` and
+  `cockpit-tui could not claim the slot for the poller` stay when their poller leaves. The next
+  poller takes any of them on at its start, and takes it back once it has its own slot and wake.
+  One that fails the same way puts it back, not said again.
 - `a step of the poller gave no state` and `cockpit-tui could not read the jobs`, which only a
   poller before #2255 wrote, stay: no poller now writes either, so none takes them back.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as

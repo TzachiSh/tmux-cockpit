@@ -26892,10 +26892,11 @@ is "a HUP right after the claim ends the poller by HUP" "yes|129" "$AVLEFT|$AVRC
 is "...and the slot it had just taken is empty again" "" "$(av_pub)"
 # A TERM to the poller's pid during a tick acts once that tick is done (#2255): the handler only
 # marks it, so the tick still reads claude, and then the poller releases and ends by the TERM. A
-# tmux first on PATH holds the tick's first list-panes, its scan, for 3 s, and marks that it did.
+# tmux first on PATH holds the tick's first list-panes, its scan, for 1 s, and marks that it did.
+# The hold stays under TMUX_WAIT (2 s, #2364): past it the scan would fail and the tick read nothing.
 AVSLOW="$AVREC/slowtick"; mkdir -p "$AVSLOW"; rm -f "$AVSLOW/held"
 AVHELD=$(tq "$AVSLOW/held")
-printf '#!/bin/sh\nif [ "$1 $2" = "-u list-panes" ] && [ ! -e %s ]; then : > %s; sleep 3; fi\n' \
+printf '#!/bin/sh\nif [ "$1 $2" = "-u list-panes" ] && [ ! -e %s ]; then : > %s; sleep 1; fi\n' \
     "$AVHELD" "$AVHELD" > "$AVSLOW/tmux"
 printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$AVSLOW/tmux"
 chmod +x "$AVSLOW/tmux"
@@ -27646,27 +27647,47 @@ av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
 # #2255: a poller that leaves before its first tick keeps the read error it took on: no read of
 # its own has said otherwise. Its tmux holds the wake's read of the server pid, after the claim,
-# for 3 s, so the TERM lands before the first tick.
+# for 1 s, under TMUX_WAIT (2 s, #2364), and marks that it does, so the TERM lands before the
+# first tick.
 AVHT=$(mktmpd)
-printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) sleep 3 ;; esac\nexec %s "$@"\n' \
-    "$(tq "$TMUX_REAL")" > "$AVHT/tmux"
+printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) : > %s; sleep 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$AVHT/held")" "$(tq "$TMUX_REAL")" > "$AVHT/tmux"
 chmod +x "$AVHT/tmux"
 av_tm set-option -g @cockpit_poll_err "claude agents failed" \; set-option -gu @cockpit_poll_pid
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVHT/tmux" \
     "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]' && AVR=yes || AVR=no
+av_wait '[ -e "$AVHT/held" ]'
 pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null; AVRC=$?
 is "#2255: a poller that leaves before its first tick keeps the read error it took on" \
    "yes|143|claude agents failed" "$AVR|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err
 unset AVHT AVR AVRC
+# #2364: a wake whose read of the server pid runs past TMUX_WAIT: the poller does not start, and
+# @cockpit_poll_err and its stderr name tmux, not the state folder. Its tmux holds that read for
+# 3 s. A second tmux fails the read at once, for the one-rule row below.
+AVPW=$(mktmpd)
+printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) sleep 3 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVPW/slow"
+printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) echo no pid >&2; exit 1 ;; esac
+exec %s "$@"\n' "$(tq "$TMUX_REAL")" > "$AVPW/fail"
+chmod +x "$AVPW/slow" "$AVPW/fail"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+AVPWO=$(env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" \
+    COCKPIT_TMUX="$AVPW/slow" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null 2>&1)
+is "#2364: a wake whose server pid read runs past TMUX_WAIT leaves @cockpit_poll_err naming tmux" \
+   "tmux gave the poller no server pid|cockpit-tui poll: no tmux server pid: tmux did not answer in 2 s" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)|$AVPWO"
+av_tm set-option -gu @cockpit_poll_err
+unset AVPWO
 # #2255: poll.rs's err is the one rule for the poller's texts, from its start and from its tick
 # (tui/src/poll/tick.rs). Each entry gets the same cases: its own text held, another writer's
 # text held, and none. With its own held it writes nothing and says nothing;
 # with another or none it writes its own and says it. The tick's text is E_CLAUDE (no claude), on
-# the marked agent view; the poller's is E_WAKE (no state folder), before its first tick.
+# the marked agent view; the poller's are E_WAKE (no state folder) and E_PID (tmux gave no server
+# pid, #2364), before its first tick.
 av_twin() {                   # <why> <held> <cmd...>: "<option after> <messages said>"
     local why=$1 held=$2 n0 v; shift 2
     if [ -n "$held" ]; then av_tm set-option -g @cockpit_poll_err "$held"
@@ -27683,14 +27704,17 @@ av_twins() {                  # <why> <cmd...>: av_twin with its own text, anoth
         "$(av_twin "$why" "a message another writer left" "$@")" "$(av_twin "$why" "" "$@")"
 }
 AVWE="no wake FIFO for the poller in the state folder"
+AVPE="tmux gave the poller no server pid"
 is "#2255: the poller's start and its tick put back and say by one rule, case by case" \
-   "own 0,own 1,own 1|own 0,own 1,own 1" \
+   "own 0,own 1,own 1|own 0,own 1,own 1|own 0,own 1,own 1" \
    "$(av_twins "no claude on PATH" av_err "$AVE2" blocked.json)|$(av_twins "$AVWE" \
        env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVE2" \
+       timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts")|$(av_twins "$AVPE" \
+       env -u TMUX_PANE TMUX="$AVT" PATH="$AVE2" COCKPIT_TMUX="$AVPW/fail" \
        timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts")"
 av_tm set-option -gu @cockpit_poll_err
 unset -f av_twin av_twins
-unset AVWE
+unset AVWE AVPE AVPW
 unset -f av_said
 # #448: a read nobody is waiting on (the claude panes only changed) stays quiet about a missing
 # tool; with a marked agent view waiting, it is said (above).
