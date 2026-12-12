@@ -31613,6 +31613,13 @@ is "a valid payload saves the session id" "$SSU1" "$(ss_opt session)"
 is "and the transcript path" "$SSROOT/-p/$SSU1.jsonl" "$(ss_opt transcript)"
 is "the hook exits 0 and prints nothing" "0:" \
     "$(ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" 2>&1; echo "$?:")"
+# #2112: a prompt of a session with no custom title prints the hook output that titles it, its
+# first three words, through hook_run on agent-state's stdout. One that carries session_title,
+# which Claude Code sends for a session with a custom title, prints nothing.
+is "a prompt with no custom title prints its title, one with session_title nothing (#2112)" \
+    '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"fix-the-boards"}}|' \
+    "$(ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" ',"prompt":"Fix the board'\''s resume now"' 2>&1)|$(
+        ss $SSU1 "$SSROOT/-p/$SSU1.jsonl" ',"prompt":"Fix it","session_title":"mine"' 2>&1)"
 ss $SSU2 "$SSROOT/-p/$SSU2.jsonl"
 is "a second prompt in a new session replaces both" "$SSU2 $SSROOT/-p/$SSU2.jsonl" \
     "$(ss_opt session) $(ss_opt transcript)"

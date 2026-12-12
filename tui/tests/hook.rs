@@ -2727,9 +2727,9 @@ const CUT: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}";
 /// #2112: a UserPromptSubmit of [`ROUTED`] through `session` in pane %5, its tmux a stub
 /// ([`fake::stub_tmux`]) that logs each call. The stub answers the switches' read with
 /// `@cockpit_trace` `trace` and `@cockpit_plugin_session` `switch`, each unset when empty, and
-/// the session plugin's pane read with `read`. It gives the exit, the calls logged, and the one
-/// trace line, read right after the hook.
-fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, String, Option<serde_json::Value>) {
+/// the session plugin's pane read with `read`. `extra` goes in the payload after its prompt. It
+/// gives the exit, the calls logged, the one trace line, read right after the hook, and stdout.
+fn routed(name: &str, trace: &str, switch: &str, read: &str, extra: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
@@ -2753,15 +2753,15 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         ("STUB_READ", read),
     ];
     let state = f.0.join("state");
-    let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
-    let (code, _) = verb_on(&state, "session", &p, &env);
+    let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"{extra}}}"#);
+    let (code, out) = verb_on(&state, "session", &p, &env);
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{ROUTED}.jsonl"))).ok();
     let line: Option<serde_json::Value> = trace.map(|t| {
         assert_eq!(t.lines().count(), 1, "{t}");
         serde_json::from_str(&t).expect("a JSON line")
     });
-    (code, calls, line)
+    (code, calls, line, out)
 }
 
 /// The session plugin's entry in `line`, its time left out. A UserPromptSubmit runs the wake plugin
@@ -2779,10 +2779,10 @@ fn session_entry(line: &serde_json::Value) -> serde_json::Value {
 
 /// #2112: a UserPromptSubmit through `session` in a tmux pane runs the session plugin under the
 /// dispatcher. It saves the id, and with `@cockpit_trace` `on` its line names the event and the
-/// plugin's one effect, `pane`.
+/// plugin's two effects, `pane` and `title`.
 #[test]
 fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
-    let (code, calls, line) = routed("session-route", "on", "", WHOLE);
+    let (code, calls, line, _) = routed("session-route", "on", "", WHOLE, "");
     assert_eq!(code, Some(0));
     assert!(
         calls.contains(&format!("set-option -p -t %5 @cockpit_session {ROUTED}\n")),
@@ -2790,7 +2790,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     );
     let line = line.expect("a trace line");
     assert_eq!(line["event"], serde_json::json!("UserPromptSubmit"), "{line}");
-    let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
+    let want = serde_json::json!({"name": "session", "effects": ["pane", "title"], "dropped": []});
     assert_eq!(session_entry(&line), want);
     // the line's tmux calls: the switches' read, the pane read and the 8 writes a new id plans on a
     // pane with no record, in "/" with no transcript: @cockpit_dir_before, the two unsets, the id,
@@ -2802,15 +2802,16 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     assert_eq!((writes, &line["tmux_calls"]), (8, &serde_json::json!(10)), "{calls}");
 }
 
-/// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes are
-/// dropped, so the id is not saved, and under the default `errors` the line names the drop.
+/// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes and its
+/// title are dropped, so the id is not saved and nothing is printed, and under the default
+/// `errors` the line names the drops.
 #[test]
 fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
-    let (code, calls, line) = routed("session-observe", "", "observe", WHOLE);
-    assert_eq!(code, Some(0));
+    let (code, calls, line, out) = routed("session-observe", "", "observe", WHOLE, "");
+    assert_eq!((code, out.as_str()), (Some(0), ""));
     assert!(!calls.contains("set-option") && !calls.contains("run-shell"), "{calls}");
     let line = line.expect("a trace line for the drop");
-    let want = serde_json::json!({"name": "session", "effects": [], "dropped": ["pane"], "switch": "observe"});
+    let want = serde_json::json!({"name": "session", "effects": [], "dropped": ["pane", "title"], "switch": "observe"});
     assert_eq!(session_entry(&line), want);
 }
 
@@ -2818,13 +2819,39 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
 /// verb is done, and under the default `errors` the line names the fault.
 #[test]
 fn a_cut_pane_read_is_a_fault_in_the_line_and_writes_nothing() {
-    let (code, calls, line) = routed("session-cut", "", "", CUT);
+    let (code, calls, line, _) = routed("session-cut", "", "", CUT, "");
     assert_eq!(code, Some(0));
     assert!(calls.contains("display-message -p -t %5 "), "the read: {calls}");
     assert!(!calls.contains("set-option") && !calls.contains("run-shell"), "{calls}");
     let line = line.expect("a trace line for the fault");
     let want = serde_json::json!({"name": "session", "effects": [], "dropped": [], "fault": {"kind": "error"}});
     assert_eq!(session_entry(&line), want);
+}
+
+/// #2112: a prompt of a session with no custom title prints the one hook output that titles it,
+/// the prompt's first three words, and stderr stays empty. A prompt that carries `session_title`,
+/// which Claude Code sends for a session with a custom title, prints nothing, and its line keeps
+/// the pane alone.
+#[test]
+fn a_prompt_with_no_custom_title_prints_its_title_and_one_with_one_prints_nothing() {
+    let (code, _, _, out) = routed("session-title", "", "", WHOLE, "");
+    let hi = r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"hi"}}"#;
+    assert_eq!((code, out), (Some(0), format!("{hi}\n")));
+    let (code, _, line, out) = routed("session-titled", "on", "", WHOLE, r#","session_title":"mine""#);
+    assert_eq!((code, out.as_str()), (Some(0), ""));
+    let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
+    assert_eq!(session_entry(&line.expect("a trace line")), want);
+}
+
+/// #2112: out of a tmux pane, as in an agent-view worker, the title needs no pane: the same hook
+/// output is printed, stderr stays empty, and no tmux is called.
+#[test]
+fn a_prompt_out_of_tmux_prints_its_title_too() {
+    let f = fixture("session-title-out");
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"aaaaaaaa-1111-4222-8333-444444444444","cwd":"/","prompt":"Fix the board's resume now"}"#;
+    let want = r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"fix-the-boards"}}"#;
+    let (code, out, err) = verb_said(&f.0, "session", p, &[]);
+    assert_eq!((code, out, err), (Some(0), format!("{want}\n"), String::new()));
 }
 
 /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane holds.
