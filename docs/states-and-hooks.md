@@ -914,9 +914,9 @@ docs/configuration.md, "Auto mode".
 
 The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
 has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process
-while auto mode is off. `acct-note` knows the edge only inside cockpit-tui, whose stdout
-`hook_run` drops (scripts/lib/tui.sh), so it starts `account-auto-all` itself. Both decide the
-mode with the same function, `switch_mode`.
+while auto mode is off. `acct-note` knows the edge only inside cockpit-tui, and agent-context's
+stdout is the status line, which takes no word from it (scripts/agent-context), so it starts
+`account-auto-all` itself. Both decide the mode with the same function, `switch_mode`.
 
 ## Known limits
 

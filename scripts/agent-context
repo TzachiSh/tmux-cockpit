@@ -69,8 +69,10 @@ fi
 # cockpit-tui's launch before it writes on the pane, as agent-state and review-gate do (lib/tui.sh's
 # hook_run, #1992): a nested claude's (4) writes nothing on the pane and prints nothing, and neither
 # does a fault (1), such as a board that is missing, stale or on another hook ABI, which hook_run
-# shows on the client. The payload is read before it, so --pass's copy comes first (#2115).
-[ -n "$worker" ] || hook_run launch < /dev/null || exit 0
+# shows on the client. The payload is read before it, so --pass's copy comes first (#2115). This
+# stdout is the status line, so hook_run's, which passes the binary's on an exit 0, goes to
+# /dev/null here and at acct-note below (#2112).
+[ -n "$worker" ] || hook_run launch < /dev/null > /dev/null || exit 0
 
 command -v jq >/dev/null 2>&1 || exit 0
 # The fallback recomputes used_percentage from input tokens, should a version drop it.
@@ -179,7 +181,7 @@ fi
 # the board's rule.
 if [ -n "$rl" ] && [ "$rl_was" != "$rl" ]; then
     # An acct-note that fails is hook_run's to say.
-    printf '%s %s\n' "$pane" "$rl" | hook_run acct-note
+    printf '%s %s\n' "$pane" "$rl" | hook_run acct-note > /dev/null
 fi
 printf '%s · ctx %s%%\n' "${model:-claude}" "$pct"
 exit 0

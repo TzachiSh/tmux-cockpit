@@ -2949,8 +2949,9 @@ note.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
-- `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
+- `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary and reads its
+  stderr. Its stdout goes on to the caller's after an exit 0 and is dropped after any other
+  (#2112). It returns 0 when the binary exits 0, 4 when it exits 4, a nested
   claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
   shown on the hook's client on each call in tmux, and nowhere outside tmux.
   From a binary that meets `TUI_MIN`, exit 3 gets `TUI_ABI_MSG`. An exit above 128 that
@@ -3238,6 +3239,19 @@ note.
   not on the plugin's hook ABI 7: run make tui`. The config load and `install.sh --check` say the
   same. Such a board still meets `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is
   `make tui`. No release on ABI 7 exists yet, so no download has it.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for the hook's stdout (#2112)
+
+- `hook_run` (scripts/lib/tui.sh) keeps the binary's stdout apart from its stderr. After an exit 0
+  it passes stdout on to its caller's byte for byte, and after an exit 1, 3, 4 or any other it
+  drops it, as before. Its return and the faults it shows are unchanged.
+- Whose stdout that is depends on the caller. For agent-state and review-gate it is the hook's
+  output, which Claude Code reads (<https://code.claude.com/docs/en/hooks#exit-code-0>). For
+  agent-context it is the status line, so its `launch` and `acct-note` calls send `hook_run`'s
+  stdout to /dev/null, so neither call's print reaches the line.
+- The binary still prints nothing on a verb's stdout, so no hook's output changes. The hook ABI
+  stays 7, since no verb, argument or exit changes.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)
@@ -4233,7 +4247,7 @@ workspace, no crate split.
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
 | `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states through `scripts/agent-state poll`. The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2, with `hook_run` passing the binary's stdout on to its caller's after an exit 0 alone, which agent-context sends to /dev/null as its own stdout is the status line, and nothing but `--abi`'s number printed there yet (#2112). Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
