@@ -26790,6 +26790,26 @@ wait "$AVA" 2>/dev/null; AVRC=$?
 is "a tick a signal ends alone: the poller takes back its read error, then says so" \
     "yes|0|$AVES|" \
     "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
+# The same cut with another writer's message held at the start (#2255): a tick takes on only its
+# own read errors, so the release leaves that message in the option, and E_STEP is only said.
+AVOW="a message another writer left"
+av_esaid() {
+    av_tm show-messages 2>/dev/null | grep -v ' command: ' |
+        grep -cF -- "tmux-cockpit: the agent view cannot poll: $AVES"
+}
+AVSN=$(av_esaid)
+rm -f "$AVSLOW/held"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "$AVOW"
+av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSLOW/held" ]'
+AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
+pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "...and with another writer's message held, it leaves that message and only says its own" \
+    "yes|0|$AVOW||$((AVSN + 1))" \
+    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)|$(av_esaid)"
+unset -f av_esaid
 # A step that cannot load the libraries gives no state either (#2255): the poller says so and
 # leaves. A copy of scripts/ loses lib/job.sh after the first tick, and a poke asks for the next.
 # Its release is the poller's own, so the slot goes all the same, and so does its message, into
@@ -27285,7 +27305,13 @@ is "#2255: lib/hook.sh's E_CLAIM, E_SAY, KEY_CLASH, slots and POLL_ERR_EMPTY are
    "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|%s|%s|%s|%s|' "$E_CLAIM" "$E_SAY" \
        "$KEY_CLASH" "$(poll_slot '')" "$(poll_slot 7)" "$POLL_ERR_EMPTY")$(
        grep -qF "\"$(pin_rs DIR_OPT)_\$key\"" "$DIR/scripts/lib/hook.sh" && echo yes)"
-unset -f pin_rs
+# The read errors a tick takes on have a second copy in poll.rs, whose release takes back only
+# these of what the poller took on at its start, until the tick moves there (#2255 PR 3b-2).
+pin_ap() { sed -n "s/.*$1=\"\([^\"]*\)\".*/\1/p" "$DIR/scripts/agent-poll"; }
+is "#2255: agent-poll's E_CLAUDE, E_FAIL, E_JSON, E_TUI and E_CAP are poll.rs's" \
+   "$(pin_rs E_CLAUDE)|$(pin_rs E_FAIL)|$(pin_rs E_JSON)|$(pin_rs E_TUI)|$(pin_rs E_CAP)" \
+   "$(pin_ap E_CLAUDE)|$(pin_ap E_FAIL)|$(pin_ap E_JSON)|$(pin_ap E_TUI)|$(pin_ap E_CAP)"
+unset -f pin_rs pin_ap
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
 # An agent-view worker's turn ends with Stop, whose agent-state sub-reconcile runs the wake plugin.

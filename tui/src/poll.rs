@@ -192,6 +192,16 @@ const DIR_OPT: &str = "@cockpit_poll_dir";
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
 const E_CLAIM: &str = "cockpit-tui could not claim the slot for the poller";
 const E_STEP: &str = "a step of the poller gave no state";
+/// The read errors a tick takes on and takes back: agent-poll's E_CLAUDE, E_FAIL, E_JSON, E_TUI
+/// and E_CAP. A first tick that gives no state leaves the release only these to take back of what
+/// the poller took on. A second copy, which a run.sh row pins to agent-poll's, until #2255 PR 3b-2
+/// moves the tick here.
+const E_CLAUDE: &str = "no claude on PATH";
+const E_FAIL: &str = "claude agents failed";
+const E_JSON: &str = "claude agents gave unreadable json";
+const E_TUI: &str = "cockpit-tui could not read the jobs";
+const E_CAP: &str = "tmux could not read the claude panes' screens";
+const READ_ERRS: [&str; 5] = [E_CLAUDE, E_FAIL, E_JSON, E_TUI, E_CAP];
 /// The words before each one in its message.
 const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 /// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.
@@ -696,12 +706,13 @@ impl Poller {
         if let Some((_, _, clash)) = &self.dir {
             take_back(clash, Some(&mine));
         }
-        // A first tick that gave no state leaves no tick's state: the read error is then the one
-        // this poller took on at its start (takeon), taken back while the option still holds it,
-        // so its E_STEP goes into an empty option ([`Self::norec_say`]). A poller that failed
-        // before any tick keeps the message it took on.
+        // A first tick that gave no state leaves no tick's state: the read error is then what this
+        // poller took on at its start (takeon), if a tick takes it on (READ_ERRS), taken back while
+        // the option still holds it, so its E_STEP goes into an empty option
+        // ([`Self::norec_say`]). Another writer's message stays, and E_STEP is only said. A poller
+        // that failed before any tick keeps the message it took on.
         let err = match field(&self.state, "lasterr") {
-            None if self.norec => field(&self.state, "takeon"),
+            None if self.norec => field(&self.state, "takeon").filter(|t| READ_ERRS.contains(t)),
             e => e,
         };
         if let Some(e) = err.filter(|e| !e.is_empty()) {
