@@ -242,7 +242,7 @@ scrub_note() {
 # before its command as a setting, and the install path may hold one (#1762). The export is
 # written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
 start_poller() {              # <scripts dir> [<config dir>]
-    local cmd poll key have err rc=1 dir=${2:-}
+    local cmd poll key have err is say rc=1 dir=${2:-}
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     # shellcheck source=tui.sh
     . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null || return 0
@@ -250,18 +250,21 @@ start_poller() {              # <scripts dir> [<config dir>]
     # would show its exit as "returned" on a pane in view mode, on each sweep with no live poller.
     # "poll" with no argument, under bound as tui_check asks, is a usage exit 2 that starts nothing.
     # A 124 (no answer), a 125 (tui_state caught it) or tui_stale's "unknown screen poll" refuses.
-    # It writes E_CLAIM and says it through dmsg, both only when its read of the option finds
-    # another text, so two sweeps say it once. The next poller takes it back.
+    # It writes E_CLAIM only while the option holds another text, a compare-and-set in the server.
+    # It says it through dmsg only when a read just before found another text, so two sweeps one
+    # after the other say it once; two at the same moment may both say it, as on master. The next
+    # poller takes it back.
     if tui_state; then
         err=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" poll 2>&1 >/dev/null)
         rc=$?
         case $rc in 124|125) ;; *) tui_stale "$rc" /dev/stdin <<< "$err" || rc=0 ;; esac
     fi
     if [ "$rc" != 0 ]; then
-        if [ "$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)" != "$E_CLAIM" ]; then
-            tmux set-option -g @cockpit_poll_err "$E_CLAIM" 2>/dev/null
-            dmsg "$E_SAY $E_CLAIM" 2>/dev/null
-        fi
+        poll_err_is "$E_CLAIM"; is="#{?$REPLY,0,1}"
+        say=$(tmux display-message -p "$is" 2>/dev/null)
+        poll_err_write "$E_CLAIM"
+        tmux if-shell -F "$is" "$REPLY" 2>/dev/null
+        [ "$say" != 1 ] || dmsg "$E_SAY $E_CLAIM" 2>/dev/null
         return 0
     fi
     poll="$(shq "$COCKPIT_TUI_BIN") poll $(shq "$1")"
