@@ -3590,9 +3590,9 @@ mod tests {
         let script = "echo $$ >> \"$1\"; sleep 10 & echo $! >> \"$1\"; wait";
         let c = ["sh", "-c", script, "sh"].map(String::from).to_vec();
         let got = tmux_on_bounded(c, vec![f.display().to_string()]);
-        assert_eq!(got, Ok(Err("tmux did not answer in 2 s".into())));
         let pids = std::fs::read_to_string(&f).unwrap_or_default();
         let _ = std::fs::remove_file(&f);
+        assert_eq!(got, Ok(Err("tmux did not answer in 2 s".into())));
         let runs_as = |pid: &str, name: &str| {
             let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == name);
             let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
