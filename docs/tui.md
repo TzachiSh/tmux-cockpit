@@ -3240,58 +3240,21 @@ note.
   `make tui`. No release on ABI 7 exists yet, so no download has it.
 - `--json` and `--rows` are unchanged.
 
-### Contract changes for the hook's stdout (#2112)
+### Contract changes for the session title and the hook's stdout (#2112)
 
-- `hook_run` (scripts/lib/tui.sh) keeps the binary's stdout apart from its stderr. After an exit 0
-  it passes stdout on to its caller's byte for byte, and after an exit 1, 3, 4 or any other it
-  drops it, as before. Its return and the faults it shows are unchanged.
-- Whose stdout that is depends on the caller. For agent-state and review-gate it is the hook's
-  output, which Claude Code reads (<https://code.claude.com/docs/en/hooks#exit-code-0>). For
-  agent-context it is the status line, so its `launch` and `acct-note` calls send `hook_run`'s
-  stdout to /dev/null, so neither call's print reaches the line.
-- The binary still prints nothing on a verb's stdout, so no hook's output changes. The hook ABI
-  stays 7, since no verb, argument or exit changes.
-- `--json` and `--rows` are unchanged.
-
-### Contract changes for the session title (#2112)
-
-- A UserPromptSubmit through `session` titles a session that has no custom title: the session
-  plugin takes the prompt's first three words, each its ASCII letters and digits lowercased,
-  joined by dashes, 48 bytes at most (`hook::title`). A word with a `/` or a `\` is skipped. The
-  dispatcher prints the one hook output, a `hookSpecificOutput` object with `hookEventName`
-  `UserPromptSubmit` and `sessionTitle` the title, on one line, after the writes, the trace line,
-  the pane writes and the wake, and `hook_run` passes it on to Claude Code on agent-state's stdout. A
-  write that fails is the verb's error, exit 1.
-- A prompt whose payload carries `session_title` gets no title. Claude Code sends it "when the
-  session has a custom title" (<https://code.claude.com/docs/en/hooks>, "UserPromptSubmit
-  input"), and a title a hook sets is one, with "the same effect as `/rename`" ("SessionStart
-  decision control"). So a session is titled once, at its first prompt that gives a word, and a
-  title the user set is never replaced. Out of a tmux pane the title is printed too, and a pane
-  read that fails is the plugin's fault, so that call prints none.
-- A title is kept only under a grant of `Cap::Context`, which the session plugin holds on
-  UserPromptSubmit, and only the first in plugin order. A title with no such grant, a second one,
-  and an observed plugin's are dropped. The trace names a kept title `title` in `effects`, after
-  `board`, and a dropped one `title` in `dropped`, never the title's text. `title` joins
-  schema version 2, as no release writes 2 yet, and contracts/check has 99 examples.
-- On an exit 0 the binary writes nothing on stderr: its one stderr writer, `out::err_line`, ends
-  the verb in 1 or 3, and the crate denies any other print to stderr. So `hook_run`'s split of
-  stderr from stdout holds.
-- The hook ABI stays 7: no verb, argument or exit changes, and no release has 7 yet.
-- `--json` and `--rows` are unchanged.
-
-### Contract changes for the session title's removal (#2112)
-
-- The session plugin titles no session. A UserPromptSubmit through `session` prints nothing, and
-  the trace line names no `title`. The effect enum is rc.4's again, at schema version 2, as no
-  release wrote `title`, and contracts/check has 98 examples.
+- #2360 made `hook_run` pass the binary's stdout on to its caller's after an exit 0, and
+  agent-context sent it to /dev/null for `launch` and `acct-note`. #2365 made the session plugin
+  title a session with no custom title from its prompt's first three words, which the
+  dispatcher printed as `sessionTitle` and the trace named `title`. #2376 removed both.
 - Why: Claude Code titles a session the user has not named
   (<https://code.claude.com/docs/en/sessions>, "Name your sessions"), and a hook's `sessionTitle`
   has "the same effect as `/rename`" (<https://code.claude.com/docs/en/hooks>), so the hook's
   three words took the place of that title for good. The board shows Claude Code's own title
   through the status line's `session_name` (#2091). A session the hook titled keeps that name
   until the user runs `/rename`.
-- `hook_run` drops the binary's stdout again after every exit, as no verb prints on it, and
-  agent-context's `launch` and `acct-note` calls no longer send it to /dev/null.
+- A UserPromptSubmit through `session` prints nothing, and `hook_run` drops the binary's stdout
+  after every exit. The trace's effect enum is rc.4's again, at schema version 2, as no release
+  wrote `title`, and contracts/check has 98 examples.
 - The hook ABI stays 7, since no verb, argument or exit changes.
 - `--json` and `--rows` are unchanged.
 
