@@ -21841,6 +21841,91 @@ while IFS= read -r lc_pid; do
 done < <(cat "$LCD/pids" 2>/dev/null)
 fi
 
+echo "== cockpit-tui board: the first paint does not wait on git (#2363) =="
+if need_tmux "the board's first paint"; then :; else
+# A board in a window of a private server with two agent panes, in the repos fp-alpha and fp-beta,
+# and a git first on its PATH that sleeps 4 s for fp-beta's counts: its rev-parse answers, so the
+# row has its repo. Without the plugin's formats a row's title is its window name, cut to the
+# name column beside a stat cell (6 cells at least), so the windows are alpha and beta.
+# The board's reads wait
+# for no git scan, so its first fetch, always in tui.log as "board tick N tiles fetch <took>",
+# ends under SLOW_TICK (500 ms), where a read that waits for git takes 1 s (GIT_WAIT). fp-beta's
+# row has a blank diff while its scan is under 1 s old, then reads git slow, and fp-alpha's
+# counts land: clean. The stand-in logs its sleep's pid, and only a pid whose comm reads sleep is
+# signalled.
+FP="cockpit-fp-$$"; SOCKS="$SOCKS $FP"; FPD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$FPD/fp-alpha" "$FPD/fp-beta" "$FPD/bin"
+for fp_r in fp-alpha fp-beta; do
+    git -C "$FPD/$fp_r" init -q -b main
+    git -C "$FPD/$fp_r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
+        commit -q --allow-empty -m one
+done
+fp_git=$(command -v git)
+cat > "$FPD/bin/git" <<FPEOF
+#!/bin/sh
+case " \$* " in *" $FPD/fp-beta "*)
+    case " \$* " in *" --show-toplevel "*) ;; *)
+        printf '%s\n' "\$\$" >> "$FPD/slow.pids"; exec sleep 4 ;;
+    esac ;;
+esac
+exec "$fp_git" "\$@"
+FPEOF
+chmod +x "$FPD/bin/git"
+"$TMUX_REAL" -L "$FP" -f /dev/null new-session -d -s t -x 160 -y 30 -c "$FPD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+for fp_r in fp-alpha fp-beta; do
+    fp_p=$("$TMUX_REAL" -L "$FP" new-window -d -P -F '#{pane_id}' -t t: -n "${fp_r#fp-}" \
+        -c "$FPD/$fp_r" 'exec -a claude sleep 3600' 2>/dev/null)
+    "$TMUX_REAL" -L "$FP" set -p -t "$fp_p" @panestate running >/dev/null 2>&1
+    "$TMUX_REAL" -L "$FP" set -p -t "$fp_p" @cockpit_dir "$FPD/$fp_r" >/dev/null 2>&1
+done
+FPW=$("$TMUX_REAL" -L "$FP" new-window -d -P -F '#{pane_id}' -t t: -c "$FPD" \
+    "env PATH=$(tq "$FPD/bin:$PATH") XDG_STATE_HOME=$(tq "$FPD") COCKPIT_LOG=$(tq "$FPD/tui.log") \
+COCKPIT_TMUX=$(tq "$TMUX_REAL -L $FP") $(tq "$COCKPIT_TUI_BIN") board")
+fp_cap() { "$TMUX_REAL" -L "$FP" capture-pane -p -J -t "$FPW" 2>/dev/null; }
+# the board's row titled $1, its line cut where the detail panel starts: its side, top or bottom
+fp_row() { fp_cap | sed -e 's/┃.*//' -e 's/┏.*//' -e 's/┗.*//' | grep -F "$1"; }
+# until the row titled <title> holds <text>. fp_line keeps the row line of the last capture read
+fp_until_row() {             # <title> <text>
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        fp_line=$(fp_row "$1")
+        case $fp_line in *"$2"*) return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+# the first capture that holds fp-beta's row, the board's first paint, well inside 1 s: row 1
+# reads that same capture's line
+fp_until_row beta beta
+is "#2363: on the first paint fp-beta's row is there, with a blank diff, not git slow" "row|" \
+   "$([ -n "$fp_line" ] && echo row)|$(printf '%s\n' "$fp_line" | grep -o 'git slow')"
+until_file "$FPD/tui.log" '*board tick*'
+fp_took=$(awk '/board tick/ { for (i = 1; i < NF; i++) if ($i == "fetch") { print $(i + 1); exit } }' \
+    "$FPD/tui.log" 2>/dev/null)
+case $fp_took in
+    *ns|*µs) fp_fast=yes ;;
+    *ms) fp_ms=${fp_took%ms}; if [ "${fp_ms%%.*}" -lt 500 ]; then fp_fast=yes; else fp_fast=no; fi ;;
+    *) fp_fast=no ;;
+esac
+is "#2363: the board's first fetch, in tui.log, ends under 500 ms" "under 500 ms" \
+   "$([ "$fp_fast" = yes ] && echo "under 500 ms" || echo "fetch '$fp_took'")"
+if fp_until_row beta 'git slow'; then
+    ok "#2363: once its scan is 1 s old, fp-beta's row reads git slow"
+else bad "#2363: once its scan is 1 s old, fp-beta's row reads git slow" "fp-beta … git slow" \
+    "$(fp_row beta)"
+fi
+if fp_until_row alpha clean; then
+    ok "#2363: fp-alpha's counts reach the board at a later tick"
+else bad "#2363: fp-alpha's counts reach the board at a later tick" "fp-alpha … clean" \
+    "$(fp_row alpha)"
+fi
+"$TMUX_REAL" -L "$FP" kill-server >/dev/null 2>&1
+while IFS= read -r fp_pid; do
+    read -r fp_comm 2>/dev/null < "/proc/$fp_pid/comm" && [ "$fp_comm" = sleep ] && kill "$fp_pid"
+done < <(cat "$FPD/slow.pids" 2>/dev/null)
+fi
+
 echo "== prefix w: the board binds, off keeps stock, below 3.8 refuses, and one action line reaches one script =="
 # Every script cockpit.tmux names has to be in the tree. The fetch assertions
 # below write a stub over their copy, so a deleted scripts/tui-fetch would sail

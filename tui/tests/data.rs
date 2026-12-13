@@ -3253,7 +3253,7 @@ fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
     let short = whole_row(&row_at("%2", "lone:0", "claude", "running", "-", "401", "/w"));
     let short = short.rsplit_once('\u{1f}').unwrap().0.to_string();
     r.rows_as_is(&[whole_row(&row("%1", "claude", "running", "-", "400")), short]);
-    let (ps, sessions) = list_fleet().unwrap();
+    let (ps, sessions) = list_fleet(std::time::Duration::ZERO).unwrap();
     assert_eq!(ids(&ps), ["%1"]);
     assert_eq!(sessions.into_iter().collect::<Vec<_>>(), ["w"]);
 }
