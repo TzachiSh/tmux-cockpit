@@ -2949,9 +2949,8 @@ note.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
-- `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary and reads its
-  stderr. Its stdout goes on to the caller's after an exit 0 and is dropped after any other
-  (#2112). It returns 0 when the binary exits 0, 4 when it exits 4, a nested
+- `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
+  stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
   claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
   shown on the hook's client on each call in tmux, and nowhere outside tmux.
   From a binary that meets `TUI_MIN`, exit 3 gets `TUI_ABI_MSG`. An exit above 128 that
@@ -3189,8 +3188,7 @@ note.
 - An `off` plugin does not run. Its entry in the line holds `"switch": "off"`, `us` 0, empty
   `effects` and `dropped`, and no fault. An observed one runs under a grant that holds no write
   and no wake, so each folder it planned is in its `dropped`, then `pane` for pane writes it
-  planned (#2112), then `board` for a wake it asked (#2255), then `title` for a title it gave
-  (#2112). Its entry holds
+  planned (#2112), then `board` for a wake it asked (#2255). Its entry holds
   `"switch": "observe"`, and under `errors` its call leaves a line. An `on` plugin's entry has no
   `switch`. The ABI stays 6: the scripts call nothing new.
 - The line's `schema_version` is 2, as the `switch` key (#2119) and `board` in `effects` and
@@ -3242,43 +3240,22 @@ note.
   `make tui`. No release on ABI 7 exists yet, so no download has it.
 - `--json` and `--rows` are unchanged.
 
-### Contract changes for the hook's stdout (#2112)
+### Contract changes for the session title and the hook's stdout (#2112)
 
-- `hook_run` (scripts/lib/tui.sh) keeps the binary's stdout apart from its stderr. After an exit 0
-  it passes stdout on to its caller's byte for byte, and after an exit 1, 3, 4 or any other it
-  drops it, as before. Its return and the faults it shows are unchanged.
-- Whose stdout that is depends on the caller. For agent-state and review-gate it is the hook's
-  output, which Claude Code reads (<https://code.claude.com/docs/en/hooks#exit-code-0>). For
-  agent-context it is the status line, so its `launch` and `acct-note` calls send `hook_run`'s
-  stdout to /dev/null, so neither call's print reaches the line.
-- The binary still prints nothing on a verb's stdout, so no hook's output changes. The hook ABI
-  stays 7, since no verb, argument or exit changes.
-- `--json` and `--rows` are unchanged.
-
-### Contract changes for the session title (#2112)
-
-- A UserPromptSubmit through `session` titles a session that has no custom title: the session
-  plugin takes the prompt's first three words, each its ASCII letters and digits lowercased,
-  joined by dashes, 48 bytes at most (`hook::title`). A word with a `/` or a `\` is skipped. The
-  dispatcher prints the one hook output, a `hookSpecificOutput` object with `hookEventName`
-  `UserPromptSubmit` and `sessionTitle` the title, on one line, after the writes, the trace line,
-  the pane writes and the wake, and `hook_run` passes it on to Claude Code on agent-state's stdout. A
-  write that fails is the verb's error, exit 1.
-- A prompt whose payload carries `session_title` gets no title. Claude Code sends it "when the
-  session has a custom title" (<https://code.claude.com/docs/en/hooks>, "UserPromptSubmit
-  input"), and a title a hook sets is one, with "the same effect as `/rename`" ("SessionStart
-  decision control"). So a session is titled once, at its first prompt that gives a word, and a
-  title the user set is never replaced. Out of a tmux pane the title is printed too, and a pane
-  read that fails is the plugin's fault, so that call prints none.
-- A title is kept only under a grant of `Cap::Context`, which the session plugin holds on
-  UserPromptSubmit, and only the first in plugin order. A title with no such grant, a second one,
-  and an observed plugin's are dropped. The trace names a kept title `title` in `effects`, after
-  `board`, and a dropped one `title` in `dropped`, never the title's text. `title` joins
-  schema version 2, as no release writes 2 yet, and contracts/check has 99 examples.
-- On an exit 0 the binary writes nothing on stderr: its one stderr writer, `out::err_line`, ends
-  the verb in 1 or 3, and the crate denies any other print to stderr. So `hook_run`'s split of
-  stderr from stdout holds.
-- The hook ABI stays 7: no verb, argument or exit changes, and no release has 7 yet.
+- #2360 made `hook_run` pass the binary's stdout on to its caller's after an exit 0, and
+  agent-context sent it to /dev/null for `launch` and `acct-note`. #2365 made the session plugin
+  title a session with no custom title from its prompt's first three words, which the
+  dispatcher printed as `sessionTitle` and the trace named `title`. #2376 removed both.
+- Why: Claude Code titles a session the user has not named
+  (<https://code.claude.com/docs/en/sessions>, "Name your sessions"), and a hook's `sessionTitle`
+  has "the same effect as `/rename`" (<https://code.claude.com/docs/en/hooks>), so the hook's
+  three words took the place of that title for good. The board shows Claude Code's own title
+  through the status line's `session_name` (#2091). A session the hook titled keeps that name
+  until the user runs `/rename`.
+- A UserPromptSubmit through `session` prints nothing, and `hook_run` drops the binary's stdout
+  after every exit. The trace's effect enum is rc.4's again, at schema version 2, as no release
+  wrote `title`, and contracts/check has 98 examples.
+- The hook ABI stays 7, since no verb, argument or exit changes.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)
@@ -4279,7 +4256,7 @@ workspace, no crate split.
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
 | `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states through `scripts/agent-state poll`. The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`, and `E_PID` for the wake's read of the server pid, #2364), for a start whose read of `@cockpit_poll_err` failed (`E_HELD`) and for a tick whose `list-panes` failed (`E_PANES`, #2356), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2, with `hook_run` passing the binary's stdout on to its caller's after an exit 0 alone, which agent-context sends to /dev/null as its own stdout is the status line, where the dispatcher prints the one hook output a grant kept, the session's title (#2112). Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and to the session plugin's title at a prompt of a session with no custom title, the prompt's first three words (`hook::title`, #2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
