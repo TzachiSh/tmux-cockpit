@@ -275,12 +275,16 @@ mod tests {
             assert_eq!(inner.contains("@panestate_since 1000"), st == State::NeedsInput, "{st:?}");
             assert_eq!(inner.contains("-pqu -t %3 @panestate_ask"), st != State::NeedsInput, "{st:?}");
             assert_eq!(inner.contains("-pu -t %3 @panestate_since"), st != State::NeedsInput, "{st:?}");
-            assert!(
-                !inner.contains("@cockpit_subs") && !inner.contains("@cockpit_bg"),
-                "{st:?} writes no count"
-            );
+            // the body, before the tail: the tail reads @cockpit_subs for the fleet's sum (NS), so
+            // only a set in the body would be a write of a count
             let body = &inner[..inner.len() - tail("%3").len() - 1];
             let body = body.split_once('"').map_or("", |(_, b)| b);
+            for set in body.split([';', '{', '}']).map(str::trim).filter(|p| p.starts_with("set-option")) {
+                assert!(
+                    !set.contains("@cockpit_subs") && !set.contains("@cockpit_bg"),
+                    "{st:?} writes no count: {set}"
+                );
+            }
             for set in body.split(" ; ").filter(|p| p.starts_with("set-option")) {
                 assert!(
                     set.starts_with("set-option -pq"),
