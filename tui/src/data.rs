@@ -1256,6 +1256,9 @@ impl GitScan {
     }
 }
 
+/// [`GitCache`]'s `landed`: what each dir's scan handed on, and the condvar that wakes a read.
+type Landed = Arc<(Mutex<HashMap<String, fleet::Landing>>, Condvar)>;
+
 struct GitEntry {
     at: Instant,
     /// when the entry expires: [`git_life`] of its scan's time after a
@@ -1284,7 +1287,7 @@ struct GitCache {
     /// what the scan threads found, by path, until a read takes it: a dir's loc,
     /// then its whole facts and how long its scan took, which replace the loc
     /// if no read took it yet; the condvar wakes a read waiting on them
-    landed: Arc<(Mutex<HashMap<String, fleet::Landing>>, Condvar)>,
+    landed: Landed,
 }
 
 thread_local! {
@@ -3271,11 +3274,12 @@ mod tests {
     /// Waits until the whole scan of `d` has landed, not only its loc, at most 10 s.
     fn landed_mark(c: &GitCache, d: &str) {
         let (lock, cv) = &*c.landed;
-        let (_, t) = cv
+        let (g, t) = cv
             .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(10), |m| {
                 !matches!(m.get(d), Some(fleet::Landing::Done(..)))
             })
             .unwrap();
+        drop(g);
         assert!(!t.timed_out(), "the scan of {d} never landed");
     }
 
