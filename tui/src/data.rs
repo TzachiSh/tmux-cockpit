@@ -3137,9 +3137,10 @@ mod tests {
     /// Waits until the scan of `d` has landed, at most 10 s.
     fn landed_mark(c: &GitCache, d: &str) {
         let (lock, cv) = &*c.landed;
-        let (_, t) = cv
+        let (g, t) = cv
             .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(10), |m| !m.contains_key(d))
             .unwrap();
+        drop(g);
         assert!(!t.timed_out(), "the scan of {d} never landed");
     }
 
