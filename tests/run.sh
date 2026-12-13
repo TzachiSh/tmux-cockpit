@@ -27731,12 +27731,15 @@ done
 # poller: it keeps its slot and lists again at its next tick. Its stall is said, as E_LATE, only
 # when the last good scan was serious, here the marked agent view. This tmux marks each tick's
 # list-panes in lp, and takes the first line of plan off for each: a "slow" one is marked in slow
-# and held past the wait. Each poller ticks every second.
+# and held past the wait. The poller runs on AVE3's PATH, which has no head or sed, so this tmux
+# uses only sh builtins and sleep. Each poller ticks every second, with no timed layout save.
 AVSL=$(mktmpd)
 printf '#!/bin/sh
 case " $* " in *" list-panes -a "*)
-    echo x >> %s; w=$(head -n 1 %s 2>/dev/null)
-    [ -z "$w" ] || sed -i 1d %s
+    echo x >> %s; w=; rest=
+    { IFS= read -r w; while IFS= read -r l; do rest="$rest$l
+"; done; } < %s
+    [ -z "$w" ] || printf "%%s" "$rest" > %s
     [ "$w" != slow ] || { echo x >> %s; exec sleep 10; } ;;
 esac
 exec %s "$@"
@@ -27748,7 +27751,7 @@ av_late() {                   # av_late [plan line...]: a poller on that tmux; s
     : > "$AVSL/lp"; : > "$AVSL/slow"; : > "$AVSL/plan"; : > "$AVHF/claude.log"
     [ $# = 0 ] || printf '%s\n' "$@" > "$AVSL/plan"
     av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
-        set-option -g @cockpit_bg_poll 1
+        set-option -g @cockpit_bg_poll 1 \; set-option -g @cockpit_layout_interval off
     env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVSL/tmux" \
         AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
         </dev/null >/dev/null 2>&1 &
@@ -27803,7 +27806,7 @@ for avjo in @cockpit_job @cockpit_job_name @cockpit_job_state @cockpit_job_sessi
     av_tm set-option -pu -t "$AVP" "$avjo"
 done
 unset avjo
-av_tm set-option -gu @cockpit_bg_poll
+av_tm set-option -gu @cockpit_bg_poll \; set-option -gu @cockpit_layout_interval
 unset -f av_late av_lives av_lend av_marks
 unset AVSL AVL AVS0 AVH AVRC
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
