@@ -3028,6 +3028,24 @@ fn a_git_slow_row_says_so_in_meta_with_no_branch_cell() {
     assert_eq!(cells[0].style.fg, Some(th.meta));
 }
 
+/// A folder whose first scan is under `GIT_WAIT` old has a blank stat: no stat cell, and
+/// its branch cell once rev-parse answered.
+#[test]
+fn a_pending_row_has_no_stat_cell() {
+    let th = Theme::fixed();
+    let pending = |loc: &str| Pane {
+        loc: loc.into(),
+        pm: "git pending".into(),
+        ..Pane::default()
+    };
+    let text = |p: &Pane| -> String {
+        let cells = board::row_extra(p, &th, 40, &Default::default());
+        cells.iter().map(|s| s.content.to_string()).collect()
+    };
+    assert_eq!(text(&pending("")), "");
+    assert_eq!(text(&pending("r⑂main")), " ⑂main");
+}
+
 /// With room, a worktree row names the repo, the branch and the worktree;
 /// a main checkout's row keeps its `⑂branch` alone.
 #[test]

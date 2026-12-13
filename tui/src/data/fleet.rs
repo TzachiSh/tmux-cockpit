@@ -27,12 +27,17 @@ pub type Facts = (String, String, String);
 pub const UNRESOLVED: &str = "unresolved";
 
 /// The `±` string, and the stat the row shows, of a folder with no counts yet
-/// whose scan was still running when the read stopped waiting for it, after
-/// `GIT_WAIT` in data.rs (#2363). Its loc and root are what rev-parse found
-/// once that quick step answered ([`Landing::Loc`]), so the row names its repo
+/// whose scan has run for `GIT_WAIT` in data.rs or longer (#2363). Its loc and
+/// root are what rev-parse found once that quick step answered
+/// ([`Landing::Loc`]), so the row names its repo
 /// and branch; they are empty while rev-parse has not answered either. The
 /// counts land at a later read.
 pub const GIT_SLOW: &str = "git slow";
+
+/// The `±` string of a folder with no counts yet whose scan is under `GIT_WAIT`
+/// old, as on the board's first read, which waits for no scan. Its stat is
+/// blank: it turns [`GIT_SLOW`] once the scan is that old, or its counts land.
+pub const GIT_PENDING: &str = "git pending";
 
 /// Where rev-parse ([`probe`]) places a folder.
 pub enum Located {
@@ -66,9 +71,9 @@ impl Located {
     }
 }
 
-/// What [`locate_then_count`] hands on for a folder: its facts with
-/// [`GIT_SLOW`] for the `±` string once rev-parse has placed it in a repo,
-/// then its whole facts with the time its own git took.
+/// What [`locate_then_count`] hands on for a folder: its facts with no `±`
+/// string once rev-parse has placed it in a repo, then its whole facts with
+/// the time its own git took.
 pub enum Landing {
     Loc(Facts),
     Done(Facts, Duration),
@@ -165,7 +170,7 @@ where
                         match at.repo().map(|(root, gitdir)| (root.to_owned(), gitdir.to_owned())) {
                             None => land(d, Landing::Done(at.facts(""), took)),
                             Some(repo) => {
-                                land(d, Landing::Loc(at.facts(GIT_SLOW)));
+                                land(d, Landing::Loc(at.facts("")));
                                 counts.lock().unwrap().push_back((d, at, repo, took));
                             }
                         }
@@ -221,14 +226,17 @@ pub(crate) fn probe(p: &str) -> Located {
 }
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
-/// [`UNRESOLVED`], [`GIT_SLOW`], or `?N new` when untracked files are all
-/// there is. `pm` is `Pane.pm`.
+/// [`UNRESOLVED`], [`GIT_SLOW`], blank for [`GIT_PENDING`], or `?N new` when
+/// untracked files are all there is. `pm` is `Pane.pm`.
 pub fn stat_text(loc: &str, pm: &str) -> String {
     if pm == UNRESOLVED {
         return UNRESOLVED.into();
     }
     if pm == GIT_SLOW {
         return GIT_SLOW.into();
+    }
+    if pm == GIT_PENDING {
+        return String::new();
     }
     if loc.is_empty() {
         return "no repo".into();
@@ -343,6 +351,12 @@ mod tests {
     fn a_folder_whose_scan_outlived_the_wait_reads_git_slow() {
         assert_eq!(stat_text("", GIT_SLOW), "git slow", "#2363: no loc, and not no repo");
         assert_eq!(stat_text("r⑂main", GIT_SLOW), "git slow", "rev-parse answered, the counts did not");
+    }
+
+    #[test]
+    fn a_folder_whose_scan_is_young_reads_blank() {
+        assert_eq!(stat_text("", GIT_PENDING), "", "no loc, and not no repo");
+        assert_eq!(stat_text("r⑂main", GIT_PENDING), "", "rev-parse answered, the counts did not");
     }
 
     #[test]

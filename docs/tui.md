@@ -3967,7 +3967,8 @@ session, path, dir, job
 agent's name in the tab's own format, its session name else its folder's (#2116), else
 the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
 string, or `unresolved` with an empty `loc` (#2094, below), or `git slow`, whose
-`loc` is empty only while rev-parse has not answered (#2363, below). `state` is one of
+`loc` is empty only while rev-parse has not answered (#2363, below). `--json` waits
+for git, so its `diff` is never the board's blank. `state` is one of
 `needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
 
@@ -4896,7 +4897,8 @@ the store and the exit codes.
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
-`no repo`, `unresolved`, or `git slow`. `prefix r`'s review still diffs untracked files in
+`no repo`, `unresolved`, or `git slow`, or blank while a folder's first scan is
+under 1 s old (#2363, below). `prefix r`'s review still diffs untracked files in
 full. The branch
 (`⑂name`, or `⑂@<short sha>` on a detached HEAD). The review mark stays in the
 row's leading column. A cell that does not fit is dropped with every cell to its
@@ -4920,11 +4922,16 @@ a slow repo (below), looks again.
 One slow repo holds up no read (#2363). A folder's scan has two steps: one
 `git rev-parse`, which finds its repo and branch, then the diff scan, which
 counts. Each read runs the rev-parse of every folder it scans before any diff
-scan, so a slow count holds up no other folder's repo and branch. A read waits up
-to 1 s (`GIT_WAIT`) for the scans it starts. A folder whose scan is still
-running then keeps the facts it had. One with none yet reads `git slow`, with
-its repo and branch, `loc` and the branch cell, once its rev-parse answered,
-and with an empty `loc` and no branch cell while that has not answered either.
+scan, so a slow count holds up no other folder's repo and branch. The board's
+reads wait for no scan, so its first paint does not wait on git. A new folder's
+counts reach the board one tick after they land. A one-shot read (`--json`,
+`--rows`, `info`) waits up to 1 s (`GIT_WAIT`) for the scans it starts, as its
+output is final, with no next read to fill in counts. A folder whose scan is
+still running then keeps the facts it had. One with no counts yet has a blank
+diff while its scan is under 1 s old, and reads `git slow` past it. Either
+way it shows its repo and branch, `loc` and the branch cell, once its
+rev-parse answered, and an empty `loc` and no branch cell while that has not
+answered either. A one-shot read waits that 1 s, so it never shows the blank.
 The scan is never killed: its facts land at a later read, and no second scan of
 that folder starts while it runs.
 
@@ -4942,15 +4949,15 @@ SIGTERM to `--json`, `--rows`, `info` or `diffstat`, which keep the default
 action.
 
 A slow repo is scanned less often. A folder's facts are scanned again 10 s
-(`GIT_TTL`) after its scan lands, or 4 times as long as that scan took
-(`GIT_SCAN_K`) when that is longer, and at most 20 s (`GIT_TTL_MAX`). The time
+(`GIT_TTL`) after the read that takes its scan, or 4 times as long as that scan
+took (`GIT_SCAN_K`) when that is longer, and at most 20 s (`GIT_TTL_MAX`). The time
 is that folder's own scan, not the read's. A scan of 4.5 s, three full-tree git
 steps of about 1.5 s on a Windows drive under WSL, waits 18 s, so git runs a
 fifth of the time for that repo rather than a third. On a Linux disk a scan
 takes well under 0.1 s, and the period stays 10 s. So the counts on a slow
 repo's row can be up to about 31 s old: up to 20 s before the next scan starts,
 a 1 s tick for a read to start it, that scan's own time (up to 9 s), and one
-more tick, as a scan that runs past `GIT_WAIT` lands for the next read. A pane
+more tick, as a scan still running at a read lands for the next. A pane
 changing state still scans its folder again once its facts are 3 s old,
 however slow the repo, so a slow repo whose agent flips every few seconds still
 scans back to back.
@@ -4959,14 +4966,15 @@ Each tmux call waits at most 2 s (`TMUX_WAIT`, #2364), and a read makes at most
 T + 2 of them, T the tiles with rows on screen: one list-panes, then the
 previews' batch, and when tmux stops the batch at a gone pane or its answer
 does not split, at most one more call a tile (#2369). So a read's tmux calls
-take at most (T + 2) × 2 s, and its git scans 1 s more; the list view captures
-one pane, so its bound is 2 × 2 s. A tmux that stops answering costs at most
-2 × 2 s: a list-panes past its wait fails the read before any preview, and the
-first preview call past its wait ends the previews. The board shows "tmux is
-not answering" once a read has taken 3 s, so a slow tmux can show it while a
-read is still running. Not counted: `@cockpit_agents_glob`, `@cockpit_warn_5h`
-and `@cockpit_warn_7d` are read at each use until a read of each answers, so
-while tmux does not answer them each use adds up to 2 s.
+take at most (T + 2) × 2 s, and it waits for no git scan (#2363); the list view
+captures one pane, so its bound is 2 × 2 s. A one-shot read (`--json`, `--rows`,
+`info`) waits up to 1 s more for its git scans. A tmux that stops answering
+costs at most 2 × 2 s: a list-panes past its wait fails the read before any
+preview, and the first preview call past its wait ends the previews. The board
+shows "tmux is not answering" once a read has taken 3 s, so a slow tmux can show
+it while a read is still running. Not counted: `@cockpit_agents_glob`,
+`@cockpit_warn_5h` and `@cockpit_warn_7d` are read at each use until a read of
+each answers, so while tmux does not answer them each use adds up to 2 s.
 
 **Where the facts come from.** `data/fleet.rs`, on a thread of its own that the
 fetch starts. One scan per distinct folder however many panes share it, at most
