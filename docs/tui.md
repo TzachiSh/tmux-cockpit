@@ -4261,7 +4261,7 @@ workspace, no crate split.
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
-| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
+| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, which also removes the scans' scratch folders (#2387), and whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
 | `poll` | `cockpit-tui poll <scripts dir> [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states through `scripts/agent-state poll`. The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`, and `E_PID` for the wake's read of the server pid, #2364), for a start whose read of `@cockpit_poll_err` failed (`E_HELD`) and for a tick whose `list-panes` failed or listed no pane (`E_PANES`, #2356), which ends it, and for one whose `list-panes` gave no answer in `TMUX_WAIT`, which ends that tick only (`E_LATE`, a read error, #2372), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
@@ -4926,6 +4926,17 @@ its repo and branch, `loc` and the branch cell, once its rev-parse answered,
 and with an empty `loc` and no branch cell while that has not answered either.
 The scan is never killed: its facts land at a later read, and no second scan of
 that folder starts while it runs.
+
+A diff scan works on a copy of the repo's index in a private folder under
+`TMPDIR`, `cockpit-tui-idx.<pid>.<hex>`, and removes it when the scan ends. An
+exit that leaves a scan running removes that folder too (#2387): the board's `q`,
+SIGHUP, SIGTERM, the tty hangup watch, a panic, the end of `--json` and
+`--rows`, and a stdout they cannot write to. The SIGHUP and SIGTERM handler does
+it with async-signal-safe calls only. The git still running then finds its
+folder gone, and that count is lost. Up to 64 scans hold a place for this; past
+that a scan still runs, and tui.log says its folder stays on an exit. Whatever
+stays (that, a SIGKILL, a SIGINT) is removed by a later cockpit-tui's first
+scan once it is an hour old.
 
 A slow repo is scanned less often. A folder's facts are scanned again 10 s
 (`GIT_TTL`) after its scan lands, or 4 times as long as that scan took

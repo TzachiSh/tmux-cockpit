@@ -1,5 +1,6 @@
 //! The one list of flags that keeps a repo's own config from running as the
 //! user, and the diff count built on it (#199).
+use std::cell::UnsafeCell;
 use std::ffi::{OsStr, OsString};
 use std::fs::{DirBuilder, File};
 use std::hash::{BuildHasher, RandomState};
@@ -9,7 +10,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Once;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 /// The board runs git in every agent's repo, and the agent owns that repo's
 /// config: nothing it planted there may run as the user. The protocol pin
@@ -269,11 +270,28 @@ const OLD_PS: &str = "cockpit-tui-ps.";
 /// One scan's private dir for its index copy and excludes file (#435). A
 /// shared temp dir is the agent's to write too: a fixed name there was a
 /// symlink the copy wrote through. This one is mkdir'd 0700 under a name no
-/// one can guess, never reused, and Drop removes it on every way out, a
-/// panic's unwind included; what a SIGKILL or an abort leaves, [`sweep_stale`] takes.
-struct Scratch(PathBuf);
+/// one can guess, never reused. Drop removes it on a return and on an unwind.
+/// An exit skips Drop, so while the dir lives it also holds a slot of
+/// [`STATE`], and [`drop_in_flight`] removes it on every exit (#2387). What a
+/// SIGKILL, a SIGINT or a full table leaves, [`sweep_stale`] takes.
+struct Scratch {
+    dir: PathBuf,
+    /// Its slot in [`STATE`], or None when [`register`] gave none.
+    slot: Option<usize>,
+}
 
 impl Scratch {
+    /// The order makes an exit's sweep miss no dir (#2387): the path goes into
+    /// a slot, the dir is made, the slot turns LIVE (SeqCst, which is a
+    /// release), then CLOSING is read (SeqCst). [`drop_in_flight`] stores
+    /// CLOSING (SeqCst), then takes each LIVE slot with a SeqCst
+    /// compare-exchange. If that reads LIVE, it synchronizes-with the LIVE
+    /// store, so the mkdir happens-before the sweep's rmdir. If it read FREE or
+    /// WRITING, that read comes before the LIVE store in the one total order of
+    /// SeqCst operations: CLOSING's store, that read, LIVE, then the load here,
+    /// which reads true, and the new dir goes at once. A signal that ends the
+    /// process between the mkdir and the LIVE store leaves the dir to
+    /// [`sweep_stale`]: a few instructions on a thread that never runs again.
     fn new() -> Option<Scratch> {
         // git resolves GIT_INDEX_FILE and --pathspec-from-file against `-C root`
         let tmp = std::path::absolute(std::env::temp_dir()).ok()?;
@@ -281,14 +299,177 @@ impl Scratch {
         let pid = std::process::id();
         let key = RandomState::new().hash_one((pid, IDX_SEQ.fetch_add(1, Ordering::Relaxed)));
         let dir = tmp.join(format!("{SCRATCH}{pid}.{key:016x}"));
-        DirBuilder::new().mode(0o700).create(&dir).ok()?; // EEXIST on anything there
-        Some(Scratch(dir))
+        let slot = match register(std::os::unix::ffi::OsStrExt::as_bytes(dir.as_os_str())) {
+            Ok(i) => Some(i),
+            Err(why) => {
+                // the scan still runs: only the exit's clean-up of this dir is lost
+                super::log(&format!(
+                    "gitsafe: no exit slot ({why}): {} stays on an exit until the hour's sweep",
+                    dir.display()
+                ));
+                None
+            }
+        };
+        if DirBuilder::new().mode(0o700).create(&dir).is_err() {
+            // EEXIST on anything there
+            if let Some(i) = slot {
+                release(i);
+            }
+            return None;
+        }
+        let s = Scratch { dir, slot };
+        if let Some(i) = s.slot {
+            STATE[i].store(LIVE, Ordering::SeqCst);
+        }
+        // no scan starts once the process is leaving: Drop takes the dir back
+        if CLOSING.load(Ordering::SeqCst) {
+            return None;
+        }
+        Some(s)
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // the dir first: a slot freed before it would leave a dir no slot names
+        let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(i) = self.slot {
+            release(i);
+        }
+    }
+}
+
+/// How many scans can hold a slot at once (#2387): one per folder in flight
+/// across reads, 8 at a time per read. Past it a scan runs with no slot, and
+/// tui.log says so.
+const SLOTS: usize = 64;
+/// One slot's bytes: an absolute path and its NUL. PATH_MAX holds any path the
+/// kernel opens.
+const PATH_LEN: usize = libc::PATH_MAX as usize;
+/// What git may leave in a scratch dir, unlinked before its rmdir. git writes a
+/// split index's sharedindex.* into the repo's git dir, never here (git 2.53.0).
+const LEFT: [&[u8]; 3] = [b"index.lock", b"index", b"pathspec"];
+/// The longest name in [`LEFT`].
+const LONGEST: usize = 10;
+const _: () = assert!(LEFT[0].len() == LONGEST && LEFT[1].len() <= LONGEST && LEFT[2].len() <= LONGEST);
+// the signal path takes only lock-free atomics
+const _: () = assert!(cfg!(target_has_atomic = "8"));
+
+/// No dir.
+const FREE: u8 = 0;
+/// A scratch is writing its path in; the sweep skips it.
+const WRITING: u8 = 1;
+/// The path is whole, and its dir may exist.
+const LIVE: u8 = 2;
+/// The exit's sweep holds it; it is never written again.
+const TAKEN: u8 = 3;
+
+static STATE: [AtomicU8; SLOTS] = [const { AtomicU8::new(FREE) }; SLOTS];
+static PATHS: [Slot; SLOTS] = [const { Slot(UnsafeCell::new([0; PATH_LEN])) }; SLOTS];
+/// Set by the first [`drop_in_flight`]: from then on no scratch dir is kept.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// One slot's path. Written only by the thread that moved its [`STATE`] from
+/// FREE to WRITING; read only once it is LIVE or TAKEN.
+struct Slot(UnsafeCell<[u8; PATH_LEN]>);
+
+// SAFETY: the bytes are written only under WRITING, which one thread holds, and
+// read only under LIVE or TAKEN, after an acquire of the store that set them.
+unsafe impl Sync for Slot {}
+
+/// Why [`register`] gave no slot.
+#[derive(Debug, PartialEq)]
+enum NoSlot {
+    Full,
+    TooLong,
+}
+
+impl std::fmt::Display for NoSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoSlot::Full => write!(f, "full: {SLOTS} scans in flight"),
+            NoSlot::TooLong => write!(f, "path too long"),
+        }
+    }
+}
+
+/// A slot holding `dir`, left WRITING: [`Scratch::new`] turns it LIVE once
+/// the dir is made.
+fn register(dir: &[u8]) -> Result<usize, NoSlot> {
+    // the dir, a slash, the longest name and a NUL
+    if dir.len() + 1 + LONGEST + 1 > PATH_LEN {
+        return Err(NoSlot::TooLong);
+    }
+    for (i, s) in STATE.iter().enumerate() {
+        if s.compare_exchange(FREE, WRITING, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+            // SAFETY: WRITING is this thread's alone, and no reader reads it
+            let p = unsafe { &mut *PATHS[i].0.get() };
+            p[..dir.len()].copy_from_slice(dir);
+            p[dir.len()] = 0;
+            return Ok(i);
+        }
+    }
+    Err(NoSlot::Full)
+}
+
+/// Frees slot `i`, unless the exit's sweep took it: a TAKEN slot stays so.
+fn release(i: usize) {
+    let _ = STATE[i].fetch_update(Ordering::Release, Ordering::Relaxed, |s| (s != TAKEN).then_some(FREE));
+}
+
+/// Who calls [`drop_in_flight`]: a signal handler may make only
+/// async-signal-safe calls.
+pub enum Caller {
+    Signal,
+    Thread,
+}
+
+/// The one exit sweep (#2387): every exit that skips Drop calls it, the board's
+/// `q` and the one-shot reads at main's end, the SIGHUP and SIGTERM handler, the
+/// hangup watch, `out`'s exits and the panic hook. It removes the dir of every
+/// scan still in flight, and no scratch dir is kept after it. The scan threads
+/// run on meanwhile; their git finds its dir gone and that count is lost. Never
+/// call it from a forked child's pre_exec: the child's copy of the table names
+/// the parent's live dirs.
+///
+/// On the signal path every call is async-signal-safe (signal-safety(7)):
+/// lock-free atomics, byte copies into a stack buffer, unlink, rmdir, errno and
+/// write. Nothing allocates or locks. A dir it cannot remove is said: on
+/// stderr in one fixed line from a handler, in tui.log by path otherwise.
+pub fn drop_in_flight(from: Caller) {
+    CLOSING.store(true, Ordering::SeqCst);
+    let mut left = false;
+    for (state, slot) in STATE.iter().zip(&PATHS) {
+        // a TAKEN slot may be another sweep's that the process ends before it is done
+        match state.compare_exchange(LIVE, TAKEN, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) | Err(TAKEN) => {}
+            Err(_) => continue,
+        }
+        // SAFETY: a LIVE or TAKEN slot's bytes are never written again
+        let p = unsafe { &*slot.0.get() };
+        let n = p.iter().position(|b| *b == 0).unwrap_or(0);
+        let mut buf = [0u8; PATH_LEN];
+        for name in LEFT {
+            buf[..n].copy_from_slice(&p[..n]);
+            buf[n] = b'/';
+            buf[n + 1..n + 1 + name.len()].copy_from_slice(name);
+            buf[n + 1 + name.len()] = 0;
+            // SAFETY: buf is NUL-ended inside its length (register checked the room)
+            unsafe { libc::unlink(buf.as_ptr().cast()) };
+        }
+        // SAFETY: the slot's path is NUL-ended; errno is this thread's own
+        let gone = unsafe { libc::rmdir(p.as_ptr().cast()) == 0 || *libc::__errno_location() == libc::ENOENT };
+        if !gone {
+            left = true;
+            if let Caller::Thread = from {
+                super::log(&format!("gitsafe: an exit could not remove {}", String::from_utf8_lossy(&p[..n])));
+            }
+        }
+    }
+    if left && matches!(from, Caller::Signal) {
+        const SAID: &[u8] = b"cockpit-tui: an exit left a git scan's scratch folder in TMPDIR; the hour's sweep takes it\n";
+        // SAFETY: write takes a buffer it only reads
+        unsafe { libc::write(libc::STDERR_FILENO, SAID.as_ptr().cast(), SAID.len()) };
     }
 }
 
@@ -396,13 +577,13 @@ pub fn tree_stat_with(
     }
     let excludes = gitlink_excludes(&staged);
     let scratch = Scratch::new()?;
-    let idx = scratch.0.join("index");
+    let idx = scratch.dir.join("index");
     if copy_index(&Path::new(gitdir).join("index"), &idx).is_err() {
         let _ = std::fs::remove_file(&idx); // no index yet: git starts an empty one
     }
     let mut intent: Vec<OsString> = ["add", "-N", "-A"].map(OsString::from).into();
     if !excludes.is_empty() {
-        let ps = scratch.0.join("pathspec");
+        let ps = scratch.dir.join("pathspec");
         if write_excludes(&ps, &excludes).is_err() {
             return None; // never an add without its excludes
         }
@@ -686,6 +867,187 @@ pub fn diffstat(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2387: a scratch dir holds a slot, LIVE and naming it, until it drops.
+    #[test]
+    fn a_scratch_holds_a_slot_until_it_drops() {
+        let s = Scratch::new().expect("a scratch dir");
+        let i = s.slot.expect("a slot");
+        let dir = s.dir.clone();
+        assert_eq!(STATE[i].load(Ordering::SeqCst), LIVE);
+        // SAFETY: a LIVE slot's bytes are not written
+        let held = unsafe { &*PATHS[i].0.get() };
+        let n = held.iter().position(|b| *b == 0).unwrap();
+        assert_eq!(&held[..n], dir.as_os_str().as_encoded_bytes());
+        drop(s);
+        assert!(!dir.exists(), "{dir:?}");
+    }
+
+    /// #2387: a path with no room for its longest child name takes no slot.
+    #[test]
+    fn a_path_with_no_room_for_index_lock_takes_no_slot() {
+        let fits = vec![b'/'; PATH_LEN - LONGEST - 2];
+        let i = register(&fits).expect("the longest path that fits");
+        release(i);
+        assert_eq!(register(&vec![b'/'; PATH_LEN - LONGEST - 1]), Err(NoSlot::TooLong));
+    }
+
+    /// The child half of the exit-sweep rows: the sweep sets CLOSING for the process's
+    /// life, so each runs in a process of its own. With `GITSAFE_CHILD` unset it returns.
+    #[test]
+    fn child() {
+        let Ok(how) = std::env::var("GITSAFE_CHILD") else { return };
+        match how.as_str() {
+            // a dir holding all that git may leave goes whole
+            "sweep" => {
+                let s = Scratch::new().unwrap();
+                for f in ["index", "pathspec", "index.lock"] {
+                    std::fs::write(s.dir.join(f), "x").unwrap();
+                }
+                drop_in_flight(Caller::Thread);
+                std::mem::forget(s);
+            }
+            // the slot is free again once the dir drops
+            "release" => {
+                let s = Scratch::new().unwrap();
+                let i = s.slot.unwrap();
+                drop(s);
+                assert_eq!(STATE[i].load(Ordering::SeqCst), FREE);
+            }
+            // a slot another sweep took and did not finish is cleaned too
+            "taken" => {
+                let s = Scratch::new().unwrap();
+                STATE[s.slot.unwrap()].store(TAKEN, Ordering::SeqCst);
+                drop_in_flight(Caller::Thread);
+                std::mem::forget(s);
+            }
+            "closing" => {
+                drop_in_flight(Caller::Thread);
+                assert!(Scratch::new().is_none(), "a scratch dir after the sweep");
+            }
+            "full" => {
+                for _ in 0..SLOTS {
+                    register(b"/nonexistent").unwrap();
+                }
+                std::mem::forget(Scratch::new().expect("a scan with no slot still runs"));
+            }
+            // a file no git leaves keeps the dir, and the sweep says so
+            "left-thread" | "left-signal" => {
+                let s = Scratch::new().unwrap();
+                std::fs::write(s.dir.join("x"), "x").unwrap();
+                drop_in_flight(if how == "left-thread" { Caller::Thread } else { Caller::Signal });
+                std::mem::forget(s);
+            }
+            "panic" => {
+                crate::panics::install();
+                std::mem::forget(Scratch::new().unwrap());
+                panic!("zz panic");
+            }
+            _ => panic!("no child mode {how:?}"),
+        }
+    }
+
+    /// The test `child` run in mode `how` with a TMPDIR and a tui.log of its own: its exit,
+    /// stderr, the `cockpit-tui-idx.*` names left in its TMPDIR and its tui.log.
+    fn run_child(how: &str) -> (std::process::ExitStatus, String, Vec<String>, String) {
+        use std::os::unix::process::CommandExt;
+        let d = std::env::temp_dir().join(format!("cockpit-gitsafe-exit-{how}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let tmp = d.join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut c = Command::new(std::env::current_exe().unwrap());
+        c.args(["--exact", "data::gitsafe::tests::child", "--test-threads=1", "--nocapture"])
+            .env("GITSAFE_CHILD", how)
+            .env("TMPDIR", &tmp)
+            .env("COCKPIT_LOG", d.join("tui.log"))
+            .stdin(Stdio::null());
+        // SAFETY: setrlimit is async-signal-safe and reads one struct: no core file for the abort
+        unsafe {
+            c.pre_exec(|| {
+                libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 });
+                Ok(())
+            })
+        };
+        let o = c.output().unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&tmp)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(SCRATCH))
+            .collect();
+        left.sort();
+        let log = std::fs::read_to_string(d.join("tui.log")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&d);
+        (o.status, String::from_utf8_lossy(&o.stderr).into_owned(), left, log)
+    }
+
+    #[test]
+    fn the_exit_sweep_unlinks_what_git_leaves_then_the_dir() {
+        let (st, err, left, log) = run_child("sweep");
+        assert!(st.success(), "{st:?} {err}");
+        assert_eq!((left, log), (vec![], String::new()));
+    }
+
+    #[test]
+    fn a_scratch_dir_frees_its_slot_when_it_drops() {
+        let (st, err, left, _) = run_child("release");
+        assert!(st.success(), "{st:?} {err}");
+        assert_eq!(left, Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_exit_sweep_also_cleans_a_slot_another_sweep_took() {
+        let (st, err, left, _) = run_child("taken");
+        assert!(st.success(), "{st:?} {err}");
+        assert_eq!(left, Vec::<String>::new());
+    }
+
+    #[test]
+    fn no_scratch_dir_is_kept_once_the_exit_sweep_ran() {
+        let (st, err, left, _) = run_child("closing");
+        assert!(st.success(), "{st:?} {err}");
+        assert_eq!(left, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_full_table_says_so_in_tui_log_and_the_scan_still_runs() {
+        let (st, err, left, log) = run_child("full");
+        assert!(st.success(), "{st:?} {err}");
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(log.contains("gitsafe: no exit slot (full: 64 scans in flight): "), "{log}");
+        assert!(log.contains(&left[0]), "{log}");
+    }
+
+    #[test]
+    fn a_dir_the_sweep_cannot_remove_is_said_in_tui_log_off_a_thread() {
+        let (st, err, left, log) = run_child("left-thread");
+        assert!(st.success(), "{st:?} {err}");
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(
+            log.contains("gitsafe: an exit could not remove ") && log.contains(&left[0]),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn a_dir_the_sweep_cannot_remove_is_said_on_stderr_off_a_signal() {
+        let (st, err, left, log) = run_child("left-signal");
+        assert!(st.success(), "{st:?} {err}");
+        assert_eq!((left.len(), log), (1, String::new()));
+        assert!(
+            err.contains("cockpit-tui: an exit left a git scan's scratch folder in TMPDIR; the hour's sweep takes it\n"),
+            "{err}"
+        );
+    }
+
+    /// The panic hook aborts, which runs no Drop: the sweep runs in the hook.
+    #[test]
+    fn a_panic_leaves_no_scratch_dir() {
+        use std::os::unix::process::ExitStatusExt;
+        let (st, err, left, _) = run_child("panic");
+        assert_eq!(st.signal(), Some(libc::SIGABRT), "{st:?} {err}");
+        assert_eq!(left, Vec::<String>::new());
+    }
 
     #[test]
     fn a_write_takes_every_safe_flag_but_the_protocol_pins() {

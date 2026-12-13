@@ -21628,6 +21628,100 @@ is "#2364: the stand-in ran, and neither it nor its sleep is left" "2|" \
 "$TMUX_REAL" -L "$XW" kill-server >/dev/null 2>&1
 fi
 
+echo "== gitsafe: an exit mid-scan leaves no scratch folder (#2387) =="
+if [ ! -d /proc/self ] || ! command -v python3 >/dev/null 2>&1; then
+    skip_ "an exit mid-scan (needs /proc and python3)"
+elif need_tmux "an exit mid-scan"; then :; else
+# An agent pane in a repo, and a stand-in git first on PATH that runs the real git for every
+# call but the scan's add -N, which it holds in a sleep with the scratch folder already made
+# (gitsafe's tree_stat makes it first). Each exit then finds that scan in flight. Every run gets
+# a TMPDIR of its own, where the folder would be left. A run whose scan never reached the add
+# proves nothing: --json is tried up to 3 times for one that did. Only a pid whose comm reads
+# sleep, or cockpit-tui for the boards, is signalled.
+GX="cockpit-gx-$$"; SOCKS="$SOCKS $GX"; GXD=$(mktmpd); GXGIT=$(command -v git)
+mkdir -p "$GXD/bin" "$GXD/repo"
+git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo" add f &&
+    git -C "$GXD/repo" -c user.name=t -c user.email=t@t commit -qm one && printf 'b\n' >> "$GXD/repo/f"
+cat > "$GXD/bin/git" <<GXEOF
+#!/bin/sh
+case " \$* " in *" add -N "*)
+    : > "$GXD/in-add"; sleep 30 & printf '%s\n' "\$!" >> "$GXD/pids"; wait; exit 0 ;;
+esac
+exec $(tq "$GXGIT") "\$@"
+GXEOF
+chmod +x "$GXD/bin/git"
+"$TMUX_REAL" -L "$GX" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$GXD/repo" \
+    'exec -a claude sleep 3600' >/dev/null 2>&1
+gx_fresh() { rm -rf "$GXD/tmp" "$GXD/in-add"; mkdir "$GXD/tmp"; }
+gx_left() {                   # the scratch folders the last run left, or "none"
+    if [ ! -e "$GXD/in-add" ]; then printf 'no scan reached the add'; return; fi
+    (cd "$GXD/tmp" && ls -d cockpit-tui-idx.* 2>/dev/null) | tr '\n' ' ' | grep . || printf none
+}
+gx_json() {                   # <stdout redirection>: --json until a run whose scan reached the add
+    local i
+    for i in 1 2 3; do
+        gx_fresh
+        TMPDIR="$GXD/tmp" PATH="$GXD/bin:$PATH" COCKPIT_TMUX="$TMUX_REAL -L $GX" \
+            bash -c "\"\$0\" --json $1" "$COCKPIT_TUI_BIN" 2>/dev/null
+        [ -e "$GXD/in-add" ] && return
+    done
+}
+gx_json '>/dev/null'
+is "#2387: --json ends with no scratch folder left" none "$(gx_left)"
+gx_json '| true'
+is "#2387: --json into a closed pipe ends with no scratch folder left" none "$(gx_left)"
+gx_json '>/dev/full'
+is "#2387: --json on a full stdout ends with no scratch folder left" none "$(gx_left)"
+gx_board() {                  # <q|TERM|HUP>: a board ended that way mid-scan; what it left
+    local id pid comm i
+    gx_fresh
+    read -r id pid < <("$TMUX_REAL" -L "$GX" new-window -d -P -F '#{pane_id} #{pane_pid}' -t t: \
+        -c "$GXD/tmp" "exec env TMPDIR=$(tq "$GXD/tmp") PATH=$(tq "$GXD/bin:$PATH") \
+XDG_STATE_HOME=$(tq "$GXD") COCKPIT_TMUX=$(tq "$TMUX_REAL -L $GX") $(tq "$COCKPIT_TUI_BIN") board")
+    for i in $(seq 1 "$POLLS"); do [ -e "$GXD/in-add" ] && break; sleep 0.2; done
+    comm=''; read -r comm 2>/dev/null < "/proc/$pid/comm"
+    if [ "$comm" != cockpit-tui ]; then printf 'no board: %s' "$comm"; return; fi
+    if [ "$1" = q ]; then "$TMUX_REAL" -L "$GX" send-keys -t "$id" q; else kill -s "$1" "$pid"; fi
+    if pn_dead "$pid"; then gx_left; else printf 'the board still runs'; kill -KILL "$pid"; fi
+}
+is "#2387: a board ended by q mid-scan leaves no scratch folder" none "$(gx_board q)"
+is "#2387: a board ended by TERM mid-scan leaves no scratch folder" none "$(gx_board TERM)"
+is "#2387: a board ended by HUP mid-scan leaves no scratch folder" none "$(gx_board HUP)"
+# a hangup that brings no signal: a session of its own and a closed pty master, as the
+# hangup block below does, closed once the scan holds its add
+GXPY="$GXD/hup.py"
+cat > "$GXPY" <<'GXPYEOF'
+import os, pty, select, subprocess, sys, time
+tmux, sock, mark, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+m, s = pty.openpty()
+env = dict(os.environ, COCKPIT_READONLY='1')
+env['TMUX'] = subprocess.check_output([tmux, '-L', sock, 'display', '-p', '#{socket_path},#{pid},0']).decode().strip()
+p = subprocess.Popen(args, stdin=s, stdout=s, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+os.close(s)
+for _ in range(200):                      # polled, the screen drained: until the scan holds its add
+    if os.path.exists(mark):
+        break
+    if select.select([m], [], [], 0.1)[0]:
+        os.read(m, 65536)
+os.close(m)
+for _ in range(100):
+    if p.poll() is not None:
+        print('exited'); sys.exit(0)
+    time.sleep(0.1)
+if open(f'/proc/{p.pid}/comm').read().strip() == 'cockpit-tui':  # named before it is signalled
+    p.kill()
+print('survived')
+GXPYEOF
+gx_fresh
+is "#2387: a board ended by a hangup with no signal mid-scan leaves no scratch folder" "exited none" \
+   "$(TMPDIR="$GXD/tmp" PATH="$GXD/bin:$PATH" COCKPIT_TMUX="$TMUX_REAL -L $GX" python3 -I "$GXPY" "$TMUX_REAL" "$GX" "$GXD/in-add" \
+        "$COCKPIT_TUI_BIN" board 2>&1) $(gx_left)"
+"$TMUX_REAL" -L "$GX" kill-server >/dev/null 2>&1
+while IFS= read -r gx_pid; do
+    read -r gx_comm 2>/dev/null < "/proc/$gx_pid/comm" && [ "$gx_comm" = sleep ] && kill "$gx_pid"
+done < <(cat "$GXD/pids" 2>/dev/null)
+fi
+
 echo "== cockpit-tui board: the lost card names the tmux call that failed (#2378) =="
 if need_tmux "the board's lost card"; then :; else
 # A board in a window of a private server, its COCKPIT_TMUX pointed at a tmux whose list-panes
