@@ -2,13 +2,15 @@
 //! branch and its diff stat. Runs on a thread the fetch starts, never on the
 //! render path. [`scan`] makes one diff scan per distinct repo root among the
 //! paths it is given, at most `PARALLEL` git processes in flight (the old
-//! `COCKPIT_FLEET_PARALLEL=8`). The board gives it one folder per call, so a
-//! slow repo holds up no other (#2363).
+//! `COCKPIT_FLEET_PARALLEL=8`). The board runs [`locate_then_count`] instead,
+//! one diff scan per folder, so a slow repo holds up no other (#2363), and its
+//! repo and branch land before its counts.
 use super::gitsafe::{git, tree_stat};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 pub const PARALLEL: usize = 8;
 
@@ -24,10 +26,12 @@ pub type Facts = (String, String, String);
 /// repo and no branch, and no diff scan runs for it.
 pub const UNRESOLVED: &str = "unresolved";
 
-/// The `±` string, and the stat the row shows, of a folder with no facts yet
+/// The `±` string, and the stat the row shows, of a folder with no counts yet
 /// whose scan was still running when the read stopped waiting for it, after
-/// `GIT_WAIT` in data.rs (#2363). Its loc and root are empty, so the row names
-/// no repo and no branch until the scan lands at a later read.
+/// `GIT_WAIT` in data.rs (#2363). Its loc and root are what rev-parse found
+/// once that quick step answered ([`Landing::Loc`]), so the row names its repo
+/// and branch; they are empty while rev-parse has not answered either. The
+/// counts land at a later read.
 pub const GIT_SLOW: &str = "git slow";
 
 /// Where rev-parse ([`probe`]) places a folder.
@@ -62,6 +66,14 @@ impl Located {
     }
 }
 
+/// What [`locate_then_count`] hands on for a folder: its facts with
+/// [`GIT_SLOW`] for the `±` string once rev-parse has placed it in a repo,
+/// then its whole facts with the time its own git took.
+pub enum Landing {
+    Loc(Facts),
+    Done(Facts, Duration),
+}
+
 /// The diff stat of the repo at `root`: the row's `±` string, empty when
 /// git failed.
 pub fn stat_of(root: &str, gitdir: &str) -> String {
@@ -80,7 +92,7 @@ fn workers(n: usize) -> usize {
 }
 
 /// `f` over `items` on up to `PARALLEL` threads, results in item order.
-pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
     std::thread::scope(|s| {
@@ -118,6 +130,57 @@ pub fn scan(paths: &[String]) -> Scan {
         })
         .collect();
     Scan { facts, stats: roots.len() }
+}
+
+/// A folder [`locate_then_count`] placed in a repo, waiting for its count: the
+/// folder, where it is, its root and git dir, and how long its rev-parse took.
+type Placed<'a> = (&'a str, Located, (String, String), Duration);
+
+/// The facts of each of `dirs`, handed to `land` as they come, on up to
+/// `PARALLEL` threads. `locate` (rev-parse, [`probe`]) runs for every folder
+/// before `count` (the diff scan, [`stat_of`]) runs for any, so a slow count
+/// holds up no other folder's repo and branch, and a rev-parse that hangs holds
+/// up only its own folder. A folder in a repo lands twice, [`Landing::Loc`]
+/// and then [`Landing::Done`]; any other once, `Done`. The time `Done` carries
+/// is that folder's rev-parse plus its count, not the waits between them.
+pub fn locate_then_count<L, C, F>(dirs: &[String], locate: L, count: C, land: F)
+where
+    L: Fn(&str) -> Located + Sync,
+    C: Fn(&str, &str) -> String + Sync,
+    F: Fn(&str, Landing) + Sync,
+{
+    let next = AtomicUsize::new(0);
+    // folders placed in a repo, waiting for their count, in the order placed
+    let counts: Mutex<VecDeque<Placed>> = Mutex::new(VecDeque::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers(dirs.len()) {
+            s.spawn(|| {
+                loop {
+                    // every rev-parse is taken before any count
+                    if let Some(d) = dirs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let d = d.as_str();
+                        let t = Instant::now();
+                        let at = locate(d);
+                        let took = t.elapsed();
+                        match at.repo().map(|(root, gitdir)| (root.to_owned(), gitdir.to_owned())) {
+                            None => land(d, Landing::Done(at.facts(""), took)),
+                            Some(repo) => {
+                                land(d, Landing::Loc(at.facts(GIT_SLOW)));
+                                counts.lock().unwrap().push_back((d, at, repo, took));
+                            }
+                        }
+                        continue;
+                    }
+                    let Some((d, at, (root, gitdir), took)) = counts.lock().unwrap().pop_front() else {
+                        break;
+                    };
+                    let t = Instant::now();
+                    let pm = count(&root, &gitdir);
+                    land(d, Landing::Done(at.facts(&pm), took + t.elapsed()));
+                }
+            });
+        }
+    });
 }
 
 /// Where one absolute path is, from one rev-parse fork: its root, the git dir
@@ -279,6 +342,22 @@ mod tests {
     #[test]
     fn a_folder_whose_scan_outlived_the_wait_reads_git_slow() {
         assert_eq!(stat_text("", GIT_SLOW), "git slow", "#2363: no loc, and not no repo");
+        assert_eq!(stat_text("r⑂main", GIT_SLOW), "git slow", "rev-parse answered, the counts did not");
+    }
+
+    #[test]
+    fn a_placed_folder_gives_its_facts() {
+        let s = String::from;
+        let repo = Located::Repo {
+            root: s("/r"),
+            gitdir: s("/r/.git"),
+            loc: s("r⑂main"),
+        };
+        assert_eq!(repo.facts("clean"), (s("r⑂main"), s("clean"), s("/r")));
+        assert_eq!(repo.repo(), Some(("/r", "/r/.git")));
+        assert_eq!(Located::Unresolved.facts("clean"), (s(""), s(UNRESOLVED), s("")));
+        assert_eq!(Located::NoRepo.facts("clean"), Facts::default());
+        assert_eq!((Located::Unresolved.repo(), Located::NoRepo.repo()), (None, None));
     }
 
     #[test]

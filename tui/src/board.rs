@@ -2268,8 +2268,8 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 /// `repo⑂branch · wt name` (#312) and narrows in steps: the repo goes, then
 /// the worktree name is cut to at least one character, then it goes, then the
 /// branch. Any other row's branch cell is `⑂branch`, and a row with no loc,
-/// `no repo`, [`facts::UNRESOLVED`] (#2094) or [`facts::GIT_SLOW`] (#2363), has
-/// none. The facts come off `Pane`, filled on the fetch thread by
+/// `no repo`, [`facts::UNRESOLVED`] (#2094), or [`facts::GIT_SLOW`] (#2363) while
+/// rev-parse has not answered, has none. The facts come off `Pane`, filled on the fetch thread by
 /// `data::fleet`: nothing here forks.
 pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'static>> {
     let g = &th.g;
