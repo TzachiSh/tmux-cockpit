@@ -201,7 +201,7 @@ pub struct SessionStart<'a> {
 }
 
 /// UserPromptSubmit, as `session` reads it: the folder and the transcript, read as
-/// [`SessionStart`] reads them, the prompt, and whether the session has a custom title (#2112).
+/// [`SessionStart`] reads them.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct UserPromptSubmit<'a> {
@@ -209,13 +209,6 @@ pub struct UserPromptSubmit<'a> {
     pub cwd: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub transcript_path: Option<&'a str>,
-    /// The prompt, owned, as one with an escape in it cannot be borrowed.
-    #[serde(deserialize_with = "lenient")]
-    pub prompt: Option<String>,
-    /// Read for its presence alone: Claude Code sends it "when the session has a custom title"
-    /// (<https://code.claude.com/docs/en/hooks>, "UserPromptSubmit input").
-    #[serde(borrow, deserialize_with = "lenient")]
-    pub session_title: Option<&'a RawValue>,
 }
 
 /// CwdChanged, as `session` reads it: the folder, the one the agent moved to, and the

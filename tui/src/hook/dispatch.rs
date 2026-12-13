@@ -1,36 +1,32 @@
 //! The dispatcher (#2112, #2119): one event through each plugin that holds a grant for it, in
 //! the compiled order of [`super::plugins::ALL`], but a plugin its switch turns `off`. A plugin's
 //! writes, pane writes and wake beyond its grant are dropped, all of an observed plugin's, and all
-//! of a plugin whose `on` fails or panics. A title is kept from the first plugin whose grant holds
-//! [`Cap::Context`], and any other is dropped (#2112). Each drop, failure and panic is one fault,
-//! and the plugins after it still run. `on` runs through [`crate::panics::in_plugin`], so its panic is
+//! of a plugin whose `on` fails or panics. Each drop, failure and panic is one fault, and the
+//! plugins after it still run. `on` runs through [`crate::panics::in_plugin`], so its panic is
 //! caught, and a panic anywhere else still ends the process by SIGABRT. [`sub`] is the work of a
 //! `sub-*` verb and of `session` around it, which reads `@cockpit_trace` and the switches in one
 //! tmux call and writes the trace line the mode asks for ([`super::trace`]). A fault is that
 //! line's alone, and the verb is still done (ruling 5 on #2119).
 use super::env::Env;
-use super::event::{Event, HookEvent};
+use super::event::HookEvent;
 use super::plan::{Dir, Op};
 use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
-use std::io::Write;
 use std::time::Instant;
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
-/// their grants, in plugin order, whether a grant kept a wake, the title a grant kept, and one
-/// record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
+/// their grants, in plugin order, whether a grant kept a wake, and one record for each plugin that
+/// holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
     pub tmux: Vec<Vec<String>>,
     pub wake: bool,
-    pub title: Option<String>,
     pub ran: Vec<Ran>,
 }
 
 /// One plugin's turn at an event ([`run`]): its name, the microseconds its `on` took, what its
-/// grant kept and what it planned beyond its grant, folders, the pane, the wake and the title
-/// ([`folders`]),
+/// grant kept and what it planned beyond its grant, folders, the pane and the wake ([`folders`]),
 /// its fault when its `on` failed or panicked, and its switch. A record never holds both a drop and a fault,
 /// as only an `on` that returns its writes can plan one beyond its grant. An `off` plugin's record
 /// holds its name and switch alone, as it did not run.
@@ -38,8 +34,8 @@ pub struct Run {
 pub struct Ran {
     pub name: &'static str,
     pub us: u64,
-    pub kept: Vec<Cap>,
-    pub dropped: Vec<Cap>,
+    pub kept: Vec<Scope>,
+    pub dropped: Vec<Scope>,
     pub fault: Option<Fault>,
     pub switch: Switch,
 }
@@ -99,18 +95,13 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 let sets = !fx.tmux.is_empty();
                 let set = sets && g.sets();
                 let woke = fx.wake && g.wakes();
-                let titles = fx.title.is_some();
-                let titled = titles && g.titles() && run.title.is_none();
-                let kept_in = folders(&kept, set, woke, titled);
+                let kept_in = folders(&kept, set, woke);
                 run.ops.extend(kept);
                 if set {
                     run.tmux.extend(fx.tmux);
                 }
                 run.wake |= woke;
-                if titled {
-                    run.title = fx.title;
-                }
-                (kept_in, folders(&beyond, sets && !set, fx.wake && !woke, titles && !titled), None)
+                (kept_in, folders(&beyond, sets && !set, fx.wake && !woke), None)
             }
             Ok(Err(())) => (Vec::new(), Vec::new(), Some(Fault::Error)),
             Err(at) => (Vec::new(), Vec::new(), Some(Fault::Panic(at))),
@@ -128,17 +119,11 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
 }
 
 /// The folders `ops` write in, each once, in [`Dir::ALL`]'s order, then the pane when `pane`,
-/// then the board when `wake`, then the title when `title`.
-fn folders(ops: &[Op], pane: bool, wake: bool, title: bool) -> Vec<Cap> {
+/// then the board when `wake`.
+fn folders(ops: &[Op], pane: bool, wake: bool) -> Vec<Scope> {
     let dirs = Dir::ALL.into_iter().filter(|d| ops.iter().any(|op| op.dir() == *d));
-    let rest = [
-        pane.then_some(Cap::State(Scope::PaneOpts)),
-        wake.then_some(Cap::State(Scope::Board)),
-        title.then_some(Cap::Context),
-    ];
-    dirs.map(|d| Cap::State(Scope::Files(d)))
-        .chain(rest.into_iter().flatten())
-        .collect()
+    let rest = [pane.then_some(Scope::PaneOpts), wake.then_some(Scope::Board)];
+    dirs.map(Scope::Files).chain(rest.into_iter().flatten()).collect()
 }
 
 /// The plugin's grant for `ev`: the first whose event is the payload's and whose matcher, if it
@@ -165,8 +150,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// made, as they need no folder, and no file and no line is written (Q11 of #2112's S2 plan). A
 /// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
-/// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error. Last, a title
-/// a grant kept is printed on `out`, the call's one hook output ([`print()`], #2112). `start` is
+/// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error. `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. The line's `tmux_calls` counts the pane writes it is written before.
 pub fn sub(
@@ -176,7 +160,6 @@ pub fn sub(
     start: Instant,
     cut: bool,
     read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
-    out: &mut impl Write,
 ) -> Result<(), String> {
     let now = now_of(super::clock())?;
     let (mode, switches, mut tmux_calls) = if env.in_pane() {
@@ -214,22 +197,7 @@ pub fn sub(
     for c in &r.tmux {
         crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
     }
-    if let Some(dir) = wake {
-        crate::push::poke(&dir)?;
-    }
-    r.title.map_or(Ok(()), |t| print(ev.body.event(), &t, out))
-}
-
-/// The hook output that sets the session's title to `title`, for the event `event`, as one line on
-/// `out`, alone: Claude Code reads stdout as JSON only when it holds one object and nothing else
-/// (<https://code.claude.com/docs/en/hooks>, "JSON output"). UserPromptSubmit's `sessionTitle`
-/// "Sets the session title" ("UserPromptSubmit decision control"). A write that fails is the
-/// verb's error, as `--abi`'s number is.
-fn print(event: Event, title: &str, out: &mut impl Write) -> Result<(), String> {
-    let line = serde_json::json!({"hookSpecificOutput": {"hookEventName": event.name(), "sessionTitle": title}});
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|e| format!("cannot print the session's title: {e}"))
+    wake.map_or(Ok(()), |dir| crate::push::poke(&dir))
 }
 
 /// The call's unix second from `clock` ([`super::clock`]), or the verb's error for a clock before
@@ -347,7 +315,7 @@ mod tests {
         Ran {
             name,
             us: 0,
-            kept: kept.iter().map(|d| Cap::State(Scope::Files(*d))).collect(),
+            kept: kept.iter().copied().map(Scope::Files).collect(),
             dropped: vec![],
             fault: None,
             switch: Switch::On,
@@ -373,7 +341,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::state_home(dir.to_str().expect("a utf-8 temp dir"));
-        sub(&env, &ev, plugins, Instant::now(), false, unread, &mut std::io::sink())
+        sub(&env, &ev, plugins, Instant::now(), false, unread)
     }
 
     /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `opts` gives.
@@ -381,7 +349,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
-        sub(&env, &ev, plugins, Instant::now(), false, opts, &mut std::io::sink())
+        sub(&env, &ev, plugins, Instant::now(), false, opts)
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -434,8 +402,8 @@ mod tests {
         let record = Ran {
             name: "rogue",
             us: 0,
-            kept: vec![Cap::State(Scope::Files(Dir::Subs))],
-            dropped: vec![Cap::State(Scope::Files(Dir::Accounts))],
+            kept: vec![Scope::Files(Dir::Subs)],
+            dropped: vec![Scope::Files(Dir::Accounts)],
             fault: None,
             switch: Switch::On,
         };
@@ -572,7 +540,7 @@ mod tests {
         }
         let ran = ops(Verb::SubStart, S1, &[&P("two", START, two)]).1;
         let record = Ran {
-            dropped: vec![Cap::State(Scope::Files(Dir::Writes)), Cap::State(Scope::Files(Dir::Accounts))],
+            dropped: vec![Scope::Files(Dir::Writes), Scope::Files(Dir::Accounts)],
             ..clean("two", &[Dir::Subs])
         };
         assert_eq!(ran, vec![record]);
@@ -580,100 +548,6 @@ mod tests {
         assert_eq!(subbed(&f.0, &[&P("two", START, two)]), Ok(()));
         let line = traced(&f.0.join("tmux-cockpit"));
         assert_eq!(line["plugins"][0]["dropped"], json!(["writes", "accounts"]));
-    }
-
-    /// A grant of the session's title on UserPromptSubmit, and one of nothing on it.
-    static TITLES: &[Grant] = &[Grant {
-        event: Event::UserPromptSubmit,
-        matcher: None,
-        caps: &[Cap::Context],
-    }];
-    static BARE: &[Grant] = &[Grant {
-        event: Event::UserPromptSubmit,
-        matcher: None,
-        caps: &[],
-    }];
-
-    fn title_one() -> Result<Effects, ()> {
-        Ok(Effects {
-            title: Some("one".into()),
-            ..Effects::default()
-        })
-    }
-
-    fn title_two() -> Result<Effects, ()> {
-        Ok(Effects {
-            title: Some("two".into()),
-            ..Effects::default()
-        })
-    }
-
-    /// A UserPromptSubmit through `plugins`, each switched as `switches` says: the title kept, and
-    /// the records with each `on`'s time set to 0.
-    fn titled(plugins: &[&dyn Plugin], switches: &[Switch]) -> (Option<String>, Vec<Ran>) {
-        let p = r#"{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}"#;
-        let ev = read(Verb::Session, p.as_bytes()).expect("the payload types");
-        let r = run(&ev, &at(), plugins, switches, &mut unasked);
-        (r.title, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
-    }
-
-    /// #2112: a title is kept only under a grant of [`Cap::Context`], and only the first one in
-    /// plugin order. A title with no such grant, a second title, and an observed plugin's title
-    /// are each dropped and named `title` in that plugin's record.
-    #[test]
-    fn a_title_is_kept_under_context_alone_and_the_first_one_wins() {
-        let r = |name: &'static str, kept: &[Cap], dropped: &[Cap], switch: Switch| Ran {
-            name,
-            us: 0,
-            kept: kept.to_vec(),
-            dropped: dropped.to_vec(),
-            fault: None,
-            switch,
-        };
-        let on = Switch::On;
-        assert_eq!(
-            titled(&[&P("one", TITLES, title_one)], &[on]),
-            (Some("one".into()), vec![r("one", &[Cap::Context], &[], on)])
-        );
-        assert_eq!(
-            titled(&[&P("bare", BARE, title_one)], &[on]),
-            (None, vec![r("bare", &[], &[Cap::Context], on)])
-        );
-        assert_eq!(
-            titled(&[&P("one", TITLES, title_one), &P("two", TITLES, title_two)], &[on, on]),
-            (
-                Some("one".into()),
-                vec![r("one", &[Cap::Context], &[], on), r("two", &[], &[Cap::Context], on)]
-            )
-        );
-        let observe = Switch::Observe;
-        assert_eq!(
-            titled(&[&P("one", TITLES, title_one)], &[observe]),
-            (None, vec![r("one", &[], &[Cap::Context], observe)])
-        );
-    }
-
-    /// A stdout that refuses every write, as a closed pipe does.
-    struct Closed;
-
-    impl Write for Closed {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::ErrorKind::BrokenPipe.into())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Err(std::io::ErrorKind::BrokenPipe.into())
-        }
-    }
-
-    /// #2112: a kept title is one line on stdout, the hook output that sets the session's title for
-    /// the event, and nothing else. A stdout that refuses it is the verb's error.
-    #[test]
-    fn a_kept_title_is_one_line_and_a_closed_stdout_fails_the_verb() {
-        let mut out: Vec<u8> = Vec::new();
-        assert_eq!(print(Event::UserPromptSubmit, "fix-the-boards", &mut out), Ok(()));
-        let want = r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"fix-the-boards"}}"#;
-        assert_eq!(String::from_utf8(out).expect("utf-8"), format!("{want}\n"));
-        assert!(print(Event::UserPromptSubmit, "x", &mut Closed).is_err());
     }
 
     /// #2119: a line's times are measured. A plugin whose `on` takes 2 ms has an entry of at least
@@ -781,8 +655,7 @@ mod tests {
             asked = names.iter().map(|n| n.to_string()).collect();
             Ok(vec![String::new(); names.len()])
         };
-        let next: &[&dyn Plugin] = &[&P("next", START, a)];
-        assert_eq!(sub(&env, &ev, next, Instant::now(), false, opts, &mut std::io::sink()), Ok(()));
+        assert_eq!(sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, opts), Ok(()));
         assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_next"]);
         assert!(!Path::new("rel").exists());
     }
@@ -821,11 +694,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let end = read(Verb::SubEnd, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
-        let none: &[&dyn Plugin] = &[];
-        assert_eq!(
-            sub(&env, &end, none, Instant::now(), false, says(&["off"]), &mut std::io::sink()),
-            Ok(())
-        );
+        assert_eq!(sub(&env, &end, &[], Instant::now(), false, says(&["off"])), Ok(()));
         want.retain(|n| !n.starts_with("old."));
         assert_eq!(left(), want);
     }
@@ -976,8 +845,8 @@ mod tests {
         Ran {
             name,
             us: 0,
-            kept: kept.iter().copied().map(Cap::State).collect(),
-            dropped: dropped.iter().copied().map(Cap::State).collect(),
+            kept: kept.to_vec(),
+            dropped: dropped.to_vec(),
             fault: None,
             switch: Switch::On,
         }
