@@ -30,6 +30,44 @@ pub const UNRESOLVED: &str = "unresolved";
 /// no repo and no branch until the scan lands at a later read.
 pub const GIT_SLOW: &str = "git slow";
 
+/// Where rev-parse ([`probe`]) places a folder.
+pub enum Located {
+    /// a relative path, or one outside a repo
+    NoRepo,
+    /// in a repo whose git dir or common dir does not resolve ([`UNRESOLVED`])
+    Unresolved,
+    /// in a repo: its root, its git dir as rev-parse printed it, and the row's
+    /// `loc` ([`loc_of`])
+    Repo { root: String, gitdir: String, loc: String },
+}
+
+impl Located {
+    /// The folder's facts, with `pm` for a repo's `±` string. The one place
+    /// a placed folder becomes [`Facts`].
+    pub fn facts(&self, pm: &str) -> Facts {
+        match self {
+            Located::Repo { root, loc, .. } => (loc.clone(), pm.into(), root.clone()),
+            Located::Unresolved => (String::new(), UNRESOLVED.into(), String::new()),
+            Located::NoRepo => Facts::default(),
+        }
+    }
+
+    /// The root and git dir a diff scan ([`stat_of`]) needs: a repo's, none
+    /// for any other folder, as no diff scan runs for it.
+    pub fn repo(&self) -> Option<(&str, &str)> {
+        match self {
+            Located::Repo { root, gitdir, .. } => Some((root.as_str(), gitdir.as_str())),
+            _ => None,
+        }
+    }
+}
+
+/// The diff stat of the repo at `root`: the row's `±` string, empty when
+/// git failed.
+pub fn stat_of(root: &str, gitdir: &str) -> String {
+    tree_stat(root, gitdir, None).map(|s| s.3).unwrap_or_default()
+}
+
 /// What one scan found, and how many diff scans it took to find it.
 pub struct Scan {
     pub facts: HashMap<String, Facts>,
@@ -66,40 +104,31 @@ pub fn scan(paths: &[String]) -> Scan {
     uniq.sort();
     uniq.dedup();
     let probes = par_map(&uniq, |p| probe(p));
-    let mut roots: Vec<(&str, &str)> = probes
-        .iter()
-        .flatten()
-        .filter(|(.., loc)| loc.is_some())
-        .map(|(r, g, _)| (r.as_str(), g.as_str()))
-        .collect();
+    let mut roots: Vec<(&str, &str)> = probes.iter().filter_map(Located::repo).collect();
     roots.sort();
     roots.dedup_by_key(|r| r.0);
-    let stats = par_map(&roots, |(r, g)| tree_stat(r, g, None).map(|s| s.3).unwrap_or_default());
+    let stats = par_map(&roots, |(r, g)| stat_of(r, g));
     let by_root: HashMap<&str, &String> = roots.iter().map(|r| r.0).zip(&stats).collect();
     let facts = uniq
         .into_iter()
         .zip(&probes)
-        .map(|(p, probe)| {
-            let f = match probe {
-                Some((root, _, Some(loc))) => (loc.clone(), by_root[&root[..]].clone(), root.clone()),
-                Some((.., None)) => (String::new(), UNRESOLVED.into(), String::new()),
-                None => Facts::default(),
-            };
-            (p.clone(), f)
+        .map(|(p, at)| {
+            let pm = at.repo().map_or("", |(root, _)| by_root[root].as_str());
+            (p.clone(), at.facts(pm))
         })
         .collect();
     Scan { facts, stats: roots.len() }
 }
 
-/// `(root, git dir, loc)` for one absolute path, from one rev-parse fork: the
-/// git dir as rev-parse printed it, and the row's `loc` ([`loc_of`]). The loc is
-/// `None` when the git dir or the common dir does not resolve ([`real`]), as the
-/// repo and the worktree are not known then (#2094). `None` for a relative path
-/// or outside a repo.
-pub(crate) fn probe(p: &str) -> Option<(String, String, Option<String>)> {
+/// Where one absolute path is, from one rev-parse fork: its root, the git dir
+/// as rev-parse printed it, and the row's `loc` ([`loc_of`]).
+/// [`Located::Unresolved`] when the git dir or the common dir does not resolve
+/// ([`real`]), as the repo and the worktree are not known then (#2094).
+/// [`Located::NoRepo`] for a relative path or outside a repo.
+pub(crate) fn probe(p: &str) -> Located {
     // #452: a relative path, or none, would describe the board's own tree
     if !Path::new(p).is_absolute() {
-        return None;
+        return Located::NoRepo;
     }
     let out = git(
         p,
@@ -115,11 +144,17 @@ pub(crate) fn probe(p: &str) -> Option<(String, String, Option<String>)> {
             "HEAD",
         ],
     );
-    let [root, gd, common, head, sha] = parse(&out)?;
-    let loc = real(p, &gd)
-        .zip(real(p, &common))
-        .map(|(git_dir, common)| loc_of(&root, &git_dir, &common, &head, &sha));
-    Some((root, gd, loc))
+    let Some([root, gd, common, head, sha]) = parse(&out) else {
+        return Located::NoRepo;
+    };
+    match real(p, &gd).zip(real(p, &common)) {
+        Some((git_dir, common)) => Located::Repo {
+            loc: loc_of(&root, &git_dir, &common, &head, &sha),
+            root,
+            gitdir: gd,
+        },
+        None => Located::Unresolved,
+    }
 }
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
