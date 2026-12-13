@@ -16,7 +16,7 @@ fn a_failed_start_read_or_pane_list_is_written_and_said() {
     fake::stub_tmux(
         &s.join("tmux"),
         &format!(
-            "echo \"$*\" >> {d}/calls\n\
+            "printf '%s\\n' \"$*\" >> {d}/calls\n\
              case \"$*\" in\n\
              *show-options*@cockpit_poll_err) [ ! -e {d}/held-fails ] || {{ echo no option >&2; exit 1; }} ;;\n\
              *list-panes*) echo no panes here >&2; exit 1 ;;\n\
