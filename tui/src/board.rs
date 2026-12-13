@@ -3,7 +3,7 @@
 //! tmux, no clock); `run` is the only impure entry.
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
-use crate::data::{Allowance, Pane, State, Window, fmt_dur, hash_rows, list_fleet, log};
+use crate::data::{Allowance, Pane, ReadFail, State, Window, fmt_dur, hash_rows, list_fleet, log};
 use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -46,6 +46,9 @@ pub struct View<'a> {
     pub lost: bool,
     /// no read has worked since the board opened: no age, no tiles to vouch for
     pub never: bool,
+    /// the tmux call the newest fetch failed on, which the lost card names (#2378); `None`
+    /// while no fetch has failed since the last good one
+    pub cause: Option<&'a ReadFail>,
     /// the grouped list and its selection; `None` draws the tiles (`v`)
     pub list: Option<&'a Nav>,
     /// the confirm over either layout, which then owns the keys (D18)
@@ -59,7 +62,7 @@ const SLOW_TICK: Duration = Duration::from_millis(500);
 
 /// What the key loop knows about its reads. The clock is passed in, so the
 /// stale rules are tested without one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Reads {
     pub start: Instant,
     /// when the last snapshot of any kind arrived; `start` before the first
@@ -67,6 +70,8 @@ pub struct Reads {
     pub good: Option<Instant>,
     /// failed reads in a row
     pub fails: u32,
+    /// how the newest of them failed (#2378), `None` after a good read
+    pub fail: Option<ReadFail>,
 }
 
 impl Reads {
@@ -76,16 +81,19 @@ impl Reads {
             snap: now,
             good: None,
             fails: 0,
+            fail: None,
         }
     }
 
-    pub fn got(&mut self, ok: bool, now: Instant) {
+    /// A fetch's outcome: `None` a good read, else how tmux failed it.
+    pub fn got(&mut self, fail: Option<ReadFail>, now: Instant) {
         self.snap = now;
-        if ok {
+        if fail.is_none() {
             (self.good, self.fails) = (Some(now), 0);
         } else {
             self.fails += 1;
         }
+        self.fail = fail;
     }
 
     /// Seconds since the last good read, once a read fails or the worker has
@@ -788,11 +796,13 @@ fn empty(f: &mut Frame, area: Rect, th: &Theme) {
     );
 }
 
-/// D16's second stage, over the last good read's tiles.
+/// D16's second stage, over the last good read's tiles. It names the tmux call the newest
+/// fetch failed on (#2378), or says tmux is not answering while a read hangs with none failed.
 fn lost_card(f: &mut Frame, area: Rect, v: &View) {
     let d = v.th.g.dot;
+    let cause = v.cause.map_or_else(|| "tmux is not answering".to_string(), ReadFail::to_string);
     if v.never {
-        let body = format!("tmux is not answering {d} no read has worked yet.");
+        let body = format!("{cause} {d} no read has worked yet.");
         return card(f, area, v.th, "board", &["", &body, ""], &[("^L", "retry"), ("q", "close")]);
     }
     let age = fmt_dur(v.stale.unwrap_or(0));
@@ -802,7 +812,7 @@ fn lost_card(f: &mut Frame, area: Rect, v: &View) {
         area,
         v.th,
         &format!("board {d} stale {age}"),
-        &["", "tmux is not answering", "", &read, "the tiles below are from that read.", ""],
+        &["", &cause, "", &read, "the tiles below are from that read.", ""],
         &[("^L", "retry"), ("q", "close")],
     );
 }
@@ -3934,8 +3944,9 @@ pub struct Snapshot {
     /// what `captures` chose, by pane id
     pub pvs: Vec<(String, Option<String>)>,
     pub took: Duration,
-    /// the list-panes read worked; `panes` is the last good one either way
-    pub ok: bool,
+    /// how the list-panes read failed (#2378), `None` when it worked; `panes` is the last
+    /// good one either way
+    pub fail: Option<ReadFail>,
     /// every tmux session, agents or not, off the last good read
     pub sessions: BTreeSet<String>,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
@@ -4146,10 +4157,10 @@ pub fn drain<I>(first: Snapshot, rest: I, reads: &mut Reads, now: Instant) -> Dr
 where
     I: Iterator<Item = Snapshot>,
 {
-    let (mut fetched, mut ok) = (None::<Duration>, None);
+    let (mut fetched, mut read) = (None::<Duration>, None);
     let mut note = |s: &Snapshot| {
         if s.fresh {
-            (fetched, ok) = (fetched.max(Some(s.took)), Some(s.ok));
+            (fetched, read) = (fetched.max(Some(s.took)), Some(s.fail.clone()));
         }
     };
     let mut snap = first;
@@ -4158,8 +4169,8 @@ where
         note(&s);
         snap = s;
     }
-    if let Some(ok) = ok {
-        reads.got(ok, now);
+    if let Some(fail) = read {
+        reads.got(fail, now);
     }
     Drained { snap, fetched }
 }
@@ -4196,21 +4207,21 @@ pub fn turn(pushed: bool, resize: Option<Rect>, sized: &mut Rect) -> Turn {
 /// during a job or a wait collapse; see [`Pace`] for when each runs.
 fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
     let (mut panes, mut sessions): (Vec<Pane>, BTreeSet<String>) = Default::default();
-    let mut ok = false;
+    // the first job is a fetch (Sched::start), so no capture reads this before one sets it
+    let mut fail: Option<ReadFail> = None;
     work(&mut rx, want, |fresh, want| {
         let t0 = Instant::now();
         if fresh {
-            // None is "tmux did not answer"; keep the last good tile list
+            // an Err is a list-panes tmux failed; keep the last good tile list
             // rather than blanking the board on one failed read
-            let got = list_fleet();
-            ok = got.is_some();
-            if let Some(got) = got {
-                (panes, sessions) = got;
+            match list_fleet() {
+                Ok(got) => ((panes, sessions), fail) = (got, None),
+                Err(e) => fail = Some(e),
             }
         }
         // the tiles take each pane's newest rows, all in one tmux call; the
         // list's pane its visible screen, cursor-aware (#284)
-        let caps = captures(&panes, ok, want);
+        let caps = captures(&panes, fail.is_none(), want);
         let pvs = if want.tiles {
             previews(&crate::data::tmux_argv(), &caps)
         } else {
@@ -4222,7 +4233,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             panes: panes.clone(),
             pvs,
             took: t0.elapsed(),
-            ok,
+            fail: fail.clone(),
             sessions: sessions.clone(),
             fresh,
             unread: crate::data::subagents::take_unread(),
@@ -4405,14 +4416,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let t0 = Instant::now();
                 let d = drain(s, snap_rx.try_iter(), &mut reads, Instant::now());
                 let (s, fetched) = (d.snap, d.fetched);
-                dirty |= !s.ok;
-                if s.ok {
+                let ok = s.fail.is_none();
+                dirty |= !ok;
+                if ok {
                     sessions = s.sessions;
                 }
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &panes, &s.panes)) {
                     None => panes = s.panes,
-                    Some(_) if !s.ok => {}
+                    Some(_) if !ok => {}
                     Some(Ok(ps)) => panes = ps,
                     Some(Err(msg)) => {
                         confirm = None;
@@ -4429,7 +4441,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     .map(|p| seen.get(&p.id).cloned().unwrap_or(Some(String::new())))
                     .collect();
                 let here = area(term.size().unwrap_or_default());
-                if s.ok
+                if ok
                     && !panes.is_empty()
                     && let Some(w) = want.take()
                 {
@@ -4462,7 +4474,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // or a read that started or stopped failing
                 // the slowest fetch: a capture in the same drain must not hide it
                 if let Some(took) = fetched
-                    && (took > SLOW_TICK || last_ok != Some(s.ok))
+                    && (took > SLOW_TICK || last_ok != Some(ok))
                 {
                     log(&format!(
                         "board tick {} tiles fetch {:?} apply {:?} redraw={} ok={}",
@@ -4470,10 +4482,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         took,
                         t0.elapsed(),
                         dirty,
-                        s.ok
+                        ok
                     ));
                 }
-                last_ok = Some(s.ok);
+                last_ok = Some(ok);
                 let refused = || hook_root.as_deref().and_then(crate::hook::refused_dir);
                 dirty |= note_hooks(&mut note, &mut hooks_told, refused, Instant::now());
                 dirty |= note_hooks(&mut note, &mut reads_told, || s.unread.clone(), Instant::now());
@@ -4516,6 +4528,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 stale,
                 lost: reads.lost(now),
                 never: reads.good.is_none(),
+                cause: reads.fail.as_ref(),
                 list: list.then_some(&nav),
                 confirm: confirm.as_ref(),
             };
