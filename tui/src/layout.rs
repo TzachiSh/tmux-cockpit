@@ -118,7 +118,7 @@ impl World for Os {
     }
 
     fn tmux(&self, args: &[&str]) -> Result<String, String> {
-        crate::data::tmux_said(args)
+        crate::data::tmux_said(args).map_err(String::from)
     }
 
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
@@ -134,7 +134,7 @@ impl World for Os {
     }
 
     fn server_up(&self) -> Result<bool, String> {
-        up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
+        up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]).map_err(String::from))
     }
 
     fn write(&self, args: &[&str]) -> Result<String, String> {
