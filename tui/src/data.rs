@@ -1223,8 +1223,8 @@ const GIT_TTL: Duration = Duration::from_secs(10);
 const GIT_SCAN_K: u32 = 4;
 
 /// The longest a refetched dir's facts live: its counts are then at most this,
-/// plus a tick, plus the next scan's own time old, about 30 s for a scan of up
-/// to 9 s.
+/// plus a tick, plus the next scan's own time, plus one more tick old (a scan
+/// past [`GIT_WAIT`] lands for the next read), about 31 s for a scan of 9 s.
 const GIT_TTL_MAX: Duration = Duration::from_secs(20);
 
 /// #492: a pane changing state refetches its dir, but not twice inside this
@@ -1307,8 +1307,9 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
 /// entry is refetched when it is past its `due`, [`git_life`] of its last
 /// scan's time after it landed, or when a pane in it changed state and the
 /// entry is at least [`GIT_FLIP_GAP`] old, however slow its scan. Nothing else
-/// is refetched, so no entry is older than [`GIT_TTL_MAX`] plus one tick plus
-/// the time its refresh scan takes: an entry stays until that scan lands. gitsafe's git
+/// is refetched, so no entry is older than [`GIT_TTL_MAX`] plus two ticks plus
+/// the time its refresh scan takes: an entry stays until that scan lands, at
+/// the next read when it runs past [`GIT_WAIT`]. gitsafe's git
 /// has no time limit, so a git that hangs keeps the old facts on the row for
 /// as long as it hangs, with nothing to mark them.
 ///
