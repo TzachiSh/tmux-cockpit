@@ -1241,6 +1241,9 @@ const GIT_WAIT: Duration = Duration::from_secs(1);
 /// test's fake. Shared with the thread the scans run on.
 type GitScan = Arc<dyn Fn(&[String]) -> HashMap<String, fleet::Facts> + Send + Sync>;
 
+/// [`GitCache`]'s `landed`: each dir's facts and scan time, and the condvar that wakes a read.
+type Landed = Arc<(Mutex<HashMap<String, (fleet::Facts, Duration)>>, Condvar)>;
+
 struct GitEntry {
     at: Instant,
     /// when the entry expires: [`git_life`] of its scan's time after a
@@ -1264,7 +1267,7 @@ struct GitCache {
     flight: HashSet<String>,
     /// facts the scan threads found, and how long each dir's scan took, by
     /// path, until a read takes them; the condvar wakes a read waiting on them
-    landed: Arc<(Mutex<HashMap<String, (fleet::Facts, Duration)>>, Condvar)>,
+    landed: Landed,
 }
 
 thread_local! {
@@ -3137,9 +3140,10 @@ mod tests {
     /// Waits until the scan of `d` has landed, at most 10 s.
     fn landed_mark(c: &GitCache, d: &str) {
         let (lock, cv) = &*c.landed;
-        let (_, t) = cv
+        let (g, t) = cv
             .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(10), |m| !m.contains_key(d))
             .unwrap();
+        drop(g);
         assert!(!t.timed_out(), "the scan of {d} never landed");
     }
 
