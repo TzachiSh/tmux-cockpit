@@ -3814,6 +3814,17 @@ tmux set-option -pu -t "$PANE" @cockpit_fg >/dev/null 2>&1
 TMUX_PANE="$PANE" st recount "$PANE"
 is "#2112: a recount on its own pane writes the sums and no fg mark" "1|" \
     "$(tmux show-option -wqv -t "$PANE" @cockpit_win_review)|$(tmux show-option -pqv -t "$PANE" @cockpit_fg)"
+# #2112: a recount tmux refuses is said through hook_fault, and agent-state exits 0. A stand-in
+# tmux first on PATH refuses the guarded call and logs the message.
+mkdir "$RCB/r"; : > "$RCB/said"
+u_shim "$RCB/r/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && { echo 'refused here' >&2; exit 1; }
+[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$RCB/said")"
+PATH="$RCB/r:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" st recount "$PANE"; rcrc=$?
+case "$rcrc|$(cat "$RCB/said")" in
+    "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: "*"refused here"*) ok "#2112: a recount tmux refuses is said, and agent-state exits 0" ;;
+    *) bad "#2112: a recount tmux refuses is said, and agent-state exits 0" "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: ...refused here" "$rcrc|$(cat "$RCB/said")" ;;
+esac
+unset rcrc
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
@@ -12581,18 +12592,23 @@ case "$bsrc|$bsout" in
     "1|cockpit-tui state sweep: tmux refused a call: "*refused\ here*) ok "#2112: a batch tmux refuses is named, and the sweep exits 1" ;;
     *) bad "#2112: a batch tmux refuses is named, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: ...refused here" "$bsrc|$bsout" ;;
 esac
-# #2112: a load with no board starts no sweep (cockpit.tmux), so its hint is the one message: the
-# sweep runs the board, and its fault would show over the hint. A tmux first on the server's PATH
-# logs a shell sweep's window list and agent-state's message for a sweep it could not run.
-BSN="cockpit-bsn-$$"; SOCKS="$SOCKS $BSN"; mkdir "$BSB/nb"; : > "$BSB/nbswept"
-u_shim "$BSB/nb/tmux" "$SHIM/tmux" "case \"\$*\" in 'list-windows -a -F #{window_id}'|*'agent-state sweep'*) echo x >> $(tq "$BSB/nbswept") ;; esac"
-env COCKPIT_TUI_BIN="$BSB/none/cockpit-tui" PATH="$BSB/nb:$PATH" "$TMUX_REAL" -L "$BSN" -f /dev/null \
-    new-session -d -s t -c "$BSB" 'exec sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$BSN" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-sleep 1
-is "#2112: a load with no board starts no sweep, so its hint is the one message" "0" \
-    "$(grep -c . "$BSB/nbswept")"
-"$TMUX_REAL" -L "$BSN" kill-server >/dev/null 2>&1
+# #2112: a window list tmux gives no answer to within TMUX_WAIT is said, and the sweep exits 1. The
+# shell's list had no bound and said nothing. A failed session list is said the same way.
+mkdir "$BSB/hang" "$BSB/nols"
+# shellcheck disable=SC2016 # the shims' own words, read when they run
+u_shim "$BSB/hang/tmux" "$SHIM/tmux" '[ "$1" = list-windows ] && exec sleep 5'
+# shellcheck disable=SC2016
+u_shim "$BSB/nols/tmux" "$SHIM/tmux" '[ "$1" = list-sessions ] && { echo "sessions refused" >&2; exit 1; }'
+bsout=$(PATH="$BSB/hang:$PATH" TMUX="$SOCKDIR/$BS,0,0" "$DIR/scripts/agent-state" sweep 2>&1); bsrc=$?
+case "$bsrc|$bsout" in
+    "1|cockpit-tui state sweep: tmux refused a call: list-windows: tmux did not answer"*) ok "#2112: a window list tmux does not answer is said, and the sweep exits 1" ;;
+    *) bad "#2112: a window list tmux does not answer is said, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: list-windows: tmux did not answer ..." "$bsrc|$bsout" ;;
+esac
+bsout=$(PATH="$BSB/nols:$PATH" TMUX="$SOCKDIR/$BS,0,0" "$DIR/scripts/agent-state" sweep 2>&1); bsrc=$?
+case "$bsrc|$bsout" in
+    "1|cockpit-tui state sweep: tmux refused a call: list-sessions: "*"sessions refused"*) ok "#2112: a session list tmux refuses is named, and the sweep exits 1" ;;
+    *) bad "#2112: a session list tmux refuses is named, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: list-sessions: ...sessions refused" "$bsrc|$bsout" ;;
+esac
 
 "$TMUX_REAL" -L "$BS" kill-server >/dev/null 2>&1
 fi

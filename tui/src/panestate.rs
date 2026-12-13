@@ -327,7 +327,8 @@ pub enum Swept {
 /// or ends panes with no transition (cockpit.tmux), and the load runs it with no seq. With a seq of
 /// digits it waits [`SWEEP_PAUSE`] first and walks only if no newer event bumped
 /// `@cockpit_sweep_seq` meanwhile, so the newest one of a burst walks, after the last event. A
-/// window list that fails is no server, and walks nothing. Each batch is sent even after one is
+/// window list tmux fails is no server, and walks nothing. One tmux gives no answer to within
+/// `TMUX_WAIT` is refused, so the sweep says it. Each batch is sent even after one is
 /// refused. No lock: a sweep that dies leaves the counts stale until the next event, never stuck.
 /// A session id goes quoted, as tmux's parser leaves `$<digit>` alone today and the id need not
 /// rely on it.
@@ -335,8 +336,10 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     if seq.is_some_and(all_digits) {
         std::thread::sleep(SWEEP_PAUSE);
     }
-    let Ok(listed) = tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) else {
-        return Swept::Nothing;
+    let listed = match tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) {
+        Ok(l) => l,
+        Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("list-windows: {}", TmuxError::NoAnswer)]),
+        Err(TmuxError::Failed(_)) => return Swept::Nothing,
     };
     let windows: Vec<&str> = listed.split_whitespace().collect();
     let Some(last) = windows.last() else {

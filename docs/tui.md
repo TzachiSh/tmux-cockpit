@@ -4378,11 +4378,12 @@ stderr. sweep writes the formats, then every window's sums, every session's and 
 `if-shell -F 1` batches under 12000 bytes, as tmux's client refuses a command over 16384 bytes. With
 a SEQ of digits it waits 200 ms and lists the windows only while `@cockpit_sweep_seq` still holds
 it, so of a burst of window events the newest walks (#258). It exits 0 after a walk tmux took
-whole, 1 after a walk with a refused call, each named on stderr, and 3 when it walked nothing (no
-server, no window, or a newer seq). agent-state checks the poller after 0 or 1 alone. A sweep
+whole, 1 after a walk with a refused call or a window list tmux gave no answer to within
+`TMUX_WAIT`, each named on stderr, and 3 when it walked nothing (no server, no window, or a newer
+seq). agent-state checks the poller after 0 or 1 alone. A sweep
 whose board is missing or below TUI_MIN says nothing and exits 0, as the load hint names both and
 the sweep hooks fire at a server's first start, where a fault would replace that hint. Any other
-failure of either verb is said through hook_fault. Both refuse
+failure of a recount is said through hook_fault, and of a sweep on stderr. Both refuse
 to write under `COCKPIT_READONLY`, as every cockpit-tui tmux write does, and any other argument is
 a usage exit 2.
 
