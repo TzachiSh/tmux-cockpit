@@ -33,7 +33,7 @@ fn a_failed_start_read_or_pane_list_is_written_and_said() {
     drop(held);
     let poll = || {
         let _ = std::fs::remove_file(s.join("calls"));
-        let rc = poll_main(&[d.clone(), "--once".into()]);
+        let rc = poll_main(&["--once".into()]);
         (rc, std::fs::read_to_string(s.join("calls")).unwrap_or_default())
     };
     let wrote = |calls: &str, why: &str| {

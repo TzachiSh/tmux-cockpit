@@ -7,10 +7,9 @@ use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::claude_agents;
 use crate::data::{NOT_POPUP, cmd_base, tmux, tmux_said, tmux_set, version_shaped};
+use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// The waits, in ms, before each rescan while a claude pane may be redrawing its screen: a pane
@@ -90,8 +89,6 @@ impl Scan {
 
 /// The tick's state between ticks, and what it needs to read the panes.
 pub(super) struct Tick {
-    /// The scripts folder, for agent-state.
-    here: PathBuf,
     fmt: String,
     /// CLAUDE_CONFIG_DIR, empty for the default, and whether this is a dir poller.
     mydir: String,
@@ -108,9 +105,8 @@ pub(super) struct Tick {
 }
 
 impl Tick {
-    pub(super) fn new(here: PathBuf, slot: &str, mydir: String, keyed: bool, takeon: String) -> Tick {
+    pub(super) fn new(slot: &str, mydir: String, keyed: bool, takeon: String) -> Tick {
         Tick {
-            here,
             fmt: pane_fmt(slot),
             mydir,
             keyed,
@@ -325,12 +321,12 @@ impl Tick {
             let st = job_state(&b.state);
             let p = b.pane.as_str();
             if s.row(p)
-                .is_none_or(|r| r.job != b.id || r.jname != b.name || r.jstate != st || r.jsess != b.sid)
+                .is_none_or(|r| r.job != b.id || r.jname != b.name || r.jstate != st.word() || r.jsess != b.sid)
             {
                 let name = semi_esc(b.name.clone());
                 let mut a = vec!["set-option", "-p", "-t", p, "@cockpit_job", b.id.as_str(), ";"];
                 a.extend(["set-option", "-p", "-t", p, "@cockpit_job_name", name.as_str(), ";"]);
-                a.extend(["set-option", "-p", "-t", p, "@cockpit_job_state", st, ";"]);
+                a.extend(["set-option", "-p", "-t", p, "@cockpit_job_state", st.word(), ";"]);
                 if b.sid.is_empty() {
                     a.extend(["set-option", "-pu", "-t", p, "@cockpit_job_session", ";"]);
                 } else {
@@ -368,19 +364,13 @@ impl Tick {
         }
         let pstate = if r.pstate.is_empty() { "off" } else { r.pstate.as_str() };
         if !r.jstate.is_empty() && pstate == r.jstate {
-            self.state("off", p, None);
+            self.state(State::Off, p, None);
         }
     }
 
-    /// `scripts/agent-state poll <state> <pane> [<ask>]`: it sets the pane's state and its message.
-    fn state(&self, st: &str, pane: &str, ask: Option<&str>) {
-        let _ = Command::new(self.here.join("agent-state"))
-            .args(["poll", st, pane])
-            .args(ask)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    /// The pane's state and, for needs-input, its ask, written in process ([`panestate::poll`]).
+    fn state(&self, st: State, pane: &str, ask: Option<&str>) {
+        panestate::poll(pane, st, ask);
     }
 
     /// @cockpit_poll_err for a read, by the poller's one rule ([`super::err`]): `why`, or "" when
@@ -391,14 +381,14 @@ impl Tick {
     }
 }
 
-/// claude's job state as agent-state poll takes it.
-fn job_state(s: &str) -> &'static str {
+/// claude's job state as the pane's state.
+fn job_state(s: &str) -> State {
     match s {
-        "blocked" => "needs-input",
-        "failed" => "error",
-        "working" => "running",
-        "done" => "done",
-        _ => "off",
+        "blocked" => State::NeedsInput,
+        "failed" => State::Error,
+        "working" => State::Running,
+        "done" => State::Done,
+        _ => State::Off,
     }
 }
 
@@ -496,7 +486,7 @@ mod tests {
             ("", "off"),
         ];
         for (s, want) in rows {
-            assert_eq!(job_state(s), want, "{s:?}");
+            assert_eq!(job_state(s).word(), want, "{s:?}");
         }
     }
 

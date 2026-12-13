@@ -643,7 +643,8 @@ parent chain ends at a supervisor shared by every job, so a walk to a pane would
 write to whichever viewer started the supervisor. That stays.
 
 Instead the poller (tui/src/poll/tick.rs) reads `claude agents --json --all`, the supported
-way to read job state from outside, and writes each pane through `agent-state poll`. A job's
+way to read job state from outside, and writes each pane in process, through
+`tui/src/panestate.rs` (#2112). A job's
 `state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
 `error`, `working` to `running`, `done` to `done`; anything else is idle.
 
