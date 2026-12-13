@@ -23,7 +23,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -218,28 +218,37 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
     plain && !socket && (std::env::var_os("TMUX").is_some() || !folder)
 }
 
-/// #2364: how long [`tmux_on`] waits for tmux. tmux answers a list-panes in ms, the board shows
+/// #2364: how long [`tmux_ran`] waits for tmux. tmux answers a list-panes in ms, the board shows
 /// "tmux is not answering" once a read has taken `HUNG` (board.rs), 3 s, and a read waits up to
 /// [`GIT_WAIT`], 1 s, for its git scans: 2 s here and `GIT_WAIT` fit under the card. Past 2 s
 /// the server is stuck, not slow.
-const TMUX_WAIT: Duration = Duration::from_secs(2);
+pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing. It runs
 /// under [`bounded`](crate::panel::capture::bounded) for up to [`TMUX_WAIT`]. Past that the
 /// client is killed with its group, tui.log gets the command's first word and no more of its
 /// argv, and the call fails, as for a server that is gone. A write tmux took before the kill
-/// still lands: the caller sees it as failed.
-fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
+/// still lands: the caller sees it as failed. Within the wait it hands back how tmux ended,
+/// whatever the exit: its status, its stdout and its stderr. The tile previews (board.rs,
+/// #2369) read the stdout of a failed exit too.
+pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), String> {
     use crate::panel::capture::{ErrOut, bounded, ended};
     let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
     let mut cmd = Command::new(prog);
-    cmd.args(&c[1..]).args(args);
+    cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
     let g = bounded(cmd, ErrOut::Piped).map_err(|_| UNREACHABLE.to_string())?;
-    let Some((st, out, err)) = ended(g, Instant::now() + TMUX_WAIT) else {
+    let Some(ran) = ended(g, Instant::now() + TMUX_WAIT) else {
         let secs = TMUX_WAIT.as_secs();
-        log(&format!("tmux {} did not answer in {secs} s, killed", args.first().unwrap_or(&"")));
+        let word = args.first().map_or("", <S as AsRef<str>>::as_ref);
+        log(&format!("tmux {word} did not answer in {secs} s, killed"));
         return Err(format!("tmux did not answer in {secs} s"));
     };
+    Ok(ran)
+}
+
+/// [`tmux_ran`] as text: its stdout when tmux exits 0, else tmux's own words, or its exit.
+fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
+    let (st, out, err) = tmux_ran(c, args)?;
     if st.success() {
         return Ok(String::from_utf8_lossy(&out).into_owned());
     }

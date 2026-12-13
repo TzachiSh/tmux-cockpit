@@ -3864,15 +3864,11 @@ pub fn token() -> String {
     format!("cockpit-{:016x}{:016x}", half(), half())
 }
 
-/// `argv` plus `args`: its stdout and whether it exited 0, `None` when it
-/// did not start.
+/// `argv` plus `args` through [`crate::data::tmux_ran`]: its stdout and whether it
+/// exited 0, `None` when it did not start or did not end in
+/// [`crate::data::TMUX_WAIT`] (#2369), killed then, so the worker is free.
 fn run_raw(argv: &[String], args: &[String]) -> Option<(Vec<u8>, bool)> {
-    let o = std::process::Command::new(argv.first()?)
-        .args(&argv[1..])
-        .args(args)
-        .output()
-        .ok()?;
-    Some((o.stdout, o.status.success()))
+    crate::data::tmux_ran(argv, args).ok().map(|(st, out, _)| (out, st.success()))
 }
 
 /// One pane's preview on `argv`, as [`crate::data::preview`] takes it on `$COCKPIT_TMUX`.
@@ -4798,5 +4794,54 @@ mod tests {
         let args = ["-V".to_string()];
         assert_eq!(run_raw(&[], &args), None);
         assert_eq!(run_raw(&["echo".to_string()], &args), Some((b"-V\n".to_vec(), true)));
+    }
+
+    /// `f` on a thread of its own: a wait with no end fails the test at
+    /// [`crate::data::TMUX_WAIT`] and a margin rather than hang it.
+    fn within_wait<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, RecvTimeoutError> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(crate::data::TMUX_WAIT + Duration::from_millis(1500))
+    }
+
+    /// A stand-in for tmux that answers nothing for 10 s.
+    fn silent() -> Vec<String> {
+        ["sh", "-c", "exec sleep 10"].map(String::from).to_vec()
+    }
+
+    /// #2369: a preview call that tmux does not answer in `TMUX_WAIT` gives `None`,
+    /// no sooner than that, rather than hold the worker.
+    #[test]
+    fn run_raw_on_a_silent_tmux_gives_none_at_its_wait() {
+        let t0 = Instant::now();
+        let got = within_wait(|| run_raw(&silent(), &["capture-pane".to_string()]));
+        let took = t0.elapsed();
+        assert_eq!(got, Ok(None), "after {took:?}");
+        assert!(took >= crate::data::TMUX_WAIT, "it ended after {took:?}");
+    }
+
+    /// #2369: on a tmux that does not answer, each tile with rows reads `None` after one
+    /// wait, and a zero-row tile its empty preview.
+    #[test]
+    fn previews_on_a_silent_tmux_leave_each_tile_out_at_its_wait() {
+        let caps = vec![("%1".to_string(), 3), ("%2".to_string(), 0), ("%3".to_string(), 5)];
+        let got = within_wait(move || previews(&silent(), &caps));
+        let want = vec![
+            ("%2".to_string(), Some(String::new())),
+            ("%1".to_string(), None),
+            ("%3".to_string(), None),
+        ];
+        assert_eq!(got, Ok(want));
+    }
+
+    /// #2369: a tmux that prints and then exits non-zero hands its stdout back with
+    /// `false`: a batch that tmux stopped at a gone pane keeps the chunks before it
+    /// (`split_batch`'s `Cut`).
+    #[test]
+    fn run_raw_keeps_the_stdout_of_a_failed_exit() {
+        let c = ["sh", "-c", "printf 'kept\\n'; exit 1"].map(String::from).to_vec();
+        assert_eq!(run_raw(&c, &[]), Some((b"kept\n".to_vec(), false)));
     }
 }

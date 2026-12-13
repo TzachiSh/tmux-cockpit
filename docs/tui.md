@@ -3749,10 +3749,10 @@ that fails, or none arriving for 3 s, keeps the last-known tiles and the header
 carries `· stale 34s`, counted from the last good read. A tmux call that does
 not answer in 2 s (`TMUX_WAIT`, #2364) is killed and fails its read, so a tmux
 that is hung when a read starts fails it at 2 s, and the reader is free for the
-next one. The tile previews still have no limit: the same worker reads them
-right after the panes, through `run_raw` in board.rs (#2369). A tmux that hangs
-after its list-panes answered holds the worker until it answers. After 30 s
-or three consecutive failures this card covers the grid; `^L` asks again:
+next one. The tile previews, which the same worker reads right after the panes,
+wait the same 2 s (#2369): a preview call past it is killed, its tiles show a
+failed capture for that read, and the worker is free for the next one. After
+30 s or three consecutive failures this card covers the grid; `^L` asks again:
 
 ```
 ╭ board · stale 34s ─────────────────────────────────────────╮
