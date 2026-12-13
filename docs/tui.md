@@ -4928,11 +4928,12 @@ is that folder's own scan, not the read's. A scan of 4.5 s, three full-tree git
 steps of about 1.5 s on a Windows drive under WSL, waits 18 s, so git runs a
 fifth of the time for that repo rather than a third. On a Linux disk a scan
 takes well under 0.1 s, and the period stays 10 s. So the counts on a slow
-repo's row can be up to about 30 s old: up to 20 s before the next scan starts,
-a 1 s tick, and that scan's own time, up to 9 s for 30 s. A pane changing state
-still scans its folder again once its facts are 3 s old, however slow the
-repo, so a slow repo whose agent flips every few seconds still scans back to
-back.
+repo's row can be up to about 31 s old: up to 20 s before the next scan starts,
+a 1 s tick for a read to start it, that scan's own time (up to 9 s), and one
+more tick, as a scan that runs past `GIT_WAIT` lands for the next read. A pane
+changing state still scans its folder again once its facts are 3 s old,
+however slow the repo, so a slow repo whose agent flips every few seconds still
+scans back to back.
 
 Each tmux call waits at most 2 s (`TMUX_WAIT`, #2364), and a read makes at most
 T + 2 of them, T the tiles with rows on screen: one list-panes, then the
