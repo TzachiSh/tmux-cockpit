@@ -2,15 +2,14 @@
 //! config dir, binds a claude pane whose screen shows a job marker to that background job, and
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
-use super::{DEADLINE, E_CAP, E_CLAUDE, E_FAIL, E_JSON, E_LATE, E_PANES, Jobs, jobs, said};
+use super::{DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_FAIL, E_JSON, E_LATE, E_PANES, Jobs, jobs, said};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::claude_agents;
 use crate::data::{NOT_POPUP, TmuxError, cmd_base, tmux, tmux_said, tmux_set, version_shaped};
+use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// The waits, in ms, before each rescan while a claude pane may be redrawing its screen: a pane
@@ -90,8 +89,6 @@ impl Scan {
 
 /// The tick's state between ticks, and what it needs to read the panes.
 pub(super) struct Tick {
-    /// The scripts folder, for agent-state.
-    here: PathBuf,
     fmt: String,
     /// CLAUDE_CONFIG_DIR, empty for the default, and whether this is a dir poller.
     mydir: String,
@@ -110,9 +107,8 @@ pub(super) struct Tick {
 }
 
 impl Tick {
-    pub(super) fn new(here: PathBuf, slot: &str, mydir: String, keyed: bool, takeon: String) -> Tick {
+    pub(super) fn new(slot: &str, mydir: String, keyed: bool, takeon: String) -> Tick {
         Tick {
-            here,
             fmt: pane_fmt(slot),
             mydir,
             keyed,
@@ -341,21 +337,24 @@ impl Tick {
         }
     }
 
-    /// A good read: the error goes, each pane binds its job, a bound pane that binds none now
-    /// unbinds, and each marked pane that binds none takes the worst job's state.
+    /// A good read: each pane binds its job, a bound pane that binds none now unbinds, and each
+    /// marked pane that binds none takes the worst job's state. Then the read error, decided once
+    /// for the whole apply by the poller's one rule ([`Tick::err`]): E_ASK when a pane's ask read
+    /// failed, else none. Set and taken back in the same tick, a held E_ASK would be said again at
+    /// each tick (#2112).
     fn apply(&mut self, s: &Scan, j: &Jobs) {
-        self.err("");
         self.lastsig = s.sig.clone();
+        let mut asked = true;
         for b in &j.binds {
             let st = job_state(&b.state);
             let p = b.pane.as_str();
             if s.row(p)
-                .is_none_or(|r| r.job != b.id || r.jname != b.name || r.jstate != st || r.jsess != b.sid)
+                .is_none_or(|r| r.job != b.id || r.jname != b.name || r.jstate != st.word() || r.jsess != b.sid)
             {
                 let name = semi_esc(b.name.clone());
                 let mut a = vec!["set-option", "-p", "-t", p, "@cockpit_job", b.id.as_str(), ";"];
                 a.extend(["set-option", "-p", "-t", p, "@cockpit_job_name", name.as_str(), ";"]);
-                a.extend(["set-option", "-p", "-t", p, "@cockpit_job_state", st, ";"]);
+                a.extend(["set-option", "-p", "-t", p, "@cockpit_job_state", st.word(), ";"]);
                 if b.sid.is_empty() {
                     a.extend(["set-option", "-pu", "-t", p, "@cockpit_job_session", ";"]);
                 } else {
@@ -364,7 +363,7 @@ impl Tick {
                 a.extend(["set-option", "-pu", "-t", p, "@cockpit_fg"]);
                 tmux_set(&a);
             }
-            self.state(st, p, Some(format!("{} needs you", b.name).as_str()));
+            asked &= self.state(st, p, Some(format!("{} needs you", b.name).as_str()));
         }
         let now = |id: &&String| !j.binds.iter().any(|b| b.pane == **id);
         for id in s.bound.iter().filter(now) {
@@ -374,8 +373,9 @@ impl Tick {
         }
         let st = job_state(j.worst);
         for id in s.live.iter().filter(now) {
-            self.state(st, id, Some(format!("{} needs you", j.wname).as_str()));
+            asked &= self.state(st, id, Some(format!("{} needs you", j.wname).as_str()));
         }
+        self.err(if asked { "" } else { E_ASK });
     }
 
     /// Drops the pane's job. Its state goes off too when the job set it: no view mark, no
@@ -393,19 +393,21 @@ impl Tick {
         }
         let pstate = if r.pstate.is_empty() { "off" } else { r.pstate.as_str() };
         if !r.jstate.is_empty() && pstate == r.jstate {
-            self.state("off", p, None);
+            panestate::write(p, State::Off);
         }
     }
 
-    /// `scripts/agent-state poll <state> <pane> [<ask>]`: it sets the pane's state and its message.
-    fn state(&self, st: &str, pane: &str, ask: Option<&str>) {
-        let _ = Command::new(self.here.join("agent-state"))
-            .args(["poll", st, pane])
-            .args(ask)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    /// The pane's state and, for needs-input, its ask, written in process ([`panestate::poll`]).
+    /// false when the read of the ask failed, which is said on stderr here and in E_ASK by
+    /// [`Tick::apply`], once for the tick.
+    fn state(&self, st: State, pane: &str, ask: Option<&str>) -> bool {
+        match panestate::poll(pane, st, ask) {
+            Ok(()) => true,
+            Err(e) => {
+                said(format_args!("cannot read the ask of {pane}: {e}"));
+                false
+            }
+        }
     }
 
     /// @cockpit_poll_err for a read, by the poller's one rule ([`super::err`]): `why`, or "" when
@@ -416,14 +418,14 @@ impl Tick {
     }
 }
 
-/// claude's job state as agent-state poll takes it.
-fn job_state(s: &str) -> &'static str {
+/// claude's job state as the pane's state.
+fn job_state(s: &str) -> State {
     match s {
-        "blocked" => "needs-input",
-        "failed" => "error",
-        "working" => "running",
-        "done" => "done",
-        _ => "off",
+        "blocked" => State::NeedsInput,
+        "failed" => State::Error,
+        "working" => State::Running,
+        "done" => State::Done,
+        _ => State::Off,
     }
 }
 
@@ -521,7 +523,7 @@ mod tests {
             ("", "off"),
         ];
         for (s, want) in rows {
-            assert_eq!(job_state(s), want, "{s:?}");
+            assert_eq!(job_state(s).word(), want, "{s:?}");
         }
     }
 

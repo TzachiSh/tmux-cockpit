@@ -257,6 +257,7 @@ pub fn exit_on_hangup(cleanup: fn()) {
         }
         crate::data::log("the terminal hung up: exiting");
         cleanup();
+        crate::data::gitsafe::drop_in_flight(crate::data::gitsafe::Caller::Thread);
         // SAFETY: nothing is left to flush to a terminal that is gone.
         unsafe { libc::_exit(0) };
     });

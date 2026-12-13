@@ -1,0 +1,365 @@
+//! A pane's agent state and the bar's sums that follow it (#2112, #174, #222, #448): the one
+//! guarded tmux call that writes `@panestate` and its ask, stamp and counts, and wakes every
+//! board in the same call. The poller ([`crate::poll`]) writes each pane it owns through [`poll()`].
+//!
+//! scripts/agent-state builds the same call for the hook verbs and the requests until #2112's S3
+//! moves each of them here. Until then the formats, put's clause, the sums and the wake are in both
+//! languages, and so are the guard ([`guard`]) and the clauses both write ([`off_unset`],
+//! [`since_clear`], [`ask_unset`]). tui/tests/panestate.rs pins each verb's call to these byte
+//! for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10 of the S3
+//! plan).
+//!
+//! Every set redraws, so each write is a compare in the server: a state already held writes
+//! nothing. tmux 3.7+ cuts a format that runs past 100 ms to "" from that point on (#707), so
+//! each test reads 1 only when its compare was whole, and anything else writes.
+use crate::branch::semi_esc;
+use crate::data::{NOT_POPUP, TmuxError, tmux_said, tmux_set};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A pane's agent state as the poller writes it: claude's job state, mapped (`poll::tick`). The
+/// set is closed, so no other word reaches tmux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Running,
+    NeedsInput,
+    Error,
+    Done,
+    Off,
+}
+
+impl State {
+    /// The word `@panestate` holds, the one the hooks write too (docs/states-and-hooks.md). Off is
+    /// no word: it unsets the option.
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Running => "running",
+            State::NeedsInput => "needs-input",
+            State::Error => "error",
+            State::Done => "done",
+            State::Off => "off",
+        }
+    }
+}
+
+/// The most characters of an ask `@panestate_msg` keeps.
+const ASK_MAX: usize = 120;
+
+/// Whether a pane is an agent, for each walk below: not cockpit's own popup (#1248), and its
+/// command in `@cockpit_agents_glob`. `%NP%` is [`NOT_POPUP`].
+const AGENT: &str = "#{?%NP%,#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},0}";
+
+// The formats, each written once per stamp into `@cockpit_fmt_<name>` (#713), with `%A%` for
+// [`AGENT`]. Worst state in the window: needs-input, error, running, done, then idle for an
+// agent with no state.
+const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%A%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:#{?%A%,#{@panestate},} }},error,#{?#{m:*running*,#{P:#{?%A%,#{@panestate},} }},running,#{?#{m:*done*,#{P:#{?%A%,#{@panestate},} }},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}";
+/// An agent in the window holds an unread review: the tab's diamond.
+const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
+/// The agents waiting and failed in the session, and in every session.
+const SNB: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%A%,x,},}}}}";
+const SNE: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},error},#{?%A%,x,},}}}}";
+const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%A%,x,},}}}}}";
+const NE: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},error},#{?%A%,x,},}}}}}";
+/// The panes with a pending review, and the background subagents running, in every session.
+const NR: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@cockpit_review},pending},#{?%A%,x,},}}}}}";
+const NS: &str = "#{n:#{S:#{W:#{P:#{?%A%,#{R:x,#{@cockpit_subs}},}}}}}";
+/// The bar's fleet marks, which read the counts the sums write just before it. `%NR%` and `%NS%`
+/// are [`NR`] and [`NS`]. Touch mode is a client's, so its test is stored escaped.
+const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themecyan]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
+/// The gauge cells the bar's tab budget takes off.
+const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
+
+/// The eight formats by name, in the order the stamp reads them.
+fn formats() -> [(&'static str, String); 8] {
+    let agent = AGENT.replace("%NP%", NOT_POPUP);
+    let a = |t: &str| t.replace("%A%", &agent);
+    let fleet = FLEET.replace("%NR%", &a(NR)).replace("%NS%", &a(NS));
+    [
+        ("state", a(STATE)),
+        ("review", a(REVIEW)),
+        ("snb", a(SNB)),
+        ("sne", a(SNE)),
+        ("nb", a(NB)),
+        ("ne", a(NE)),
+        ("fleet", fleet),
+        ("cells", CELLS.to_string()),
+    ]
+}
+
+/// POSIX cksum(1) of `b`: the CRC with polynomial 0x04C11DB7, the length after the bytes, and the
+/// result inverted, as agent-state's stamp reads it.
+fn cksum(b: &[u8]) -> u32 {
+    fn step(c: u32, x: u8) -> u32 {
+        let mut c = c ^ (u32::from(x) << 24);
+        for _ in 0..8 {
+            c = if c & 0x8000_0000 != 0 { (c << 1) ^ 0x04C1_1DB7 } else { c << 1 };
+        }
+        c
+    }
+    let mut c = b.iter().fold(0, |c, &x| step(c, x));
+    let mut n = b.len();
+    while n > 0 {
+        c = step(c, (n & 0xff) as u8);
+        n >>= 8;
+    }
+    !c
+}
+
+/// The formats' version, `@cockpit_fmt_v`: cksum of each name and format joined by single spaces,
+/// as agent-state hands `printf '%s' "${fmts[*]}"` to cksum. The pin row holds the two equal, as
+/// two stamps would rewrite the formats on every call.
+pub fn stamp() -> u32 {
+    let joined = formats().map(|(n, f)| format!("{n} {f}")).join(" ");
+    cksum(joined.as_bytes())
+}
+
+/// The formats' write, made only when `@cockpit_fmt_v` is not this stamp. Its test reads 1 only
+/// when nothing is to do, so a cut runs the write.
+fn defs() -> String {
+    let s = stamp();
+    let mut d = format!("if -F '#{{?#{{==:#{{@cockpit_fmt_v}},{s}}},1,0}}' {{}} {{");
+    for (n, f) in formats() {
+        d += &format!(" set-option -g @cockpit_fmt_{n} '{f}' ;");
+    }
+    d + &format!(" set-option -g @cockpit_fmt_v {s} }}")
+}
+
+/// One sum's clause on target `t`: `opt` in scope `scope` becomes the expansion of the format
+/// `name`, written only when it differs. `num` compares as numbers, so an unset sum reads 0. A
+/// window's sum that expands empty is unset. The write is tested again and made once more if that
+/// fails, so a cut costs one more write.
+fn put(t: &str, scope: &str, opt: &str, name: &str, num: bool) -> String {
+    let e = if num { "e|" } else { "" };
+    let test = format!("#{{?#{{{e}==:#{{E:@cockpit_fmt_{name}}},#{{{opt}}}}},1,0}}");
+    let mut set = format!("set {scope}F -t {t} {opt} '#{{E:@cockpit_fmt_{name}}}'");
+    if scope == "-w" {
+        set = format!("if -F -t {t} '#{{E:@cockpit_fmt_{name}}}' {{ {set} }} {{ set -wu -t {t} {opt} }}");
+    }
+    format!(" ; if -F -t {t} '{test}' {{}} {{ {set} ; if -F -t {t} '{test}' {{}} {{ {set} }} }}")
+}
+
+/// Text escaped for tmux's double quotes, which hold the guarded call's body: a backslash, a
+/// double quote and a dollar sign each get a backslash. A format holds a double quote
+/// ([`NOT_POPUP`]).
+fn quoted(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$")
+}
+
+/// The end of the guarded call's body for `pane`, as it stands inside the call's double quotes
+/// ([`quoted`]): the formats' write, the window's, the session's and the fleet's sums, and the
+/// wake of every board, `run-shell -C` of `@cockpit_board_wake` (crate::push). The pin row
+/// compares it with agent-state's.
+pub fn tail(pane: &str) -> String {
+    let mut b = format!(" ; {}", defs());
+    b += &put(pane, "-w", "@cockpit_win_state", "state", false);
+    b += &put(pane, "-w", "@cockpit_win_review", "review", false);
+    b += &put(pane, "-", "@cockpit_sess_nb", "snb", false);
+    b += &put(pane, "-", "@cockpit_sess_ne", "sne", false);
+    b += &put(pane, "-", "@cockpit_ctx_all", "cells", true);
+    b += &put(pane, "-g", "@cockpit_fleet_nb", "nb", false);
+    b += &put(pane, "-g", "@cockpit_fleet_ne", "ne", false);
+    b += &put(pane, "-gq", "@cockpit_fleet", "fleet", false);
+    b += " ; run-shell -C '#{@cockpit_board_wake}'";
+    quoted(&b)
+}
+
+/// The call that writes `body` on `pane` only when the format `when` reads 1: an if-shell whose
+/// skip test reads 1 only for a refusal read whole, and else tests again inside the quoted body,
+/// so a #707 cut never skips a write that is due. `body` stands as it goes inside tmux's double
+/// quotes ([`quoted`]). agent-state sends the same wrapper for each hook verb.
+pub fn guard(pane: &str, when: &str, body: &str) -> Vec<String> {
+    let skip = format!("#{{?#{{==:{when},1}},0,1}}");
+    let inner = format!("if -F -t {pane} '{skip}' '' \"{body}\"");
+    ["if-shell", "-F", "-t", pane, skip.as_str(), "", inner.as_str()]
+        .map(String::from)
+        .into()
+}
+
+/// Off's body: `@panestate` unset only while it is set.
+pub fn off_unset(pane: &str) -> String {
+    format!("if -F -t {pane} '#{{?#{{@panestate}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate }}")
+}
+
+/// The clause that clears `@panestate_since` (#225) when it is set, for any state but NeedsInput.
+pub fn since_clear(pane: &str) -> String {
+    format!(" ; if -F -t {pane} '#{{?#{{@panestate_since}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate_since }}")
+}
+
+/// The clause that drops the ask and its key (#1403).
+pub fn ask_unset(pane: &str) -> String {
+    format!(" ; set-option -pqu -t {pane} @panestate_msg ; set-option -pqu -t {pane} @panestate_ask")
+}
+
+/// The poller's guarded call for `pane` to `st`, with `now` the unix second, none for a clock
+/// before 1970. Nothing is sticky for the poller, but a state already held writes nothing, and Off
+/// writes only over a set state. The body sets or unsets `@panestate` and keeps the review mark,
+/// as nobody pressed Enter. It stamps `@panestate_since` on NeedsInput, a second the hooks write
+/// too (#225), and unsets it for any other state. Any state but NeedsInput drops the ask and its
+/// key. Each set carries -q, so a cut option name loses that set alone (#1450). The test of the
+/// whole runs twice, and only a whole refusal skips the body.
+pub fn poll_call(pane: &str, st: State, now: Option<u64>) -> Vec<String> {
+    let w = st.word();
+    let (when, mut body) = if st == State::Off {
+        ("#{?#{@panestate},1,0}".to_string(), off_unset(pane))
+    } else {
+        (
+            format!("#{{!=:#{{@panestate}},{w}}}"),
+            format!("set-option -pq -t {pane} @panestate {w}"),
+        )
+    };
+    match (st, now) {
+        (State::NeedsInput, Some(n)) => body += &format!(" ; set-option -pq -t {pane} @panestate_since {n}"),
+        (State::NeedsInput, None) => {}
+        _ => body += &since_clear(pane),
+    }
+    if st != State::NeedsInput {
+        body += &ask_unset(pane);
+    }
+    guard(pane, &when, &format!("{}{}", quoted(&body), tail(pane)))
+}
+
+/// The write of the poller's ask `ask` on `pane` for NeedsInput, when `have`, what
+/// `@panestate_msg` holds, differs: untrusted text, its control bytes dropped, cut to
+/// [`ASK_MAX`] characters, and a trailing `;` kept with a backslash (#1908). None when there is
+/// nothing to write.
+pub fn ask_call(pane: &str, have: &str, ask: &str) -> Option<Vec<String>> {
+    let msg: String = ask.chars().filter(|c| !('\u{1}'..='\u{1f}').contains(c)).take(ASK_MAX).collect();
+    if msg.is_empty() || msg == have {
+        return None;
+    }
+    Some(
+        ["set-option", "-p", "-t", pane, "@panestate_msg"]
+            .map(String::from)
+            .into_iter()
+            .chain([semi_esc(msg)])
+            .collect(),
+    )
+}
+
+/// The poller's guarded call that writes `st` on `pane` ([`poll_call`]), with the clock's second
+/// for NeedsInput's stamp. It reads nothing, so nothing in it can fail to be said: a call tmux
+/// refuses is dropped, and the next tick writes again.
+pub fn write(pane: &str, st: State) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+    tmux_set(&poll_call(pane, st, now).iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+/// The poller's write of `st` on `pane`, with its ask for NeedsInput: the ask in a call of its
+/// own after a read of what the pane holds, so an unchanged ask writes nothing, then [`write()`]. A
+/// read of the ask that fails writes no ask, as nothing says what the pane holds, and comes back as
+/// the error after the state's write, for the tick to say (#2112).
+pub fn poll(pane: &str, st: State, ask: Option<&str>) -> Result<(), TmuxError> {
+    let mut read = Ok(());
+    if st == State::NeedsInput
+        && let Some(ask) = ask
+    {
+        match tmux_said(&["show-option", "-pqv", "-t", pane, "@panestate_msg"]) {
+            Ok(have) => {
+                if let Some(c) = ask_call(pane, have.trim_end_matches('\n'), ask) {
+                    tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                }
+            }
+            Err(e) => read = Err(e),
+        }
+    }
+    write(pane, st);
+    read
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// POSIX cksum's own check values: the empty text, and 123456789 as `printf` hands it over.
+    #[test]
+    fn cksum_gives_posix_values() {
+        assert_eq!(cksum(b""), 4_294_967_295);
+        assert_eq!(cksum(b"123456789"), 930_766_865);
+    }
+
+    /// The stamp of the formats at this commit, as cksum gives it for agent-state's joined text. A
+    /// format that changes changes it, and the pin row checks agent-state's again.
+    #[test]
+    fn the_stamp_is_the_cksum_of_names_and_formats() {
+        assert_eq!(stamp(), 684971258);
+    }
+
+    /// Each sum is tested again after its write, so a #707 cut costs a write and never keeps a
+    /// stale count. A window's sum that expands empty is unset.
+    #[test]
+    fn a_sum_tests_again_after_its_write() {
+        let c = put("%1", "-g", "@cockpit_fleet_nb", "nb", false);
+        let test = "'#{?#{==:#{E:@cockpit_fmt_nb},#{@cockpit_fleet_nb}},1,0}'";
+        let set = "set -gF -t %1 @cockpit_fleet_nb '#{E:@cockpit_fmt_nb}'";
+        assert_eq!(
+            c,
+            format!(" ; if -F -t %1 {test} {{}} {{ {set} ; if -F -t %1 {test} {{}} {{ {set} }} }}")
+        );
+        assert!(put("%1", "-", "@cockpit_ctx_all", "cells", true).contains("#{e|==:"));
+        assert!(put("%1", "-w", "@cockpit_win_state", "state", false).contains("{ set -wu -t %1 @cockpit_win_state }"));
+    }
+
+    /// The poller's call for each state: the state set, or unset for Off over a set one, the review
+    /// mark and the subagent counts kept, the stamp on NeedsInput alone and unset for every other
+    /// state, which drops the ask too, each set of the list with -q, and the tail last.
+    #[test]
+    fn the_pollers_call_for_each_state() {
+        for st in [State::Running, State::NeedsInput, State::Error, State::Done, State::Off] {
+            let c = poll_call("%3", st, Some(1000));
+            assert_eq!(c[..6], ["if-shell", "-F", "-t", "%3", c[4].as_str(), ""], "{st:?}");
+            let inner = &c[6];
+            assert!(inner.ends_with(&format!("{}\"", tail("%3"))), "{st:?}");
+            assert!(!inner.contains("@cockpit_review "), "{st:?} keeps the review mark");
+            assert_eq!(inner.contains("@panestate_since 1000"), st == State::NeedsInput, "{st:?}");
+            assert_eq!(inner.contains("-pqu -t %3 @panestate_ask"), st != State::NeedsInput, "{st:?}");
+            assert_eq!(inner.contains("-pu -t %3 @panestate_since"), st != State::NeedsInput, "{st:?}");
+            // the body, before the tail: the tail reads @cockpit_subs for the fleet's sum (NS), so
+            // only a set in the body would be a write of a count
+            let body = &inner[..inner.len() - tail("%3").len() - 1];
+            let body = body.split_once('"').map_or("", |(_, b)| b);
+            for set in body.split([';', '{', '}']).map(str::trim).filter(|p| p.starts_with("set-option")) {
+                assert!(
+                    !set.contains("@cockpit_subs") && !set.contains("@cockpit_bg"),
+                    "{st:?} writes no count: {set}"
+                );
+            }
+            for set in body.split(" ; ").filter(|p| p.starts_with("set-option")) {
+                assert!(
+                    set.starts_with("set-option -pq"),
+                    "{st:?}: a cut name ends {set} alone with -q (#1450)"
+                );
+            }
+        }
+        let run = poll_call("%3", State::Running, None);
+        assert_eq!(run[4], "#{?#{==:#{!=:#{@panestate},running},1},0,1}");
+        assert!(
+            run[6].starts_with("if -F -t %3 '#{?#{==:#{!=:#{@panestate},running},1},0,1}' '' \"set-option -pq -t %3 @panestate running ; ")
+        );
+        let off = poll_call("%3", State::Off, None);
+        assert_eq!(off[4], "#{?#{==:#{?#{@panestate},1,0},1},0,1}");
+        assert!(off[6].contains("\"if -F -t %3 '#{?#{@panestate},0,1}' {} { set-option -pu -t %3 @panestate }"));
+        assert!(!poll_call("%3", State::NeedsInput, None)[6].contains("@panestate_since"));
+    }
+
+    /// #1908: the ask loses its control bytes, is cut at 120 characters, keeps a trailing `;` with
+    /// a backslash, and writes nothing when the pane holds the same text or the ask is empty.
+    #[test]
+    fn the_ask_is_scrubbed_cut_and_written_only_when_it_differs() {
+        let name = format!("{};", "x".repeat(119));
+        let c = ask_call("%3", "", &format!("{name} needs you")).expect("a new ask writes");
+        assert_eq!(
+            c,
+            [
+                "set-option",
+                "-p",
+                "-t",
+                "%3",
+                "@panestate_msg",
+                format!("{}\\;", "x".repeat(119)).as_str()
+            ]
+        );
+        assert_eq!(ask_call("%3", &name, &format!("{name} needs you")), None);
+        assert_eq!(ask_call("%3", "", "\u{7}\u{1b}"), None);
+        let c = ask_call("%3", "", "a\tb\u{1}c").expect("a scrubbed ask writes");
+        assert_eq!(c[5], "abc");
+    }
+}

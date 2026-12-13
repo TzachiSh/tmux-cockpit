@@ -71,6 +71,8 @@ pub fn install() {
         for f in cleanups.iter().rev() {
             f();
         }
+        // abort runs no Drop: the scans' scratch dirs go here (#2387)
+        crate::data::gitsafe::drop_in_flight(crate::data::gitsafe::Caller::Thread);
         message(info);
         std::process::abort();
     }));

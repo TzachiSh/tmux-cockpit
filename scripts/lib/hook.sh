@@ -238,24 +238,25 @@ scrub_note() {
 # here, the sweeps' and a relayed notification's, so COCKPIT_NO_AUTOSTART in the caller's
 # environment stops each of them (#1111). run-shell runs the command with /bin/sh, which sets
 # the variables and then execs `cockpit-tui poll` (lib/tui.sh's COCKPIT_TUI_BIN) by its path,
-# which runs the scripts folder's agent-state for each state. Never env: env reads a word that
+# which writes each state in process (tui/src/panestate.rs, #2112). Never env: env reads a word that
 # holds = before its command as a setting, and the install path may hold one (#1762). The export is
 # written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
-start_poller() {              # <scripts dir> [<config dir>]
-    local cmd poll key have err is say rc=1 dir=${2:-}
+start_poller() {              # [<config dir>]
+    local cmd poll key have err is say rc=1 dir=${1:-}
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     # shellcheck source=tui.sh
     . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null || return 0
     # A cockpit-tui that is missing (tui_state) or has no poll verb starts nothing: run-shell -b
     # would show its exit as "returned" on a pane in view mode, on each sweep with no live poller.
-    # "poll" with no argument, under bound as tui_check asks, is a usage exit 2 that starts nothing.
+    # "poll" with three words, under bound as tui_check asks, is a usage exit 2 that starts nothing,
+    # from this board and from one that still took a scripts folder (#2112).
     # A 124 (no answer), a 125 (tui_state caught it) or tui_stale's "unknown screen poll" refuses.
     # It writes E_CLAIM only while the option holds another text, a compare-and-set in the server.
     # It says it through dmsg only when a read just before found another text, so two sweeps one
     # after the other say it once; two at the same moment may both say it. The next poller
     # takes it back.
     if tui_state; then
-        err=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" poll 2>&1 >/dev/null)
+        err=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" poll - - - 2>&1 >/dev/null)
         rc=$?
         case $rc in 124|125) ;; *) tui_stale "$rc" /dev/stdin <<< "$err" || rc=0 ;; esac
     fi
@@ -267,7 +268,7 @@ start_poller() {              # <scripts dir> [<config dir>]
         [ "$say" != 1 ] || dmsg "$E_SAY $E_CLAIM" 2>/dev/null
         return 0
     fi
-    poll="$(shq "$COCKPIT_TUI_BIN") poll $(shq "$1")"
+    poll="$(shq "$COCKPIT_TUI_BIN") poll"
     if [ -z "$dir" ]; then
         cmd="unset CLAUDE_CONFIG_DIR; exec $poll"
     else
@@ -302,7 +303,7 @@ start_poller() {              # <scripts dir> [<config dir>]
 # the pane that caused it has gone, and this sweep runs when a pane or window goes (#1978). The
 # take-back's own if-shell reads every pane's mark, #{S:#{W:#{P:...}}} (tmux(1) FORMATS), so a
 # hook that marks a pane meanwhile keeps its message. One more call, only while one is set.
-ensure_poller() {             # <scripts dir>
+ensure_poller() {
     local info pid every any err mark=""
     # COCKPIT_NO_AUTOSTART: start_poller refuses it (#1111); this return also skips the reads.
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
@@ -317,14 +318,14 @@ ensure_poller() {             # <scripts dir>
     [ -z "$mark" ] ||
         poll_err_back "$err" "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_cfg_unseen},$mark},x,}}}},}"
     [ "$every" = off ] && return 0
-    poll_alive "$pid" || start_poller "$1"
-    [ -n "$any" ] && ensure_dir_pollers "$1"
+    poll_alive "$pid" || start_poller
+    [ -n "$any" ] && ensure_dir_pollers
     return 0
 }
 
 # A poller for each config dir a pane's hook recorded, and the slot of a dir no pane holds
 # any more taken back when its poller is gone: a compare-and-set, never a signal.
-ensure_dir_pollers() {        # <scripts dir>
+ensure_dir_pollers() {
     local dirs d key pid keys=" " line k
     dirs=$(tmux list-panes -a -F '#{@cockpit_cfg}' 2>/dev/null | sort -u)
     while IFS= read -r d; do
@@ -332,7 +333,7 @@ ensure_dir_pollers() {        # <scripts dir>
         key=$(poll_key "$d") && [ -n "$key" ] || continue
         keys="$keys$key "
         pid=$(tmux show-option -gqv "$(poll_slot "$key")" 2>/dev/null)
-        poll_alive "$pid" || start_poller "$1" "$d"
+        poll_alive "$pid" || start_poller "$d"
     done <<EOT
 $dirs
 EOT
@@ -351,7 +352,7 @@ EOT
 # state of its own, so the poller owns the pane's @panestate from here on. Marks the
 # pane and makes sure one poller runs on this server. Costs one tmux read and, with the
 # poller alive, one /proc read; the start is detached (run-shell -b) so the hook never waits.
-mark_agentview() {            # <pane> <scripts dir>
+mark_agentview() {            # <pane>
     local info view fg pid every scrub unseen cfg key arg="" bad="" dir=${CLAUDE_CONFIG_DIR:-}
     # A dir cfg_arg refuses is not used: the pane is the default dir's, and that poller starts.
     [ -z "$dir" ] || arg=$(cfg_arg "$dir") || { bad=1; dir=""; }
@@ -392,5 +393,5 @@ mark_agentview() {            # <pane> <scripts dir>
     # server tests it again.
     [ "$scrub" != 1 ] || tmux if-shell -F -t "$1" "$SCRUB_IF" "$SCRUB_DO" 2>/dev/null
     poll_alive "$pid" && return 0
-    start_poller "$2" "$dir"
+    start_poller "$dir"
 }
