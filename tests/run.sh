@@ -2744,8 +2744,9 @@ fi
 
 echo "== agent-state: a hook that cannot load a lib says which file (#2053) =="
 # Each copy of scripts/ lacks one lib, made with cp -R under mktmpd: the checkout's stays whole.
-# A tmux on PATH logs each display-message that is no -p read, refuses the sweep's batches when
-# lq_no is set, then runs the shim. A stub board answers hook launch with 0. Each call's stdout
+# A tmux on PATH logs each display-message that is no -p read, then runs the shim. A stub board
+# answers hook launch with 0, a sweep with 1 when lq_no is 1, as a board whose batch tmux refused,
+# and as a board older than the plugin when lq_no is stale. Each call's stdout
 # goes to $LQD/out. Only a lib that
 # hook_fault cannot live without, lib/fmt.sh, stays unsaid, and the scrub note's hook.sh load
 # (:608 at 52309db6), which runs on every running hook (#2051), says nothing either.
@@ -2760,11 +2761,19 @@ for lq_f in tui hook fmt; do
     mkdir "$LQD/no$lq_f"; cp -R "$DIR/scripts" "$LQD/no$lq_f/"
     rm "$LQD/no$lq_f/scripts/lib/$lq_f.sh"
 done
-printf '#!/bin/sh\nexit 0\n' > "$LQD/board"; chmod +x "$LQD/board"
+cat > "$LQD/board" <<'LQBEOF'
+#!/bin/sh
+case "$LQNO $1" in
+    "1 state") exit 1 ;;
+    "stale --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
+    "stale state") echo "cockpit-tui: unknown screen state" >&2; exit 2 ;;
+esac
+exit 0
+LQBEOF
+chmod +x "$LQD/board"
 cat > "$LQD/tmux" <<LQEOF
 #!/bin/sh
 [ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(printf '%q' "$LQLOG")
-[ -n "\$LQNO" ] && [ "\$1 \$2 \$3" = "if-shell -F 1" ] && exit 1
 exec "$SHIM/tmux" "\$@"
 LQEOF
 chmod +x "$LQD/tmux"
@@ -2790,6 +2799,10 @@ lq_no=1; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
 is "#2053: sweep without lib/hook.sh says so, and still exits 1 on a refused batch" \
     "1|$LQM sweep could not load scripts/lib/hook.sh, so the poller was not checked" \
     "$lqrc|$(cat "$LQLOG")"
+lq_no=stale; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
+is "#2112: sweep says a board older than the plugin, and writes no count" \
+    "0|$LQM sweep: cockpit-tui is older than the plugin: run make tui|" \
+    "$lqrc|$(cat "$LQLOG")|$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_fleet_nb)"
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate done
 lqs notui '{"hook_event_name":"PreToolUse","tool_name":"Bash"}' "$LQP" running
 is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing" \
@@ -3763,6 +3776,20 @@ case "$(tmux show-option -gqv @cockpit_fleet)" in
     *) ok "a sent review is not a pending one" ;;
 esac
 is "...and the tab flag goes with it" "" "$(tmux show-option -wqv -t "$PANE" @cockpit_win_review)"
+# #2112: cockpit-tui's state verb writes the recount. On its own pane it writes the sums alone:
+# the fg mark and the rest of the pane's own part are the hook verbs', which the same Stop runs.
+RCB=$(mktmpd)
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\n' "$RCB" > "$RCB/board"; chmod +x "$RCB/board"
+( unset TMUX_PANE; COCKPIT_TUI_BIN="$RCB/board" st recount "$PANE" )
+is "#2112: agent-state recount runs cockpit-tui state recount on its pane" "state recount $PANE" \
+    "$(cat "$RCB/argv" 2>/dev/null)"
+tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
+tmux set-option -pu -t "$PANE" @cockpit_fg >/dev/null 2>&1
+TMUX_PANE="$PANE" st recount "$PANE"
+is "#2112: a recount on its own pane writes the sums and no fg mark" "1|" \
+    "$(tmux show-option -wqv -t "$PANE" @cockpit_win_review)|$(tmux show-option -pqv -t "$PANE" @cockpit_fg)"
+tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
+st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
 tmux set-option -p -t "$PANE" @cockpit_review_spool /nonexistent >/dev/null 2>&1
 tmux set-option -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
@@ -12513,6 +12540,20 @@ is "a gauge on a pane that is not its window's active one counts no cells" "" \
 until_out 5 "$TMUX_REAL" -L "$BS" show-option -qv -t a: @cockpit_ctx_all >/dev/null
 is "focusing it adds its cells, with no sweep" "5" \
     "$("$TMUX_REAL" -L "$BS" show-option -qv -t a: @cockpit_ctx_all)"
+# #2112: the sweep is cockpit-tui's state verb, which gets the seq. A batch tmux refuses is named
+# on stderr, and the sweep exits 1.
+BSB=$(mktmpd)
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\nexit 3\n' "$BSB" > "$BSB/board"; chmod +x "$BSB/board"
+TMUX="$SOCKDIR/$BS,0,0" COCKPIT_TUI_BIN="$BSB/board" "$DIR/scripts/agent-state" sweep 5 >/dev/null 2>&1
+is "#2112: agent-state sweep hands its seq to cockpit-tui state sweep" "state sweep 5" \
+    "$(cat "$BSB/argv" 2>/dev/null)"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "if-shell -F 1" ] && { echo "refused here" >&2; exit 1; }\nexec "%s" "$@"\n' \
+    "$SHIM/tmux" > "$BSB/tmux"; chmod +x "$BSB/tmux"
+bsout=$(PATH="$BSB:$PATH" TMUX="$SOCKDIR/$BS,0,0" "$DIR/scripts/agent-state" sweep 2>&1); bsrc=$?
+case "$bsrc|$bsout" in
+    "1|cockpit-tui state sweep: tmux refused a call: "*refused\ here*) ok "#2112: a batch tmux refuses is named, and the sweep exits 1" ;;
+    *) bad "#2112: a batch tmux refuses is named, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: ...refused here" "$bsrc|$bsout" ;;
+esac
 "$TMUX_REAL" -L "$BS" kill-server >/dev/null 2>&1
 fi
 

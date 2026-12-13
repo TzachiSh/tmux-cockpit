@@ -1,7 +1,7 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
 #   usage: agent-state <running|needs-input|error|done|off|interrupted|input-ended|notify|
-#          wake|recount> [pane-id]
+#          wake> [pane-id]
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361)
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
@@ -15,8 +15,11 @@
 #                                          (#1691); cockpit-tui's hook does it (#1624), and
 #                                          its SessionStart or prompt wakes the board's poller,
 #                                          in a pane or not (#2112)
+#          agent-state recount [pane-id]   the pane's window, session and fleet summaries, after
+#                                          its review mark changes: cockpit-tui state recount
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
-#                                          the poller that serves the server (#448)
+#                                          the poller that serves the server (#448): cockpit-tui
+#                                          state sweep, then the poller check
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
 #                                          pane's own done or error hook has run-shell run (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
@@ -228,6 +231,43 @@ token-kept)
         "${err%%$'\n'*}" >&2
     exit 3
     ;;
+# recount and sweep: cockpit-tui's state verb writes the bar's sums (tui/src/panestate.rs, #2112).
+# recount [pane-id] writes the pane's window, session and fleet sums and wakes every board, in one
+# tmux call, after review-gate or the review's approve changed @cockpit_review. sweep [seq] writes
+# every window's, session's and the fleet's, from the hooks for what moves or ends panes with no
+# transition (cockpit.tmux), and the load. The verb exits 0 when done, 1 when tmux refused a call
+# (its words on stderr), and a sweep 3 when it walked nothing: no server, or a newer event's seq.
+# The board is not checked first, as hook_run does not: a failed run is read after (tui_stale),
+# and said through hook_fault, as is a recount tmux refused. A sweep's refusal goes to stderr and
+# exits 1, as tmux shows a failed run-shell's status in the pane.
+recount|sweep)
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "it wrote no sums"; exit 0; }
+    [ "$1" = sweep ] || set -- recount "${2:-${TMUX_PANE:-}}"
+    err=$("$COCKPIT_TUI_BIN" state "$@" 2>&1 >/dev/null)
+    rc=$?
+    case $1.$rc in
+        recount.0|sweep.3) exit 0 ;;
+        recount.1) err_line "$err"
+                   hook_fault "agent-state recount: cockpit-tui state recount exited 1: $REPLY"
+                   exit 0 ;;
+        sweep.0|sweep.1) ;;
+        *) if ! tui_stale "$rc" /dev/stdin <<< "$err" && tui_state; then
+               err_line "$err"; msg="cockpit-tui state $1 exited $rc${REPLY:+: $REPLY}"
+           else
+               stale_fix; msg=$REPLY
+           fi
+           hook_fault "agent-state $1: $msg"
+           exit 0 ;;
+    esac
+    [ -z "$err" ] || printf '%s\n' "$err" >&2
+    # The one poller per server (#448): the load and every window or pane change make sure it
+    # runs. Only a sweep that walked (one a newer event superseded exits 3), so a burst starts one.
+    # shellcheck source=lib/hook.sh
+    if . "${d%/*}/lib/hook.sh" 2>/dev/null; then ensure_poller
+    else lib_fault hook.sh "the poller was not checked"; fi
+    exit "$rc"
+    ;;
 esac
 
 state="${1:-off}"
@@ -307,52 +347,6 @@ sess_sums() {
 fleet_sums() {
     put -g @cockpit_fleet_nb nb; put -g @cockpit_fleet_ne ne; put -gq @cockpit_fleet fleet
 }
-
-# sweep: every window, session and the fleet, from the hooks for what moves or ends
-# panes without a transition (move-window, kill-pane, a pane exiting, a session closing).
-# Per event, never per redraw; sent in batches under 12 KB (tmux refuses a command
-# over 16 KB), and a refused batch is an error, not silence.
-# With a seq (the hooks', #258) it is debounced: a burst of N events (a resurrect
-# restore, kill-session) ran N full sweeps, O(N²) in the windows. Each event's sweep
-# pauses, then walks only if no newer event bumped @cockpit_sweep_seq meanwhile; the
-# newest one always walks, after the last event. No lock: a sweep that dies leaves the
-# counts stale until the next event, never stuck. No seq (the load): at once.
-if [ "$state" = sweep ]; then
-    w="" batch="" rc=0 only=""
-    case "${2:-}" in
-        ''|*[!0-9]*) ;;
-        *) sleep 0.2; only="#{==:#{@cockpit_sweep_seq},$2}" ;;
-    esac
-    flush() {
-        [ -n "$batch" ] || return 0
-        tmux if-shell -F 1 "${batch# ; }" || rc=1
-        batch=""
-    }
-    add() {                   # one clause, a new batch when this one would pass 12 KB
-        [ $(( ${#batch} + ${#body} )) -lt 12000 ] || flush
-        batch="$batch$body"
-    }
-    body=" ; $defs"; add
-    # No server means no windows: nothing to sweep, quietly. A superseded sweep lists
-    # none either: the seq test rides in this call, so it costs no fork of its own.
-    fw='#{window_id}'; [ -z "$only" ] || fw="#{?$only,$fw,}"
-    for w in $(tmux list-windows -a -F "$fw" 2>/dev/null); do T=$w; body=""; win_sums; add; done
-    [ -n "$w" ] || exit 0
-    # Quoted: tmux's parser leaves $<digit> alone today, and the id need not rely on it.
-    for s in $(tmux list-sessions -F '#{session_id}' 2>/dev/null); do T="'$s'"; body=""; sess_sums; add; done
-    T=$w; body=""; fleet_sums; add
-    flush
-    # The one poller per server (#448): the load and every window or pane change make sure it
-    # runs. Only a sweep that walked (a superseded one exited above), so a burst starts one.
-    d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
-    [ -L "$d" ] && d=$(n=0
-        while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
-            case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
-    # shellcheck source=lib/hook.sh
-    if . "${d%/*}/lib/hook.sh" 2>/dev/null; then ensure_poller
-    else lib_fault hook.sh "the poller was not checked"; fi
-    exit "$rc"
-fi
 
 idle=""
 # An agent-view background worker has no pane: its front end relays what matters. Already
@@ -667,7 +661,6 @@ case "$state" in
     # then with interrupted's idle body. An ask with no key has no known owner, and stays.
     input-ended) when="#{&&:#{==:$cur,needs-input},#{m:/*,#{@panestate_ask}}}"
                  state=interrupted idle=1 ;;
-    recount)     when=1 ;;
     *) exit 0 ;;
 esac
 
@@ -697,8 +690,6 @@ if [ "$state" = off ] || [ "$state" = interrupted ]; then
     # "its matching hooks run in parallel" (https://code.claude.com/docs/en/hooks). A SessionEnd for
     # clear or resume has that session right behind it (below).
     [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs ; set-option -pqu -t $pane @cockpit_bg"
-elif [ "$state" = recount ]; then
-    body=""
 else
     [ "$state" = wake ] && state=running
     body="set-option -pq -t $pane @panestate $state"
@@ -719,7 +710,7 @@ if [ "$state" = needs-input ]; then
     [ -n "$now" ] || printf -v now '%(%s)T' -1 2>/dev/null
     case "$now" in ''|*[!0-9]*) now=$(date +%s 2>/dev/null) ;; esac
     case "$now" in ''|*[!0-9]*) ;; *) body="$body ; set-option -pq -t $pane @panestate_since $now" ;; esac
-elif [ "$state" != recount ]; then
+else
     body="$body ; if -F -t $pane '#{?#{@panestate_since},0,1}' {}"
     body="$body { set-option -pu -t $pane @panestate_since }"
 fi
