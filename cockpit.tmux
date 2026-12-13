@@ -142,11 +142,10 @@ done
 ct='#{?#{e|==:#{E:@cockpit_fmt_cells},#{@cockpit_ctx_all}},1,0}'
 cs='set-option -F @cockpit_ctx_all "#{E:@cockpit_fmt_cells}"'
 tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {} { $cs } }"
-# Panes and windows that predate the hooks (a reload), in the background: run-shell
-# waits on this script's output, so the job must not hold it open. The sweep also
-# writes the formats the hooks above read (@cockpit_fmt_*).
+# The branch of each pane that predates the hooks (a reload), in the background: run-shell
+# waits on this script's output, so the job must not hold it open. The summaries of those
+# panes and windows are swept after the board check below.
 {
-    "$DIR/scripts/agent-state" sweep
     tmux list-panes -a -F '#{pane_id}' 2>/dev/null | while IFS= read -r p; do
         "$DIR/scripts/tmux-where" branch --set "$p"
     done
@@ -454,6 +453,14 @@ case $tui_rc in
     4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
     *) tui_refusal "$tui_rc" "$tv"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
 esac
+# The summaries of the panes and windows that predate the hooks (a reload), once the board is
+# there: agent-state sweep runs cockpit-tui's state verb (#2112), so with no board the hint above
+# is the one message, and the first window event sweeps after the board comes. In the background,
+# as run-shell waits on this script's output, so the job must not hold it open. The sweep also
+# writes the formats the hooks above read (@cockpit_fmt_*).
+if [ "$tui_rc" = 0 ]; then
+    "$DIR/scripts/agent-state" sweep >/dev/null 2>&1 &
+fi
 
 # No client has a session (list-clients skips the rest): a server's first start, or a load on a
 # server started detached. A reload has its client.

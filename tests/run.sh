@@ -587,6 +587,15 @@ tq() {
     done
     printf '%s' "$out'"
 }
+# u_shim <file> <tmux> <sh lines>: a tmux at <file> that runs <sh lines> on its words with a
+# leading -u set aside, as cockpit-tui starts each tmux call with one (tui/src/data.rs,
+# split_tmux_argv), then runs <tmux> with the words as they came. Defined up here: par.sh writes
+# a block's functions in source order, and the first user is the 40 windows block.
+u_shim() {
+    { printf '#!/bin/sh\nu=\n[ "$1" = -u ] && { u=-u; shift; }\n'
+      printf '%s\n' "$3"
+      printf 'exec %s $u "$@"\n' "$(tq "$2")"; } > "$1" && chmod +x "$1"
+}
 # A default-shell that reads a -c line only where fish and sh read it alike (#1441, #1456). tmux
 # runs a popup's one-string command with the session's default-shell, and fish refuses a whole
 # line that holds sh syntax it lacks: it runs none of it and exits 127 (fish 4.9.3
@@ -1400,7 +1409,7 @@ SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
 # the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
 # and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
-# the poke tmux's [11] hooks run on a new window (#2255).
+# the poke tmux's [11] hooks run on a new window (#2255), and the sweeps' state verb (#2112).
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
@@ -1409,6 +1418,7 @@ cat > "$SPD/cockpit-tui" <<STUB
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
 [ "\$1" = layout ] && exit 0
 [ "\$1" = poke ] && exit 0
+[ "\$1" = state ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -7060,18 +7070,19 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 25 sites
+# Every site, listed by file: a new one means a line here, never only a new total. 24 sites
 # in 21 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
 # #1330 added cockpit-event, #1583 cockpit-msg and #2107 cockpit-info. #315 moved agent-state's
 # Stop read, and its site, into lib/hook.sh, which finds bound.sh from its own path. #2053
 # dropped the sub-* verbs' own site in agent-state: the one at its top, with lib/fmt.sh's load,
 # serves every verb. #2112 dropped the session verb's own site there too, as its arm moved up
 # beside the sub-* verbs, where the top's is still fresh. #2255 took agent-poll's with the script.
+# #2112 dropped the sweep's own site in agent-state, as its arm moved up with recount's.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
 scripts/agent-context:1
-scripts/agent-state:3
+scripts/agent-state:2
 scripts/cockpit-board:1
 scripts/cockpit-event:1
 scripts/cockpit-info:1
@@ -7088,7 +7099,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 25 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -12547,13 +12558,26 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\nexit 3\n' "$BSB" > "$BSB/b
 TMUX="$SOCKDIR/$BS,0,0" COCKPIT_TUI_BIN="$BSB/board" "$DIR/scripts/agent-state" sweep 5 >/dev/null 2>&1
 is "#2112: agent-state sweep hands its seq to cockpit-tui state sweep" "state sweep 5" \
     "$(cat "$BSB/argv" 2>/dev/null)"
-printf '#!/bin/sh\n[ "$1 $2 $3" = "if-shell -F 1" ] && { echo "refused here" >&2; exit 1; }\nexec "%s" "$@"\n' \
-    "$SHIM/tmux" > "$BSB/tmux"; chmod +x "$BSB/tmux"
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$BSB/tmux" "$SHIM/tmux" '[ "$1 $2 $3" = "if-shell -F 1" ] && { echo "refused here" >&2; exit 1; }'
 bsout=$(PATH="$BSB:$PATH" TMUX="$SOCKDIR/$BS,0,0" "$DIR/scripts/agent-state" sweep 2>&1); bsrc=$?
 case "$bsrc|$bsout" in
     "1|cockpit-tui state sweep: tmux refused a call: "*refused\ here*) ok "#2112: a batch tmux refuses is named, and the sweep exits 1" ;;
     *) bad "#2112: a batch tmux refuses is named, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: ...refused here" "$bsrc|$bsout" ;;
 esac
+# #2112: a load with no board starts no sweep (cockpit.tmux), so its hint is the one message: the
+# sweep runs the board, and its fault would show over the hint. A tmux first on the server's PATH
+# logs a shell sweep's window list and agent-state's message for a sweep it could not run.
+BSN="cockpit-bsn-$$"; SOCKS="$SOCKS $BSN"; mkdir "$BSB/nb"; : > "$BSB/nbswept"
+u_shim "$BSB/nb/tmux" "$SHIM/tmux" "case \"\$*\" in 'list-windows -a -F #{window_id}'|*'agent-state sweep'*) echo x >> $(tq "$BSB/nbswept") ;; esac"
+env COCKPIT_TUI_BIN="$BSB/none/cockpit-tui" PATH="$BSB/nb:$PATH" "$TMUX_REAL" -L "$BSN" -f /dev/null \
+    new-session -d -s t -c "$BSB" 'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$BSN" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+sleep 1
+is "#2112: a load with no board starts no sweep, so its hint is the one message" "0" \
+    "$(grep -c . "$BSB/nbswept")"
+"$TMUX_REAL" -L "$BSN" kill-server >/dev/null 2>&1
+
 "$TMUX_REAL" -L "$BS" kill-server >/dev/null 2>&1
 fi
 
@@ -32302,9 +32326,11 @@ is "a pane's own session hook starts cockpit-tui once, for hook session, and ask
     "hook --abi $SSABI session $SSQ" "$(grep '^hook ' "$SSD/tui.log")"
 printf 'b\n' > "$SSR/new"; : > "$SSD/tui.log"
 COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
-is "a Stop that sets the pane's ◆ recounts it, and agent-state's gate asks launch again (#1992)" \
+# #2112: the recount is cockpit-tui's state verb, which asks no launch: review-gate's own launch
+# gate is the one (#1992). The pane's own part the recount ran before is the Stop's agent-state
+# done's.
+is "a Stop that sets the pane's ◆ recounts it, and only review-gate's gate asks launch (#1992, #2112)" \
     "commits[1] tree[?? new] ◆[pending]
-hook --abi $SSABI launch $SSQ
 hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
 # #2146: a board below TUI_MIN can still run the hook (its ABI is this one), so the gate reaches
 # tmux-review --delta, which refuses that board with exit 5. The ◆ stays as it was, and the
@@ -34220,9 +34246,7 @@ dbt run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 until_out 60 dbt show-option -gqv @cockpit_fleet_nb >/dev/null
 # Every full sweep's first batch carries the format stamp; the shim counts those.
 mkdir "$DBD/bin"
-printf '#!/bin/sh\n[ "$1 $2 $3" = "if-shell -F 1" ] && case "$4" in "if -F %s#{?#{==:#{@cockpit_fmt_v}"*) echo x >> "%s/swept" ;; esac\nexec "%s" "$@"\n' \
-    "'" "$DBD" "$TMUX_REAL" > "$DBD/bin/tmux"
-chmod +x "$DBD/bin/tmux"
+u_shim "$DBD/bin/tmux" "$TMUX_REAL" "[ \"\$1 \$2 \$3\" = \"if-shell -F 1\" ] && case \"\$4\" in \"if -F '#{?#{==:#{@cockpit_fmt_v}\"*) echo x >> $(tq "$DBD/swept") ;; esac"
 dbt set-environment -g PATH "$DBD/bin:$PATH" >/dev/null 2>&1
 dbsess() { dbt display-message -p -t "$1" '#{@cockpit_sess_nb}'; }
 for dbi in $(seq 0 49); do dbt link-window -d -s "a:$dbi" -t b: >/dev/null 2>&1; done
