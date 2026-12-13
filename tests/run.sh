@@ -27806,13 +27806,19 @@ pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null; AVRC=$?
 is "#2372: a poller TERMed in a stall after a serious scan takes its E_LATE back as it leaves" \
    "yes|143|" "$AVR|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
-# #2372: the first tick's scan sees the claude pane's title as moved, so it rescans; the rescan
-# is held past the wait.
+# #2372: a job held on the claude pane whose screen shows no marker puts it in pend at every scan
+# (tick.rs, bind), whatever titles are stored, so the scan rescans; the rescan is held past the
+# wait. The pane is marked, so the unbind after it leaves its state.
+av_tm set-option -p -t "$AVP" @cockpit_job r4job
 av_late real slow
 av_wait 'av_marks 1 3' && AVR=yes || AVR=no
 AVUC="$AVR|$(av_lives)"
 av_lend
 is "#2372: a rescan past TMUX_WAIT ends the tick, not the poller" "yes|own|live" "$AVUC"
+for avjo in @cockpit_job @cockpit_job_name @cockpit_job_state @cockpit_job_session; do
+    av_tm set-option -pu -t "$AVP" "$avjo"
+done
+unset avjo
 av_tm set-option -gu @cockpit_bg_poll
 unset -f av_late av_lives av_lend av_marks
 unset AVSL AVL AVS0 AVH AVRC
