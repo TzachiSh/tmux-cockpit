@@ -45,9 +45,14 @@ fn put(text: fmt::Arguments<'_>) {
     let mut stdout = io::stdout().lock();
     match stdout.write_fmt(text).and_then(|()| stdout.flush()) {
         Ok(()) => {}
-        Err(e) if e.kind() == ErrorKind::BrokenPipe => std::process::exit(0),
+        // --json and --rows print with scans still running, and an exit runs no Drop (#2387)
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => {
+            crate::data::gitsafe::drop_in_flight(crate::data::gitsafe::Caller::Thread);
+            std::process::exit(0)
+        }
         Err(e) => {
             err_line(format_args!("cockpit-tui: cannot print: {e}"));
+            crate::data::gitsafe::drop_in_flight(crate::data::gitsafe::Caller::Thread);
             std::process::exit(1);
         }
     }

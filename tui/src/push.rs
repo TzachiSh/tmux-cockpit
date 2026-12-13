@@ -67,6 +67,8 @@ extern "C" fn on_exit_signal(_: libc::c_int) {
     // an atomic load and a killpg: a lookup in flight must not outlive the board
     crate::data::agents::kill_lookup();
     unsafe { restore_now() };
+    // the scans' scratch dirs, with async-signal-safe calls only (#2387)
+    crate::data::gitsafe::drop_in_flight(crate::data::gitsafe::Caller::Signal);
     // 0, not 128+sig: a torn-down popup wrote no action, which is exactly what
     // exit 0 with an empty $COCKPIT_ACTION means to the wrapper.
     unsafe { libc::_exit(0) };

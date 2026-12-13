@@ -244,6 +244,8 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // the board's q and --json/--rows end here with scans still running, and an exit runs no Drop (#2387)
+    data::gitsafe::drop_in_flight(data::gitsafe::Caller::Thread);
     // ratatui draws to stdout, where $(...) would swallow the UI: use a file.
     // `.expect` goes first, so the wrapper never reads a line whose value is not there yet.
     if let Some(a) = action {
