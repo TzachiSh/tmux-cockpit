@@ -21712,9 +21712,19 @@ FPW=$("$TMUX_REAL" -L "$FP" new-window -d -P -F '#{pane_id}' -t t: -c "$FPD" \
     "env PATH=$(tq "$FPD/bin:$PATH") XDG_STATE_HOME=$(tq "$FPD") COCKPIT_LOG=$(tq "$FPD/tui.log") \
 COCKPIT_TMUX=$(tq "$TMUX_REAL -L $FP") $(tq "$COCKPIT_TUI_BIN") board")
 fp_cap() { "$TMUX_REAL" -L "$FP" capture-pane -p -J -t "$FPW" 2>/dev/null; }
+# the board's row titled $1, its line cut where the detail panel starts
+fp_row() { fp_cap | sed 's/┃.*//' | grep -F "$1"; }
+fp_until_row() {             # <title> <text>: until the row titled <title> holds <text>
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        case "$(fp_row "$1")" in *"$2"*) return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
 # the first capture that holds fp-beta's row: the board's first paint, well inside 1 s
 until_cap "$FP" "$FPW" '*fp-beta*'
-fp_first=$(fp_cap | grep -F fp-beta)
+fp_first=$(fp_row fp-beta)
 is "#2363: on the first paint fp-beta's row is there, with a blank diff, not git slow" "row|" \
    "$([ -n "$fp_first" ] && echo row)|$(printf '%s\n' "$fp_first" | grep -o 'git slow')"
 until_file "$FPD/tui.log" '*board tick*'
@@ -21727,14 +21737,15 @@ case $fp_took in
 esac
 is "#2363: the board's first fetch, in tui.log, ends under 500 ms" "under 500 ms" \
    "$([ "$fp_fast" = yes ] && echo "under 500 ms" || echo "fetch '$fp_took'")"
-if until_cap "$FP" "$FPW" '*fp-beta*git slow*'; then
+if fp_until_row fp-beta 'git slow'; then
     ok "#2363: once its scan is 1 s old, fp-beta's row reads git slow"
 else bad "#2363: once its scan is 1 s old, fp-beta's row reads git slow" "fp-beta … git slow" \
-    "$(fp_cap)"
+    "$(fp_row fp-beta)"
 fi
-if until_cap "$FP" "$FPW" '*fp-alpha*clean*'; then
+if fp_until_row fp-alpha clean; then
     ok "#2363: fp-alpha's counts reach the board at a later tick"
-else bad "#2363: fp-alpha's counts reach the board at a later tick" "fp-alpha … clean" "$(fp_cap)"
+else bad "#2363: fp-alpha's counts reach the board at a later tick" "fp-alpha … clean" \
+    "$(fp_row fp-alpha)"
 fi
 "$TMUX_REAL" -L "$FP" kill-server >/dev/null 2>&1
 while IFS= read -r fp_pid; do
