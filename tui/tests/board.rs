@@ -3014,7 +3014,7 @@ fn an_unresolved_row_says_so_in_meta_with_no_branch_cell() {
 }
 
 /// #2363: a folder whose git scan outlived the read's wait, with no facts yet, reads
-/// `git slow` in the meta color, and has no branch cell until the scan lands.
+/// `git slow` in the meta color, and has no branch cell while its rev-parse has not answered.
 #[test]
 fn a_git_slow_row_says_so_in_meta_with_no_branch_cell() {
     let th = Theme::fixed();

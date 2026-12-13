@@ -3357,18 +3357,26 @@ mod tests {
         assert_eq!(lives, [GIT_TTL, GIT_TTL, ms(18_000), GIT_TTL_MAX]);
     }
 
-    /// A fake scan that answers each path as [`fake`] does, except that the
-    /// count of `/r/slow` takes 3 s, and counts the rev-parses of each path.
-    fn sleepy(calls: &Arc<Mutex<HashMap<String, usize>>>) -> GitScan {
+    /// A fake scan that answers each path as [`fake`] does, except that `/r/slow`
+    /// takes 3 s in the step `hold` names, and counts the rev-parses of each path.
+    fn sleepy(hold: Hold, calls: &Arc<Mutex<HashMap<String, usize>>>) -> GitScan {
         let calls = Arc::clone(calls);
-        fake(
-            move |d: &str| *calls.lock().unwrap().entry(d.to_string()).or_default() += 1,
-            |d: &str| {
-                if d == "/r/slow" {
-                    std::thread::sleep(Duration::from_secs(3));
-                }
-            },
-        )
+        let nap = move |d: &str| {
+            if d == "/r/slow" {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        };
+        let tally = move |d: &str| *calls.lock().unwrap().entry(d.to_string()).or_default() += 1;
+        match hold {
+            Hold::Locate => fake(
+                move |d: &str| {
+                    tally(d);
+                    nap(d);
+                },
+                |_: &str| {},
+            ),
+            Hold::Count => fake(tally, nap),
+        }
     }
 
     /// Waits until the whole scan of `d` has landed, not only its loc, at most 10 s.
@@ -3383,15 +3391,27 @@ mod tests {
         assert!(!t.timed_out(), "the scan of {d} never landed");
     }
 
-    /// A dir whose scan took 3 s is scanned again 12 s after it landed, not 10;
+    /// A dir whose count took 3 s is scanned again 12 s after it landed, not 10;
     /// a quick dir scanned in the same read is back at 10 s, as its own scan
     /// is what counts, and the slow one is back before 20 s.
     #[test]
     fn git_a_slow_scan_comes_back_later() {
+        slow_scan_comes_back_later(Hold::Count);
+    }
+
+    /// The same for a dir whose rev-parse took the 3 s: the time a scan
+    /// carries is its rev-parse plus its count.
+    #[test]
+    fn git_a_slow_rev_parse_comes_back_later() {
+        slow_scan_comes_back_later(Hold::Locate);
+    }
+
+    /// [`git_a_slow_scan_comes_back_later`] with `/r/slow` slow in the step `hold` names.
+    fn slow_scan_comes_back_later(hold: Hold) {
         let dirs = vec!["/r/fast".to_string(), "/r/slow".to_string()];
         let ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
         let calls = Arc::new(Mutex::new(HashMap::new()));
-        let scan = sleepy(&calls);
+        let scan = sleepy(hold, &calls);
         let count = |d: &str| calls.lock().unwrap().get(d).copied().unwrap_or(0);
         let t0 = Instant::now();
         // first sight of both: fast lands in the read, slow at a later one
