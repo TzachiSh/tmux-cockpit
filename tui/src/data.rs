@@ -226,7 +226,7 @@ pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 
 /// Why a tmux call ([`tmux_ran`], [`tmux_said`]) failed. Its Display is the text callers show.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TmuxError {
+pub enum TmuxError {
     /// The call ran past [`TMUX_WAIT`] and was killed.
     NoAnswer,
     /// Any other failure, in its words: [`UNREACHABLE`], tmux's own words, or how it exited.
@@ -236,10 +236,42 @@ pub(crate) enum TmuxError {
 impl std::fmt::Display for TmuxError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TmuxError::NoAnswer => write!(f, "tmux did not answer in {} s", TMUX_WAIT.as_secs()),
+            TmuxError::NoAnswer => f.write_str(&no_answer(None)),
             TmuxError::Failed(said) => f.write_str(said),
         }
     }
+}
+
+/// #2378: a fleet read that tmux failed ([`list_fleet`]): the command word of its call and how
+/// the call failed. Its Display is the line the board's card names it with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadFail {
+    pub word: String,
+    pub err: TmuxError,
+}
+
+impl std::fmt::Display for ReadFail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.err {
+            TmuxError::NoAnswer => f.write_str(&no_answer(Some(&self.word))),
+            TmuxError::Failed(said) => write!(f, "tmux {} failed: {said}", self.word),
+        }
+    }
+}
+
+/// The words for a tmux call killed at [`TMUX_WAIT`]: `tmux did not answer in 2 s`, or with the
+/// call's word (#2378) `tmux did not answer list-panes in 2 s`.
+fn no_answer(word: Option<&str>) -> String {
+    let s = TMUX_WAIT.as_secs();
+    match word {
+        Some(w) => format!("tmux did not answer {w} in {s} s"),
+        None => format!("tmux did not answer in {s} s"),
+    }
+}
+
+/// The command word of a tmux call's args: the first, empty for none.
+fn call_word<S: AsRef<str>>(args: &[S]) -> &str {
+    args.first().map_or("", <S as AsRef<str>>::as_ref)
 }
 
 /// A caller whose own error is text takes [`TmuxError`]'s Display.
@@ -264,8 +296,7 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
     cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
     let g = bounded(cmd, ErrOut::Piped).map_err(|_| no_tmux())?;
     let Some(ran) = ended(g, Instant::now() + TMUX_WAIT) else {
-        let word = args.first().map_or("", <S as AsRef<str>>::as_ref);
-        log(&format!("tmux {word} did not answer in {} s, killed", TMUX_WAIT.as_secs()));
+        log(&format!("{}, killed", no_answer(Some(call_word(args)))));
         return Err(TmuxError::NoAnswer);
     };
     Ok(ran)
@@ -1212,7 +1243,20 @@ pub fn git_facts(path: &str) -> (String, String, String) {
     fleet::scan(&[path.to_string()]).facts.remove(path).unwrap_or_default()
 }
 
+/// How long a refetched dir's facts live at least: what a repo whose scan is
+/// quick waits between two scans.
 const GIT_TTL: Duration = Duration::from_secs(10);
+
+/// A dir is scanned again this many times as long as its last scan took, when
+/// that is past [`GIT_TTL`]: a scan of 4.5 s (three full-tree git steps of
+/// about 1.5 s on a Windows drive under WSL) waits 18 s, so git is busy a fifth
+/// of the time for it rather than a third. Under 2.5 s nothing changes.
+const GIT_SCAN_K: u32 = 4;
+
+/// The longest a refetched dir's facts live: its counts are then at most this,
+/// plus a tick, plus the next scan's own time, plus one more tick old (a scan
+/// past [`GIT_WAIT`] lands for the next read), about 31 s for a scan of 9 s.
+const GIT_TTL_MAX: Duration = Duration::from_secs(20);
 
 /// #492: a pane changing state refetches its dir, but not twice inside this
 /// gap. The flip waits for the gap to pass, so a burst of flips costs one fetch.
@@ -1228,10 +1272,14 @@ const GIT_WAIT: Duration = Duration::from_secs(1);
 /// test's fake. Shared with the thread the scans run on.
 type GitScan = Arc<dyn Fn(&[String]) -> HashMap<String, fleet::Facts> + Send + Sync>;
 
+/// [`GitCache`]'s `landed`: each dir's facts and scan time, and the condvar that wakes a read.
+type Landed = Arc<(Mutex<HashMap<String, (fleet::Facts, Duration)>>, Condvar)>;
+
 struct GitEntry {
     at: Instant,
-    /// when the entry expires: [`GIT_TTL`] after a refetch, a spread of
-    /// 2 s to [`GIT_TTL`] for a dir seen the first time (see [`first_life`])
+    /// when the entry expires: [`git_life`] of its scan's time after a
+    /// refetch, a spread of 2 s to [`GIT_TTL`] for a dir seen the first time
+    /// (see [`first_life`])
     due: Instant,
     /// a pane here changed state since `at`
     flip: bool,
@@ -1248,13 +1296,14 @@ struct GitCache {
     firsts: u64,
     /// dirs whose scan has started and not been taken from `landed` yet
     flight: HashSet<String>,
-    /// facts the scan threads found, by path, until a read takes them; the
-    /// condvar wakes a read waiting on them
-    landed: Arc<(Mutex<HashMap<String, fleet::Facts>>, Condvar)>,
+    /// facts the scan threads found, and how long each dir's scan took, by
+    /// path, until a read takes them; the condvar wakes a read waiting on them
+    landed: Landed,
 }
 
 thread_local! {
-    /// Five git forks per repo are worth paying every 10 s, not every tick;
+    /// Five git forks per repo are worth paying every 10 s, not every tick, and
+    /// less often for a repo whose scan is slow ([`git_life`]);
     /// a pane changing state is when its diff most likely moved, so it refetches.
     static GIT: std::cell::RefCell<GitCache> = std::cell::RefCell::default();
 }
@@ -1271,6 +1320,12 @@ fn first_life(path: &str, n: u64) -> Duration {
     GIT_TTL / 5 * (1 + (h.finish() % 5) as u32)
 }
 
+/// How long the facts of a dir live after a refetch whose scan took `took`:
+/// [`GIT_SCAN_K`] times that, at least [`GIT_TTL`] and at most [`GIT_TTL_MAX`].
+fn git_life(took: Duration) -> Duration {
+    (took * GIT_SCAN_K).clamp(GIT_TTL, GIT_TTL_MAX)
+}
+
 /// `dirs` is each pane's work dir candidates, in `ps` order.
 fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
     // the tree each pane works in (#253, #452, #1343)
@@ -1280,10 +1335,13 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
 }
 
 /// [`fill_git`] at time `now`, asking `scan` for the dirs that need facts. An
-/// entry is refetched when it is past its `due`, or when a pane in it changed
-/// state and the entry is at least [`GIT_FLIP_GAP`] old. Nothing else is
-/// refetched, so no entry is older than [`GIT_TTL`] plus one tick plus the time
-/// its refresh scan takes: an entry stays until that scan lands. gitsafe's git
+/// entry is refetched when it is past its `due`, [`git_life`] of its last
+/// scan's time, or when a pane in it changed state and the entry is at least
+/// [`GIT_FLIP_GAP`] old, however slow its scan. The new life starts at the read
+/// that takes the landing, its `now`, not when the scan lands. Nothing else
+/// is refetched, so no entry is older than [`GIT_TTL_MAX`] plus two ticks plus
+/// the time its refresh scan takes: an entry stays until that scan lands, at
+/// the next read when it runs past [`GIT_WAIT`]. gitsafe's git
 /// has no time limit, so a git that hangs keeps the old facts on the row for
 /// as long as it hangs, with nothing to mark them.
 ///
@@ -1321,8 +1379,11 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
         // read, and one per dir across reads
         std::thread::spawn(move || {
             fleet::par_map(&todo, |d| {
+                // this dir's own scan: not the wait for a slot, nor the read's
+                let t = Instant::now();
                 let facts = scan(std::slice::from_ref(d)).remove(d).unwrap_or_default();
-                landed.0.lock().unwrap().insert(d.clone(), facts);
+                let took = t.elapsed();
+                landed.0.lock().unwrap().insert(d.clone(), (facts, took));
                 landed.1.notify_all();
             });
         });
@@ -1339,15 +1400,16 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
             }
             got = cv.wait_timeout(got, left).unwrap().0;
         }
-        let mut found: Vec<(String, fleet::Facts)> = std::mem::take(&mut *got).into_iter().collect();
+        let mut found: Vec<(String, (fleet::Facts, Duration))> = std::mem::take(&mut *got).into_iter().collect();
         // in path order, as the jitter's salt counts arrivals
         found.sort();
         found
     };
-    for (d, facts) in found {
+    for (d, (facts, took)) in found {
         c.flight.remove(&d);
+        // the life starts now, at this read, not when the scan landed (see above)
         let life = if c.facts.contains_key(&d) {
-            GIT_TTL
+            git_life(took)
         } else {
             c.firsts += 1;
             first_life(&d, c.firsts)
@@ -1621,13 +1683,18 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 
 /// `None` when the list-panes call itself failed: no tmux, not "no agents".
 pub fn list_panes() -> Option<Vec<Pane>> {
-    list_fleet().map(|(ps, _)| ps)
+    list_fleet().ok().map(|(ps, _)| ps)
 }
 
 /// `list_panes`, plus every tmux session name off the same read, agents or
-/// not: a session always holds a pane, so these are all of them.
-pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
-    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
+/// not: a session always holds a pane, so these are all of them. A list-panes call that
+/// fails gives the [`ReadFail`] that names it, its word off the call's own argv (#2378).
+pub fn list_fleet() -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
+    let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
+    let out = tmux_said(&args).map_err(|err| ReadFail {
+        word: call_word(&args).into(),
+        err,
+    })?;
     let mut sessions = std::collections::BTreeSet::new();
     let mut procs_t = None;
     let (mut ps, mut dirs) = (vec![], vec![]);
@@ -1661,7 +1728,7 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
     agents::flush();
     fill_git(&mut ps, &dirs);
     ps.sort_by_key(|p| p.state);
-    Some((ps, sessions))
+    Ok((ps, sessions))
 }
 
 /// What [`row_pane`] returns: the Pane and what found the agent.
@@ -3083,6 +3150,69 @@ mod tests {
         let n = calls.lock().unwrap().get("/r/slow").copied();
         let _ = go.0.send(());
         assert_eq!((n, ps[0].pm.as_str()), (Some(1), fleet::GIT_SLOW));
+    }
+
+    /// A dir is scanned again [`GIT_SCAN_K`] times as long as its scan took,
+    /// never sooner than [`GIT_TTL`] and never later than [`GIT_TTL_MAX`].
+    #[test]
+    fn git_life_stretches_with_the_scan_and_is_capped() {
+        let ms = Duration::from_millis;
+        let lives = [10, 2_500, 4_500, 10_000].map(|m| git_life(ms(m)));
+        assert_eq!(lives, [GIT_TTL, GIT_TTL, ms(18_000), GIT_TTL_MAX]);
+    }
+
+    /// A fake scan that answers each path as [`counted`] does, except `/r/slow`,
+    /// which takes 3 s first, and counts the calls for each path.
+    fn sleepy(calls: &Arc<Mutex<HashMap<String, usize>>>) -> GitScan {
+        let calls = Arc::clone(calls);
+        Arc::new(move |m: &[String]| {
+            for d in m {
+                *calls.lock().unwrap().entry(d.clone()).or_default() += 1;
+                if d == "/r/slow" {
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            }
+            m.iter().map(|d| (d.clone(), ("loc".into(), "clean".into(), d.clone()))).collect()
+        })
+    }
+
+    /// Waits until the scan of `d` has landed, at most 10 s.
+    fn landed_mark(c: &GitCache, d: &str) {
+        let (lock, cv) = &*c.landed;
+        let (g, t) = cv
+            .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(10), |m| !m.contains_key(d))
+            .unwrap();
+        drop(g);
+        assert!(!t.timed_out(), "the scan of {d} never landed");
+    }
+
+    /// A dir whose scan took 3 s is scanned again 12 s after it landed, not 10;
+    /// a quick dir scanned in the same read is back at 10 s, as its own scan
+    /// is what counts, and the slow one is back before 20 s.
+    #[test]
+    fn git_a_slow_scan_comes_back_later() {
+        let dirs = vec!["/r/fast".to_string(), "/r/slow".to_string()];
+        let ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
+        let calls = Arc::new(Mutex::new(HashMap::new()));
+        let scan = sleepy(&calls);
+        let count = |d: &str| calls.lock().unwrap().get(d).copied().unwrap_or(0);
+        let t0 = Instant::now();
+        // first sight of both: fast lands in the read, slow at a later one
+        let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, t0, &scan);
+        landed_mark(&c, "/r/slow");
+        let (mut c, ps) = read_bounded(c, ps, &dirs, t0, &scan);
+        // both refetched in one read: these lives are the ones under test
+        let t1 = t0 + Duration::from_millis(1);
+        dirs.iter().for_each(|d| c.facts.get_mut(d).unwrap().due = t1);
+        let (c, ps) = read_bounded(c, ps, &dirs, t1, &scan);
+        landed_mark(&c, "/r/slow");
+        let (c, ps) = read_bounded(c, ps, &dirs, t1, &scan);
+        assert_eq!((count("/r/fast"), count("/r/slow")), (2, 2));
+        let (c, ps) = read_bounded(c, ps, &dirs, t1 + Duration::from_secs(11), &scan);
+        assert_eq!((count("/r/fast"), count("/r/slow")), (3, 2), "at 11 s: fast again, slow not yet");
+        let (c, _) = read_bounded(c, ps, &dirs, t1 + GIT_TTL * 2, &scan);
+        assert_eq!(count("/r/slow"), 3, "the slow dir is back by 20 s");
+        landed_mark(&c, "/r/slow");
     }
 
     /// A fake `/proc`: `kids` maps pid to one `children` string per task.

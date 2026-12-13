@@ -418,6 +418,7 @@ fn footer_at(note: &str, w: u16) -> String {
         stale: None,
         lost: false,
         never: false,
+        cause: None,
         list: None,
         confirm: None,
     };

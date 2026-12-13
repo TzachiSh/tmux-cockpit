@@ -4,6 +4,7 @@
 //! No tmux and no sleep: every instant is an offset from one `Instant::now()`.
 use cockpit_tui::board::{self, Ask, Gone, Inbox, Job, Kind, PUSH_GAP, Pace, Reads, Sched};
 use cockpit_tui::board::{Snapshot, TICK, Turn, Want};
+use cockpit_tui::data::{ReadFail, TmuxError};
 use ratatui::layout::Rect;
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -298,16 +299,49 @@ fn a_new_size_then_its_wakes_recapture_once() {
 }
 
 fn snap(fresh: bool, ok: bool, took: u64) -> Snapshot {
+    let fail = (!ok).then(|| failed("list-panes", TmuxError::NoAnswer));
+    Snapshot {
+        took: ms(took),
+        ..snap_of(fresh, fail)
+    }
+}
+
+fn snap_of(fresh: bool, fail: Option<ReadFail>) -> Snapshot {
     let (panes, pvs, sessions) = (vec![], vec![], BTreeSet::new());
     Snapshot {
         panes,
         pvs,
-        took: ms(took),
-        ok,
+        took: ms(40),
+        fail,
         sessions,
         fresh,
         unread: None,
     }
+}
+
+fn failed(word: &str, err: TmuxError) -> ReadFail {
+    ReadFail { word: word.into(), err }
+}
+
+/// #2378: the reads keep how the newest fetch failed, for the lost card to name. A capture reads
+/// no tmux list and changes nothing; of fetches drained together the newest counts; a good
+/// read clears it.
+#[test]
+fn the_newest_fetch_s_fail_is_kept_and_a_good_read_clears_it() {
+    let t = Instant::now();
+    let mut reads = Reads::new(t);
+    let gone = || failed("list-panes", TmuxError::Failed("no server running on /t/s".into()));
+    board::drain(snap_of(true, None), std::iter::empty(), &mut reads, t);
+    board::drain(snap_of(false, Some(gone())), std::iter::empty(), &mut reads, t + ms(10));
+    assert_eq!(reads.fail, None, "a capture after a good fetch");
+    board::drain(snap_of(true, Some(gone())), std::iter::empty(), &mut reads, t + ms(20));
+    assert_eq!(reads.fail, Some(gone()));
+    let late = failed("list-panes", TmuxError::NoAnswer);
+    let rest = [snap_of(true, Some(late.clone()))].into_iter();
+    board::drain(snap_of(true, Some(gone())), rest, &mut reads, t + ms(30));
+    assert_eq!(reads.fail, Some(late), "the newest of two fetches");
+    board::drain(snap_of(true, None), std::iter::empty(), &mut reads, t + ms(40));
+    assert_eq!(reads.fail, None, "a good read clears it");
 }
 
 #[test]

@@ -3730,12 +3730,16 @@ that is hung when a read starts fails it at 2 s, and the reader is free for the
 next one. The tile previews, which the same worker reads right after the panes,
 wait the same 2 s (#2369): a preview call past it is killed, its tiles show a
 failed capture for that read, and the worker is free for the next one. After
-30 s or three consecutive failures this card covers the grid; `^L` asks again:
+30 s or three consecutive failures this card covers the grid; `^L` asks again.
+It names the tmux call the newest read failed on (#2378): `tmux did not answer
+list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
+<tmux's words>` when tmux refused it or could not be reached. While a read hangs
+and none has failed since the last good one, it says `tmux is not answering`:
 
 ```
 ╭ board · stale 34s ─────────────────────────────────────────╮
 │                                                            │
-│ tmux is not answering                                      │
+│ tmux did not answer list-panes in 2 s                      │
 │                                                            │
 │ last good read 34s ago · the server may have exited.       │
 │ the tiles below are from that read.                        │
@@ -3745,12 +3749,14 @@ failed capture for that read, and the worker is free for the next one. After
 
 When no read has worked since the board opened, there is no age and no tile
 to vouch for. The card comes as soon as the first read fails, at 2 s for a hung
-tmux, or after 3 s if the read hangs elsewhere, and says only that:
+tmux, or after 3 s if the read hangs elsewhere, and says only that, after the
+same cause:
 
 ```
 ╭ board ─────────────────────────────────────────────────────╮
 │                                                            │
-│ tmux is not answering · no read has worked yet.            │
+│ tmux list-panes failed: error connecting to <socket> (No   │
+│ such file or directory) · no read has worked yet.          │
 │                                                            │
 ╰ ^L retry   q close ────────────────────────────────────────╯
 ```
@@ -4908,13 +4914,28 @@ A folder in a repo whose git dir or common dir, as `rev-parse` printed them, doe
 not resolve reads `unresolved` (#2094), as after a worktree removed between the
 two reads. Which repo it is in, and whether it is a linked worktree, are then not
 known, so the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and
-no diff scan runs for it. The next read of the folder, within 10 s, looks again.
+no diff scan runs for it. The next read of the folder, within 10 s, or later for
+a slow repo (below), looks again.
 
 One slow repo holds up no read (#2363). A read waits up to 1 s (`GIT_WAIT`) for
 the git scans it starts. A folder whose scan is still running then keeps the
 facts it had; one with none yet reads `git slow`, with an empty `loc` and no
 branch cell. The scan is never killed: its facts land at a later read, and no
 second scan of that folder starts while it runs.
+
+A slow repo is scanned less often. A folder's facts are scanned again 10 s
+(`GIT_TTL`) after its scan lands, or 4 times as long as that scan took
+(`GIT_SCAN_K`) when that is longer, and at most 20 s (`GIT_TTL_MAX`). The time
+is that folder's own scan, not the read's. A scan of 4.5 s, three full-tree git
+steps of about 1.5 s on a Windows drive under WSL, waits 18 s, so git runs a
+fifth of the time for that repo rather than a third. On a Linux disk a scan
+takes well under 0.1 s, and the period stays 10 s. So the counts on a slow
+repo's row can be up to about 31 s old: up to 20 s before the next scan starts,
+a 1 s tick for a read to start it, that scan's own time (up to 9 s), and one
+more tick, as a scan that runs past `GIT_WAIT` lands for the next read. A pane
+changing state still scans its folder again once its facts are 3 s old,
+however slow the repo, so a slow repo whose agent flips every few seconds still
+scans back to back.
 
 Each tmux call waits at most 2 s (`TMUX_WAIT`, #2364), and a read makes at most
 T + 2 of them, T the tiles with rows on screen: one list-panes, then the
