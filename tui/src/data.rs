@@ -3117,7 +3117,7 @@ mod tests {
     /// panic past [`GIT_WAIT`] and a margin.
     fn read_bounded(mut c: GitCache, mut ps: Vec<Pane>, dirs: &[String], now: Instant, scan: &GitScan) -> (GitCache, Vec<Pane>) {
         let (tx, rx) = mpsc::channel();
-        let (dirs, scan) = (dirs.to_vec(), Arc::clone(scan));
+        let (dirs, scan) = (dirs.to_vec(), scan.clone());
         std::thread::spawn(move || {
             fill_git_at(&mut c, &mut ps, &dirs, now, &scan);
             let _ = tx.send((c, ps));
