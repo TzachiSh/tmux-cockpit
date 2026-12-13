@@ -1305,8 +1305,9 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
 
 /// [`fill_git`] at time `now`, asking `scan` for the dirs that need facts. An
 /// entry is refetched when it is past its `due`, [`git_life`] of its last
-/// scan's time after it landed, or when a pane in it changed state and the
-/// entry is at least [`GIT_FLIP_GAP`] old, however slow its scan. Nothing else
+/// scan's time, or when a pane in it changed state and the entry is at least
+/// [`GIT_FLIP_GAP`] old, however slow its scan. The new life starts at the read
+/// that takes the landing, its `now`, not when the scan lands. Nothing else
 /// is refetched, so no entry is older than [`GIT_TTL_MAX`] plus two ticks plus
 /// the time its refresh scan takes: an entry stays until that scan lands, at
 /// the next read when it runs past [`GIT_WAIT`]. gitsafe's git
@@ -1375,6 +1376,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     };
     for (d, (facts, took)) in found {
         c.flight.remove(&d);
+        // the life starts now, at this read, not when the scan landed (see above)
         let life = if c.facts.contains_key(&d) {
             git_life(took)
         } else {
