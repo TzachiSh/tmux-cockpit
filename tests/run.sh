@@ -25896,6 +25896,10 @@ AVNPEOF
 
 # av_tickn <log>: ticks + 1. The read sits anywhere in the logged argv: cockpit-tui puts -u first.
 av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
+# av_said <text>: how many times the poller has said <text> in the server's message log (#296).
+# Here, above every block that counts with it: par.sh writes each function into a shard in source
+# order, so one defined below a block is not there yet when that block runs.
+av_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c "cannot poll: $1"; }
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
 }
@@ -27554,7 +27558,6 @@ av_err() {                    # av_err <PATH dir> <fixture> [env...] -> @cockpit
 }
 is "no claude: the reason is recorded" "no claude on PATH" "$(av_err "$AVE2" blocked.json)"
 # The record has a reader: a new reason is said once in the message log (#296).
-av_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c "cannot poll: $1"; }
 is "and is said in a message" "1" "$(av_said 'no claude on PATH')"
 av_err "$AVE2" blocked.json >/dev/null
 is "and a poll failing the same way says nothing more" "1" "$(av_said 'no claude on PATH')"
