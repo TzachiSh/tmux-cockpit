@@ -837,9 +837,10 @@ its `poller` row while it is set, and points here (#1738).
   (#2356). A poller that does not know what the option holds cannot take its message on, so it
   does not start. It says so in a message each time, as it cannot tell that the option holds it
   already, and gives tmux's words on stderr. `cockpit-tui poll --once` stops the same way.
-- `tmux gave the poller no panes`: a tick's `list-panes` failed or listed no pane (#2356):
-  tmux answered, as its server goes. The poller ends, as it did before #2356, now says so once
-  in a message and gives tmux's words on stderr. When the tmux server is gone, nothing is written.
+- `tmux gave the poller no panes`: a tick's `list-panes` failed, other than giving no answer in
+  2 s, or listed no pane (#2356). The poller ends, as it did before #2356, now says so once in a
+  message and gives the failure on stderr: tmux's words, how tmux exited, or that tmux is not
+  reachable. When the tmux server is gone, nothing is written.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its

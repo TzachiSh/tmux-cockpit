@@ -179,9 +179,9 @@ impl Tick {
     /// [`Tick::scan`], or what [`Tick::run`] returns when tmux gave no panes, after it says why on
     /// stderr. A list-panes with no answer in TMUX_WAIT (data.rs) ends the tick only (#2372): the
     /// poller keeps its slot and wake and lists again at its next tick or poke. It writes E_LATE
-    /// ([`Tick::err`]) while the last good scan was serious, as for any read error (#2272). An
-    /// answer with no panes, tmux's words as its server goes or a listing of none, ends the poller
-    /// with E_PANES, which outlives it: its release leaves E_PANES (#2356).
+    /// ([`Tick::err`]) while the last good scan was serious, as for any read error (#2272). Any
+    /// other failure ([`TmuxError::Failed`]) or a listing of none ends the poller with E_PANES,
+    /// which outlives it: its release leaves E_PANES (#2356).
     fn panes(&mut self) -> Result<Scan, bool> {
         match self.scan() {
             Ok(s) => {
