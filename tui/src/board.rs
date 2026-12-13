@@ -3874,7 +3874,7 @@ fn run_raw(argv: &[String], args: &[String]) -> Option<(Vec<u8>, bool)> {
 /// One pane's preview on `argv`, as [`crate::data::preview`] takes it on `$COCKPIT_TMUX`:
 /// `None` when tmux failed the capture, `Err` when tmux gave no answer
 /// ([`crate::data::tmux_ran`]).
-fn preview_on(argv: &[String], id: &str, n: usize) -> Result<Option<String>, String> {
+fn preview_on(argv: &[String], id: &str, n: usize) -> Result<Option<String>, crate::data::TmuxError> {
     if n == 0 {
         return Ok(Some(String::new()));
     }
