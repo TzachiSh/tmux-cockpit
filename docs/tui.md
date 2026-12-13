@@ -4906,13 +4906,27 @@ A folder in a repo whose git dir or common dir, as `rev-parse` printed them, doe
 not resolve reads `unresolved` (#2094), as after a worktree removed between the
 two reads. Which repo it is in, and whether it is a linked worktree, are then not
 known, so the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and
-no diff scan runs for it. The next read of the folder, within 10 s, looks again.
+no diff scan runs for it. The next read of the folder, within 10 s, or later for
+a slow repo (below), looks again.
 
 One slow repo holds up no read (#2363). A read waits up to 1 s (`GIT_WAIT`) for
 the git scans it starts. A folder whose scan is still running then keeps the
 facts it had; one with none yet reads `git slow`, with an empty `loc` and no
 branch cell. The scan is never killed: its facts land at a later read, and no
 second scan of that folder starts while it runs.
+
+A slow repo is scanned less often. A folder's facts are scanned again 10 s
+(`GIT_TTL`) after its scan lands, or 4 times as long as that scan took
+(`GIT_SCAN_K`) when that is longer, and at most 20 s (`GIT_TTL_MAX`). The time
+is that folder's own scan, not the read's. A scan of 4.5 s, three full-tree git
+steps of about 1.5 s on a Windows drive under WSL, waits 18 s, so git runs a
+fifth of the time for that repo rather than a third. On a Linux disk a scan
+takes well under 0.1 s, and the period stays 10 s. So the counts on a slow
+repo's row can be up to about 30 s old: up to 20 s before the next scan starts,
+a 1 s tick, and that scan's own time, up to 9 s for 30 s. A pane changing state
+still scans its folder again once its facts are 3 s old, however slow the
+repo, so a slow repo whose agent flips every few seconds still scans back to
+back.
 
 Each tmux call waits at most 2 s (`TMUX_WAIT`, #2364), and a read makes at most
 T + 2 of them, T the tiles with rows on screen: one list-panes, then the
