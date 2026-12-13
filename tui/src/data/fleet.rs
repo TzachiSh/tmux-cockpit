@@ -92,7 +92,7 @@ fn workers(n: usize) -> usize {
 }
 
 /// `f` over `items` on up to `PARALLEL` threads, results in item order.
-pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
     std::thread::scope(|s| {
@@ -132,6 +132,10 @@ pub fn scan(paths: &[String]) -> Scan {
     Scan { facts, stats: roots.len() }
 }
 
+/// A folder [`locate_then_count`] placed in a repo, waiting for its count: the
+/// folder, where it is, its root and git dir, and how long its rev-parse took.
+type Placed<'a> = (&'a str, Located, (String, String), Duration);
+
 /// The facts of each of `dirs`, handed to `land` as they come, on up to
 /// `PARALLEL` threads. `locate` (rev-parse, [`probe`]) runs for every folder
 /// before `count` (the diff scan, [`stat_of`]) runs for any, so a slow count
@@ -147,7 +151,7 @@ where
 {
     let next = AtomicUsize::new(0);
     // folders placed in a repo, waiting for their count, in the order placed
-    let counts: Mutex<VecDeque<(&str, Located, Duration)>> = Mutex::new(VecDeque::new());
+    let counts: Mutex<VecDeque<Placed>> = Mutex::new(VecDeque::new());
     std::thread::scope(|s| {
         for _ in 0..workers(dirs.len()) {
             s.spawn(|| {
@@ -158,19 +162,20 @@ where
                         let t = Instant::now();
                         let at = locate(d);
                         let took = t.elapsed();
-                        if at.repo().is_none() {
-                            land(d, Landing::Done(at.facts(""), took));
-                        } else {
-                            land(d, Landing::Loc(at.facts(GIT_SLOW)));
-                            counts.lock().unwrap().push_back((d, at, took));
+                        match at.repo().map(|(root, gitdir)| (root.to_owned(), gitdir.to_owned())) {
+                            None => land(d, Landing::Done(at.facts(""), took)),
+                            Some(repo) => {
+                                land(d, Landing::Loc(at.facts(GIT_SLOW)));
+                                counts.lock().unwrap().push_back((d, at, repo, took));
+                            }
                         }
                         continue;
                     }
-                    let Some((d, at, took)) = counts.lock().unwrap().pop_front() else {
+                    let Some((d, at, (root, gitdir), took)) = counts.lock().unwrap().pop_front() else {
                         break;
                     };
                     let t = Instant::now();
-                    let pm = at.repo().map(|(root, gitdir)| count(root, gitdir)).unwrap_or_default();
+                    let pm = count(&root, &gitdir);
                     land(d, Landing::Done(at.facts(&pm), took + t.elapsed()));
                 }
             });
