@@ -1,6 +1,6 @@
 //! A pane's agent state and the bar's sums that follow it (#2112, #174, #222, #448): the one
 //! guarded tmux call that writes `@panestate` and its ask, stamp and counts, and wakes every
-//! board in the same call. The poller ([`crate::poll`]) writes each pane it owns through [`poll`].
+//! board in the same call. The poller ([`crate::poll`]) writes each pane it owns through [`poll()`].
 //!
 //! scripts/agent-state builds the same call for the hook verbs and the requests until #2112's S3
 //! moves each of them here. Until then the formats, put's clause, the sums and the wake are in both
@@ -244,7 +244,7 @@ pub fn write(pane: &str, st: State) {
 }
 
 /// The poller's write of `st` on `pane`, with its ask for NeedsInput: the ask in a call of its
-/// own after a read of what the pane holds, so an unchanged ask writes nothing, then [`write`]. A
+/// own after a read of what the pane holds, so an unchanged ask writes nothing, then [`write()`]. A
 /// read of the ask that fails writes no ask, as nothing says what the pane holds, and comes back as
 /// the error after the state's write, for the tick to say (#2112).
 pub fn poll(pane: &str, st: State, ask: Option<&str>) -> Result<(), TmuxError> {
