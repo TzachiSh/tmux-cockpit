@@ -25900,6 +25900,11 @@ av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
 # Here, above every block that counts with it: par.sh writes each function into a shard in source
 # order, so one defined below a block is not there yet when that block runs.
 av_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c "cannot poll: $1"; }
+# av_sent <log> <text>: how many times a poller whose tmux calls a shim logs in <log> has sent the
+# message that says <text>, as err_say sends it. show-messages keeps a shown message's text only
+# when a client shows it, and a block with no client attached logs it only as a command line,
+# which av_said leaves out.
+av_sent() { grep -cF -- "display-message -l tmux-cockpit: the agent view cannot poll: $2" "$1"; }
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
 }
@@ -26539,12 +26544,12 @@ chmod +x "$AVREC/askfail2/tmux"
 AVE="tmux did not give the poller a pane's ask"
 av_tm set-option -pu -t "$AVP" @panestate \; set-option -pu -t "$AVP" @panestate_msg \; \
     set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_bg_poll 1
-AVS0=$(av_said "$AVE")
+AVS0=$(av_sent "$AVREC/askfail2.log" "$AVE")
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/askfail2:$AVBIN:$PATH" AV_JSON="$AVF/blocked.json" \
     "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVAP=$!; AVAPS=$(pid_start "$AVAP")
 av_wait '[ "$(av_tickn "$AVREC/askfail2.log")" -ge 3 ]' && AVR=yes || AVR=no
-AVH="$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVE") - AVS0))"
+AVH="$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_sent "$AVREC/askfail2.log" "$AVE") - AVS0))"
 pid_sig TERM "$AVAP" "$AVAPS" >/dev/null
 av_wait "av_gone $AVAP" || av_kill "$AVAP"; wait "$AVAP" 2>/dev/null
 is "#2112: a poller whose ask read fails at two ticks says E_ASK once and still holds it" \
