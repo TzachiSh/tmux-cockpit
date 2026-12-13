@@ -205,7 +205,7 @@ impl Tick {
     /// The panes of this dir, or why tmux gave none: its words, or that it listed none. A view mark
     /// or a foreground mark on a pane that runs no agent goes, and so does a job on a pane that
     /// runs no claude.
-    fn scan(&self) -> Result<Scan, TmuxError> {
+    fn scan(&mut self) -> Result<Scan, TmuxError> {
         let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", &self.fmt])?;
         let mut s = Scan::default();
         let mut seen = false;
@@ -268,7 +268,7 @@ impl Tick {
     /// foreground mark whose title is no agent list goes to pend while it holds a job or its title
     /// moved: its screen may be mid-redraw. A job whose pane shows no marker and is not read again
     /// goes. When the call fails, skip, and serious if any of these panes holds a job.
-    fn bind(&self, s: &mut Scan) {
+    fn bind(&mut self, s: &mut Scan) {
         if s.cl.is_empty() {
             return;
         }
