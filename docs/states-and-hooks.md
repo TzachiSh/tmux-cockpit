@@ -178,6 +178,11 @@ shim's one tmux call, with a context figure or without one: a run whose name the
 that one call, and a new name or a name gone adds one more, its set or its unset. A payload with
 no context figure yet, as early in a session, still writes the name and draws no status line.
 
+No cockpit hook names a session, so the title is Claude Code's own: the name given with
+`--name` or `/rename`, else the title Claude Code generates from the first prompt
+(https://code.claude.com/docs/en/sessions, "Name your sessions"). A session that cockpit's hook
+titled with `sessionTitle` (#2365, since removed) keeps that name until the user runs `/rename`.
+
 The page says when the name can change on the pane: "Your script runs once when a session starts,
 including when you resume one", then again when a new assistant message arrives, when `/compact`
 finishes and on its other triggers, and "Claude Code debounces updates at 300ms" ("When the status
