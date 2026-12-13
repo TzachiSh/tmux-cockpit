@@ -26008,6 +26008,10 @@ av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
         'exec -a claude bash' >/dev/null 2>&1
     "$TMUX_REAL" -L "$AV" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
     "$TMUX_REAL" -L "$AV" set-environment -g PATH "$AVBIN:$PATH" >/dev/null 2>&1
+    # show-messages keeps message-limit entries, 1000 by default, and logs each command as one. A
+    # row that counts a message (av_said) needs the older ones kept: with the cap reached, a new
+    # message pushes the oldest out and the count stays (#2356).
+    "$TMUX_REAL" -L "$AV" set-option -s message-limit 100000 >/dev/null 2>&1
     AVT="$SOCKDIR/$AV,0,0"
     AVP=$("$TMUX_REAL" -L "$AV" list-panes -t t -F '#{pane_id}')
 }
@@ -27691,6 +27695,57 @@ is "#2364: a wake whose server pid read answers no pid leaves @cockpit_poll_err 
    "$(av_tm show-option -gqv @cockpit_poll_err)|$AVPWO"
 av_tm set-option -gu @cockpit_poll_err
 unset AVPWO
+# #2356: two faults the poller once left unsaid. A start whose read of @cockpit_poll_err fails
+# makes no claim, so no call names the slot; it writes and says why, and exits 0. A tick whose
+# list-panes fails, or lists no pane, ends the poller, which writes and says why, lets go of its
+# slot, and leaves the text for the next poller. The first tmux logs its calls and fails that
+# read; the second fails list-panes, and the third answers it with no pane.
+AVHF=$(mktmpd)
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s
+case "$*" in *show-options*@cockpit_poll_err) echo no option >&2; exit 1 ;; esac
+exec %s "$@"\n' "$(tq "$AVHF/calls")" "$(tq "$TMUX_REAL")" > "$AVHF/held"
+printf '#!/bin/sh\ncase " $* " in *" list-panes "*) echo no panes here >&2; exit 1 ;; esac
+exec %s "$@"\n' "$(tq "$TMUX_REAL")" > "$AVHF/fail"
+printf '#!/bin/sh\ncase " $* " in *" list-panes "*) exit 0 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVHF/none"
+chmod +x "$AVHF/held" "$AVHF/fail" "$AVHF/none"
+AVEH="tmux did not give the poller @cockpit_poll_err"
+AVEP="tmux gave the poller no panes"
+av_nopoll() {                 # <tmux> <text>: a poller on it, "<rc>|<slot>|<option>|<said>|<stderr>"
+    local n0 o rc
+    av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+    n0=$(av_said "$2")
+    o=$(env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$1" \
+        timeout 5 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null 2>&1); rc=$?
+    printf '%s|%s|%s|%s|%s' "$rc" "$(av_tm show-option -gqv @cockpit_poll_pid)" \
+        "$(av_tm show-option -gqv @cockpit_poll_err)" "$(($(av_said "$2") - n0))" "$o"
+}
+is "#2356: a start whose read of @cockpit_poll_err fails exits 0 with no claim, and writes and says why" \
+   "0||$AVEH|1|cockpit-tui poll: tmux gave no @cockpit_poll_err: no option|0" \
+   "$(av_nopoll "$AVHF/held" "$AVEH")|$(grep -c @cockpit_poll_pid "$AVHF/calls")"
+is "#2356: a tick whose list-panes fails ends the poller: it says why, frees the slot, leaves the text" \
+   "0||$AVEP|1|cockpit-tui poll: cannot list the panes: no panes here" \
+   "$(av_nopoll "$AVHF/fail" "$AVEP")"
+is "#2356: ...and so does a tick whose list-panes lists no pane" \
+   "0||$AVEP|1|cockpit-tui poll: cannot list the panes: tmux listed no pane" \
+   "$(av_nopoll "$AVHF/none" "$AVEP")"
+# #2356: a later poller that starts well takes either text back once its slot and wake are made,
+# before its first tick, whose claude read it waits for.
+for avnt in "$AVEP" "$AVEH"; do
+    : > "$AVHF/claude.log"
+    av_tm set-option -g @cockpit_poll_err "$avnt" \; set-option -gu @cockpit_poll_pid
+    env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" \
+        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    AVCP=$!; AVCPS=$(pid_start "$AVCP")
+    av_wait '[ "$(wc -l < "$AVHF/claude.log")" -ge 1 ]' && AVR=yes || AVR=no
+    AVUC=$(av_tm show-option -gqv @cockpit_poll_err)
+    pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
+    av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
+    is "#2356: a later poller that starts well takes [$avnt] back" "yes|" "$AVR|$AVUC"
+done
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+unset -f av_nopoll
+unset AVHF AVEH AVEP avnt AVR AVUC
 # #2255: poll.rs's err is the one rule for the poller's texts, from its start and from its tick
 # (tui/src/poll/tick.rs). Each entry gets the same cases: its own text held, another writer's
 # text held, and none. With its own held it writes nothing and says nothing;
