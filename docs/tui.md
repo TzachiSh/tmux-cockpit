@@ -4930,13 +4930,15 @@ that folder starts while it runs.
 A diff scan works on a copy of the repo's index in a private folder under
 `TMPDIR`, `cockpit-tui-idx.<pid>.<hex>`, and removes it when the scan ends. An
 exit that leaves a scan running removes that folder too (#2387): the board's `q`,
-SIGHUP, SIGTERM, the tty hangup watch, a panic, the end of `--json` and
-`--rows`, and a stdout they cannot write to. The SIGHUP and SIGTERM handler does
-it with async-signal-safe calls only. The git still running then finds its
-folder gone, and that count is lost. Up to 64 scans hold a place for this; past
-that a scan still runs, and tui.log says its folder stays on an exit. Whatever
-stays (that, a SIGKILL, a SIGINT) is removed by a later cockpit-tui's first
-scan once it is an hour old.
+the board's SIGHUP and SIGTERM, the tty hangup watch, a panic, the end of
+`--json` and `--rows`, and a stdout they cannot write to. Only the board sets a
+SIGHUP and SIGTERM handler, and it does this with async-signal-safe calls only.
+The git still running then finds its folder gone, and that count is lost. Up to
+64 scans hold a place for this; past that a scan still runs, and tui.log says
+its folder stays on an exit. Whatever stays is removed by a later cockpit-tui's
+first scan once it is an hour old: that, a SIGKILL, a SIGINT, and a SIGHUP or
+SIGTERM to `--json`, `--rows`, `info` or `diffstat`, which keep the default
+action.
 
 A slow repo is scanned less often. A folder's facts are scanned again 10 s
 (`GIT_TTL`) after its scan lands, or 4 times as long as that scan took

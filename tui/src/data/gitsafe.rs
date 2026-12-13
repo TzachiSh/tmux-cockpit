@@ -272,8 +272,11 @@ const OLD_PS: &str = "cockpit-tui-ps.";
 /// symlink the copy wrote through. This one is mkdir'd 0700 under a name no
 /// one can guess, never reused. Drop removes it on a return and on an unwind.
 /// An exit skips Drop, so while the dir lives it also holds a slot of
-/// [`STATE`], and [`drop_in_flight`] removes it on every exit (#2387). What a
-/// SIGKILL, a SIGINT or a full table leaves, [`sweep_stale`] takes.
+/// [`STATE`], and [`drop_in_flight`] removes it on each exit that runs code
+/// (#2387). What a SIGKILL, a SIGINT, a full table, or a SIGHUP or SIGTERM
+/// outside the board (only the board sets their handler, so `--json`,
+/// `--rows`, `info` and `diffstat` keep the default action) leaves,
+/// [`sweep_stale`] takes.
 struct Scratch {
     dir: PathBuf,
     /// Its slot in [`STATE`], or None when [`register`] gave none.
@@ -424,13 +427,13 @@ pub enum Caller {
     Thread,
 }
 
-/// The one exit sweep (#2387): every exit that skips Drop calls it, the board's
-/// `q` and the one-shot reads at main's end, the SIGHUP and SIGTERM handler, the
-/// hangup watch, `out`'s exits and the panic hook. It removes the dir of every
-/// scan still in flight, and no scratch dir is kept after it. The scan threads
-/// run on meanwhile; their git finds its dir gone and that count is lost. Never
-/// call it from a forked child's pre_exec: the child's copy of the table names
-/// the parent's live dirs.
+/// The one exit sweep (#2387): every exit that skips Drop and runs code calls
+/// it, the board's `q` and the one-shot reads at main's end, the board's SIGHUP
+/// and SIGTERM handler, the hangup watch, `out`'s exits and the panic hook. It
+/// removes the dir of every scan still in flight, and no scratch dir is kept
+/// after it. The scan threads run on meanwhile; their git finds its dir gone
+/// and that count is lost. Never call it from a forked child's pre_exec: the
+/// child's copy of the table names the parent's live dirs.
 ///
 /// On the signal path every call is async-signal-safe (signal-safety(7)):
 /// lock-free atomics, byte copies into a stack buffer, unlink, rmdir, errno and
