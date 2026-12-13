@@ -2269,8 +2269,9 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 /// the worktree name is cut to at least one character, then it goes, then the
 /// branch. Any other row's branch cell is `⑂branch`, and a row with no loc,
 /// `no repo`, [`facts::UNRESOLVED`] (#2094), or [`facts::GIT_SLOW`] (#2363) while
-/// rev-parse has not answered, has none. The facts come off `Pane`, filled on the fetch thread by
-/// `data::fleet`: nothing here forks.
+/// rev-parse has not answered, has none. A blank stat ([`facts::GIT_PENDING`], a
+/// first scan under `GIT_WAIT` old) takes no cell. The facts come off `Pane`,
+/// filled on the fetch thread by `data::fleet`: nothing here forks.
 pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'static>> {
     let g = &th.g;
     let stat = facts::stat_text(&p.loc, &p.pm);
@@ -2282,11 +2283,14 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
     let mut out: Vec<Span<'static>> = badge(p, th, left, seen).into_iter().collect();
     left -= out.iter().map(|s| s.content.width()).sum::<usize>();
     let fits = |t: &str, left: usize| t.width() < left;
-    if !fits(&stat, left) {
+    let left = if stat.is_empty() {
+        left
+    } else if fits(&stat, left) {
+        out.push(Span::styled(format!(" {stat}"), Style::new().fg(stat_c)));
+        left - stat.width() - 1
+    } else {
         return out;
-    }
-    let left = left - stat.width() - 1;
-    out.push(Span::styled(format!(" {stat}"), Style::new().fg(stat_c)));
+    };
     let br = facts::branch(&p.loc);
     if br.is_empty() {
         return out;
@@ -4214,7 +4218,8 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         if fresh {
             // an Err is a list-panes tmux failed; keep the last good tile list
             // rather than blanking the board on one failed read
-            match list_fleet() {
+            // the board waits for no git scan: the next read takes what lands
+            match list_fleet(Duration::ZERO) {
                 Ok(got) => ((panes, sessions), fail) = (got, None),
                 Err(e) => fail = Some(e),
             }

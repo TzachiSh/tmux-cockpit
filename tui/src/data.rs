@@ -219,8 +219,8 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
 }
 
 /// #2364: how long [`tmux_ran`] waits for tmux. tmux answers a list-panes in ms, the board shows
-/// "tmux is not answering" once a read has taken `HUNG` (board.rs), 3 s, and a read waits up to
-/// [`GIT_WAIT`], 1 s, for its git scans: 2 s here and `GIT_WAIT` fit under the card. Past 2 s
+/// "tmux is not answering" once a read has taken `HUNG` (board.rs), 3 s, and a one-shot read waits
+/// up to [`GIT_WAIT`], 1 s, for its git scans: 2 s here and `GIT_WAIT` fit under the card. Past 2 s
 /// the server is stuck, not slow.
 pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 
@@ -1255,17 +1255,20 @@ const GIT_SCAN_K: u32 = 4;
 
 /// The longest a refetched dir's facts live: its counts are then at most this,
 /// plus a tick, plus the next scan's own time, plus one more tick old (a scan
-/// past [`GIT_WAIT`] lands for the next read), about 31 s for a scan of 9 s.
+/// still running at a read lands for the next), about 31 s for a scan of 9 s.
 const GIT_TTL_MAX: Duration = Duration::from_secs(20);
 
 /// #492: a pane changing state refetches its dir, but not twice inside this
 /// gap. The flip waits for the gap to pass, so a burst of flips costs one fetch.
 const GIT_FLIP_GAP: Duration = Duration::from_secs(3);
 
-/// #2363: how long a read waits for the git scans it starts. A normal scan
-/// takes well under a second (gitsafe's `STALE`), and the board shows "tmux is
-/// not answering" once a read has taken `HUNG` (board.rs), 3 s: 1 s leaves the
-/// tmux part of the read 2 s. A scan still running then lands at a later read.
+/// #2363: how long a one-shot read ([`list_panes`]: `--json`, `--rows`, `info`)
+/// waits for the git scans it starts. Its output is final, with no next read to
+/// fill in counts. A normal scan takes well under a second (gitsafe's `STALE`),
+/// and the board shows "tmux is not answering" once a read has taken `HUNG`
+/// (board.rs), 3 s: 1 s leaves the tmux part of the read 2 s. The board's reads
+/// do not wait. A dir with no counts yet reads blank there while its scan is
+/// under this old, and `git slow` past it ([`no_counts`]).
 const GIT_WAIT: Duration = Duration::from_secs(1);
 
 /// What [`fill_git_at`] runs for each dir that needs facts: where rev-parse
@@ -1301,8 +1304,8 @@ struct GitEntry {
     due: Instant,
     /// a pane here changed state since `at`
     flip: bool,
-    /// its counts have landed; false while it holds only rev-parse's loc, with
-    /// [`fleet::GIT_SLOW`] for its counts, and its `due` is not read, as its
+    /// its counts have landed; false while it holds only rev-parse's loc, whose
+    /// row reads [`no_counts`] for its counts, and its `due` is not read, as its
     /// dir is in flight
     counted: bool,
     facts: fleet::Facts,
@@ -1316,8 +1319,9 @@ struct GitCache {
     seen: HashMap<String, State>,
     /// dirs met for the first time so far, the jitter's salt
     firsts: u64,
-    /// dirs whose scan has started and not been taken from `landed` yet
-    flight: HashSet<String>,
+    /// dirs whose scan has started and not been taken from `landed` yet, with
+    /// when the read started it, on the real clock, as the wait's `until` is
+    flight: HashMap<String, Instant>,
     /// what the scan threads found, by path, until a read takes it: a dir's loc,
     /// then its whole facts and how long its scan took, which replace the loc
     /// if no read took it yet; the condvar wakes a read waiting on them
@@ -1349,11 +1353,12 @@ fn git_life(took: Duration) -> Duration {
     (took * GIT_SCAN_K).clamp(GIT_TTL, GIT_TTL_MAX)
 }
 
-/// `dirs` is each pane's work dir candidates, in `ps` order.
-fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
+/// `dirs` is each pane's work dir candidates, in `ps` order. `wait` is how long
+/// the read waits for the scans it starts: [`GIT_WAIT`] or none.
+fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
     // the tree each pane works in (#253, #452, #1343)
     let dirs: Vec<String> = dirs.iter().map(|c| workdir::choose(c).dir).collect();
-    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), &GitScan::real()));
+    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), wait, &GitScan::real()));
 }
 
 /// [`fill_git`] at time `now`, asking `scan` for the dirs that need facts. An
@@ -1363,19 +1368,19 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates]) {
 /// that takes the landing, its `now`, not when the scan lands. Nothing else
 /// is refetched, so no entry is older than [`GIT_TTL_MAX`] plus two ticks plus
 /// the time its refresh scan takes: an entry stays until that scan lands, at
-/// the next read when it runs past [`GIT_WAIT`]. gitsafe's git
+/// the next read when it is still running at one. gitsafe's git
 /// has no time limit, so a git that hangs keeps the old facts on the row for
 /// as long as it hangs, with nothing to mark them.
 ///
 /// #2363: one slow repo holds up no read. The scans run on threads of their
 /// own ([`fleet::locate_then_count`]): rev-parse for every dir first, then one
-/// diff scan per dir. The read waits for the scans it started up to
-/// [`GIT_WAIT`]. A dir whose scan is still running then keeps the facts it had.
-/// One with no facts yet reads [`fleet::GIT_SLOW`], with its repo and branch
-/// once rev-parse answered and with no loc while it has not. That scan is never
-/// killed: its facts land at a later read, and no second scan of the dir starts
-/// while it runs.
-fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant, scan: &GitScan) {
+/// diff scan per dir. The read waits for the scans it started up to `wait`:
+/// [`GIT_WAIT`] for a one-shot read, none for the board's. A dir whose scan is
+/// still running then keeps the facts it had. One with no counts yet reads
+/// [`no_counts`], with its repo and branch once rev-parse answered and with no
+/// loc while it has not. That scan is never killed: its facts land at a later
+/// read, and no second scan of the dir starts while it runs.
+fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant, wait: Duration, scan: &GitScan) {
     for (p, d) in ps.iter().zip(dirs) {
         if c.seen.get(&p.id) != Some(&p.state)
             && let Some(e) = c.facts.get_mut(d)
@@ -1387,7 +1392,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     let mut missing: Vec<String> = dirs
         .iter()
         .filter(|d| {
-            !c.flight.contains(*d)
+            !c.flight.contains_key(*d)
                 && c.facts
                     .get(*d)
                     .is_none_or(|e| now >= e.due || (e.flip && now.duration_since(e.at) >= GIT_FLIP_GAP))
@@ -1396,7 +1401,8 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
         .collect();
     missing.sort();
     missing.dedup();
-    c.flight.extend(missing.iter().cloned());
+    let start = Instant::now();
+    c.flight.extend(missing.iter().map(|d| (d.clone(), start)));
     if !missing.is_empty() {
         let (todo, scan, landed) = (missing.clone(), scan.clone(), Arc::clone(&c.landed));
         // one diff scan per dir, so a slow one holds up no other; at most
@@ -1408,7 +1414,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
             });
         });
     }
-    let until = Instant::now() + GIT_WAIT;
+    let until = start + wait;
     let landed = Arc::clone(&c.landed);
     let found = {
         let (lock, cv) = &*landed;
@@ -1467,10 +1473,25 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     c.facts.retain(|d, _| used.contains(d));
     for (p, d) in ps.iter_mut().zip(dirs) {
         (p.loc, p.pm, p.root) = match c.facts.get(d) {
-            Some(e) => e.facts.clone(),
-            None => (String::new(), fleet::GIT_SLOW.into(), String::new()),
+            Some(e) if e.counted => e.facts.clone(),
+            got => {
+                // no counts yet: its loc and root once rev-parse answered
+                let (loc, _, root) = got.map(|e| e.facts.clone()).unwrap_or_default();
+                (loc, no_counts(c, d).into(), root)
+            }
         };
         p.dir = d.clone();
+    }
+}
+
+/// What the row of a dir with no counts yet reads for them: [`fleet::GIT_PENDING`],
+/// a blank stat, while its scan is under [`GIT_WAIT`] old, then [`fleet::GIT_SLOW`].
+/// The age is on the real clock, as the wait's is, so a read that waited
+/// [`GIT_WAIT`] for a scan never shows it blank.
+fn no_counts(c: &GitCache, d: &str) -> &'static str {
+    match c.flight.get(d) {
+        Some(t) if t.elapsed() < GIT_WAIT => fleet::GIT_PENDING,
+        _ => fleet::GIT_SLOW,
     }
 }
 
@@ -1722,13 +1743,15 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 
 /// `None` when the list-panes call itself failed: no tmux, not "no agents".
 pub fn list_panes() -> Option<Vec<Pane>> {
-    list_fleet().ok().map(|(ps, _)| ps)
+    list_fleet(GIT_WAIT).ok().map(|(ps, _)| ps)
 }
 
 /// `list_panes`, plus every tmux session name off the same read, agents or
 /// not: a session always holds a pane, so these are all of them. A list-panes call that
 /// fails gives the [`ReadFail`] that names it, its word off the call's own argv (#2378).
-pub fn list_fleet() -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
+/// `wait` is how long it waits for the git scans it starts ([`fill_git_at`]): the
+/// board passes none, as its next read takes what lands.
+pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
     let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
     let out = tmux_said(&args).map_err(|err| ReadFail {
         word: call_word(&args).into(),
@@ -1765,7 +1788,7 @@ pub fn list_fleet() -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), R
     }
     // #492: the answer comes later, from a thread of its own; this fetch never waits on it
     agents::flush();
-    fill_git(&mut ps, &dirs);
+    fill_git(&mut ps, &dirs, wait);
     ps.sort_by_key(|p| p.state);
     Ok((ps, sessions))
 }
@@ -3044,7 +3067,7 @@ mod tests {
         let (mut worst_tick, mut worst_gap) = (0, 0);
         for s in 0..=30u64 {
             let (before, now) = (n.load(SeqCst), t0 + Duration::from_secs(s));
-            fill_git_at(&mut c, &mut ps, &dirs, now, &counted(&n));
+            fill_git_at(&mut c, &mut ps, &dirs, now, GIT_WAIT, &counted(&n));
             if s > 0 {
                 worst_tick = worst_tick.max(n.load(SeqCst) - before); // tick 0 is the cold fetch of all 50
             }
@@ -3076,15 +3099,15 @@ mod tests {
         let mut ps = vec![pane("%1", State::Running)];
         let (mut c, t0) = (GitCache::default(), Instant::now());
         let real = GitScan::real();
-        fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), t0, &real);
+        fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), t0, GIT_WAIT, &real);
         assert_eq!(ps[0].pm, "clean");
         // past the first (jittered) expiry, so the 10 s period is what is tested
         let at = |s| t0 + Duration::from_secs(s);
-        (1..=10).for_each(|s| fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), at(s), &real));
+        (1..=10).for_each(|s| fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), at(s), GIT_WAIT, &real));
         std::fs::write(d.join("f"), "a\nb\n").unwrap(); // unstaged: index and HEAD stay put
         let seen = (11..=20)
             .find(|s| {
-                fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), at(*s), &real);
+                fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), at(*s), GIT_WAIT, &real);
                 ps[0].pm == "+1 -0"
             })
             .expect("the unstaged edit never reached the row")
@@ -3101,21 +3124,21 @@ mod tests {
         let mut ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
         let (mut c, t0, n) = (GitCache::default(), Instant::now(), Arc::new(AtomicUsize::new(0)));
         let ms = |m| t0 + Duration::from_millis(m);
-        fill_git_at(&mut c, &mut ps, &dirs, ms(0), &counted(&n));
+        fill_git_at(&mut c, &mut ps, &dirs, ms(0), GIT_WAIT, &counted(&n));
         assert_eq!(n.load(SeqCst), 1, "two panes, one dir, one fetch");
         c.facts.get_mut("/r/a").unwrap().due = ms(60_000); // only flips can refetch now
         for (i, m) in [200, 400, 600, 800, 1000].into_iter().enumerate() {
             let st = if i % 2 == 0 { State::Done } else { State::Running };
             (ps[0].state, ps[1].state) = (st, st);
-            fill_git_at(&mut c, &mut ps, &dirs, ms(m), &counted(&n));
+            fill_git_at(&mut c, &mut ps, &dirs, ms(m), GIT_WAIT, &counted(&n));
         }
         assert_eq!(n.load(SeqCst), 1, "flips inside the gap fetched");
-        fill_git_at(&mut c, &mut ps, &dirs, ms(3000), &counted(&n));
+        fill_git_at(&mut c, &mut ps, &dirs, ms(3000), GIT_WAIT, &counted(&n));
         assert_eq!(n.load(SeqCst), 2, "the debounced flip is fetched once, at the gap");
-        fill_git_at(&mut c, &mut ps, &dirs, ms(3500), &counted(&n));
+        fill_git_at(&mut c, &mut ps, &dirs, ms(3500), GIT_WAIT, &counted(&n));
         assert_eq!(n.load(SeqCst), 2, "and not again");
         ps[0].state = State::Error; // an entry older than the gap refetches at once
-        fill_git_at(&mut c, &mut ps, &dirs, ms(7000), &counted(&n));
+        fill_git_at(&mut c, &mut ps, &dirs, ms(7000), GIT_WAIT, &counted(&n));
         assert_eq!(n.load(SeqCst), 3);
     }
 
@@ -3158,7 +3181,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (dirs, scan) = (dirs.to_vec(), scan.clone());
         std::thread::spawn(move || {
-            fill_git_at(&mut c, &mut ps, &dirs, now, &scan);
+            fill_git_at(&mut c, &mut ps, &dirs, now, GIT_WAIT, &scan);
             let _ = tx.send((c, ps));
         });
         rx.recv_timeout(GIT_WAIT + Duration::from_millis(1500))
@@ -3207,7 +3230,7 @@ mod tests {
         let mut ps: Vec<Pane> = (0..3).map(|i| pane(&format!("%{i}"), State::Running)).collect();
         let (mut c, t0, n) = (GitCache::default(), Instant::now(), Arc::new(AtomicUsize::new(0)));
         for s in 0..10 {
-            fill_git_at(&mut c, &mut ps, &dirs, t0 + GIT_TTL * 2 * s, &counted(&n));
+            fill_git_at(&mut c, &mut ps, &dirs, t0 + GIT_TTL * 2 * s, GIT_WAIT, &counted(&n));
         }
         let took = t0.elapsed();
         assert_eq!(n.load(SeqCst), 30, "each read scans the three dirs");
@@ -3254,6 +3277,41 @@ mod tests {
         let (_, ps) = read_bounded(c, ps, &dirs, Instant::now(), &scan);
         drop(go.0);
         assert_eq!(got(&ps)[1], row("clean", "/r/slow"), "a refresh's loc does not replace the counts");
+    }
+
+    /// The board's read waits for no scan: a dir whose scan runs reads blank
+    /// ([`fleet::GIT_PENDING`]) at once, with no loc while its rev-parse runs.
+    #[test]
+    fn git_a_read_that_does_not_wait_marks_a_young_scan_pending() {
+        let dirs = vec!["/r/slow".to_string()];
+        let mut ps = vec![pane("%1", State::Running)];
+        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
+        let scan = gated(Hold::Locate, go.1, &calls);
+        let (mut c, t0) = (GitCache::default(), Instant::now());
+        fill_git_at(&mut c, &mut ps, &dirs, t0, Duration::ZERO, &scan);
+        let took = t0.elapsed();
+        drop(go.0);
+        assert!(took < GIT_WAIT / 2, "the read waited {took:?}");
+        assert_eq!((ps[0].loc.as_str(), ps[0].pm.as_str()), ("", fleet::GIT_PENDING));
+    }
+
+    /// Once its scan is [`GIT_WAIT`] old on the real clock, whatever `now` the
+    /// reads are given, the dir reads git slow, with its repo and branch as its
+    /// rev-parse answered.
+    #[test]
+    fn git_a_pending_scan_reads_git_slow_past_the_wait() {
+        let dirs = vec!["/r/slow".to_string()];
+        let mut ps = vec![pane("%1", State::Running)];
+        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
+        let scan = gated(Hold::Count, go.1, &calls);
+        let (mut c, t0) = (GitCache::default(), Instant::now());
+        fill_git_at(&mut c, &mut ps, &dirs, t0, Duration::ZERO, &scan);
+        assert_eq!(ps[0].pm, fleet::GIT_PENDING);
+        std::thread::sleep(GIT_WAIT + Duration::from_millis(100));
+        fill_git_at(&mut c, &mut ps, &dirs, t0, Duration::ZERO, &scan);
+        drop(go.0);
+        let got = (ps[0].loc.as_str(), ps[0].pm.as_str(), ps[0].root.as_str());
+        assert_eq!(got, ("loc", fleet::GIT_SLOW, "/r/slow"));
     }
 
     /// Every rev-parse runs before any count: with every worker held in a count,
