@@ -3730,12 +3730,16 @@ that is hung when a read starts fails it at 2 s, and the reader is free for the
 next one. The tile previews, which the same worker reads right after the panes,
 wait the same 2 s (#2369): a preview call past it is killed, its tiles show a
 failed capture for that read, and the worker is free for the next one. After
-30 s or three consecutive failures this card covers the grid; `^L` asks again:
+30 s or three consecutive failures this card covers the grid; `^L` asks again.
+It names the tmux call the newest read failed on (#2378): `tmux did not answer
+list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
+<tmux's words>` when tmux refused it or could not be reached. While a read hangs
+and none has failed since the last good one, it says `tmux is not answering`:
 
 ```
 ╭ board · stale 34s ─────────────────────────────────────────╮
 │                                                            │
-│ tmux is not answering                                      │
+│ tmux did not answer list-panes in 2 s                      │
 │                                                            │
 │ last good read 34s ago · the server may have exited.       │
 │ the tiles below are from that read.                        │
@@ -3745,12 +3749,14 @@ failed capture for that read, and the worker is free for the next one. After
 
 When no read has worked since the board opened, there is no age and no tile
 to vouch for. The card comes as soon as the first read fails, at 2 s for a hung
-tmux, or after 3 s if the read hangs elsewhere, and says only that:
+tmux, or after 3 s if the read hangs elsewhere, and says only that, after the
+same cause:
 
 ```
 ╭ board ─────────────────────────────────────────────────────╮
 │                                                            │
-│ tmux is not answering · no read has worked yet.            │
+│ tmux list-panes failed: error connecting to <socket> (No   │
+│ such file or directory) · no read has worked yet.          │
 │                                                            │
 ╰ ^L retry   q close ────────────────────────────────────────╯
 ```

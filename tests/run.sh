@@ -21582,7 +21582,7 @@ is "#2364: a read whose tmux sleeps 10 s on list-panes ends in under 3 s" "under
 is "#2364: it fails as for an unreachable server: exit 1, no output, the one line" \
    "1||cockpit-tui: tmux is not reachable" "$xw_rc|$XWOUT|$(cat "$XWD/err")"
 is "#2364: tui.log names the command that timed out, and no more of its argv" "1|1" \
-   "$(grep -c '^[0-9]* tmux list-panes did not answer in 2 s, killed$' "$XWD/tui.log" \
+   "$(grep -c '^[0-9]* tmux did not answer list-panes in 2 s, killed$' "$XWD/tui.log" \
        2>/dev/null)|$(grep -c 'list-panes' "$XWD/tui.log" 2>/dev/null)"
 # Up to 1 s for the two to go: the sleep is reaped by whoever adopted it. A pid counts as left
 # only while its /proc comm is the stand-in's or sleep's and it is no zombie.
@@ -21606,6 +21606,49 @@ done
 is "#2364: the stand-in ran, and neither it nor its sleep is left" "2|" \
    "$(grep -c . "$XWD/pids" 2>/dev/null)|$xw_left"
 "$TMUX_REAL" -L "$XW" kill-server >/dev/null 2>&1
+fi
+
+echo "== cockpit-tui board: the lost card names the tmux call that failed (#2378) =="
+if need_tmux "the board's lost card"; then :; else
+# A board in a window of a private server, its COCKPIT_TMUX pointed at a tmux whose list-panes
+# fails, so its first read fails and the card comes at once (D16). It names the call and how:
+# killed at its wait (TMUX_WAIT, 2 s), for a stand-in that sleeps 5 s on list-panes and runs the
+# real tmux for any other call, or failed in tmux's words, for a socket name with no socket
+# file, which tmux's client reports as "error connecting to <path> (No such file or directory)".
+# The stand-in logs its own pid and its sleep's, and only a pid whose comm reads sleep is signalled.
+LC="cockpit-lc-$$"; LCN="cockpit-lcnone-$$"; SOCKS="$SOCKS $LC $LCN"; LCD=$(mktmpd)
+cat > "$LCD/tmux" <<LCEOF
+#!/bin/sh
+case " \$* " in *" list-panes "*)
+    printf '%s\n' "\$\$" >> "$LCD/pids"; sleep 5 & printf '%s\n' "\$!" >> "$LCD/pids"; wait; exit 0 ;;
+esac
+exec "$TMUX_REAL" "\$@"
+LCEOF
+chmod +x "$LCD/tmux"
+"$TMUX_REAL" -L "$LC" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$LCD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+lc_board() {                  # <COCKPIT_TMUX>: a board window reading that tmux; its pane id
+    "$TMUX_REAL" -L "$LC" new-window -d -P -F '#{pane_id}' -t t: -c "$LCD" \
+        "env XDG_STATE_HOME=$(tq "$LCD") COCKPIT_LOG=$(tq "$LCD/tui.log") COCKPIT_TMUX=$(tq "$1") \
+$(tq "$COCKPIT_TUI_BIN") board"
+}
+lc_cap() { "$TMUX_REAL" -L "$LC" capture-pane -p -t "$1"; }
+LCK=$(lc_board "$LCD/tmux -L $LC")
+if until_cap "$LC" "$LCK" '*tmux did not answer list-panes in 2 s*'; then
+    ok "#2378: a list-panes killed at its wait is named on the card"
+else bad "#2378: a list-panes killed at its wait is named on the card" \
+    "tmux did not answer list-panes in 2 s" "$(lc_cap "$LCK")"
+fi
+LCF=$(lc_board "$TMUX_REAL -L $LCN")
+if until_cap "$LC" "$LCF" '*tmux list-panes failed: error connecting to*'; then
+    ok "#2378: a list-panes tmux refuses is named on the card, in tmux's words"
+else bad "#2378: a list-panes tmux refuses is named on the card, in tmux's words" \
+    "tmux list-panes failed: error connecting to" "$(lc_cap "$LCF")"
+fi
+"$TMUX_REAL" -L "$LC" kill-server >/dev/null 2>&1
+while IFS= read -r lc_pid; do
+    read -r lc_comm 2>/dev/null < "/proc/$lc_pid/comm" && [ "$lc_comm" = sleep ] && kill "$lc_pid"
+done < <(cat "$LCD/pids" 2>/dev/null)
 fi
 
 echo "== prefix w: the board binds, off keeps stock, below 3.8 refuses, and one action line reaches one script =="

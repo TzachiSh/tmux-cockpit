@@ -2504,6 +2504,7 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
         stale: None,
         lost: false,
         never: false,
+        cause: None,
         list: None,
         confirm: None,
     };
@@ -3301,6 +3302,7 @@ fn drawn_board(ps: &[Pane], sel: Option<&str>, w: u16, h: u16) -> Vec<String> {
         stale: None,
         lost: false,
         never: false,
+        cause: None,
         list: nav.as_ref(),
         confirm: None,
     };

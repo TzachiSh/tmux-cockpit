@@ -700,6 +700,7 @@ fn list_view<'a>(ps: &'a [Pane], th: &'a Theme, nav: &'a Nav) -> View<'a> {
         stale: None,
         lost: false,
         never: false,
+        cause: None,
         list: Some(nav),
         confirm: None,
     }
