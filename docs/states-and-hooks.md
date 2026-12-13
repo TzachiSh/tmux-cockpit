@@ -824,6 +824,13 @@ its `poller` row while it is set, and points here (#1738).
   `poll`, or one that gave no answer in time (#2255). Run `make tui` for the binary case. The
   poller does not start and says so once in a message. A failed tmux read also gives tmux's words
   on stderr.
+- `tmux did not give the poller @cockpit_poll_err`: a poller's first read, of this option, failed
+  (#2356). A poller that does not know what the option holds cannot take its message on, so it
+  does not start. It says so in a message each time, as it cannot tell that the option holds it
+  already, and gives tmux's words on stderr. `cockpit-tui poll --once` stops the same way.
+- `tmux gave the poller no panes`: a tick's `list-panes` failed, ran past 2 s (`TMUX_WAIT`,
+  #2364) or listed no pane (#2356). The poller ends, as it did before #2356, now says so once in a
+  message and gives tmux's words on stderr. When the tmux server is gone, nothing is written.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
@@ -846,10 +853,12 @@ cause end, and only while the option holds that exact text, so no writer takes b
   is said only while a pane waits on a read, a marked agent view or a bound pane, so it also
   goes at the first tick where none waits, whether that tick reads or not (#2272). One whose
   cause lasts is said again when a pane waits once more.
-- `no wake FIFO for the poller in the state folder`, `tmux gave the poller no server pid` and
-  `cockpit-tui could not claim the slot for the poller` stay when their poller leaves. The next
+- `no wake FIFO for the poller in the state folder`, `tmux gave the poller no server pid`,
+  `cockpit-tui could not claim the slot for the poller`, `tmux did not give the poller
+  @cockpit_poll_err` and `tmux gave the poller no panes` stay when their poller leaves. The next
   poller takes any of them on at its start, and takes it back once it has its own slot and wake.
-  One that fails the same way puts it back, not said again.
+  A poller whose claim or wake fails the same way puts that text back, not said again. One whose
+  read of this option or whose tick fails again writes its text and says it again.
 - `a step of the poller gave no state` and `cockpit-tui could not read the jobs`, which only a
   poller before #2255 wrote, stay: no poller now writes either, so none takes them back.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
