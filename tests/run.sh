@@ -21638,7 +21638,7 @@ elif need_tmux "an exit mid-scan"; then :; else
 # a TMPDIR of its own, where the folder would be left. A run whose scan never reached the add
 # proves nothing: --json is tried up to 3 times for one that did. Only a pid whose comm reads
 # sleep, or cockpit-tui for the boards, is signalled.
-GX="cockpit-gx-$$"; SOCKS="$SOCKS $GX"; GXD=$(mktmpd); GXGIT=$(command -v git)
+GX="cockpit-gx-$$"; SOCKS="$SOCKS $GX"; GXD=$(cd "$(mktmpd)" && pwd -P); GXGIT=$(command -v git)
 mkdir -p "$GXD/bin" "$GXD/repo"
 git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo" add f &&
     git -C "$GXD/repo" -c user.name=t -c user.email=t@t commit -qm one && printf 'b\n' >> "$GXD/repo/f"
@@ -21650,8 +21650,11 @@ esac
 exec $(tq "$GXGIT") "\$@"
 GXEOF
 chmod +x "$GXD/bin/git"
-"$TMUX_REAL" -L "$GX" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$GXD/repo" \
-    'exec -a claude sleep 3600' >/dev/null 2>&1
+# the board reads an agent pane by its state and folder, as the hooks set them
+GXA=$("$TMUX_REAL" -L "$GX" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$GXD/repo" \
+    -P -F '#{pane_id}' 'exec -a claude sleep 3600' 2>/dev/null)
+"$TMUX_REAL" -L "$GX" set -p -t "$GXA" @panestate running >/dev/null 2>&1
+"$TMUX_REAL" -L "$GX" set -p -t "$GXA" @cockpit_dir "$GXD/repo" >/dev/null 2>&1
 gx_fresh() { rm -rf "$GXD/tmp" "$GXD/in-add"; mkdir "$GXD/tmp"; }
 gx_left() {                   # the scratch folders the last run left, or "none"
     if [ ! -e "$GXD/in-add" ]; then printf 'no scan reached the add'; return; fi
@@ -21682,7 +21685,7 @@ XDG_STATE_HOME=$(tq "$GXD") COCKPIT_TMUX=$(tq "$TMUX_REAL -L $GX") $(tq "$COCKPI
     comm=''; read -r comm 2>/dev/null < "/proc/$pid/comm"
     if [ "$comm" != cockpit-tui ]; then printf 'no board: %s' "$comm"; return; fi
     if [ "$1" = q ]; then "$TMUX_REAL" -L "$GX" send-keys -t "$id" q; else kill -s "$1" "$pid"; fi
-    if pn_dead "$pid"; then gx_left; else printf 'the board still runs'; kill -KILL "$pid"; fi
+    if psgone "$pid"; then gx_left; else printf 'the board still runs'; kill -KILL "$pid"; fi
 }
 is "#2387: a board ended by q mid-scan leaves no scratch folder" none "$(gx_board q)"
 is "#2387: a board ended by TERM mid-scan leaves no scratch folder" none "$(gx_board TERM)"
