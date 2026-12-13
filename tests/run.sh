@@ -2777,6 +2777,9 @@ case "$LQNO $1" in
     "1 state") exit 1 ;;
     "stale --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
     "stale state") echo "cockpit-tui: unknown screen state" >&2; exit 2 ;;
+    "gone --version"|"gone state") exit 127 ;;
+    "old --version") echo "cockpit-tui 0.0.1"; exit 0 ;;
+    "old state") echo "cockpit-tui: unknown screen state" >&2; exit 2 ;;
 esac
 exit 0
 LQBEOF
@@ -2813,6 +2816,19 @@ lq_no=stale; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
 is "#2112: sweep says a board older than the plugin, and writes no count" \
     "0|$LQM sweep: cockpit-tui is older than the plugin: run make tui|" \
     "$lqrc|$(cat "$LQLOG")|$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_fleet_nb)"
+# #2112: a sweep with no board (tui_check's 1) or one below TUI_MIN (its 2) writes nothing and says
+# nothing: the load hint names both, and a hook's sweep at a first start would replace it. A
+# recount with no board still says so.
+lq_no=gone; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
+lq_q="$lqrc|$(cat "$LQLOG")|$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_fleet_nb)"
+lq_no=old; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
+lq_q="$lq_q / $lqrc|$(cat "$LQLOG")|$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_fleet_nb)"
+lq_no=gone; lqs nohook "" "$LQP" recount; lqrc=$?; lq_no=""
+lq_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+is "#2112: a sweep with no board, or one below TUI_MIN, says nothing and writes nothing; a recount says it" \
+    "0|| / 0|| / 0|$LQM recount: no cockpit-tui runs at $LQD/board: $lq_fix" \
+    "$lq_q / $lqrc|$(cat "$LQLOG")"
+unset lq_q lq_fix
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate done
 lqs notui '{"hook_event_name":"PreToolUse","tool_name":"Bash"}' "$LQP" running
 is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing" \

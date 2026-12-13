@@ -240,6 +240,10 @@ token-kept)
 # The board is not checked first, as hook_run does not: a failed run is read after (tui_stale),
 # and said through hook_fault, as is a recount tmux refused. A sweep's refusal goes to stderr and
 # exits 1, as tmux shows a failed run-shell's status in the pane.
+# A sweep that tui_state finds with no board or one below TUI_MIN (1 or 2) says nothing and
+# exits 0: the load hint names both (cockpit.tmux's lhint), and the sweep hooks fire at a
+# server's first start, where a fault would replace that hint on the first client. The poke
+# hook is silent the same way.
 recount|sweep)
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "it wrote no sums"; exit 0; }
@@ -252,7 +256,11 @@ recount|sweep)
                    hook_fault "agent-state recount: cockpit-tui state recount exited 1: $REPLY"
                    exit 0 ;;
         sweep.0|sweep.1) ;;
-        *) if ! tui_stale "$rc" /dev/stdin <<< "$err" && tui_state; then
+        *) if [ "$1" = sweep ]; then
+               tui_state
+               case $? in 1|2) exit 0 ;; esac
+           fi
+           if ! tui_stale "$rc" /dev/stdin <<< "$err" && tui_state; then
                err_line "$err"; msg="cockpit-tui state $1 exited $rc${REPLY:+: $REPLY}"
            else
                stale_fix; msg=$REPLY
