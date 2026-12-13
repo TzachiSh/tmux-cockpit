@@ -1244,8 +1244,11 @@ const GIT_WAIT: Duration = Duration::from_secs(1);
 struct GitScan {
     locate: Arc<dyn Fn(&str) -> fleet::Located + Send + Sync>,
     /// the root and the git dir
-    count: Arc<dyn Fn(&str, &str) -> String + Send + Sync>,
+    count: Arc<CountFn>,
 }
+
+/// [`GitScan`]'s `count`: a repo's diff scan, given its root and git dir.
+type CountFn = dyn Fn(&str, &str) -> String + Send + Sync;
 
 impl GitScan {
     fn real() -> Self {
