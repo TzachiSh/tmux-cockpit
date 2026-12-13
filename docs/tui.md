@@ -3193,8 +3193,9 @@ note.
   `switch`. The ABI stays 6: the scripts call nothing new.
 - The line's `schema_version` is 2, as the `switch` key (#2119) and `board` in `effects` and
   `dropped` (#2255) are new. `pane` there and the events SessionStart, UserPromptSubmit and
-  CwdChanged join version 2 too (#2112), as no release writes 2 yet. Lines of version 1, without
-  the switch or `board`, were written by 0.8.5-rc.3, and no shipped reader reads them.
+  CwdChanged join version 2 too (#2112), as no release wrote 2 when this part landed.
+  cockpit-tui-v0.8.5-rc.4 was the first that did. Lines of version 1, without the switch or
+  `board`, were written by 0.8.5-rc.3, and no shipped reader reads them.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
@@ -3212,8 +3213,8 @@ note.
   cockpit-tui hook <verb> exited 3; cockpit-tui is not on the plugin's hook ABI 6: run make tui`.
   The config load and `install.sh --check` say the same. Agent-state's hooks then write no pane
   state and no subagent log row, while the poller's writes go on. Such a board still meets
-  `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is `make tui`. No release on ABI 6
-  exists yet, so no download has it.
+  `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is `make tui`. No release was on
+  ABI 6 when this part landed. cockpit-tui-v0.8.5-rc.3 was the first.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for Stop's session id (#2112)
@@ -3237,7 +3238,7 @@ note.
   call in tmux `hook_run` shows `tmux-cockpit: cockpit-tui hook <verb> exited 3; cockpit-tui is
   not on the plugin's hook ABI 7: run make tui`. The config load and `install.sh --check` say the
   same. Such a board still meets `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is
-  `make tui`. No release on ABI 7 exists yet, so no download has it.
+  `make tui`. No release was on ABI 7 when this part landed. cockpit-tui-v0.8.5-rc.4 was the first.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the session title and the hook's stdout (#2112)
