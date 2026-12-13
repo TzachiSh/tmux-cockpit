@@ -25901,9 +25901,9 @@ av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
 # order, so one defined below a block is not there yet when that block runs.
 av_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c "cannot poll: $1"; }
 # av_sent <log> <text>: how many times a poller whose tmux calls a shim logs in <log> has sent the
-# message that says <text>, as err_say sends it. show-messages keeps a shown message's text only
-# when a client shows it, and a block with no client attached logs it only as a command line,
-# which av_said leaves out.
+# message that says <text>, as err_say sends it. av_said reads 0 in the poller block even on code
+# that repeats the message. Why is not yet proven: likely no client is attached there, so
+# show-messages logs the message only as a command line, which av_said leaves out.
 av_sent() { grep -cF -- "display-message -l tmux-cockpit: the agent view cannot poll: $2" "$1"; }
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
