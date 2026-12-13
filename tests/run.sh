@@ -21613,8 +21613,9 @@ if need_tmux "the board's lost card"; then :; else
 # A board in a window of a private server, its COCKPIT_TMUX pointed at a tmux whose list-panes
 # fails, so its first read fails and the card comes at once (D16). It names the call and how:
 # killed at its wait (TMUX_WAIT, 2 s), for a stand-in that sleeps 5 s on list-panes and runs the
-# real tmux for any other call, or failed in tmux's words, for a socket with no server. The
-# stand-in logs its own pid and its sleep's, and only a pid whose comm reads sleep is signalled.
+# real tmux for any other call, or failed in tmux's words, for a socket name with no socket
+# file, which tmux's client reports as "error connecting to <path> (No such file or directory)".
+# The stand-in logs its own pid and its sleep's, and only a pid whose comm reads sleep is signalled.
 LC="cockpit-lc-$$"; LCN="cockpit-lcnone-$$"; SOCKS="$SOCKS $LC $LCN"; LCD=$(mktmpd)
 cat > "$LCD/tmux" <<LCEOF
 #!/bin/sh
@@ -21639,10 +21640,10 @@ else bad "#2378: a list-panes killed at its wait is named on the card" \
     "tmux did not answer list-panes in 2 s" "$(lc_cap "$LCK")"
 fi
 LCF=$(lc_board "$TMUX_REAL -L $LCN")
-if until_cap "$LC" "$LCF" '*tmux list-panes failed: no server running on*'; then
+if until_cap "$LC" "$LCF" '*tmux list-panes failed: error connecting to*'; then
     ok "#2378: a list-panes tmux refuses is named on the card, in tmux's words"
 else bad "#2378: a list-panes tmux refuses is named on the card, in tmux's words" \
-    "tmux list-panes failed: no server running on" "$(lc_cap "$LCF")"
+    "tmux list-panes failed: error connecting to" "$(lc_cap "$LCF")"
 fi
 "$TMUX_REAL" -L "$LC" kill-server >/dev/null 2>&1
 while IFS= read -r lc_pid; do

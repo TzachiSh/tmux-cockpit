@@ -922,7 +922,7 @@ fn the_lost_card_names_the_tmux_call_that_failed() {
         let mut v = view(&[], &[], &th, 0, 0);
         (v.stale, v.lost, v.never, v.cause) = (Some(4), true, true, Some(&rf));
         let out = draw(100, 30, |f| board::render(f, f.area(), &v));
-        assert!(out.contains(&format!("{text} · no read has worked yet.")), "{out}");
+        assert!(card_text(&out).contains(&format!("{text} · no read has worked yet.")), "{out}");
         assert!(!out.contains("tmux is not answering"), "{out}");
         let out = draw(44, 24, |f| board::render(f, f.area(), &v));
         assert!(card_text(&out).contains(&format!("{text} · no read has worked yet.")), "{out}");
