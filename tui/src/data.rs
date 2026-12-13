@@ -218,10 +218,11 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
     plain && !socket && (std::env::var_os("TMUX").is_some() || !folder)
 }
 
-/// #2364: how long [`tmux_ran`] waits for tmux. tmux answers a list-panes in ms, the board shows
-/// "tmux is not answering" once a read has taken `HUNG` (board.rs), 3 s, and a one-shot read waits
-/// up to [`GIT_WAIT`], 1 s, for its git scans: 2 s here and `GIT_WAIT` fit under the card. Past 2 s
-/// the server is stuck, not slow.
+/// #2364: how long [`tmux_ran`] waits for tmux. tmux answers a list-panes in ms, and the board
+/// shows "tmux is not answering" once a read has taken `HUNG` (board.rs), 3 s. The board's reads
+/// wait for no git scan, so 2 s here fits under the card. A one-shot read (`--json`, `--rows`,
+/// `info`) shows no card, and takes up to 2 s here plus [`GIT_WAIT`], 1 s, for its git scans.
+/// Past 2 s the server is stuck, not slow.
 pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 
 /// Why a tmux call ([`tmux_ran`], [`tmux_said`]) failed. Its Display is the text callers show.
@@ -1264,11 +1265,10 @@ const GIT_FLIP_GAP: Duration = Duration::from_secs(3);
 
 /// #2363: how long a one-shot read ([`list_panes`]: `--json`, `--rows`, `info`)
 /// waits for the git scans it starts. Its output is final, with no next read to
-/// fill in counts. A normal scan takes well under a second (gitsafe's `STALE`),
-/// and the board shows "tmux is not answering" once a read has taken `HUNG`
-/// (board.rs), 3 s: 1 s leaves the tmux part of the read 2 s. The board's reads
-/// do not wait. A dir with no counts yet reads blank there while its scan is
-/// under this old, and `git slow` past it ([`no_counts`]).
+/// fill in counts. A normal scan takes well under a second (gitsafe's `STALE`).
+/// The board's reads do not wait, so its "tmux is not answering" card, at `HUNG`
+/// (board.rs), counts no git time. A dir with no counts yet reads blank there
+/// while its scan is under this old, and `git slow` past it ([`no_counts`]).
 const GIT_WAIT: Duration = Duration::from_secs(1);
 
 /// What [`fill_git_at`] runs for each dir that needs facts: where rev-parse

@@ -21804,19 +21804,21 @@ COCKPIT_TMUX=$(tq "$TMUX_REAL -L $FP") $(tq "$COCKPIT_TUI_BIN") board")
 fp_cap() { "$TMUX_REAL" -L "$FP" capture-pane -p -J -t "$FPW" 2>/dev/null; }
 # the board's row titled $1, its line cut where the detail panel starts: its side, top or bottom
 fp_row() { fp_cap | sed -e 's/┃.*//' -e 's/┏.*//' -e 's/┗.*//' | grep -F "$1"; }
-fp_until_row() {             # <title> <text>: until the row titled <title> holds <text>
+# until the row titled <title> holds <text>. fp_line keeps the row line of the last capture read
+fp_until_row() {             # <title> <text>
     local i
     for i in $(seq 1 "$POLLS"); do
-        case "$(fp_row "$1")" in *"$2"*) return 0 ;; esac
+        fp_line=$(fp_row "$1")
+        case $fp_line in *"$2"*) return 0 ;; esac
         sleep 0.1
     done
     return 1
 }
-# the first capture that holds fp-beta's row: the board's first paint, well inside 1 s
+# the first capture that holds fp-beta's row, the board's first paint, well inside 1 s: row 1
+# reads that same capture's line
 fp_until_row beta beta
-fp_first=$(fp_row beta)
 is "#2363: on the first paint fp-beta's row is there, with a blank diff, not git slow" "row|" \
-   "$([ -n "$fp_first" ] && echo row)|$(printf '%s\n' "$fp_first" | grep -o 'git slow')"
+   "$([ -n "$fp_line" ] && echo row)|$(printf '%s\n' "$fp_line" | grep -o 'git slow')"
 until_file "$FPD/tui.log" '*board tick*'
 fp_took=$(awk '/board tick/ { for (i = 1; i < NF; i++) if ($i == "fetch") { print $(i + 1); exit } }' \
     "$FPD/tui.log" 2>/dev/null)
