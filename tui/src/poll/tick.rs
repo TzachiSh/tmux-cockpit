@@ -2,7 +2,7 @@
 //! config dir, binds a claude pane whose screen shows a job marker to that background job, and
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
-use super::{DEADLINE, E_CAP, E_CLAUDE, E_FAIL, E_JSON, E_LATE, E_PANES, Jobs, jobs, said};
+use super::{DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_FAIL, E_JSON, E_LATE, E_PANES, Jobs, jobs, said};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::claude_agents;
@@ -376,7 +376,7 @@ impl Tick {
 
     /// Drops the pane's job. Its state goes off too when the job set it: no view mark, no
     /// foreground mark, and @panestate (off when unset) is the job's state.
-    fn unbind(&self, r: &Row) {
+    fn unbind(&mut self, r: &Row) {
         let p = r.id.as_str();
         let mut a = Vec::new();
         for o in ["@cockpit_job_name", "@cockpit_job_state", "@cockpit_job_session", "@cockpit_job"] {
@@ -393,9 +393,14 @@ impl Tick {
         }
     }
 
-    /// The pane's state and, for needs-input, its ask, written in process ([`panestate::poll`]).
-    fn state(&self, st: State, pane: &str, ask: Option<&str>) {
-        panestate::poll(pane, st, ask);
+    /// The pane's state and, for needs-input, its ask, written in process ([`panestate::poll`]). A
+    /// read of the ask that fails is said on stderr and in E_ASK, a read error ([`Tick::err`]),
+    /// which the next good read takes back.
+    fn state(&mut self, st: State, pane: &str, ask: Option<&str>) {
+        if let Err(e) = panestate::poll(pane, st, ask) {
+            said(format_args!("cannot read the ask of {pane}: {e}"));
+            self.err(E_ASK);
+        }
     }
 
     /// @cockpit_poll_err for a read, by the poller's one rule ([`super::err`]): `why`, or "" when

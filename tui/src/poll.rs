@@ -193,7 +193,10 @@ const E_CAP: &str = "tmux could not read the claude panes' screens";
 /// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372): that tick ends, and the
 /// poller stays and lists again at its next tick or poke.
 const E_LATE: &str = "tmux was slow to answer the poller";
-const READ_ERRS: [&str; 5] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE];
+/// The read of a pane's ask before its write failed (#2112): that ask is not written, and the
+/// state is.
+const E_ASK: &str = "tmux did not give the poller a pane's ask";
+const READ_ERRS: [&str; 6] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE, E_ASK];
 /// The words before each one in its message.
 const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 /// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.

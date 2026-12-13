@@ -26463,6 +26463,19 @@ for _ in 1 2; do av_once blocked.json AV_JSON="$AVNJ" PATH="$AVREC:$AVBIN:$PATH"
 av_w=$(grep -c 'set-option -p -t [^ ]* @panestate_msg ' "$AVLOG")
 is "#1908: the poller keeps an ask cut to end in ; whole, and the same ask again writes nothing" \
    "$av_n|1" "$(avo @panestate_msg)|$av_w"
+# #2112: a read of the ask that fails writes no ask, and the state still goes: the tick says it
+# in E_ASK, a read error, and the next good read takes it back. A tmux first on PATH refuses that
+# read alone.
+mkdir -p "$AVREC/askfail"
+printf '#!/bin/sh\ncase "$*" in *"show-option -pqv -t "*" @panestate_msg") exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVREC/askfail/tmux"
+chmod +x "$AVREC/askfail/tmux"
+av_tm set-option -pu -t "$AVP" @panestate \; set-option -pu -t "$AVP" @panestate_msg \; \
+    set-option -gu @cockpit_poll_err
+av_once blocked.json PATH="$AVREC/askfail:$AVBIN:$PATH" >/dev/null
+is "#2112: a failed read of the ask writes the state and no ask, and says so in E_ASK" \
+   "needs-input||tmux did not give the poller a pane's ask" \
+   "$(avo @panestate)|$(avo @panestate_msg)|$(av_tm show-option -gqv @cockpit_poll_err)"
 # #2112: the poller writes in process. An agent-state first on PATH that logs a call stays uncalled.
 mkdir -p "$AVREC/fork"
 printf '#!/bin/sh\necho "$*" >> "%s"\n' "$AVREC/fork/called" > "$AVREC/fork/agent-state"

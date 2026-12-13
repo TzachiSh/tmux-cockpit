@@ -823,6 +823,10 @@ its `poller` row while it is set, and points here (#1738).
   (`TMUX_WAIT`, #2364) while a pane waited on it at the last good scan (#2372). That tick
   ends, and the poller keeps its slot and lists again at its next tick or poke. The next good
   tick takes it back. The poller also says it once in a message.
+- `tmux did not give the poller a pane's ask`: the read of what a needs-input pane's
+  `@panestate_msg` holds failed, so the poller wrote the state but not the ask (#2112). The next
+  good read takes it back. The poller also says it once in a message, and gives tmux's words on
+  stderr.
 - `no wake FIFO for the poller in the state folder`: a poller could not make its wake (below):
   no state folder, or the FIFO could not be made or opened. It does not start, and says so once
   in a message (#2255).

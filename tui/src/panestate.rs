@@ -4,14 +4,16 @@
 //!
 //! scripts/agent-state builds the same call for the hook verbs and the requests until #2112's S3
 //! moves each of them here. Until then the formats, put's clause, the sums and the wake are in both
-//! languages, and tui/tests/panestate.rs pins agent-state's tail to [`tail`] byte for byte, the
-//! stamp with it: the one second copy the owner allowed (Q10 of the S3 plan).
+//! languages, and so are the guard ([`guard`]) and the clauses both write ([`off_unset`],
+//! [`since_clear`], [`ask_unset`]). tui/tests/panestate.rs pins each verb's call to these byte
+//! for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10 of the S3
+//! plan).
 //!
 //! Every set redraws, so each write is a compare in the server: a state already held writes
 //! nothing. tmux 3.7+ cuts a format that runs past 100 ms to "" from that point on (#707), so
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::branch::semi_esc;
-use crate::data::{NOT_POPUP, tmux, tmux_set};
+use crate::data::{NOT_POPUP, TmuxError, tmux_said, tmux_set};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A pane's agent state as the poller writes it: claude's job state, mapped (`poll::tick`). The
@@ -160,6 +162,33 @@ pub fn tail(pane: &str) -> String {
     quoted(&b)
 }
 
+/// The call that writes `body` on `pane` only when the format `when` reads 1: an if-shell whose
+/// skip test reads 1 only for a refusal read whole, and else tests again inside the quoted body,
+/// so a #707 cut never skips a write that is due. `body` stands as it goes inside tmux's double
+/// quotes ([`quoted`]). agent-state sends the same wrapper for each hook verb.
+pub fn guard(pane: &str, when: &str, body: &str) -> Vec<String> {
+    let skip = format!("#{{?#{{==:{when},1}},0,1}}");
+    let inner = format!("if -F -t {pane} '{skip}' '' \"{body}\"");
+    ["if-shell", "-F", "-t", pane, skip.as_str(), "", inner.as_str()]
+        .map(String::from)
+        .into()
+}
+
+/// Off's body: `@panestate` unset only while it is set.
+pub fn off_unset(pane: &str) -> String {
+    format!("if -F -t {pane} '#{{?#{{@panestate}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate }}")
+}
+
+/// The clause that clears `@panestate_since` (#225) when it is set, for any state but NeedsInput.
+pub fn since_clear(pane: &str) -> String {
+    format!(" ; if -F -t {pane} '#{{?#{{@panestate_since}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate_since }}")
+}
+
+/// The clause that drops the ask and its key (#1403).
+pub fn ask_unset(pane: &str) -> String {
+    format!(" ; set-option -pqu -t {pane} @panestate_msg ; set-option -pqu -t {pane} @panestate_ask")
+}
+
 /// The poller's guarded call for `pane` to `st`, with `now` the unix second, none for a clock
 /// before 1970. Nothing is sticky for the poller, but a state already held writes nothing, and Off
 /// writes only over a set state. The body sets or unsets `@panestate` and keeps the review mark,
@@ -170,10 +199,7 @@ pub fn tail(pane: &str) -> String {
 pub fn poll_call(pane: &str, st: State, now: Option<u64>) -> Vec<String> {
     let w = st.word();
     let (when, mut body) = if st == State::Off {
-        (
-            "#{?#{@panestate},1,0}".to_string(),
-            format!("if -F -t {pane} '#{{?#{{@panestate}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate }}"),
-        )
+        ("#{?#{@panestate},1,0}".to_string(), off_unset(pane))
     } else {
         (
             format!("#{{!=:#{{@panestate}},{w}}}"),
@@ -183,15 +209,12 @@ pub fn poll_call(pane: &str, st: State, now: Option<u64>) -> Vec<String> {
     match (st, now) {
         (State::NeedsInput, Some(n)) => body += &format!(" ; set-option -pq -t {pane} @panestate_since {n}"),
         (State::NeedsInput, None) => {}
-        _ => body += &format!(" ; if -F -t {pane} '#{{?#{{@panestate_since}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate_since }}"),
+        _ => body += &since_clear(pane),
     }
     if st != State::NeedsInput {
-        body += &format!(" ; set-option -pqu -t {pane} @panestate_msg ; set-option -pqu -t {pane} @panestate_ask");
+        body += &ask_unset(pane);
     }
-    let skip = format!("#{{?#{{==:{when},1}},0,1}}");
-    let inner = format!("if -F -t {pane} '{skip}' '' \"{}{}\"", quoted(&body), tail(pane));
-    let argv = ["if-shell", "-F", "-t", pane, skip.as_str(), "", inner.as_str()];
-    argv.map(String::from).into()
+    guard(pane, &when, &format!("{}{}", quoted(&body), tail(pane)))
 }
 
 /// The write of the poller's ask `ask` on `pane` for NeedsInput, when `have`, what
@@ -214,18 +237,26 @@ pub fn ask_call(pane: &str, have: &str, ask: &str) -> Option<Vec<String>> {
 
 /// The poller's write of `st` on `pane`, with its ask for NeedsInput: the ask in a call of its
 /// own after a read of what the pane holds, so an unchanged ask writes nothing, then the guarded
-/// call ([`poll_call`]). A call tmux refuses is dropped, and the next tick writes again.
-pub fn poll(pane: &str, st: State, ask: Option<&str>) {
+/// call ([`poll_call`]). A call tmux refuses is dropped, and the next tick writes again. A read
+/// of the ask that fails writes no ask, as nothing says what the pane holds, and comes back as the
+/// error after the state's write, for the tick to say (#2112).
+pub fn poll(pane: &str, st: State, ask: Option<&str>) -> Result<(), TmuxError> {
+    let mut read = Ok(());
     if st == State::NeedsInput
         && let Some(ask) = ask
     {
-        let have = tmux(&["show-option", "-pqv", "-t", pane, "@panestate_msg"]).unwrap_or_default();
-        if let Some(c) = ask_call(pane, have.trim_end_matches('\n'), ask) {
-            tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+        match tmux_said(&["show-option", "-pqv", "-t", pane, "@panestate_msg"]) {
+            Ok(have) => {
+                if let Some(c) = ask_call(pane, have.trim_end_matches('\n'), ask) {
+                    tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                }
+            }
+            Err(e) => read = Err(e),
         }
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
     tmux_set(&poll_call(pane, st, now).iter().map(String::as_str).collect::<Vec<_>>());
+    read
 }
 
 #[cfg(test)]
