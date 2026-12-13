@@ -9,7 +9,7 @@
 use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
-use super::plugin::{Cap, Switch};
+use super::plugin::{Scope, Switch};
 use crate::panel::prompts::{fnv, fnv_from};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -127,10 +127,10 @@ fn line(c: &Call, ran: &[Ran]) -> Option<String> {
 }
 
 /// The entry of record `r`: its name, its `on`'s time, what it kept and what was dropped (the
-/// folders of its writes, the pane's options, the board's wake and the title), its switch when it is `off` or `observe`, and
+/// folders of its writes, the pane's options and the board's wake), its switch when it is `off` or `observe`, and
 /// its fault's kind, with a panic's place when [`place`] keeps it. Never the fault's text.
 fn entry(r: &Ran) -> Value {
-    let names = |fx: &[Cap]| fx.iter().map(|e| e.name()).collect::<Vec<_>>();
+    let names = |fx: &[Scope]| fx.iter().map(|e| e.name()).collect::<Vec<_>>();
     let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
     if r.switch != Switch::On {
         e["switch"] = json!(r.switch.name());
@@ -564,7 +564,6 @@ pub(in crate::hook) mod tests {
     use super::*;
     use crate::hook::Verb;
     use crate::hook::event::read;
-    use crate::hook::plugin::Scope;
 
     /// The examples' session, as a payload sends it.
     pub(in crate::hook) const SESSION: &str = "3fd5f063-a82e-4ed9-9645-b1d2864fe1a3";
@@ -581,8 +580,8 @@ pub(in crate::hook) mod tests {
         Ran {
             name,
             us,
-            kept: kept.iter().map(|d| Cap::State(Scope::Files(*d))).collect(),
-            dropped: dropped.iter().map(|d| Cap::State(Scope::Files(*d))).collect(),
+            kept: kept.iter().copied().map(Scope::Files).collect(),
+            dropped: dropped.iter().copied().map(Scope::Files).collect(),
             fault,
             switch: Switch::On,
         }
@@ -625,13 +624,8 @@ pub(in crate::hook) mod tests {
         let dropped = ran("subagent-log", 61, &[Dir::Subs, Dir::Writes], &[Dir::Accounts], None);
         let failed = ran("subagent-log", 3, &[], &[], Some(Fault::Error));
         let woke = Ran {
-            kept: vec![Cap::State(Scope::Board)],
+            kept: vec![Scope::Board],
             ..ran("wake", 1, &[], &[], None)
-        };
-        let prompt = format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}","hook_event_name":"UserPromptSubmit"}}"#);
-        let titled = Ran {
-            kept: vec![Cap::State(Scope::PaneOpts), Cap::Context],
-            ..ran("session", 30, &[], &[], None)
         };
         let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
         let off = Ran {
@@ -682,10 +676,6 @@ pub(in crate::hook) mod tests {
             (
                 include_str!("../../../contracts/examples/trace-line/valid-switch-observe.json"),
                 built(Verb::SubStart, &said, Some("%5"), (false, 2140, 1), &[observed]),
-            ),
-            (
-                include_str!("../../../contracts/examples/trace-line/valid-title.json"),
-                built(Verb::Session, &prompt, Some("%5"), (false, 3120, 4), &[titled]),
             ),
         ];
         for (file, got) in cases {
@@ -783,7 +773,7 @@ pub(in crate::hook) mod tests {
     /// The longest line the bounds allow is under PIPE_BUF, 4096 bytes, so it lands whole beside
     /// another hook's (apply's append): an entry for each plugin in [`crate::hook::plugins::ALL`]
     /// and one for the canary, which the default build leaves out, with every field at its bound:
-    /// each folder, the board and the title both kept and dropped, and the longer switch, `observe`.
+    /// each folder and the board both kept and dropped, and the longer switch, `observe`.
     /// A tool name or a pane past its bound writes no key.
     #[test]
     fn the_longest_line_the_bounds_allow_is_under_4096_bytes() {
@@ -794,8 +784,8 @@ pub(in crate::hook) mod tests {
                 switch: Switch::Observe,
                 ..ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))))
             };
-            r.kept.extend([Cap::State(Scope::Board), Cap::Context]);
-            r.dropped.extend([Cap::State(Scope::Board), Cap::Context]);
+            r.kept.push(Scope::Board);
+            r.dropped.push(Scope::Board);
             r
         };
         let records: Vec<Ran> = (0..=crate::hook::plugins::ALL.len()).map(record).collect();
