@@ -3755,8 +3755,8 @@ same cause:
 ```
 ╭ board ─────────────────────────────────────────────────────╮
 │                                                            │
-│ tmux list-panes failed: no server running on               │
-│ /tmp/tmux-1000/default · no read has worked yet.           │
+│ tmux list-panes failed: error connecting to <socket> (No   │
+│ such file or directory) · no read has worked yet.          │
 │                                                            │
 ╰ ^L retry   q close ────────────────────────────────────────╯
 ```
