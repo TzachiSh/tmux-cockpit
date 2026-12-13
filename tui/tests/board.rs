@@ -7,8 +7,8 @@
 mod fake;
 
 use cockpit_tui::board::{self, Act, EXTRAS, Focus, Grid, KEYS, Nav, Row, Sel, View};
-use cockpit_tui::data::Pane;
 use cockpit_tui::data::subagents::{Sub, SubState};
+use cockpit_tui::data::{Pane, ReadFail, TmuxError};
 use cockpit_tui::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fake::Scratch;
@@ -119,6 +119,7 @@ fn view<'a>(ps: &'a [Pane], pvs: &'a [Option<String>], th: &'a Theme, sel: usize
         stale: None,
         lost: false,
         never: false,
+        cause: None,
         list: None,
         confirm: None,
     }
@@ -856,8 +857,14 @@ fn stale_counts_from_the_last_good_read_and_a_hang_counts_too() {
     use std::time::{Duration, Instant};
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
+    let failed = || {
+        Some(ReadFail {
+            word: "list-panes".into(),
+            err: TmuxError::NoAnswer,
+        })
+    };
     let mut r = Reads::new(t0);
-    r.got(true, at(1));
+    r.got(None, at(1));
     assert_eq!((r.stale(at(2)), r.lost(at(2))), (None, false));
     // hung: no snapshot at all after the good read at 1 s
     assert_eq!(r.stale(at(3)), None, "two quiet seconds are a slow read");
@@ -865,20 +872,69 @@ fn stale_counts_from_the_last_good_read_and_a_hang_counts_too() {
     assert_eq!((r.stale(at(31)), r.lost(at(31))), (Some(30), true));
     // failing: the header at once, the card at the third failure
     let mut r = Reads::new(t0);
-    r.got(true, at(1));
-    r.got(false, at(2));
+    r.got(None, at(1));
+    r.got(failed(), at(2));
     assert_eq!((r.stale(at(2)), r.lost(at(2))), (Some(1), false));
-    r.got(false, at(3));
-    r.got(false, at(4));
+    r.got(failed(), at(3));
+    r.got(failed(), at(4));
     assert!(r.lost(at(4)));
-    r.got(true, at(5));
+    r.got(None, at(5));
     assert_eq!((r.stale(at(5)), r.lost(at(5))), (None, false), "a good read clears it");
     // no read has ever worked: the card at once, failed or hung
     let mut r = Reads::new(t0);
     assert_eq!((r.stale(at(2)), r.lost(at(2))), (None, false));
     assert!(r.lost(at(3)), "a first read that hangs");
-    r.got(false, at(1));
+    r.got(failed(), at(1));
     assert!(r.lost(at(1)), "a first read that fails");
+}
+
+/// The card's text with its border and padding off each row, the rows joined by a space: a
+/// line the card wrapped reads whole again.
+fn card_text(screen: &str) -> String {
+    rows(screen)
+        .iter()
+        .filter_map(|l| {
+            let (_, rest) = l.split_once('│')?;
+            Some(rest.rsplit_once('│').map_or(rest, |(t, _)| t).trim().to_string())
+        })
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// #2378: the lost card names the tmux call the newest fetch failed on, and how: killed at its
+/// wait, or failed in tmux's words. Both cards, and wrapped whole on a narrow board.
+#[test]
+fn the_lost_card_names_the_tmux_call_that_failed() {
+    let th = Theme::fixed();
+    let (ps, pvs) = (fixture(), previews());
+    let fail = |err| ReadFail {
+        word: "list-panes".into(),
+        err,
+    };
+    for (rf, text) in [
+        (fail(TmuxError::NoAnswer), "tmux did not answer list-panes in 2 s"),
+        (
+            fail(TmuxError::Failed("no server running on /t/s".into())),
+            "tmux list-panes failed: no server running on /t/s",
+        ),
+    ] {
+        let mut v = view(&[], &[], &th, 0, 0);
+        (v.stale, v.lost, v.never, v.cause) = (Some(4), true, true, Some(&rf));
+        let out = draw(100, 30, |f| board::render(f, f.area(), &v));
+        assert!(out.contains(&format!("{text} · no read has worked yet.")), "{out}");
+        assert!(!out.contains("tmux is not answering"), "{out}");
+        let out = draw(44, 24, |f| board::render(f, f.area(), &v));
+        assert!(card_text(&out).contains(&format!("{text} · no read has worked yet.")), "{out}");
+
+        let mut v = view(&ps, &pvs, &th, 1, 0);
+        (v.stale, v.lost, v.cause) = (Some(34), true, Some(&rf));
+        let out = draw(100, 30, |f| board::render(f, f.area(), &v));
+        for s in [text, "last good read 34s ago · the server may have exited.", "^L retry"] {
+            assert!(out.contains(s), "{s}:\n{out}");
+        }
+        assert!(!out.contains("tmux is not answering"), "{out}");
+    }
 }
 
 /// With no read ever, the card claims no age and no tiles, and nothing peeks

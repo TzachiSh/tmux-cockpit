@@ -189,6 +189,7 @@ fn list<'a>(ps: &'a [Pane], pvs: &'a [Option<String>], th: &'a Theme, nav: &'a N
         stale: None,
         lost: false,
         never: false,
+        cause: None,
         list: Some(nav),
         confirm: None,
     }

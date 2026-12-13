@@ -226,7 +226,7 @@ pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 
 /// Why a tmux call ([`tmux_ran`], [`tmux_said`]) failed. Its Display is the text callers show.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TmuxError {
+pub enum TmuxError {
     /// The call ran past [`TMUX_WAIT`] and was killed.
     NoAnswer,
     /// Any other failure, in its words: [`UNREACHABLE`], tmux's own words, or how it exited.
@@ -238,6 +238,23 @@ impl std::fmt::Display for TmuxError {
         match self {
             TmuxError::NoAnswer => write!(f, "tmux did not answer in {} s", TMUX_WAIT.as_secs()),
             TmuxError::Failed(said) => f.write_str(said),
+        }
+    }
+}
+
+/// #2378: a fleet read that tmux failed ([`list_fleet`]): the command word of its call and how
+/// the call failed. Its Display is the line the board's card names it with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadFail {
+    pub word: String,
+    pub err: TmuxError,
+}
+
+impl std::fmt::Display for ReadFail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.err {
+            TmuxError::NoAnswer => write!(f, "tmux did not answer {} in {} s", self.word, TMUX_WAIT.as_secs()),
+            TmuxError::Failed(said) => write!(f, "tmux {} failed: {said}", self.word),
         }
     }
 }
@@ -1621,13 +1638,15 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 
 /// `None` when the list-panes call itself failed: no tmux, not "no agents".
 pub fn list_panes() -> Option<Vec<Pane>> {
-    list_fleet().map(|(ps, _)| ps)
+    list_fleet().ok().map(|(ps, _)| ps)
 }
 
 /// `list_panes`, plus every tmux session name off the same read, agents or
-/// not: a session always holds a pane, so these are all of them.
-pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
-    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
+/// not: a session always holds a pane, so these are all of them. A list-panes call that
+/// fails gives the [`ReadFail`] that names it, its word off the call's own argv (#2378).
+pub fn list_fleet() -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
+    let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
+    let out = tmux_said(&args).map_err(|err| ReadFail { word: args[0].into(), err })?;
     let mut sessions = std::collections::BTreeSet::new();
     let mut procs_t = None;
     let (mut ps, mut dirs) = (vec![], vec![]);
@@ -1661,7 +1680,7 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
     agents::flush();
     fill_git(&mut ps, &dirs);
     ps.sort_by_key(|p| p.state);
-    Some((ps, sessions))
+    Ok((ps, sessions))
 }
 
 /// What [`row_pane`] returns: the Pane and what found the agent.
