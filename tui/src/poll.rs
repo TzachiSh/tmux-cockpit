@@ -148,7 +148,9 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 // the global @cockpit_poll_pid, or @cockpit_poll_pid_<key> for a dir's (COCKPIT_POLL_KEY, the
 // dir's cksum). lib/hook.sh's start_poller starts it from the load and window-event sweeps and
 // from a relayed agent notification. It stays for the life of the server: nothing a background
-// job does may touch tmux (#174), so no hook could start it when a job appears. It ticks every
+// job does may touch tmux (#174), so no hook could start it when a job appears. A tick whose
+// list-panes gets no answer in `TMUX_WAIT` (data.rs) keeps it, and one where tmux answers with no
+// pane ends it (E_PANES), as the server is going (#2372). It ticks every
 // @cockpit_bg_poll seconds ("off" ends it), and 250 ms after a poke on its wake FIFO, which
 // tmux's hooks send (push::poke). Each tick ([`tick`]) reads and writes the panes and keeps what
 // the next tick needs. The slot, the messages of its start and end and the timed layout save are
@@ -177,7 +179,8 @@ const E_CLAIM: &str = "cockpit-tui could not claim the slot for the poller";
 /// The start's read of @cockpit_poll_err failed (#2356): a poller that does not know what the
 /// option holds cannot take its message on, so it does not start.
 const E_HELD: &str = "tmux did not give the poller @cockpit_poll_err";
-/// A tick's list-panes failed or listed no pane (#2356): the poller ends ([`tick`]).
+/// A tick's list-panes failed ([`TmuxError::Failed`](crate::data::TmuxError::Failed)) or listed no
+/// pane (#2356), and the poller ends ([`tick`]).
 const E_PANES: &str = "tmux gave the poller no panes";
 /// The texts that outlive their poller, which the next one takes back once its slot and wake are
 /// made ([`Poller::run`]).
@@ -187,7 +190,10 @@ const E_CLAUDE: &str = "no claude on PATH";
 const E_FAIL: &str = "claude agents failed";
 const E_JSON: &str = "claude agents gave unreadable json";
 const E_CAP: &str = "tmux could not read the claude panes' screens";
-const READ_ERRS: [&str; 4] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP];
+/// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372): that tick ends, and the
+/// poller stays and lists again at its next tick or poke.
+const E_LATE: &str = "tmux was slow to answer the poller";
+const READ_ERRS: [&str; 5] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE];
 /// The words before each one in its message.
 const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 /// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.
