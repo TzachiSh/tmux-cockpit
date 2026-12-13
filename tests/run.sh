@@ -26008,6 +26008,10 @@ av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
         'exec -a claude bash' >/dev/null 2>&1
     "$TMUX_REAL" -L "$AV" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
     "$TMUX_REAL" -L "$AV" set-environment -g PATH "$AVBIN:$PATH" >/dev/null 2>&1
+    # show-messages keeps message-limit entries, 1000 by default, and logs each command as one. A
+    # row that counts a message (av_said) needs the older ones kept: with the cap reached, a new
+    # message pushes the oldest out and the count stays (#2356).
+    "$TMUX_REAL" -L "$AV" set-option -s message-limit 100000 >/dev/null 2>&1
     AVT="$SOCKDIR/$AV,0,0"
     AVP=$("$TMUX_REAL" -L "$AV" list-panes -t t -F '#{pane_id}')
 }
