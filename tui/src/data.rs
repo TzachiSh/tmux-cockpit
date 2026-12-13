@@ -236,7 +236,7 @@ pub enum TmuxError {
 impl std::fmt::Display for TmuxError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TmuxError::NoAnswer => write!(f, "tmux did not answer in {} s", TMUX_WAIT.as_secs()),
+            TmuxError::NoAnswer => f.write_str(&no_answer(None)),
             TmuxError::Failed(said) => f.write_str(said),
         }
     }
@@ -253,10 +253,25 @@ pub struct ReadFail {
 impl std::fmt::Display for ReadFail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.err {
-            TmuxError::NoAnswer => write!(f, "tmux did not answer {} in {} s", self.word, TMUX_WAIT.as_secs()),
+            TmuxError::NoAnswer => f.write_str(&no_answer(Some(&self.word))),
             TmuxError::Failed(said) => write!(f, "tmux {} failed: {said}", self.word),
         }
     }
+}
+
+/// The words for a tmux call killed at [`TMUX_WAIT`]: `tmux did not answer in 2 s`, or with the
+/// call's word (#2378) `tmux did not answer list-panes in 2 s`.
+fn no_answer(word: Option<&str>) -> String {
+    let s = TMUX_WAIT.as_secs();
+    match word {
+        Some(w) => format!("tmux did not answer {w} in {s} s"),
+        None => format!("tmux did not answer in {s} s"),
+    }
+}
+
+/// The command word of a tmux call's args: the first, empty for none.
+fn call_word<S: AsRef<str>>(args: &[S]) -> &str {
+    args.first().map_or("", <S as AsRef<str>>::as_ref)
 }
 
 /// A caller whose own error is text takes [`TmuxError`]'s Display.
@@ -281,8 +296,7 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
     cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
     let g = bounded(cmd, ErrOut::Piped).map_err(|_| no_tmux())?;
     let Some(ran) = ended(g, Instant::now() + TMUX_WAIT) else {
-        let word = args.first().map_or("", <S as AsRef<str>>::as_ref);
-        log(&format!("tmux {word} did not answer in {} s, killed", TMUX_WAIT.as_secs()));
+        log(&format!("{}, killed", no_answer(Some(call_word(args)))));
         return Err(TmuxError::NoAnswer);
     };
     Ok(ran)
@@ -1646,7 +1660,10 @@ pub fn list_panes() -> Option<Vec<Pane>> {
 /// fails gives the [`ReadFail`] that names it, its word off the call's own argv (#2378).
 pub fn list_fleet() -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
     let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
-    let out = tmux_said(&args).map_err(|err| ReadFail { word: args[0].into(), err })?;
+    let out = tmux_said(&args).map_err(|err| ReadFail {
+        word: call_word(&args).into(),
+        err,
+    })?;
     let mut sessions = std::collections::BTreeSet::new();
     let mut procs_t = None;
     let (mut ps, mut dirs) = (vec![], vec![]);

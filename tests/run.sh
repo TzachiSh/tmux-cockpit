@@ -21582,7 +21582,7 @@ is "#2364: a read whose tmux sleeps 10 s on list-panes ends in under 3 s" "under
 is "#2364: it fails as for an unreachable server: exit 1, no output, the one line" \
    "1||cockpit-tui: tmux is not reachable" "$xw_rc|$XWOUT|$(cat "$XWD/err")"
 is "#2364: tui.log names the command that timed out, and no more of its argv" "1|1" \
-   "$(grep -c '^[0-9]* tmux list-panes did not answer in 2 s, killed$' "$XWD/tui.log" \
+   "$(grep -c '^[0-9]* tmux did not answer list-panes in 2 s, killed$' "$XWD/tui.log" \
        2>/dev/null)|$(grep -c 'list-panes' "$XWD/tui.log" 2>/dev/null)"
 # Up to 1 s for the two to go: the sleep is reaped by whoever adopted it. A pid counts as left
 # only while its /proc comm is the stand-in's or sleep's and it is no zombie.
