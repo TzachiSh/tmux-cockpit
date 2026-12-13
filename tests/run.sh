@@ -27770,6 +27770,88 @@ for avnt in "$AVEP" "$AVEH"; do
     av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
     is "#2356: a later poller that starts well takes [$avnt] back" "yes|" "$AVR|$AVUC"
 done
+# #2372: a tick whose list-panes gives no answer in TMUX_WAIT (2 s) ends that tick, not the
+# poller: it keeps its slot and lists again at its next tick. Its stall is said, as E_LATE, only
+# when the last good scan was serious, here the marked agent view. This tmux marks each tick's
+# list-panes in lp, and takes the first line of plan off for each: a "slow" one is marked in slow
+# and held past the wait. The poller runs on AVE3's PATH, which has no head or sed, so this tmux
+# uses only sh builtins and sleep. Each poller ticks every second.
+AVSL=$(mktmpd)
+printf '#!/bin/sh
+case " $* " in *" list-panes -a "*)
+    echo x >> %s; w=; rest=
+    { IFS= read -r w; while IFS= read -r l; do rest="$rest$l
+"; done; } < %s
+    [ -z "$w" ] || printf "%%s" "$rest" > %s
+    [ "$w" != slow ] || { echo x >> %s; exec sleep 10; } ;;
+esac
+exec %s "$@"
+' "$(tq "$AVSL/lp")" "$(tq "$AVSL/plan")" "$(tq "$AVSL/plan")" "$(tq "$AVSL/slow")" \
+    "$(tq "$TMUX_REAL")" > "$AVSL/tmux"
+chmod +x "$AVSL/tmux"
+AVL="tmux was slow to answer the poller"
+av_late() {                   # av_late [plan line...]: a poller on that tmux; sets AVCP AVCPS
+    : > "$AVSL/lp"; : > "$AVSL/slow"; : > "$AVSL/plan"; : > "$AVHF/claude.log"
+    [ $# = 0 ] || printf '%s\n' "$@" > "$AVSL/plan"
+    av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
+        set-option -g @cockpit_bg_poll 1
+    env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVSL/tmux" \
+        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+        </dev/null >/dev/null 2>&1 &
+    AVCP=$!; AVCPS=$(pid_start "$AVCP")
+}
+av_lives() {                  # "own" while the slot holds the poller, then "live" while it runs
+    [ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ] && printf own || printf other
+    av_gone "$AVCP" && printf '|gone' || printf '|live'
+}
+av_lend() {                   # TERMs the poller and waits for it to go
+    pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
+    av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
+}
+av_marks() { [ "$(wc -l < "$AVSL/slow")" -ge "$1" ] && [ "$(wc -l < "$AVSL/lp")" -ge "$2" ]; }
+AVS0=$(av_said "$AVL")
+av_late slow
+av_wait 'av_marks 1 2' && AVR=yes || AVR=no
+AVUC="$AVR|$(av_lives)"
+AVH="$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVL") - AVS0))"
+av_lend
+is "#2372: a tick whose list-panes runs past TMUX_WAIT keeps the poller and its slot, and lists again" \
+   "yes|own|live" "$AVUC"
+is "#2372: ...and with no good scan yet, so no pane seen waiting, it writes and says nothing" \
+   "|0" "$AVH"
+AVS0=$(av_said "$AVL")
+av_late
+av_wait '[ "$(wc -l < "$AVHF/claude.log")" -ge 1 ]'
+echo slow > "$AVSL/plan"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVL" ]' && AVR=yes || AVR=no
+AVR="$AVR|$(($(av_said "$AVL") - AVS0))"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ]' && AVR="$AVR|yes" || AVR="$AVR|no"
+is "#2372: ...after a scan with a marked pane, it says E_LATE once and the next good tick takes it back" \
+   "yes|1|yes" "$AVR"
+# #2372: TERM lands while the second stall is held; the tick ends whole, writes E_LATE again, and
+# the release takes it back, as a read error of a poller that holds the slot.
+echo slow > "$AVSL/plan"
+av_wait 'av_marks 2 0' && AVR=yes || AVR=no
+pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
+av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null; AVRC=$?
+is "#2372: a poller TERMed in a stall after a serious scan takes its E_LATE back as it leaves" \
+   "yes|143|" "$AVR|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
+# #2372: a job held on the claude pane whose screen shows no marker puts it in pend at every scan
+# (tick.rs, bind), whatever titles are stored, so the scan rescans; the rescan is held past the
+# wait. The pane is marked, so the unbind after it leaves its state.
+av_tm set-option -p -t "$AVP" @cockpit_job r4job
+av_late real slow
+av_wait 'av_marks 1 3' && AVR=yes || AVR=no
+AVUC="$AVR|$(av_lives)"
+av_lend
+is "#2372: a rescan past TMUX_WAIT ends the tick, not the poller" "yes|own|live" "$AVUC"
+for avjo in @cockpit_job @cockpit_job_name @cockpit_job_state @cockpit_job_session; do
+    av_tm set-option -pu -t "$AVP" "$avjo"
+done
+unset avjo
+av_tm set-option -gu @cockpit_bg_poll
+unset -f av_late av_lives av_lend av_marks
+unset AVSL AVL AVS0 AVH AVRC
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
 unset -f av_nopoll
 unset AVHF AVEH AVEP avnt AVR AVUC
