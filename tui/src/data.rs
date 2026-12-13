@@ -1241,6 +1241,9 @@ const GIT_WAIT: Duration = Duration::from_secs(1);
 /// test's fake. Shared with the thread the scans run on.
 type GitScan = Arc<dyn Fn(&[String]) -> HashMap<String, fleet::Facts> + Send + Sync>;
 
+/// [`GitCache`]'s `landed`: each dir's facts and scan time, and the condvar that wakes a read.
+type Landed = Arc<(Mutex<HashMap<String, (fleet::Facts, Duration)>>, Condvar)>;
+
 struct GitEntry {
     at: Instant,
     /// when the entry expires: [`git_life`] of its scan's time after a
@@ -1264,7 +1267,7 @@ struct GitCache {
     flight: HashSet<String>,
     /// facts the scan threads found, and how long each dir's scan took, by
     /// path, until a read takes them; the condvar wakes a read waiting on them
-    landed: Arc<(Mutex<HashMap<String, (fleet::Facts, Duration)>>, Condvar)>,
+    landed: Landed,
 }
 
 thread_local! {
