@@ -3212,8 +3212,8 @@ note.
   cockpit-tui hook <verb> exited 3; cockpit-tui is not on the plugin's hook ABI 6: run make tui`.
   The config load and `install.sh --check` say the same. Agent-state's hooks then write no pane
   state and no subagent log row, while the poller's writes go on. Such a board still meets
-  `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is `make tui`. No release on ABI 6
-  exists yet, so no download has it.
+  `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is `make tui`. No release was on
+  ABI 6 when this part landed. cockpit-tui-v0.8.5-rc.3 was the first.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for Stop's session id (#2112)
@@ -3237,7 +3237,7 @@ note.
   call in tmux `hook_run` shows `tmux-cockpit: cockpit-tui hook <verb> exited 3; cockpit-tui is
   not on the plugin's hook ABI 7: run make tui`. The config load and `install.sh --check` say the
   same. Such a board still meets `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is
-  `make tui`. No release on ABI 7 exists yet, so no download has it.
+  `make tui`. No release was on ABI 7 when this part landed. cockpit-tui-v0.8.5-rc.4 was the first.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the session title and the hook's stdout (#2112)
