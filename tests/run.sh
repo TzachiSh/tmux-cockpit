@@ -34255,6 +34255,21 @@ TMUX="$SOCKDIR/$DB,0,0" "$DIR/scripts/agent-state" sweep 998 >/dev/null 2>&1
 is "a superseded sweep writes nothing" "1" "$(dbt show-option -gqv @cockpit_fleet_ne)"
 TMUX="$SOCKDIR/$DB,0,0" "$DIR/scripts/agent-state" sweep 999 >/dev/null 2>&1
 is "the newest one does" "2" "$(dbt show-option -gqv @cockpit_fleet_ne)"
+# #2112: only a sweep that walked checks the poller, by its one read of @cockpit_poll_pid. With
+# @cockpit_bg_poll off that check starts nothing.
+dbt set -g @cockpit_bg_poll off >/dev/null 2>&1
+mkdir "$DBD/pt"
+printf '#!/bin/sh\ncase "$*" in *@cockpit_poll_pid*) echo x >> "%s/polled" ;; esac\nexec "%s" "$@"\n' \
+    "$DBD" "$SHIM/tmux" > "$DBD/pt/tmux"
+chmod +x "$DBD/pt/tmux"
+dbpolled() {                  # <seq>: how many poller checks one sweep with that seq made
+    : > "$DBD/polled"
+    env -u COCKPIT_NO_AUTOSTART PATH="$DBD/pt:$PATH" TMUX="$SOCKDIR/$DB,0,0" \
+        "$DIR/scripts/agent-state" sweep "$1" >/dev/null 2>&1
+    grep -c . "$DBD/polled"
+}
+is "#2112: a superseded sweep checks no poller, and the newest one does" "0|1" \
+    "$(dbpolled 998)|$(dbpolled 999)"
 dbt kill-server >/dev/null 2>&1
 fi
 
