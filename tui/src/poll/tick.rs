@@ -2,11 +2,11 @@
 //! config dir, binds a claude pane whose screen shows a job marker to that background job, and
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
-use super::{DEADLINE, E_CAP, E_CLAUDE, E_FAIL, E_JSON, E_PANES, Jobs, jobs, said};
+use super::{DEADLINE, E_CAP, E_CLAUDE, E_FAIL, E_JSON, E_LATE, E_PANES, Jobs, jobs, said};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::claude_agents;
-use crate::data::{NOT_POPUP, cmd_base, tmux, tmux_said, tmux_set, version_shaped};
+use crate::data::{NOT_POPUP, TmuxError, cmd_base, tmux, tmux_said, tmux_set, version_shaped};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -100,6 +100,8 @@ pub(super) struct Tick {
     pub(super) lasterr: String,
     /// A tick ran: lasterr is a tick's.
     pub(super) ticked: bool,
+    /// The last good scan's [`Scan::serious`]: a list-panes with no answer is said only then.
+    serious: bool,
     /// The last read's [`Scan::sig`], the titles of the last scan and the ticks in a row with no
     /// pane of this dir: a dir poller leaves at 3.
     lastsig: Vec<(String, String)>,
@@ -116,6 +118,7 @@ impl Tick {
             keyed,
             lasterr: takeon,
             ticked: false,
+            serious: false,
             lastsig: Vec::new(),
             lt: HashMap::new(),
             idle: 0,
@@ -124,10 +127,14 @@ impl Tick {
 
     /// One tick for the poller `me`, or "once" for --once, which owns no slot. false when the
     /// poller is to stop: tmux gave no panes ([`Tick::panes`]), the slot is another's, or a dir
-    /// poller saw no pane of its dir three ticks in a row.
+    /// poller saw no pane of its dir three ticks in a row. A list-panes with no answer ends the
+    /// tick only.
     pub(super) fn run(&mut self, me: &str) -> bool {
         self.ticked = true;
-        let Some(mut s) = self.panes() else { return false };
+        let mut s = match self.panes() {
+            Ok(s) => s,
+            Err(goes_on) => return goes_on,
+        };
         if me != "once" && s.own != me {
             return false;
         }
@@ -141,8 +148,10 @@ impl Tick {
                 break;
             }
             std::thread::sleep(Duration::from_millis(ms));
-            let Some(again) = self.panes() else { return false };
-            s = again;
+            s = match self.panes() {
+                Ok(again) => again,
+                Err(goes_on) => return goes_on,
+            };
         }
         if !s.serious {
             self.err("");
@@ -167,16 +176,32 @@ impl Tick {
         true
     }
 
-    /// [`Tick::scan`], or None when tmux gave no panes: its server is gone, its list-panes ran past
-    /// TMUX_WAIT (data.rs, #2364), or it listed none. The poller ends then, and says why on stderr
-    /// and in E_PANES ([`Tick::err`]), which outlives it: its release leaves E_PANES (#2356).
-    fn panes(&mut self) -> Option<Scan> {
+    /// [`Tick::scan`], or what [`Tick::run`] returns when tmux gave no panes, after it says why on
+    /// stderr. A list-panes with no answer in TMUX_WAIT (data.rs) ends the tick only (#2372): the
+    /// poller keeps its slot and wake and lists again at its next tick or poke. It writes E_LATE
+    /// ([`Tick::err`]) while the last good scan was serious, as for any read error (#2272). An
+    /// answer with no panes, tmux's words as its server goes or a listing of none, ends the poller
+    /// with E_PANES, which outlives it: its release leaves E_PANES (#2356).
+    fn panes(&mut self) -> Result<Scan, bool> {
         match self.scan() {
-            Ok(s) => Some(s),
+            Ok(s) => {
+                self.serious = s.serious;
+                Ok(s)
+            }
             Err(e) => {
                 said(format_args!("cannot list the panes: {e}"));
-                self.err(E_PANES);
-                None
+                match e {
+                    TmuxError::NoAnswer => {
+                        if self.serious {
+                            self.err(E_LATE);
+                        }
+                        Err(true)
+                    }
+                    TmuxError::Failed(_) => {
+                        self.err(E_PANES);
+                        Err(false)
+                    }
+                }
             }
         }
     }
@@ -184,7 +209,7 @@ impl Tick {
     /// The panes of this dir, or why tmux gave none: its words, or that it listed none. A view mark
     /// or a foreground mark on a pane that runs no agent goes, and so does a job on a pane that
     /// runs no claude.
-    fn scan(&self) -> Result<Scan, String> {
+    fn scan(&self) -> Result<Scan, TmuxError> {
         let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", &self.fmt])?;
         let mut s = Scan::default();
         let mut seen = false;
@@ -237,7 +262,7 @@ impl Tick {
             s.rows.push(r);
         }
         if !seen {
-            return Err("tmux listed no pane".into());
+            return Err(TmuxError::Failed("tmux listed no pane".into()));
         }
         self.bind(&mut s);
         Ok(s)
