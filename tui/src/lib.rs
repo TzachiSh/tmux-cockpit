@@ -53,6 +53,8 @@ pub mod resume;
 pub mod panics;
 // the agent-view poller's read of the background jobs (#2255)
 pub mod poll;
+// a pane's agent state and the bar's sums, written in one guarded tmux call (#2112)
+pub mod panestate;
 // what print macros used to print: on stdout a gone reader is exit 0, the hand writers aside (#2156, #2164),
 // and on stderr a failed write is dropped (#2165)
 pub mod out;

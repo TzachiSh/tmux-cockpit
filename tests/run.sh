@@ -2602,9 +2602,6 @@ is "#2046: a failed tool without lib/subslog.sh writes nothing" running "$(bgo @
 bgst running "$BGU"; bgbad nohook "$BGPR" needs-input "$BGP"
 is "#2046: a PermissionRequest without lib/hook.sh writes nothing" "running|" \
     "$(bgo @panestate)|$(bgo @panestate_msg)"
-bgst running "$BGU"; bgbad nosubslog "" poll error "$BGP"
-is "#2046: the poller's error loads no lib, and is written with no message" "error|" \
-    "$(bgo @panestate)|$(cat "$BGLLOG")"
 unset -f bgbad; unset BGL BGLLOG BGLM bgl_f
 bgmsg; unset -f bgmsg bgpr bgfail; unset BGPP BGPT BGPR BGTF BGSF BGIP BGSS BGSR BGSQ
 
@@ -2726,11 +2723,6 @@ bgis "8 concurrent Stops with nothing in flight" done done 0
 bgst running "$BGU"; bgst done "$(bgstop "$BGT")"
 bgst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
 bgis "SessionEnd with a subagent still listed" "" idle 0
-# The poller owns an agent-view pane (#174) and has no payload: its done stays done.
-bgst running "$BGU"
-printf '%s\n' "$(bgstop "$BGT")" | TMUX="$SOCKDIR/$BG,0,0" \
-    "$DIR/scripts/agent-state" poll done "$BGP" >/dev/null 2>&1
-is "the agent-view poller's done is not held by a payload" done "$(bgo @panestate)"
 # Typed at a terminal, done reads no payload: the line typed next is the shell's, not eaten.
 # util-linux script(1) gives the call a terminal; read's -t is a hang guard, not a measure.
 if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
@@ -9672,7 +9664,7 @@ lt_tm() { "$TMUX_REAL" -L "$LTS" "$@"; }
 lt_env=(env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$LTS,0,0"
     HOME="$LTD/h" XDG_STATE_HOME="$LTD/state")
 lt_once() {                   # [NAME=value...]: one tick of the poller; its exit code
-    "${lt_env[@]}" "$@" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
+    "${lt_env[@]}" "$@" timeout 20 "$COCKPIT_TUI_BIN" poll --once \
         </dev/null >/dev/null 2>&1
     echo $?
 }
@@ -9754,7 +9746,7 @@ lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
-"${lt_env[@]}" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+"${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 lt_p=$!
 until_out '*timer*' lt_last
 is "a poller that stays saves on its first tick, by the timer" \
@@ -15777,13 +15769,13 @@ xt_env() {                    # <hold glob> <command> [args...]
         XT_GO="$XT/go" XT_DONE="$XT/done" XT_W="$XT/w" XT_RM="$XT_RM" "$@"
 }
 # What xt_run and xt_py start, in XT_CMD, and the comm /proc names it by, in XT_COMM: a script
-# (a name in scripts/, or a path) as bash runs it, or for "poll" this tree's cockpit-tui poll on
-# scripts/ (#2255), named before xt_env sets the stand-in as COCKPIT_TUI_BIN.
+# (a name in scripts/, or a path) as bash runs it, or for "poll" this tree's cockpit-tui poll
+# (#2255), named before xt_env sets the stand-in as COCKPIT_TUI_BIN.
 xt_cmd() {                    # <script|path|poll>
     XT_CMD=(bash "$DIR/scripts/$1") XT_COMM=bash
     case $1 in
         /*) XT_CMD=(bash "$1") ;;
-        poll) XT_CMD=("$COCKPIT_TUI_BIN" poll "$DIR/scripts") XT_COMM=cockpit-poll ;;
+        poll) XT_CMD=("$COCKPIT_TUI_BIN" poll) XT_COMM=cockpit-poll ;;
     esac
 }
 xt_run() {                    # <signal> <hold glob> <script|path|poll> [args...] -> mark|rc|left
@@ -25924,6 +25916,15 @@ AVNPEOF
 
 # av_tickn <log>: ticks + 1. The read sits anywhere in the logged argv: cockpit-tui puts -u first.
 av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
+# av_said <text>: how many times the poller has said <text> in the server's message log (#296).
+# Here, above every block that counts with it: par.sh writes each function into a shard in source
+# order, so one defined below a block is not there yet when that block runs.
+av_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c "cannot poll: $1"; }
+# av_sent <log> <text>: how many times a poller whose tmux calls a shim logs in <log> has sent the
+# message that says <text>, as err_say sends it. av_said reads 0 in the poller block even on code
+# that repeats the message. Why is not yet proven: likely no client is attached there, so
+# show-messages logs the message only as a command line, which av_said leaves out.
+av_sent() { grep -cF -- "display-message -l tmux-cockpit: the agent view cannot poll: $2" "$1"; }
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
 }
@@ -26067,7 +26068,7 @@ avo()   { av_tm show-option -pqv -t "${2:-$AVP}" "$1"; }
 av_once() {                   # av_once <fixture.json> [env NAME=value...]: one poll, its exit code
     local j=$1; shift
     env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$AVT" PATH="$AVBIN:$PATH" \
-        AV_JSON="$AVF/$j" "$@" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
+        AV_JSON="$AVF/$j" "$@" timeout 20 "$COCKPIT_TUI_BIN" poll --once \
             </dev/null >/dev/null 2>&1
     echo $?
 }
@@ -26145,7 +26146,7 @@ printf '#!/bin/sh\nexec cat "$AV_JSON"\n' > "$AVMIN/claude"; chmod +x "$AVMIN/cl
 av_tm set-option -p -t "$AVP" @panestate running
 av_min() {                    # av_min <PATH dir>: a poll with only that PATH -> "<rc> <state>"
     env -u TMUX_PANE TMUX="$AVT" PATH="$1" AV_JSON="$AVF/blocked.json" \
-        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once </dev/null >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>&1
     printf '%s %s' "$?" "$(avo @panestate)"
 }
 is "no claude on PATH: exit 0, no write" "0 running" "$(av_min "$AVMIN3")"
@@ -26478,7 +26479,7 @@ jc_poll() {                   # [J]: one poll, the unbind's call armed at J
     [ -z "${1:-}" ] || printf '%s\n' "$1" > "$JCD/cutj"
     env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND -u CLAUDE_CONFIG_DIR \
         TMUX="$SOCKDIR/$JCS,0,0" PATH="$JCD/bin:$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
-        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once </dev/null >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>&1
     rm -f "$JCD/cutj"
     jc_tm list-panes -a -F '#{pane_id}' >/dev/null        # reads the disarm
 }
@@ -26501,44 +26502,91 @@ fi
 jc_tm kill-server >/dev/null 2>&1
 fi
 
-echo "== agent-view: agent-state poll is compare-then-set and recomputes the counters (#174) =="
+echo "== agent-view: the poller's write is compare-then-set and recomputes the counters (#174, #2112) =="
 av_setup
-if need_tmux "agent-view poll verb"; then :; else
+if need_tmux "agent-view poll write"; then :; else
 av_srv verb
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 av_st() {
     env -u TMUX_PANE TMUX="$AVT" "$DIR/scripts/agent-state" "$@" </dev/null >/dev/null 2>&1
 }
 av_st needs-input "$AVP"
 is "the hook's needs-input reaches the window state" "needs-input" \
    "$(av_tm show-option -wqv -t "$AVP" @cockpit_win_state)"
-av_st poll done "$AVP"
-is "poll done lifts a sticky needs-input" "done" "$(avo @panestate)"
+av_once done.json >/dev/null
+is "the poller's done lifts a sticky needs-input" "done" "$(avo @panestate)"
 is "...and the window state follows" "done" "$(av_tm show-option -wqv -t "$AVP" @cockpit_win_state)"
 av_tm set-option -p -t "$AVP" @cockpit_review pending
-av_st poll running "$AVP"
-is "poll running does not drop a pending review (nobody pressed Enter)" "running pending" \
+av_once working.json >/dev/null
+is "the poller's running does not drop a pending review (nobody pressed Enter)" "running pending" \
    "$(avo @panestate) $(avo @cockpit_review)"
-av_st poll bogus "$AVP"
-av_st poll "" "$AVP"
-av_st poll
-is "an unknown poll state, an empty one and no pane at all are ignored" "running" \
-   "$(avo @panestate)"
-av_st poll off "$AVP"
-is "poll off clears the state and keeps the pending review" " pending" \
+av_once none.json >/dev/null
+is "the poller's off clears the state and keeps the pending review" " pending" \
    "$(avo @panestate) $(avo @cockpit_review)"
-# #1908: the ask the poller hands over, "<name> needs you" cut at 120 bytes, ends in ; when the
-# name's 120th byte is one. tmux reads an argument that ends in ; as the end of its command, so
+# #1908: the ask the poller hands over, "<name> needs you" cut at 120 characters, ends in ; when
+# the name's 120th byte is one. tmux reads an argument that ends in ; as the end of its command, so
 # the ask lost the ;, never read back the same, and each poll wrote it again. The shim logs them.
 av_n="$(printf '%119s' '' | tr ' ' x);"
+AVNJ="$AVWD/semi.json"
+printf '[{"pid":12,"id":"bb","cwd":"/x","kind":"background","startedAt":1,"sessionId":"s-bb","name":"%s","status":"idle","state":"blocked"}]\n' \
+    "$av_n" > "$AVNJ"
 : > "$AVLOG"
-for _ in 1 2; do
-    env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC:$PATH" "$DIR/scripts/agent-state" poll \
-        needs-input "$AVP" "$av_n needs you" </dev/null >/dev/null 2>&1
-done
-av_w=$(grep -c '^set-option -p -t [^ ]* @panestate_msg ' "$AVLOG")
-is "#1908: poll keeps an ask cut to end in ; whole, and the same ask again writes nothing" \
+for _ in 1 2; do av_once blocked.json AV_JSON="$AVNJ" PATH="$AVREC:$AVBIN:$PATH" >/dev/null; done
+av_w=$(grep -c 'set-option -p -t [^ ]* @panestate_msg ' "$AVLOG")
+is "#1908: the poller keeps an ask cut to end in ; whole, and the same ask again writes nothing" \
    "$av_n|1" "$(avo @panestate_msg)|$av_w"
-unset av_n av_w
+# #2112: a read of the ask that fails writes no ask, and the state still goes: the tick says it
+# in E_ASK, a read error, and the next good read takes it back. A tmux first on PATH refuses that
+# read alone.
+mkdir -p "$AVREC/askfail"
+printf '#!/bin/sh\ncase "$*" in *"show-option -pqv -t "*" @panestate_msg") exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVREC/askfail/tmux"
+chmod +x "$AVREC/askfail/tmux"
+av_tm set-option -pu -t "$AVP" @panestate \; set-option -pu -t "$AVP" @panestate_msg \; \
+    set-option -gu @cockpit_poll_err
+av_once blocked.json PATH="$AVREC/askfail:$AVBIN:$PATH" >/dev/null
+is "#2112: a failed read of the ask writes the state and no ask, and says so in E_ASK" \
+   "needs-input||tmux did not give the poller a pane's ask" \
+   "$(avo @panestate)|$(avo @panestate_msg)|$(av_tm show-option -gqv @cockpit_poll_err)"
+# #2112: a poller whose ask read fails tick after tick says E_ASK once and keeps it. Each tick
+# decides its read error once, at the end of its apply: taken back and set in the same tick, it was
+# said again every tick. A tmux first on PATH refuses that read and logs each call, and av_tickn
+# counts the ticks in its log.
+if [ -d /proc/self ]; then
+mkdir -p "$AVREC/askfail2"; : > "$AVREC/askfail2.log"
+cat > "$AVREC/askfail2/tmux" <<AVAFEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$AVREC/askfail2.log"
+case "\$*" in *"show-option -pqv -t "*" @panestate_msg") exit 1 ;; esac
+exec "$TMUX_REAL" "\$@"
+AVAFEOF
+chmod +x "$AVREC/askfail2/tmux"
+AVE="tmux did not give the poller a pane's ask"
+av_tm set-option -pu -t "$AVP" @panestate \; set-option -pu -t "$AVP" @panestate_msg \; \
+    set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_bg_poll 1
+AVS0=$(av_sent "$AVREC/askfail2.log" "$AVE")
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/askfail2:$AVBIN:$PATH" AV_JSON="$AVF/blocked.json" \
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
+AVAP=$!; AVAPS=$(pid_start "$AVAP")
+av_wait '[ "$(av_tickn "$AVREC/askfail2.log")" -ge 3 ]' && AVR=yes || AVR=no
+AVH="$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_sent "$AVREC/askfail2.log" "$AVE") - AVS0))"
+pid_sig TERM "$AVAP" "$AVAPS" >/dev/null
+av_wait "av_gone $AVAP" || av_kill "$AVAP"; wait "$AVAP" 2>/dev/null
+is "#2112: a poller whose ask read fails at two ticks says E_ASK once and still holds it" \
+   "yes|$AVE|1" "$AVH"
+unset AVE AVAP AVAPS AVR AVH AVS0
+else
+skip_ "#2112: a poller whose ask read fails at two ticks says E_ASK once (no /proc for its pid)"
+fi
+# #2112: the poller writes in process. An agent-state first on PATH that logs a call stays uncalled.
+mkdir -p "$AVREC/fork"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$AVREC/fork/called" > "$AVREC/fork/agent-state"
+chmod +x "$AVREC/fork/agent-state"
+av_tm set-option -pu -t "$AVP" @panestate
+av_once working.json PATH="$AVREC/fork:$AVBIN:$PATH" >/dev/null
+is "#2112: the poller writes the state with no agent-state run" "running|running|" \
+   "$(avo @panestate)|$(av_tm show-option -wqv -t "$AVP" @cockpit_win_state)|$(cat "$AVREC/fork/called" 2>/dev/null)"
+unset av_n av_w AVNJ
 av_tm kill-server >/dev/null 2>&1
 fi
 
@@ -26740,7 +26788,7 @@ av_tm set-option -g @cockpit_bg_poll 1
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 av_start() {                  # a poller outside the hook path; its pid in AVPID
     "${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
-        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+        "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
     AVPID=$!; AVPS=$(pid_start "$AVPID")
 }
 av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
@@ -26796,7 +26844,7 @@ is "@cockpit_bg_poll off: the poller never publishes" "" "$(av_pub)"
 # @cockpit_poll_err, no slot and no tick. Its tmux calls are logged as the sweeps block counts them.
 AVOT="$AVREC/off.trace"; : > "$AVOT"
 "${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVOT" \
-    AV_JSON="$AVF/done.json" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+    AV_JSON="$AVF/done.json" timeout 20 "$COCKPIT_TUI_BIN" poll \
     </dev/null >/dev/null 2>&1
 AVRC=$?
 is "...and, started with off, reads the interval once: no start, no slot and no tick" "0|1|0" \
@@ -26847,8 +26895,8 @@ av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 env -u TMUX_PANE TMUX="$AVT" "$DIR/scripts/agent-state" running "$AVP" </dev/null >/dev/null 2>&1
 is "a tmux hook that passes the pane, with no TMUX_PANE, keeps the mark" "1" \
    "$(avo @cockpit_agentview)"
-env -u TMUX_PANE TMUX="$AVT" "$DIR/scripts/agent-state" poll done "$AVP" </dev/null >/dev/null 2>&1
-is "the poller's own write keeps the mark" "1" "$(avo @cockpit_agentview)"
+av_once done.json >/dev/null
+is "the poller's own write keeps the mark" "1|done" "$(avo @cockpit_agentview)|$(avo @panestate)"
 av_hook agent_needs_input
 is "a relayed agent_needs_input keeps the mark" "1" "$(avo @cockpit_agentview)"
 av_hook agent_completed
@@ -26870,7 +26918,7 @@ av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 AVRACE=$(mktmpd); ln -s "$AVF/tmux-race" "$AVRACE/tmux"
 av_startx() {                 # av_startx [NAME=value...]: a poller of our own; pid in AVPID
     env -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" "$@" \
-        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+        "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
     AVPID=$!; AVPS=$(pid_start "$AVPID")
 }
 av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
@@ -26989,7 +27037,7 @@ av_tm kill-server >/dev/null 2>&1
 fi
 
 echo "== poller: a bind is set before the wake, so a woken board reads it (#502) =="
-# agent-state poll wakes every board inside its own tmux call (run-shell -C on
+# The poller's write wakes every board inside its own tmux call (run-shell -C on
 # @cockpit_board_wake). The bound job and its name were set after that call, so a
 # board woken by it read the old name and showed the bind a poll late. The wake
 # here records the pane's job and name the moment it runs, in the same server
@@ -27070,7 +27118,7 @@ is "the sweep's poller leaves when the option says off" "|0" \
 av_tm set-option -g @cockpit_bg_poll 1
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTRACE" \
     AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" AV_DELAY=0.3 \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVTP=$!; AVTPS=$(pid_start "$AVTP")
 av_wait '[ "$(av_pub)" = "$AVTP" ]'
 av_wait '[ "$(av_reads)" -ge 1 ]'
@@ -27142,7 +27190,7 @@ av_wait "av_gone $AVTP" || av_kill "$AVTP"; wait "$AVTP" 2>/dev/null
 : > "$AVTRACE"; : > "$AVCLOG"
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVTRACE" \
     AV_JSON="$AVLIVE" AV_CLAUDELOG="$AVCLOG" AV_RC=1 \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVTP=$!
 av_wait '[ "$(av_reads)" -ge 1 ]'
 av_after 5
@@ -27199,7 +27247,7 @@ exec 8<&-
 wk_mkfifo "$WK/99999999.0"; wk_mkfifo "$WK/$$.7"; : > "$WK/99999998.0"
 env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVREC/tick:$AVBIN:$PATH" \
     AV_TICKLOG="$WKTR" AV_JSON="$AVF/bind.json" "${AVDFL[@]}" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 WKP=$!; WKPS=$(pid_start "$WKP")
 av_wait '[ -p "$WK/$WKSP.0" ] && [ "$(wk_ticks)" -ge 2 ]'
 is "#2255: a starting poller makes its FIFO and drops one whose server is not running" \
@@ -27242,7 +27290,7 @@ is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "
 wk_start() {                  # wk_start [NAME=value...]: a poller on WKS, no trace; pid in WKQ,
     # start in WKQS
     env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" \
-        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$@" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$@" "$COCKPIT_TUI_BIN" poll \
         </dev/null >/dev/null 2>&1 &
     WKQ=$!; WKQS=$(pid_start "$WKQ")
 }
@@ -27284,7 +27332,7 @@ wk_unmode() {
 WKE="no wake FIFO for the poller in the state folder"
 av_tm set-option -gu @cockpit_poll_err
 env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
-    AV_JSON="$AVF/bind.json" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+    AV_JSON="$AVF/bind.json" timeout 20 "$COCKPIT_TUI_BIN" poll \
         </dev/null >/dev/null 2>&1
 wkrc=$?
 is "#2255: a poller with no state folder does not start, and says why in @cockpit_poll_err" \
@@ -27298,7 +27346,7 @@ is "#2255: ...and says it once in a message on the client" "1" \
 # W9b: a second poller that fails the same way, with that message still held, puts it back only
 # into an empty option and says it no more: the poller before it said it (#1997).
 env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
-    AV_JSON="$AVF/bind.json" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+    AV_JSON="$AVF/bind.json" timeout 20 "$COCKPIT_TUI_BIN" poll \
         </dev/null >/dev/null 2>&1
 is "#2255: ...and a second poller that fails the same way does not say it again" "$WKE|1" \
    "$(av_tm show-option -gqv @cockpit_poll_err)|$(
@@ -27318,10 +27366,10 @@ WKSRV=$(av_tm display-message -p '#{pid}')
 av_tm set-option -gu @cockpit_poll_err \; set-environment -g HOME rel \; \
     set-environment -gu XDG_STATE_HOME \; set-environment -g AV_JSON "$AVF/bind.json"
 env -u TMUX_PANE -u COCKPIT_NO_AUTOSTART TMUX="$AVT" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" \
-    bash -c '. "$1/scripts/lib/hook.sh"; start_poller "$1/scripts"' _ "$DIR" \
+    bash -c '. "$1/scripts/lib/hook.sh"; start_poller' _ "$DIR" \
         </dev/null >/dev/null 2>&1
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$WKE" ] &&
-    ! pgrep -P "$WKSRV" -f " poll $DIR/scripts" >/dev/null'
+    ! pgrep -P "$WKSRV" -f " poll$" >/dev/null'
 # Three round trips after the job is gone: tmux has handled its exit by then (#493).
 for _ in 1 2 3; do av_tm display-message -p '#{pid}' >/dev/null 2>&1; done
 is "#2255: a poller run-shell -b starts with no state folder puts no pane in a mode" \
@@ -27366,7 +27414,7 @@ av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -gu @cockpit_po
     set-option -gu @cockpit_poll_pid_7
 env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
     "${AVDFL[@]}" COCKPIT_TMUX="$WKS/claimtmux" COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg" \
-    timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>"$WKS/claim.err"
+    timeout 20 "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>"$WKS/claim.err"
 wkrc=$?
 is "#2255: a claim whose tmux read fails starts no poller, and says why, not as a key clash" \
     "0||$WKC|1|1" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid_7)|$(
@@ -27415,7 +27463,7 @@ wk_nopoll() {                 # <cockpit-tui path>: start <panes>, err|<panes>|m
     n0=$(wk_said "tmux-cockpit: the agent view cannot poll: $WKC")
     for _ in 1 2; do
         env -u TMUX_PANE -u COCKPIT_NO_AUTOSTART TMUX="$AVT" COCKPIT_TUI_BIN="$1" \
-            bash -c '. "$1/scripts/lib/hook.sh"; start_poller "$1/scripts"' _ "$DIR" \
+            bash -c '. "$1/scripts/lib/hook.sh"; start_poller' _ "$DIR" \
                 </dev/null >/dev/null 2>&1
     done
     for _ in 1 2 3; do av_tm display-message -p '#{pid}' >/dev/null 2>&1; done
@@ -27530,12 +27578,11 @@ until_out '?*' "$TMUX_REAL" -L "$AV" list-clients -F '#{client_name}'
 av_err() {                    # av_err <PATH dir> <fixture> [env...] -> @cockpit_poll_err
     local pdir=$1 j=$2; shift 2
     env -u TMUX_PANE TMUX="$AVT" PATH="$pdir" AV_JSON="$AVF/$j" "$@" \
-        "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once </dev/null >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>&1
     av_tm show-option -gqv @cockpit_poll_err
 }
 is "no claude: the reason is recorded" "no claude on PATH" "$(av_err "$AVE2" blocked.json)"
 # The record has a reader: a new reason is said once in the message log (#296).
-av_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c "cannot poll: $1"; }
 is "and is said in a message" "1" "$(av_said 'no claude on PATH')"
 av_err "$AVE2" blocked.json >/dev/null
 is "and a poll failing the same way says nothing more" "1" "$(av_said 'no claude on PATH')"
@@ -27619,7 +27666,7 @@ AVCL="$AVREC/claude-1978.log"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err \; set-option -g @cockpit_bg_poll 1 \; \
     set-option -g @cockpit_layout_interval off
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/blocked.json" AV_CLAUDELOG="$AVCL" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(wc -l < "$AVCL")" -ge 1 ]'
 av_tm set-option -g @cockpit_poll_err "$AVCFGMSG"
@@ -27635,7 +27682,7 @@ is "#1978: a running poller's good reads leave a hook's message it did not say" 
 AVJ="$AVREC/live-1978.json"; cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
     && AVR=yes || AVR=no
@@ -27655,7 +27702,7 @@ cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err
 AVS0=$(av_said 'claude agents gave unreadable json')
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
     && AVR=yes || AVR=no
@@ -27678,7 +27725,7 @@ is "#1997: ...and leaves a hook's message written over it while its read fails" 
 cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err \; set-option -g @cockpit_bg_poll 1
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
     && AVR=yes || AVR=no
@@ -27687,7 +27734,7 @@ AVN=$(wc -l < "$AVCL")
 av_wait "[ \$(wc -l < \"\$AVCL\") -ge $((AVN + 1)) ]" && AVR="$AVR yes" || AVR="$AVR no"
 sleep 2
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
-    timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1
+    timeout 20 "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1
 is "#2009: a poller refused at its claim leaves the read error it took on" \
    "yes yes|claude agents gave unreadable json" "$AVR|$(av_tm show-option -gqv @cockpit_poll_err)"
 pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
@@ -27706,7 +27753,7 @@ printf '#!/bin/sh\ncase "$*" in *"display-message -p #{pid}"*) : > %s; sleep 1 ;
 chmod +x "$AVHT/tmux"
 av_tm set-option -g @cockpit_poll_err "claude agents failed" \; set-option -gu @cockpit_poll_pid
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVHT/tmux" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]' && AVR=yes || AVR=no
 av_wait '[ -e "$AVHT/held" ]'
@@ -27730,13 +27777,13 @@ exec %s "$@"\n' "$(tq "$TMUX_REAL")" > "$AVPW/word"
 chmod +x "$AVPW/slow" "$AVPW/fail" "$AVPW/word"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
 AVPWO=$(env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" \
-    COCKPIT_TMUX="$AVPW/slow" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null 2>&1)
+    COCKPIT_TMUX="$AVPW/slow" timeout 20 "$COCKPIT_TUI_BIN" poll </dev/null 2>&1)
 is "#2364: a wake whose server pid read runs past TMUX_WAIT leaves @cockpit_poll_err naming tmux" \
    "tmux gave the poller no server pid|cockpit-tui poll: no tmux server pid: tmux did not answer in 2 s" \
    "$(av_tm show-option -gqv @cockpit_poll_err)|$AVPWO"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
 AVPWO=$(env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" \
-    COCKPIT_TMUX="$AVPW/word" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null 2>&1)
+    COCKPIT_TMUX="$AVPW/word" timeout 20 "$COCKPIT_TUI_BIN" poll </dev/null 2>&1)
 is "#2364: a wake whose server pid read answers no pid leaves @cockpit_poll_err naming tmux" \
    "tmux gave the poller no server pid|cockpit-tui poll: no tmux server pid: [nopid]" \
    "$(av_tm show-option -gqv @cockpit_poll_err)|$AVPWO"
@@ -27763,7 +27810,7 @@ av_nopoll() {                 # <tmux> <text>: a poller on it, "<rc>|<slot>|<opt
     av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
     n0=$(av_said "$2")
     o=$(env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$1" \
-        timeout 5 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null 2>&1); rc=$?
+        timeout 5 "$COCKPIT_TUI_BIN" poll </dev/null 2>&1); rc=$?
     printf '%s|%s|%s|%s|%s' "$rc" "$(av_tm show-option -gqv @cockpit_poll_pid)" \
         "$(av_tm show-option -gqv @cockpit_poll_err)" "$(($(av_said "$2") - n0))" "$o"
 }
@@ -27782,7 +27829,7 @@ for avnt in "$AVEP" "$AVEH"; do
     : > "$AVHF/claude.log"
     av_tm set-option -g @cockpit_poll_err "$avnt" \; set-option -gu @cockpit_poll_pid
     env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" \
-        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" </dev/null >/dev/null 2>&1 &
+        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
     AVCP=$!; AVCPS=$(pid_start "$AVCP")
     av_wait '[ "$(wc -l < "$AVHF/claude.log")" -ge 1 ]' && AVR=yes || AVR=no
     AVUC=$(av_tm show-option -gqv @cockpit_poll_err)
@@ -27816,8 +27863,7 @@ av_late() {                   # av_late [plan line...]: a poller on that tmux; s
     av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
         set-option -g @cockpit_bg_poll 1
     env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVSL/tmux" \
-        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
-        </dev/null >/dev/null 2>&1 &
+        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
     AVCP=$!; AVCPS=$(pid_start "$AVCP")
 }
 av_lives() {                  # "own" while the slot holds the poller, then "live" while it runs
@@ -27902,9 +27948,9 @@ is "#2255: the poller's start and its tick put back and say by one rule, case by
    "own 0,own 1,own 1|own 0,own 1,own 1|own 0,own 1,own 1" \
    "$(av_twins "no claude on PATH" av_err "$AVE2" blocked.json)|$(av_twins "$AVWE" \
        env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVE2" \
-       timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts")|$(av_twins "$AVPE" \
+       timeout 20 "$COCKPIT_TUI_BIN" poll)|$(av_twins "$AVPE" \
        env -u TMUX_PANE TMUX="$AVT" PATH="$AVE2" COCKPIT_TMUX="$AVPW/fail" \
-       timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts")"
+       timeout 20 "$COCKPIT_TUI_BIN" poll)"
 av_tm set-option -gu @cockpit_poll_err
 unset -f av_twin av_twins
 unset AVWE AVPE AVPW
@@ -32162,13 +32208,6 @@ is "a Stop whose tmux-review exits 5 while the hook's own check passes keeps the
       tmux show-option -pqv -t "$SSQ" @cockpit_review_err)|$(grep -c x "$SSD/flip.n")"
 tmux set-option -pu -t "$SSQ" @cockpit_review_err
 unset ss_min ss_fix ss_rc
-# The poller writes the pane as its own call, with no payload: it asks no launch, even with the
-# pane in TMUX_PANE (#1992).
-: > "$SSD/tui.log"
-env TMUX_PANE="$SSQ" COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" "$DIR/scripts/agent-state" poll done \
-    "$SSQ" < /dev/null > /dev/null 2>&1
-is "the poller's write for the pane in TMUX_PANE asks no launch (#1992)" "" \
-    "$(grep '^hook ' "$SSD/tui.log")"
 tmux kill-pane -t "$SSQ"
 unset -f ss_hooks
 # #2112: agent-state sub-reconcile saves Stop's session id, under the session plugin's Stop grant.
@@ -32943,9 +32982,6 @@ sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt"
 # @cockpit_bg counts the subagents too: the idle prompt leaves a pane they hold running (#1561).
 is "the idle notification leaves a pane that 4 subagents hold running" "running" "$(sbo @panestate)"
 is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(sbo @cockpit_bg)"
-printf '%s\n' "$(sbstop "")" |
-    HOME="$HOME" TMUX="$SOCKDIR/$SB,0,0" "$DIR/scripts/agent-state" poll done "$SBP" >/dev/null 2>&1
-is "the poller's done writes no count" "4" "$(sbn)"
 sbst off '{"hook_event_name":"SessionStart","source":"startup"}'
 is "SessionStart (off) clears it: a new process runs no subagent" "" "$(sbn)"
 is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
@@ -34712,10 +34748,6 @@ cqA() { cqhook running "$CQP" /dev/null "$CQD/cfg"; }
 cqB() { cqhook off "$CQP" "$CQD/end.json" "$CQD/cfg"$'\001'; }
 cqC() { cqhook off "$CQP" "$CQD/end.json"; }
 cqD() { cqhook needs-input "$CQP" "$CQD/ask.json"; }
-cqE() {
-    env -u TMUX -u TMUX_PANE PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" poll done "$CQP" \
-        </dev/null >/dev/null 2>&1
-}
 # <state> <dir record> <message> <ask key>: the pane as each run finds it, and the swapped
 # formats.
 cqreset() {
@@ -34784,8 +34816,6 @@ is "SessionEnd's off, with no config dir and a dir record: the same" "bad=0 own=
 cqwalk cqD running =/b "" "" needs-input needs-input since
 is "a PermissionRequest: the same, and only a cut on the ask key's own name loses the key" \
     "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")"
-cqwalk cqE needs-input =/b ask /Bash done done msg
-is "the poller's done: the same" "bad=0 own=1" "$(cqsum "")"
 # A hook of a pane that is gone: its pane sets end normally now, so the rest of its list runs,
 # where it stopped at the first one before. The stock formats come back first (no stamp).
 cqt set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
@@ -36461,13 +36491,8 @@ wscall needs-input "$WSP" >/dev/null
 is "a repeat needs-input keeps the first stamp" "1000" "$(wssince)"
 wscall done "$WSP" >/dev/null; wscall error "$WSP" >/dev/null
 is "the sticky done and error leave the waiting pane's stamp" "1000" "$(wssince)"
-is "the poller's same-state write keeps it too" "1000" \
-    "$(wscall poll needs-input "$WSP" >/dev/null; wssince)"
 is "leaving for running costs one tmux invocation" "1" "$(wscall running "$WSP")"
 is "and clears the stamp" "" "$(wssince)"
-wscall needs-input "$WSP" >/dev/null
-is "the poller's error out of needs-input clears it" "" \
-    "$(wscall poll error "$WSP" >/dev/null; wssince)"
 wscall needs-input "$WSP" >/dev/null
 # off without idle: the session ended (SessionEnd/SessionStart).
 is "an ended session clears it" "" "$(wscall off "$WSP" >/dev/null; wssince)"
@@ -36963,7 +36988,7 @@ is "--deliver to snooze is refused: no spool, no mark" "|" \
 av_setup
 for p in "$ACU" "$ACO" "$ACL" "$ACS"; do ac set -p -t "$p" @cockpit_agentview 1; done
 env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$ACSP,0,0" PATH="$AVBIN:$PATH" \
-    AV_JSON="$AVF/none.json" "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once \
+    AV_JSON="$AVF/none.json" "$COCKPIT_TUI_BIN" poll --once \
         </dev/null >/dev/null 2>&1
 is "the poller keeps the agent view of cursor, OPENCODE, CLAUDE, drops snooze's" "1 1 1  " \
     "$(ac_each '#{@cockpit_agentview}')"
@@ -37495,7 +37520,7 @@ is "a second dir on a key another dir holds starts nothing and says why" \
    "$(grep -c '^run-shell -b ' "$AVLOG")|$(pd_opt @cockpit_poll_dir_7)|$(pd_opt @cockpit_poll_err)"
 pd_tm set -gu @cockpit_poll_err
 env -u TMUX_PANE TMUX="$PDT" PATH="$PD/bin:$AVBIN:$PATH" COCKPIT_POLL_KEY=7 \
-    CLAUDE_CONFIG_DIR="$PD/second" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+    CLAUDE_CONFIG_DIR="$PD/second" timeout 20 "$COCKPIT_TUI_BIN" poll \
         </dev/null >/dev/null 2>&1
 is "...and a poller for it refuses the slot at its claim" "|config dirs share a poller key: 7" \
    "$(pd_opt @cockpit_poll_pid_7)|$(pd_opt @cockpit_poll_err)"
@@ -37518,7 +37543,7 @@ is "#1908: a dir that ends in ; is recorded whole beside its slot, and its polle
 pd_leave() {                  # pd_leave <message>: a key 7 poller on $PD/first runs and leaves
     pd_tm set -g @cockpit_poll_dir_7 "$PD/first" \; set -g @cockpit_poll_err "$1"
     env -u TMUX_PANE TMUX="$PDT" PATH="$PD/bin:$AVBIN:$PATH" COCKPIT_POLL_KEY=7 \
-        CLAUDE_CONFIG_DIR="$PD/first" timeout 20 "$COCKPIT_TUI_BIN" poll "$DIR/scripts" \
+        CLAUDE_CONFIG_DIR="$PD/first" timeout 20 "$COCKPIT_TUI_BIN" poll \
         </dev/null >/dev/null 2>&1
 }
 pd_leave "config dirs share a poller key: 7"
@@ -37596,7 +37621,7 @@ pe_hook() {                   # pe_hook [env...]: this pane's own session goes t
 pe_cfg() { "$TMUX_REAL" -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg; }
 pe_mark() {                   # pe_mark [env...]: mark_agentview for the pane, its start a no-op
     env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" bash -c \
-        '. "$1/scripts/lib/hook.sh"; start_poller() { :; }; mark_agentview "$2" /x' \
+        '. "$1/scripts/lib/hook.sh"; start_poller() { :; }; mark_agentview "$2"' \
             _ "$DIR" "$PEP" \
         </dev/null >/dev/null 2>&1
 }
@@ -38343,7 +38368,7 @@ nt_run stop 16 env -u CLAUDE_CONFIG_DIR PATH="$PATH" TMUX="$NTK,0,0" TMUX_PANE="
 nt_run workdir 8 env PATH="$PATH" COCKPIT_TUI_BIN="$NT/fake/tui" \
     bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0' _ "$DIR"
 nt_run poll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/fake:$PATH" TMUX="$NTK,0,0" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once
+    "$COCKPIT_TUI_BIN" poll --once
 nt_run nworkdir 8 env PATH="$NT/bin" NT_BLOG="$NT/n3.blog" COCKPIT_TUI_BIN="$NT/fake/tui" \
     bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0 > "$2"; echo "rc=$?" >> "$2"
         tui_refusal "$TUI_RC"; echo "$REPLY" >> "$2"' _ "$DIR" "$NT/n3.out"
@@ -38352,7 +38377,7 @@ nt_run nstop 16 env -u CLAUDE_CONFIG_DIR PATH="$NT/w:$NT/bin" NT_TMUX="$TMUX_REA
     bash -c 'exec "$1/scripts/agent-state" done < "$2"' _ "$DIR" "$NT/nstop"
 nt_run npoll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/w:$NT/fake:$NT/bin" NT_TMUX="$TMUX_REAL" \
     NT_TLOG="$NT/npoll.tlog" NT_CLOG="$NT/npoll.clog" TMUX="$NTK,0,0" \
-    "$COCKPIT_TUI_BIN" poll "$DIR/scripts" --once
+    "$COCKPIT_TUI_BIN" poll --once
 nt_run nrg 16 env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_KIND PATH="$NT/w:$NT/bin" \
     NT_TMUX="$TMUX_REAL" NT_TLOG="$NT/nrg.tlog" TMUX="$NTK,0,0" TMUX_PANE="$NTQ" \
     XDG_STATE_HOME="$NT/state" COCKPIT_TUI_BIN="$NT/fake/tui" \
@@ -39170,8 +39195,8 @@ ieclear; iehook notify "$IEPP"; ieend; ie_n="$(ieo @panestate)|$(ieo @panestate_
 is "#1332: an ask with no key, from a Notification alone, stays, and a main one after it ends" \
     "needs-input||" "$ie_n|$(iemain)"
 ieclear
-TMUX="$SOCKDIR/$IE,0,0" "$DIR/scripts/agent-state" poll needs-input "$IEP" "job needs you" \
-    </dev/null >/dev/null 2>&1
+# The poller's needs-input, as it writes it: the state and the job's ask, with no key.
+ieset @panestate needs-input; ieset @panestate_msg "job needs you"
 ieend; ie_p="$(ieo @panestate)|$(ieo @panestate_ask)"
 is "#1332: the poller's needs-input stays, and a main ask after it ends" "needs-input||" \
     "$ie_p|$(iemain)"

@@ -193,7 +193,10 @@ const E_CAP: &str = "tmux could not read the claude panes' screens";
 /// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372): that tick ends, and the
 /// poller stays and lists again at its next tick or poke.
 const E_LATE: &str = "tmux was slow to answer the poller";
-const READ_ERRS: [&str; 5] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE];
+/// The read of a pane's ask before its write failed (#2112): that ask is not written, and the
+/// state is.
+const E_ASK: &str = "tmux did not give the poller a pane's ask";
+const READ_ERRS: [&str; 6] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE, E_ASK];
 /// The words before each one in its message.
 const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 /// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.
@@ -230,21 +233,21 @@ fn said(why: impl std::fmt::Display) {
     out::err_line(format_args!("cockpit-tui poll: {why}"));
 }
 
-/// `cockpit-tui poll <scripts dir> [--once]`: the poller. --once runs one tick and its timed
+/// `cockpit-tui poll [--once]`: the poller. --once runs one tick and its timed
 /// save, with no claim, no wake and no release, for the tests. 0 when it ends by itself, a fault
 /// too, 2 for an argument. One ended by a signal dies by it, after release.
 ///
-/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:291) starts the poller with
+/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:292) starts the poller with
 /// `tmux run-shell -b`, and tmux shows a -b job that exits non-zero as `'<cmd>' returned N` on a
 /// pane, which it puts in view mode (tmux 3.8 cmd-run-shell.c:278-288, #493). Each fault says why
 /// on stderr and, from the read of @cockpit_poll_err, the claim, the wake or a tick, in
 /// @cockpit_poll_err and a message instead.
 pub fn poll_main(args: &[String]) -> i32 {
-    let (scripts, once) = match args {
-        [d] => (d, false),
-        [d, o] if o == "--once" => (d, true),
+    let once = match args {
+        [] => false,
+        [o] if o == "--once" => true,
         _ => {
-            out::err_line("usage: cockpit-tui poll <scripts dir> [--once]");
+            out::err_line("usage: cockpit-tui poll [--once]");
             return 2;
         }
     };
@@ -285,7 +288,7 @@ pub fn poll_main(args: &[String]) -> i32 {
         String::new()
     };
     let mut p = Poller {
-        tick: tick::Tick::new(PathBuf::from(scripts), &slot, dir.clone(), !key.is_empty(), takeon),
+        tick: tick::Tick::new(&slot, dir.clone(), !key.is_empty(), takeon),
         me: std::process::id().to_string(),
         slot,
         dir: (!key.is_empty()).then(|| (format!("{DIR_OPT}_{key}"), dir, format!("{KEY_CLASH} {key}"))),
