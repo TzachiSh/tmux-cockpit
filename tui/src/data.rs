@@ -96,11 +96,11 @@ pub fn tmux(args: &[&str]) -> Option<String> {
 
 /// [`tmux`] with tmux's own words when it fails: its stderr, trimmed, for a call that ran and
 /// exited non-zero; "tmux is not reachable" when nothing ran (a spawn failure, a blank
-/// COCKPIT_TMUX, a call [`refuses`] turns down).
-pub(crate) fn tmux_said(args: &[&str]) -> Result<String, String> {
+/// COCKPIT_TMUX, a call [`refuses`] turns down); [`TmuxError::NoAnswer`] past [`TMUX_WAIT`].
+pub(crate) fn tmux_said(args: &[&str]) -> Result<String, TmuxError> {
     let argv = tmux_argv();
     if refuses(&argv) {
-        return Err(UNREACHABLE.into());
+        return Err(TmuxError::Failed(UNREACHABLE.into()));
     }
     tmux_on(&argv, args)
 }
@@ -135,7 +135,7 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
         ]);
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = tmux_said(&argv).map_err(|e| gave(&e))?;
+    let out = tmux_said(&argv).map_err(|e| gave(&e.to_string()))?;
     records(&out, names).map_err(|line| gave(&format!("{line:?}")))
 }
 
@@ -224,6 +224,31 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
 /// the server is stuck, not slow.
 pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 
+/// Why a tmux call ([`tmux_ran`], [`tmux_said`]) failed. Its Display is the text callers show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TmuxError {
+    /// The call ran past [`TMUX_WAIT`] and was killed.
+    NoAnswer,
+    /// Any other failure, in its words: [`UNREACHABLE`], tmux's own words, or how it exited.
+    Failed(String),
+}
+
+impl std::fmt::Display for TmuxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TmuxError::NoAnswer => write!(f, "tmux did not answer in {} s", TMUX_WAIT.as_secs()),
+            TmuxError::Failed(said) => f.write_str(said),
+        }
+    }
+}
+
+/// A caller whose own error is text takes [`TmuxError`]'s Display.
+impl From<TmuxError> for String {
+    fn from(e: TmuxError) -> String {
+        e.to_string()
+    }
+}
+
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing. It runs
 /// under [`bounded`](crate::panel::capture::bounded) for up to [`TMUX_WAIT`]. Past that the
 /// client is killed with its group, tui.log gets the command's first word and no more of its
@@ -231,33 +256,33 @@ pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 /// still lands: the caller sees it as failed. Within the wait it hands back how tmux ended,
 /// whatever the exit: its status, its stdout and its stderr. The tile previews (board.rs,
 /// #2369) read the stdout of a failed exit too.
-pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), String> {
+pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
     use crate::panel::capture::{ErrOut, bounded, ended};
-    let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
+    let no_tmux = || TmuxError::Failed(UNREACHABLE.into());
+    let Some(prog) = c.first() else { return Err(no_tmux()) };
     let mut cmd = Command::new(prog);
     cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
-    let g = bounded(cmd, ErrOut::Piped).map_err(|_| UNREACHABLE.to_string())?;
+    let g = bounded(cmd, ErrOut::Piped).map_err(|_| no_tmux())?;
     let Some(ran) = ended(g, Instant::now() + TMUX_WAIT) else {
-        let secs = TMUX_WAIT.as_secs();
         let word = args.first().map_or("", <S as AsRef<str>>::as_ref);
-        log(&format!("tmux {word} did not answer in {secs} s, killed"));
-        return Err(format!("tmux did not answer in {secs} s"));
+        log(&format!("tmux {word} did not answer in {} s, killed", TMUX_WAIT.as_secs()));
+        return Err(TmuxError::NoAnswer);
     };
     Ok(ran)
 }
 
 /// [`tmux_ran`] as text: its stdout when tmux exits 0, else tmux's own words, or its exit.
-fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
+fn tmux_on(c: &[String], args: &[&str]) -> Result<String, TmuxError> {
     let (st, out, err) = tmux_ran(c, args)?;
     if st.success() {
         return Ok(String::from_utf8_lossy(&out).into_owned());
     }
     let said = String::from_utf8_lossy(&err).trim().to_string();
-    Err(match st.code() {
+    Err(TmuxError::Failed(match st.code() {
         _ if !said.is_empty() => said,
         Some(code) => format!("tmux exited {code}"),
         None => "tmux was killed by a signal".into(),
-    })
+    }))
 }
 
 pub fn readonly() -> bool {
@@ -276,7 +301,7 @@ pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, String> {
     if readonly() {
         return Err("COCKPIT_READONLY is set".into());
     }
-    tmux_said(args)
+    tmux_said(args).map_err(String::from)
 }
 
 /// [`tmux_write`], its answer dropped.
@@ -3277,7 +3302,7 @@ mod tests {
     /// runs `echo`, not tmux, so it needs no tmux installed and reaches no server.
     #[test]
     fn tmux_on_an_empty_argv_spawns_nothing() {
-        assert_eq!(tmux_on(&[], &["-V"]), Err("tmux is not reachable".into()));
+        assert_eq!(tmux_on(&[], &["-V"]), Err(TmuxError::Failed("tmux is not reachable".into())));
         assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
@@ -3559,17 +3584,17 @@ mod tests {
     fn a_failed_call_keeps_tmuxs_words() {
         let sh = |script: &str| ["sh".to_string(), "-c".to_string(), script.to_string(), "sh".to_string()];
         let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
-        assert_eq!(said, Err("no server running on /t/s".into()));
-        assert_eq!(tmux_on(&sh("exit 3"), &[]), Err("tmux exited 3".into()));
+        assert_eq!(said, Err(TmuxError::Failed("no server running on /t/s".into())));
+        assert_eq!(tmux_on(&sh("exit 3"), &[]), Err(TmuxError::Failed("tmux exited 3".into())));
         assert_eq!(
             tmux_on(&["/nonexistent/tmux".to_string()], &[]),
-            Err("tmux is not reachable".into())
+            Err(TmuxError::Failed("tmux is not reachable".into()))
         );
     }
 
     /// `tmux_on` on `c` and `args`, on a thread of its own: a wait with no end fails the test at
     /// [`TMUX_WAIT`] and a margin rather than hang it.
-    fn tmux_on_bounded(c: Vec<String>, args: Vec<String>) -> Result<Result<String, String>, mpsc::RecvTimeoutError> {
+    fn tmux_on_bounded(c: Vec<String>, args: Vec<String>) -> Result<Result<String, TmuxError>, mpsc::RecvTimeoutError> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -3585,7 +3610,8 @@ mod tests {
         let t0 = Instant::now();
         let got = tmux_on_bounded(vec!["sh".into(), "-c".into(), "exec sleep 10".into()], vec![]);
         let took = t0.elapsed();
-        assert_eq!(got, Ok(Err("tmux did not answer in 2 s".into())), "after {took:?}");
+        assert_eq!(got, Ok(Err(TmuxError::NoAnswer)), "after {took:?}");
+        assert_eq!(TmuxError::NoAnswer.to_string(), "tmux did not answer in 2 s");
         assert!(took >= TMUX_WAIT, "it ended after {took:?}");
     }
 
@@ -3601,7 +3627,7 @@ mod tests {
         let got = tmux_on_bounded(c, vec![f.display().to_string()]);
         let pids = std::fs::read_to_string(&f).unwrap_or_default();
         let _ = std::fs::remove_file(&f);
-        assert_eq!(got, Ok(Err("tmux did not answer in 2 s".into())));
+        assert_eq!(got, Ok(Err(TmuxError::NoAnswer)));
         let runs_as = |pid: &str, name: &str| {
             let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == name);
             let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));

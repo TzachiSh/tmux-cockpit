@@ -462,7 +462,7 @@ fn wake_open(key: &str) -> Result<(PathBuf, File), (&'static str, String)> {
     let no_fifo = |e: String| (E_WAKE, format!("no wake FIFO: {e}"));
     let root = crate::msg::state_root(state.as_deref(), home.as_deref()).map_err(no_fifo)?;
     let no_pid = |e: String| (E_PID, format!("no tmux server pid: {e}"));
-    let server = tmux_said(&["display-message", "-p", "#{pid}"]).map_err(no_pid)?;
+    let server = tmux_said(&["display-message", "-p", "#{pid}"]).map_err(|e| no_pid(e.to_string()))?;
     let server = server.trim_end_matches('\n');
     if !all_digits(server) {
         return Err(no_pid(format!("[{server}]")));
