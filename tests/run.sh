@@ -21674,7 +21674,9 @@ fi
 echo "== cockpit-tui board: the first paint does not wait on git (#2363) =="
 if need_tmux "the board's first paint"; then :; else
 # A board in a window of a private server with two agent panes, in the repos fp-alpha and fp-beta,
-# and a git first on its PATH that sleeps 4 s for every call in fp-beta. The board's reads wait
+# and a git first on its PATH that sleeps 4 s for fp-beta's counts: its rev-parse answers, so the
+# row has its repo. Each window is named for its repo, since without the plugin's formats a row's
+# title is its window name. The board's reads wait
 # for no git scan, so its first fetch, always in tui.log as "board tick N tiles fetch <took>",
 # ends under SLOW_TICK (500 ms), where a read that waits for git takes 1 s (GIT_WAIT). fp-beta's
 # row has a blank diff while its scan is under 1 s old, then reads git slow, and fp-alpha's
@@ -21691,7 +21693,9 @@ fp_git=$(command -v git)
 cat > "$FPD/bin/git" <<FPEOF
 #!/bin/sh
 case " \$* " in *" $FPD/fp-beta "*)
-    printf '%s\n' "\$\$" >> "$FPD/slow.pids"; exec sleep 4 ;;
+    case " \$* " in *" --show-toplevel "*) ;; *)
+        printf '%s\n' "\$\$" >> "$FPD/slow.pids"; exec sleep 4 ;;
+    esac ;;
 esac
 exec "$fp_git" "\$@"
 FPEOF
@@ -21699,8 +21703,8 @@ chmod +x "$FPD/bin/git"
 "$TMUX_REAL" -L "$FP" -f /dev/null new-session -d -s t -x 160 -y 30 -c "$FPD" 'exec sleep 3600' \
     >/dev/null 2>&1
 for fp_r in fp-alpha fp-beta; do
-    fp_p=$("$TMUX_REAL" -L "$FP" new-window -d -P -F '#{pane_id}' -t t: -c "$FPD/$fp_r" \
-        'exec -a claude sleep 3600' 2>/dev/null)
+    fp_p=$("$TMUX_REAL" -L "$FP" new-window -d -P -F '#{pane_id}' -t t: -n "$fp_r" \
+        -c "$FPD/$fp_r" 'exec -a claude sleep 3600' 2>/dev/null)
     "$TMUX_REAL" -L "$FP" set -p -t "$fp_p" @panestate running >/dev/null 2>&1
     "$TMUX_REAL" -L "$FP" set -p -t "$fp_p" @cockpit_dir "$FPD/$fp_r" >/dev/null 2>&1
 done
