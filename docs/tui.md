@@ -3959,8 +3959,8 @@ session, path, dir, job
 `name` field, which `--json` does not carry. `title` is the pane's label: the
 agent's name in the tab's own format, its session name else its folder's (#2116), else
 the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
-string, or `unresolved` with an empty `loc` (#2094, below), or `git slow` with an
-empty `loc` (#2363, below). `state` is one of
+string, or `unresolved` with an empty `loc` (#2094, below), or `git slow`, whose
+`loc` is empty only while rev-parse has not answered (#2363, below). `state` is one of
 `needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
 
@@ -4909,11 +4909,16 @@ known, so the row has no branch cell, `loc` is empty, `diff` is `unresolved`, an
 no diff scan runs for it. The next read of the folder, within 10 s, or later for
 a slow repo (below), looks again.
 
-One slow repo holds up no read (#2363). A read waits up to 1 s (`GIT_WAIT`) for
-the git scans it starts. A folder whose scan is still running then keeps the
-facts it had; one with none yet reads `git slow`, with an empty `loc` and no
-branch cell. The scan is never killed: its facts land at a later read, and no
-second scan of that folder starts while it runs.
+One slow repo holds up no read (#2363). A folder's scan has two steps: one
+`git rev-parse`, which finds its repo and branch, then the diff scan, which
+counts. Each read runs the rev-parse of every folder it scans before any diff
+scan, so a slow count holds up no other folder's repo and branch. A read waits up
+to 1 s (`GIT_WAIT`) for the scans it starts. A folder whose scan is still
+running then keeps the facts it had. One with none yet reads `git slow`, with
+its repo and branch, `loc` and the branch cell, once its rev-parse answered,
+and with an empty `loc` and no branch cell while that has not answered either.
+The scan is never killed: its facts land at a later read, and no second scan of
+that folder starts while it runs.
 
 A slow repo is scanned less often. A folder's facts are scanned again 10 s
 (`GIT_TTL`) after its scan lands, or 4 times as long as that scan took

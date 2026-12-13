@@ -21503,9 +21503,11 @@ fi
 
 echo "== cockpit-tui --json: one slow repo's git scan holds up no read (#2363) =="
 if need_tmux "cockpit-tui --json git wait"; then :; else
-# Two agent panes in two repos, and a git first on PATH that sleeps 4 s for b's alone. The read
-# waits 1 s for the scans (GIT_WAIT), so it ends well before b's git: a has its facts, and b,
-# with none yet, reads git slow. The folders are resolved, as pane_current_path is.
+# Two agent panes in two repos, and a git first on PATH that sleeps 4 s for b's alone: first for
+# each git call in b, then for each but its rev-parse (--show-toplevel), so only b's counts. The
+# read waits 1 s for the scans (GIT_WAIT), so it ends well before b's git: a has its facts, and
+# b, with no counts yet, reads git slow, with no loc while its rev-parse sleeps too, and with its
+# repo and branch once that rev-parse answered. The folders are resolved, as pane_current_path is.
 GW="cockpit-gw-$$"; SOCKS="$SOCKS $GW"; GWD=$(cd "$(mktmpd)" && pwd -P)
 mkdir -p "$GWD/a" "$GWD/b" "$GWD/bin"
 for gw_r in a b; do
@@ -21517,7 +21519,12 @@ done
 gw_git=$(command -v git)
 cat > "$GWD/bin/git" <<GWEOF
 #!/bin/sh
-case " \$* " in *" $GWD/b "*) printf '%s\n' "\$\$" >> "$GWD/slow.pids"; exec sleep 4 ;; esac
+case " \$* " in *" $GWD/b "*)
+    read -r gw_m < "$GWD/mode"
+    case "\$gw_m \$* " in "counts "*" --show-toplevel "*) ;; *)
+        printf '%s\n' "\$\$" >> "$GWD/slow.pids"; exec sleep 4 ;;
+    esac ;;
+esac
 exec "$gw_git" "\$@"
 GWEOF
 chmod +x "$GWD/bin/git"
@@ -21530,28 +21537,41 @@ for gw_p in "$GWA a" "$GWB b"; do
     "$TMUX_REAL" -L "$GW" set -p -t "${gw_p%% *}" @panestate running >/dev/null 2>&1
     "$TMUX_REAL" -L "$GW" set -p -t "${gw_p%% *}" @cockpit_dir "$GWD/${gw_p#* }" >/dev/null 2>&1
 done
-gw_t0=$(date +%s%N)
-GWOUT=$(PATH="$GWD/bin:$PATH" COCKPIT_TMUX="tmux -L $GW" timeout 20 "$COCKPIT_TUI_BIN" --json \
-    2>/dev/null)
-gw_ms=$(( ($(date +%s%N) - gw_t0) / 1000000 ))
-gw_rows=$(printf '%s\n' "$GWOUT" | awk -F'"' '/^    "id":/ { id = $4 } /^    "loc":/ { loc = $4 }
-    /^    "diff":/ { print id "|" $4 "|" loc }')
+# <mode>: one read with the stand-in in that mode, all or counts. Sets gw_ms, gw_rows (id|diff|loc
+# per pane) and gw_ran: ran or none, then the pids of its sleeps a kill did not end.
+gw_read() {
+    printf '%s\n' "$1" > "$GWD/mode"
+    rm -f "$GWD/slow.pids"
+    gw_t0=$(date +%s%N)
+    GWOUT=$(PATH="$GWD/bin:$PATH" COCKPIT_TMUX="tmux -L $GW" timeout 20 "$COCKPIT_TUI_BIN" --json \
+        2>/dev/null)
+    gw_ms=$(( ($(date +%s%N) - gw_t0) / 1000000 ))
+    gw_rows=$(printf '%s\n' "$GWOUT" | awk -F'"' '/^    "id":/ { id = $4 } /^    "loc":/ { loc = $4 }
+        /^    "diff":/ { print id "|" $4 "|" loc }')
+    gw_left=
+    if [ -s "$GWD/slow.pids" ]; then
+        while IFS= read -r gw_pid; do kill "$gw_pid" 2>/dev/null; done < "$GWD/slow.pids"
+        sleep 0.2
+        while IFS= read -r gw_pid; do
+            ! kill -0 "$gw_pid" 2>/dev/null || gw_left="$gw_left $gw_pid"
+        done < "$GWD/slow.pids"
+    fi
+    gw_ran="$([ -s "$GWD/slow.pids" ] && echo ran || echo none)|$gw_left"
+}
+gw_read all
 is "#2363: a read whose one repo's git sleeps 4 s ends in under 2 s" "under 2 s" \
    "$([ "$gw_ms" -lt 2000 ] && echo "under 2 s" || echo "$gw_ms ms")"
 is "#2363: the other repo's pane has its facts" "$GWA|clean|a⑂main" \
    "$(printf '%s\n' "$gw_rows" | grep -F "$GWA|")"
 is "#2363: the slow repo's pane reads git slow, with no loc" "$GWB|git slow|" \
    "$(printf '%s\n' "$gw_rows" | grep -F "$GWB|")"
-gw_left=
-if [ -s "$GWD/slow.pids" ]; then
-    while IFS= read -r gw_pid; do kill "$gw_pid" 2>/dev/null; done < "$GWD/slow.pids"
-    sleep 0.2
-    while IFS= read -r gw_pid; do
-        ! kill -0 "$gw_pid" 2>/dev/null || gw_left="$gw_left $gw_pid"
-    done < "$GWD/slow.pids"
-fi
-is "#2363: the stand-in git ran for the slow repo" "ran|" \
-   "$([ -s "$GWD/slow.pids" ] && echo ran || echo none)|$gw_left"
+is "#2363: the stand-in git ran for the slow repo" "ran|" "$gw_ran"
+gw_read counts
+is "#2363: a read whose one repo's counts sleep 4 s ends in under 2 s" "under 2 s" \
+   "$([ "$gw_ms" -lt 2000 ] && echo "under 2 s" || echo "$gw_ms ms")"
+is "#2363: the pane whose counts sleep names its repo and branch, and reads git slow" \
+   "$GWB|git slow|b⑂main" "$(printf '%s\n' "$gw_rows" | grep -F "$GWB|")"
+is "#2363: the stand-in git ran for that repo's counts" "ran|" "$gw_ran"
 "$TMUX_REAL" -L "$GW" kill-server >/dev/null 2>&1
 fi
 
