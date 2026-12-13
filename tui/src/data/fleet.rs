@@ -72,7 +72,8 @@ impl Located {
 }
 
 /// What [`locate_then_count`] hands on for a folder: its facts with no `±`
-/// string once rev-parse has placed it in a repo, then its whole facts with the time its own git took.
+/// string once rev-parse has placed it in a repo, then its whole facts with
+/// the time its own git took.
 pub enum Landing {
     Loc(Facts),
     Done(Facts, Duration),
