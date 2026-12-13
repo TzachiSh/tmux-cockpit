@@ -235,11 +235,18 @@ pub fn ask_call(pane: &str, have: &str, ask: &str) -> Option<Vec<String>> {
     )
 }
 
+/// The poller's guarded call that writes `st` on `pane` ([`poll_call`]), with the clock's second
+/// for NeedsInput's stamp. It reads nothing, so nothing in it can fail to be said: a call tmux
+/// refuses is dropped, and the next tick writes again.
+pub fn write(pane: &str, st: State) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+    tmux_set(&poll_call(pane, st, now).iter().map(String::as_str).collect::<Vec<_>>());
+}
+
 /// The poller's write of `st` on `pane`, with its ask for NeedsInput: the ask in a call of its
-/// own after a read of what the pane holds, so an unchanged ask writes nothing, then the guarded
-/// call ([`poll_call`]). A call tmux refuses is dropped, and the next tick writes again. A read
-/// of the ask that fails writes no ask, as nothing says what the pane holds, and comes back as the
-/// error after the state's write, for the tick to say (#2112).
+/// own after a read of what the pane holds, so an unchanged ask writes nothing, then [`write`]. A
+/// read of the ask that fails writes no ask, as nothing says what the pane holds, and comes back as
+/// the error after the state's write, for the tick to say (#2112).
 pub fn poll(pane: &str, st: State, ask: Option<&str>) -> Result<(), TmuxError> {
     let mut read = Ok(());
     if st == State::NeedsInput
@@ -254,8 +261,7 @@ pub fn poll(pane: &str, st: State, ask: Option<&str>) -> Result<(), TmuxError> {
             Err(e) => read = Err(e),
         }
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
-    tmux_set(&poll_call(pane, st, now).iter().map(String::as_str).collect::<Vec<_>>());
+    write(pane, st);
     read
 }
 

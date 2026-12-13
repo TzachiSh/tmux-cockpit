@@ -26519,6 +26519,36 @@ av_once blocked.json PATH="$AVREC/askfail:$AVBIN:$PATH" >/dev/null
 is "#2112: a failed read of the ask writes the state and no ask, and says so in E_ASK" \
    "needs-input||tmux did not give the poller a pane's ask" \
    "$(avo @panestate)|$(avo @panestate_msg)|$(av_tm show-option -gqv @cockpit_poll_err)"
+# #2112: a poller whose ask read fails tick after tick says E_ASK once and keeps it. Each tick
+# decides its read error once, at the end of its apply: taken back and set in the same tick, it was
+# said again every tick. A tmux first on PATH refuses that read and logs each call, and av_tickn
+# counts the ticks in its log.
+if [ -d /proc/self ]; then
+mkdir -p "$AVREC/askfail2"; : > "$AVREC/askfail2.log"
+cat > "$AVREC/askfail2/tmux" <<AVAFEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$AVREC/askfail2.log"
+case "\$*" in *"show-option -pqv -t "*" @panestate_msg") exit 1 ;; esac
+exec "$TMUX_REAL" "\$@"
+AVAFEOF
+chmod +x "$AVREC/askfail2/tmux"
+AVE="tmux did not give the poller a pane's ask"
+av_tm set-option -pu -t "$AVP" @panestate \; set-option -pu -t "$AVP" @panestate_msg \; \
+    set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_bg_poll 1
+AVS0=$(av_said "$AVE")
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/askfail2:$AVBIN:$PATH" AV_JSON="$AVF/blocked.json" \
+    "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
+AVAP=$!; AVAPS=$(pid_start "$AVAP")
+av_wait '[ "$(av_tickn "$AVREC/askfail2.log")" -ge 3 ]' && AVR=yes || AVR=no
+AVH="$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVE") - AVS0))"
+pid_sig TERM "$AVAP" "$AVAPS" >/dev/null
+av_wait "av_gone $AVAP" || av_kill "$AVAP"; wait "$AVAP" 2>/dev/null
+is "#2112: a poller whose ask read fails at two ticks says E_ASK once and still holds it" \
+   "yes|$AVE|1" "$AVH"
+unset AVE AVAP AVAPS AVR AVH AVS0
+else
+skip_ "#2112: a poller whose ask read fails at two ticks says E_ASK once (no /proc for its pid)"
+fi
 # #2112: the poller writes in process. An agent-state first on PATH that logs a call stays uncalled.
 mkdir -p "$AVREC/fork"
 printf '#!/bin/sh\necho "$*" >> "%s"\n' "$AVREC/fork/called" > "$AVREC/fork/agent-state"

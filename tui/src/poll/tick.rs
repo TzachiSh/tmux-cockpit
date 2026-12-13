@@ -205,7 +205,7 @@ impl Tick {
     /// The panes of this dir, or why tmux gave none: its words, or that it listed none. A view mark
     /// or a foreground mark on a pane that runs no agent goes, and so does a job on a pane that
     /// runs no claude.
-    fn scan(&mut self) -> Result<Scan, TmuxError> {
+    fn scan(&self) -> Result<Scan, TmuxError> {
         let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", &self.fmt])?;
         let mut s = Scan::default();
         let mut seen = false;
@@ -268,7 +268,7 @@ impl Tick {
     /// foreground mark whose title is no agent list goes to pend while it holds a job or its title
     /// moved: its screen may be mid-redraw. A job whose pane shows no marker and is not read again
     /// goes. When the call fails, skip, and serious if any of these panes holds a job.
-    fn bind(&mut self, s: &mut Scan) {
+    fn bind(&self, s: &mut Scan) {
         if s.cl.is_empty() {
             return;
         }
@@ -337,11 +337,14 @@ impl Tick {
         }
     }
 
-    /// A good read: the error goes, each pane binds its job, a bound pane that binds none now
-    /// unbinds, and each marked pane that binds none takes the worst job's state.
+    /// A good read: each pane binds its job, a bound pane that binds none now unbinds, and each
+    /// marked pane that binds none takes the worst job's state. Then the read error, decided once
+    /// for the whole apply by the poller's one rule ([`Tick::err`]): E_ASK when a pane's ask read
+    /// failed, else none. Set and taken back in the same tick, a held E_ASK would be said again at
+    /// each tick (#2112).
     fn apply(&mut self, s: &Scan, j: &Jobs) {
-        self.err("");
         self.lastsig = s.sig.clone();
+        let mut asked = true;
         for b in &j.binds {
             let st = job_state(&b.state);
             let p = b.pane.as_str();
@@ -360,7 +363,7 @@ impl Tick {
                 a.extend(["set-option", "-pu", "-t", p, "@cockpit_fg"]);
                 tmux_set(&a);
             }
-            self.state(st, p, Some(format!("{} needs you", b.name).as_str()));
+            asked &= self.state(st, p, Some(format!("{} needs you", b.name).as_str()));
         }
         let now = |id: &&String| !j.binds.iter().any(|b| b.pane == **id);
         for id in s.bound.iter().filter(now) {
@@ -370,13 +373,14 @@ impl Tick {
         }
         let st = job_state(j.worst);
         for id in s.live.iter().filter(now) {
-            self.state(st, id, Some(format!("{} needs you", j.wname).as_str()));
+            asked &= self.state(st, id, Some(format!("{} needs you", j.wname).as_str()));
         }
+        self.err(if asked { "" } else { E_ASK });
     }
 
     /// Drops the pane's job. Its state goes off too when the job set it: no view mark, no
     /// foreground mark, and @panestate (off when unset) is the job's state.
-    fn unbind(&mut self, r: &Row) {
+    fn unbind(&self, r: &Row) {
         let p = r.id.as_str();
         let mut a = Vec::new();
         for o in ["@cockpit_job_name", "@cockpit_job_state", "@cockpit_job_session", "@cockpit_job"] {
@@ -389,17 +393,20 @@ impl Tick {
         }
         let pstate = if r.pstate.is_empty() { "off" } else { r.pstate.as_str() };
         if !r.jstate.is_empty() && pstate == r.jstate {
-            self.state(State::Off, p, None);
+            panestate::write(p, State::Off);
         }
     }
 
-    /// The pane's state and, for needs-input, its ask, written in process ([`panestate::poll`]). A
-    /// read of the ask that fails is said on stderr and in E_ASK, a read error ([`Tick::err`]),
-    /// which the next good read takes back.
-    fn state(&mut self, st: State, pane: &str, ask: Option<&str>) {
-        if let Err(e) = panestate::poll(pane, st, ask) {
-            said(format_args!("cannot read the ask of {pane}: {e}"));
-            self.err(E_ASK);
+    /// The pane's state and, for needs-input, its ask, written in process ([`panestate::poll`]).
+    /// false when the read of the ask failed, which is said on stderr here and in E_ASK by
+    /// [`Tick::apply`], once for the tick.
+    fn state(&self, st: State, pane: &str, ask: Option<&str>) -> bool {
+        match panestate::poll(pane, st, ask) {
+            Ok(()) => true,
+            Err(e) => {
+                said(format_args!("cannot read the ask of {pane}: {e}"));
+                false
+            }
         }
     }
 
