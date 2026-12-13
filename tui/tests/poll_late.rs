@@ -29,7 +29,7 @@ fn a_list_panes_with_no_answer_ends_the_tick_not_the_poller() {
         fake::remove_var(&held, "COCKPIT_READONLY");
     }
     drop(held);
-    let rc = poll_main(&[d.clone(), "--once".into()]);
+    let rc = poll_main(&["--once".into()]);
     let calls = std::fs::read_to_string(s.join("calls")).unwrap_or_default();
     let (_, after) = calls.split_once("list-panes").unwrap_or_default();
     assert_eq!(rc, 0);

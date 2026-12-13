@@ -17,7 +17,6 @@
 #                                          in a pane or not (#2112)
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448)
-#          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (the poller)
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
 #                                          pane's own done or error hook has run-shell run (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
@@ -30,7 +29,8 @@
 #          agent-state token-kept <file>   cockpit-tui's accounts kept, for the account mod's
 #                                          token file: its sig, or why it is refused (#2334)
 # The pane defaults to $TMUX_PANE; tmux hooks have no TMUX_PANE, so they pass it.
-# Every @panestate write must go through here, or the window/fleet counters go stale.
+# Every @panestate write goes through here or through cockpit-tui's tui/src/panestate.rs, the
+# poller's (#2112), or the window and fleet counters go stale. A pin row holds the two equal.
 set -u
 
 # $d: the script's own path, links followed. lib/fmt.sh is loaded here, once, for every verb.
@@ -231,15 +231,8 @@ token-kept)
 esac
 
 state="${1:-off}"
-poll="" view="" limit=""
-if [ "$state" = poll ]; then
-    # poll <state> <pane> [ask]: the agent-view poller's write (#174). It owns the state, so
-    # the stickiness below does not apply, and it may only write a closed set of values.
-    poll=1; state="${2:-}"; pane="${3:-}"
-    case "$state" in needs-input|running|error|done|off) ;; *) exit 0 ;; esac
-else
-    pane="${2:-${TMUX_PANE:-}}"
-fi
+view="" limit=""
+pane="${2:-${TMUX_PANE:-}}"
 # Window, session and fleet summaries are precomputed here so status redraws walk no
 # panes (tmux#2774/#3352). They refresh only on a transition in that window or session.
 # Cockpit's own popup is no agent (#1248): on tmux next-3.9 it is a pane the #{P:} walks reach.
@@ -356,7 +349,7 @@ if [ "$state" = sweep ]; then
         while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
             case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
     # shellcheck source=lib/hook.sh
-    if . "${d%/*}/lib/hook.sh" 2>/dev/null; then ensure_poller "${d%/*}"
+    if . "${d%/*}/lib/hook.sh" 2>/dev/null; then ensure_poller
     else lib_fault hook.sh "the poller was not checked"; fi
     exit "$rc"
 fi
@@ -373,9 +366,9 @@ esac
 # A claude -p that the pane's claude runs fires its hooks on this pane too (#1992). cockpit-tui's
 # hook asks how the claude above this hook was started (lib/tui.sh's hook_run, launch): a nested
 # claude's hook (4) writes nothing here, and neither does a fault (1), such as a walk that cannot
-# read a process, which hook_run shows. The poller's writes and a call for another pane, as tmux's
-# hooks make, ask nothing.
-if [ -z "$poll" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
+# read a process, which hook_run shows. A call for another pane, as tmux's hooks make, asks
+# nothing.
+if [ "$pane" = "${TMUX_PANE:-}" ]; then
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
     hook_run launch < /dev/null || exit 0
@@ -469,11 +462,10 @@ is_event() { case "$payload" in *"\"hook_event_name\":\"$1\""*) return 0 ;;
 case "$state" in
 needs-input|error)
     # PermissionRequest names the tool (#1330), and PostToolUseFailure, which runs error as
-    # StopFailure does, is its tool's end (#1331). The poller has no payload, and a terminal
-    # is a person typing the command.
-    [ -z "$poll" ] && [ ! -t 0 ] || state_only=1
+    # StopFailure does, is its tool's end (#1331). A terminal is a person typing the command.
+    [ ! -t 0 ] || state_only=1
     # $d is the script's own path, resolved once at the top: nothing on this path reassigns it.
-    # agent_key's subs_id is lib/subslog.sh's (#1487). The poller and a terminal load neither. A
+    # agent_key's subs_id is lib/subslog.sh's (#1487). A terminal loads neither. A
     # failed load writes no state (#2046): unread, the state the hook names may be the wrong one,
     # as a subagent's StopFailure and a failed tool would read as the turn's error.
     if [ -z "${state_only:-}" ]; then
@@ -536,11 +528,11 @@ needs-input|error)
 running)
     # A tool event names its agent and tool: while an ask with a key waits, only a call of the
     # agent that asked ends it (#1403, call_key). Other agents and parallel calls fire tool
-    # hooks all the while. 4 KB, as above: the keys come before tool_input. The poller has no
-    # payload, and a terminal is a person typing the command. A caller with no payload of its
-    # own hands it /dev/null (cockpit-event, review-gate): an open stdin holds the read 2 s.
+    # hooks all the while. 4 KB, as above: the keys come before tool_input. A terminal is a
+    # person typing the command. A caller with no payload of its own hands it /dev/null
+    # (cockpit-event, review-gate): an open stdin holds the read 2 s.
     # shellcheck source=lib/hook.sh
-    if [ -z "$poll" ] && [ ! -t 0 ] && . "${d%/*}/lib/hook.sh" 2>/dev/null; then
+    if [ ! -t 0 ] && . "${d%/*}/lib/hook.sh" 2>/dev/null; then
         read_capped 4096 true
         # Every turn opens with a UserPromptSubmit, a typed prompt or a task's wake, and the Stop
         # that ends it writes @cockpit_bg whole. Between the two the count says nothing, so it
@@ -586,7 +578,7 @@ notify)
         *) exit 0 ;;
     esac
     if [ -n "$view" ]; then
-        mark_agentview "$pane" "${d%/*}"
+        mark_agentview "$pane"
         # No state of its own: the poller reads the sessions and writes the pane.
         [ "$state" = notify ] && exit 0
     fi
@@ -623,7 +615,7 @@ done)
     # the session as a subagent reports back, a shell ends or a monitor speaks, and the Stop of
     # the turn after the last of them writes done. Which types hold is lib/hook.sh's subs_count.
     # No state is written meanwhile, so sticky states and the counters stay as they are; the
-    # counts are (#313). The poller has no payload, and a terminal is a person typing the command.
+    # counts are (#313). A terminal is a person typing the command.
     # The read and the count are lib/hook.sh's, shared with review-gate (#315). A read that
     # fails counts 0: the Stop fails open to done (#320). With no timeout on PATH no read runs,
     # and hook_fault says so (#2154).
@@ -631,7 +623,7 @@ done)
     # that pauses, can take past 2 s and showed done with subagents in flight. A bound on
     # progress instead cost a temp file and three more processes on every Stop, and failed a
     # single long pause that this one reads. The cost: a writer that never ends holds 10 s.
-    if [ -z "$poll" ] && [ ! -t 0 ]; then
+    if [ ! -t 0 ]; then
         SUBS=0 HELD=0
         # $d is the script's own path, resolved once at the top.
         # shellcheck source=lib/hook.sh
@@ -679,25 +671,6 @@ case "$state" in
     *) exit 0 ;;
 esac
 
-if [ -n "$poll" ]; then
-    # compare-then-set only: every set redraws, and nothing is sticky for the poller.
-    case "$state" in
-        off) when="#{?$cur,1,0}"; idle=1 ;;
-        *)   when="#{!=:$cur,$state}" ;;
-    esac
-    # The ask is untrusted text for a tmux option: strip control chars, cap it, and write it
-    # in a call of its own (a bare `;` argument splits a command list). Read first so an
-    # unchanged ask costs no redraw. A trailing ; goes through cockpit_key_arg: tmux dropped it,
-    # so the ask never read back the same and each tick wrote it again (#1908).
-    if [ "$state" = needs-input ]; then
-        msg=${4:-}; msg=${msg//[$'\001'-$'\037']/}; msg=${msg:0:120}
-        have=$(tmux show-option -pqv -t "$pane" @panestate_msg 2>/dev/null)
-        if [ -n "$msg" ] && [ "$have" != "$msg" ]; then
-            tmux set-option -p -t "$pane" @panestate_msg "$(cockpit_key_arg "$msg")" 2>/dev/null
-        fi
-    fi
-fi
-
 # Each set at the top of the body's list, and of unmark's below, carries -q (#1450). tmux expands
 # an option's name as a format, and a #707 cut reads it as "": the set fails, and without -q that
 # failure drops the rest of the list, the sums and the boards' wake with it, or the transition.
@@ -731,7 +704,7 @@ else
     body="set-option -pq -t $pane @panestate $state"
     # Entering running means the human pressed Enter, so a delivered-but-unsent review is gone.
     # Not on wake: nobody pressed Enter.
-    [ "$state" = running ] && [ "$1" != wake ] && [ -z "$poll" ] \
+    [ "$state" = running ] && [ "$1" != wake ] \
         && body="$body ; set-option -pqu -t $pane @cockpit_review"
 fi
 
@@ -755,9 +728,6 @@ case "$state" in
     # The ask's text goes, and its key (#1403) with it.
     running|off|interrupted) body="$body ; set-option -pqu -t $pane @panestate_msg"
                              body="$body ; set-option -pqu -t $pane @panestate_ask" ;;
-    # The poller's done/error follow a needs-input whose ask would otherwise stay.
-    done|error) [ -z "$poll" ] || { body="$body ; set-option -pqu -t $pane @panestate_msg"
-                                    body="$body ; set-option -pqu -t $pane @panestate_ask"; } ;;
 esac
 
 # A hook of this pane's own session (TMUX_PANE is its pane) that is not an agent view's relayed
@@ -773,7 +743,7 @@ esac
 # next. The event is read from the payload, a builtin read capped at 4 KB. Without a builtin
 # clock the value is one that no job starts after.
 fgown="" ended="" payload="" fgnow=""
-if [ -z "$poll" ] && [ -z "$view" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
+if [ -z "$view" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
     fgown=1
     if [ "${1:-off}" = off ] && [ ! -t 0 ]; then
         IFS= read -r -t 2 -n 4096 payload 2>/dev/null
