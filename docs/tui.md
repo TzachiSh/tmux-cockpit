@@ -4391,8 +4391,8 @@ clears the counts first, and off drops them with the marks. It writes no own par
 (the agent view's mark, `@cockpit_fg`, the config dir and the scrub's note) and starts no auto
 mode: the pane's hooks write those. When TMUX_PANE is the pane it asks the launch gate first
 (#1992). It exits 0 when tmux took the call, 4 when a nested claude asked and nothing was
-written, which agent-state says nowhere, and 1 when the gate could not read a process, the clock
-reads before 1970 for needs-input's stamp, or tmux refused the call or gave no answer within
+written, which agent-state says nowhere, and 1 when the gate could not read a process or tmux
+refused the call or gave no answer within
 `TMUX_WAIT`, with why on stderr, which agent-state says through hook_fault. A sweep
 whose board is missing or below TUI_MIN says nothing and exits 0, as the load hint names both and
 the sweep hooks fire at a server's first start, where a fault would replace that hint. Any other

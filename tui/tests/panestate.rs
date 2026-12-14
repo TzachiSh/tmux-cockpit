@@ -1,12 +1,12 @@
 //! The one second copy of the state call (#2112, Q10 of the S3 plan): scripts/agent-state builds
 //! the guarded call for the hook verbs alone, and every request (each of the eight verbs, whether
-//! cockpit-event or review-gate sends it) and the poller's come from [`cockpit_tui::panestate`]. Until S3 moves the last verb, these
-//! rows hold the two equal for each verb, byte for byte: the guard's wrapper, the clauses both
-//! write, the formats, their stamp, the sums and the board wake. The hook verbs keep rules of their
-//! own, which the poller does not share: error and done are sticky (#1331), running drops the review
-//! mark, off drops the review marks and the counts, and only running and off drop the ask.
-//! needs-input has none, so its whole call is the poller's. S3h deletes the shell copy and these
-//! rows together.
+//! cockpit-event or review-gate sends it) and the poller's come from [`cockpit_tui::panestate`].
+//! Until S3 moves the last verb, these rows hold the two equal for each verb, byte for byte: the
+//! guard's wrapper, the clauses both write, the formats, their stamp, the sums and the board wake.
+//! The hook verbs keep rules of their own, which the poller does not share: error and done are
+//! sticky (#1331), running drops the review mark, off drops the review marks and the counts, and
+//! only running and off drop the ask. needs-input has none, so its whole call is the poller's. S3h
+//! deletes the shell copy and these rows together.
 mod fake;
 
 use cockpit_tui::panestate::{Req, State, ask_unset, guard, off_unset, poll_call, request_call, since_clear, stamp, tail};

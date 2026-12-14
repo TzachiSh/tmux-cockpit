@@ -9,8 +9,8 @@
 //!
 //! Every request, each of the eight verbs whether cockpit-event or review-gate sends it, comes from
 //! here, and so does the poller's call. scripts/agent-state builds the same call for the hook verbs
-//! alone, until #2112's S3 moves each of them here. Until then the formats, put's clause, the sums and the wake
-//! are in both languages, and so are the guard ([`guard`]) and the clauses both write
+//! alone, until #2112's S3 moves each of them here. Until then the formats, put's clause, the sums
+//! and the wake are in both languages, and so are the guard ([`guard`]) and the clauses both write
 //! ([`off_unset`], [`since_clear`], [`ask_unset`]). tui/tests/panestate.rs pins each verb's call to
 //! these byte for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10
 //! of the S3 plan).
@@ -284,8 +284,9 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// its Stop hands a queued review over and so starts a turn. The set is closed, so no other word
 /// reaches tmux. A request carries no payload, so it writes no ask or key, and sets no count of its
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
-/// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark, `@cockpit_fg`, the config dir and the
-/// scrub's note) or start auto mode: the pane's hooks write those.
+/// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
+/// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
+/// those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -336,8 +337,8 @@ pub fn subs_clear(pane: &str) -> Vec<String> {
         .collect()
 }
 
-/// The request `r`'s call for `pane`, with `now` the unix second for needs-input's stamp, which
-/// [`request()`] reads through [`now_for`], and none for every other verb. It is agent-state's call for the hook verb of the same name with no payload,
+/// The request `r`'s call for `pane`, with `now` the unix second for needs-input's stamp, none for a
+/// clock before 1970. It is agent-state's call for the hook verb of the same name with no payload,
 /// byte for byte, which the pin rows hold, for each verb a hook still sends.
 /// - running is refused when the pane already reads running, and drops the review mark, as entering
 ///   running means a turn started. wake lifts done, or no state, to running and keeps the mark.
@@ -395,28 +396,14 @@ pub enum Sent {
     Nested,
 }
 
-/// The unix second of `clock` for request `r`'s stamp: needs-input's alone, none for every other
-/// verb, which writes no stamp. A clock before 1970 is needs-input's error, before any write: a
-/// stamp it cannot write is never dropped quietly.
-fn now_for(r: Req, clock: SystemTime) -> Result<Option<u64>, String> {
-    if r != Req::NeedsInput {
-        return Ok(None);
-    }
-    clock
-        .duration_since(UNIX_EPOCH)
-        .map(|d| Some(d.as_secs()))
-        .map_err(|_| "the clock reads before 1970, so needs-input has no stamp".to_string())
-}
-
-/// The request `r` for `pane`: the gate ([`gated`]), the clock for needs-input's stamp
-/// ([`now_for`]), then [`request_call`] sent, with the walk's words when it cannot read a process,
-/// the clock's when it reads before 1970, and tmux's when it refuses the call or gives no answer.
+/// The request `r` for `pane`: the gate ([`gated`]), then [`request_call`] sent, with the walk's
+/// words when it cannot read a process, and tmux's when it refuses the call or gives no answer.
 pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     let own = std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane);
     if !gated(own, crate::data::launch)? {
         return Ok(Sent::Nested);
     }
-    let now = now_for(r, SystemTime::now())?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
     tmux_write_said(&request_call(pane, r, now).iter().map(String::as_str).collect::<Vec<_>>())
         .map_err(|e| format!("tmux refused the call: {e}"))?;
     Ok(Sent::Written)
@@ -763,21 +750,6 @@ mod tests {
         let done = request_call("%3", Req::Done, None);
         assert_eq!(done[..14], subs_clear("%3")[..], "done clears the counts first");
         assert_eq!(done.len(), 21);
-    }
-
-    /// needs-input's stamp is the clock's second, and a clock before 1970 is its error, which request()
-    /// returns before it sends any call. No other verb reads the clock.
-    #[test]
-    fn a_clock_before_1970_is_needs_inputs_error_and_no_other_verbs() {
-        let before = UNIX_EPOCH - Duration::from_secs(1);
-        assert_eq!(
-            now_for(Req::NeedsInput, before),
-            Err("the clock reads before 1970, so needs-input has no stamp".to_string())
-        );
-        assert_eq!(now_for(Req::NeedsInput, UNIX_EPOCH + Duration::from_secs(5)), Ok(Some(5)));
-        for r in [Req::Running, Req::Done, Req::Off, Req::Wake] {
-            assert_eq!(now_for(r, before), Ok(None), "{r:?}");
-        }
     }
 
     /// A request exits 0 when tmux took its call, 4 for a nested claude's, which wrote nothing, and
