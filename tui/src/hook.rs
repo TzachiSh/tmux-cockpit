@@ -29,7 +29,7 @@
 //! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
 //! account, after tmux names that account. The session plugin writes tmux options,
 //! not files, by the rules [`session`] holds.
-use crate::data::{Launch, global_options};
+use crate::data::{Launch, acts, global_options};
 use std::io::Write;
 use std::time::{Instant, SystemTime};
 
@@ -212,10 +212,10 @@ fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Option<Exit> {
     if matches!(c, Call::AcctNote) {
         return None;
     }
-    match launch() {
-        Launch::Nested => Some(Exit::Nested),
-        Launch::Unread(why) => Some(ends(Err(why))),
-        Launch::NoClaude | Launch::Top => None,
+    match acts(launch()) {
+        Ok(true) => None,
+        Ok(false) => Some(Exit::Nested),
+        Err(why) => Some(ends(Err(why))),
     }
 }
 

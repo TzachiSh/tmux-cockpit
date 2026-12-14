@@ -3825,6 +3825,46 @@ case "$rcrc|$(cat "$RCB/said")" in
     *) bad "#2112: a recount tmux refuses is said, and agent-state exits 0" "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: ...refused here" "$rcrc|$(cat "$RCB/said")" ;;
 esac
 unset rcrc
+# #2112: agent-state request running %N, review-gate's call when its Stop hands a queued review
+# over, runs cockpit-tui state running on the pane, which writes running. On its own pane it writes
+# no fg mark: the pane's own part is the hook verbs', which the same Stop runs.
+tmux set-option -p -t "$PANE" @panestate done >/dev/null 2>&1
+tmux set-option -pu -t "$PANE" @cockpit_fg >/dev/null 2>&1
+COCKPIT_NO_AUTOSTART=1 TMUX_PANE="$PANE" st request running "$PANE"
+is "#2112: a request on its own pane writes running and no fg mark" "running|" \
+    "$(tmux show-option -pqv -t "$PANE" @panestate)|$(tmux show-option -pqv -t "$PANE" @cockpit_fg)"
+# #2112: a request that cockpit-tui answers with 4, a nested claude's, writes nothing and says
+# nothing, and agent-state exits 0. A stand-in board logs its argv and answers 4, and a stand-in
+# tmux first on PATH logs each message.
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv4"\nexit 4\n' "$RCB" > "$RCB/board4"
+chmod +x "$RCB/board4"
+mkdir "$RCB/m"; : > "$RCB/said4"
+u_shim "$RCB/m/tmux" "$SHIM/tmux" "[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$RCB/said4")"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board4" st request running "$PANE"; rcrc=$?
+is "#2112: a request cockpit-tui answers with 4 writes nothing, says nothing, and exits 0" \
+    "0|state running $PANE|" "$rcrc|$(cat "$RCB/argv4" 2>/dev/null)|$(cat "$RCB/said4")"
+# #2112: a request for a pane that is gone is said through hook_fault, and agent-state exits 0.
+# tmux 3.8 refuses the guarded call with "no such pane" (slot-2112s3a3-q).
+rqp=$(tmux new-window -d -P -F '#{pane_id}' -c "$RCB" 'exec sleep 300')
+tmux kill-pane -t "$rqp" >/dev/null 2>&1
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    st request running "$rqp"; rcrc=$?
+is "#2112: a request for a pane that is gone is said, and agent-state exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: no such pane: $rqp" \
+    "$rcrc|$(cat "$RCB/said4")"
+# #2112: a request tmux gives no answer to within TMUX_WAIT, 2 s, is said too. A stand-in tmux
+# first on PATH holds the guarded call 3 s and logs each message.
+mkdir "$RCB/n"; : > "$RCB/said5"
+u_shim "$RCB/n/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && sleep 3
+[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$RCB/said5")"
+PATH="$RCB/n:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    st request running "$PANE"; rcrc=$?
+is "#2112: a request tmux gives no answer to is said, and agent-state exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: tmux did not answer in 2 s" \
+    "$rcrc|$(cat "$RCB/said5")"
+unset rcrc rqp
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
@@ -19363,21 +19403,21 @@ case "$(cat "$RHSTATE/out")" in
     esac
 is "and drains the spool option" "" \
     "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_spool)"
-# #1403: the drain's running call hands agent-state /dev/null, as cockpit-event does. Its own
+# #1403: the drain's running request hands agent-state /dev/null, as cockpit-event does. Its own
 # stdin is the Stop hook's, past the payload review-gate read: a pipe Claude Code may keep
-# open, where agent-state's payload read would wait out its 2 s bound. A stub logs what it got.
+# open, where a payload read would wait out its 2 s bound. A stub logs what it got.
 RHC=$(mktmpd); cp -r "$DIR"/scripts/. "$RHC/"
 cat > "$RHC/agent-state" <<RHSTUB
 #!/usr/bin/env bash
 if [ /dev/stdin -ef /dev/null ]; then i=nullin; else i=stdin; fi
-printf '%s %s\n' "\$1" "\$i" >> $(printf '%q' "$RHC/calls")
+printf '%s %s %s\n' "\$1" "\$2" "\$i" >> $(printf '%q' "$RHC/calls")
 RHSTUB
 chmod +x "$RHC/agent-state"
 rh_queue
 TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE "$RHC/review-gate" \
     < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
-is "review-gate's running call reads /dev/null, not the Stop hook's stdin (#1403)" \
-    "running nullin" "$(grep '^running ' "$RHC/calls" 2>/dev/null)"
+is "review-gate's running request reads /dev/null, not the Stop hook's stdin (#1403, #2112)" \
+    "request running nullin" "$(grep '^request ' "$RHC/calls" 2>/dev/null)"
 unset RHC
 unset -f rh_n rh_start rh_wait rh_run rh_queue
 "$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1

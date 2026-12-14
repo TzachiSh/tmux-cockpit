@@ -4,13 +4,15 @@
 //! `cockpit-tui state recount %N` writes a pane's sums after its review mark changes
 //! ([`recount()`]), and `cockpit-tui state sweep [SEQ]` writes every window's, session's and the
 //! fleet's ([`sweep()`]), each for scripts/agent-state's verb of the same name ([`main`]).
+//! `cockpit-tui state running %N` is a request ([`request()`]), review-gate's through
+//! `agent-state request`.
 //!
-//! scripts/agent-state builds the same call for the hook verbs and the requests until #2112's S3
-//! moves each of them here. Until then the formats, put's clause, the sums and the wake are in both
-//! languages, and so are the guard ([`guard`]) and the clauses both write ([`off_unset`],
-//! [`since_clear`], [`ask_unset`]). tui/tests/panestate.rs pins each verb's call to these byte
-//! for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10 of the S3
-//! plan).
+//! scripts/agent-state builds the same call for the hook verbs and cockpit-event's requests until
+//! #2112's S3 moves each of them here. Until then the formats, put's clause, the sums and the wake
+//! are in both languages, and so are the guard ([`guard`]) and the clauses both write
+//! ([`off_unset`], [`since_clear`], [`ask_unset`]). tui/tests/panestate.rs pins each verb's call to
+//! these byte for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10
+//! of the S3 plan).
 //!
 //! Every set redraws, so each write is a compare in the server: a state already held writes
 //! nothing. tmux 3.7+ cuts a format that runs past 100 ms to "" from that point on (#707), so
@@ -18,7 +20,7 @@
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::all_digits;
-use crate::data::{NOT_POPUP, TmuxError, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{Launch, NOT_POPUP, TmuxError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -276,6 +278,71 @@ pub fn recount(pane: &str) -> Result<(), String> {
     tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
 }
 
+/// A request with a pane argument (#2112): `cockpit-tui state running %N`, which review-gate
+/// sends through `agent-state request` when its Stop hands a queued review over and so starts a
+/// turn. The set is closed, so no other word reaches tmux. A request carries no payload, so it
+/// writes no ask, key or count of its own. Nor does it write the pane's own part (the agent
+/// view's mark, `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's
+/// hooks write those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Req {
+    Running,
+}
+
+impl Req {
+    /// The request a word names, or none.
+    pub fn of(word: &str) -> Option<Req> {
+        (word == "running").then_some(Req::Running)
+    }
+}
+
+/// The request `r`'s guarded call for `pane`. Running is refused when the pane already reads
+/// running. Else it sets the state, drops the review mark, as entering running means a turn
+/// started, clears the stamp, drops the ask and its key, and ends with the tail. It is
+/// agent-state's call for the hook verb of the same name with no payload, byte for byte, which the
+/// pin row holds.
+pub fn request_call(pane: &str, r: Req) -> Vec<String> {
+    let (when, body) = match r {
+        Req::Running => (
+            "#{!=:#{@panestate},running}",
+            format!("set-option -pq -t {pane} @panestate running ; set-option -pqu -t {pane} @cockpit_review"),
+        ),
+    };
+    let body = body + &since_clear(pane) + &ask_unset(pane);
+    guard(pane, when, &format!("{}{}", quoted(&body), tail(pane)))
+}
+
+/// Whether a request may write: the launch gate ([`acts`], #1992), asked only when the call comes
+/// from the pane's own process (`own`, TMUX_PANE is the pane), as agent-state asks it. A call for
+/// another pane asks nothing. `launch` is the walk, a function for the test.
+fn gated(own: bool, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
+    if !own {
+        return Ok(true);
+    }
+    acts(launch())
+}
+
+/// What a request did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// tmux took its call. A guard that refused the transition inside it is no failure.
+    Written,
+    /// The launch gate found a nested claude, so nothing was written.
+    Nested,
+}
+
+/// The request `r` for `pane`: the gate ([`gated`]), then [`request_call`] sent, with the walk's
+/// words when it cannot read a process, and tmux's when it refuses the call or gives no answer.
+pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
+    let own = std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane);
+    if !gated(own, crate::data::launch)? {
+        return Ok(Sent::Nested);
+    }
+    tmux_write_said(&request_call(pane, r).iter().map(String::as_str).collect::<Vec<_>>())
+        .map_err(|e| format!("tmux refused the call: {e}"))?;
+    Ok(Sent::Written)
+}
+
 /// The most bytes one batch of a sweep holds: a clause that would bring it to this starts the next.
 /// tmux's client refuses a command whose words pass 16384 bytes (`MAX_IMSGSIZE`), and the
 /// formats' write alone takes about 2.5 KB of a batch (#222).
@@ -365,11 +432,27 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     }
 }
 
-/// `cockpit-tui state recount %N | state sweep [SEQ]`, scripts/agent-state's verbs of the same
-/// names. recount exits 0 when tmux took its call and 1 when not, its words on stderr. sweep exits
-/// 0 when it walked and tmux took every batch, 1 when it walked and a call failed, each on
-/// stderr, and 3 when it walked nothing, so agent-state checks the poller only after a walk.
+/// `cockpit-tui state recount %N | state sweep [SEQ] | state running %N`, scripts/agent-state's
+/// recount, sweep and request. recount exits 0 when tmux took its call and 1 when not, its words
+/// on stderr. sweep exits 0 when it walked and tmux took every batch, 1 when it walked and a call
+/// failed, each on stderr, and 3 when it walked nothing, so agent-state checks the poller only
+/// after a walk. A request exits 0 when tmux took its call, 4 when the launch gate found a nested
+/// claude and nothing was written, and 1 with why on stderr when the gate could not read a process
+/// or tmux refused the call or gave no answer.
 pub fn main(args: &[String]) -> i32 {
+    if let [v, pane] = args
+        && is_pane_id(pane)
+        && let Some(r) = Req::of(v)
+    {
+        return match request(pane, r) {
+            Ok(Sent::Written) => 0,
+            Ok(Sent::Nested) => 4,
+            Err(e) => {
+                out::err_line(format_args!("cockpit-tui state {v}: {e}"));
+                1
+            }
+        };
+    }
     match args {
         [v, pane] if v == "recount" && is_pane_id(pane) => match recount(pane) {
             Ok(()) => 0,
@@ -389,7 +472,7 @@ pub fn main(args: &[String]) -> i32 {
             Swept::Nothing => 3,
         },
         _ => {
-            out::err_line("usage: cockpit-tui state recount %N | state sweep [SEQ]");
+            out::err_line("usage: cockpit-tui state recount %N | state sweep [SEQ] | state running %N");
             2
         }
     }
@@ -525,6 +608,43 @@ mod tests {
         assert!(c[6].starts_with("if -F -t %3 '#{?#{==:1,1},0,1}' '' \"if -F '#{?#{==:#{@cockpit_fmt_v},"));
         assert!(!c[6].contains("@panestate "), "a recount writes no state");
         assert!(!c[6].contains("@cockpit_fg"), "a recount writes no fg mark");
+    }
+
+    /// A running request is refused when the pane reads running, and else sets it, drops the
+    /// review mark, clears the stamp and the ask, and ends with the tail: no fg mark, no count.
+    #[test]
+    fn a_running_request_sets_running_and_drops_the_review_mark() {
+        let c = request_call("%3", Req::Running);
+        let body = "set-option -pq -t %3 @panestate running ; set-option -pqu -t %3 @cockpit_review";
+        let body = format!("{body}{}{}", since_clear("%3"), ask_unset("%3"));
+        assert_eq!(c, guard("%3", "#{!=:#{@panestate},running}", &format!("{body}{}", tail("%3"))));
+        assert_eq!(c[4], "#{?#{==:#{!=:#{@panestate},running},1},0,1}");
+        assert!(!c[6].contains("@cockpit_fg"), "a request writes no fg mark");
+        assert!(!c[6].contains("@cockpit_subs "), "a request writes no count");
+    }
+
+    /// Only "running" names a request in this cut: the hook verbs and any other word are none.
+    #[test]
+    fn only_running_names_a_request() {
+        assert_eq!(Req::of("running"), Some(Req::Running));
+        for w in ["done", "wake", "off", "Running", ""] {
+            assert_eq!(Req::of(w), None, "{w:?}");
+        }
+        assert_eq!(main(&[String::from("running"), String::from("3")]), 2);
+        assert_eq!(main(&[String::from("running")]), 2);
+    }
+
+    /// #1992: a request from its own pane asks the launch gate. A nested claude's writes nothing,
+    /// an unread walk fails with why, and a top claude, or none, writes. A request for another pane
+    /// asks nothing.
+    #[test]
+    fn the_gate_is_asked_on_the_panes_own_request_alone() {
+        let why = "cannot read the environment of claude 8";
+        assert_eq!(gated(false, || unreachable!("another pane's request asks nothing")), Ok(true));
+        assert_eq!(gated(true, || Launch::Nested), Ok(false));
+        assert_eq!(gated(true, || Launch::Unread(why.into())), Err(why.to_string()));
+        assert_eq!(gated(true, || Launch::Top), Ok(true));
+        assert_eq!(gated(true, || Launch::NoClaude), Ok(true));
     }
 
     /// Batches stay under 12000 bytes, counted in bytes, so a multibyte mark counts each of its
