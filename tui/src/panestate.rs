@@ -370,7 +370,9 @@ pub enum Config {
     /// A dir that can be recorded.
     Dir(String),
     /// A dir with a control character, which would split the sweep's rows (lib/hook.sh's
-    /// cfg_arg), or one that is not UTF-8, which no tmux argument here can carry. Not recorded.
+    /// cfg_arg), or one that is not UTF-8, which no tmux argument here can carry. Not recorded, and
+    /// CFG_BAD is said. agent-state records a dir that is not UTF-8 as its bytes: a known
+    /// difference, tracked in #2401.
     Bad,
 }
 

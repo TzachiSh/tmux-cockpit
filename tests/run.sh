@@ -32708,6 +32708,15 @@ ssfg=$(ss_opt fg)
 is "a SubagentStart writes the pane's own part: no agent view mark or job, @cockpit_fg set (#2112)" \
     "running|||fresh" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(ss_opt job)|$(
         [ "$ssfg" -ge "$ssown" ] 2>/dev/null && echo fresh || echo "$ssfg")"
+# TeammateIdle's wake writes none of the pane's own part, as #2399 ruled: the agent view's mark
+# and a stale @cockpit_fg stay.
+tmux set-option -p -t "$SSP" @panestate done \; set-option -p -t "$SSP" @cockpit_agentview 1 \; \
+    set-option -p -t "$SSP" @cockpit_fg 5
+printf '{"hook_event_name":"TeammateIdle","session_id":"%s","agent_id":"a1"}\n' $SSU1 |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-idle >/dev/null 2>&1
+is "a TeammateIdle wake writes no own part: the agent view mark and a stale @cockpit_fg stay (#2112)" \
+    "running|1|5" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(ss_opt fg)"
 # the recorded dir set the server's @cockpit_cfg_any: it goes back as it was
 if [ -n "$ssany" ]; then tmux set-option -g @cockpit_cfg_any "$ssany"; else tmux set-option -gu @cockpit_cfg_any; fi
 tmux kill-pane -t "$SSP" >/dev/null 2>&1

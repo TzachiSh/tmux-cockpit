@@ -9,8 +9,11 @@
 //! deletes the shell copy and these rows together.
 mod fake;
 
-use cockpit_tui::panestate::{Own, Req, State, ask_unset, guard, off_unset, own_call, poll_call, request_call, since_clear, stamp, tail};
+use cockpit_tui::panestate::{
+    CFG_BAD, Own, Req, State, ask_unset, guard, off_unset, own_call, poll_call, request_call, since_clear, stamp, tail,
+};
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -174,6 +177,24 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
         let own = Own::from_env(config.map(OsStr::new), scrub.map(OsStr::new));
         assert_eq!(c, own_call("%1", Req::Running, Some(n), &own), "{config:?} {scrub:?}");
     }
+}
+
+/// #2112: a CLAUDE_CONFIG_DIR that is not UTF-8 is a dir the own part cannot record: its whole call
+/// is a control character's, with CFG_BAD written, `@cockpit_cfg` unset and `@cockpit_cfg_unseen`
+/// `bad`. agent-state records such a dir as its bytes, a known difference tracked in #2401, so this
+/// row pins the Rust side alone.
+#[test]
+fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
+    let raw = OsStr::from_bytes(b"/c/\xffx");
+    let c = own_call("%1", Req::Prompt, Some(7), &Own::from_env(Some(raw), None));
+    let bad = own_call("%1", Req::Prompt, Some(7), &Own::from_env(Some(OsStr::new("/c/\u{1}x")), None));
+    assert_eq!(c, bad);
+    let j = c.join(" ");
+    let want = format!("set-option -pqu -t %1 @cockpit_cfg ; set-option -gq @cockpit_poll_err {CFG_BAD} ;");
+    assert!(
+        j.contains(&want) && j.contains("set-option -pq -t %1 @cockpit_cfg_unseen bad ;"),
+        "{j}"
+    );
 }
 
 /// Each request (#2112) whose verb a hook still sends is agent-state's whole tmux call for that

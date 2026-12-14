@@ -3272,7 +3272,8 @@ note.
 - `tui/tests/panestate.rs` holds `own_call` byte for byte equal to agent-state running's call from
   the pane's own session, until S3 moves the last hook verb that writes it.
 - A `CLAUDE_CONFIG_DIR` that is not UTF-8 counts as a dir that cannot be recorded, as no tmux
-  argument here carries it. agent-state records its bytes.
+  argument here carries it, and `CFG_BAD` says so. agent-state records its bytes, a known difference
+  tracked in #2401.
 - The hook ABI stays 8. `--json` and `--rows` are unchanged.
 
 ### Contract changes for a prompt's and a subagent's running (#2112)

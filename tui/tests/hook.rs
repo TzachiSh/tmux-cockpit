@@ -3259,6 +3259,22 @@ fn a_subagent_start_through_sub_start_writes_the_running_that_keeps_a_keyed_ask(
     assert_eq!(lines, ["show-options", start.as_str()], "{calls}");
 }
 
+/// #2112: the pane's own part rides the state call alone. A SessionStart through `session` in a tmux
+/// pane saves the id with the session plugin's writes, and pane-state plans no state for it, so the
+/// one write call holds none of the own part: no agent view mark, `@cockpit_fg`, dir mark or scrub
+/// note.
+#[test]
+fn pane_writes_with_no_state_carry_no_own_part() {
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"startup"}}"#);
+    let (code, err, calls, _, _) = stated("start-own", "session", &p, Some("%5"), "", "", WHOLE, false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let write = calls.lines().nth(1).unwrap_or_default();
+    assert!(write.contains(&format!("@cockpit_session {ROUTED}")), "{calls}");
+    for o in ["@cockpit_agentview", "@cockpit_fg", "@cockpit_cfg_unseen", "@cockpit_poll_err"] {
+        assert!(!calls.contains(o), "{o}: {calls}");
+    }
+}
+
 /// #2398: the session plugin's pane writes ride the state's call, and a call tmux refuses fails the
 /// verb with tmux's words, where each write was once dropped without a word.
 #[test]
