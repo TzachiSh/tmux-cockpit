@@ -3866,7 +3866,24 @@ PATH="$RCB/n:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2112: a request tmux gives no answer to is said, and agent-state exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: tmux did not answer in 2 s" \
     "$rcrc|$(cat "$RCB/said5")"
-unset rcrc rqp
+# #2112: a board older than the plugin that meets TUI_MIN answers state running %N with state's old
+# usage line, exit 2. agent-state says make tui's fix through hook_fault, and exits 0. A stand-in
+# board answers --version with the tree's version and state with that line.
+rqv=$(sed -n 's/^version = "\(.*\)"/\1/p' "$DIR/tui/Cargo.toml" | head -n 1)
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ]" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board2"
+chmod +x "$RCB/board2"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board2" st request running "$PANE"; rcrc=$?
+is "#2112: a request to a board older than the plugin gets make tui's fix, and agent-state exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
+unset rcrc rqp rqv
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
@@ -32776,6 +32793,12 @@ case $1 in
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -p "$3" "$4" ;;
     -p) fire "$3" "$2"; echo ok > "$NS_MARK"; exit 0 ;;
     raw) exec env "NS_RAW=$(printf '\377')" "$NS_CL" "$NS_SH" own "$2" ;;
+    req) n=0
+        while [ ! -e "$NS_MARK.go" ] && [ $((n += 1)) -le 300 ]; do sleep 0.1; done
+        t=$2; [ "$t" != self ] || t=$TMUX_PANE
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -r "$t" ;;
+    -r) COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/agent-state" request running "$2"
+        echo ok > "$NS_MARK"; exit 0 ;;
 esac
 exec sleep 600
 EOF_NS
@@ -32810,7 +32833,22 @@ NSP5=$(ns_pane "$NSD/m5" - raw "$NSU1")
 until_file "$NSD/m5" ok
 is "a pane's claude with a byte that is not UTF-8 in its environment saves its session id (#1750)" \
     "$NSU1" "$(ns_sess "$NSP5")"
-for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5"; do tmux kill-window -t "$ns_p"; done
+# #2112: a request a nested claude -p makes. For the pane it runs in, the launch gate answers 4 and
+# nothing is written. For another pane no gate is asked, as agent-state asks none for a call for
+# another pane, and that pane goes running. Each waits for its .go file, so the state is set first.
+tmux set-option -p -t "$NSP1" @panestate done
+NSP6=$(ns_pane "$NSD/m6" - req self)
+tmux set-option -p -t "$NSP6" @panestate done
+: > "$NSD/m6.go"
+until_file "$NSD/m6" ok
+is "a nested claude -p's request for its own pane writes nothing (#1992, #2112)" "done" \
+    "$(tmux show-option -pqv -t "$NSP6" @panestate)"
+NSP7=$(ns_pane "$NSD/m7" - req "$NSP1")
+: > "$NSD/m7.go"
+until_file "$NSD/m7" ok
+is "a nested claude -p's request for another pane sets it running (#2112)" "running" \
+    "$(tmux show-option -pqv -t "$NSP1" @panestate)"
+for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
