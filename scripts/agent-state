@@ -450,7 +450,9 @@ agent_key() {
 # (#1403). PostToolUse and PostToolUseFailure need the ask's agent and tool. PreToolUse needs
 # its agent only: the next call after an ask the person refused, which fires no hook of its
 # own. SubagentStart never passes, and neither does a tool event of a refused agent id
-# (#1487). Empty for any other event, which follows the old rule.
+# (#1487). Empty for any other event, which follows the old rule. SubagentStart's running is the
+# pane-state plugin's under sub-start (#2112). Its arm stays for the retired SubagentStart running
+# line, which still runs agent-state running until install.sh --hooks strips it, and goes with it.
 call_key() {
     ask_when=""
     agent_key; local known=$? a=$REPLY
