@@ -100,7 +100,7 @@ on every hook, so the message comes back each time until the install is fixed, a
 `hook_run`'s does. Some loads stay unsaid. `lib/fmt.sh` holds `hook_fault`, and
 `cockpit.tmux`'s own load stops on it. The `running` hooks' loads stay unsaid (#2051), and
 `done`'s fails open to `done` (#320). The scrub note's `lib/hook.sh` runs on every `running`,
-`done`, `off` and `wake` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
+`done` and `off` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
 In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the

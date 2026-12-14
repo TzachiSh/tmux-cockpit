@@ -20033,7 +20033,7 @@ case "$tfout" in
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
 # Unpinned with no binary, the fetch asks for the floor's release. v0.8.4 answers hook ABI 5, and
-# the scripts call ABI 7 (#2112). The floor stays v0.8.4 until the release that carries 7.
+# the scripts call ABI 8 (#2112). The floor stays v0.8.4 until the release that carries 8.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.4, the floor"
@@ -36368,7 +36368,7 @@ is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing 
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
-# ABI 7, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 8, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"
@@ -36644,13 +36644,18 @@ is "--check: a lookalike sub-idle at another root leaves TeammateIdle lacking (#
     "warn $((slall - 1)) cockpit hooks merged, none for: TeammateIdle re-run install.sh --hooks" \
     "$(slrow hooks)"
 # #2112: a line a release took out of the example, ours_jq's retired($e), still installed is named
-# in the hooks row, with the fix. The list starts with TeammateIdle's agent-state wake.
+# in the hooks row, with the fix, and counts as no cockpit hook: the box counts as many as without
+# it. The list starts with TeammateIdle's agent-state wake.
 SLWAKE='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state wake'
 jq --arg c "$SLWAKE" '.hooks.TeammateIdle += [{matcher: "", hooks: [{type: "command", command: $c}]}]' \
     "$SLH/wired.json" > "$SLH/.claude/settings.json"
 is "--check: a retired wake line still installed is named in the hooks row (#2112)" \
-    "warn $((slall + 1)) cockpit hooks merged, retired: TeammateIdle agent-state wake re-run install.sh --hooks" \
+    "warn $slall cockpit hooks merged, retired: TeammateIdle agent-state wake re-run install.sh --hooks" \
     "$(slrow hooks)"
+jq -n --arg c "$SLWAKE" \
+    '{hooks: {TeammateIdle: [{matcher: "", hooks: [{type: "command", command: $c}]}]}}' > "$SLH/.claude/settings.json"
+is "--check: a settings.json that holds the retired wake line alone has 0 cockpit hooks merged (#2112)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
 # --hooks strips it, under TeammateIdle and at cockpit's root alone: the user's own TeammateIdle
 # hook, and a lookalike wake at another root, stay.
 jq -n --arg c "$SLWAKE" '{hooks: {TeammateIdle: [

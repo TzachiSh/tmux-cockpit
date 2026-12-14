@@ -43,11 +43,11 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # error, which every caller reads as not sound. lacks errors on such an example. lacks($ex) gives,
 # sorted, each event of the example $ex with a command the file does not hold under that event.
 # Matchers are not compared, and lacks prints event names only, so the NUL never leaves jq.
-# --check's hooks row counts the hooks of hooks_at that mine names, and names the events lacks
-# gives (#1740). retired($e) is a hook of cockpit's under event $e whose line a release took out
-# of the example (#2112): install.sh --hooks strips it, and --check's hooks row and the load's
-# hooks hint name each one still installed (olds), as the event and the command's tail after
-# scripts/. Each PR that takes a line out adds it here, under its own event. The list starts
+# --check's hooks row counts the hooks of hooks_at that mine names and retired does not, and names
+# the events lacks gives (#1740). retired($e) is a hook of cockpit's under event $e whose line a
+# release took out of the example (#2112): install.sh --hooks strips it, and --check's hooks row and
+# the load's hooks hint name each one still installed (olds), as the event and the command's tail
+# after scripts/. Each PR that takes a line out adds it here, under its own event. The list starts
 # with TeammateIdle's agent-state wake, which the pane-state plugin under sub-idle took over.
 # one_value is the file's one JSON value. jq runs a filter once for each value its inputs hold, so
 # a settings.json of two would be read as its first. Under -n jq reads nothing itself, and inputs
@@ -112,17 +112,19 @@ ch_jq() {
 # JSON. mine fails on a command that is no string, and its ? skips that hook (#2031). The same run
 # names, sorted, each event of the example with a command that settings.json does not hold under
 # that event, matchers not compared: lacks, which took the subhooks row's place (#1740), and each
-# retired line still installed: olds (#2112). It sets globals, each named ch_ so that a caller's
-# own names stay apart: ch_set and ch_ex, those two files; ch_n, the count of the hooks of hooks_at
-# that mine names; ch_lack, the events lacks gives, and ch_old, the lines olds gives, each joined
-# by ", "; and ch_rc, jq's exit. install.sh's rows and cockpit.tmux's hooks hint read them.
+# retired line still installed: olds (#2112). It sets globals, each named ch_ so that a caller's own
+# names stay apart: ch_set and ch_ex, those two files; ch_n, the count of the hooks of hooks_at that
+# mine names and retired does not, so a retired line is named and never counted; ch_lack, the events
+# lacks gives, and ch_old, the lines olds gives, each joined by ", "; and ch_rc, jq's exit.
+# install.sh's rows and cockpit.tmux's hooks hint read them.
 # A file that does not hold one JSON value is ch_rc 6, by one_value (#2035).
 # shellcheck disable=SC2034  # install.sh and cockpit.tmux read the ch_ globals
 claude_hooks_read() {
     local hk
     ch_set="$claude_cfg/settings.json" ch_ex="$1/examples/claude-hooks.json"
     hk=$(ch_jq -r --arg dir "$1" --arg pre "$pre" --slurpfile ex "$ch_ex" "$ours_jq"'
-            one_value | ([hooks_at(.[]) | select(mine)?] | length | tostring) + "\n"
+            one_value | ([. as $s | objects | .hooks | objects | keys[] as $e | $s | hooks_at(.[$e])
+                | select(mine and ([retired($e)?] != [true]))?] | length | tostring) + "\n"
             + (lacks($ex[0]) | join(", ")) + "\n" + (olds | join(", "))')
     ch_rc=$?
     { read -r ch_n; read -r ch_lack; read -r ch_old; } <<<"$hk"
