@@ -343,6 +343,17 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     Ok(Sent::Written)
 }
 
+/// A request's exit for what it did: 0 when tmux took its call, 4 when a nested claude asked and
+/// nothing was written, which agent-state says nowhere, and 1 for a failure, whose words [`main`]
+/// puts on stderr.
+fn exit_of(r: &Result<Sent, String>) -> i32 {
+    match r {
+        Ok(Sent::Written) => 0,
+        Ok(Sent::Nested) => 4,
+        Err(_) => 1,
+    }
+}
+
 /// The most bytes one batch of a sweep holds: a clause that would bring it to this starts the next.
 /// tmux's client refuses a command whose words pass 16384 bytes (`MAX_IMSGSIZE`), and the
 /// formats' write alone takes about 2.5 KB of a batch (#222).
@@ -444,14 +455,11 @@ pub fn main(args: &[String]) -> i32 {
         && is_pane_id(pane)
         && let Some(r) = Req::of(v)
     {
-        return match request(pane, r) {
-            Ok(Sent::Written) => 0,
-            Ok(Sent::Nested) => 4,
-            Err(e) => {
-                out::err_line(format_args!("cockpit-tui state {v}: {e}"));
-                1
-            }
-        };
+        let res = request(pane, r);
+        if let Err(e) = &res {
+            out::err_line(format_args!("cockpit-tui state {v}: {e}"));
+        }
+        return exit_of(&res);
     }
     match args {
         [v, pane] if v == "recount" && is_pane_id(pane) => match recount(pane) {
@@ -632,6 +640,15 @@ mod tests {
         }
         assert_eq!(main(&[String::from("running"), String::from("3")]), 2);
         assert_eq!(main(&[String::from("running")]), 2);
+    }
+
+    /// A request exits 0 when tmux took its call, 4 for a nested claude's, which wrote nothing, and
+    /// 1 for a failure.
+    #[test]
+    fn a_requests_exit_is_0_4_or_1() {
+        assert_eq!(exit_of(&Ok(Sent::Written)), 0);
+        assert_eq!(exit_of(&Ok(Sent::Nested)), 4);
+        assert_eq!(exit_of(&Err("tmux refused the call: no such session: %9".into())), 1);
     }
 
     /// #1992: a request from its own pane asks the launch gate. A nested claude's writes nothing,
