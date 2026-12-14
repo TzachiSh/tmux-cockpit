@@ -215,10 +215,11 @@ stale_fix() {
 # a current board takes. So does workdir's: its callers, agent-state's dir and SessionEnd, give
 # workdir --set, and a current board's usage line reads otherwise. So does layout's: its caller,
 # install.sh's layout-save row, gives layout every one value, which a current board never answers
-# with usage. So does state's: its caller, agent-state's request, gives state running %N, which a
-# current board never answers with usage, and the current board's usage line names running, so the
-# line matches only an older board. A board below TUI_MIN runs no verb to answer: tui_check refuses
-# it first (#1899).
+# with usage. So does state's: its caller, agent-state's request, gives state <verb> %N for a
+# verb a current board takes, which it never answers with usage, and the current board's usage line
+# names each verb, so the two lines match only an older board: one with recount and sweep alone, and
+# one with running alone. A board below TUI_MIN runs no verb to answer: tui_check refuses it first
+# (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
@@ -229,6 +230,7 @@ tui_stale() {
             "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
             "usage: cockpit-tui layout save "*) return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ]") return 0 ;;
+            "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running %N") return 0 ;;
         esac
     done < "$2"
     return 1

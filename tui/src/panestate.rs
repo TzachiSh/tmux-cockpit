@@ -696,7 +696,8 @@ mod tests {
         assert!(!c[6].contains("@cockpit_subs "), "a request writes no count");
     }
 
-    /// Only "running" names a request in this cut: the hook verbs and any other word are none.
+    /// Each of the eight verbs names its request, and any other word, a hook-only verb included,
+    /// names none.
     #[test]
     fn each_verb_names_its_request() {
         for (w, r) in [
