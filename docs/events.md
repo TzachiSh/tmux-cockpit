@@ -48,7 +48,7 @@ end arrives, and the subagent log already comes from the settings hooks. A
 The core is `scripts/cockpit-event`. It reads the lines on stdin, checks each
 against the schema's rules in bash (the closed key set, `schema_version`, every
 pattern and enum, `outcome` on `turn.end` alone and `failed` on `tool.end`
-alone) and runs one `agent-state` request for a line that passes, for its pane,
+alone) and runs one request for a line that passes, for its pane,
 with stdin from `/dev/null`. A line that fails writes nothing. A line holds at
 most 4095 bytes before its newline: one of 4096 bytes or more fills the read and
 is refused whole, and what follows the cut up to the newline is dropped, never
@@ -56,31 +56,34 @@ read as a line of its own. A string with a backslash escape is refused, since no
 value the schema allows needs one. The core always exits 0 and never branches on
 `agent`.
 
-Each request keeps the guard it has: its arm in the `when` case of
-`scripts/agent-state`, a test on the pane's current `@panestate`. The names in
-the table are that script's, unless a row names another file.
+Each request runs as `agent-state request <request> <pane>`, which runs
+`cockpit-tui state <request> <pane>`: its guard, a test on the pane's current
+`@panestate`, and its body are `request_call`'s arm for it in
+`tui/src/panestate.rs` (#2112). The names in the table are that file's.
 
 | kind | request | guard |
 |------|---------|-------|
-| `turn.start` | `wake` | Lifts `done` or an unset state to `running` (the `wake)` arm, and the body writes `running` for `wake`), and keeps the review mark: only a human prompt clears it, which stays UserPromptSubmit's job (the `@cockpit_review` unset on entering `running` skips `wake`). |
-| `tool.start` | `running` | Refused when already `running` (the `running)` arm). Entering `running` clears the review mark (the `@cockpit_review` unset on entering `running`). |
+| `turn.start` | `wake` | Lifts `done` or an unset state to `running` (`Req::Wake`), and keeps the review mark: only a human prompt clears it, which stays UserPromptSubmit's job. |
+| `tool.start` | `running` | Refused when already `running` (`Req::Running`). Entering `running` clears the review mark. |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's (#1331). |
-| `input.needed` | `needs-input` | Refused when already `needs-input` (the `needs-input)` arm). |
-| `input.ended` | `input-ended` | An ask that ended with no answer (#1332). Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (#1403, the `input-ended)` arm): it then leaves the pane unset as `interrupted` does (the body for `off` and `interrupted`), its ask, key and stamp with it (the `@panestate_msg`, `@panestate_ask` and `@panestate_since` unsets), and keeps the review mark, the review spool and `@cockpit_subs` (the body's `$idle` test). It never writes `done`, so the #310 hold stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
-| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (the `done)` arm). With stdin from `/dev/null`, the Stop-payload read (`read_stop` in `scripts/lib/hook.sh`, which `done` calls) finds no background task that holds the pane (a subagent, shell, monitor or workflow), so it writes `done`, and it clears `@cockpit_subs` and `@cockpit_bg`. |
+| `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |
+| `input.ended` | `input-ended` | An ask that ended with no answer (#1332). Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (#1403, `Req::InputEnded`): it then leaves the pane unset as `interrupted` does (`off_unset`), its ask, key and stamp with it (`ask_unset`, `since_clear`), and keeps the review mark, the review spool and `@cockpit_subs`. It never writes `done`, so the #310 hold stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
+| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so no background task holds the pane (a subagent, shell, monitor or workflow): it writes `done`, and it clears `@cockpit_subs` and `@cockpit_bg` first (`subs_clear`). |
 | `turn.end`, `refusal` | `done` | The same as `answer`. |
-| `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (the `error)` arm). The one kind that writes `error`: a failed tool is `running` (#1331). |
-| `turn.end`, `aborted` | `interrupted` | Allowed from any state (the `interrupted)` arm), no colour: it unsets the state as `off` does (the body for `off` and `interrupted`), clears `needs-input`'s ask and stamp (the `@panestate_msg`, `@panestate_ask` and `@panestate_since` unsets), and keeps the review mark, the review spool and `@cockpit_subs`, as the idle body does (the body's `$idle` test). |
-| `session.end` | `off` | The ended-session body: clears the state, the review mark, the review spool and `@cockpit_subs` (the `off)` arm, then the body's unsets when `$idle` is empty). |
+| `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (`Req::Error`). The one kind that writes `error`: a failed tool is `running` (#1331). |
+| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), no colour: it unsets the state as `off` does (`off_unset`), clears `needs-input`'s ask and stamp (`ask_unset`, `since_clear`), and keeps the review mark, the review spool and `@cockpit_subs`, as the idle body does. |
+| `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the review spool, `@cockpit_subs` and `@cockpit_bg` (`off_unset`, `ended_unset`). |
 
-`session.end` is not all of an agent's SessionEnd hook. `off` does two more
-things only when its stdin holds that hook's payload (the read that sets
-`ended`): it puts `@cockpit_dir` back to the value the session found (the
-`ended` block, which reads `@cockpit_dir_before`), and it drops `@cockpit_fg`
-(`fgset`'s SessionEnd form). A recorded folder that is gone is not put back: the dir stays
-unset, and the client gets one held message instead (#2118).
-The core gives it `/dev/null`, so after a `session.end` both stay until the
-pane's next session writes them. The core sends no made-up payload.
+No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
+config dir and the scrub's note) or starts auto mode: the pane's hooks write those.
+So `interrupted` and `input-ended`, which no hook sends, no longer refresh
+`@cockpit_fg` at that transition, and the pane's next hook does.
+
+`session.end` is not all of an agent's SessionEnd hook. That hook's `off` reads
+its payload, and puts `@cockpit_dir` back to the value the session found and
+drops `@cockpit_fg`. A request reads no payload, so after a `session.end` both
+stay until the pane's next session writes them. The core sends no made-up
+payload.
 
 The Claude mod emits `turn.end` with `aborted` and with `error`, and `input.ended`
 at a main turn's answer (docs/mod.md). The settings hooks keep the rest, until
@@ -108,8 +111,9 @@ at a main turn's answer (docs/mod.md). The settings hooks keep the rest, until
 5. Add contract rows: the native signal in, the expected agent-event lines out,
    and each line valid against the schema. Add one end-to-end row on a private
    socket.
-6. Change nothing in `scripts/cockpit-event`, `scripts/agent-state` or the
-   schema. A new kind or field bumps `schema_version`: a request to the core's owner.
+6. Change nothing in `scripts/cockpit-event`, `scripts/agent-state`,
+   `tui/src/panestate.rs` or the schema. A new kind or field bumps
+   `schema_version`: a request to the core's owner.
 
 ## Who owns what
 
@@ -117,7 +121,8 @@ at a main turn's answer (docs/mod.md). The settings hooks keep the rest, until
 |------|-----|-------|
 | `contracts/agent-event.schema.json`, `contracts/examples/agent-event/` | the schema and its examples | the core |
 | `scripts/cockpit-event` | reads, checks and maps each line to a request | the core |
-| `scripts/agent-state` | the requests, `interrupted` included | the core |
+| `scripts/agent-state` | the request verb, which runs `cockpit-tui state` | the core |
+| `tui/src/panestate.rs` | the requests' guards and bodies, `interrupted` included | the core |
 | `tests/adapters/fake/` | a test-only second adapter | the core |
 | `mods/cockpit-events/` | the Claude mod adapter and its contract tests | the Claude adapter |
 | `docs/events.md` | this page | the core |

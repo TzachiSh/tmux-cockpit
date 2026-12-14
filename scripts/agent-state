@@ -1,7 +1,6 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state <running|needs-input|error|done|off|interrupted|input-ended|notify|
-#          wake> [pane-id]
+#   usage: agent-state <running|needs-input|error|done|off|notify|wake> [pane-id]
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361)
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
@@ -20,9 +19,10 @@
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448): cockpit-tui
 #                                          state sweep, then the poller check
-#          agent-state request running <pane-id>   the pane's state, as review-gate asks when its
-#                                          Stop hands a queued review over: cockpit-tui state
-#                                          running
+#          agent-state request <verb> <pane-id>   the verb's state on the pane, as cockpit-event
+#                                          asks for each agent-event line and review-gate when
+#                                          its Stop hands a queued review over: cockpit-tui
+#                                          state <verb>
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
 #                                          pane's own done or error hook has run-shell run (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
@@ -248,8 +248,10 @@ token-kept)
 # server's first start, where a fault would replace that hint on the first client. The poke
 # hook is silent the same way.
 # request <verb> <pane-id>: the verb's state on the pane, through cockpit-tui state <verb> %N
-# (#2112), which runs the launch gate when TMUX_PANE is the pane. running is the one verb, review-
-# gate's. A request writes no ask, count or own part of the pane's, and starts no auto mode. It
+# (#2112), which runs the launch gate when TMUX_PANE is the pane. The verbs are running,
+# needs-input, error, done, off, interrupted, input-ended and wake, cockpit-event's, and running
+# review-gate's too. A request writes no ask, count or own part of the pane's, and starts no auto
+# mode. It
 # exits 0 when done and 4 for a nested claude, which writes nothing, both said nowhere. A 1, the
 # gate's or tmux's refusal or no answer, is said through hook_fault, as any other exit is, the
 # board's own failures with stale_fix's line. No request runs at the load.
@@ -544,8 +546,7 @@ running)
     # A tool event names its agent and tool: while an ask with a key waits, only a call of the
     # agent that asked ends it (#1403, call_key). Other agents and parallel calls fire tool
     # hooks all the while. 4 KB, as above: the keys come before tool_input. A terminal is a
-    # person typing the command. A caller with no payload of its own hands it /dev/null
-    # (cockpit-event): an open stdin holds the read 2 s.
+    # person typing the command.
     # shellcheck source=lib/hook.sh
     if [ ! -t 0 ] && . "${d%/*}/lib/hook.sh" 2>/dev/null; then
         read_capped 4096 true
@@ -674,14 +675,6 @@ case "$state" in
     off)         when=1
                  [ -n "$idle" ] &&
                      when="#{?#{||:#{m/r:^(done|needs-input|error)\$,$cur},#{@cockpit_bg}},0,1}" ;;
-    # An interrupted turn (#1330): from any state, sticky ones too, with off's idle body below,
-    # so the review marks and the subagent count stay.
-    interrupted) when=1 idle=1 ;;
-    # An ask that ended with no answer (#1332): Esc on a permission prompt ends the main turn
-    # and fires no Stop. Only over needs-input whose key is the main thread's, /<tool> (#1403),
-    # then with interrupted's idle body. An ask with no key has no known owner, and stays.
-    input-ended) when="#{&&:#{==:$cur,needs-input},#{m:/*,#{@panestate_ask}}}"
-                 state=interrupted idle=1 ;;
     *) exit 0 ;;
 esac
 
@@ -690,7 +683,7 @@ esac
 # failure drops the rest of the list, the sums and the boards' wake with it, or the transition.
 # With -q only that set is lost. A cut on @panestate's own name keeps the old state, until the
 # pane's next event.
-if [ "$state" = off ] || [ "$state" = interrupted ]; then
+if [ "$state" = off ]; then
     # No early exit when already clear: a fresh agent's SessionStart must still light its ○ dot.
     body="if -F -t $pane '#{?$cur,0,1}' {} { set-option -pu -t $pane @panestate }"
     # An ended session takes its review marks with it; an idle one keeps them. And its subagent
@@ -738,8 +731,8 @@ fi
 
 case "$state" in
     # The ask's text goes, and its key (#1403) with it.
-    running|off|interrupted) body="$body ; set-option -pqu -t $pane @panestate_msg"
-                             body="$body ; set-option -pqu -t $pane @panestate_ask" ;;
+    running|off) body="$body ; set-option -pqu -t $pane @panestate_msg"
+                 body="$body ; set-option -pqu -t $pane @panestate_ask" ;;
 esac
 
 # A hook of this pane's own session (TMUX_PANE is its pane) that is not an agent view's relayed

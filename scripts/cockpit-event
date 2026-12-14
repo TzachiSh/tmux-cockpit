@@ -95,8 +95,8 @@ while :; do
         continue
     fi
     event "$line" || continue
-    # stdin from /dev/null: done and error read a hook payload there, which an event has none
-    # of, and the next line must not be taken for one.
-    LC_ALL=$cev_lc TMUX_PANE=$PANE "$as" "$REQ" "$PANE" < /dev/null > /dev/null 2>&1
+    # A request (#2112), its guard and body tui/src/panestate.rs's. stdin from /dev/null: a
+    # request reads no payload, and the next line must never be taken for one.
+    LC_ALL=$cev_lc TMUX_PANE=$PANE "$as" request "$REQ" "$PANE" < /dev/null > /dev/null 2>&1
 done
 exit 0

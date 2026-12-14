@@ -39453,6 +39453,11 @@ ceset running; cemark @cockpit_review pending; cemark @cockpit_review_spool 1; c
 ce "$(cel session.end)" >/dev/null
 is "session.end is off: the state, the review marks and the subs go" "|||" \
     "$(cev)|$(ceo @cockpit_review)|$(ceo @cockpit_review_spool)|$(ceo @cockpit_subs)"
+# #2112: a line's request writes its state and no fg mark: the pane's own part is its hooks', and
+# no request writes it, though the core hands the line's pane as TMUX_PANE.
+ceset running; "$TMUX_REAL" -L "$CE" set-option -pu -t "$CEP" @cockpit_fg >/dev/null 2>&1
+ce "$(cel turn.end "$ANS")" >/dev/null
+is "#2112: a line's request writes its state and no fg mark" "done|" "$(cev)|$(ceo @cockpit_fg)"
 
 ABT=',"outcome":"aborted"'
 ceset running; cemark @cockpit_review_spool 1; ce "$(cel turn.end "$ABT")" >/dev/null
@@ -39535,7 +39540,7 @@ done
 : > "$CEST/calls"
 printf '{%s,"kind":"tool.start","pane":"%%1",%s,%s}\n' "$CEH" "$CES" "$CEA" \
     | "$CEST/cockpit-event" >/dev/null 2>&1
-is "and calls it once for a valid pane, with that pane" "%1|running %1" "$(cat "$CEST/calls")"
+is "and calls it once for a valid pane, with that pane" "%1|request running %1" "$(cat "$CEST/calls")"
 
 # A line past 4096 bytes is cut and refused whole, the rest of it too: 4096 blanks, then an
 # event that would be valid alone, on the one line.
@@ -39645,7 +39650,7 @@ chmod +x "$IEC/agent-state"
 printf '{"schema_version":2,"agent":"agentx","kind":"input.ended","pane":"%%1",%s}\n' "$IESA" \
     | "$IEC/cockpit-event" >/dev/null 2>&1
 is "#1332: the core hands input.ended to agent-state as input-ended, for its pane" \
-    "%1|input-ended %1" "$(cat "$IEC/calls" 2>/dev/null)"
+    "%1|request input-ended %1" "$(cat "$IEC/calls" 2>/dev/null)"
 "$TMUX_REAL" -L "$IE" kill-server >/dev/null 2>&1
 unset -f ieo ieset ieend iehook ieclear ieask iemain
 unset IESA IEPP IEPF IEST ie_b ie_a ie_n ie_p ie_s ie_st ie_r
