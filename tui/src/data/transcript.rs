@@ -190,6 +190,37 @@ fn find(dirs: &[PathBuf], opt: &str, sid: &str, cwd: &str, now: Option<std::time
     found
 }
 
+/// How much of a transcript [`start_dir`] reads for its first `cwd`. The folder is in the first
+/// records, but one can be large: a pasted image is in the record.
+const START_READ: u64 = 8 << 20;
+
+/// #2406: the folder session `sid` of the config dir `cfg` started in, where `claude --resume`
+/// finds it: the first non-empty `cwd` its transcript's records hold, in its first
+/// [`START_READ`] bytes. The transcript is the one [`locate`]'s third step finds by id under
+/// `cfg`'s projects dir, in one read of that dir: a project dir's name is a lossy slug of the
+/// folder, so it is not decoded. `Err` says why there is none: no transcript, or no such record.
+pub(crate) fn start_dir(cfg: &Path, sid: &str) -> Result<String, String> {
+    use std::io::BufRead;
+    let projects = projects_of(cfg);
+    // no @cockpit_transcript and no folder to slug, so only the read by id
+    let path =
+        find(std::slice::from_ref(&projects), "", sid, "", None).ok_or_else(|| format!("no transcript under {}", projects.display()))?;
+    let unread = |e: std::io::Error| format!("its transcript cannot be read: {e}");
+    let mut read = std::io::BufReader::new(std::fs::File::open(&path).map_err(unread)?.take(START_READ));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if read.read_until(b'\n', &mut line).map_err(unread)? == 0 {
+            break;
+        }
+        let Ok(r) = serde_json::from_slice::<Value>(&line) else { continue };
+        if let Some(cwd) = r["cwd"].as_str().filter(|c| !c.is_empty()) {
+            return Ok(cwd.to_string());
+        }
+    }
+    Err(format!("its transcript names no folder in its first {} MB", START_READ >> 20))
+}
+
 /// `claude agents --json` takes about 0.4 s and could hang: bounded to 2 s when
 /// `timeout` exists. Rows are (pid, sessionId), in the list's order.
 fn agents() -> Vec<(i64, String)> {
@@ -767,6 +798,44 @@ mod tests {
         std::fs::write(t.join("projects/-p/a.jsonl"), "{}").unwrap();
         std::fs::write(t.join("out.jsonl"), "{}").unwrap();
         (t.join("projects"), Tmp(t))
+    }
+
+    /// #2406: [`start_dir`] reads no further than [`START_READ`]: a `cwd` record that ends at it
+    /// is found, one wholly past it is not. Red when the read is not bounded, or bounded lower.
+    #[test]
+    fn start_dir_reads_only_the_first_bytes() {
+        let t = std::env::temp_dir().join(format!("tx-start-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let _t = Tmp(t.clone());
+        let f = t.join("projects/-w/s1.jsonl");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let cwd = "{\"cwd\":\"/w\"}\n";
+        let pad = |n: usize| format!("{{\"pad\":\"{}\"}}\n", "x".repeat(n - 11));
+        std::fs::write(&f, pad(START_READ as usize - cwd.len()) + cwd).unwrap();
+        assert_eq!(start_dir(&t, "s1"), Ok("/w".into()), "the record ends at the bound");
+        std::fs::write(&f, pad(START_READ as usize) + cwd).unwrap();
+        assert_eq!(start_dir(&t, "s1"), Err("its transcript names no folder in its first 8 MB".into()));
+    }
+
+    /// #2406: a transcript that cannot be read says so. Red when that is taken as one that names
+    /// no folder. Root reads it anyway.
+    #[test]
+    fn start_dir_says_a_transcript_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::store::euid() == 0 {
+            return;
+        }
+        let t = std::env::temp_dir().join(format!("tx-unread-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let _t = Tmp(t.clone());
+        let f = t.join("projects/-w/s1.jsonl");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "{\"cwd\":\"/w\"}\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            start_dir(&t, "s1"),
+            Err("its transcript cannot be read: Permission denied (os error 13)".into())
+        );
     }
 
     /// tests/fixtures/transcript-rule.tsv: the transcript paths [`under`] takes and refuses.

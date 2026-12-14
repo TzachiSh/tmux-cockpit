@@ -5605,6 +5605,15 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   the folder its session started in, the save's `dir`, where `claude --resume` finds it; its
   pane's `cwd`, which follows a `cd`, is not read. A shell standing in for a conversation that
   runs already, and every other pane, starts in its `cwd`, where the pane was.
+- **A conversation saved with no start folder** (`dir` null) takes the one its transcript
+  names (#2406). The hooks record that folder only for a new session id or a
+  `claude --resume` launch, so a session that ran before the plugin was updated is saved
+  without one. The restore finds the transcript by the session's id under its account's
+  `projects` folder, the saved `config` or `~/.claude` for an empty one, and reads its records
+  up to the first one with a `cwd`, in the first 8 MB. That `cwd` is the folder. The line then
+  ends `, folder from its transcript`:
+  `claude 0b5e7c1a (main) in /w, folder from its transcript`. A saved `dir` always wins, and
+  the transcript is not read for it.
 - **A Claude pane's flags.** Its line names the ones the restore passes again, the save's
   `args`, after the account, a JSON value as `{...}` (#2008). When it is to be resumed, the
   line also says `without <note> and <note>` for what the save left out of the launch, its
@@ -5628,8 +5637,11 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
-  conversation runs already, which needs only its id. Every pane: the folder it starts in,
-  `no folder saved` (for a conversation to resume `no folder its session started in`),
+  conversation runs already, which needs only its id. A conversation to resume with no start
+  folder saved is checked for its account first, as below, then `no start folder for <id8>:
+  no transcript under <config dir>/projects`, `...: its transcript names no folder in its first
+  8 MB` or `...: its transcript cannot be read: <why>` (#2406). Every pane: the folder it
+  starts in, `no folder saved`,
   `folder gone: <dir>` (missing, or not a folder, after links are followed) and `folder can't
   be entered: <dir>` (no permission to enter it, or to reach it through its parents, #1796).
   Read permission is not needed. A conversation to resume: `account unknown` (the hooks

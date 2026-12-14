@@ -6710,8 +6710,39 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
         is "on a server with no session, layout restore makes every saved pane, from new-session" \
             "0|s:0.0  restored: shell in /|$tmy_done|s" \
             "$tmy_rc|${out%%$'\n'*}|${out##*$'\n'}|$tmy_live"
+        # #2406: a Claude pane saved with no start folder resumes in the first cwd its transcript
+        # names, found by its id under its account, here Claude Code's default in HOME. The pane's
+        # own folder is /, and so is the transcript's later cwd. The stub claude logs its folder
+        # and words, then marks its pane with the id, as the SessionStart hook does, so the
+        # restore sees it run. The server now has a session, whose live read needs the agent
+        # list cockpit.tmux would set.
+        tmy_sid=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
+        tmy_resume="${tmy_save%000-event.json}001-manual.json"
+        tmy_tx="$TMR/.claude/projects/${TMR//[!A-Za-z0-9-]/-}-started"
+        mkdir -p "$TMR/started" "$tmy_tx"
+        printf '%s\n' '{"type":"summary"}' "{\"type\":\"user\",\"cwd\":\"$TMR/started\"}" \
+            '{"type":"user","cwd":"/"}' > "$tmy_tx/$tmy_sid.jsonl"
+        printf '%s\n' '#!/bin/sh' 'printf "[%s][%s][%s]\n" "$PWD" "$1" "$2" > "$TMYOUT"' \
+            '"$TMYTMUX" set-option -p -t "$TMUX_PANE" @cockpit_session "$2"' \
+            'exec tail --pid="$TMYPID" -f "$SUITE_IDLE"' > "$TMR/zzclaude"
+        chmod +x "$TMR/zzclaude"
+        "$TMUX_REAL" -L "$TMY" set-environment -g TMYOUT "$TMR/resumed" \; \
+            set-environment -g TMYTMUX "$TMUX_REAL" \; set-environment -g TMYPID "$$" \; \
+            set-environment -g SUITE_IDLE "$SUITE_IDLE" \; \
+            set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+        printf '%s\n' '{"schema_version":4,"sessions":[{"name":"c","windows":[
+{"index":0,"name":"w","auto_name":true,"layout":"","panes":[{"index":0,"cwd":"/","role":"",
+"run":{"claude":{"session":"'"$tmy_sid"'","config":"","dir":null,"args":[],"args_fault":null,"left_out":[]}}}]}]}]}' \
+            > "$TMR/xstate/tmux-cockpit/layouts/$tmy_resume"
+        out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" \
+            XDG_STATE_HOME="$TMR/xstate" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            COCKPIT_CLAUDE="$TMR/zzclaude" "$DIR/bin/cockpit-tui" layout restore "$tmy_resume" 2>/dev/null)
+        tmy_rc=$?
+        is "a Claude pane saved with no start folder resumes in the folder its transcript names (#2406)" \
+            "0|c:0.0  restored: claude 0b5e7c1a (main) in $TMR/started, folder from its transcript|[$TMR/started][--resume][$tmy_sid]" \
+            "$tmy_rc|${out%%$'\n'*}|$(cat "$TMR/resumed" 2>/dev/null)"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
-        unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done
+        unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done tmy_sid tmy_resume tmy_tx
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
