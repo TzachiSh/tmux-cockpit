@@ -9760,10 +9760,12 @@ is "the Stop's save comes one to five seconds after its hook" "1" "$(as_gap "$as
 # A new id's start folder is in the save its bump runs: the hook writes @cockpit_resume_dir
 # before the bump (reviewer-1863 on #1863). It drops the old folder before it saves the id, and
 # writes the new one after, so the pane never has one session's folder with another's id
-# (reviewer-1869 on #1869). A shim ahead of the suite's logs agent-state's tmux calls, and after
-# the bump's run-shell holds the hook until that save is on disk (10 s at most), so a write after
-# the bump comes after the save: a hook stalled past the save's second, made certain. The pane
-# runs a process named claude, so the save has a claude entry, and its dir is that option.
+# (reviewer-1869 on #1869). The writes and the bump ride one command sequence (#2112), which tmux
+# runs in order, and the bump's save waits 1 s in the server (run-shell -b -d 1), so the save comes
+# after every write. A shim ahead of the suite's logs agent-state's tmux calls, split at each " ; "
+# for the order, and after the call that holds the bump's run-shell it holds the hook until that
+# save is on disk (10 s at most), so the save read below is the bump's. The pane runs a process
+# named claude, so the save has a claude entry, and its dir is that option.
 as_n=$(as_saves)
 as_cp=$(as_settle new-window -d -P -F '#{pane_id}' -t t: -c "$ASD/w" 'exec -a claude sleep 300')
 until_out "$((as_n + 1))" as_saves
@@ -9775,7 +9777,7 @@ cat > "$ASD/sh/tmux" <<STUB
 a="\$*"; a=\${a#-u }
 printf '%s\n' "\$a" >> $(tq "$ASD/calls")
 "$TMUX_REAL" "\$@" || exit
-case "\$a" in 'run-shell -C '*) ;; *) exit 0 ;; esac
+case "\$a" in 'run-shell -C '*|*' run-shell -C '*) ;; *) exit 0 ;; esac
 i=0
 while [ "\$(ls $(tq "$ASD/state/tmux-cockpit/layouts") | grep '\.json\$' | tail -1)" = "\$AS_HOLD" ] &&
     [ "\$i" -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
@@ -9791,7 +9793,7 @@ is "a new session id with a folder (agent-state session): the old folder dropped
 set-option -p -t $as_cp @cockpit_session $as_u4
 set-option -p -t $as_cp @cockpit_resume_dir $ASD/w
 run-shell -C #{@cockpit_layout_bump}" \
-   "$(grep -E '^set-option .*@cockpit_(resume_dir|session)( |$)|^run-shell -C' "$ASD/calls")"
+   "$(sed 's/ ; /\n/g' "$ASD/calls" | grep -E '^set-option .*@cockpit_(resume_dir|session)( |$)|^run-shell -C')"
 is "and the save of that bump, made before the hook's later writes, keeps it as the claude entry's dir" \
    "rc=0|\"session\":\"$as_u4\" \"dir\":\"$ASD/w\"" \
    "$as_out|$(grep -o '"claude":{[^}]*}' "$ASD/state/tmux-cockpit/layouts/$as_save" |
@@ -32678,7 +32680,7 @@ tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
 is "set-option -p stores #(...) literally, without running it" "#(touch $SSD/F) none" \
    "$(ss_opt transcript) $([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
-is "the pane's state is untouched" "" \
+is "a prompt writes running, pane-state's (#2112)" "running" \
     "$(ss $SSU1 "$SSROOT/-p/$SSU1.jsonl"; tmux show-option -pqv -t "$SSP" @panestate)"
 ss_clear
 tmux kill-pane -t "$SSP" >/dev/null 2>&1
@@ -33112,11 +33114,12 @@ is "no payload: exit 0, nothing printed, nothing saved" "0:." \
 is "no pane: exit 0, nothing printed" "0:" \
    "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE TMUX="$SCTM" \
        "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
-# #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's read
-# carries the pane's id. A gone pane costs that one read and no write, beside the dispatcher's read
-# of the switches (#2112): each call is logged here. The switches' read holds a newline in each of
-# its formats, so it spans lines, and the count is of the lines that start a call, "-u ". The
-# payload's new session id would plan the layout bump's run-shell too, were the read taken.
+# #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's reads
+# carry the pane's id. A gone pane costs the dispatcher's one read, of the switches with the session
+# plugin's and pane-state's reads of the pane, and no write: neither plugin plans one (#2112). Each
+# call is logged here. The switches' read holds a newline in each of its formats, so it spans
+# lines, and the count is of the lines that start a call, "-u ". The payload's new session id would
+# plan the layout bump's run-shell too, were the read taken.
 SCG=$(mktmpd); : > "$SCG/calls"
 cat > "$SCG/tmux" <<SCGEOF
 #!/bin/sh
@@ -33127,8 +33130,8 @@ chmod +x "$SCG/tmux"
 sc_o=$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
     COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
     "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
-is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
-    "0:|2|1|0|0" "$sc_o|$(grep -c '^-u ' "$SCG/calls")|$(
+is "a pane that is gone: exit 0, nothing printed, one tmux call that reads it, and no write (#2336)" \
+    "0:|1|2|0|0" "$sc_o|$(grep -c '^-u ' "$SCG/calls")|$(
         grep -c -F 'display-message -p -t %999999 ' "$SCG/calls")|$(
         grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
 rm -rf "$SCG"; unset sc_o
@@ -33147,7 +33150,8 @@ printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "
 is "no HOME and no XDG_STATE_HOME: the session id is still saved (#2112)" "$SCU2" \
     "$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
 sc_clear; sc "$SCD/a"
-is "the pane's state is untouched" "" "$(tmux show-option -pqv -t "$SCP" @panestate)"
+is "and the prompt that saves the tree writes running, pane-state's (#2112)" "running" \
+    "$(tmux show-option -pqv -t "$SCP" @panestate)"
 is "tmux-review --dir follows the saved tree" "$SCD/a" \
     "$("$DIR/scripts/tmux-review" --dir "$SCP" 2>/dev/null)"
 # #323: SessionEnd's `off` puts @cockpit_dir back to what the session found at its start,
@@ -33291,9 +33295,9 @@ sc_o=$(COCKPIT_TUI_BIN="$SCF/old" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP"
 is "#2118: a board that answers workdir --set with its old usage says run make tui, both ways" \
     "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|2,2" "$sc_end9|$?|$sc_o|$(sc_board)"
 rm -rf "$SCF"; unset -f sc_endf sc_board
-# #2116: the name rides in @cockpit_cwd's set-option call, so a prompt makes as many tmux calls as
-# before: the pane read where nothing moved, the read and two writes where it moved. Each also
-# makes the dispatcher's read of the switches (#2112).
+# #2116: the name rides in @cockpit_cwd's set-option call. A prompt makes two tmux calls wherever
+# it is: the dispatcher's one read, of the switches and the pane reads, and its one write, of the
+# session plugin's writes, none where nothing moved, and pane-state's running (#2112, #2398).
 SCN=$(mktmpd)
 cat > "$SCN/tmux" <<SCNEOF
 #!/bin/sh
@@ -33309,7 +33313,7 @@ sc_calls() {                  # <cwd>: how many tmux calls one prompt there make
     wc -l < "$SCN/calls" | tr -d ' '
 }
 sc_clear; sc "$SCD/a"
-is "#2116: a prompt makes two tmux calls where it was and four where it moved (#2112)" "2 4" \
+is "#2116: a prompt makes two tmux calls where it was and where it moved (#2112)" "2 2" \
     "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read

@@ -2652,13 +2652,9 @@ fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, St
     let f = fixture(name);
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
-    // the pane read rides in the switches' read under its key, which tmux prints with the fields
-    // after it, here empty as for a pane with no id (#2336)
-    let body = format!(
-        "printf '%s\\n' \"$*\" >> '{}'\n\
-         case \"$*\" in show-options*display-message*) printf 'read0\\037\\n' ;; esac\n",
-        log.display()
-    );
+    // the pane reads ride in the switches' read under their keys, which tmux prints with the
+    // fields after them, here empty as for a pane with no id (#2336)
+    let body = format!("printf '%s\\n' \"$*\" >> '{}'\n{READS}", log.display());
     fake::stub_tmux(&stub, &body);
     let env = [
         ("TMUX", "/zz/default,1,0"),
@@ -2693,7 +2689,8 @@ fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
     let ok = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ID}","cwd":"/"}}"#);
     let (code, _, _, calls) = session_logged("session-no-event", &ok);
     assert_eq!(code, Some(0));
-    assert_eq!(calls.matches("display-message -p -t %1 ").count(), 1, "the control: {calls}");
+    // the session plugin's read and pane-state's, both in the one read
+    assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "the control: {calls}");
 }
 
 /// #2112: a `session` payload that names an event other than SessionStart, UserPromptSubmit and
@@ -2742,6 +2739,15 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     assert!(!state.exists(), "no plugin ran");
 }
 
+/// The stand-in tmux's answer to the pane reads that ride in the dispatcher's one read (#2112):
+/// each `read<N>\x1f<format>` argument gets its key, `\x1f` and a line, as tmux prints it. The
+/// pane-state plugin's `#{pane_id}` gets `STUB_PANE`, empty for a pane that is gone (#2336), and
+/// any other read `STUB_READ`.
+const READS: &str = "us=$(printf '\\037')\n\
+    for a; do case $a in read[0-9]*\"$us\"*) k=${a%%\"$us\"*}; f=${a#*\"$us\"}\n\
+    if [ \"$f\" = '#{pane_id}' ]; then v=$STUB_PANE; else v=$STUB_READ; fi\n\
+    printf '%s\\037%s\\n' \"$k\" \"$v\" ;; esac; done\n";
+
 /// The session id of the rows below, a UUID.
 const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
 
@@ -2766,7 +2772,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
          show-options)\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\n' \"$STUB_SWITCH\"\n\
-         case \"$*\" in *display-message*) printf 'read0\\037%s\\n' \"$STUB_READ\" ;; esac ;;\n\
+         {READS} ;;\n\
          esac\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
@@ -2779,6 +2785,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         ("STUB_TRACE", trace),
         ("STUB_SWITCH", switch),
         ("STUB_READ", read),
+        ("STUB_PANE", "%5"),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
@@ -3071,22 +3078,23 @@ fn idled(
     refuse: bool,
 ) -> (Option<i32>, String, String, Option<serde_json::Value>, bool) {
     let p = format!(r#"{{"hook_event_name":"TeammateIdle","session_id":"{ROUTED}","agent_id":"a1"}}"#);
-    let (code, err, calls, line, subs) = stated(name, "sub-idle", &p, pane, trace, switch, "", refuse);
+    let (code, err, calls, line, subs) = stated(name, "sub-idle", &p, pane.then_some("%5"), trace, switch, "", refuse);
     (code, err, calls, line, subs.contains("\tidle\ta1"))
 }
 
-/// #2112: `payload` of [`ROUTED`] through `verb` in pane %5 when `pane`, its tmux a stub that logs
-/// each call, the switches' read by its name alone. It answers that read with `@cockpit_trace`
-/// `trace` and `@cockpit_plugin_pane-state` `switch`, each unset when empty, and a pane read that
-/// rides in it with `read`. Under `refuse` it refuses each write call, as tmux refuses one for a
-/// pane that is gone. It gives the exit, stderr, the calls logged, the one trace line, and the
+/// #2112: `payload` of [`ROUTED`] through `verb` in pane %5 when `pane` names its answer to the
+/// pane-state plugin's read of its id, `%5` for the pane itself and empty for a pane that is gone,
+/// its tmux a stub that logs each call, the switches' read by its name alone. It answers that read
+/// with `@cockpit_trace` `trace` and `@cockpit_plugin_pane-state` `switch`, each unset when empty,
+/// and any other pane read that rides in it with `read` ([`READS`]). Under `refuse` it refuses
+/// each write call, for a reason of tmux's own. It gives the exit, stderr, the calls logged, the one trace line, and the
 /// subagent log.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn stated(
     name: &str,
     verb: &str,
     payload: &str,
-    pane: bool,
+    pane: Option<&str>,
     trace: &str,
     switch: &str,
     read: &str,
@@ -3100,7 +3108,7 @@ fn stated(
          echo show-options >> '{d}/calls'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\n' \"$STUB_SWITCH\"\n\
-         case \"$*\" in *display-message*) printf 'read0\\037%s\\n' \"$STUB_READ\" ;; esac ;;\n\
+         {READS} ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
@@ -3116,8 +3124,8 @@ fn stated(
         ("STUB_REFUSE", if refuse { "1" } else { "" }),
         ("STUB_READ", read),
     ];
-    if pane {
-        env.extend([("TMUX", "/zz/default,1,0"), ("TMUX_PANE", "%5")]);
+    if let Some(id) = pane {
+        env.extend([("TMUX", "/zz/default,1,0"), ("TMUX_PANE", "%5"), ("STUB_PANE", id)]);
     }
     let state = f.0.join("state");
     let (code, _, err) = verb_said(&state, verb, payload, &env);
@@ -3178,8 +3186,20 @@ fn an_observed_pane_state_writes_no_state_and_its_line_drops_all_three() {
     assert_eq!(pane_state_entry(&line), want);
 }
 
+/// #2112, #2336: a TeammateIdle on a pane that is gone, whose read of its id answers empty, exits 0
+/// with the one read and no write, and the subagent log's row is written. #2399's exit 1 for it,
+/// when tmux refused the state call, is gone: a gone pane is #2336's case, not a refused write.
+#[test]
+fn a_teammate_idle_on_a_gone_pane_exits_0_with_one_read_and_no_write() {
+    let p = format!(r#"{{"hook_event_name":"TeammateIdle","session_id":"{ROUTED}","agent_id":"a1"}}"#);
+    let (code, err, calls, _, subs) = stated("idle-gone", "sub-idle", &p, Some(""), "", "", "", true);
+    assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"));
+    assert!(subs.contains("\tidle\ta1"), "{subs}");
+}
+
 /// #2112: a state call tmux refuses fails the verb with tmux's words, after the subagent log's row
-/// is written, so hook_run shows it (check 3: a refusal is said).
+/// is written, so hook_run shows it (check 3: a refusal is said). The pane answers its read, so the
+/// refusal is tmux's own, not a gone pane's.
 #[test]
 fn a_refused_state_call_fails_sub_idle_with_tmuxs_words_after_the_row() {
     let (code, err, _, _, row) = idled("idle-refused", true, "", "", true);
@@ -3193,7 +3213,7 @@ fn a_refused_state_call_fails_sub_idle_with_tmuxs_words_after_the_row() {
 #[test]
 fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/"}}"#);
-    let (code, err, calls, line, _) = stated("prompt-running", "session", &p, true, "on", "", CUT, false);
+    let (code, err, calls, line, _) = stated("prompt-running", "session", &p, Some("%5"), "on", "", CUT, false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let prompt = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Prompt, None).join(" ");
     let lines: Vec<&str> = calls.lines().collect();
@@ -3212,7 +3232,7 @@ fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
 #[test]
 fn a_subagent_start_through_sub_start_writes_the_running_that_keeps_a_keyed_ask() {
     let p = format!(r#"{{"hook_event_name":"SubagentStart","session_id":"{ROUTED}","agent_id":"a1"}}"#);
-    let (code, err, calls, _, subs) = stated("start-running", "sub-start", &p, true, "", "", "", false);
+    let (code, err, calls, _, subs) = stated("start-running", "sub-start", &p, Some("%5"), "", "", "", false);
     assert_eq!((code, err.as_str(), subs.contains("\tstart\ta1")), (Some(0), "", true), "{subs}");
     let start = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::SubagentStart, None).join(" ");
     let lines: Vec<&str> = calls.lines().collect();
@@ -3224,7 +3244,7 @@ fn a_subagent_start_through_sub_start_writes_the_running_that_keeps_a_keyed_ask(
 #[test]
 fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/"}}"#);
-    let (code, err, calls, _, _) = stated("prompt-refused", "session", &p, true, "", "", WHOLE, true);
+    let (code, err, calls, _, _) = stated("prompt-refused", "session", &p, Some("%5"), "", "", WHOLE, true);
     let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
     assert_eq!((code, err.as_str()), (Some(1), want));
     let write = calls.lines().nth(1).unwrap_or_default();

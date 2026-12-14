@@ -159,8 +159,9 @@ pub trait Plugin: Sync + RefUnwindSafe {
     fn grants(&self) -> &'static [Grant];
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()>;
 
-    /// The format of the plugin's read of the pane, one `display-message -p` the dispatcher makes
-    /// before its `on` when the hook runs in a tmux pane. None, the default, reads nothing.
+    /// The format of the plugin's read of the pane, one `display-message -p` that rides in the
+    /// dispatcher's one read when the hook runs in a tmux pane and the plugin holds a grant for the
+    /// event, answered before its `on` (#2112). None, the default, reads nothing.
     fn reads(&self) -> Option<&'static str> {
         None
     }

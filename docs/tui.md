@@ -3269,6 +3269,10 @@ note.
   `agent-state running` lines under those events in `examples/claude-hooks.json` are gone, and
   so is agent-state's prompt unset. PreToolUse's and PostToolUse's running lines stay, and so does
   agent-state's SubagentStart test, which an old SubagentStart line still reads.
+- pane-state reads the pane's id, `#{pane_id}`, in the dispatcher's one read, and plans a state only
+  when the pane answers for itself (`data::pane_answer`, #2336). A pane that is gone gets no write,
+  so #2399's exit 1 for a TeammateIdle on a gone pane, where tmux refused the state call, becomes
+  exit 0 with no write. A refusal of tmux's own still fails the verb with tmux's words.
 - A dispatch reads the switches and each granted plugin's pane read in one tmux call
   (`data::options_and_reads`), and sends the pane writes and the state in one more
   (`panestate::send_with`). A call tmux refuses fails the verb with tmux's words, the session
