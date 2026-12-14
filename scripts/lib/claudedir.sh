@@ -48,7 +48,10 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # release took out of the example (#2112): install.sh --hooks strips it, and --check's hooks row and
 # the load's hooks hint name each one still installed (olds), as the event and the command's tail
 # after scripts/. Each PR that takes a line out adds it here, under its own event. The list starts
-# with TeammateIdle's agent-state wake, which the pane-state plugin under sub-idle took over.
+# with TeammateIdle's agent-state wake, which the pane-state plugin under sub-idle took over, then
+# UserPromptSubmit's and SubagentStart's agent-state running, which it took over under session and
+# sub-start. PreToolUse's and PostToolUse's running lines stay, so the event is part of the rule.
+# each_hook is each hook of hooks_at with its event, {e, h}: olds and ch_n's count walk with it.
 # one_value is the file's one JSON value. jq runs a filter once for each value its inputs hold, so
 # a settings.json of two would be read as its first. Under -n jq reads nothing itself, and inputs
 # gives every value left (https://jqlang.org/manual/, "--null-input" and "input, inputs"). A count
@@ -64,13 +67,15 @@ def runs($re): (.command // "") | test($re);
 def ours($tail): runs("^" + root + $tail);
 def mine: ours("/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$")
     or runs("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$");
-def retired($e): $e == "TeammateIdle" and ours("/scripts/agent-state wake$");
+def retired($e): ($e == "TeammateIdle" and ours("/scripts/agent-state wake$"))
+    or (($e == "UserPromptSubmit" or $e == "SubagentStart") and ours("/scripts/agent-state running$"));
 def hooks_at(f): objects | .hooks | objects | f | arrays | .[] | objects | .hooks | arrays | .[]
     | objects;
+def each_hook: . as $s | objects | .hooks | objects | keys[] as $e | $s | hooks_at(.[$e]) | {e: $e, h: .};
 def unroot: gsub(root; "\u0000");
 def cmds($e): [hooks_at(.[$e]) | .command | strings | unroot];
-def olds: . as $s | [objects | .hooks | objects | keys[] as $e | $s | hooks_at(.[$e])
-    | select([retired($e)?] == [true]) | $e + " " + (.command | sub(".*/scripts/"; ""))] | unique;
+def olds: [each_hook as {e: $e, h: $h} | $h | select([retired($e)?] == [true])
+    | $e + " " + (.command | sub(".*/scripts/"; ""))] | unique;
 def example_ok: .hooks | type == "object"
     and all(.[]; type == "array" and all(.[]; (.hooks | type == "array")
         and all(.hooks[]; .command | type == "string")))
@@ -123,8 +128,8 @@ claude_hooks_read() {
     local hk
     ch_set="$claude_cfg/settings.json" ch_ex="$1/examples/claude-hooks.json"
     hk=$(ch_jq -r --arg dir "$1" --arg pre "$pre" --slurpfile ex "$ch_ex" "$ours_jq"'
-            one_value | ([. as $s | objects | .hooks | objects | keys[] as $e | $s | hooks_at(.[$e])
-                | select(mine and ([retired($e)?] != [true]))?] | length | tostring) + "\n"
+            one_value | ([each_hook as {e: $e, h: $h} | $h | select(mine and ([retired($e)?] != [true]))?]
+                | length | tostring) + "\n"
             + (lacks($ex[0]) | join(", ")) + "\n" + (olds | join(", "))')
     ch_rc=$?
     { read -r ch_n; read -r ch_lack; read -r ch_old; } <<<"$hk"

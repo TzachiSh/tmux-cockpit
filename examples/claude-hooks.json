@@ -15,7 +15,8 @@
     "Rerun install.sh --hooks after an update to get them.",
     "",
     "TeammateIdle -> sub-idle also lifts a finished lead to running: an idle teammate's",
-    "message wakes its lead with no hook of its own (#2112).",
+    "message wakes its lead with no hook of its own (#2112). UserPromptSubmit -> session",
+    "and SubagentStart -> sub-start also write running, as a turn or a subagent starts.",
     "SessionStart -> off skips compact, so compaction keeps the pane's review marks.",
     "SessionStart and UserPromptSubmit -> session save the payload's session_id and",
     "transcript_path in pane options, so the transcript reader is right from turn 1.",
@@ -53,7 +54,6 @@
       { "matcher": "", "hooks": [ { "type": "command", "command": "jq -Rs '{hookSpecificOutput:{hookEventName:\"SessionStart\",additionalContext:.}}' \"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/skills/unslop/SKILL.md 2>/dev/null" } ] }
     ],
     "UserPromptSubmit": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state running" } ] },
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state session" } ] }
     ],
     "PermissionRequest": [
@@ -70,7 +70,6 @@
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state error" } ] }
     ],
     "SubagentStart": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state running" } ] },
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-start" } ] }
     ],
     "SubagentStop": [

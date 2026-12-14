@@ -127,8 +127,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 
 /// What a plugin hands back for one event: the writes it plans in the hook's folders, the tmux
 /// calls it plans on the pane's options, each an argv, whether it asks the board's wake, and the
-/// state it writes on the hook's pane, which the dispatcher sends as one guarded call
-/// ([`crate::panestate::send`], #2112).
+/// state it writes on the hook's pane, which the dispatcher sends as one guarded call after the
+/// pane writes, in their one tmux call ([`crate::panestate::send_with`], #2112).
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
@@ -159,8 +159,9 @@ pub trait Plugin: Sync + RefUnwindSafe {
     fn grants(&self) -> &'static [Grant];
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()>;
 
-    /// The format of the plugin's read of the pane, one `display-message -p` the dispatcher makes
-    /// before its `on` when the hook runs in a tmux pane. None, the default, reads nothing.
+    /// The format of the plugin's read of the pane, one `display-message -p` that rides in the
+    /// dispatcher's one read when the hook runs in a tmux pane and the plugin holds a grant for the
+    /// event, answered before its `on` (#2112). None, the default, reads nothing.
     fn reads(&self) -> Option<&'static str> {
         None
     }

@@ -31,7 +31,7 @@
 //! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
 //! account, after tmux names that account. The session plugin writes tmux options,
 //! not files, by the rules [`session`] holds.
-use crate::data::{Launch, acts, global_options};
+use crate::data::{Launch, acts, options_and_reads};
 use std::io::Write;
 use std::time::{Instant, SystemTime};
 
@@ -259,7 +259,7 @@ fn edge(c: Call) -> Result<(), String> {
         Call::Sub(v) => {
             let ev = event::read(v, &payload)?;
             ev.agrees()?;
-            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), global_options)
+            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), options_and_reads)
         }
         Call::AcctNote => {
             let mut edge = None;

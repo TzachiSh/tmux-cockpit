@@ -40,14 +40,16 @@ pay='{"session_id":"'"$sid"'","agent_id":"a1"}'
 # start_row <state folder>: the subagent log's row for the session, its kind and agent
 start_row() { cut -f2,3 "$1/tmux-cockpit/subs/$sid.log" 2> /dev/null | tr '\t' ' '; }
 # trace <state folder>: the session's trace file, which must hold one line, matched whole by tre:
-# the canary's panic with its place in src/, then the subagent log's subs/ write, with no pane,
-# prompt or tool, and no tmux call (#2119).
+# the canary's panic with its place in src/, then the subagent log's subs/ write, then pane-state's
+# entry, which holds SubagentStart's grant and plans nothing with no pane to write on (#2112). The
+# line names no pane, prompt or tool, and no tmux call (#2119).
 trace() { cat "$1/tmux-cockpit/trace/$sid.jsonl" 2> /dev/null; }
 tre='^\{"schema_version":3,"at":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",'
 tre+='"session":"'"${sid//-/}"'","event":"SubagentStart","cut":false,"us":[0-9]+,'
 tre+='"tmux_calls":0,"plugins":\[\{"name":"canary","us":[0-9]+,"effects":\[\],"dropped":\[\],'
 tre+='"fault":\{"kind":"panic","at":"src/hook/plugins/canary\.rs:[0-9]+:[0-9]+"\}\},'
-tre+='\{"name":"subagent-log","us":[0-9]+,"effects":\["subs"\],"dropped":\[\]\}\]\}$'
+tre+='\{"name":"subagent-log","us":[0-9]+,"effects":\["subs"\],"dropped":\[\]\},'
+tre+='\{"name":"pane-state","us":[0-9]+,"effects":\[\],"dropped":\[\]\}\]\}$'
 # Under the env scrub, agent-state reads the state folder from a tmux server: none here.
 run() { env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB "$@"; }
 
