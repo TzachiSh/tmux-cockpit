@@ -333,6 +333,7 @@ fn the_sweep_takes_only_what_is_old() {
 fn the_sweep_names_what_it_removed_on_stderr() {
     let r = Repo::new("sweeplog");
     r.commit("a.txt", "a\n", "first");
+    r.write("n.txt", "n\n"); // an untracked file, so the scan makes a scratch dir and sweeps
     let tmp = Repo::plain("sweeplog-tmp");
     let old = tmp.0.join("cockpit-tui-ps.12.0");
     std::fs::write(&old, "i").unwrap();
@@ -345,6 +346,32 @@ fn the_sweep_names_what_it_removed_on_stderr() {
     let err = String::from_utf8_lossy(&o.stderr);
     let paths: Vec<&str> = err.lines().filter_map(|l| l.split(" path=").nth(1)).collect();
     assert_eq!(paths, [format!("{old:?}")]);
+}
+
+/// The sweep runs when a scan makes its scratch dir: a clean repo's scan makes
+/// none, so a stale entry stays and stderr has no record. A scan beside an
+/// untracked file sweeps it.
+#[test]
+fn only_a_scan_that_makes_a_scratch_dir_sweeps() {
+    let r = Repo::new("sweepclean");
+    r.commit("a.txt", "a\n", "first");
+    let tmp = Repo::plain("sweepclean-tmp");
+    let old = tmp.0.join("cockpit-tui-ps.12.0");
+    std::fs::write(&old, "i").unwrap();
+    age(&old, -7200);
+    let run = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .args(["diffstat", &r.dir()])
+            .env("TMPDIR", &tmp.0)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    };
+    assert_eq!((run(), old.exists()), (String::new(), true), "a clean scan");
+    r.write("n.txt", "n\n");
+    let err = run();
+    let paths: Vec<&str> = err.lines().filter_map(|l| l.split(" path=").nth(1)).collect();
+    assert_eq!((paths, old.exists()), (vec![format!("{old:?}")], false), "a scan beside n.txt");
 }
 
 /// #1575: every read here drops git's stderr. A diffstat on a repo whose index git cannot read
@@ -481,62 +508,59 @@ fn a_plain_mv_past_arg_max_counts_what_git_does() {
 
 /// One status pass lists what the count's add and diff look at. Each case is built
 /// with plain git on five committed files of 20 lines, and wants the count master
-/// gives for it.
+/// gives for it: None for a nested repo with no commit, which git's diff cannot
+/// hash ("does not have a commit checked out").
 #[test]
 fn a_status_listed_count_is_the_whole_tree_count() {
     let commit = "git -c user.name=t -c user.email=t@t commit -qam";
     let cases = [
-        ("a plain mv", "mv f1.txt g1.txt".to_string(), "+0 -20  ?1 new"),
+        ("a plain mv", "mv f1.txt g1.txt".to_string(), Some("+0 -20  ?1 new")),
         (
             "a plain mv, then edited",
             "mv f1.txt g1.txt; echo m >> g1.txt".into(),
-            "+0 -20  ?1 new",
+            Some("+0 -20  ?1 new"),
         ),
-        ("rm --cached", "git rm -q --cached f2.txt".into(), "+0 -20  ?1 new"),
-        ("a staged rename", "git mv f3.txt h3.txt".into(), "+0 -0"),
+        ("rm --cached", "git rm -q --cached f2.txt".into(), Some("+0 -20  ?1 new")),
+        ("a staged rename", "git mv f3.txt h3.txt".into(), Some("+0 -0")),
         (
             "a staged rename, then edited",
             "git mv f3.txt h3.txt; echo e >> h3.txt".into(),
-            "+1 -0",
+            Some("+1 -0"),
         ),
         (
             "an agent's add -N",
             "printf 'x\\ny\\n' > ita.txt; git add -N ita.txt".into(),
-            "+2 -0",
+            Some("+2 -0"),
         ),
-        ("a staged new file", "echo n > n.txt; git add n.txt".into(), "+1 -0"),
-        ("a staged delete", "git rm -q f5.txt".into(), "+0 -20"),
+        ("a staged new file", "echo n > n.txt; git add n.txt".into(), Some("+1 -0")),
+        ("a staged delete", "git rm -q f5.txt".into(), Some("+0 -20")),
         (
             "a binary rewritten",
             format!("printf '\\0\\1' > b.bin; git add b.bin; {commit} b; printf '\\0\\3' > b.bin"),
-            "+0 -0",
+            Some("+0 -0"),
         ),
         (
             "a nested repo with a commit",
             format!("git init -q nest; cd nest; echo z > z; git add z; {commit} z"),
-            "+1 -0  ?1 new",
+            Some("+1 -0  ?1 new"),
         ),
-        (
-            "a nested repo with no commit",
-            "git init -q nest; echo z > nest/z".into(),
-            "+0 -0  ?1 new",
-        ),
+        ("a nested repo with no commit", "git init -q nest; echo z > nest/z".into(), None),
         (
             "two untracked files in a new folder",
             "mkdir d; echo a > d/a; echo b > d/b".into(),
-            "+0 -0  ?2 new",
+            Some("+0 -0  ?2 new"),
         ),
         (
             "a name with a space and a tab",
             "printf 'q\\n' > \"a b\tc.txt\"; echo e >> f5.txt".into(),
-            "+1 -0  ?1 new",
+            Some("+1 -0  ?1 new"),
         ),
         (
             "an unmerged file",
             format!(
                 "git checkout -q -b o; echo x >> f5.txt; {commit} o; git checkout -q main; echo y >> f5.txt; {commit} m; git -c user.name=t -c user.email=t@t merge -q o || true"
             ),
-            "+4 -0",
+            Some("+4 -0"),
         ),
     ];
     let mut bad = vec![];
@@ -552,8 +576,8 @@ fn a_status_listed_count_is_the_whole_tree_count() {
         r.git(&["commit", "-q", "-m", "five"]);
         r.sh(line);
         let got = r.stat().map(|s| s.3);
-        if got.as_deref() != Some(*want) {
-            bad.push(format!("{name}: {got:?}, want {want}"));
+        if got.as_deref() != *want {
+            bad.push(format!("{name}: {got:?}, want {want:?}"));
         }
     }
     assert_eq!(bad, Vec::<String>::new());
