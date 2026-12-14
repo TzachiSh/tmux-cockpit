@@ -574,10 +574,11 @@ fn a_file_over_the_cap_stays_off_the_diff_list() {
     assert_eq!(r.stat(), Some((1, 0, 1, "+1 -0  ?1 new".into())));
 }
 
-/// core.splitIndex in the repo's config: the count writes no shared index file
-/// into the real .git, whatever it adds to its own copy (#2388).
+/// core.splitIndex in the repo's config and no untracked file: the count runs no
+/// add, so it writes no shared index file into the real .git. With an untracked
+/// file its add on the copy still writes one there (#2388).
 #[test]
-fn a_split_index_repo_gets_no_shared_index_file() {
+fn a_split_index_repo_with_no_untracked_file_gets_no_shared_index_file() {
     let r = Repo::new("split");
     r.commit("a.txt", "a\n", "first");
     r.git(&["config", "core.splitIndex", "true"]);

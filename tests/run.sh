@@ -28655,6 +28655,9 @@ is "diffstat beside an untracked file: the add reads its paths from a file" \
    "--pathspec-file-nul" "$(awk '/ add -N --pathspec-from-file=/ { print $NF }' "$SPD/calls")"
 is "diffstat beside an untracked file: the diff reads both paths" \
    "-- :(literal)f.txt :(literal)n.txt" "$(sp_diff)"
+truncate -s 33M "$SPD/repo/huge"   # sparse, over BIGCAP's 32 MiB: never hashed
+is "diffstat beside a file over the cap: the diff leaves it off" \
+   "-- :(literal)f.txt :(literal)n.txt" "$(sp_run >/dev/null; sp_diff)"
 rm -rf "$SPD"
 
 echo "== tmux-review: approve keeps out of every gitlink, in a private temp dir (#441) =="
