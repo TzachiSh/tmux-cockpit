@@ -296,9 +296,8 @@ idle notification to its lead, and that message wakes an idle lead with no
 hook of its own, so the lead's pane sat on green `done` (and `◆ done` in the
 fleet) until its first tool call, 6 s on a live team. The wake flips `done` (or
 no state) to `running` and leaves a blocked or errored lead exactly as it is.
-The same call writes the pane's own part, as every hook of the pane's own session
-does: the agent view's mark goes, `@cockpit_fg` is set, and the config dir and the
-scrub's note are recorded (#2112). A state call tmux refuses or does not answer is shown on
+It writes none of the pane's own part, such as `@cockpit_fg`: the lead's next
+tool call's hook does. A state call tmux refuses or does not answer is shown on
 the client, as `hook_run` shows any failed hook verb.
 Measured with in-process teammates (the default); in split-pane team mode the
 hook lands on the teammate's own pane, so an idle teammate may read `running`

@@ -151,7 +151,7 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
 /// scrub's note and `@cockpit_cfg_unseen`) and `@cockpit_fg`'s refresh inside it, for no dir, a dir,
 /// one that ends in `;`, one with a control character, and the scrub on with and without a dir.
 /// The second is the one agent-state wrote, within the run. Until S3 moves the last hook verb that
-/// writes the own part, this row holds the two copies equal.
+/// writes the own part, this row holds the two copies equal, SCRUB_MSG and CFG_BAD with them (Q10).
 #[test]
 fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
     let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();

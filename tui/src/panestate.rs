@@ -353,10 +353,12 @@ pub fn subs_clear(pane: &str) -> Vec<String> {
 }
 
 /// lib/hook.sh's SCRUB_MSG: with the env scrub on a hook sees no config dir, so its pane is polled on
-/// the default dir's agents (#1429).
+/// the default dir's agents (#1429). A copy under Q10 of #2112's S3 plan, which
+/// tui/tests/panestate.rs pins byte for byte: the shell's goes in S3h.
 pub const SCRUB_MSG: &str =
     "with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their panes are polled on the default dir";
-/// lib/hook.sh's CFG_BAD: a config dir with a control character is not recorded (#685).
+/// lib/hook.sh's CFG_BAD: a config dir with a control character is not recorded (#685). A copy under
+/// Q10, pinned as [`SCRUB_MSG`] is: the shell's goes in S3h.
 pub const CFG_BAD: &str = "a config dir with a control character is not used: its pane is polled on the default dir";
 
 /// The config dir a hook's own environment names in `CLAUDE_CONFIG_DIR`, as agent-state reads it.
@@ -461,6 +463,13 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
         w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg_unseen", unseen])
     });
     c
+}
+
+/// Whether the hook's state for `r` carries the pane's own part: a prompt's and a SubagentStart's,
+/// whose agent-state running lines wrote it until #2400. TeammateIdle's wake writes none, as #2399
+/// ruled (its Q1).
+fn owns(r: Req) -> bool {
+    matches!(r, Req::Prompt | Req::SubagentStart)
 }
 
 /// The hook's state call for its own pane (#2112): [`own_part`], then [`request_call`] for `r` with
@@ -574,7 +583,7 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for `r` on `pane` when there
 /// is one, as one tmux call (#2398), sent as [`send`] sends a request. With `own`, the hook's pane
-/// is its own, and the state is [`own_call`]'s, the pane's own part with it. A write tmux refuses ends the
+/// is its own, and a state that [`owns`] the pane's own part is [`own_call`]'s. A write tmux refuses ends the
 /// list there, so a pane gone since the event is said once and gets no state. Nothing to send makes
 /// no call.
 pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option<u64>, own: Option<&Own>) -> Result<(), String> {
@@ -589,7 +598,7 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option
         if !argv.is_empty() {
             argv.push(";".into());
         }
-        argv.extend(match own {
+        argv.extend(match own.filter(|_| owns(r)) {
             Some(o) => own_call(pane, r, now, o),
             None => request_call(pane, r, now),
         });

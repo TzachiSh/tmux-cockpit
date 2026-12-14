@@ -3175,7 +3175,7 @@ fn pane_state_entry(line: &serde_json::Value) -> serde_json::Value {
 fn a_teammate_idle_through_sub_idle_writes_the_wake_in_one_call() {
     let (code, err, calls, line, row) = idled("idle-wake", true, "on", "", false);
     assert_eq!((code, err.as_str(), row), (Some(0), "", true));
-    let wake = own_state(&calls, cockpit_tui::panestate::Req::Wake);
+    let wake = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Wake, None).join(" ");
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", wake.as_str()], "{calls}");
     let line = line.expect("a trace line");
