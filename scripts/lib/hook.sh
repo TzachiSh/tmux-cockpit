@@ -128,6 +128,15 @@ poll_key() {                  # <dir> -> "" for the default dir, else its cksum
     printf '%s' "${k%% *}"
 }
 poll_slot() { printf '@cockpit_poll_pid%s' "${1:+_$1}"; }    # <key>
+# <dir> holds a control character, so it is neither recorded on a pane (cfg_arg) nor polled
+# (start_poller). The class is the C locale's, bytes 0x00-0x1F and 0x7F, whatever the user's
+# locale: a UTF-8 one adds C1 and U+2028/9. cockpit-tui's own part reads the same bytes
+# (panestate's Own::from_env, #2112).
+cfg_unrecordable() {          # <dir>
+    local LC_ALL=C
+    case $1 in *[[:cntrl:]]*) return 0 ;; esac
+    return 1
+}
 
 # The config dir as a tmux argument to record on a pane, or 1 when it cannot be one. A control
 # character would split the sweep's list-panes rows and PANE_FMT's tab-separated ones, so such
@@ -137,7 +146,7 @@ poll_slot() { printf '@cockpit_poll_pid%s' "${1:+_$1}"; }    # <key>
 # cockpit_key_arg (#1795). fmt.sh is loaded only when the caller has not: agent-state has, so a
 # hook pays one builtin test and no second load, and hook.sh loaded alone still has it.
 cfg_arg() {                   # <dir>
-    case "$1" in *[[:cntrl:]]*) return 1 ;; esac
+    ! cfg_unrecordable "$1" || return 1
     # shellcheck source=fmt.sh
     declare -F cockpit_key_arg >/dev/null || . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1
     cockpit_key_arg "$1"
@@ -272,7 +281,7 @@ start_poller() {              # [<config dir>]
     if [ -z "$dir" ]; then
         cmd="unset CLAUDE_CONFIG_DIR; exec $poll"
     else
-        case "$dir" in *[[:cntrl:]]*) return 0 ;; esac
+        ! cfg_unrecordable "$dir" || return 0
         key=$(poll_key "$dir") && [ -n "$key" ] || return 0
         # Two dirs on one cksum share no slot: the second is refused, and said (#194).
         have=$(tmux show-option -gqv "@cockpit_poll_dir_$key" 2>/dev/null)

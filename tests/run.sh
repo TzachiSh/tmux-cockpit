@@ -27952,14 +27952,16 @@ fi
 echo "== poller: lib/hook.sh's copies of the poller's texts and names are poll.rs's (#2255) =="
 # The poller writes E_CLAIM when its claim fails, and start_poller when no poller can start: one
 # text, with one shell copy in lib/hook.sh, pinned here to tui/src/poll.rs as the hook ABI is
-# pinned. So are the words before each message, the key clash message, the slot's names and the
-# empty option's test, which the sweeps read and write beside the poller.
-pin_rs() { sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" "$DIR/tui/src/poll.rs"; }
-is "#2255: lib/hook.sh's E_CLAIM, E_SAY, KEY_CLASH, slots and POLL_ERR_EMPTY are poll.rs's" \
+# pinned. So are the words before each message, the key clash message, the slot's names, the
+# empty option's test and the take-back, which the sweeps and the pane's own part (#2112) read and
+# write beside the poller. A const is read with its pub(crate) too, as the own part reuses EMPTY and
+# ERR_UNSET from poll.rs.
+pin_rs() { sed -n "s/^\(pub(crate) \)\{0,1\}const $1: &str = \"\(.*\)\";\$/\2/p" "$DIR/tui/src/poll.rs"; }
+is "#2255: lib/hook.sh's E_CLAIM, E_SAY, KEY_CLASH, slots, POLL_ERR_EMPTY and POLL_ERR_UNSET are poll.rs's" \
    "$(pin_rs E_CLAIM)|$(pin_rs E_SAY)|$(pin_rs KEY_CLASH)|$(pin_rs SLOT)|$(pin_rs SLOT)_7|$(
-       pin_rs EMPTY)|yes" \
-   "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|%s|%s|%s|%s|' "$E_CLAIM" "$E_SAY" \
-       "$KEY_CLASH" "$(poll_slot '')" "$(poll_slot 7)" "$POLL_ERR_EMPTY")$(
+       pin_rs EMPTY)|$(pin_rs ERR_UNSET)|yes" \
+   "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|%s|%s|%s|%s|%s|' "$E_CLAIM" "$E_SAY" \
+       "$KEY_CLASH" "$(poll_slot '')" "$(poll_slot 7)" "$POLL_ERR_EMPTY" "$POLL_ERR_UNSET")$(
        grep -qF "\"$(pin_rs DIR_OPT)_\$key\"" "$DIR/scripts/lib/hook.sh" && echo yes)"
 unset -f pin_rs
 
@@ -32723,6 +32725,59 @@ ss_clear
 is "a prompt writes running, pane-state's (#2112)" "running" \
     "$(ss $SSU1 "$SSROOT/-p/$SSU1.jsonl"; tmux show-option -pqv -t "$SSP" @panestate)"
 ss_clear
+# #2112: the pane's own part rides pane-state's state call, as agent-state's hook verbs write it
+# for their own pane: the agent view's mark goes, a stale @cockpit_fg takes the hook's second, and
+# the hook's config dir is recorded. With no @cockpit_fg the job marks go as it is set.
+tmux set-option -p -t "$SSP" @panestate done \; set-option -p -t "$SSP" @cockpit_agentview 1 \; \
+    set-option -p -t "$SSP" @cockpit_fg 5
+ssany=$(tmux show-option -gqv @cockpit_cfg_any)
+ssown=$(date +%s)
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' $SSU1 |
+    env HOME="$SSH" TMUX="$SSTM" CLAUDE_CONFIG_DIR="$SSD/cfg" \
+    "$DIR/scripts/agent-state" session "$SSP" >/dev/null 2>&1
+ssfg=$(ss_opt fg)
+is "a prompt writes the pane's own part: no agent view mark, a fresh @cockpit_fg, the config dir (#2112)" \
+    "running||fresh|$SSD/cfg" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(
+        [ "$ssfg" -ge "$ssown" ] 2>/dev/null && echo fresh || echo "$ssfg")|$(ss_opt cfg)"
+ss_clear
+tmux set-option -p -t "$SSP" @panestate done \; set-option -p -t "$SSP" @cockpit_agentview 1 \; \
+    set-option -pu -t "$SSP" @cockpit_fg \; set-option -p -t "$SSP" @cockpit_job 7
+ssown=$(date +%s)
+printf '{"hook_event_name":"SubagentStart","session_id":"%s","agent_id":"a1"}\n' $SSU1 |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+ssfg=$(ss_opt fg)
+is "a SubagentStart writes the pane's own part: no agent view mark or job, @cockpit_fg set (#2112)" \
+    "running|||fresh" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(ss_opt job)|$(
+        [ "$ssfg" -ge "$ssown" ] 2>/dev/null && echo fresh || echo "$ssfg")"
+# TeammateIdle's wake writes none of the pane's own part, as #2399 ruled: the agent view's mark
+# and a stale @cockpit_fg stay.
+tmux set-option -p -t "$SSP" @panestate done \; set-option -p -t "$SSP" @cockpit_agentview 1 \; \
+    set-option -p -t "$SSP" @cockpit_fg 5
+printf '{"hook_event_name":"TeammateIdle","session_id":"%s","agent_id":"a1"}\n' $SSU1 |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-idle >/dev/null 2>&1
+is "a TeammateIdle wake writes no own part: the agent view mark and a stale @cockpit_fg stay (#2112)" \
+    "running|1|5" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(ss_opt fg)"
+# #2112: the own part's scrub note, through the hook's own reading of the env scrub. With the scrub
+# on and no config dir, a prompt writes the scrub's message into an empty @cockpit_poll_err and
+# marks the pane unseen. With it off, the next prompt takes that message back and unsets the mark.
+ssperr=$(tmux show-option -gqv @cockpit_poll_err)
+tmux set-option -gu @cockpit_poll_err \; set-option -pu -t "$SSP" @cockpit_cfg_unseen
+ssmsg=$(. "$DIR/scripts/lib/hook.sh" && printf '%s' "$SCRUB_MSG")
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' $SSU1 |
+    env -u CLAUDE_CONFIG_DIR HOME="$SSH" TMUX="$SSTM" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
+    "$DIR/scripts/agent-state" session "$SSP" >/dev/null 2>&1
+is "a prompt under the env scrub with no config dir writes the scrub's note and marks the pane unseen (#2112)" \
+    "1|$ssmsg" "$(ss_opt cfg_unseen)|$(tmux show-option -gqv @cockpit_poll_err)"
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' $SSU1 |
+    env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB HOME="$SSH" TMUX="$SSTM" \
+    "$DIR/scripts/agent-state" session "$SSP" >/dev/null 2>&1
+is "and a prompt with the scrub off takes the scrub's note back and unsets the mark (#2112)" \
+    "|" "$(ss_opt cfg_unseen)|$(tmux show-option -gqv @cockpit_poll_err)"
+if [ -n "$ssperr" ]; then tmux set-option -g @cockpit_poll_err "$ssperr"; fi
+# the recorded dir set the server's @cockpit_cfg_any: it goes back as it was
+if [ -n "$ssany" ]; then tmux set-option -g @cockpit_cfg_any "$ssany"; else tmux set-option -gu @cockpit_cfg_any; fi
 tmux kill-pane -t "$SSP" >/dev/null 2>&1
 rm -rf "$SSD"
 fi
@@ -38342,6 +38397,23 @@ done
 pe_mark CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
 is "#1996: pe_mark: a pane marked bad that the scrub then hides is marked 1" "|1" \
    "$(pe_cfg)|$(pe_unseen)"
+# #2112: the control class is the C locale's whatever the hook's locale (cfg_unrecordable). Under
+# C.UTF-8, whose class holds C1, a dir holding U+0085 is recorded and the pane not marked. The
+# reads take -u, so tmux prints the dir's bytes rather than a stand-in for them.
+if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
+    PEC1="$PE/c"$'\xc2\x85'"x"
+    for pesite in pe_hook pe_mark; do
+        "$TMUX_REAL" -L "$PES" set-option -pu -t "$PEP" @cockpit_cfg \; \
+            set-option -pu -t "$PEP" @cockpit_cfg_unseen \; set-option -gu @cockpit_poll_err
+        $pesite LC_ALL=C.UTF-8 CLAUDE_CONFIG_DIR="$PEC1"
+        is "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112)" \
+           "$PEC1||" "$("$TMUX_REAL" -u -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg)|$(pe_unseen)|$(pe_err)"
+    done
+else
+    for pesite in pe_hook pe_mark; do
+        skip_ "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112): no C.UTF-8 locale"
+    done
+fi
 "$TMUX_REAL" -L "$PES" kill-server
 rm -rf "$PE"
 fi
@@ -38374,6 +38446,18 @@ is "no dir recorded: the sweep lists no pane's dir, and starts the default polle
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
 is "...a dir recorded: it lists them once" "1" "$(grep -c 'cockpit_cfg}' "$PFLOG")"
+# #2112: start_poller reads cfg_unrecordable's class too, the C locale's. Under C.UTF-8, whose
+# class holds C1, a recorded dir holding U+0085 still gets its own poller.
+if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
+    "$TMUX_REAL" -L "$PFS" set-option -p -t t @cockpit_cfg "$PF/c"$'\xc2\x85'"x"
+    : > "$PFLOG"
+    env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE LC_ALL=C.UTF-8 TMUX="$SOCKDIR/$PFS,0,0" \
+        PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
+    is "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112)" "1" \
+       "$(grep -c '^run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
+else
+    skip_ "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112): no C.UTF-8 locale"
+fi
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi

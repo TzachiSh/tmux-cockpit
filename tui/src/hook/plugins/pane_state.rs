@@ -1,7 +1,8 @@
 //! pane-state (#2112): the plugin that writes a pane's agent state from its hooks, one guarded
 //! call a dispatch. Its grants hold the pane, its sums and the boards' wake, as that one call writes
 //! all three ([`crate::hook::plugin::Grant::states`]), and the dispatcher sends it after the pane
-//! writes ([`crate::panestate::send_with`]). With no pane, as out of a tmux pane, it plans nothing,
+//! writes ([`crate::panestate::send_with`]), a prompt's and a SubagentStart's with the pane's own
+//! part, as the pane is the hook's own ([`crate::panestate::own_call`]). With no pane, as out of a tmux pane, it plans nothing,
 //! and so it does for a pane that is gone: its read of the pane's id ([`READ`]) must be the pane's
 //! own, by the rule the session plugin's read follows ([`crate::data::pane_answer`], #2336).
 //! - TeammateIdle: an idle teammate's message wakes its lead with no hook of its own, so the lead's

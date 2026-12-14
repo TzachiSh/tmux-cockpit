@@ -9,7 +9,11 @@
 //! deletes the shell copy and these rows together.
 mod fake;
 
-use cockpit_tui::panestate::{Req, State, ask_unset, guard, off_unset, poll_call, request_call, since_clear, stamp, tail};
+use cockpit_tui::panestate::{
+    CFG_BAD, Own, Req, State, ask_unset, guard, off_unset, own_call, poll_call, request_call, since_clear, stamp, tail,
+};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -99,6 +103,102 @@ fn shell_one_call(verb: &str) -> Vec<String> {
     let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
     assert_eq!(calls.len(), 1, "agent-state {verb} sent one tmux call:\n{words:?}");
     calls[0].to_vec()
+}
+
+/// agent-state running on pane %1 from the pane's own session (TMUX_PANE %1, so the launch gate runs
+/// through this build's cockpit-tui and the own part is built), with `config` as CLAUDE_CONFIG_DIR and
+/// `scrub` as CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, each unset when None: its last tmux call, whole, by
+/// [`shell_words`]'s stand-in.
+fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
+    let n = RUN.fetch_add(1, Ordering::Relaxed);
+    let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-own-{}-{n}", std::process::id())));
+    let d = s.display().to_string();
+    fake::stub_tmux(
+        &s.join("tmux"),
+        &format!("for a in \"$@\"; do printf '%s\\n' \"$a\" >> {d}/calls; done\nprintf 'END\\n' >> {d}/calls\n"),
+    );
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
+    let mut c = Command::new(&script);
+    c.args(["running", "%1"])
+        .env("PATH", format!("{d}:{}", std::env::var("PATH").unwrap_or_default()))
+        .env("TMUX_PANE", "%1")
+        .env("COCKPIT_TUI_BIN", env!("CARGO_BIN_EXE_cockpit-tui"))
+        .env_remove("TMUX")
+        .env_remove("TMUX_COCKPIT_DIR")
+        .env_remove("CLAUDE_CODE_SESSION_KIND")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
+    if let Some(v) = config {
+        c.env("CLAUDE_CONFIG_DIR", v);
+    }
+    if let Some(v) = scrub {
+        c.env("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", v);
+    }
+    let st = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+    assert!(st.success(), "agent-state running: {st}");
+    let words: Vec<String> = std::fs::read_to_string(s.join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect();
+    let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
+    calls
+        .last()
+        .unwrap_or_else(|| panic!("agent-state running sent no call: {words:?}"))
+        .to_vec()
+}
+
+/// #2112: the hook's state call for its own pane ([`own_call`]) is agent-state running's whole call
+/// from the pane's own session, byte for byte: the own part ahead of the guard (the agent view's
+/// mark, `@cockpit_fg` with the job marks, the config dir by tmux's `;` rule or its refusal, the
+/// scrub's note and `@cockpit_cfg_unseen`) and `@cockpit_fg`'s refresh inside it, for no dir, a dir,
+/// one that ends in `;`, one with a control character, one with a C1 character and one with U+2028,
+/// which the C locale's control class that cfg_unrecordable reads leaves out, so both are recorded, and the
+/// scrub on with and without a dir.
+/// The second is the one agent-state wrote, within the run. Until S3 moves the last hook verb that
+/// writes the own part, this row holds the two copies equal, SCRUB_MSG and CFG_BAD with them (Q10).
+#[test]
+fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
+    let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    for (config, scrub) in [
+        (None, None),
+        (Some("/c/x"), None),
+        (Some("/c/x;"), None),
+        (Some("/c/\u{1}x"), None),
+        (Some("/c/\u{85}x"), None),
+        (Some("/c/\u{2028}x"), None),
+        (None, Some(" On ")),
+        (Some("/c/x"), Some("1")),
+    ] {
+        let t0 = secs();
+        let c = own_shell_call(config, scrub);
+        let t1 = secs();
+        let n: u64 = c
+            .iter()
+            .find_map(|w| w.split_once("@cockpit_fg ").and_then(|(_, r)| r.split(' ').next()?.parse().ok()))
+            .unwrap_or_else(|| panic!("no @cockpit_fg second for {config:?} {scrub:?}:\n{c:?}"));
+        assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
+        let own = Own::from_env(config.map(OsStr::new), scrub.map(OsStr::new));
+        assert_eq!(c, own_call("%1", Req::Running, n, &own), "{config:?} {scrub:?}");
+    }
+}
+
+/// #2112: a CLAUDE_CONFIG_DIR that is not UTF-8 is a dir the own part cannot record: its whole call
+/// is a control character's, with CFG_BAD written, `@cockpit_cfg` unset and `@cockpit_cfg_unseen`
+/// `bad`. agent-state records such a dir as its bytes, a known difference tracked in #2401, so this
+/// row pins the Rust side alone.
+#[test]
+fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
+    let raw = OsStr::from_bytes(b"/c/\xffx");
+    let c = own_call("%1", Req::Prompt, 7, &Own::from_env(Some(raw), None));
+    let bad = own_call("%1", Req::Prompt, 7, &Own::from_env(Some(OsStr::new("/c/\u{1}x")), None));
+    assert_eq!(c, bad);
+    let j = c.join(" ");
+    let want = format!("set-option -pqu -t %1 @cockpit_cfg ; set-option -gq @cockpit_poll_err {CFG_BAD} ;");
+    assert!(
+        j.contains(&want) && j.contains("set-option -pq -t %1 @cockpit_cfg_unseen bad ;"),
+        "{j}"
+    );
 }
 
 /// Each request (#2112) whose verb a hook still sends is agent-state's whole tmux call for that
