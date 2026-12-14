@@ -205,7 +205,8 @@ stale_fix() {
 # is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
 # the verb a caller gives it is new (tui/src/fleet.rs, #2087), or "cockpit-tui: workdir [--source]
 # needs one pane id like %3", the whole line, when workdir has no --set (#2118), or layout's usage
-# when layout has no every (#2255). Exit 2 alone is not enough: pick also exits 2 when stdout is
+# when layout has no every (#2255), or state's usage, the whole line, when state has no request
+# (#2112). Exit 2 alone is not enough: pick also exits 2 when stdout is
 # gone. Wrappers capture stderr to a file, replay it,
 # then ask here; hook_run and agent-state's account arms, dir and SessionEnd hand what they read in
 # on /dev/stdin, by a here-string.
@@ -214,7 +215,10 @@ stale_fix() {
 # a current board takes. So does workdir's: its callers, agent-state's dir and SessionEnd, give
 # workdir --set, and a current board's usage line reads otherwise. So does layout's: its caller,
 # install.sh's layout-save row, gives layout every one value, which a current board never answers
-# with usage. A board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
+# with usage. So does state's: its caller, agent-state's request, gives state running %N, which a
+# current board never answers with usage, and the current board's usage line names running, so the
+# line matches only an older board. A board below TUI_MIN runs no verb to answer: tui_check refuses
+# it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
@@ -224,6 +228,7 @@ tui_stale() {
             "cockpit-tui: accounts: usage: "*) return 0 ;;
             "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
             "usage: cockpit-tui layout save "*) return 0 ;;
+            "usage: cockpit-tui state recount %N | state sweep [SEQ]") return 0 ;;
         esac
     done < "$2"
     return 1

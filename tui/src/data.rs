@@ -2257,6 +2257,18 @@ pub(crate) fn launch() -> Launch {
     launch_by(&std::process::id().to_string(), |pid, name| proc_bytes(pid, name, CMDLINE_MAX))
 }
 
+/// Whether a hook, or a request from its pane's own process, may act on what [`launch`] found
+/// (#1992): `Ok(true)` for a top claude or none above, `Ok(false)` for a nested claude, which acts
+/// on nothing, and the walk's words for one that could not read a process. hook.rs's gate and the
+/// state verb's requests (crate::panestate) both read it here.
+pub(crate) fn acts(l: Launch) -> Result<bool, String> {
+    match l {
+        Launch::NoClaude | Launch::Top => Ok(true),
+        Launch::Nested => Ok(false),
+        Launch::Unread(why) => Err(why),
+    }
+}
+
 /// [`launch`] over the /proc files `read` gives, by pid and name. A walk ends with no claude at
 /// pid 0 or 1, and is bounded, since a parent chain read across a reused pid could loop. A stat,
 /// comm or environment it cannot read on its way is an answer of its own, never "no claude". An

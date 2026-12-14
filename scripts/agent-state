@@ -20,6 +20,9 @@
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448): cockpit-tui
 #                                          state sweep, then the poller check
+#          agent-state request running <pane-id>   the pane's state, as review-gate asks when its
+#                                          Stop hands a queued review over: cockpit-tui state
+#                                          running
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
 #                                          pane's own done or error hook has run-shell run (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
@@ -244,19 +247,29 @@ token-kept)
 # exits 0: the load hint names both (cockpit.tmux's lhint), and the sweep hooks fire at a
 # server's first start, where a fault would replace that hint on the first client. The poke
 # hook is silent the same way.
-recount|sweep)
+# request <verb> <pane-id>: the verb's state on the pane, through cockpit-tui state <verb> %N
+# (#2112), which runs the launch gate when TMUX_PANE is the pane. running is the one verb, review-
+# gate's. A request writes no ask, count or own part of the pane's, and starts no auto mode. It
+# exits 0 when done and 4 for a nested claude, which writes nothing, both said nowhere. A 1, the
+# gate's or tmux's refusal or no answer, is said through hook_fault, as any other exit is, the
+# board's own failures with stale_fix's line. No request runs at the load.
+recount|sweep|request)
+    lost="it wrote no sums"; [ "$1" != request ] || lost="it wrote no state"
     # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "it wrote no sums"; exit 0; }
-    [ "$1" = sweep ] || set -- recount "${2:-${TMUX_PANE:-}}"
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "$lost"; exit 0; }
+    case $1 in
+        recount) set -- recount "${2:-${TMUX_PANE:-}}" ;;
+        request) set -- "${2:-}" "${3:-}" ;;
+    esac
     err=$("$COCKPIT_TUI_BIN" state "$@" 2>&1 >/dev/null)
     rc=$?
-    case $1.$rc in
-        recount.0|sweep.3) exit 0 ;;
-        recount.1) err_line "$err"
-                   hook_fault "agent-state recount: cockpit-tui state recount exited 1: $REPLY"
+    case $verb.$rc in
+        recount.0|sweep.3|request.0|request.4) exit 0 ;;
+        recount.1|request.1) err_line "$err"
+                   hook_fault "agent-state $verb: cockpit-tui state $1 exited 1: $REPLY"
                    exit 0 ;;
         sweep.0|sweep.1) ;;
-        *) if [ "$1" = sweep ]; then
+        *) if [ "$verb" = sweep ]; then
                tui_state
                case $? in 1|2) exit 0 ;; esac
            fi
@@ -265,7 +278,7 @@ recount|sweep)
            else
                stale_fix; msg=$REPLY
            fi
-           hook_fault "agent-state $1: $msg"
+           hook_fault "agent-state $verb: $msg"
            exit 0 ;;
     esac
     [ -z "$err" ] || printf '%s\n' "$err" >&2
@@ -532,7 +545,7 @@ running)
     # agent that asked ends it (#1403, call_key). Other agents and parallel calls fire tool
     # hooks all the while. 4 KB, as above: the keys come before tool_input. A terminal is a
     # person typing the command. A caller with no payload of its own hands it /dev/null
-    # (cockpit-event, review-gate): an open stdin holds the read 2 s.
+    # (cockpit-event): an open stdin holds the read 2 s.
     # shellcheck source=lib/hook.sh
     if [ ! -t 0 ] && . "${d%/*}/lib/hook.sh" 2>/dev/null; then
         read_capped 4096 true
