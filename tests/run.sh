@@ -38369,6 +38369,10 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
         is "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112)" \
            "$PEC1||" "$("$TMUX_REAL" -u -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg)|$(pe_unseen)|$(pe_err)"
     done
+else
+    for pesite in pe_hook pe_mark; do
+        skip_ "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112): no C.UTF-8 locale"
+    done
 fi
 "$TMUX_REAL" -L "$PES" kill-server
 rm -rf "$PE"
@@ -38411,6 +38415,8 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
         PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
     is "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112)" "1" \
        "$(grep -c '^run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
+else
+    skip_ "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112): no C.UTF-8 locale"
 fi
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
