@@ -12,13 +12,20 @@ mod fake;
 use cockpit_tui::panestate::{Req, State, ask_unset, guard, off_unset, poll_call, request_call, since_clear, stamp, tail};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The number of each [`shell_words`] run in this process, so two rows of one verb on parallel
+/// test threads never share a scratch folder: one's fresh folder would clear the other's mid-run.
+static RUN: AtomicUsize = AtomicUsize::new(0);
 
 /// agent-state `verb` on pane %1 with stdin from /dev/null and no TMUX_PANE, so no gate runs and
 /// no own pane part is built, through a stand-in tmux that logs each argument on a line and ends
-/// each call with a line of its own: every word it sent, each call ended by END.
+/// each call with a line of its own: every word it sent, each call ended by END. Its scratch folder
+/// is its own, named by the pid and the run's number ([`RUN`]).
 fn shell_words(verb: &str) -> Vec<String> {
-    let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-pin-{verb}-{}", std::process::id())));
+    let n = RUN.fetch_add(1, Ordering::Relaxed);
+    let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-pin-{verb}-{}-{n}", std::process::id())));
     let d = s.display().to_string();
     fake::stub_tmux(
         &s.join("tmux"),
