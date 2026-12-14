@@ -101,8 +101,10 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 let sets = !fx.tmux.is_empty();
                 let set = sets && g.sets();
                 let woke = fx.wake && g.wakes();
-                let stated = fx.state.filter(|_| g.states() && cx.pane.is_some() && run.state.is_none());
-                let (st, lost) = (stated.is_some(), fx.state.is_some() && stated.is_none());
+                let may = g.states() && cx.pane.is_some() && run.state.is_none();
+                let lost = fx.state.is_some() && !may;
+                let stated = fx.state.filter(|_| may);
+                let st = stated.is_some();
                 let kept_in = folders(&kept, set || st, st, woke || st);
                 run.ops.extend(kept);
                 if set {
@@ -990,7 +992,7 @@ mod tests {
 
     /// #2255, #2112: the wake plugin asks the board's wake on SessionStart and UserPromptSubmit,
     /// `session`'s events, and on Stop, sub-reconcile's, and its grants keep it. `session`'s
-    /// CwdChanged and the other sub verbs do not run it.
+    /// CwdChanged, `pre-tool` and the other sub verbs do not run it.
     #[test]
     fn the_wake_plugin_wakes_the_board_on_start_prompt_and_stop_alone() {
         let all = crate::hook::plugins::ALL;
@@ -1006,8 +1008,12 @@ mod tests {
             assert!(got, "{p} {ran:?}");
             assert!(ran.contains(&rec("wake", &[Scope::Board], &[])), "{p} {ran:?}");
         }
+        let pre = named("PreToolUse");
         let subs = [Verb::SubStart, Verb::SubStop, Verb::SubIdle, Verb::SubEnd, Verb::SubTaskstop];
-        for (verb, p) in [(Verb::Session, cwd.as_str())].into_iter().chain(subs.map(|v| (v, S1))) {
+        for (verb, p) in [(Verb::Session, cwd.as_str()), (Verb::PreTool, pre.as_str())]
+            .into_iter()
+            .chain(subs.map(|v| (v, S1)))
+        {
             let (got, ran) = woke(verb, p, all, &on);
             assert!(!got && ran.iter().all(|r| r.name != "wake"), "{verb:?} {p} {ran:?}");
         }

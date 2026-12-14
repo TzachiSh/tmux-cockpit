@@ -1,16 +1,19 @@
 //! pane-state (#2112): the plugin that writes a pane's agent state from its hooks, one guarded
 //! call a dispatch. Its grants hold the pane, its sums and the boards' wake, as that one call writes
 //! all three ([`crate::hook::plugin::Grant::states`]), and the dispatcher sends it after the pane
-//! writes ([`crate::panestate::send_with`]), a prompt's and a SubagentStart's with the pane's own
-//! part, as the pane is the hook's own ([`crate::panestate::own_call`]). With no pane, as out of a tmux pane, it plans nothing,
-//! and so it does for a pane that is gone: its read of the pane's id ([`READ`]) must be the pane's
-//! own, by the rule the session plugin's read follows ([`crate::data::pane_answer`], #2336).
+//! writes ([`crate::panestate::send_with`]), each but the wake with the pane's own part, as the
+//! pane is the hook's own ([`crate::panestate::own_call`]). With no pane, as out of a tmux pane, it
+//! plans nothing, and so it does for a pane that is gone: its read of the pane's id ([`READ`])
+//! must be the pane's own, by the rule the session plugin's read follows
+//! ([`crate::data::pane_answer`], #2336).
 //! - TeammateIdle: an idle teammate's message wakes its lead with no hook of its own, so the lead's
 //!   pane goes from done, or no state, to running ([`Req::Wake`]), and a pane that waits on a
 //!   prompt, failed, or holds a review mark keeps it.
 //! - UserPromptSubmit: a turn starts, running, after the held count is unset ([`Req::Prompt`]).
 //! - SubagentStart: running, but an ask with a key waits for the agent that asked
 //!   ([`Req::SubagentStart`], #1403).
+//! - PreToolUse, under `pre-tool`: running, and an ask with a key ends only on a call of the agent
+//!   that asked ([`Req::PreTool`], #1403, #1487).
 use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::panestate::Req;
@@ -22,6 +25,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::TeammateIdle, matcher: None, caps: STATE },
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: STATE },
     Grant { event: Event::SubagentStart, matcher: None, caps: STATE },
+    Grant { event: Event::PreToolUse, matcher: None, caps: STATE },
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336).
@@ -44,10 +48,11 @@ impl Plugin for PaneState {
     }
 
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
-        let r = match ev.body {
+        let r = match &ev.body {
             Body::TeammateIdle(_) => Req::Wake,
             Body::UserPromptSubmit(_) => Req::Prompt,
             Body::SubagentStart(_) => Req::SubagentStart,
+            Body::PreToolUse(e) => Req::PreTool(e.caller.clone()),
             _ => return Ok(Effects::default()),
         };
         let here = cx.pane.zip(cx.said).is_some_and(|(p, s)| crate::data::pane_answer(p, s).is_some());
@@ -99,6 +104,23 @@ mod tests {
         assert_eq!(PaneState.on(&moved, &cx(Some("%1"))).expect("no fault").state, None);
     }
 
+    /// #2112: a PreToolUse through `pre-tool` plans the tool call's running with the payload's caller,
+    /// in a pane alone.
+    #[test]
+    fn a_pre_tool_use_plans_its_running_with_its_caller() {
+        use crate::panestate::Caller;
+        let pre = event::read(
+            Verb::PreTool,
+            br#"{"session_id":"s1","hook_event_name":"PreToolUse","agent_id":"a1"}"#,
+        )
+        .expect("the payload types");
+        assert_eq!(
+            PaneState.on(&pre, &cx(Some("%1"))).expect("no fault").state,
+            Some(Req::PreTool(Caller::Agent("a1".into())))
+        );
+        assert_eq!(PaneState.on(&pre, &cx(None)).expect("no fault").state, None);
+    }
+
     /// #2112, #2336: a pane that is gone answers its read with no id, or another pane's, and then
     /// the plugin plans nothing, with no fault, for each of its events. No answer plans nothing too.
     #[test]
@@ -107,6 +129,7 @@ mod tests {
             event::read(Verb::SubIdle, br#"{"session_id":"s1","agent_id":"a1"}"#),
             event::read(Verb::Session, br#"{"session_id":"s1","hook_event_name":"UserPromptSubmit"}"#),
             event::read(Verb::SubStart, br#"{"session_id":"s1","agent_id":"a1"}"#),
+            event::read(Verb::PreTool, br#"{"session_id":"s1","hook_event_name":"PreToolUse"}"#),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

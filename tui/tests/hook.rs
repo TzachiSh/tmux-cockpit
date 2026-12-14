@@ -138,7 +138,7 @@ fn a_sub_verb_exits_0_and_prints_nothing_for_a_payload_that_names_no_other_event
 }
 
 /// Ruling 4 on #2119: a payload whose `hook_event_name` names another event is a fault, though its
-/// session id is plain. The verb exits 1 with both names on stderr and writes nothing. The same
+/// session id is plain, for `pre-tool` too (#2112). The verb exits 1 with both names on stderr and writes nothing. The same
 /// payload with the verb's own event exits 0 and writes as before. sub-end goes first, so the rows
 /// the others write stay for the last check.
 #[test]
@@ -152,6 +152,7 @@ fn a_sub_verb_whose_payload_names_another_event_fails_with_why() {
         ("sub-idle", "TeammateIdle"),
         ("sub-taskstop", "PostToolUse"),
         ("sub-reconcile", "Stop"),
+        ("pre-tool", "PreToolUse"),
     ];
     let pay = |e: &str| format!(r#"{{"session_id":"s1","agent_id":"a1","hook_event_name":"{e}"}}"#);
     for (v, own) in verbs {
@@ -3287,4 +3288,23 @@ fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let write = calls.lines().nth(1).unwrap_or_default();
     assert!(write.starts_with("set-option -p -t %5 @cockpit_dir_before "), "{calls}");
     assert!(write.contains(&format!("@cockpit_session {ROUTED} ;")), "{calls}");
+}
+
+/// #2112: a PreToolUse through `pre-tool` in a tmux pane writes the tool call's running with the
+/// pane's own part, as agent-state's running wrote it, in the one call after the one read: the agent
+/// view's mark unset when set, `@cockpit_fg` set when unset and refreshed inside the guard, and the
+/// ask's key tested by the payload's agent (#1403).
+#[test]
+fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
+    use cockpit_tui::panestate::{Caller, Req};
+    let p = format!(r#"{{"hook_event_name":"PreToolUse","session_id":"{ROUTED}","agent_id":"a1","tool_name":"Read"}}"#);
+    let (code, err, calls, _, _) = stated("pre-running", "pre-tool", &p, Some("%5"), "", "", "", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let pre = own_state(&calls, Req::PreTool(Caller::Agent("a1".into())));
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines, ["show-options", pre.as_str()], "{calls}");
+    assert!(
+        pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        "{pre}"
+    );
 }

@@ -406,7 +406,7 @@ cockpit-tui trace %3
 docs/states-and-hooks.md, "Session identity"), `wake`, which wakes the board's poller when a
 session starts, takes a prompt or stops (#2255, #2112, docs/states-and-hooks.md, "Agent view and
 background jobs"), and `pane-state`, which lifts a finished lead to running when a teammate idles
-and writes running at a prompt or a subagent's start (#2112, docs/states-and-hooks.md, "Deliberately
+and writes running at a prompt, a subagent's start or a tool call's start (#2112, docs/states-and-hooks.md, "Deliberately
 unwired" and "Hooks").
 
 - `on`, the default: the plugin runs.
@@ -414,8 +414,8 @@ unwired" and "Hooks").
   session's end it deletes nothing either: the session's log stays, and so do the logs and lists
   nobody wrote for 7 days, as that sweep is the plugin's. The trace's own sweep still runs.
   `session` off saves no session id, folder or transcript on the pane. `pane-state` off leaves a
-  finished lead on done when a teammate idles, and a pane's state as it is at a prompt or a
-  subagent's start. With `@cockpit_trace` `on`, each call's line names
+  finished lead on done when a teammate idles, and a pane's state as it is at a prompt, a
+  subagent's start or a tool call's start. With `@cockpit_trace` `on`, each call's line names
   the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
   `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as

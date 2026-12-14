@@ -10,9 +10,10 @@
 mod fake;
 
 use cockpit_tui::panestate::{
-    CFG_BAD, Own, Req, State, ask_unset, guard, off_unset, own_call, poll_call, request_call, since_clear, stamp, tail,
+    CFG_BAD, Caller, Own, Req, State, ask_unset, guard, off_unset, own_call, poll_call, request_call, since_clear, stamp, tail,
 };
 use std::ffi::OsStr;
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -108,8 +109,8 @@ fn shell_one_call(verb: &str) -> Vec<String> {
 /// agent-state running on pane %1 from the pane's own session (TMUX_PANE %1, so the launch gate runs
 /// through this build's cockpit-tui and the own part is built), with `config` as CLAUDE_CONFIG_DIR and
 /// `scrub` as CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, each unset when None: its last tmux call, whole, by
-/// [`shell_words`]'s stand-in.
-fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
+/// [`shell_words`]'s stand-in. `payload` is its stdin, the hook's payload.
+fn own_shell_call(config: Option<&str>, scrub: Option<&str>, payload: &str) -> Vec<String> {
     let n = RUN.fetch_add(1, Ordering::Relaxed);
     let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-own-{}-{n}", std::process::id())));
     let d = s.display().to_string();
@@ -134,7 +135,9 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
     if let Some(v) = scrub {
         c.env("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", v);
     }
-    let st = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+    let st = child.wait().unwrap();
     assert!(st.success(), "agent-state running: {st}");
     let words: Vec<String> = std::fs::read_to_string(s.join("calls"))
         .unwrap_or_default()
@@ -171,7 +174,7 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
         (Some("/c/x"), Some("1")),
     ] {
         let t0 = secs();
-        let c = own_shell_call(config, scrub);
+        let c = own_shell_call(config, scrub, "");
         let t1 = secs();
         let n: u64 = c
             .iter()
@@ -180,6 +183,31 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
         assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
         let own = Own::from_env(config.map(OsStr::new), scrub.map(OsStr::new));
         assert_eq!(c, own_call("%1", Req::Running, n, &own), "{config:?} {scrub:?}");
+    }
+}
+
+/// #2112: a PreToolUse's state call for its own pane ([`own_call`] of [`Req::PreTool`]) is agent-state
+/// running's whole call for the same payload, byte for byte, its ask's key tested by the caller:
+/// the main thread, an agent and an agent id the plain rule refuses (#1403, #1487).
+#[test]
+fn a_pre_tool_uses_own_state_call_is_agent_state_runnings_for_its_payload() {
+    let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    for (agent, caller) in [
+        ("", Caller::Main),
+        (r#","agent_id":"a1""#, Caller::Agent("a1".into())),
+        (r#","agent_id":"../x""#, Caller::Refused),
+    ] {
+        let p = format!(r#"{{"session_id":"s1","hook_event_name":"PreToolUse"{agent},"tool_name":"Read"}}"#);
+        let t0 = secs();
+        let c = own_shell_call(None, None, &p);
+        let t1 = secs();
+        let n: u64 = c
+            .iter()
+            .find_map(|w| w.split_once("@cockpit_fg ").and_then(|(_, r)| r.split(' ').next()?.parse().ok()))
+            .unwrap_or_else(|| panic!("no @cockpit_fg second for {p}:\n{c:?}"));
+        assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
+        let own = Own::from_env(None, None);
+        assert_eq!(c, own_call("%1", Req::PreTool(caller), n, &own), "{p}");
     }
 }
 
