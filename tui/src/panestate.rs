@@ -370,9 +370,8 @@ pub enum Config {
     /// A dir that can be recorded.
     Dir(String),
     /// A dir with a control character, a byte 0x00-0x1F or 0x7F as lib/hook.sh's cfg_unrecordable
-    /// reads it under the C locale and as std's u8::is_ascii_control is documented
-    /// (<https://doc.rust-lang.org/std/primitive.u8.html#method.is_ascii_control>), which would
-    /// split the sweep's rows, or one that is not UTF-8, which no tmux argument here can carry.
+    /// reads it under the C locale and as [`u8::is_ascii_control`] reads a byte, which would split
+    /// the sweep's rows, or one that is not UTF-8, which no tmux argument here can carry.
     /// Not recorded, and CFG_BAD is said. agent-state records a dir that is not UTF-8 as its bytes: a known
     /// difference, tracked in #2401.
     Bad,
