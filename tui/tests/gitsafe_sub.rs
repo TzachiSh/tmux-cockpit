@@ -591,7 +591,12 @@ fn a_file_over_the_cap_stays_off_the_diff_list() {
     r.commit("core", "c\n", "first");
     r.commit("a.txt", "a\n", "second");
     for name in ["core", "huge"] {
-        let f = std::fs::File::options().create(true).truncate(false).write(true).open(r.0.join(name)).unwrap();
+        let f = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(r.0.join(name))
+            .unwrap();
         f.set_len(33 * 1024 * 1024).unwrap(); // sparse: no 33 MB lands on disk
     }
     r.write("a.txt", "a\nb\n");
