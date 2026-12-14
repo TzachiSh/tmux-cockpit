@@ -27921,14 +27921,16 @@ fi
 echo "== poller: lib/hook.sh's copies of the poller's texts and names are poll.rs's (#2255) =="
 # The poller writes E_CLAIM when its claim fails, and start_poller when no poller can start: one
 # text, with one shell copy in lib/hook.sh, pinned here to tui/src/poll.rs as the hook ABI is
-# pinned. So are the words before each message, the key clash message, the slot's names and the
-# empty option's test, which the sweeps read and write beside the poller.
-pin_rs() { sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" "$DIR/tui/src/poll.rs"; }
-is "#2255: lib/hook.sh's E_CLAIM, E_SAY, KEY_CLASH, slots and POLL_ERR_EMPTY are poll.rs's" \
+# pinned. So are the words before each message, the key clash message, the slot's names, the
+# empty option's test and the take-back, which the sweeps and the pane's own part (#2112) read and
+# write beside the poller. A const is read with its pub(crate) too, as the own part reuses EMPTY and
+# ERR_UNSET from poll.rs.
+pin_rs() { sed -n "s/^\(pub(crate) \)\{0,1\}const $1: &str = \"\(.*\)\";\$/\2/p" "$DIR/tui/src/poll.rs"; }
+is "#2255: lib/hook.sh's E_CLAIM, E_SAY, KEY_CLASH, slots, POLL_ERR_EMPTY and POLL_ERR_UNSET are poll.rs's" \
    "$(pin_rs E_CLAIM)|$(pin_rs E_SAY)|$(pin_rs KEY_CLASH)|$(pin_rs SLOT)|$(pin_rs SLOT)_7|$(
-       pin_rs EMPTY)|yes" \
-   "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|%s|%s|%s|%s|' "$E_CLAIM" "$E_SAY" \
-       "$KEY_CLASH" "$(poll_slot '')" "$(poll_slot 7)" "$POLL_ERR_EMPTY")$(
+       pin_rs EMPTY)|$(pin_rs ERR_UNSET)|yes" \
+   "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|%s|%s|%s|%s|%s|' "$E_CLAIM" "$E_SAY" \
+       "$KEY_CLASH" "$(poll_slot '')" "$(poll_slot 7)" "$POLL_ERR_EMPTY" "$POLL_ERR_UNSET")$(
        grep -qF "\"$(pin_rs DIR_OPT)_\$key\"" "$DIR/scripts/lib/hook.sh" && echo yes)"
 unset -f pin_rs
 
