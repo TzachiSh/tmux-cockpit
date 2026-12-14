@@ -92,11 +92,23 @@ fn verb_on(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Optio
     (code, out)
 }
 
+/// #2112: the hook's state call for pane %5 with the pane's own part ([`cockpit_tui::panestate::own_call`]),
+/// as one line of a stand-in's log, at the second the call wrote in `@cockpit_fg`, the hook's clock.
+/// [`verb_said`] runs the hook with no config dir and the env scrub off.
+fn own_state(calls: &str, r: cockpit_tui::panestate::Req) -> String {
+    let n = calls
+        .split_once("@cockpit_fg ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
+    cockpit_tui::panestate::own_call("%5", r, n, &cockpit_tui::panestate::Own::default()).join(" ")
+}
+
 /// [`verb_on`], with its stderr too.
 fn verb_said(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Option<i32>, String, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["hook", "--abi", &ABI.to_string(), v])
         .env("XDG_STATE_HOME", state)
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2842,7 +2854,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
         starts("set-option -p -t %5 @cockpit_dir_before "),
     );
     assert_eq!((shape, &line["tmux_calls"]), ((2, 1, 1), &serde_json::json!(2)), "{calls}");
-    let running = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Prompt, None).join(" ");
+    let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.contains(&format!(" ; {running}")), "running after the writes: {calls}");
 }
 
@@ -2858,7 +2870,7 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
         !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
         "{calls}"
     );
-    let running = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Prompt, None).join(" ");
+    let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.ends_with(&format!("\u{1e}{running}\n")), "{calls}");
     let line = line.expect("a trace line for the drop");
     let want = serde_json::json!({"name": "session", "effects": [], "dropped": ["pane"], "switch": "observe"});
@@ -2877,7 +2889,7 @@ fn a_cut_pane_read_is_a_fault_in_the_line_and_writes_nothing() {
         !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
         "{calls}"
     );
-    let running = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Prompt, None).join(" ");
+    let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.ends_with(&format!("\u{1e}{running}\n")), "{calls}");
     let line = line.expect("a trace line for the fault");
     let want = serde_json::json!({"name": "session", "effects": [], "dropped": [], "fault": {"kind": "error"}});
@@ -3163,7 +3175,7 @@ fn pane_state_entry(line: &serde_json::Value) -> serde_json::Value {
 fn a_teammate_idle_through_sub_idle_writes_the_wake_in_one_call() {
     let (code, err, calls, line, row) = idled("idle-wake", true, "on", "", false);
     assert_eq!((code, err.as_str(), row), (Some(0), "", true));
-    let wake = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Wake, None).join(" ");
+    let wake = own_state(&calls, cockpit_tui::panestate::Req::Wake);
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", wake.as_str()], "{calls}");
     let line = line.expect("a trace line");
@@ -3213,18 +3225,21 @@ fn a_refused_state_call_fails_sub_idle_with_tmuxs_words_after_the_row() {
 }
 
 /// #2112: a UserPromptSubmit through `session` in a tmux pane writes running with the prompt's
-/// request, the held count's unset first, in the one call after the one read. Its pane read cut, the
-/// session plugin plans no write, so that call is the state's alone, and the line counts two calls.
+/// request, the pane's own part first and then the held count's unset, in the one call after the
+/// one read. Its pane read cut, the session plugin plans no write, so that call is the state's
+/// alone, and the line counts two calls.
 #[test]
 fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/"}}"#);
     let (code, err, calls, line, _) = stated("prompt-running", "session", &p, Some("%5"), "on", "", CUT, false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    let prompt = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Prompt, None).join(" ");
+    let prompt = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", prompt.as_str()], "{calls}");
+    // the pane's own part first (#2112), then the held count's unset ahead of the guard
+    assert!(prompt.starts_with("if-shell -F -t %5 #{@cockpit_agentview} "), "{prompt}");
     assert!(
-        prompt.starts_with("if-shell -F -t %5 #{@cockpit_bg} set-option -pu -t %5 @cockpit_bg ; "),
+        prompt.contains(" ; if-shell -F -t %5 #{@cockpit_bg} set-option -pu -t %5 @cockpit_bg ; if-shell -F -t %5 "),
         "{prompt}"
     );
     let line = line.expect("a trace line");
@@ -3239,7 +3254,7 @@ fn a_subagent_start_through_sub_start_writes_the_running_that_keeps_a_keyed_ask(
     let p = format!(r#"{{"hook_event_name":"SubagentStart","session_id":"{ROUTED}","agent_id":"a1"}}"#);
     let (code, err, calls, _, subs) = stated("start-running", "sub-start", &p, Some("%5"), "", "", "", false);
     assert_eq!((code, err.as_str(), subs.contains("\tstart\ta1")), (Some(0), "", true), "{subs}");
-    let start = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::SubagentStart, None).join(" ");
+    let start = own_state(&calls, cockpit_tui::panestate::Req::SubagentStart);
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", start.as_str()], "{calls}");
 }

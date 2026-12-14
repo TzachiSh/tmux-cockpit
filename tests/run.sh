@@ -32683,6 +32683,33 @@ ss_clear
 is "a prompt writes running, pane-state's (#2112)" "running" \
     "$(ss $SSU1 "$SSROOT/-p/$SSU1.jsonl"; tmux show-option -pqv -t "$SSP" @panestate)"
 ss_clear
+# #2112: the pane's own part rides pane-state's state call, as agent-state's hook verbs write it
+# for their own pane: the agent view's mark goes, a stale @cockpit_fg takes the hook's second, and
+# the hook's config dir is recorded. With no @cockpit_fg the job marks go as it is set.
+tmux set-option -p -t "$SSP" @panestate done \; set-option -p -t "$SSP" @cockpit_agentview 1 \; \
+    set-option -p -t "$SSP" @cockpit_fg 5
+ssany=$(tmux show-option -gqv @cockpit_cfg_any)
+ssown=$(date +%s)
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' $SSU1 |
+    env HOME="$SSH" TMUX="$SSTM" CLAUDE_CONFIG_DIR="$SSD/cfg" \
+    "$DIR/scripts/agent-state" session "$SSP" >/dev/null 2>&1
+ssfg=$(ss_opt fg)
+is "a prompt writes the pane's own part: no agent view mark, a fresh @cockpit_fg, the config dir (#2112)" \
+    "running||fresh|$SSD/cfg" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(
+        [ "$ssfg" -ge "$ssown" ] 2>/dev/null && echo fresh || echo "$ssfg")|$(ss_opt cfg)"
+ss_clear
+tmux set-option -p -t "$SSP" @panestate done \; set-option -p -t "$SSP" @cockpit_agentview 1 \; \
+    set-option -pu -t "$SSP" @cockpit_fg \; set-option -p -t "$SSP" @cockpit_job 7
+ssown=$(date +%s)
+printf '{"hook_event_name":"SubagentStart","session_id":"%s","agent_id":"a1"}\n' $SSU1 |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+ssfg=$(ss_opt fg)
+is "a SubagentStart writes the pane's own part: no agent view mark or job, @cockpit_fg set (#2112)" \
+    "running|||fresh" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(ss_opt job)|$(
+        [ "$ssfg" -ge "$ssown" ] 2>/dev/null && echo fresh || echo "$ssfg")"
+# the recorded dir set the server's @cockpit_cfg_any: it goes back as it was
+if [ -n "$ssany" ]; then tmux set-option -g @cockpit_cfg_any "$ssany"; else tmux set-option -gu @cockpit_cfg_any; fi
 tmux kill-pane -t "$SSP" >/dev/null 2>&1
 rm -rf "$SSD"
 fi

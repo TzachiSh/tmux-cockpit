@@ -203,7 +203,9 @@ const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 const KEY_CLASH: &str = "config dirs share a poller key:";
 /// lib/hook.sh's POLL_ERR_EMPTY: 1 while @cockpit_poll_err holds nothing, so a write under it
 /// replaces no other writer's message.
-const EMPTY: &str = "#{?#{@cockpit_poll_err},0,1}";
+pub(crate) const EMPTY: &str = "#{?#{@cockpit_poll_err},0,1}";
+/// lib/hook.sh's POLL_ERR_UNSET: @cockpit_poll_err's take-back, under a test that says whose.
+pub(crate) const ERR_UNSET: &str = "set-option -gu @cockpit_poll_err";
 
 /// The interval read, one as the poller starts and one a tick: tmux's clock in seconds, @cockpit_bg_poll,
 /// @cockpit_layout_interval and @cockpit_layout_last, each ended by a US. The record is last: its
@@ -379,14 +381,15 @@ fn interval_read() -> String {
 }
 
 /// tmux's equality format: 1 while the option `option` holds `value`. The scripts write it
-/// inline (lib/hook.sh's dir slot guard among them); the claim builds it here only because its
-/// compare-and-set needs the value this process has just read.
-fn equals(option: &str, value: &str) -> String {
+/// inline (lib/hook.sh's dir slot guard among them). The claim builds it here, as its
+/// compare-and-set needs the value this process has just read, and so do the take-backs, the
+/// poller's and the pane's own part's for the scrub's note (crate::panestate::own_part).
+pub(crate) fn equals(option: &str, value: &str) -> String {
     format!("#{{==:#{{{option}}},{value}}}")
 }
 
 /// The set-option that writes `why`, one of ours with no ' in it, to @cockpit_poll_err.
-fn err_write(why: &str) -> String {
+pub(crate) fn err_write(why: &str) -> String {
     format!("set-option -g @cockpit_poll_err '{why}'")
 }
 
@@ -424,7 +427,7 @@ fn err(why: &str, held: &str) {
 fn take_back(msg: &str, guard: Option<&str>) {
     let is = equals("@cockpit_poll_err", msg);
     let test = guard.map_or_else(|| is.clone(), |g| format!("#{{?{g},{is},0}}"));
-    tmux_set(&["if-shell", "-F", &test, "set-option -gu @cockpit_poll_err"]);
+    tmux_set(&["if-shell", "-F", &test, ERR_UNSET]);
 }
 
 /// Whether `pid` is a live poller: its /proc comm is [`NAME`]. A pid published in a tmux option

@@ -352,6 +352,129 @@ pub fn subs_clear(pane: &str) -> Vec<String> {
         .collect()
 }
 
+/// lib/hook.sh's SCRUB_MSG: with the env scrub on a hook sees no config dir, so its pane is polled on
+/// the default dir's agents (#1429).
+pub const SCRUB_MSG: &str =
+    "with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their panes are polled on the default dir";
+/// lib/hook.sh's CFG_BAD: a config dir with a control character is not recorded (#685).
+pub const CFG_BAD: &str = "a config dir with a control character is not used: its pane is polled on the default dir";
+
+/// The config dir a hook's own environment names in `CLAUDE_CONFIG_DIR`, as agent-state reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Config {
+    /// Unset or empty.
+    #[default]
+    None,
+    /// A dir that can be recorded.
+    Dir(String),
+    /// A dir with a control character, which would split the sweep's rows (lib/hook.sh's
+    /// cfg_arg), or one that is not UTF-8, which no tmux argument here can carry. Not recorded.
+    Bad,
+}
+
+/// What the pane's own part reads from the hook's environment (#2112): the config dir and whether
+/// Claude Code's env scrub is on.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Own {
+    pub config: Config,
+    pub scrub: bool,
+}
+
+impl Own {
+    /// `config` is `CLAUDE_CONFIG_DIR`, and `scrub` `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, on as lib/hook.sh's
+    /// scrub_on reads it: 1, true, yes or on, in any case, with the spaces around it trimmed.
+    pub fn from_env(config: Option<&std::ffi::OsStr>, scrub: Option<&std::ffi::OsStr>) -> Own {
+        let config = match config.filter(|c| !c.is_empty()).map(|c| c.to_str()) {
+            None => Config::None,
+            Some(Some(d)) if !d.chars().any(char::is_control) => Config::Dir(d.to_string()),
+            Some(_) => Config::Bad,
+        };
+        let scrub = scrub.and_then(|s| s.to_str()).is_some_and(|s| {
+            let s = s.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}');
+            ["1", "true", "yes", "on"].iter().any(|w| s.eq_ignore_ascii_case(w))
+        });
+        Own { config, scrub }
+    }
+}
+
+/// The pane's own part (#174, #448, #194, #1429, #1601), agent-state's for a hook of the pane's own
+/// session, written outside the guard, so a pane already in the state gets it too. Each clause ends
+/// with tmux's `;`:
+/// - the agent view's mark unset when set, as the pane runs a plain session again;
+/// - `@cockpit_fg` set to `now` when unset, with the job marks unset, so the poller binds the pane to
+///   no background job of the same name;
+/// - the config dir recorded with tmux's `;` rule ([`semi_esc`]) and `@cockpit_cfg_any` set, or unset
+///   with none, and [`CFG_BAD`] said for a dir that cannot be one;
+/// - the scrub's note: [`SCRUB_MSG`] into an empty `@cockpit_poll_err` with the scrub on and no dir,
+///   else that message taken back, by the poller's own rules ([`crate::poll`]);
+/// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, else unset.
+pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<String> {
+    let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
+    let fg = ["", "_name", "_state", "_session"]
+        .map(|o| format!(" ; set-option -pu -t {pane} @cockpit_job{o}"))
+        .concat();
+    let mut c = w(&[
+        "if-shell",
+        "-F",
+        "-t",
+        pane,
+        "#{@cockpit_agentview}",
+        &format!("set-option -pu -t {pane} @cockpit_agentview"),
+    ]);
+    c.extend(w(&[
+        "if-shell",
+        "-F",
+        "-t",
+        pane,
+        "#{?#{@cockpit_fg},0,1}",
+        &format!("set-option -p -t {pane} @cockpit_fg {now}{fg}"),
+    ]));
+    match config {
+        Config::Dir(d) => {
+            c.extend(w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg", &semi_esc(d.clone())]));
+            c.extend(w(&["set-option", "-gq", "@cockpit_cfg_any", "1"]));
+        }
+        Config::None => c.extend(w(&["set-option", "-pqu", "-t", pane, "@cockpit_cfg"])),
+        Config::Bad => {
+            c.extend(w(&["set-option", "-pqu", "-t", pane, "@cockpit_cfg"]));
+            c.extend(w(&["set-option", "-gq", "@cockpit_poll_err", CFG_BAD]));
+        }
+    }
+    let hid = scrub && *config == Config::None;
+    let (test, write) = if hid {
+        (crate::poll::EMPTY.to_string(), crate::poll::err_write(SCRUB_MSG))
+    } else {
+        (
+            crate::poll::equals("@cockpit_poll_err", SCRUB_MSG),
+            crate::poll::ERR_UNSET.to_string(),
+        )
+    };
+    c.extend(w(&["if-shell", "-F", "-t", pane, &test, &write]));
+    let unseen = match (hid, config) {
+        (true, _) => "1",
+        (false, Config::Bad) => "bad",
+        _ => "",
+    };
+    c.extend(if unseen.is_empty() {
+        w(&["set-option", "-pqu", "-t", pane, "@cockpit_cfg_unseen"])
+    } else {
+        w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg_unseen", unseen])
+    });
+    c
+}
+
+/// The hook's state call for its own pane (#2112): [`own_part`], then [`request_call`] for `r` with
+/// `@cockpit_fg` set to `now` inside the guard, as each state change refreshes it. With no clock,
+/// agent-state's second that no job starts after.
+pub fn own_call(pane: &str, r: Req, now: Option<u64>, own: &Own) -> Vec<String> {
+    let n = now.unwrap_or(9_999_999_999);
+    let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {n}");
+    own_part(pane, &own.config, own.scrub, n)
+        .into_iter()
+        .chain(call_with(pane, r, now, &fg))
+        .collect()
+}
+
 /// The request `r`'s call for `pane`, with `now` the unix second for needs-input's stamp, none for a
 /// clock before 1970. It is agent-state's call for the hook verb of the same name with no payload,
 /// byte for byte, which the pin rows hold, for each verb a hook still sends.
@@ -369,6 +492,14 @@ pub fn subs_clear(pane: &str) -> Vec<String> {
 /// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
 ///   (running, wake, off, interrupted, input-ended) drops the ask and its key.
 pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
+    call_with(pane, r, now, "")
+}
+
+/// [`request_call`] with `more`, clauses that each start with tmux's ` ; `, at the end of its
+/// guarded body, before the tail: [`own_call`]'s `@cockpit_fg` refresh, written only with a state
+/// change, as agent-state writes it. NeedsInput's call is the poller's whole, and no dispatched event
+/// plans it, so it takes none.
+fn call_with(pane: &str, r: Req, now: Option<u64>, more: &str) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
     let (when, mut body) = match r {
         Req::NeedsInput => return poll_call(pane, State::NeedsInput, now),
@@ -388,6 +519,7 @@ pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
     if !matches!(r, Req::Error | Req::Done) {
         body += &ask_unset(pane);
     }
+    body += more;
     let call = guard(pane, when, &format!("{}{}", quoted(&body), tail(pane)));
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
@@ -437,14 +569,15 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
 /// when it refuses the call or gives no answer, by [`send_with`]: a request's ([`request()`]). The
 /// hook's dispatcher sends the pane-state plugin's state with the pane writes before it (#2112).
 pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
-    send_with(pane, &[], Some(r), now)
+    send_with(pane, &[], Some(r), now, None)
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for `r` on `pane` when there
-/// is one, as one tmux call (#2398), sent as [`send`] sends a request. A write tmux refuses ends the
+/// is one, as one tmux call (#2398), sent as [`send`] sends a request. With `own`, the hook's pane
+/// is its own, and the state is [`own_call`]'s, the pane's own part with it. A write tmux refuses ends the
 /// list there, so a pane gone since the event is said once and gets no state. Nothing to send makes
 /// no call.
-pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option<u64>) -> Result<(), String> {
+pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option<u64>, own: Option<&Own>) -> Result<(), String> {
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
         if !argv.is_empty() {
@@ -456,7 +589,10 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option
         if !argv.is_empty() {
             argv.push(";".into());
         }
-        argv.extend(request_call(pane, r, now));
+        argv.extend(match own {
+            Some(o) => own_call(pane, r, now, o),
+            None => request_call(pane, r, now),
+        });
     }
     if argv.is_empty() {
         return Ok(());
@@ -784,6 +920,64 @@ mod tests {
         for w in ["prompt", "subagent-start", "SubagentStart"] {
             assert_eq!(Req::of(w), None, "{w:?}");
         }
+    }
+
+    /// #2112: the own part reads CLAUDE_CONFIG_DIR as agent-state does, empty as unset and a control
+    /// character or bytes that are not UTF-8 as a dir it cannot record, and the env scrub by
+    /// lib/hook.sh's scrub_on: 1, true, yes or on in any case, with its spaces trimmed.
+    #[test]
+    fn the_own_part_reads_the_config_dir_and_the_scrub_as_agent_state() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let cfg = |v: Option<&OsStr>| Own::from_env(v, None).config;
+        assert_eq!(cfg(None), Config::None);
+        assert_eq!(cfg(Some(OsStr::new(""))), Config::None);
+        assert_eq!(cfg(Some(OsStr::new("/c/x;"))), Config::Dir("/c/x;".into()));
+        assert_eq!(cfg(Some(OsStr::new("/c/\tx"))), Config::Bad);
+        assert_eq!(cfg(Some(OsStr::from_bytes(b"/c/\xffx"))), Config::Bad);
+        let on = |v: &str| Own::from_env(None, Some(OsStr::new(v))).scrub;
+        for v in ["1", "true", " YES ", "\tOn\n"] {
+            assert!(on(v), "{v:?}");
+        }
+        for v in ["", "0", "off", "y", "1 1"] {
+            assert!(!on(v), "{v:?}");
+        }
+    }
+
+    /// #2112: the hook's own state call is the own part, then the request's call with `@cockpit_fg`
+    /// refreshed last in the guarded body before the tail, a prompt's held count still unset ahead of
+    /// its guard. With no dir and the scrub off, the dir and its mark are unset and the scrub's
+    /// message taken back.
+    #[test]
+    fn the_own_call_puts_the_own_part_first_and_the_fg_refresh_inside_the_guard() {
+        let own = own_part("%3", &Config::None, false, 7);
+        let c = own_call("%3", Req::Prompt, Some(7), &Own::default());
+        assert_eq!(c[..own.len()], own[..]);
+        let (rest, run) = (&c[own.len()..], request_call("%3", Req::Prompt, Some(7)));
+        let fg = " ; set-option -pq -t %3 @cockpit_fg 7";
+        assert_eq!(
+            (rest.len(), &rest[..13]),
+            (14, &run[..13]),
+            "the held count's unset, then the guard"
+        );
+        assert!(rest[13].contains(&format!("@panestate_ask{fg} ; ")), "{rest:?}");
+        assert_eq!(rest[13].replace(fg, ""), run[13]);
+        let joined = own.join(" ");
+        for w in [
+            "set-option -pqu -t %3 @cockpit_cfg ;",
+            "set-option -pqu -t %3 @cockpit_cfg_unseen ;",
+            "#{==:#{@cockpit_poll_err},with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+            "set-option -p -t %3 @cockpit_fg 7 ; set-option -pu -t %3 @cockpit_job ;",
+        ] {
+            assert!(joined.contains(w), "{w}: {joined}");
+        }
+        let hid = own_part("%3", &Config::None, true, 7).join(" ");
+        assert!(hid.contains("set-option -pq -t %3 @cockpit_cfg_unseen 1 ;"), "{hid}");
+        let bad = own_part("%3", &Config::Bad, false, 7).join(" ");
+        assert!(
+            bad.contains(&format!("@cockpit_poll_err {CFG_BAD} ;")) && bad.contains("@cockpit_cfg_unseen bad ;"),
+            "{bad}"
+        );
     }
 
     /// Each of the eight verbs names its request, and any other word, a hook-only verb included,

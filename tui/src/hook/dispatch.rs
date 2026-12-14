@@ -160,7 +160,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// call. The writes their grants allow and, after them, the trace line the
 /// mode asks for ([`trace::op`]) are made in the hook's folders ([`super::apply`]), and at
 /// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes and the
-/// state a grant kept go in one tmux call ([`crate::panestate::send_with`], #2398), and a call tmux
+/// state a grant kept, with the pane's own part, as the pane is the hook's own, go in one tmux call
+/// ([`crate::panestate::send_with`], #2398, #2112), and a call tmux
 /// refuses or does not answer is the verb's error, after the files and the line are written. A
 /// plugin's fault is in the trace line alone, and the verb is done (ruling 5 on
 /// #2119): with `off`, or a line that cannot be written, the fault leaves no sign. A read that
@@ -221,9 +222,9 @@ pub fn sub(
         super::apply::apply(&root, &r.ops);
         wake = r.wake.then(|| root.join("wake"));
     }
-    let sent = cx
-        .pane
-        .map_or(Ok(()), |pane| crate::panestate::send_with(pane, &r.tmux, r.state, Some(now)));
+    let sent = cx.pane.map_or(Ok(()), |pane| {
+        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some(env.own()))
+    });
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
     sent.and(poked)
 }

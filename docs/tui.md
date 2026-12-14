@@ -3259,6 +3259,22 @@ note.
 - The hook ABI stays 7, since no verb, argument or exit changes.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for the pane's own part on a dispatched state (#2112)
+
+- pane-state's state call for the hook's own pane, on UserPromptSubmit, SubagentStart and
+  TeammateIdle, carries the pane's own part again (`panestate::own_call`): the agent view's mark
+  unset, `@cockpit_fg` set when unset with the job marks unset and refreshed with each state change,
+  the config dir from `CLAUDE_CONFIG_DIR` by tmux's `;` rule with `@cockpit_cfg_any`, or
+  `CFG_BAD` for one with a control character, the scrub's note in `@cockpit_poll_err`, and
+  `@cockpit_cfg_unseen`. #2399 and #2400 moved those events' state calls out of agent-state
+  without it, so a prompt with no tool call after it left `@cockpit_fg` stale and the agent view's
+  mark in place.
+- `tui/tests/panestate.rs` holds `own_call` byte for byte equal to agent-state running's call from
+  the pane's own session, until S3 moves the last hook verb that writes it.
+- A `CLAUDE_CONFIG_DIR` that is not UTF-8 counts as a dir that cannot be recorded, as no tmux
+  argument here carries it. agent-state records its bytes.
+- The hook ABI stays 8. `--json` and `--rows` are unchanged.
+
 ### Contract changes for a prompt's and a subagent's running (#2112)
 
 - The hook ABI stays 8, as no release carried 8 before this change. The pane-state plugin gains
