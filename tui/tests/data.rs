@@ -985,8 +985,8 @@ fn an_inherited_git_variable_never_moves_a_boards_row() {
     assert_eq!(moved, Vec::<&str>::new(), "these moved the row");
 }
 
-fn stat(r: &Repo, base: Option<&str>) -> Option<(u64, u64, u64, String)> {
-    tree_stat(&r.path(), &r.dir.join(".git").display().to_string(), base)
+fn stat(r: &Repo) -> Option<(u64, u64, u64, String)> {
+    tree_stat(&r.path(), &r.dir.join(".git").display().to_string())
 }
 
 fn diffstat(args: &[&str]) -> (String, i32) {
@@ -1007,12 +1007,12 @@ fn an_unborn_repo_with_new_files_is_not_clean() {
     r.git(&["init", "-q", "-b", "main", "."]);
     r.write("g", "x\ny\n");
     // #454: in an unborn repo every file is untracked: `?2 new`, no lines
-    assert_eq!(stat(&r, None), Some((0, 0, 2, "+0 -0  ?2 new".into())));
+    assert_eq!(stat(&r), Some((0, 0, 2, "+0 -0  ?2 new".into())));
     assert_eq!(git_facts(&r.path()).1, "+0 -0  ?2 new");
     // staged and otherwise untouched: only the index has it, tree_diff's --cached leg
     r.git(&["add", "-A"]);
     // #454: staged, they are tracked: their lines count, and nothing is untracked
-    assert_eq!(stat(&r, None), Some((3, 0, 0, "+3 -0".into())));
+    assert_eq!(stat(&r), Some((3, 0, 0, "+3 -0".into())));
 }
 
 /// Past BIGCAP a file is never hashed, but it is still a change.
@@ -1025,24 +1025,7 @@ fn a_file_over_the_cap_counts_dirty() {
         .set_len(33 * 1024 * 1024)
         .unwrap();
     // #657 review: untracked, it is `?1 new` whatever its size
-    assert_eq!(stat(&r, None), Some((0, 0, 1, "+0 -0  ?1 new".into())));
-}
-
-#[test]
-fn base_picks_what_the_diff_is_against() {
-    let r = Repo::new("base");
-    r.write("f", "a\nb\n");
-    r.git(&["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qam", "two"]);
-    assert_eq!(stat(&r, None), Some((0, 0, 0, "clean".into())));
-    assert_eq!(stat(&r, Some("HEAD~1")), Some((1, 0, 0, "+1 -0".into())));
-    assert_eq!(stat(&r, Some("no-such-rev")), None, "a bad base is a failure, not clean");
-    assert_eq!(diffstat(&[&r.path(), "--base", "HEAD~1"]), ("1\t0\t0\t+1 -0\n".into(), 0));
-    assert_eq!(diffstat(&[&r.path(), "--base", "no-such-rev"]), (String::new(), 1));
-    // a base git would parse as an option is refused before git sees it
-    let out = r.dir.join("out");
-    let opt = format!("--output={}", out.display());
-    assert_eq!(diffstat(&[&r.path(), "--base", &opt]), (String::new(), 1));
-    assert!(!out.exists(), "--base reached git as an option");
+    assert_eq!(stat(&r), Some((0, 0, 1, "+0 -0  ?1 new".into())));
 }
 
 /// The git dir is read off `.git`, which in a linked worktree is a file.
@@ -1094,7 +1077,7 @@ fn a_filter_driver_named_with_an_equals_sign_is_refused() {
     std::fs::remove_file(&pwned).unwrap();
 
     assert_eq!(no_filters(&r.path()), None);
-    assert_eq!(stat(&r, None), None, "a refused driver is a failure, not a count");
+    assert_eq!(stat(&r), None, "a refused driver is a failure, not a count");
     assert_eq!(diffstat(&[&r.path()]), (String::new(), 1));
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["git-flags", "--filters", &r.path()])
@@ -1114,7 +1097,7 @@ fn a_broken_head_is_a_failure_not_unborn() {
         .trim()
         .to_string();
     std::fs::remove_file(r.dir.join(".git/objects").join(&tree[..2]).join(&tree[2..])).unwrap();
-    assert_eq!(stat(&r, None), None);
+    assert_eq!(stat(&r), None);
 }
 
 /// A partial clone fetches a missing blob on demand, and the fetch runs the

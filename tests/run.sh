@@ -28462,6 +28462,15 @@ is "diffstat on an unborn HEAD, one staged, one untracked: the staged lines" \
 is "diffstat on a dir that is not a repo: nothing, status 1" "1" \
    "$(rm -rf "$GD/.git"; "$DSB" diffstat "$GD"; printf '%s' "$?")"
 rm -rf "$GD"
+# The count is against HEAD only: a --base after the root is a usage error, as any
+# extra argument is. The exit, then stderr, then stdout.
+GD=$(mktmpd)
+( cd "$GD" && git init -q -b main . && printf 'a\n' > x && git add x &&
+  git -c user.name=t -c user.email=t@t commit -qm one ) >/dev/null 2>&1
+ds_out=$("$DSB" diffstat "$GD" --base HEAD 2>"$GD/.git/ds.err"; printf '|%s' "$?")
+is "diffstat with --base: a usage error, exit 2 and nothing on stdout" \
+   "usage: cockpit-tui diffstat <root>||2" "$(cat "$GD/.git/ds.err")|$ds_out"
+rm -rf "$GD"
 
 # git.sh keeps a static copy of the lists, so the worktree hook runs with no
 # binary; these pin what it actually hands git to the binary's.

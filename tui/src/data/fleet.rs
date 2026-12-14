@@ -82,7 +82,7 @@ pub enum Landing {
 /// The diff stat of the repo at `root`: the row's `±` string, empty when
 /// git failed.
 pub fn stat_of(root: &str, gitdir: &str) -> String {
-    tree_stat(root, gitdir, None).map(|s| s.3).unwrap_or_default()
+    tree_stat(root, gitdir).map(|s| s.3).unwrap_or_default()
 }
 
 /// What one scan found, and how many diff scans it took to find it.
