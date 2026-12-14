@@ -32719,6 +32719,23 @@ printf '{"hook_event_name":"TeammateIdle","session_id":"%s","agent_id":"a1"}\n' 
     "$DIR/scripts/agent-state" sub-idle >/dev/null 2>&1
 is "a TeammateIdle wake writes no own part: the agent view mark and a stale @cockpit_fg stay (#2112)" \
     "running|1|5" "$(tmux show-option -pqv -t "$SSP" @panestate)|$(ss_opt agentview)|$(ss_opt fg)"
+# #2112: the own part's scrub note, through the hook's own reading of the env scrub. With the scrub
+# on and no config dir, a prompt writes the scrub's message into an empty @cockpit_poll_err and
+# marks the pane unseen. With it off, the next prompt takes that message back and unsets the mark.
+ssperr=$(tmux show-option -gqv @cockpit_poll_err)
+tmux set-option -gu @cockpit_poll_err \; set-option -pu -t "$SSP" @cockpit_cfg_unseen
+ssmsg=$(. "$DIR/scripts/lib/hook.sh" && printf '%s' "$SCRUB_MSG")
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' $SSU1 |
+    env -u CLAUDE_CONFIG_DIR HOME="$SSH" TMUX="$SSTM" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
+    "$DIR/scripts/agent-state" session "$SSP" >/dev/null 2>&1
+is "a prompt under the env scrub with no config dir writes the scrub's note and marks the pane unseen (#2112)" \
+    "1|$ssmsg" "$(ss_opt cfg_unseen)|$(tmux show-option -gqv @cockpit_poll_err)"
+printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' $SSU1 |
+    env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB HOME="$SSH" TMUX="$SSTM" \
+    "$DIR/scripts/agent-state" session "$SSP" >/dev/null 2>&1
+is "and a prompt with the scrub off takes the scrub's note back and unsets the mark (#2112)" \
+    "|" "$(ss_opt cfg_unseen)|$(tmux show-option -gqv @cockpit_poll_err)"
+if [ -n "$ssperr" ]; then tmux set-option -g @cockpit_poll_err "$ssperr"; fi
 # the recorded dir set the server's @cockpit_cfg_any: it goes back as it was
 if [ -n "$ssany" ]; then tmux set-option -g @cockpit_cfg_any "$ssany"; else tmux set-option -gu @cockpit_cfg_any; fi
 tmux kill-pane -t "$SSP" >/dev/null 2>&1

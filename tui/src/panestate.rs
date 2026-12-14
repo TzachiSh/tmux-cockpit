@@ -369,8 +369,8 @@ pub enum Config {
     None,
     /// A dir that can be recorded.
     Dir(String),
-    /// A dir with a control character, which would split the sweep's rows (lib/hook.sh's
-    /// cfg_arg), or one that is not UTF-8, which no tmux argument here can carry. Not recorded, and
+    /// A dir with a control character, a byte 0x00-0x1F or 0x7F as lib/hook.sh's cfg_arg reads it
+    /// under the C locale, which would split the sweep's rows, or one that is not UTF-8, which no tmux argument here can carry. Not recorded, and
     /// CFG_BAD is said. agent-state records a dir that is not UTF-8 as its bytes: a known
     /// difference, tracked in #2401.
     Bad,
@@ -390,7 +390,7 @@ impl Own {
     pub fn from_env(config: Option<&std::ffi::OsStr>, scrub: Option<&std::ffi::OsStr>) -> Own {
         let config = match config.filter(|c| !c.is_empty()).map(|c| c.to_str()) {
             None => Config::None,
-            Some(Some(d)) if !d.chars().any(char::is_control) => Config::Dir(d.to_string()),
+            Some(Some(d)) if !d.bytes().any(|b| b < 0x20 || b == 0x7f) => Config::Dir(d.to_string()),
             Some(_) => Config::Bad,
         };
         let scrub = scrub.and_then(|s| s.to_str()).is_some_and(|s| {
@@ -475,14 +475,14 @@ fn owns(r: Req) -> bool {
 }
 
 /// The hook's state call for its own pane (#2112): [`own_part`], then [`request_call`] for `r` with
-/// `@cockpit_fg` set to `now` inside the guard, as each state change refreshes it. With no clock,
-/// agent-state's second that no job starts after.
-pub fn own_call(pane: &str, r: Req, now: Option<u64>, own: &Own) -> Vec<String> {
-    let n = now.unwrap_or(9_999_999_999);
-    let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {n}");
-    own_part(pane, &own.config, own.scrub, n)
+/// `@cockpit_fg` set to `now` inside the guard, as each state change refreshes it. `now` is the
+/// dispatch's second, which a clock before 1970 has already made the verb's error
+/// (crate::hook::dispatch's now_of), so there is no second to stand in for it.
+pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
+    let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
+    own_part(pane, &own.config, own.scrub, now)
         .into_iter()
-        .chain(call_with(pane, r, now, &fg))
+        .chain(call_with(pane, r, Some(now), &fg))
         .collect()
 }
 
@@ -585,10 +585,11 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for `r` on `pane` when there
 /// is one, as one tmux call (#2398), sent as [`send`] sends a request. With `own`, the hook's pane
-/// is its own, and a state that [`owns`] the pane's own part is [`own_call`]'s. A write tmux refuses ends the
+/// is its own, with the dispatch's second, and a state that [`owns`] the pane's own part is
+/// [`own_call`]'s. A write tmux refuses ends the
 /// list there, so a pane gone since the event is said once and gets no state. Nothing to send makes
 /// no call.
-pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option<u64>, own: Option<&Own>) -> Result<(), String> {
+pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<(), String> {
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
         if !argv.is_empty() {
@@ -601,7 +602,7 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option
             argv.push(";".into());
         }
         argv.extend(match own.filter(|_| owns(r)) {
-            Some(o) => own_call(pane, r, now, o),
+            Some((o, at)) => own_call(pane, r, at, o),
             None => request_call(pane, r, now),
         });
     }
@@ -933,8 +934,9 @@ mod tests {
         }
     }
 
-    /// #2112: the own part reads CLAUDE_CONFIG_DIR as agent-state does, empty as unset and a control
-    /// character or bytes that are not UTF-8 as a dir it cannot record, and the env scrub by
+    /// #2112: the own part reads CLAUDE_CONFIG_DIR as agent-state does, empty as unset, a control
+    /// byte of the C locale (0x00-0x1F, 0x7F) as a dir it cannot record and a C1 character or U+2028
+    /// as one it records, bytes that are not UTF-8 as Bad (#2401), and the env scrub by
     /// lib/hook.sh's scrub_on: 1, true, yes or on in any case, with its spaces trimmed.
     #[test]
     fn the_own_part_reads_the_config_dir_and_the_scrub_as_agent_state() {
@@ -945,6 +947,10 @@ mod tests {
         assert_eq!(cfg(Some(OsStr::new(""))), Config::None);
         assert_eq!(cfg(Some(OsStr::new("/c/x;"))), Config::Dir("/c/x;".into()));
         assert_eq!(cfg(Some(OsStr::new("/c/\tx"))), Config::Bad);
+        assert_eq!(cfg(Some(OsStr::new("/c/\u{7f}x"))), Config::Bad);
+        for d in ["/c/\u{85}x", "/c/\u{2028}x"] {
+            assert_eq!(cfg(Some(OsStr::new(d))), Config::Dir(d.into()), "{d:?}");
+        }
         assert_eq!(cfg(Some(OsStr::from_bytes(b"/c/\xffx"))), Config::Bad);
         let on = |v: &str| Own::from_env(None, Some(OsStr::new(v))).scrub;
         for v in ["1", "true", " YES ", "\tOn\n"] {
@@ -962,7 +968,7 @@ mod tests {
     #[test]
     fn the_own_call_puts_the_own_part_first_and_the_fg_refresh_inside_the_guard() {
         let own = own_part("%3", &Config::None, false, 7);
-        let c = own_call("%3", Req::Prompt, Some(7), &Own::default());
+        let c = own_call("%3", Req::Prompt, 7, &Own::default());
         assert_eq!(c[..own.len()], own[..]);
         let (rest, run) = (&c[own.len()..], request_call("%3", Req::Prompt, Some(7)));
         let fg = " ; set-option -pq -t %3 @cockpit_fg 7";

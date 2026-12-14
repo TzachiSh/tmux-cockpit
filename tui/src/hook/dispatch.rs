@@ -223,7 +223,7 @@ pub fn sub(
         wake = r.wake.then(|| root.join("wake"));
     }
     let sent = cx.pane.map_or(Ok(()), |pane| {
-        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some(env.own()))
+        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now)))
     });
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
     sent.and(poked)

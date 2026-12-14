@@ -137,6 +137,9 @@ poll_slot() { printf '@cockpit_poll_pid%s' "${1:+_$1}"; }    # <key>
 # cockpit_key_arg (#1795). fmt.sh is loaded only when the caller has not: agent-state has, so a
 # hook pays one builtin test and no second load, and hook.sh loaded alone still has it.
 cfg_arg() {                   # <dir>
+    # The control class is the C locale's, bytes 0x00-0x1F and 0x7F, whatever the user's locale,
+    # so the rule is one here and in cockpit-tui's own part (panestate's Own::from_env, #2112).
+    local LC_ALL=C
     case "$1" in *[[:cntrl:]]*) return 1 ;; esac
     # shellcheck source=fmt.sh
     declare -F cockpit_key_arg >/dev/null || . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1

@@ -152,7 +152,9 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
 /// from the pane's own session, byte for byte: the own part ahead of the guard (the agent view's
 /// mark, `@cockpit_fg` with the job marks, the config dir by tmux's `;` rule or its refusal, the
 /// scrub's note and `@cockpit_cfg_unseen`) and `@cockpit_fg`'s refresh inside it, for no dir, a dir,
-/// one that ends in `;`, one with a control character, and the scrub on with and without a dir.
+/// one that ends in `;`, one with a control character, one with a C1 character and one with U+2028,
+/// which the C locale's control class that cfg_arg reads leaves out, so both are recorded, and the
+/// scrub on with and without a dir.
 /// The second is the one agent-state wrote, within the run. Until S3 moves the last hook verb that
 /// writes the own part, this row holds the two copies equal, SCRUB_MSG and CFG_BAD with them (Q10).
 #[test]
@@ -163,6 +165,8 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
         (Some("/c/x"), None),
         (Some("/c/x;"), None),
         (Some("/c/\u{1}x"), None),
+        (Some("/c/\u{85}x"), None),
+        (Some("/c/\u{2028}x"), None),
         (None, Some(" On ")),
         (Some("/c/x"), Some("1")),
     ] {
@@ -175,7 +179,7 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
             .unwrap_or_else(|| panic!("no @cockpit_fg second for {config:?} {scrub:?}:\n{c:?}"));
         assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
         let own = Own::from_env(config.map(OsStr::new), scrub.map(OsStr::new));
-        assert_eq!(c, own_call("%1", Req::Running, Some(n), &own), "{config:?} {scrub:?}");
+        assert_eq!(c, own_call("%1", Req::Running, n, &own), "{config:?} {scrub:?}");
     }
 }
 
@@ -186,8 +190,8 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
 #[test]
 fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
     let raw = OsStr::from_bytes(b"/c/\xffx");
-    let c = own_call("%1", Req::Prompt, Some(7), &Own::from_env(Some(raw), None));
-    let bad = own_call("%1", Req::Prompt, Some(7), &Own::from_env(Some(OsStr::new("/c/\u{1}x")), None));
+    let c = own_call("%1", Req::Prompt, 7, &Own::from_env(Some(raw), None));
+    let bad = own_call("%1", Req::Prompt, 7, &Own::from_env(Some(OsStr::new("/c/\u{1}x")), None));
     assert_eq!(c, bad);
     let j = c.join(" ");
     let want = format!("set-option -pqu -t %1 @cockpit_cfg ; set-option -gq @cockpit_poll_err {CFG_BAD} ;");

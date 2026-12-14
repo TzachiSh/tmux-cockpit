@@ -98,7 +98,8 @@ fn verb_on(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Optio
 fn own_state(calls: &str, r: cockpit_tui::panestate::Req) -> String {
     let n = calls
         .split_once("@cockpit_fg ")
-        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .unwrap_or_else(|| panic!("the call writes no @cockpit_fg second: {calls}"));
     cockpit_tui::panestate::own_call("%5", r, n, &cockpit_tui::panestate::Own::default()).join(" ")
 }
 
