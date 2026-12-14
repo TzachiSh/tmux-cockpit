@@ -2652,7 +2652,14 @@ fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, St
     let f = fixture(name);
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
-    fake::stub_tmux(&stub, &format!("printf '%s\\n' \"$*\" >> '{}'\n", log.display()));
+    // the pane read rides in the switches' read under its key, which tmux prints with the fields
+    // after it, here empty as for a pane with no id (#2336)
+    let body = format!(
+        "printf '%s\\n' \"$*\" >> '{}'\n\
+         case \"$*\" in show-options*display-message*) printf 'read0\\037\\n' ;; esac\n",
+        log.display()
+    );
+    fake::stub_tmux(&stub, &body);
     let env = [
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
@@ -2808,10 +2815,13 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
 fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     let (code, calls, line, out) = routed("session-observe", "", "observe", WHOLE);
     assert_eq!((code, out.as_str()), (Some(0), ""));
+    // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
     assert!(
-        !calls.contains("@cockpit_session") && !calls.contains("@cockpit_dir_before"),
+        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
         "{calls}"
     );
+    let running = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Prompt, None).join(" ");
+    assert!(calls.ends_with(&format!("\n{running}\n")), "{calls}");
     let line = line.expect("a trace line for the drop");
     let want = serde_json::json!({"name": "session", "effects": [], "dropped": ["pane"], "switch": "observe"});
     assert_eq!(session_entry(&line), want);
@@ -2824,10 +2834,13 @@ fn a_cut_pane_read_is_a_fault_in_the_line_and_writes_nothing() {
     let (code, calls, line, out) = routed("session-cut", "", "", CUT);
     assert_eq!((code, out.as_str()), (Some(0), ""));
     assert!(calls.contains("display-message -p -t %5 "), "the read: {calls}");
+    // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
     assert!(
-        !calls.contains("@cockpit_session") && !calls.contains("@cockpit_dir_before"),
+        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
         "{calls}"
     );
+    let running = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Prompt, None).join(" ");
+    assert!(calls.ends_with(&format!("\n{running}\n")), "{calls}");
     let line = line.expect("a trace line for the fault");
     let want = serde_json::json!({"name": "session", "effects": [], "dropped": [], "fault": {"kind": "error"}});
     assert_eq!(session_entry(&line), want);
