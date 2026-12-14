@@ -619,10 +619,12 @@ mod tests {
     /// the input cut inside `tool_input`, past the file's member, still names it.
     #[test]
     fn a_file_tools_path_reads_and_survives_a_cut_inside_its_input() {
-        let file = |p: &str| match read(Verb::PostTool, p.as_bytes()).map(|e| e.body) {
-            Ok(Body::PostToolUse(PostToolUse { tool_input: Some(i), .. })) => (i.file_path, i.notebook_path),
-            other => panic!("no tool_input: {other:?}"),
-        };
+        fn file(p: &str) -> (Option<&str>, Option<&str>) {
+            match read(Verb::PostTool, p.as_bytes()).map(|e| e.body) {
+                Ok(Body::PostToolUse(PostToolUse { tool_input: Some(i), .. })) => (i.file_path, i.notebook_path),
+                other => panic!("no tool_input: {other:?}"),
+            }
+        }
         let head = r#"{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Write","tool_input":{"#;
         assert_eq!(
             file(&format!(r#"{head}"file_path":"/a/f","content":"x"}}}}"#)),

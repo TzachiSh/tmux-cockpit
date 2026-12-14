@@ -2877,9 +2877,9 @@ is "#2112: a sweep with no board, or one below TUI_MIN, says nothing and writes 
     "$lq_q / $lqrc|$(cat "$LQLOG")"
 unset lq_q lq_fix
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate done
-lqs notui '{"hook_event_name":"PreToolUse","tool_name":"Bash"}' "$LQP" running
+lqs notui '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' "$LQP" post-tool
 is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing" \
-    "$LQM running could not load scripts/lib/tui.sh, so the pane's state, the subagent log and the session's file list are unchanged|done" \
+    "$LQM post-tool could not load scripts/lib/tui.sh, so the pane's state, the subagent log and the session's file list are unchanged|done" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "" notify "$LQP"
 is "#2053: notify without lib/hook.sh says so" \
@@ -3375,9 +3375,9 @@ PS="cockpit-push-$$"; SOCKS="$SOCKS $PS"
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$PS" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 PSP=$("$TMUX_REAL" -L "$PS" list-panes -t t -F '#{pane_id}')
-pstrans() {                   # one real transition on this block's server
+pstrans() {                   # <words...>: one real transition on this block's server
     PATH="$SHIM:$PATH" TMUX="$SOCKDIR/$PS,0,0" "$DIR/scripts/agent-state" \
-        "$1" "$PSP" >/dev/null 2>&1
+        "$@" "$PSP" >/dev/null 2>&1
 }
 # Two stand-in boards: a bare waiter on each channel, as the board's own child is.
 "$TMUX_REAL" -L "$PS" set -g @cockpit_board_wake \
@@ -3387,7 +3387,7 @@ pstrans() {                   # one real transition on this block's server
 sleep 0.2
 # running, not done: needs-input is sticky and a done would fail the
 # transition's guard, so no transition would happen to push.
-pstrans running
+pstrans request running
 psgone() { local i; for i in $(seq 1 "$POLLS"); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1
     done; return 1
 }
@@ -3407,16 +3407,16 @@ SHIMEOF
 chmod +x "$PSC/tmux"
 pscount() { : > "$PSCLOG"; : > "$PSERR"
     PATH="$PSC:$PATH" TMUX="$SOCKDIR/$PS,0,0" "$DIR/scripts/agent-state" \
-        "$1" "$PSP" >/dev/null 2>"$PSERR"
+        "$@" "$PSP" >/dev/null 2>"$PSERR"
     wc -l < "$PSCLOG" | tr -d ' '; }
 is "a transition with boards listed still costs 1 tmux round-trip" "1" "$(pscount needs-input)"
 # No board is the common case and must cost nothing more.
 "$TMUX_REAL" -L "$PS" set -gu @cockpit_board_wake >/dev/null 2>&1
-is "with no board listed the transition still succeeds" "0" "$(pstrans running; echo $?)"
+is "with no board listed the transition still succeeds" "0" "$(pstrans request running; echo $?)"
 is "and still costs the same 1 round-trip" "1" "$(pscount needs-input)"
 is "and says nothing on the hook's stderr" "" "$(cat "$PSERR")"
 "$TMUX_REAL" -L "$PS" set -g @cockpit_board_wake '' >/dev/null 2>&1
-is "an empty list costs the same 1 round-trip" "1" "$(pscount running)"
+is "an empty list costs the same 1 round-trip" "1" "$(pscount request running)"
 is "and says nothing on the hook's stderr" "" "$(cat "$PSERR")"
 "$TMUX_REAL" -L "$PS" kill-server >/dev/null 2>&1
 fi
@@ -38390,10 +38390,10 @@ if need_tmux "agent-state config dir"; then :; else
 PE=$(mktmpd); PES="cockpit-pe-$$"; SOCKS="$SOCKS $PES"
 fresh_server -L "$PES" -f /dev/null -- -d -s t -x 80 -y 24 -c "$PE" 'sleep 300'
 PEP=$("$TMUX_REAL" -L "$PES" list-panes -t t -F '#{pane_id}')
-pe_hook() {                   # pe_hook [env...]: this pane's own session goes to running
-    printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}' |
+pe_hook() {                   # pe_hook [env...]: a failed tool, so its own session goes to running
+    printf '%s\n' '{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"Read","error":"x","is_interrupt":false}' |
         env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" TMUX_PANE="$PEP" \
-        COCKPIT_NO_AUTOSTART=1 "$DIR/scripts/agent-state" running >/dev/null 2>&1
+        COCKPIT_NO_AUTOSTART=1 "$DIR/scripts/agent-state" error >/dev/null 2>&1
 }
 pe_cfg() { "$TMUX_REAL" -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg; }
 pe_mark() {                   # pe_mark [env...]: mark_agentview for the pane, its start a no-op
