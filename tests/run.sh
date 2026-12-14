@@ -21845,6 +21845,50 @@ while IFS= read -r fp_pid; do
 done < <(cat "$FPD/slow.pids" 2>/dev/null)
 fi
 
+echo "== cockpit-tui board: a row names its repo beside the branch =="
+if need_tmux "the board's repo beside the branch"; then :; else
+# A board in a window of a private server with one agent pane in the repo rp, on main. At 90
+# columns the list has no detail panel and its cells have 23 cells of room: after "clean" there
+# is room for "rp⑂main". At 60 they have 13, so the repo goes and "⑂main" stays. Each row reads
+# the row line of the capture that matched.
+RB="cockpit-rb-$$"; SOCKS="$SOCKS $RB"; RBD=$(cd "$(mktmpd)" && pwd -P)
+git -C "$RBD" init -q -b main rp
+git -C "$RBD/rp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
+    commit -q --allow-empty -m one
+"$TMUX_REAL" -L "$RB" -f /dev/null new-session -d -s t -x 90 -y 30 -c "$RBD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+"$TMUX_REAL" -L "$RB" set -g window-size manual >/dev/null 2>&1
+rb_p=$("$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: -n alpha -c "$RBD/rp" \
+    'exec -a claude sleep 3600' 2>/dev/null)
+"$TMUX_REAL" -L "$RB" set -p -t "$rb_p" @panestate running >/dev/null 2>&1
+"$TMUX_REAL" -L "$RB" set -p -t "$rb_p" @cockpit_dir "$RBD/rp" >/dev/null 2>&1
+RBW=$("$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: -c "$RBD" \
+    "env XDG_STATE_HOME=$(tq "$RBD") COCKPIT_TMUX=$(tq "$TMUX_REAL -L $RB") \
+$(tq "$COCKPIT_TUI_BIN") board")
+"$TMUX_REAL" -L "$RB" resize-window -t "$RBW" -x 90 -y 30 >/dev/null 2>&1
+rb_cap() { "$TMUX_REAL" -L "$RB" capture-pane -p -J -t "$RBW" 2>/dev/null; }
+# until alpha's row line holds <text>; rb_line keeps the row line of the last capture read
+rb_until_row() {             # <text>
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        rb_line=$(rb_cap | sed -e 's/┃.*//' -e 's/┏.*//' -e 's/┗.*//' | grep -F alpha)
+        case $rb_line in *"$1"*) return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+if rb_until_row 'clean rp⑂main'; then
+    ok "a roomy row names its repo beside the branch: rp⑂main"
+else bad "a roomy row names its repo beside the branch: rp⑂main" "alpha … clean rp⑂main" "$rb_line"
+fi
+"$TMUX_REAL" -L "$RB" resize-window -t "$RBW" -x 60 -y 30 >/dev/null 2>&1
+if rb_until_row 'clean ⑂main'; then
+    ok "a narrow row drops the repo first, and keeps ⑂main"
+else bad "a narrow row drops the repo first, and keeps ⑂main" "alpha … clean ⑂main" "$rb_line"
+fi
+"$TMUX_REAL" -L "$RB" kill-server >/dev/null 2>&1
+fi
+
 echo "== prefix w: the board binds, off keeps stock, below 3.8 refuses, and one action line reaches one script =="
 # Every script cockpit.tmux names has to be in the tree. The fetch assertions
 # below write a stub over their copy, so a deleted scripts/tui-fetch would sail

@@ -204,7 +204,7 @@ fn no_subagents_no_badge() {
 fn the_badge_goes_before_the_stat_and_branch() {
     let mut p = badge_pane(1, 0, 0);
     (p.loc, p.pm) = ("api⑂main".into(), "+42 -7".into());
-    assert_eq!(extra(&p, &Theme::fixed(), 40), " ✦1 +42 -7 ⑂main");
+    assert_eq!(extra(&p, &Theme::fixed(), 40), " ✦1 +42 -7 api⑂main");
     assert_eq!(extra(&p, &Theme::fixed(), 6), " ✦1", "the stat drops first");
 }
 
@@ -243,7 +243,7 @@ fn the_badge_on_the_row_at_40_60_and_95() {
     let ps = mock();
     let th = Theme::fixed();
     let n = nav(&ps, "%3", &[], 12);
-    for (w, want) in [(40u16, "✦3"), (60, "✦2·1✕"), (95, "✦2·1✕ +42 -7 ⑂main")] {
+    for (w, want) in [(40u16, "✦3"), (60, "✦2·1✕"), (95, "✦2·1✕ +42 -7 api⑂main")] {
         let out = draw(w, 16, |f| board::render(f, f.area(), &list_view(&ps, &th, &n)));
         let row = lines(&out).into_iter().find(|l| l.contains("tests")).unwrap();
         assert!(row.contains(want), "{w}: {row}");
