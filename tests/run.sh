@@ -38357,6 +38357,19 @@ done
 pe_mark CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
 is "#1996: pe_mark: a pane marked bad that the scrub then hides is marked 1" "|1" \
    "$(pe_cfg)|$(pe_unseen)"
+# #2112: the control class is the C locale's whatever the hook's locale (cfg_unrecordable). Under
+# C.UTF-8, whose class holds C1, a dir holding U+0085 is recorded and the pane not marked. The
+# reads take -u, so tmux prints the dir's bytes rather than a stand-in for them.
+if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
+    PEC1="$PE/c"$'\xc2\x85'"x"
+    for pesite in pe_hook pe_mark; do
+        "$TMUX_REAL" -L "$PES" set-option -pu -t "$PEP" @cockpit_cfg \; \
+            set-option -pu -t "$PEP" @cockpit_cfg_unseen \; set-option -gu @cockpit_poll_err
+        $pesite LC_ALL=C.UTF-8 CLAUDE_CONFIG_DIR="$PEC1"
+        is "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112)" \
+           "$PEC1||" "$("$TMUX_REAL" -u -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg)|$(pe_unseen)|$(pe_err)"
+    done
+fi
 "$TMUX_REAL" -L "$PES" kill-server
 rm -rf "$PE"
 fi
@@ -38389,6 +38402,16 @@ is "no dir recorded: the sweep lists no pane's dir, and starts the default polle
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
 is "...a dir recorded: it lists them once" "1" "$(grep -c 'cockpit_cfg}' "$PFLOG")"
+# #2112: start_poller reads cfg_unrecordable's class too, the C locale's. Under C.UTF-8, whose
+# class holds C1, a recorded dir holding U+0085 still gets its own poller.
+if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
+    "$TMUX_REAL" -L "$PFS" set-option -p -t t @cockpit_cfg "$PF/c"$'\xc2\x85'"x"
+    : > "$PFLOG"
+    env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE LC_ALL=C.UTF-8 TMUX="$SOCKDIR/$PFS,0,0" \
+        PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
+    is "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112)" "1" \
+       "$(grep -c '^run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
+fi
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi

@@ -153,7 +153,7 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
 /// mark, `@cockpit_fg` with the job marks, the config dir by tmux's `;` rule or its refusal, the
 /// scrub's note and `@cockpit_cfg_unseen`) and `@cockpit_fg`'s refresh inside it, for no dir, a dir,
 /// one that ends in `;`, one with a control character, one with a C1 character and one with U+2028,
-/// which the C locale's control class that cfg_arg reads leaves out, so both are recorded, and the
+/// which the C locale's control class that cfg_unrecordable reads leaves out, so both are recorded, and the
 /// scrub on with and without a dir.
 /// The second is the one agent-state wrote, within the run. Until S3 moves the last hook verb that
 /// writes the own part, this row holds the two copies equal, SCRUB_MSG and CFG_BAD with them (Q10).
