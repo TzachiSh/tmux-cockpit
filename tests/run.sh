@@ -2621,6 +2621,7 @@ bqev() {                      # <event> <agent or empty> <tool>: a tool hook fro
     local ag='' st=running tail=''
     [ -n "$2" ] && ag="\"agent_id\":\"$2\","
     [ "$1" = PostToolUseFailure ] && st=error tail=',"error":"Exit code 1","is_interrupt":false'
+    [ "$1" = PreToolUse ] && st='pre-tool'
     bgst "$st" "{\"session_id\":\"s1\",$ag\"hook_event_name\":\"$1\",\"tool_name\":\"$3\",\
 \"tool_input\":{\"command\":\"ls\"}$tail}"; }
 bqis() { is "$1" "$2" "$(bgo @panestate)"; }
@@ -2643,6 +2644,28 @@ bqis "#1403: a SubagentStart leaves it waiting" needs-input
 # running, whose call_key keeps the ask as the plugin does.
 bqask ""; bgst running "$BQSA"
 bqis "#2112: an old SubagentStart line through agent-state running leaves a keyed ask waiting" needs-input
+# #2112: until install.sh --hooks strips it, an old PreToolUse line still runs agent-state running,
+# whose call_key keys the call by its agent as master's did, and so does pre-tool.
+bqpre() { printf '{"session_id":"s1","agent_id":"%s","hook_event_name":"PreToolUse","tool_name":"Read"}' "$1"; }
+bqask a1; bgst running "$(bqpre a2)"
+bqis "#2112: an old PreToolUse line through agent-state running leaves another agent's ask waiting" needs-input
+bqask a1; bgst running "$(bqpre a1)"
+bqis "#2112: and ends the asking agent's ask, as on master" running
+# #2112: a tool call's running writes the pane's own part: from a stale @cockpit_fg and an agent
+# view's mark, a fresh @cockpit_fg and no mark. pre-tool does it in cockpit-tui's hook, and
+# agent-state running still does it for PostToolUse and for an old PreToolUse line.
+bqown() {                     # <verb> <event> <tool> <tool_input>: the hook on a done pane, stale and marked
+    "$TMUX_REAL" -L "$BG" set -p -t "$BGP" @panestate done \; set -p -t "$BGP" @cockpit_fg 1000000000 \; \
+        set -p -t "$BGP" @cockpit_agentview 1 >/dev/null 2>&1
+    bgst "$1" "$(printf '{"session_id":"s1","hook_event_name":"%s","tool_name":"%s","tool_input":%s}' "$2" "$3" "$4")"
+    printf '%s|%s|%s' "$(bgo @panestate)" "$(bgo @cockpit_agentview)" \
+        "$([ "$(bgo @cockpit_fg)" -gt 1000000000 ] && echo fresh)"; }
+is "#2112: a PreToolUse through pre-tool writes the own part: a fresh @cockpit_fg, no agent view mark" \
+    "running||fresh" "$(bqown pre-tool PreToolUse Read '{}')"
+is "#2112: a PostToolUse Edit through agent-state running still writes it, as on master" \
+    "running||fresh" "$(bqown running PostToolUse Edit '{"file_path":"/x/f"}')"
+is "#2112: and so does an old PreToolUse line through agent-state running" \
+    "running||fresh" "$(bqown running PreToolUse Read '{}')"
 bqask ""; bqev PostToolUse "" Agent
 bqis "#1403: another tool's PostToolUse in the asking agent leaves it waiting" needs-input
 bqask a1; bqev PostToolUse "" Bash
@@ -2705,7 +2728,7 @@ is "#1489: the key and the text take a whole 128-byte tool name, after an 81-byt
 bqtask "" "$BQT129"
 is "#1489: a tool name past 128 bytes gives the ask no key and no text" "needs-input||" \
     "$(bgo @panestate)|$(bgo @panestate_ask)|$(bgo @panestate_msg)"
-unset -f bqask bqev bqis bqtask; unset BQSA BQIN BQNK BQPP BQLB BQA1 BQA2 BQAX
+unset -f bqask bqev bqis bqtask bqown bqpre; unset BQSA BQIN BQNK BQPP BQLB BQA1 BQA2 BQAX
 unset BQTO BQT128 BQT129 BQTA BQTB
 
 # Concurrent hooks: several report-back Stops and subagent tool calls at once.
@@ -2807,6 +2830,11 @@ is "#2053: sub-reconcile without lib/hook.sh says so" \
 lqs notui '{"session_id":"s1","agent_id":"a1","hook_event_name":"TeammateIdle"}' "" sub-idle
 is "#2112: sub-idle without lib/tui.sh says the pane's state is unchanged too" \
     "$LQM sub-idle could not load scripts/lib/tui.sh, so the subagent log and the pane's state are unchanged" \
+    "$(cat "$LQLOG")"
+# #2112: pre-tool writes the pane's state alone, so its words name that alone.
+lqs notui '{"session_id":"s1","hook_event_name":"PreToolUse"}' "" pre-tool
+is "#2112: pre-tool without lib/tui.sh says the pane's state is unchanged" \
+    "$LQM pre-tool could not load scripts/lib/tui.sh, so the pane's state is unchanged" \
     "$(cat "$LQLOG")"
 lq_no=1; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
 is "#2053: sweep without lib/hook.sh says so, and still exits 1 on a refused batch" \
@@ -3078,9 +3106,9 @@ SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
 SXP=$("$TMUX_REAL" -L "$SX" list-panes -t t -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_current_command}' \
     >/dev/null
-sxh() {                       # <verb> <fixture>: one hook, its recorded payload on stdin
+sxh() {                       # <verb> <fixture>: one hook, its recorded payload on stdin, from its pane
     HOME="$SXH" CLAUDE_CONFIG_DIR="$SXH/claude" XDG_STATE_HOME="$SXH/state" \
-        TMUX="$SOCKDIR/$SX,0,0" "$DIR/scripts/agent-state" "$1" "$SXP" \
+        TMUX="$SOCKDIR/$SX,0,0" TMUX_PANE="$SXP" "$DIR/scripts/agent-state" "$1" "$SXP" \
         < "$SXF/$2.json" >/dev/null 2>&1; }
 sxs() {                       # the pane's state, idle when it has none
     local s; s=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}')
@@ -3104,7 +3132,7 @@ while read -r sxf sxv sx1 sx2 sx3 sx4 sx5 <&3; do
 done 3<<'EOT'
 session-start                off         idle        idle        idle        idle        idle
 user-prompt                  session     running     running     running     running     running
-pre-tool-bash-background     running     running     running     running     running     running
+pre-tool-bash-background     pre-tool    running     running     running     running     running
 post-tool-bash-background    running     running     running     running     running     running
 permission-request           needs-input needs-input needs-input needs-input needs-input needs-input
 notify-permission            notify      needs-input needs-input needs-input needs-input needs-input
@@ -3134,7 +3162,7 @@ while read -r sxv sxf sxw <&3; do
     is "the background shell run, step $sxn $sxf" "$sxw" "$(sxs)"
 done 3<<'EOT'
 session user-prompt running
-running pre-tool-bash-background running
+pre-tool pre-tool-bash-background running
 running post-tool-bash-background running
 done stop-shell-running running
 notify notify-idle running
@@ -3164,7 +3192,7 @@ while read -r sxv sxf sxw <&3; do
 done 3<<'EOT'
 session user-prompt running
 done stop-subagent-running running
-running pre-tool-bash-background running
+pre-tool pre-tool-bash-background running
 notify notify-idle running
 EOT
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
@@ -9462,6 +9490,13 @@ lh_load "$LHD/alone"
 is "a Claude dir that holds a retired running line alone is named with it (#2112)" \
    "tmux-cockpit: $(lh_set alone) holds a retired cockpit hook: UserPromptSubmit agent-state running. $lh_run" \
    "$(lh_hint)"
+jq -n --arg c '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state running' \
+    '{hooks: {PreToolUse: [{matcher: "", hooks: [{type: "command", command: $c}]}]}}' > "$LHD/pre.json"
+lh_home pre "$LHD/pre.json"
+lh_load "$LHD/pre"
+is "a Claude dir that holds the retired PreToolUse running line alone is named with it (#2112)" \
+   "tmux-cockpit: $(lh_set pre) holds a retired cockpit hook: PreToolUse agent-state running. $lh_run" \
+   "$(lh_hint)"
 # A settings.json that is no object holds no hook, as --check's hooks row reads it (#2031), and
 # the read of retired lines walks it by the same rule (#2112).
 printf '[]\n' > "$LHD/arr.json"
@@ -12997,8 +13032,10 @@ HOME="$HKP" "$DIR/install.sh" --hooks >/dev/null 2>&1
 is "an upgrade leaves a review-gate --pretool entry in place (#1369)" "1" \
    "$(jq '[.hooks[][].hooks[].command | select(test("review-gate --pretool"))] | length' \
        "$HKP/.claude/settings.json")"
-is "and leaves agent-state running once, the user's Bash hook, and that entry's group" "1 1 3" \
+is "and strips the retired agent-state running, adds pre-tool once, keeps the user's Bash hook and that entry's group (#2112)" \
+   "0 1 1 3" \
    "$(jq -r '[ ([.hooks.PreToolUse[].hooks[].command | select(test("/scripts/agent-state running"))] | length),
+             ([.hooks.PreToolUse[].hooks[].command | select(test("/scripts/agent-state pre-tool$"))] | length),
              ([.hooks.PreToolUse[] | select(. == {matcher: "Bash", hooks: [{type: "command", command: "my-bash-guard"}]})] | length),
              (.hooks.PreToolUse | length) ] | join(" ")' "$HKP/.claude/settings.json")"
 before=$(cat "$HKP/.claude/settings.json")
@@ -36675,16 +36712,16 @@ jq '{hooks: .hooks}' "$DIR/tests/fixtures/hooks-pre-361.json" > "$SLU/.claude/se
 slucount() { jq -r --arg c \
         "$1" '[.. | strings | select(test("TMUX_COCKPIT_DIR.*/scripts/agent-state " + $c + "$"))] | length' "$SLU/.claude/settings.json"
 }
-sluall() { for c in running wake off sub-start sub-stop sub-idle sub-end; do slucount $c
+sluall() { for c in running wake off sub-start sub-stop sub-idle sub-end pre-tool; do slucount $c
     done | tr '\n' ' ' | sed 's/ $//'
 }
 is "master's hooks as the starting point: running, wake and off as shipped, no sub-* yet" \
-    "4 1 2 0 0 0 0" "$(sluall)"
+    "4 1 2 0 0 0 0 0" "$(sluall)"
 for i in 1 2; do env HOME="$SLU" XDG_BIN_HOME="$SLU/bin" "$DIR/install.sh" --hooks >/dev/null 2>&1
 done
-is "upgrading, twice: the retired wake and running lines go, the others hold, each sub-* added once (#2112)" \
-    "2 0 2 1 1 1 1" "$(sluall)"
-is "the running lines kept are PreToolUse's and PostToolUse's (#2112)" "PostToolUse PreToolUse" \
+is "upgrading, twice: the retired wake and running lines go, the others hold, each sub-* and pre-tool added once (#2112)" \
+    "1 0 2 1 1 1 1 1" "$(sluall)"
+is "the running line kept is PostToolUse's: PreToolUse's goes, a pre-tool in its place (#2112)" "PostToolUse" \
     "$(jq -r '[.hooks | to_entries[] | select(any(.value[].hooks[].command; test("/scripts/agent-state running$")))
         | .key] | sort | join(" ")' "$SLU/.claude/settings.json")"
 SLH=$(mktmpd); mkdir -p "$SLH/.claude"
@@ -36741,15 +36778,17 @@ jq -n --arg c "$SLWAKE" \
     '{hooks: {TeammateIdle: [{matcher: "", hooks: [{type: "command", command: $c}]}]}}' > "$SLH/.claude/settings.json"
 is "--check: a settings.json that holds the retired wake line alone has 0 merged and names it (#2112)" \
     "warn 0 cockpit hooks merged, retired: TeammateIdle agent-state wake install.sh --hooks" "$(slrow hooks)"
-# The running line is retired under UserPromptSubmit and SubagentStart alone: under PreToolUse it
-# still counts, so the walk keeps each hook's event.
+# The running line is retired under UserPromptSubmit, SubagentStart and PreToolUse alone: under
+# PostToolUse it still counts, so the walk keeps each hook's event.
 SLRUN='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state running'
 jq --arg c "$SLRUN" '.hooks.UserPromptSubmit += [{matcher: "", hooks: [{type: "command", command: $c}]}]
-    | .hooks.SubagentStart += [{matcher: "", hooks: [{type: "command", command: $c}]}]' \
+    | .hooks.SubagentStart += [{matcher: "", hooks: [{type: "command", command: $c}]}]
+    | .hooks.PreToolUse += [{matcher: "", hooks: [{type: "command", command: $c}]}]' \
     "$SLH/wired.json" > "$SLH/.claude/settings.json"
-is "--check: the retired running lines are named by event, PreToolUse's still counted (#2112)" \
-    "warn $slall cockpit hooks merged, retired: SubagentStart agent-state running, $(:
-    )UserPromptSubmit agent-state running re-run install.sh --hooks" "$(slrow hooks)"
+is "--check: the retired running lines are named by event, PostToolUse's still counted (#2112)" \
+    "warn $slall cockpit hooks merged, retired: PreToolUse agent-state running, $(:
+    )SubagentStart agent-state running, UserPromptSubmit agent-state running re-run install.sh --hooks" \
+    "$(slrow hooks)"
 unset SLRUN
 # --hooks strips it, under TeammateIdle and at cockpit's root alone: the user's own TeammateIdle
 # hook, and a lookalike wake at another root, stay.

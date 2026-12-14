@@ -1,7 +1,7 @@
-//! The payload a `sub-*` verb or `session` reads, typed (#2119, #2112): the head every event
-//! carries, the session, the event's name and the prompt so far, and one struct per event with the
-//! fields its verb reads. A sub verb picks the struct, and a payload that names another event is a
-//! fault ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events, and the
+//! The payload a `sub-*` verb, `pre-tool` or `session` reads, typed (#2119, #2112): the head every
+//! event carries, the session, the event's name and the prompt so far, and one struct per event with
+//! the fields its verb reads. A sub verb or `pre-tool` picks the struct, and a payload that names
+//! another event is a fault ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events, and the
 //! payload's own name picks the struct ([`session`]): one that names none of them is a fault.
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
@@ -12,6 +12,7 @@
 //! written.
 use super::Verb;
 use super::subs::{Members, plain_id};
+use crate::panestate::Caller;
 use serde::Deserialize;
 use serde::de::value::MapDeserializer;
 use serde::de::{self, Deserializer, Visitor};
@@ -45,6 +46,7 @@ pub enum Body<'a> {
     SubagentStart(SubagentStart<'a>),
     SubagentStop(SubagentStop<'a>),
     TeammateIdle(TeammateIdle<'a>),
+    PreToolUse(PreToolUse),
     PostToolUse(PostToolUse<'a>),
     Stop(Stop<'a>),
     SessionEnd,
@@ -60,6 +62,7 @@ pub enum Event {
     SubagentStart,
     SubagentStop,
     TeammateIdle,
+    PreToolUse,
     PostToolUse,
     Stop,
     SessionEnd,
@@ -75,6 +78,7 @@ impl Event {
             Event::SubagentStart => "SubagentStart",
             Event::SubagentStop => "SubagentStop",
             Event::TeammateIdle => "TeammateIdle",
+            Event::PreToolUse => "PreToolUse",
             Event::PostToolUse => "PostToolUse",
             Event::Stop => "Stop",
             Event::SessionEnd => "SessionEnd",
@@ -92,6 +96,7 @@ impl Body<'_> {
             Body::SubagentStart(_) => Event::SubagentStart,
             Body::SubagentStop(_) => Event::SubagentStop,
             Body::TeammateIdle(_) => Event::TeammateIdle,
+            Body::PreToolUse(_) => Event::PreToolUse,
             Body::PostToolUse(_) => Event::PostToolUse,
             Body::Stop(_) => Event::Stop,
             Body::SessionEnd => Event::SessionEnd,
@@ -142,6 +147,13 @@ pub struct SubagentStop<'a> {
 pub struct TeammateIdle<'a> {
     #[serde(borrow, deserialize_with = "id")]
     pub agent_id: Option<&'a str>,
+}
+
+/// PreToolUse, as `pre-tool` reads it: who calls the tool, which a waiting ask's key names (#1403).
+/// The caller is read from the walk ([`caller`]), not by serde.
+#[derive(Debug)]
+pub struct PreToolUse {
+    pub caller: Caller,
 }
 
 /// PostToolUse: its tool, which a grant's matcher reads ([`HookEvent::tool`]), and on TaskStop what
@@ -298,6 +310,7 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
         }),
         Verb::SubEnd => Body::SessionEnd,
         Verb::Session => session(&m, &head)?,
+        Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
     };
     Ok(HookEvent { head, body })
 }
@@ -329,6 +342,17 @@ fn session<'a>(m: &Members<'a>, head: &Head<'a>) -> Result<Body<'a>, String> {
             (None, Some(_)) => return Err("the payload's hook_event_name names no event".into()),
         },
     })
+}
+
+/// The caller a tool event's payload names by its own `agent_id` (#1403, #1487): the main thread
+/// with no such member, an agent for a plain id ([`plain_id`]), and refused for any other value,
+/// null too, as agent-state's agent_key reads the member's name. The walk reads the payload's own
+/// members alone, so a `tool_input` that holds an `agent_id` names no caller.
+fn caller(m: &Members) -> Caller {
+    match m.get("agent_id") {
+        None => Caller::Main,
+        Some(v) => plain_id(v).map_or(Caller::Refused, |a| Caller::Agent(a.to_string())),
+    }
 }
 
 #[cfg(test)]
@@ -403,6 +427,12 @@ mod tests {
             panic!("not a PostToolUse")
         };
         assert_eq!(t.tool_name, Some("Bash"));
+        let e = ev(
+            Verb::PreTool,
+            include_str!("../../../tests/fixtures/hook-payloads/pre-tool-bash-background.json"),
+        );
+        assert!(matches!(e.body, Body::PreToolUse(_)), "{e:?}");
+        assert_eq!(e.agrees(), Ok(()));
     }
 
     #[test]
@@ -514,6 +544,33 @@ mod tests {
         assert_eq!(
             read(Verb::Session, p(r#""Stop""#).as_bytes()).map(|_| ()),
             Err("the payload's hook_event_name is Stop, not SessionStart, UserPromptSubmit or CwdChanged".into())
+        );
+    }
+
+    /// #1403, #1487: `pre-tool`'s caller is the payload's own `agent_id`: the main thread with none,
+    /// an agent for a plain id, refused for any other value, null too. An `agent_id` inside
+    /// `tool_input` is no caller. A payload of another event is the verb's error, by
+    /// [`HookEvent::agrees`] (#2112).
+    #[test]
+    fn a_pre_tool_caller_is_its_own_agent_id_and_its_event_is_pre_tool_use() {
+        let long = format!("a{}-0123456789abcdef", "x".repeat(64));
+        let pre = |members: &str| {
+            let p = format!(r#"{{"hook_event_name":"PreToolUse","session_id":"s1"{members}}}"#);
+            match read(Verb::PreTool, p.as_bytes()).map(|e| e.body) {
+                Ok(Body::PreToolUse(e)) => e.caller,
+                other => panic!("not a PreToolUse: {other:?}"),
+            }
+        };
+        assert_eq!(pre(""), Caller::Main);
+        assert_eq!(pre(r#","tool_input":{"agent_id":"a1"}"#), Caller::Main);
+        assert_eq!(pre(r#","agent_id":"a1""#), Caller::Agent("a1".into()));
+        for v in [format!(r#""{long}""#), "null".into(), "7".into(), r#""../x""#.into()] {
+            assert_eq!(pre(&format!(r#","agent_id":{v}"#)), Caller::Refused, "{v}");
+        }
+        let post = ev(Verb::PreTool, r#"{"hook_event_name":"PostToolUse","session_id":"s1"}"#);
+        assert_eq!(
+            post.agrees(),
+            Err("the payload's hook_event_name is PostToolUse, not PreToolUse".into())
         );
     }
 

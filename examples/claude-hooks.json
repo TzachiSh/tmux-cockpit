@@ -16,7 +16,8 @@
     "",
     "TeammateIdle -> sub-idle also lifts a finished lead to running: an idle teammate's",
     "message wakes its lead with no hook of its own (#2112). UserPromptSubmit -> session",
-    "and SubagentStart -> sub-start also write running, as a turn or a subagent starts.",
+    "and SubagentStart -> sub-start also write running, as a turn or a subagent starts,",
+    "and PreToolUse -> pre-tool as a tool call starts.",
     "SessionStart -> off skips compact, so compaction keeps the pane's review marks.",
     "SessionStart and UserPromptSubmit -> session save the payload's session_id and",
     "transcript_path in pane options, so the transcript reader is right from turn 1.",
@@ -60,7 +61,7 @@
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state needs-input" } ] }
     ],
     "PreToolUse": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state running" } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state pre-tool" } ] }
     ],
     "PostToolUse": [
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state running" } ] },
