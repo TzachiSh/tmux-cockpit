@@ -4157,11 +4157,11 @@ Every failure is `None`.
 - `cockpit-tui git-flags` prints the fixed git safety flags, one word per line,
   without starting git. `git-flags --filters <dir>` prints the `-c` overrides
   that blank every filter driver `<dir>`'s config names.
-- `cockpit-tui diffstat <root> [--base <rev>]` prints
-  `<add>\t<del>\t<new>\t<pm>`, the board's diff count against `<rev>` (default
-  HEAD; an unborn HEAD counts the tree as new; `+a -d` are tracked lines only, as on the board). Exit 1 when `<root>` is not a
-  repo, git fails to read HEAD (no `--base`), the diff fails or the base starts
-  with `-`; 2 on a usage error.
+- `cockpit-tui diffstat <root>` prints `<add>\t<del>\t<new>\t<pm>`, the
+  board's diff count against HEAD (an unborn HEAD counts the tree as new; `+a -d`
+  are tracked lines only, as on the board). Exit 1 when `<root>` is not a repo,
+  git fails to read HEAD or the diff fails; 2 on a usage error, any argument
+  after `<root>` included.
 
 **Log format:** one line per event, `<unix_micros> <text>`, append-only, only
 when `COCKPIT_LOG` is set. The text is escaped as `layout::restore::escaped` escapes it: each

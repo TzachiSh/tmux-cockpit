@@ -70,7 +70,7 @@ impl Repo {
     }
 
     fn stat(&self) -> Option<(u64, u64, u64, String)> {
-        tree_stat(&self.dir(), &self.0.join(".git").display().to_string(), None)
+        tree_stat(&self.dir(), &self.0.join(".git").display().to_string())
     }
 
     /// The marker a planted clean filter touches.
@@ -200,7 +200,7 @@ fn stat_writing(tag: &str, write: impl Fn(&Path, &[u8]) -> io::Result<()>) -> Se
         write(p, b)
     };
     let gd = r.0.join(".git").display().to_string();
-    let got = catch_unwind(AssertUnwindSafe(|| tree_stat_with(&r.dir(), &gd, None, &rec)));
+    let got = catch_unwind(AssertUnwindSafe(|| tree_stat_with(&r.dir(), &gd, &rec)));
     (got.unwrap_or(Some((9, 9, 9, "panicked".into()))), seen.take(), r.marker().exists())
 }
 
@@ -333,15 +333,16 @@ fn the_sweep_names_what_it_removed_on_stderr() {
     assert_eq!(paths, [format!("{old:?}")]);
 }
 
-/// #1575: every read here drops git's stderr. A diffstat on a base the repo does not have fails
-/// in git, and the run exits 1 with nothing on its own stderr.
+/// #1575: every read here drops git's stderr. A diffstat on a repo whose index git cannot read
+/// fails in git, and the run exits 1 with nothing on its own stderr.
 #[test]
 fn a_failed_git_read_prints_nothing_on_stderr() {
     let r = Repo::new("quiet");
     r.commit("a.txt", "a\n", "first");
+    std::fs::write(r.0.join(".git/index"), "garbage").unwrap();
     let tmp = Repo::plain("quiet-tmp");
     let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .args(["diffstat", &r.dir(), "--base", "nosuchrev"])
+        .args(["diffstat", &r.dir()])
         .env("TMPDIR", &tmp.0)
         .output()
         .unwrap();

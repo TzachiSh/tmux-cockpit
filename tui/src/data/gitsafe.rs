@@ -534,14 +534,15 @@ fn scratch_name(name: &str) -> bool {
         .is_some_and(|(pid, tail)| all(pid, u8::is_ascii_digit) && all(tail, u8::is_ascii_hexdigit))
 }
 
-/// Lines added, deleted, files new against the base, and the board's `±` string.
+/// Lines added, deleted, files new against HEAD, and the board's `±` string.
 pub type Stat = (u64, u64, u64, String);
 
 /// tmux-review's `tree_diff`, so `prefix r` and the board agree. The index copy
 /// keeps its mtime, or git's racy check trusts a same-second edit as clean.
-/// `base` None is HEAD; None back means git failed (a bad base, not a repo).
-pub fn tree_stat(root: &str, gitdir: &str, base: Option<&str>) -> Option<Stat> {
-    tree_stat_with(root, gitdir, base, &write_new)
+/// The count is against HEAD; None back means git failed (not a repo, a HEAD git
+/// could not read).
+pub fn tree_stat(root: &str, gitdir: &str) -> Option<Stat> {
+    tree_stat_with(root, gitdir, &write_new)
 }
 
 /// A file at `p` holding `bytes`, never one that was already there.
@@ -552,15 +553,7 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// [`tree_stat`] with the excludes file written by `write_excludes`: a test
 /// makes that one write fail, or panic, and nothing else.
 #[doc(hidden)]
-pub fn tree_stat_with(
-    root: &str,
-    gitdir: &str,
-    base: Option<&str>,
-    write_excludes: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
-) -> Option<Stat> {
-    if base.is_some_and(|b| b.starts_with('-')) {
-        return None; // git would read it as an option: `--output=<file>` writes
-    }
+pub fn tree_stat_with(root: &str, gitdir: &str, write_excludes: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>) -> Option<Stat> {
     let filters = no_filters(root)?;
     // -m re-hashes a touched tracked file, and hashing runs its clean filter
     let listed = git(root, &filters, None, &["ls-files", "-o", "-m", "--exclude-standard", "-z"]);
@@ -623,20 +616,17 @@ pub fn tree_stat_with(
         (code == Some(0), out)
     };
     // a HEAD git failed to read is no unborn tree: no count, as a failed diff (#2277)
-    let unborn = match base {
-        Some(_) => false,
-        None => match head(|a| Some(run_raw(root, &[], None, a))) {
-            Some(Head::Commit(_)) => false,
-            Some(Head::Unborn) => true,
-            _ => return None,
-        },
+    let unborn = match head(|a| Some(run_raw(root, &[], None, a))) {
+        Some(Head::Commit(_)) => false,
+        Some(Head::Unborn) => true,
+        _ => return None,
     };
     // An unborn tree has no commit to diff: the staged lines (the index against
     // nothing) and the worktree's change to them, both, every time (#657 review).
     let outs: Vec<(bool, Vec<u8>)> = if unborn {
         vec![diff(&[]), diff(&["--cached"])]
     } else {
-        vec![diff(&[base.unwrap_or("HEAD")])]
+        vec![diff(&["HEAD"])]
     };
     if outs.iter().any(|(ok, _)| !ok) {
         return None;
@@ -656,20 +646,12 @@ pub fn tree_stat_with(
     // (rename detection pairs it with the new name's intent-to-add copy), or
     // `git rm --cached` (the copy re-adds it unchanged, so no row shows at all)
     let mut gone: Vec<&[u8]> = vec![];
-    // `git rm --cached`: deleted from the real index against the base, and in the
+    // `git rm --cached`: deleted from the real index against HEAD, and in the
     // tree still, untracked; the intent-to-add copy hides it from the diff
     let (ok, dropped) = if unborn {
         (true, vec![])
     } else {
-        let args = [
-            "diff",
-            "--cached",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            "--diff-filter=D",
-            base.unwrap_or("HEAD"),
-        ];
+        let args = ["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D", "HEAD"];
         let (code, out) = run_raw(root, &filters, None, &args);
         (code == Some(0), out)
     };
@@ -699,7 +681,7 @@ pub fn tree_stat_with(
             del += num(d);
         }
     }
-    del += base_lines(root, &filters, base, unborn, &gone)?;
+    del += base_lines(root, &filters, unborn, &gone)?;
     drop(scratch);
     let new = untracked.len() as u64;
     if !rows && new == 0 && del == 0 && big.is_empty() {
@@ -712,11 +694,11 @@ pub fn tree_stat_with(
     Some((add, del, new, pm))
 }
 
-/// The lines `paths` held at `base` (HEAD when None): the empty tree diffed
+/// The lines `paths` held at HEAD, the diff's base: the empty tree diffed
 /// against it, so each path's lines are its additions. 0 in an unborn tree or
 /// with no paths, which is the usual case: these are only the files a plain `mv`
 /// or `git rm --cached` took out of the tracked tree.
-fn base_lines(root: &str, filters: &[String], base: Option<&str>, unborn: bool, paths: &[&[u8]]) -> Option<u64> {
+fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]]) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     if unborn || paths.is_empty() {
         return Some(0);
@@ -737,7 +719,7 @@ fn base_lines(root: &str, filters: &[String], base: Option<&str>, unborn: bool, 
     ]
     .map(OsString::from)
     .into();
-    args.extend([OsString::from(empty), OsString::from(base.unwrap_or("HEAD")), OsString::from("--")]);
+    args.extend([OsString::from(empty), OsString::from("HEAD"), OsString::from("--")]);
     // one pathspec matches a path once: sorted and deduped, no path sits in two batches
     let mut paths = paths.to_vec();
     paths.sort_unstable();
@@ -835,14 +817,13 @@ pub fn git_flags(args: &[String]) -> i32 {
     0
 }
 
-/// `cockpit-tui diffstat <root> [--base <rev>]`: `<add>\t<del>\t<new>\t<pm>`.
+/// `cockpit-tui diffstat <root>`: `<add>\t<del>\t<new>\t<pm>`, against HEAD.
 /// The git dir comes off `<root>/.git` itself (a dir, or a `gitdir:` file): no fork.
 pub fn diffstat(args: &[String]) -> i32 {
-    let (root, base) = match args {
-        [r] => (r, None),
-        [r, b, rev] if b == "--base" => (r, Some(rev.as_str())),
+    let root = match args {
+        [r] => r,
         _ => {
-            crate::out::err_line("usage: cockpit-tui diffstat <root> [--base <rev>]");
+            crate::out::err_line("usage: cockpit-tui diffstat <root>");
             return 2;
         }
     };
@@ -858,7 +839,7 @@ pub fn diffstat(args: &[String]) -> i32 {
         };
         Path::new(root).join(gd) // an absolute gitdir replaces root
     };
-    match tree_stat(root, &gitdir.to_string_lossy(), base) {
+    match tree_stat(root, &gitdir.to_string_lossy()) {
         Some((a, d, n, pm)) => {
             crate::out::line(format_args!("{a}\t{d}\t{n}\t{pm}"));
             0
@@ -1129,7 +1110,7 @@ mod tests {
 
         fn stat(&self) -> Option<Stat> {
             let root = self.0.display().to_string();
-            tree_stat(&root, &self.0.join(".git").display().to_string(), None)
+            tree_stat(&root, &self.0.join(".git").display().to_string())
         }
 
         /// What plain git says: deleted lines off `diff HEAD`, files off `ls-files -o`.
@@ -1175,7 +1156,7 @@ mod tests {
         let paths: Vec<&[u8]> = names.iter().map(|s| s.as_bytes()).collect();
         let root = r.0.display().to_string();
         let want = (FILES * (FILES + 1) / 2) as u64;
-        assert_eq!(base_lines(&root, &[], None, false, &paths), Some(want));
+        assert_eq!(base_lines(&root, &[], false, &paths), Some(want));
     }
 
     #[test]
