@@ -2981,17 +2981,22 @@ fn no_find_row_exceeds_the_area() {
     }
 }
 
-/// The extra cells as text: a worktree row's branch cell (#312).
-fn extra_in(th: &Theme, loc: &str, room: u16) -> String {
+/// The extra cells as text, of a row with that loc and `±` string (#312).
+fn extra_pm(th: &Theme, loc: &str, pm: &str, room: u16) -> String {
     let p = Pane {
         loc: loc.into(),
-        pm: "clean".into(),
+        pm: pm.into(),
         ..Pane::default()
     };
     board::row_extra(&p, th, room, &Default::default())
         .iter()
         .map(|s| s.content.to_string())
         .collect()
+}
+
+/// The extra cells as text, of a clean row with that loc.
+fn extra_in(th: &Theme, loc: &str, room: u16) -> String {
+    extra_pm(th, loc, "clean", room)
 }
 
 fn extra(loc: &str, room: u16) -> String {
@@ -3043,15 +3048,53 @@ fn a_pending_row_has_no_stat_cell() {
         cells.iter().map(|s| s.content.to_string()).collect()
     };
     assert_eq!(text(&pending("")), "");
-    assert_eq!(text(&pending("r⑂main")), " ⑂main");
+    assert_eq!(text(&pending("r⑂main")), " r⑂main");
 }
 
-/// With room, a worktree row names the repo, the branch and the worktree;
-/// a main checkout's row keeps its `⑂branch` alone.
+/// With room, a row names its repo beside the branch, and a worktree row its
+/// worktree too.
 #[test]
-fn a_roomy_worktree_row_names_repo_branch_and_worktree() {
+fn a_roomy_row_names_its_repo_beside_the_branch() {
     assert_eq!(extra("m⑂feat · wt w1", 40), " clean m⑂feat · wt w1");
-    assert_eq!(extra("api⑂main", 40), " clean ⑂main");
+    assert_eq!(extra("api⑂main", 40), " clean api⑂main");
+}
+
+/// A main checkout's row narrows as a worktree row does: the repo goes first, then the
+/// branch, whole; the stat stays to the last. `" +9 -2"` takes 6 of the room, and a cell
+/// needs one more than its width, for its leading space.
+#[test]
+fn a_narrowing_row_drops_its_repo_then_its_branch() {
+    let t = |room| extra_pm(&Theme::fixed(), "infra⑂main", "+9 -2", room);
+    assert_eq!(t(17), " +9 -2 infra⑂main", "everything");
+    assert_eq!(t(16), " +9 -2 ⑂main", "repo dropped");
+    assert_eq!(t(12), " +9 -2 ⑂main", "the branch's last room");
+    assert_eq!(t(11), " +9 -2", "branch dropped, whole");
+    assert_eq!(t(6), " +9 -2", "the stat's last room");
+    assert_eq!(t(5), "", "stat dropped");
+    let long = |room| extra_pm(&Theme::fixed(), "api⑂feat/rate-limit", "+42 -7", room);
+    assert_eq!(long(27), " +42 -7 api⑂feat/rate-limit");
+    assert_eq!(long(26), " +42 -7 ⑂feat/rate-limit", "the branch is not cut to keep the repo");
+    assert_eq!(long(23), " +42 -7", "nor cut to stay");
+}
+
+/// The repo, as the branch, is cut to 16 cells, and dropped whole past that.
+#[test]
+fn a_long_repo_is_cut_to_16_cells() {
+    assert_eq!(extra("tmux-cockpit-plugin⑂main", 28), " clean tmux-cockpit-pl…⑂main");
+    assert_eq!(extra("tmux-cockpit-plugin⑂main", 27), " clean ⑂main");
+}
+
+/// A pending row (no stat cell) and a git slow one both name the repo once rev-parse has
+/// answered, and drop it first.
+#[test]
+fn a_pending_or_git_slow_row_names_its_repo_with_room() {
+    let t = |pm, room| extra_pm(&Theme::fixed(), "r⑂main", pm, room);
+    assert_eq!(t("git pending", 7), " r⑂main");
+    assert_eq!(t("git pending", 6), " ⑂main");
+    assert_eq!(t("git pending", 5), "");
+    assert_eq!(t("git slow", 16), " git slow r⑂main");
+    assert_eq!(t("git slow", 15), " git slow ⑂main");
+    assert_eq!(t("git slow", 14), " git slow");
 }
 
 /// As the room shrinks: the repo goes first, then the worktree name is cut,
@@ -3075,9 +3118,12 @@ fn a_narrowing_worktree_row_drops_repo_then_worktree_then_branch() {
 fn an_ascii_detached_head_shows_one_at() {
     let mut th = Theme::fixed();
     th.g = Glyphs::ascii();
-    assert_eq!(extra_in(&th, "api⑂@1b94824", 40), " clean @1b94824");
-    assert_eq!(extra_in(&th, "api⑂main", 40), " clean @main");
-    assert_eq!(extra("api⑂@1b94824", 40), " clean ⑂@1b94824");
+    assert_eq!(extra_in(&th, "api⑂@1b94824", 40), " clean api@1b94824");
+    assert_eq!(extra_in(&th, "api⑂@1b94824", 18), " clean api@1b94824");
+    assert_eq!(extra_in(&th, "api⑂@1b94824", 17), " clean @1b94824");
+    assert_eq!(extra_in(&th, "api⑂main", 40), " clean api@main");
+    assert_eq!(extra("api⑂@1b94824", 19), " clean api⑂@1b94824");
+    assert_eq!(extra("api⑂@1b94824", 18), " clean ⑂@1b94824");
 }
 
 // ------------------------------------------- ended agents, kill a pane, resume (#301)

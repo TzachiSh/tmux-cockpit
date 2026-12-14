@@ -1212,12 +1212,12 @@ match out of all of them:
 │ / test▏                                                                                          │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 server         Do you want to run npm test?                +42 -7 ⑂feat/rate-limit 4m12s │
-│▎ 2 ●  1 tests          Bash: cargo test --workspace                +42 -7 ⑂feat/rate-limit 1m03s │
+│  1 ▲◆ 0 server        Do you want to run npm test?              +42 -7 api⑂feat/rate-limit 4m12s │
+│▎ 2 ●  1 tests         Bash: cargo test --workspace              +42 -7 api⑂feat/rate-limit 1m03s │
 │  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  3 ●  0 ui             Bash: pnpm test Board                         +120 -33 ?2 new ⑂main 3m40s◂│
+│  3 ●  0 ui             Bash: pnpm test Board                      +120 -33 ?2 new web⑂main 3m40s◂│
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│  4 ✓  1 eval             Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
+│  4 ✓  1 eval             Wrote eval/test_report.md                        +15 -4 ml⑂exp-40 2h05m │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear
 ```
@@ -1302,7 +1302,7 @@ nothing and says `no room for its subagent tree` for 2 seconds:
 ```
 │  ▾ api ────────────────────────────────────────────────────────────────────────────────── ▲1 ●2  │
 │▎ 1 ▲  0 server             Do you want to run npm test?                            no repo 4m12s │
-│  2 ●  1 tests           Bash: cargo test --workspace                    ✦2·1✕ +42 -7 ⑂main 1m03s │
+│  2 ●  1 tests          Bash: cargo test --workspace                  ✦2·1✕ +42 -7 api⑂main 1m03s │
 │     ├ ✓ 2 done                                                                                   │
 │     ├ ● Explore         find auth callers in src/auth                                12.4k 2m12s │
 │     ├ ✓ Explore         map callers                                                     9k 1m35s │
@@ -4920,15 +4920,18 @@ count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
 `no repo`, `unresolved`, or `git slow`, or blank while a folder's first scan is
 under 1 s old (#2363, below). `prefix r`'s review still diffs untracked files in
 full. The branch
-(`⑂name`, or `⑂@<short sha>` on a detached HEAD). The review mark stays in the
-row's leading column. A cell that does not fit is dropped with every cell to its
-right; the cells take at most a third of the width the name and message share,
-and leave the name 6 cells and the message 12, so a 40-column row may show none.
+cell is `repo⑂branch` (`repo⑂@<short sha>` on a detached HEAD), plus
+` · wt <name>` for a pane in a linked worktree (#312), the repo being the main
+checkout's. The review mark stays in the row's leading column. A cell that does
+not fit is dropped with every cell to its right; the cells take at most a third
+of the width the name and message share, and leave the name 6 cells and the
+message 12, so a 40-column row may show none.
 
-A pane in a linked worktree (#312) gets `repo⑂branch · wt <name>`, the repo
-being the main checkout's. As the row narrows the repo goes first, then the
-worktree name is cut (to at least one character) and then dropped, and the
-branch goes last. `--rows` and `--json` carry the same string as `loc`:
+As the row narrows the branch cell drops the repo first, then a worktree's name
+is cut (to at least one character) and then dropped, and the branch goes last,
+whole: neither the repo nor the branch is cut to fit, past a cap of 16 cells
+each. With the detail panel open the list is narrow, so most rows show
+`⑂branch` alone. `--rows` and `--json` carry the same string as `loc`:
 `repo⑂branch`, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
 the branch when HEAD is detached.
 

@@ -2264,10 +2264,10 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 /// is the leading column's). `room` is the width they may take, which
 /// `agent_row` sizes so the name and message keep at least 18 cells: 3 at 40
 /// columns, the narrow badge's. A cell that does not fit is dropped, with
-/// every cell to its right. A linked worktree's branch cell is
-/// `repo⑂branch · wt name` (#312) and narrows in steps: the repo goes, then
-/// the worktree name is cut to at least one character, then it goes, then the
-/// branch. Any other row's branch cell is `⑂branch`, and a row with no loc,
+/// every cell to its right. The branch cell is [`loc_cell`]'s: `repo⑂branch`,
+/// plus ` · wt name` in a linked worktree (#312), and it narrows in steps: the
+/// repo goes, then a worktree's name is cut to at least one character, then it
+/// goes, then the branch. A row with no loc,
 /// `no repo`, [`facts::UNRESOLVED`] (#2094), or [`facts::GIT_SLOW`] (#2363) while
 /// rev-parse has not answered, has none. A blank stat ([`facts::GIT_PENDING`], a
 /// first scan under `GIT_WAIT` old) takes no cell. The facts come off `Pane`,
@@ -2291,36 +2291,48 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
     } else {
         return out;
     };
-    let br = facts::branch(&p.loc);
-    if br.is_empty() {
-        return out;
-    }
-    let cell = format!("{}{}", branch_mark(g, br), g.trunc(br, 16));
-    let wt = facts::worktree(&p.loc);
-    let cell = if wt.is_empty() {
-        cell
-    } else {
-        let sep = format!(" {} wt ", g.dot);
-        let name = g.trunc(wt, 16);
-        let full = format!("{}{cell}{sep}{name}", g.trunc(facts::repo(&p.loc), 16));
-        let short = format!("{cell}{sep}{name}");
-        let fit = left.saturating_sub(1 + cell.width() + sep.width());
-        if fits(&full, left) {
-            full
-        } else if fits(&short, left) {
-            short
-        } else if fit > g.ellipsis.width() && g.trunc(wt, fit) != g.ellipsis {
-            // a cut keeps at least one character beside the ellipsis; a wide
-            // first character that cannot fit leaves only the ellipsis: drop it
-            format!("{cell}{sep}{}", g.trunc(wt, fit))
-        } else {
-            cell
-        }
-    };
-    if fits(&cell, left) {
+    if let Some(cell) = loc_cell(g, &p.loc, left) {
         out.push(Span::styled(format!(" {cell}"), Style::new().fg(th.label)));
     }
     out
+}
+
+/// The row's branch cell (#253, #312) in `left` cells, its leading space counted: the first
+/// of these that fits. `repo⑂branch`, plus ` · wt name` in a linked worktree; the same with
+/// the repo dropped; in a linked worktree, the name cut to at least one character; then
+/// `⑂branch` alone. None when not even that fits, or when `loc` names no branch. The repo,
+/// the branch and the worktree name are each cut to 16 cells first, and none is cut further
+/// but the worktree name.
+fn loc_cell(g: &Glyphs, loc: &str, left: usize) -> Option<String> {
+    let fits = |t: &str| t.width() < left;
+    let br = facts::branch(loc);
+    if br.is_empty() {
+        return None;
+    }
+    let cell = format!("{}{}", branch_mark(g, br), g.trunc(br, 16));
+    let wt = facts::worktree(loc);
+    let sep = format!(" {} wt ", g.dot);
+    let tail = if wt.is_empty() {
+        String::new()
+    } else {
+        format!("{sep}{}", g.trunc(wt, 16))
+    };
+    let full = format!("{}{cell}{tail}", g.trunc(facts::repo(loc), 16));
+    let short = format!("{cell}{tail}");
+    let fit = left.saturating_sub(1 + cell.width() + sep.width());
+    if fits(&full) {
+        Some(full)
+    } else if fits(&short) {
+        Some(short)
+    } else if !wt.is_empty() && fit > g.ellipsis.width() && g.trunc(wt, fit) != g.ellipsis {
+        // a cut keeps at least one character beside the ellipsis; a wide
+        // first character that cannot fit leaves only the ellipsis: drop it
+        Some(format!("{cell}{sep}{}", g.trunc(wt, fit)))
+    } else if fits(&cell) {
+        Some(cell)
+    } else {
+        None
+    }
 }
 
 /// #460: a viewer pane bound to a background job is named `→ <job>` in place of
