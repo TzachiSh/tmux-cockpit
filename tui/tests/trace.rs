@@ -50,7 +50,7 @@ fn trace_dir(f: &Fix) -> PathBuf {
 /// A clean SubagentStart line of [`SID`] at second `n`, which also takes `n` microseconds.
 fn line(n: u32) -> String {
     format!(
-        r#"{{"schema_version":2,"at":"2026-12-06T05:05:0{n}Z","session":"{HEX}","pane":"%5","event":"SubagentStart","cut":false,"us":{n},"tmux_calls":1,"plugins":[{{"name":"subagent-log","us":4,"effects":["subs"],"dropped":[]}}]}}"#
+        r#"{{"schema_version":3,"at":"2026-12-06T05:05:0{n}Z","session":"{HEX}","pane":"%5","event":"SubagentStart","cut":false,"us":{n},"tmux_calls":1,"plugins":[{{"name":"subagent-log","us":4,"effects":["subs"],"dropped":[]}}]}}"#
     )
 }
 
@@ -61,7 +61,7 @@ fn text(n: u32) -> String {
 
 /// A line with every optional column: a tool, a cut payload, a panic with its place and an observed
 /// plugin's drop.
-const FULL: &str = r#"{"schema_version":2,"at":"2026-12-06T05:05:09Z","session":"aaaaaaaa111142228333444444444444","event":"PostToolUse","tool":"TaskStop","cut":true,"us":9,"tmux_calls":0,"plugins":[{"name":"canary","us":38,"effects":[],"dropped":[],"fault":{"kind":"panic","at":"src/hook/plugins/canary.rs:29:9"}},{"name":"subagent-log","us":5,"effects":[],"dropped":["subs"],"switch":"observe"}]}"#;
+const FULL: &str = r#"{"schema_version":3,"at":"2026-12-06T05:05:09Z","session":"aaaaaaaa111142228333444444444444","event":"PostToolUse","tool":"TaskStop","cut":true,"us":9,"tmux_calls":0,"plugins":[{"name":"canary","us":38,"effects":[],"dropped":[],"fault":{"kind":"panic","at":"src/hook/plugins/canary.rs:29:9"}},{"name":"subagent-log","us":5,"effects":[],"dropped":["subs"],"switch":"observe"}]}"#;
 
 /// [`FULL`] as the reader prints it.
 const FULL_TEXT: &str = "2026-12-06T05:05:09Z\t-\tPostToolUse\tTaskStop\tcut\t9us\ttmux 0\tcanary 38us fault panic at src/hook/plugins/canary.rs:29:9; subagent-log 5us [observe] dropped subs\n";
@@ -261,9 +261,9 @@ fn a_missing_file_prints_nothing_says_so_and_exits_0() {
 #[test]
 fn a_line_of_another_version_or_not_json_is_skipped() {
     let f = fixture("skip");
-    let old = line(2).replace("\"schema_version\":2", "\"schema_version\":1");
+    let old = line(2).replace("\"schema_version\":3", "\"schema_version\":2");
     put(&trace_dir(&f), &format!("{SID}.jsonl"), &[line(1), old, "not json".into(), line(3)]);
-    let why = "cockpit-tui: trace: skipped 2 line(s) that are no trace line of schema_version 2\n";
+    let why = "cockpit-tui: trace: skipped 2 line(s) that are no trace line of schema_version 3\n";
     assert_eq!(trace(&f, &[SID]), (Some(0), format!("{}{}", text(1), text(3)), why.to_string()));
 }
 
@@ -324,7 +324,7 @@ fn another_argument_is_usage_2() {
 #[test]
 fn text_cleans_an_escape_a_tab_and_a_bidi_mark_in_each_field() {
     let f = fixture("clean");
-    let raw = r#"{"schema_version":2,"at":"2026-12-06T05:05:07Z","session":"aaaaaaaa111142228333444444444444","pane":"%5\u001b[2J\t\u202ex","event":"PostToolUse","tool":"Task\u001b]0;t\u0007\t\u202eStop","cut":false,"us":7,"tmux_calls":0,"plugins":[{"name":"can\u001b[31m\t\u202eary","us":3,"effects":[],"dropped":[],"fault":{"kind":"panic","at":"src/x.rs\u001b[0m\t\u202e:1:2"}}]}"#;
+    let raw = r#"{"schema_version":3,"at":"2026-12-06T05:05:07Z","session":"aaaaaaaa111142228333444444444444","pane":"%5\u001b[2J\t\u202ex","event":"PostToolUse","tool":"Task\u001b]0;t\u0007\t\u202eStop","cut":false,"us":7,"tmux_calls":0,"plugins":[{"name":"can\u001b[31m\t\u202eary","us":3,"effects":[],"dropped":[],"fault":{"kind":"panic","at":"src/x.rs\u001b[0m\t\u202e:1:2"}}]}"#;
     put(&trace_dir(&f), &format!("{SID}.jsonl"), &[raw.to_string()]);
     let want =
         "2026-12-06T05:05:07Z\t%5[2J x\tPostToolUse\tTask]0;t Stop\t-\t7us\ttmux 0\tcan[31m ary 3us fault panic at src/x.rs[0m :1:2\n";
@@ -523,7 +523,7 @@ fn otlp_an_unconvertible_time_is_skipped_and_counted() {
     let old = line(1).replace("2026-12-06T05:05:01Z", "1969-12-31T23:59:58Z");
     let d = trace_dir(&f);
     put(&d, &format!("{SID}.jsonl"), &[old.clone(), "not json".into(), line(2)]);
-    let skipped = "cockpit-tui: trace: skipped 1 line(s) that are no trace line of schema_version 2\n";
+    let skipped = "cockpit-tui: trace: skipped 1 line(s) that are no trace line of schema_version 3\n";
     let unheld = "cockpit-tui: trace: skipped 1 line(s) whose time or id OTLP cannot hold\n";
     let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
     assert_eq!((code, spans(&v).len(), err), (Some(0), 1, format!("{skipped}{unheld}")));

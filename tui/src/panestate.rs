@@ -5,7 +5,8 @@
 //! ([`recount()`]), and `cockpit-tui state sweep [SEQ]` writes every window's, session's and the
 //! fleet's ([`sweep()`]), each for scripts/agent-state's verb of the same name ([`main`]).
 //! `cockpit-tui state <verb> %N` is a request ([`request()`]), cockpit-event's and review-gate's
-//! through `agent-state request`.
+//! through `agent-state request`. The hook's pane-state plugin writes TeammateIdle's wake through
+//! the same send ([`send`], #2112).
 //!
 //! Every request, each of the eight verbs whether cockpit-event or review-gate sends it, comes from
 //! here, and so does the poller's call. scripts/agent-state builds the same call for the hook verbs
@@ -396,17 +397,25 @@ pub enum Sent {
     Nested,
 }
 
-/// The request `r` for `pane`: the gate ([`gated`]), then [`request_call`] sent, with the walk's
-/// words when it cannot read a process, and tmux's when it refuses the call or gives no answer.
+/// The request `r` for `pane`: the gate ([`gated`]), then [`send`]: the walk's words when it
+/// cannot read a process, and tmux's when it refuses the call or gives no answer.
 pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     let own = std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane);
     if !gated(own, crate::data::launch)? {
         return Ok(Sent::Nested);
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
-    tmux_write_said(&request_call(pane, r, now).iter().map(String::as_str).collect::<Vec<_>>())
-        .map_err(|e| format!("tmux refused the call: {e}"))?;
+    send(pane, r, now)?;
     Ok(Sent::Written)
+}
+
+/// [`request_call`] for `pane` sent, under `TMUX_WAIT` and `COCKPIT_READONLY`, with tmux's words
+/// when it refuses the call or gives no answer. A request ([`request()`]) and the pane-state
+/// plugin's write through the hook's dispatcher (#2112) both send their state here.
+pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
+    tmux_write_said(&request_call(pane, r, now).iter().map(String::as_str).collect::<Vec<_>>())
+        .map(|_| ())
+        .map_err(|e| format!("tmux refused the call: {e}"))
 }
 
 /// A request's exit for what it did: 0 when tmux took its call, 4 when a nested claude asked and

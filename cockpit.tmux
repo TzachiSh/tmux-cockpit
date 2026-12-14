@@ -627,7 +627,8 @@ fi
 # Claude Code's hooks, the last hint (#1740), only while no other holds the slot and only where
 # Claude Code is in use: claude_here, with CLAUDE_CONFIG_DIR as this server has it, else
 # ~/.claude. claude_hooks_read reads its settings.json against examples/claude-hooks.json as
-# install.sh --check's hooks row does, and the hint names what is not wired. Account folders
+# install.sh --check's hooks row does, and the hint names what is not wired, or else a line a
+# release retired that is still installed (#2112). Account folders
 # (~/.claude-<name>) are not read. A claudedir.sh that did not load says so in the same place.
 if [ -n "$load_hint" ]; then :
 elif ! declare -F claude_hooks_read >/dev/null; then
@@ -641,8 +642,11 @@ else
     lh_fix="Run $DIR/install.sh --hooks" lh_chk="$DIR/install.sh --check says why"
     case $ch_rc:${ch_n:-0} in
         0:0) lhint "tmux-cockpit: $ch_set has no cockpit hooks. $lh_fix" ;;
-        0:*) [ -z "$ch_lack" ] ||
-                 lhint "tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $lh_fix" ;;
+        0:*) if [ -n "$ch_lack" ]; then
+                 lhint "tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $lh_fix"
+             elif [ -n "$ch_old" ]; then
+                 lhint "tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $lh_fix"
+             fi ;;
         *) lhint "tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $lh_chk" ;;
     esac
 fi

@@ -72,8 +72,7 @@ timer.
 | `SubagentStart` | `running`, but never over an ask with a key: an Agent call beside the ask fires it while the ask waits (#1403) |
 | `SubagentStart` (2nd) | `sub-start` — appends the event to the session's subagent log (see [Subagent event log](#subagent-event-log)); no pane state |
 | `SubagentStop` | `sub-stop` — the same log; no pane state (see [Deliberately unwired](#deliberately-unwired)) |
-| `TeammateIdle` | `wake` — a teammate idling wakes its lead with no hook of its own; `done` → `running`, sticky states and a pending `◆` kept |
-| `TeammateIdle` (2nd) | `sub-idle` — the subagent log |
+| `TeammateIdle` | `sub-idle` — the subagent log, and the pane-state plugin's wake: a teammate idling wakes its lead with no hook of its own; `done` → `running`, sticky states and a pending `◆` kept (#2112) |
 | `PreToolUse` | `running` — marks the pane busy as a tool begins; over an ask with a key, only from the agent that asked (#1403) |
 | `Stop` | `done`, unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow: then no state changes (see [Background work](#background-work)). Either way `@cockpit_subs` takes the subagent count and `@cockpit_bg` the count of all four (see [Subagent count](#subagent-count)) |
 | `Stop` (2nd) | `sub-reconcile` — writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log; an agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
@@ -101,7 +100,7 @@ on every hook, so the message comes back each time until the install is fixed, a
 `hook_run`'s does. Some loads stay unsaid. `lib/fmt.sh` holds `hook_fault`, and
 `cockpit.tmux`'s own load stops on it. The `running` hooks' loads stay unsaid (#2051), and
 `done`'s fails open to `done` (#320). The scrub note's `lib/hook.sh` runs on every `running`,
-`done`, `off` and `wake` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
+`done` and `off` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
 In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the
@@ -293,11 +292,15 @@ Since #1331 a failed tool is `running`, and only a failed turn (`StopFailure`) i
 mid-turn per task-list item and flashed green while the agent kept working;
 `Stop` already covers every turn end.
 
-`TeammateIdle` IS wired, to `agent-state wake`. A teammate going idle posts an
+`TeammateIdle` IS wired, to `agent-state sub-idle`, whose pane-state plugin
+writes the wake (#2112). A teammate going idle posts an
 idle notification to its lead, and that message wakes an idle lead with no
 hook of its own, so the lead's pane sat on green `done` (and `◆ done` in the
-fleet) until its first tool call, 6 s on a live team. `wake` flips `done` (or
+fleet) until its first tool call, 6 s on a live team. The wake flips `done` (or
 no state) to `running` and leaves a blocked or errored lead exactly as it is.
+It writes none of the pane's own part, such as `@cockpit_fg`: the lead's next
+tool call's hook does. A state call tmux refuses or does not answer is shown on
+the client, as `hook_run` shows any failed hook verb.
 Measured with in-process teammates (the default); in split-pane team mode the
 hook lands on the teammate's own pane, so an idle teammate may read `running`
 until its next turn.
@@ -430,9 +433,11 @@ Badge semantics (owner decision, #336; the board draws them, #313):
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
 `agent-state sub-start|sub-stop|sub-idle|sub-end` (#361), which hand the payload to
-`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error,
-under the env scrub one read of the server's environment, and in a tmux pane cockpit-tui's one
-read of `@cockpit_trace` and the plugin switches (#2119). Each appends one line to
+`cockpit-tui hook` (#1621). They set no pane state but `sub-idle`'s wake (see
+[Deliberately unwired](#deliberately-unwired), #2112). They call no tmux but `hook_run`'s
+error, under the env scrub one read of the server's environment, and in a tmux pane
+cockpit-tui's one read of `@cockpit_trace` and the plugin switches (#2119) and `sub-idle`'s
+state call. Each appends one line to
 `$XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log` (`~/.local/state` if not absolute),
 `<epoch>\t<event>\t<agent_id>`
 with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log and any log

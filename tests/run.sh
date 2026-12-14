@@ -2212,16 +2212,7 @@ is "a failed turn ends red, not green" "error" "$(seq_ running running error don
 # running that clears the red is the tool's end, PostToolUse or PostToolUseFailure.
 is "approval clears red when the tool starts" "running" "$(seq_ needs-input running)"
 is "a clean run still ends green" "done" "$(seq_ running running done)"
-# TeammateIdle -> wake: a teammate's idle notification wakes the lead with no hook.
-is "a teammate idling wakes a finished lead" "running" "$(seq_ running done wake)"
-is "and a lead that never ran" "running" "$(seq_ wake)"
-is "but not one blocked on a prompt" "needs-input" "$(seq_ running needs-input wake)"
-is "nor one that errored" "error" "$(seq_ running error wake)"
-tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
-st wake "$PANE"
-is "and a pending review survives the wake" "pending" \
-    "$(tmux show-option -pqv -t "$PANE" @cockpit_review)"
-tmux set-option -pu -t "$PANE" @cockpit_review >/dev/null 2>&1
+# TeammateIdle's wake is the pane-state plugin's since #2112: its rows are in that block.
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
 fi
 
@@ -2807,6 +2798,11 @@ is "#2053: sub-start without lib/tui.sh says so, and writes no log" \
 lqs nohook '{"session_id":"s1","hook_event_name":"Stop","background_tasks":[]}' "" sub-reconcile
 is "#2053: sub-reconcile without lib/hook.sh says so" \
     "$LQM sub-reconcile could not load scripts/lib/hook.sh, so the subagent log is unchanged" \
+    "$(cat "$LQLOG")"
+# #2112: sub-idle's TeammateIdle also writes the pane's state, so its words name that too.
+lqs notui '{"session_id":"s1","agent_id":"a1","hook_event_name":"TeammateIdle"}' "" sub-idle
+is "#2112: sub-idle without lib/tui.sh says the pane's state is unchanged too" \
+    "$LQM sub-idle could not load scripts/lib/tui.sh, so the subagent log and the pane's state are unchanged" \
     "$(cat "$LQLOG")"
 lq_no=1; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
 is "#2053: sweep without lib/hook.sh says so, and still exits 1 on a refused batch" \
@@ -7650,11 +7646,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 7 (#2112).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 8 (#2112).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 7 (#2112).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 8 (#2112).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -7665,11 +7661,11 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.2 answers hook --abi 3, and the scripts call ABI 7 (#2112).
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 8 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.3 answers hook --abi 4, and the scripts call ABI 7 (#2112).
+# 0.8.3 answers hook --abi 4, and the scripts call ABI 8 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.3" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -7703,6 +7699,12 @@ dc_abi 5
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 5, before the trace, is a fail row (#2119)" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
+# A board at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is and each board built before #2112 moved
+# TeammateIdle's wake into the hook, refuses every hook verb of ABI 8: a fail row with the fix.
+dc_abi 7
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is, is a fail row (#2112)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
 unset dc_am
 unset dc_va
 unset -f dc_abi
@@ -9439,6 +9441,22 @@ lh_home lack "$LHD/lack.json"
 lh_load "$LHD/lack"
 is "a Claude dir without review-gate is named with Stop, the one-shot armed once (#1740)" \
    "tmux-cockpit: $(lh_set lack) lacks cockpit's hooks for: Stop. $lh_run|1" "$(lh_hint)|$(lh_hook)"
+# #2112: a line a release took out of the example, still installed, is named with the fix.
+jq --arg c '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state wake' \
+    '.hooks.TeammateIdle += [{matcher: "", hooks: [{type: "command", command: $c}]}]' \
+    "$DIR/examples/claude-hooks.json" > "$LHD/old.json"
+lh_home old "$LHD/old.json"
+lh_load "$LHD/old"
+is "a Claude dir that still holds the retired wake line is named with it (#2112)" \
+   "tmux-cockpit: $(lh_set old) holds a retired cockpit hook: TeammateIdle agent-state wake. $lh_run" \
+   "$(lh_hint)"
+# A settings.json that is no object holds no hook, as --check's hooks row reads it (#2031), and
+# the read of retired lines walks it by the same rule (#2112).
+printf '[]\n' > "$LHD/arr.json"
+lh_home arr "$LHD/arr.json"
+lh_load "$LHD/arr"
+is "a settings.json that is no object has no cockpit hooks, and no read fails (#2112)" \
+   "tmux-cockpit: $(lh_set arr) has no cockpit hooks. $lh_run" "$(lh_hint)"
 lh_home empty "$LHD/empty.json"
 lh_load "$LHD/empty"
 is "a Claude dir whose settings.json has no cockpit hook is named (#1740)" \
@@ -20015,7 +20033,7 @@ case "$tfout" in
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
 # Unpinned with no binary, the fetch asks for the floor's release. v0.8.4 answers hook ABI 5, and
-# the scripts call ABI 7 (#2112). The floor stays v0.8.4 until the release that carries 7.
+# the scripts call ABI 8 (#2112). The floor stays v0.8.4 until the release that carries 8.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.4, the floor"
@@ -36224,6 +36242,84 @@ for c in sub-start:SubagentStart sub-stop:SubagentStop sub-idle:TeammateIdle sub
 done
 is "none of the four commands calls tmux" "" "$(ls "$SLD/tmux-ran" 2>/dev/null)"
 
+echo "== pane-state: TeammateIdle lifts a finished lead to running through sub-idle (#2112) =="
+# An idle teammate's message wakes its lead with no hook of its own, so TeammateIdle lifts done, or
+# no state, to running, and keeps a pane that waits on a prompt or failed, and its review mark.
+# Since #2112 sub-idle's pane-state plugin writes it, in one guarded call, the request's own, and
+# agent-state has no wake verb. Each call is a TeammateIdle through sub-idle in the suite's pane,
+# with TMUX set so the hook knows it runs in one.
+if need_tmux "TeammateIdle's wake"; then :; else
+TWD=$(mktmpd)
+twi() {                       # [env...]: one TeammateIdle through sub-idle on $PANE, rc=N last
+    printf '{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","hook_event_name":"TeammateIdle","agent_id":"t1"}\n' |
+        env TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" XDG_STATE_HOME="$TWD/state" "$@" \
+        "$DIR/scripts/agent-state" sub-idle 2>&1
+    echo "rc=$?"
+}
+twi_seq() {                   # <states...>: the pane cleared, each state set, then the idle
+    tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
+    for x in "$@"; do st "$x" "$PANE"; done
+    twi >/dev/null; sv
+}
+is "#2112: a teammate idling wakes a finished lead" "running" "$(twi_seq running done)"
+is "#2112: and a lead that never ran" "running" "$(twi_seq)"
+is "#2112: but not one blocked on a prompt" "needs-input" "$(twi_seq running needs-input)"
+is "#2112: nor one that errored" "error" "$(twi_seq running error)"
+# The mark is set once the pane is done: agent-state running, the setup's first state, unsets it
+# as a turn starts, so the wake is the one call after it.
+tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
+st running "$PANE"; st done "$PANE"
+tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
+twi >/dev/null
+is "#2112: and a pending review survives the wake" "running|pending" \
+    "$(sv)|$(tmux show-option -pqv -t "$PANE" @cockpit_review)"
+tmux set-option -pu -t "$PANE" @cockpit_review >/dev/null 2>&1
+# The calls cockpit-tui makes, each by its command word: the switches' read and the state call.
+mkdir "$TWD/log" "$TWD/r" "$TWD/n"
+u_shim "$TWD/log/tmux" "$SHIM/tmux" "printf '%s\\n' \"\$1\" >> $(tq "$TWD/calls")"
+tmux set-option -p -t "$PANE" @panestate done >/dev/null 2>&1; : > "$TWD/calls"
+is "#2112: a TeammateIdle makes two tmux calls, the switches' read and the state call" \
+    "rc=0|show-options if-shell|running" \
+    "$(twi PATH="$TWD/log:$PATH")|$(tr '\n' ' ' < "$TWD/calls" | sed 's/ $//')|$(sv)"
+# Between a plugin update and install.sh --hooks the retired wake line still runs beside sub-idle.
+# agent-state has no wake verb: past the launch gate it meets no verb and exits 0, prints
+# nothing, calls no tmux and writes nothing. The event's state is sub-idle's, written once.
+tmux set-option -p -t "$PANE" @panestate done >/dev/null 2>&1; : > "$TWD/calls"
+twk=$(printf '{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","hook_event_name":"TeammateIdle"}\n' |
+    env PATH="$TWD/log:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" \
+    XDG_STATE_HOME="$TWD/state" "$DIR/scripts/agent-state" wake 2>&1; echo "rc=$?")
+is "#2112: a retired wake line exits 0, prints nothing, calls no tmux and leaves done" \
+    "rc=0||done" "$twk|$(cat "$TWD/calls")|$(sv)"
+twi PATH="$TWD/log:$PATH" >/dev/null
+is "#2112: ...and that TeammateIdle's sub-idle writes the wake once, in its one state call" \
+    "show-options if-shell|running" "$(tr '\n' ' ' < "$TWD/calls" | sed 's/ $//')|$(sv)"
+# A state call tmux refuses, or gives no answer to, fails the hook verb, and hook_run says it with
+# tmux's words. The subagent row is written by then, and agent-state exits 0.
+u_shim "$TWD/r/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && { echo 'refused here' >&2; exit 1; }
+[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$TWD/said")"
+u_shim "$TWD/n/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && sleep 3
+[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$TWD/said")"
+rm -rf "$TWD/state"; : > "$TWD/said"
+twr=$(twi PATH="$TWD/r:$PATH")
+case "$twr|$(cat "$TWD/said")|$(cut -f2- "$TWD/state/tmux-cockpit/subs/aaaaaaaa-1111-4222-8333-444444444444.log" 2>/dev/null)" in
+    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux refused the call: refused here|idle"*"t1")
+        ok "#2112: a state call tmux refuses is said, the subagent row lands, and agent-state exits 0" ;;
+    *) bad "#2112: a state call tmux refuses is said, the subagent row lands, and agent-state exits 0" \
+           "rc=0|display-message ... cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux refused the call: refused here|idle t1" \
+           "$twr|$(cat "$TWD/said")" ;;
+esac
+: > "$TWD/said"
+twr=$(twi PATH="$TWD/n:$PATH")
+case "$twr|$(cat "$TWD/said")" in
+    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux refused the call: tmux did not answer in 2 s")
+        ok "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" ;;
+    *) bad "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" \
+           "rc=0|display-message ... tmux refused the call: tmux did not answer in 2 s" "$twr|$(cat "$TWD/said")" ;;
+esac
+unset twk twr
+tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
+fi
+
 echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
 # The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout,
 # reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
@@ -36272,7 +36368,7 @@ is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing 
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
-# ABI 7, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 8, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"
@@ -36484,7 +36580,7 @@ slcmds() { jq -r '.hooks | to_entries[] | .key as $k | .value[].hooks[].command
         tr '\n' ' ' | sed 's/ $//'
     }
 is "the example wires each new command once, on its event, and keeps the old ones" \
-   "SessionEnd:off SessionEnd:sub-end SubagentStart:running SubagentStart:sub-start SubagentStop:sub-stop TeammateIdle:sub-idle TeammateIdle:wake" \
+   "SessionEnd:off SessionEnd:sub-end SubagentStart:running SubagentStart:sub-start SubagentStop:sub-stop TeammateIdle:sub-idle" \
    "$(slcmds "$SLEX" | tr ' ' '\n' |
        grep -E '^(SessionEnd|SubagentStart|SubagentStop|TeammateIdle):' | tr '\n' ' ' |
        sed 's/ $//')"
@@ -36504,7 +36600,8 @@ is "master's hooks as the starting point: running, wake and off as shipped, no s
     "4 1 2 0 0 0 0" "$(sluall)"
 for i in 1 2; do env HOME="$SLU" XDG_BIN_HOME="$SLU/bin" "$DIR/install.sh" --hooks >/dev/null 2>&1
 done
-is "upgrading, twice: the old counts hold and each sub-* is added once" "4 1 2 1 1 1 1" "$(sluall)"
+is "upgrading, twice: the retired wake line goes, the other counts hold, each sub-* added once (#2112)" \
+    "4 0 2 1 1 1 1" "$(sluall)"
 SLH=$(mktmpd); mkdir -p "$SLH/.claude"
 cat > "$SLH/.claude/settings.json" <<'JSON'
 { "hooks": {
@@ -36546,6 +36643,32 @@ jq 'del(.. | objects | select((.command // "") | test("TMUX_COCKPIT_DIR.*/script
 is "--check: a lookalike sub-idle at another root leaves TeammateIdle lacking (#1740)" \
     "warn $((slall - 1)) cockpit hooks merged, none for: TeammateIdle re-run install.sh --hooks" \
     "$(slrow hooks)"
+# #2112: a line a release took out of the example, ours_jq's retired($e), still installed is named
+# in the hooks row, with the fix, and counts as no cockpit hook: the box counts as many as without
+# it. The list starts with TeammateIdle's agent-state wake.
+SLWAKE='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state wake'
+jq --arg c "$SLWAKE" '.hooks.TeammateIdle += [{matcher: "", hooks: [{type: "command", command: $c}]}]' \
+    "$SLH/wired.json" > "$SLH/.claude/settings.json"
+is "--check: a retired wake line still installed is named in the hooks row (#2112)" \
+    "warn $slall cockpit hooks merged, retired: TeammateIdle agent-state wake re-run install.sh --hooks" \
+    "$(slrow hooks)"
+jq -n --arg c "$SLWAKE" \
+    '{hooks: {TeammateIdle: [{matcher: "", hooks: [{type: "command", command: $c}]}]}}' > "$SLH/.claude/settings.json"
+is "--check: a settings.json that holds the retired wake line alone has 0 cockpit hooks merged (#2112)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+# --hooks strips it, under TeammateIdle and at cockpit's root alone: the user's own TeammateIdle
+# hook, and a lookalike wake at another root, stay.
+jq -n --arg c "$SLWAKE" '{hooks: {TeammateIdle: [
+    {matcher: "", hooks: [{type: "command", command: $c}]},
+    {matcher: "", hooks: [{type: "command", command: "my-own-idle"}]},
+    {matcher: "", hooks: [{type: "command", command: "/opt/x/scripts/agent-state wake"}]}]}}' \
+    > "$SLH/.claude/settings.json"
+slrun --hooks >/dev/null
+is "--hooks strips the retired wake line and keeps the user's TeammateIdle hooks and sub-idle (#2112)" \
+    "0 1 1 1" "$(slown wake) $(jq '[.. | strings | select(. == "my-own-idle")] | length' \
+        "$SLH/.claude/settings.json") $(jq '[.. | strings | select(. == "/opt/x/scripts/agent-state wake")] | length' \
+        "$SLH/.claude/settings.json") $(slown sub-idle)"
+unset SLWAKE
 jq '.hooks.Stop += [{hooks: [{type: "command", command: 7}]}]' "$SLH/wired.json" \
     > "$SLH/.claude/settings.json"
 # #2031: the hooks row skips a hook whose command is no string. A settings.json that jq cannot
@@ -36594,6 +36717,10 @@ is "--check: an entry that is no object leaves the hooks row's count (#2031)" \
 printf '[]\n' > "$SLSET"
 is "--check: a settings.json that is no object is a warn hooks row of 0 (#2031)" \
     "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+# #2112: --hooks, whose merge strips the retired lines, refuses that file as it did before the
+# strip: it says the merge failed and leaves the file as it was.
+is "--hooks on a settings.json that is no object says the merge failed and keeps it (#2112)" \
+    "1|[]" "$(slrun --hooks | grep -cxF "merge failed; $SLSET untouched")|$(cat "$SLSET")"
 rm -f "$SLSET"; ln -s "$SLH/nowhere.json" "$SLSET"
 is "--check: a settings.json link that leads nowhere is a fail hooks row that names it (#2031)" \
     "fail $slbad" "$(slrow hooks)"

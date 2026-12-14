@@ -237,7 +237,7 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     assert_eq!(
         calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake\n".repeat(2)
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state\n".repeat(2)
     );
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
@@ -262,7 +262,7 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
     for (stub, why) in [
         (
             ("STUB_FAIL", "1"),
-            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake: no server running on /zz",
+            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state: no server running on /zz",
         ),
         (("STUB_TRACE", "loud"), r#"@cockpit_trace is "loud": off, on or errors"#),
     ] {
@@ -289,7 +289,7 @@ fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     assert_eq!(
         calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake\n".repeat(2)
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state\n".repeat(2)
     );
     assert!(!state.join("tmux-cockpit/subs").exists(), "subagent-log ran");
 }
@@ -3015,4 +3015,112 @@ fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     assert_eq!(got, want, "then trace/");
     mode(&trace, 0o700);
     assert_eq!(hook::refused_dir(&root), None, "none refused");
+}
+
+/// #2112: a TeammateIdle of [`ROUTED`] through `sub-idle` in pane %5 when `pane`, its tmux a stub
+/// that logs each call, the switches' read by its name alone. It answers that read with
+/// `@cockpit_trace` `trace` and `@cockpit_plugin_pane-state` `switch`, each unset when empty.
+/// Under `refuse` it refuses the state call, an if-shell, as tmux refuses one for a pane that is
+/// gone. It gives the exit, stderr, the calls logged, the one trace line, and whether the subagent
+/// log holds the idle row.
+fn idled(
+    name: &str,
+    pane: bool,
+    trace: &str,
+    switch: &str,
+    refuse: bool,
+) -> (Option<i32>, String, String, Option<serde_json::Value>, bool) {
+    let f = fixture(name);
+    let d = f.0.display();
+    let body = format!(
+        "case $1 in\n\
+         show-options)\n\
+         echo show-options >> '{d}/calls'\n\
+         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
+         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\n' \"$STUB_SWITCH\" ;;\n\
+         if-shell)\n\
+         printf '%s\\n' \"$*\" >> '{d}/calls'\n\
+         [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
+         *) printf '%s\\n' \"$1\" >> '{d}/calls' ;;\n\
+         esac\n"
+    );
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let stub = f.0.join("stub-tmux");
+    fake::stub_tmux(&stub, &body);
+    let mut env = vec![
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("STUB_TRACE", trace),
+        ("STUB_SWITCH", switch),
+        ("STUB_REFUSE", if refuse { "1" } else { "" }),
+    ];
+    if pane {
+        env.extend([("TMUX", "/zz/default,1,0"), ("TMUX_PANE", "%5")]);
+    }
+    let state = f.0.join("state");
+    let p = format!(r#"{{"hook_event_name":"TeammateIdle","session_id":"{ROUTED}","agent_id":"a1"}}"#);
+    let (code, _, err) = verb_said(&state, "sub-idle", &p, &env);
+    let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
+    let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{ROUTED}.jsonl"))).ok();
+    let line: Option<serde_json::Value> = trace.map(|t| {
+        assert_eq!(t.lines().count(), 1, "{t}");
+        serde_json::from_str(&t).expect("a JSON line")
+    });
+    let subs = std::fs::read_to_string(state.join(format!("tmux-cockpit/subs/{ROUTED}.log"))).unwrap_or_default();
+    (code, err, calls, line, subs.contains("\tidle\ta1"))
+}
+
+/// The pane-state plugin's entry in `line`, its time left out.
+fn pane_state_entry(line: &serde_json::Value) -> serde_json::Value {
+    let plugins = line["plugins"].as_array().expect("a plugin list");
+    let mut e = plugins
+        .iter()
+        .find(|e| e["name"] == "pane-state")
+        .expect("the pane-state plugin's entry")
+        .clone();
+    e.as_object_mut().expect("an entry").remove("us");
+    e
+}
+
+/// #2112: a TeammateIdle through `sub-idle` in a tmux pane writes the wake with one guarded call,
+/// the request's own (`request_call`), after the switches' read and the subagent log's row. With
+/// `@cockpit_trace` `on` its line names pane, fleet and board for pane-state, and two tmux calls.
+#[test]
+fn a_teammate_idle_through_sub_idle_writes_the_wake_in_one_call() {
+    let (code, err, calls, line, row) = idled("idle-wake", true, "on", "", false);
+    assert_eq!((code, err.as_str(), row), (Some(0), "", true));
+    let wake = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Wake, None).join(" ");
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines, ["show-options", wake.as_str()], "{calls}");
+    let line = line.expect("a trace line");
+    let want = serde_json::json!({"name": "pane-state", "effects": ["pane", "fleet", "board"], "dropped": []});
+    assert_eq!((pane_state_entry(&line), &line["tmux_calls"]), (want, &serde_json::json!(2)));
+}
+
+/// #2112: out of a tmux pane the plugin plans nothing: no tmux call, the row still written, and
+/// under the default `errors` no line.
+#[test]
+fn a_teammate_idle_out_of_a_pane_writes_no_state_and_leaves_no_line() {
+    let (code, err, calls, line, row) = idled("idle-nopane", false, "", "", false);
+    assert_eq!((code, err.as_str(), calls.as_str(), line, row), (Some(0), "", "", None, true));
+}
+
+/// #2112: with `@cockpit_plugin_pane-state` `observe` the plugin runs and its state is dropped:
+/// no state call, and under the default `errors` the line names pane, fleet and board.
+#[test]
+fn an_observed_pane_state_writes_no_state_and_its_line_drops_all_three() {
+    let (code, _, calls, line, _) = idled("idle-observe", true, "", "observe", false);
+    assert_eq!(code, Some(0));
+    assert!(!calls.contains("if-shell"), "{calls}");
+    let line = line.expect("a trace line for the drop");
+    let want = serde_json::json!({"name": "pane-state", "effects": [], "dropped": ["pane", "fleet", "board"], "switch": "observe"});
+    assert_eq!(pane_state_entry(&line), want);
+}
+
+/// #2112: a state call tmux refuses fails the verb with tmux's words, after the subagent log's row
+/// is written, so hook_run shows it (check 3: a refusal is said).
+#[test]
+fn a_refused_state_call_fails_sub_idle_with_tmuxs_words_after_the_row() {
+    let (code, err, _, _, row) = idled("idle-refused", true, "", "", true);
+    let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
+    assert_eq!((code, err.as_str(), row), (Some(1), want, true));
 }

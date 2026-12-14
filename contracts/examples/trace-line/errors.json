@@ -31,6 +31,10 @@
     "keyword": "const",
     "at": "$.schema_version"
   },
+  "invalid-version-2.json": {
+    "keyword": "const",
+    "at": "$.schema_version"
+  },
   "invalid-no-session.json": {
     "keyword": "required",
     "at": "$"
