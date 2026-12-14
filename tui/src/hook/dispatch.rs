@@ -153,51 +153,58 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 }
 
 /// The work of a `sub-*` verb and of `session` once the payload types. In a tmux pane
-/// ([`Env::in_pane`]) it first reads the trace's mode and each plugin's switch with `read`
-/// ([`settings`]), and out of one the mode is `errors` and every switch `on`, with no read. Then
-/// `ev` goes through `plugins` ([`run`]), each pane read one tmux call
-/// ([`crate::data::tmux`]). The writes their grants allow and, after them, the trace line the
+/// ([`Env::in_pane`]) it first reads the trace's mode, each plugin's switch and the pane read of
+/// each plugin that holds a grant for the event and names one ([`Plugin::reads`]), all in the one
+/// call `read` makes ([`settings`], #2112). Out of one the mode is `errors` and every switch `on`,
+/// with no read. Then `ev` goes through `plugins` ([`run`]), each pane read answered from that
+/// call. The writes their grants allow and, after them, the trace line the
 /// mode asks for ([`trace::op`]) are made in the hook's folders ([`super::apply`]), and at
-/// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes are made,
-/// one tmux call each ([`crate::data::tmux_set`]), and one tmux refuses is dropped: the next hook
-/// writes again. A plugin's fault is in the trace line alone, and the verb is done (ruling 5 on
+/// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes and the
+/// state a grant kept go in one tmux call ([`crate::panestate::send_with`], #2398), and a call tmux
+/// refuses or does not answer is the verb's error, after the files and the line are written. A
+/// plugin's fault is in the trace line alone, and the verb is done (ruling 5 on
 /// #2119): with `off`, or a line that cannot be written, the fault leaves no sign. A read that
 /// fails, or names no mode or no switch, is the verb's error before any plugin runs, and nothing is
 /// written (ruling 7 on #2119). With no state folder the plugins still run and the pane writes are
 /// made, as they need no folder, and no file and no line is written (Q11 of #2112's S2 plan). A
 /// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
-/// When a grant kept a state, the pane writes are followed by its one guarded call on the pane
-/// ([`crate::panestate::send`], #2112), and a call tmux refuses or does not answer is the verb's
-/// error, after the files and the line are written. When a grant kept a wake, the writes are
-/// followed by a poke of the board's FIFOs in the root's `wake/` ([`crate::push::poke`], #2255),
-/// and a poke that fails is the verb's error too, after the state's. `start` is when the call
-/// began, before its payload read, and `cut` is whether that read stopped at its bound. The line's
-/// `tmux_calls` counts the pane writes and the state call it is written before.
+/// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
+/// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
+/// state's. `start` is when the call began, before its payload read, and `cut` is whether that read
+/// stopped at its bound. The line's `tmux_calls` counts the read and the one call of the pane
+/// writes and the state, which it is written before.
+#[allow(clippy::type_complexity)]
 pub fn sub(
     env: &Env,
     ev: &HookEvent,
     plugins: &[&dyn Plugin],
     start: Instant,
     cut: bool,
-    read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
 ) -> Result<(), String> {
     let now = now_of(super::clock())?;
-    let (mode, switches, mut tmux_calls) = if env.in_pane() {
-        let (mode, switches) = settings(plugins, read)?;
-        (mode, switches, 1u32)
+    let pane = env.tmux_pane();
+    let reads: Vec<&'static str> = match pane {
+        Some(_) => plugins
+            .iter()
+            .filter(|p| grant(**p, ev).is_some())
+            .filter_map(|p| p.reads())
+            .collect(),
+        None => Vec::new(),
+    };
+    let (mode, switches, answers, tmux_calls) = if env.in_pane() {
+        let (mode, switches, answers) = settings(plugins, pane, &reads, read)?;
+        (mode, switches, answers, 1u32)
     } else {
-        (Mode::Errors, vec![Switch::On; plugins.len()], 0u32)
+        (Mode::Errors, vec![Switch::On; plugins.len()], Vec::new(), 0u32)
     };
     let cx = Ctx {
         now,
-        pane: env.tmux_pane(),
+        pane,
         config: env.config(),
         said: None,
     };
-    let mut said = |pane: &str, format: &str| {
-        tmux_calls += 1;
-        crate::data::tmux(&["display-message", "-p", "-t", pane, format])
-    };
+    let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
     let mut wake = None;
     if let Some(root) = env.root() {
@@ -207,22 +214,16 @@ pub fn sub(
             now,
             cut,
             us: trace::micros(start.elapsed()),
-            tmux_calls: tmux_calls
-                .saturating_add(u32::try_from(r.tmux.len()).unwrap_or(u32::MAX))
-                .saturating_add(u32::from(r.state.is_some())),
+            tmux_calls: tmux_calls.saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.is_some()))),
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
         super::apply::apply(&root, &r.ops);
         wake = r.wake.then(|| root.join("wake"));
     }
-    for c in &r.tmux {
-        crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
-    }
-    let sent = r
-        .state
-        .zip(cx.pane)
-        .map_or(Ok(()), |(s, pane)| crate::panestate::send(pane, s, Some(now)));
+    let sent = cx
+        .pane
+        .map_or(Ok(()), |pane| crate::panestate::send_with(pane, &r.tmux, r.state, Some(now)));
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
     sent.and(poked)
 }
@@ -234,19 +235,26 @@ fn now_of(clock: Option<u64>) -> Result<u64, String> {
     clock.ok_or_else(|| "the clock is before 1970, so no plugin runs".to_string())
 }
 
-/// The trace's mode and each of `plugins`' switches, in their order, as `read` answers for the
-/// options it is handed: `@cockpit_trace`, then each plugin's ([`super::plugin::option`]). In the
-/// binary `read` is [`crate::data::global_options`], one tmux call, and its failure is in that
+/// The trace's mode, each of `plugins`' switches, in their order, and the answer to each of `reads`
+/// on `pane`, as `read` answers for the options it is handed, `@cockpit_trace`, then each plugin's
+/// ([`super::plugin::option`]), and for those reads. In the binary `read` is
+/// [`crate::data::options_and_reads`], one tmux call (#2112), and its failure is in that
 /// function's words. A value that names no mode or no switch is an error, and then no plugin runs
 /// (ruling 7 on #2119).
-fn settings(plugins: &[&dyn Plugin], read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>) -> Result<(Mode, Vec<Switch>), String> {
+#[allow(clippy::type_complexity)]
+fn settings(
+    plugins: &[&dyn Plugin],
+    pane: Option<&str>,
+    reads: &[&str],
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
+) -> Result<(Mode, Vec<Switch>, Vec<String>), String> {
     let options: Vec<String> = plugins.iter().map(|p| super::plugin::option(p.name())).collect();
     let mut names = vec![trace::OPTION];
     names.extend(options.iter().map(String::as_str));
-    let said = read(&names)?;
+    let (said, answers) = read(&names, pane, reads)?;
     let mode = trace::named(&said[0])?;
     let switches = plugins.iter().zip(&said[1..]).map(|(p, v)| super::plugin::switch(p.name(), v));
-    Ok((mode, switches.collect::<Result<_, _>>()?))
+    Ok((mode, switches.collect::<Result<_, _>>()?, answers))
 }
 
 #[cfg(test)]
@@ -349,16 +357,21 @@ mod tests {
         }
     }
 
+    /// What the one read answers: a value for each option, and an answer for each pane read.
+    type Said = Result<(Vec<String>, Vec<String>), String>;
+
     /// The read of a call out of a tmux pane, which makes none.
-    fn unread(_: &[&str]) -> Result<Vec<String>, String> {
+    fn unread(_: &[&str], _: Option<&str>, _: &[&str]) -> Said {
         unreachable!("a call out of a tmux pane reads no mode")
     }
 
-    /// A read that answers `said`, one value for each option it is handed, the trace's first.
-    fn says<'a>(said: &'a [&'a str]) -> impl FnOnce(&[&str]) -> Result<Vec<String>, String> + 'a {
-        move |names| {
+    /// A read that answers `said`, one value for each option it is handed, the trace's first, and
+    /// is asked for no pane read, as no test plugin names one.
+    fn says<'a>(said: &'a [&'a str]) -> impl FnOnce(&[&str], Option<&str>, &[&str]) -> Said + 'a {
+        move |names, _, reads| {
             assert_eq!(names.len(), said.len(), "{names:?}");
-            Ok(said.iter().map(|s| s.to_string()).collect())
+            assert!(reads.is_empty(), "{reads:?}");
+            Ok((said.iter().map(|s| s.to_string()).collect(), Vec::new()))
         }
     }
 
@@ -372,7 +385,7 @@ mod tests {
     }
 
     /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `opts` gives.
-    fn paned(dir: &Path, plugins: &[&dyn Plugin], opts: impl FnOnce(&[&str]) -> Result<Vec<String>, String>) -> Result<(), String> {
+    fn paned(dir: &Path, plugins: &[&dyn Plugin], opts: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Said) -> Result<(), String> {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
@@ -662,12 +675,47 @@ mod tests {
     fn the_read_names_the_trace_and_each_plugins_switch_in_order() {
         let f = fixture("dispatch-switch-names");
         let mut asked = Vec::new();
-        let opts = |names: &[&str]| -> Result<Vec<String>, String> {
+        let opts = |names: &[&str], _: Option<&str>, _: &[&str]| -> Said {
             asked = names.iter().map(|n| n.to_string()).collect();
-            Ok(vec![String::new(); names.len()])
+            Ok((vec![String::new(); names.len()], Vec::new()))
         };
         assert_eq!(paned(&f.0, &[&P("first", START, a), &P("second", START, b)], opts), Ok(()));
         assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_first", "@cockpit_plugin_second"]);
+    }
+
+    /// #2112: a pane read of a plugin that holds a grant for the event rides in the one read, asked
+    /// for the call's pane with its format, and its answer is that plugin's `said`.
+    #[test]
+    fn a_pane_read_rides_in_the_one_read_and_its_answer_is_the_plugins() {
+        static GOT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        struct Reads;
+        impl Plugin for Reads {
+            fn name(&self) -> &'static str {
+                "reads"
+            }
+
+            fn grants(&self) -> &'static [Grant] {
+                START
+            }
+
+            fn reads(&self) -> Option<&'static str> {
+                Some("#{pane_id}x")
+            }
+
+            fn on(&self, _: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
+                *GOT.lock().expect("unpoisoned") = cx.said.map(String::from);
+                Ok(Effects::default())
+            }
+        }
+        let f = fixture("dispatch-joined-read");
+        let mut asked = (None, Vec::new());
+        let opts = |names: &[&str], pane: Option<&str>, reads: &[&str]| -> Said {
+            asked = (pane.map(String::from), reads.iter().map(|r| r.to_string()).collect::<Vec<_>>());
+            Ok((vec![String::new(); names.len()], vec!["%5\u{1f}y\n".into()]))
+        };
+        assert_eq!(paned(&f.0, &[&Reads, &P("next", START, a)], opts), Ok(()));
+        assert_eq!(asked, (Some("%5".to_string()), vec!["#{pane_id}x".to_string()]));
+        assert_eq!(GOT.lock().expect("unpoisoned").as_deref(), Some("%5\u{1f}y\n"));
     }
 
     /// #2112, Q11 of the S2 plan: a call with no state folder still reads the mode and the switches
@@ -678,9 +726,9 @@ mod tests {
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of("rel", "%5");
         let mut asked = Vec::new();
-        let opts = |names: &[&str]| -> Result<Vec<String>, String> {
+        let opts = |names: &[&str], _: Option<&str>, _: &[&str]| -> Said {
             asked = names.iter().map(|n| n.to_string()).collect();
-            Ok(vec![String::new(); names.len()])
+            Ok((vec![String::new(); names.len()], Vec::new()))
         };
         assert_eq!(sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, opts), Ok(()));
         assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_next"]);

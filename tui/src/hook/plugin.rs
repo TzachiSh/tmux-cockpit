@@ -127,8 +127,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 
 /// What a plugin hands back for one event: the writes it plans in the hook's folders, the tmux
 /// calls it plans on the pane's options, each an argv, whether it asks the board's wake, and the
-/// state it writes on the hook's pane, which the dispatcher sends as one guarded call
-/// ([`crate::panestate::send`], #2112).
+/// state it writes on the hook's pane, which the dispatcher sends as one guarded call after the
+/// pane writes, in their one tmux call ([`crate::panestate::send_with`], #2112).
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,

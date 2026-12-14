@@ -287,7 +287,8 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those.
+/// those. Prompt and SubagentStart are the pane-state plugin's alone, for the hook events of those
+/// names (#2112), and no word names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -298,6 +299,10 @@ pub enum Req {
     Interrupted,
     InputEnded,
     Wake,
+    /// UserPromptSubmit: running, after `@cockpit_bg` is unset ([`bg_clear`]).
+    Prompt,
+    /// SubagentStart: running, but never over a waiting ask with a key (#1403).
+    SubagentStart,
 }
 
 impl Req {
@@ -325,6 +330,16 @@ pub fn ended_unset(pane: &str) -> String {
         .concat()
 }
 
+/// The call ahead of a prompt's guard (#1561): the Stop that ends a turn writes `@cockpit_bg` whole,
+/// and between the two the count says nothing, so a prompt unsets it when set. Outside the guard, as
+/// a held pane already reads running and the guard refuses it. It ends with tmux's `;`.
+pub fn bg_clear(pane: &str) -> Vec<String> {
+    let bg = format!("set-option -pu -t {pane} @cockpit_bg");
+    ["if-shell", "-F", "-t", pane, "#{@cockpit_bg}", bg.as_str(), ";"]
+        .map(String::from)
+        .into()
+}
+
 /// The calls ahead of done's guard: with no payload no task holds the pane, so `@cockpit_subs` and
 /// `@cockpit_bg` are unset when set, the first with the formats' write and the fleet's sums, as the
 /// fleet's ✦ counts the subagents (#1561). Each ends with tmux's `;`.
@@ -343,6 +358,8 @@ pub fn subs_clear(pane: &str) -> Vec<String> {
 /// byte for byte, which the pin rows hold, for each verb a hook still sends.
 /// - running is refused when the pane already reads running, and drops the review mark, as entering
 ///   running means a turn started. wake lifts done, or no state, to running and keeps the mark.
+///   Prompt is running after [`bg_clear`]. SubagentStart is running, refused over needs-input that
+///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403).
 /// - needs-input is the poller's call ([`poll_call`]): refused when already waiting, with the stamp.
 /// - error is refused on error and needs-input, and done on done, needs-input and error (#1331).
 ///   done first clears the counts ([`subs_clear`]).
@@ -356,9 +373,10 @@ pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
     let (when, mut body) = match r {
         Req::NeedsInput => return poll_call(pane, State::NeedsInput, now),
-        Req::Running => (
-            "#{!=:#{@panestate},running}",
-            set("running") + &format!(" ; set-option -pqu -t {pane} @cockpit_review"),
+        Req::Running | Req::Prompt => ("#{!=:#{@panestate},running}", running(pane)),
+        Req::SubagentStart => (
+            "#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_ask}},0,#{!=:#{@panestate},running}}",
+            running(pane),
         ),
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}", set("running")),
         Req::Error => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}", set("error")),
@@ -374,8 +392,15 @@ pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
     let call = guard(pane, when, &format!("{}{}", quoted(&body), tail(pane)));
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
+        Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
         _ => call,
     }
+}
+
+/// Running's body: the state set, and the review mark dropped, as entering running means a turn
+/// started.
+fn running(pane: &str) -> String {
+    format!("set-option -pq -t {pane} @panestate running ; set-option -pqu -t {pane} @cockpit_review")
 }
 
 /// Whether a request may write: the launch gate ([`acts`], #1992), asked only when the call comes
@@ -410,10 +435,34 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
 }
 
 /// [`request_call`] for `pane` sent, under `TMUX_WAIT` and `COCKPIT_READONLY`, with tmux's words
-/// when it refuses the call or gives no answer. A request ([`request()`]) and the pane-state
-/// plugin's write through the hook's dispatcher (#2112) both send their state here.
+/// when it refuses the call or gives no answer, by [`send_with`]: a request's ([`request()`]). The
+/// hook's dispatcher sends the pane-state plugin's state with the pane writes before it (#2112).
 pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
-    tmux_write_said(&request_call(pane, r, now).iter().map(String::as_str).collect::<Vec<_>>())
+    send_with(pane, &[], Some(r), now)
+}
+
+/// The pane writes `writes`, each a tmux command, then [`request_call`] for `r` on `pane` when there
+/// is one, as one tmux call (#2398), sent as [`send`] sends a request. A write tmux refuses ends the
+/// list there, so a pane gone since the event is said once and gets no state. Nothing to send makes
+/// no call.
+pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option<u64>) -> Result<(), String> {
+    let mut argv: Vec<String> = Vec::new();
+    for w in writes {
+        if !argv.is_empty() {
+            argv.push(";".into());
+        }
+        argv.extend(w.iter().cloned());
+    }
+    if let Some(r) = r {
+        if !argv.is_empty() {
+            argv.push(";".into());
+        }
+        argv.extend(request_call(pane, r, now));
+    }
+    if argv.is_empty() {
+        return Ok(());
+    }
+    tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|_| ())
         .map_err(|e| format!("tmux refused the call: {e}"))
 }
@@ -706,6 +755,36 @@ mod tests {
         assert_eq!(c[4], "#{?#{==:#{!=:#{@panestate},running},1},0,1}");
         assert!(!c[6].contains("-t %3 @cockpit_fg"), "a request writes no fg mark");
         assert!(!c[6].contains("-t %3 @cockpit_subs"), "the running request sets no count");
+    }
+
+    /// #2112: a prompt's request is running's call after `@cockpit_bg`'s unset, as agent-state's
+    /// UserPromptSubmit sent it, and a SubagentStart's is running's call with the guard refused over
+    /// needs-input that holds an ask's key, as agent-state's call_key gave it (ask_when 0).
+    #[test]
+    fn a_prompt_clears_the_held_count_first_and_a_subagent_start_keeps_a_keyed_ask() {
+        let run = request_call("%3", Req::Running, None);
+        let prompt = request_call("%3", Req::Prompt, None);
+        assert_eq!(prompt[..7], bg_clear("%3")[..], "the unset comes first");
+        assert_eq!(prompt[7..], run[..]);
+        assert_eq!(
+            bg_clear("%3"),
+            [
+                "if-shell",
+                "-F",
+                "-t",
+                "%3",
+                "#{@cockpit_bg}",
+                "set-option -pu -t %3 @cockpit_bg",
+                ";"
+            ]
+        );
+        let sub = request_call("%3", Req::SubagentStart, None);
+        let when = "#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_ask}},0,#{!=:#{@panestate},running}}";
+        assert_eq!(sub[4], format!("#{{?#{{==:{when},1}},0,1}}"));
+        assert_eq!(sub[6].replace(when, "W"), run[6].replace("#{!=:#{@panestate},running}", "W"));
+        for w in ["prompt", "subagent-start", "SubagentStart"] {
+            assert_eq!(Req::of(w), None, "{w:?}");
+        }
     }
 
     /// Each of the eight verbs names its request, and any other word, a hook-only verb included,

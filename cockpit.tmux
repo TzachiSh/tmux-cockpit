@@ -640,12 +640,13 @@ elif ! command -v jq >/dev/null 2>&1; then
 else
     claude_hooks_read "$DIR"
     lh_fix="Run $DIR/install.sh --hooks" lh_chk="$DIR/install.sh --check says why"
+    lh_old="tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $lh_fix"
     case $ch_rc:${ch_n:-0} in
-        0:0) lhint "tmux-cockpit: $ch_set has no cockpit hooks. $lh_fix" ;;
+        0:0) if [ -n "$ch_old" ]; then lhint "$lh_old"
+             else lhint "tmux-cockpit: $ch_set has no cockpit hooks. $lh_fix"; fi ;;
         0:*) if [ -n "$ch_lack" ]; then
                  lhint "tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $lh_fix"
-             elif [ -n "$ch_old" ]; then
-                 lhint "tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $lh_fix"
+             elif [ -n "$ch_old" ]; then lhint "$lh_old"
              fi ;;
         *) lhint "tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $lh_chk" ;;
     esac

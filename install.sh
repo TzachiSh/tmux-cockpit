@@ -340,7 +340,7 @@ set*\ @catppuccin_window_current_text\ *)
         case "$ch_rc:${ch_n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             6:*) row fail hooks "$ch_set $one" 'keep one JSON object in it' ;;
-            0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
+            0:0) row warn hooks "0 cockpit hooks merged${ch_old:+, retired: $ch_old}" 'install.sh --hooks' ;;
             0:*) hkmsg="$ch_n cockpit hooks merged${ch_lack:+, none for: $ch_lack}"
                  hkmsg="$hkmsg${ch_old:+, retired: $ch_old}"
                  if [ -z "$ch_lack$ch_old" ]; then row ok hooks "$hkmsg"

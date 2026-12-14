@@ -110,15 +110,26 @@ pub(crate) fn global_option(name: &str) -> Result<String, String> {
     Ok(global_options(&[name])?.remove(0))
 }
 
-/// The global tmux options `names`, read in one tmux call (#2119): for each, `show-options -gq -F`
-/// with its [`option_record`], so each answer names its option. One value a name, in the order
-/// asked, empty for one that is unset, which prints no record. When tmux does not answer, or its
-/// answer holds a line that is no record of a name asked for or a second record of one, the error
-/// is `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). No name makes no call:
-/// tmux with no command at all is new-session.
+/// The global tmux options `names`, read in one tmux call (#2119), by [`options_and_reads`] with
+/// no pane read.
 pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
-    if names.is_empty() {
-        return Ok(vec![]);
+    Ok(options_and_reads(names, None, &[])?.0)
+}
+
+/// The global tmux options `names` and, on `pane` when there is one, the answer to each format of
+/// `reads`, all in one tmux call (#2119, #2112): for each name `show-options -gq -F` with its
+/// [`option_record`], so each answer names its option, then for each read `display-message -p -t`
+/// with the format after its key ([`READ_KEY`] and its place) and `\x1f`. One value a name, in the
+/// order asked, empty for one that is unset, which prints no record, and one answer a read, as
+/// `display-message` prints it, from its key to the next read's key or the end, so a value in it
+/// may hold a newline. When tmux does not answer, or its answer holds a line before the first key
+/// that is no record of a name asked for or a second record of one, or a read's key is missing, the
+/// error is `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). Nothing to read
+/// makes no call: tmux with no command at all is new-session.
+pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
+    let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
+    if names.is_empty() && reads.is_none() {
+        return Ok((vec![], vec![]));
     }
     let gave = |e: &str| format!("tmux gave no {}: {e}", names.join(", "));
     let mut argv: Vec<String> = vec![];
@@ -134,9 +145,54 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
             (*name).into(),
         ]);
     }
+    let keys: Vec<String> = (0..reads.map_or(0, |(_, r)| r.len())).map(|i| format!("{READ_KEY}{i}")).collect();
+    if let Some((pane, formats)) = reads {
+        for (key, format) in keys.iter().zip(formats) {
+            if !argv.is_empty() {
+                argv.push(";".into());
+            }
+            argv.extend([
+                "display-message".into(),
+                "-p".into(),
+                "-t".into(),
+                pane.into(),
+                format!("{key}\u{1f}{format}"),
+            ]);
+        }
+    }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let out = tmux_said(&argv).map_err(|e| gave(&e.to_string()))?;
-    records(&out, names).map_err(|line| gave(&format!("{line:?}")))
+    let (head, answers) = split_reads(&out, &keys).ok_or_else(|| gave("no answer to the pane read"))?;
+    Ok((records(head, names).map_err(|line| gave(&format!("{line:?}")))?, answers))
+}
+
+/// The key a pane read's answer starts with in [`options_and_reads`]'s answer, before its place and
+/// `\x1f`. No option's name is one: theirs start with `@`.
+const READ_KEY: &str = "read";
+
+/// `out` split at each of `keys`, each at a line's start and followed by `\x1f`, in order: what comes
+/// before the first, and each answer, from after its key's `\x1f` to the next key's line or the end.
+/// None when a key is not there.
+fn split_reads<'a>(out: &'a str, keys: &[String]) -> Option<(&'a str, Vec<String>)> {
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    let mut from = 0;
+    for k in keys {
+        let tag = format!("{k}\u{1f}");
+        let start = if from == 0 && out.starts_with(&tag) {
+            0
+        } else {
+            from + out[from..].find(&format!("\n{tag}"))? + 1
+        };
+        at.push((start, start + tag.len()));
+        from = start + tag.len();
+    }
+    let head = at.first().map_or(out, |(start, _)| &out[..*start]);
+    let answers = at
+        .iter()
+        .enumerate()
+        .map(|(i, (_, body))| out[*body..at.get(i + 1).map_or(out.len(), |(next, _)| *next)].to_string())
+        .collect();
+    Some((head, answers))
 }
 
 /// One record of `show-options -F` for the option read under `key`: the key, `\x1f`, and the
@@ -4045,6 +4101,21 @@ mod tests {
         assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
         assert!(!no_server("tmux is not reachable"));
         assert!(!no_server(""));
+    }
+
+    /// #2112: [`options_and_reads`]'s answer is split at each read's key, at a line's start: the
+    /// records before the first, and each answer whole, a newline in it too. A key that is not there
+    /// is no answer, and a key's text inside a value, not at a line's start, splits nothing.
+    #[test]
+    fn a_joined_read_splits_its_answers_at_each_key() {
+        let keys = ["read0".to_string(), "read1".to_string()];
+        let out = "@a\u{1f}on\nread0\u{1f}%5\u{1f}x\ny read1\u{1f}\nread1\u{1f}%5\u{1f}z\n";
+        let (head, answers) = split_reads(out, &keys).expect("both keys");
+        assert_eq!(head, "@a\u{1f}on\n");
+        assert_eq!(answers, ["%5\u{1f}x\ny read1\u{1f}\n", "%5\u{1f}z\n"]);
+        assert_eq!(split_reads("read0\u{1f}%5\n", &keys[..1]), Some(("", vec!["%5\n".to_string()])));
+        assert_eq!(split_reads("@a\u{1f}on\n", &keys[..1]), None);
+        assert_eq!(split_reads("@a\u{1f}on\n", &[]), Some(("@a\u{1f}on\n", vec![])));
     }
 
     /// #2119: [`global_options`]'s answer, one record a name. Out of order each reads its own, a
