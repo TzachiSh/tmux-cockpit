@@ -630,7 +630,7 @@ mod tests {
     fn a_failed_read_of_the_mode_runs_no_plugin_and_writes_nothing() {
         let f = fixture("dispatch-unread");
         let why = "tmux gave no @cockpit_trace, @cockpit_plugin_next: no server running on /zz".to_string();
-        assert_eq!(paned(&f.0, &[&P("next", START, a)], |_| Err(why.clone())), Err(why));
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], |_, _, _| Err(why.clone())), Err(why));
         assert!(!f.0.join("tmux-cockpit").exists());
     }
 
