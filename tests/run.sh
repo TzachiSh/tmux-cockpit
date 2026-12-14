@@ -21829,14 +21829,16 @@ if [ ! -d /proc/self ] || ! command -v python3 >/dev/null 2>&1; then
 elif need_tmux "an exit mid-scan"; then :; else
 # An agent pane in a repo, and a stand-in git first on PATH that runs the real git for every
 # call but the scan's add -N, which it holds in a sleep with the scratch folder already made
-# (gitsafe's tree_stat makes it first). Each exit then finds that scan in flight. Every run gets
+# (gitsafe's tree_stat makes it first, and adds only when the repo has an untracked file, so
+# the repo has one). Each exit then finds that scan in flight. Every run gets
 # a TMPDIR of its own, where the folder would be left. A run whose scan never reached the add
 # proves nothing: --json is tried up to 3 times for one that did. Only a pid whose comm reads
 # sleep, or cockpit-tui for the boards, is signalled.
 GX="cockpit-gx-$$"; SOCKS="$SOCKS $GX"; GXD=$(cd "$(mktmpd)" && pwd -P); GXGIT=$(command -v git)
 mkdir -p "$GXD/bin" "$GXD/repo"
 git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo" add f &&
-    git -C "$GXD/repo" -c user.name=t -c user.email=t@t commit -qm one && printf 'b\n' >> "$GXD/repo/f"
+    git -C "$GXD/repo" -c user.name=t -c user.email=t@t commit -qm one && printf 'b\n' >> "$GXD/repo/f" &&
+    printf 'n\n' > "$GXD/repo/n"
 cat > "$GXD/bin/git" <<GXEOF
 #!/bin/sh
 case " \$* " in *" add -N "*)
@@ -28619,6 +28621,41 @@ ds_shell "$GD/r" >/dev/null
 is "and tree_diff's unborn path runs it in neither diff" "" "$(ls "$GD" | grep '^PWNED')"
 rm -rf "$GD"
 unset -f ds_shell
+
+echo "== cockpit-tui diffstat: one status pass lists what its add and diff read =="
+# A git first on PATH logs each call's words, one call a line, then runs the real git. Each
+# row wants the git subcommands one diffstat ran, in order, or the paths its add and diff got.
+SPD=$(cd "$(mktmpd)" && pwd -P); SPGIT=$(command -v git)
+mkdir -p "$SPD/bin" "$SPD/repo"
+cat > "$SPD/bin/git" <<SPEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SPD/calls"
+exec $(tq "$SPGIT") "\$@"
+SPEOF
+chmod +x "$SPD/bin/git"
+( cd "$SPD/repo" && git init -q -b main . && printf 'a\n' > f.txt && git add f.txt &&
+  git -c user.name=t -c user.email=t@t commit -qm one ) >/dev/null 2>&1
+sp_run() {      # the subcommand of each git call one diffstat of the repo made, space-joined
+    rm -f "$SPD/calls"
+    PATH="$SPD/bin:$PATH" "$DSB" diffstat "$SPD/repo" >/dev/null 2>&1
+    awk '{ for (i = 1; i <= NF; i++)
+             if ($i ~ /^(config|status|rev-parse|ls-files|add|diff|hash-object)$/) { print $i; next } }' \
+        "$SPD/calls" | paste -sd' '
+}
+sp_diff() { grep -o -- ' -- .*' "$SPD/calls" | sed 's/^ //'; }   # the diff's pathspec
+is "diffstat on a clean repo: config and status, nothing more" "config status" "$(sp_run)"
+printf 'b\n' >> "$SPD/repo/f.txt"
+is "diffstat on a tracked edit: config, status, rev-parse and one diff" \
+   "config status rev-parse diff" "$(sp_run)"
+is "diffstat on a tracked edit: the diff reads the edited path alone" "-- :(literal)f.txt" "$(sp_diff)"
+printf 'n\n' > "$SPD/repo/n.txt"
+is "diffstat beside an untracked file: an add before the one diff" \
+   "config status rev-parse add diff" "$(sp_run)"
+is "diffstat beside an untracked file: the add reads its paths from a file" \
+   "--pathspec-file-nul" "$(awk '/ add -N --pathspec-from-file=/ { print $NF }' "$SPD/calls")"
+is "diffstat beside an untracked file: the diff reads both paths" \
+   "-- :(literal)f.txt :(literal)n.txt" "$(sp_diff)"
+rm -rf "$SPD"
 
 echo "== tmux-review: approve keeps out of every gitlink, in a private temp dir (#441) =="
 # ^A's approve() had tree_diff's two flaws (#434, #435): an add -A that ran

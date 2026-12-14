@@ -63,6 +63,18 @@ impl Repo {
         f.set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
     }
 
+    /// A shell line run in the repo, with git kept off the user's config.
+    fn sh(&self, line: &str) {
+        let o = Command::new("sh")
+            .args(["-c", line])
+            .current_dir(&self.0)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{line}: {}", String::from_utf8_lossy(&o.stderr));
+    }
+
     fn commit(&self, name: &str, body: &str, msg: &str) {
         self.write(name, body);
         self.git(&["add", "-A"]);
@@ -189,11 +201,12 @@ fn a_stat_dirty_file_never_makes_tree_stat_rewrite_the_index() {
 /// What [`stat_writing`] saw: the result, the scratch dir, whether the filter ran.
 type Seen = (Option<Stat>, PathBuf, bool);
 
-/// tree_stat on a repo with a planted submodule filter, its excludes written
-/// by `write`, which is handed a path inside the scan's scratch dir.
+/// tree_stat on a repo with a planted submodule filter and one untracked file,
+/// whose pathspec file `write` writes, handed a path inside the scan's scratch dir.
 fn stat_writing(tag: &str, write: impl Fn(&Path, &[u8]) -> io::Result<()>) -> Seen {
     let (r, _sub) = with_submodule(tag);
     r.plant(Path::new(".git/modules/sub"), Path::new("sub/f.txt"));
+    r.write("n.txt", "n\n");
     let seen = std::cell::RefCell::new(PathBuf::new());
     let rec = |p: &Path, b: &[u8]| {
         *seen.borrow_mut() = p.parent().unwrap().to_path_buf();
@@ -214,10 +227,11 @@ fn no_space(p: &Path, _: &[u8]) -> io::Result<()> {
     Err(ErrorKind::StorageFull.into())
 }
 
-/// The excludes reach add only through their file: when that one write fails
-/// (the index copy beside it did not), tree_stat fails rather than run the add bare.
+/// The untracked paths reach add only through their file: when that one write
+/// fails (the index copy beside it did not), tree_stat fails rather than run the
+/// add bare.
 #[test]
-fn no_room_for_the_excludes_is_a_failure_and_runs_nothing() {
+fn no_room_for_the_pathspec_file_is_a_failure_and_runs_nothing() {
     let (got, dir, ran) = stat_writing("nofile", no_space);
     assert_eq!((got, dir.as_os_str().is_empty(), ran), (None, false, false));
 }
@@ -235,7 +249,7 @@ fn the_scratch_dir_is_private_to_the_user() {
 #[test]
 fn the_scratch_dir_is_gone_after_a_normal_return() {
     let (got, dir, ran) = stat_writing("normal", real_write);
-    assert_eq!((got, ran), (Some((0, 0, 0, "clean".into())), false));
+    assert_eq!((got, ran), (Some((0, 0, 1, "+0 -0  ?1 new".into())), false));
     assert!(dir.is_absolute() && !dir.exists(), "{dir:?} left behind");
 }
 
@@ -393,6 +407,7 @@ fn diffstat_in(r: &Repo, cwd: &Path, tmpdir: &Path) -> String {
 #[test]
 fn a_symlink_planted_at_a_predictable_name_is_never_written_through() {
     let (r, _sub) = with_submodule("plant");
+    r.write("n.txt", "n\n"); // an untracked file, so the scan makes its scratch files
     let tmp = Repo::plain("plant-tmp");
     let victim = tmp.0.join("victim");
     std::fs::write(&victim, "keep\n").unwrap();
@@ -462,6 +477,122 @@ fn a_plain_mv_past_arg_max_counts_what_git_does() {
     assert_eq!((del, new), (n, n), "the reference: one line gone per file, each new");
     let s = r.stat().expect("a stat, not a failed spawn");
     assert_eq!((s.0, s.1, s.2), (0, del, new));
+}
+
+/// One status pass lists what the count's add and diff look at. Each case is built
+/// with plain git on five committed files of 20 lines, and wants the count master
+/// gives for it.
+#[test]
+fn a_status_listed_count_is_the_whole_tree_count() {
+    let commit = "git -c user.name=t -c user.email=t@t commit -qam";
+    let cases = [
+        ("a plain mv", "mv f1.txt g1.txt".to_string(), "+0 -20  ?1 new"),
+        (
+            "a plain mv, then edited",
+            "mv f1.txt g1.txt; echo m >> g1.txt".into(),
+            "+0 -20  ?1 new",
+        ),
+        ("rm --cached", "git rm -q --cached f2.txt".into(), "+0 -20  ?1 new"),
+        ("a staged rename", "git mv f3.txt h3.txt".into(), "+0 -0"),
+        (
+            "a staged rename, then edited",
+            "git mv f3.txt h3.txt; echo e >> h3.txt".into(),
+            "+1 -0",
+        ),
+        (
+            "an agent's add -N",
+            "printf 'x\\ny\\n' > ita.txt; git add -N ita.txt".into(),
+            "+2 -0",
+        ),
+        ("a staged new file", "echo n > n.txt; git add n.txt".into(), "+1 -0"),
+        ("a staged delete", "git rm -q f5.txt".into(), "+0 -20"),
+        (
+            "a binary rewritten",
+            format!("printf '\\0\\1' > b.bin; git add b.bin; {commit} b; printf '\\0\\3' > b.bin"),
+            "+0 -0",
+        ),
+        (
+            "a nested repo with a commit",
+            format!("git init -q nest; cd nest; echo z > z; git add z; {commit} z"),
+            "+1 -0  ?1 new",
+        ),
+        (
+            "a nested repo with no commit",
+            "git init -q nest; echo z > nest/z".into(),
+            "+0 -0  ?1 new",
+        ),
+        (
+            "two untracked files in a new folder",
+            "mkdir d; echo a > d/a; echo b > d/b".into(),
+            "+0 -0  ?2 new",
+        ),
+        (
+            "a name with a space and a tab",
+            "printf 'q\\n' > \"a b\tc.txt\"; echo e >> f5.txt".into(),
+            "+1 -0  ?1 new",
+        ),
+        (
+            "an unmerged file",
+            format!(
+                "git checkout -q -b o; echo x >> f5.txt; {commit} o; git checkout -q main; echo y >> f5.txt; {commit} m; git -c user.name=t -c user.email=t@t merge -q o || true"
+            ),
+            "+4 -0",
+        ),
+    ];
+    let mut bad = vec![];
+    for (i, (name, line, want)) in cases.iter().enumerate() {
+        let r = Repo::new(&format!("parity{i}"));
+        for f in 1..=5 {
+            r.write(
+                format!("f{f}.txt"),
+                &(0..20).map(|j| format!("line {j} of f{f}\n")).collect::<String>(),
+            );
+        }
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-q", "-m", "five"]);
+        r.sh(line);
+        let got = r.stat().map(|s| s.3);
+        if got.as_deref() != Some(*want) {
+            bad.push(format!("{name}: {got:?}, want {want}"));
+        }
+    }
+    assert_eq!(bad, Vec::<String>::new());
+}
+
+/// Past BIGCAP a changed or untracked file is never hashed by the diff, and the
+/// count beside it is still the diff's.
+#[test]
+fn a_file_over_the_cap_stays_off_the_diff_list() {
+    let r = Repo::new("bigcap");
+    r.commit("core", "c\n", "first");
+    r.commit("a.txt", "a\n", "second");
+    for name in ["core", "huge"] {
+        let f = std::fs::File::options().create(true).write(true).open(r.0.join(name)).unwrap();
+        f.set_len(33 * 1024 * 1024).unwrap(); // sparse: no 33 MB lands on disk
+    }
+    r.write("a.txt", "a\nb\n");
+    assert_eq!(r.stat(), Some((1, 0, 1, "+1 -0  ?1 new".into())));
+}
+
+/// core.splitIndex in the repo's config: the count writes no shared index file
+/// into the real .git, whatever it adds to its own copy (#2388).
+#[test]
+fn a_split_index_repo_gets_no_shared_index_file() {
+    let r = Repo::new("split");
+    r.commit("a.txt", "a\n", "first");
+    r.git(&["config", "core.splitIndex", "true"]);
+    r.write("a.txt", "b\n");
+    let shared = |r: &Repo| {
+        let mut n: Vec<_> = std::fs::read_dir(r.0.join(".git"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        n.retain(|n| n.to_string_lossy().starts_with("sharedindex."));
+        n
+    };
+    assert_eq!(shared(&r), Vec::<std::ffi::OsString>::new(), "the fixture split the index already");
+    assert_eq!(r.stat(), Some((1, 1, 0, "+1 -1".into())));
+    assert_eq!(shared(&r), Vec::<std::ffi::OsString>::new(), "the count wrote a shared index");
 }
 
 /// `cockpit-tui diffstat` on a one-commit repo with a change, under a git first
