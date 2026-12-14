@@ -1,6 +1,6 @@
 //! The one second copy of the state call (#2112, Q10 of the S3 plan): scripts/agent-state builds
-//! the guarded call for the hook verbs and cockpit-event's requests, and the poller's and the
-//! running request's come from [`cockpit_tui::panestate`]. Until S3 moves the last verb, these
+//! the guarded call for the hook verbs alone, and every request (each of the eight verbs, whether
+//! cockpit-event or review-gate sends it) and the poller's come from [`cockpit_tui::panestate`]. Until S3 moves the last verb, these
 //! rows hold the two equal for each verb, byte for byte: the guard's wrapper, the clauses both
 //! write, the formats, their stamp, the sums and the board wake. The hook verbs keep rules of their
 //! own, which the poller does not share: error and done are sticky (#1331), running drops the review

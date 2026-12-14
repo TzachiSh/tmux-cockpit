@@ -250,11 +250,12 @@ token-kept)
 # request <verb> <pane-id>: the verb's state on the pane, through cockpit-tui state <verb> %N
 # (#2112), which runs the launch gate when TMUX_PANE is the pane. The verbs are running,
 # needs-input, error, done, off, interrupted, input-ended and wake, cockpit-event's, and running
-# review-gate's too. A request writes no ask, count or own part of the pane's, and starts no auto
-# mode. It
-# exits 0 when done and 4 for a nested claude, which writes nothing, both said nowhere. A 1, the
-# gate's or tmux's refusal or no answer, is said through hook_fault, as any other exit is, the
-# board's own failures with stale_fix's line. No request runs at the load.
+# review-gate's too. A request writes no ask and sets no count of its own: done clears the counts
+# ahead of its guard, and off drops them with the marks. It writes no own part of the pane's and
+# starts no auto mode. It exits 0 when done and 4 for a nested claude, which writes nothing, both
+# said nowhere. A 1, the gate's, a clock before 1970 for needs-input, or tmux's refusal or no
+# answer, is said through hook_fault, as any other exit is, the board's own failures with
+# stale_fix's line. No request runs at the load.
 recount|sweep|request)
     lost="it wrote no sums"; [ "$1" != request ] || lost="it wrote no state"
     # shellcheck source=lib/tui.sh
