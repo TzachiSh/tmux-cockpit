@@ -2716,6 +2716,32 @@ fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
     assert_eq!(calls.matches("display-message -p -t %1 ").count(), 1, "the control: {calls}");
 }
 
+/// #2112: a joined read whose answer holds no line for the pane read's key, as from a stand-in tmux
+/// that prints nothing, is no answer to that read. The verb exits 1 with the read's words, and no
+/// plugin runs, so the one read is the only call and nothing is written.
+#[test]
+fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plugin() {
+    let f = fixture("session-no-read");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    fake::stub_tmux(&stub, &format!("printf '%s\\n' \"$*\" >> '{}'\n", log.display()));
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let state = f.0.join("state");
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
+    let names = "@cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state";
+    let why = format!("cockpit-tui: hook: tmux gave no {names}: no answer to the pane read\n");
+    assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(calls.matches("show-options -gq").count(), 5, "the one read: {calls}");
+    assert_eq!(calls.matches("display-message -p -t %1 ").count(), 1, "{calls}");
+    assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
+    assert!(!state.exists(), "no plugin ran");
+}
+
 /// The session id of the rows below, a UUID.
 const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
 
