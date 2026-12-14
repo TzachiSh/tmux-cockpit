@@ -3845,14 +3845,16 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2112: a request cockpit-tui answers with 4 writes nothing, says nothing, and exits 0" \
     "0|state running $PANE|" "$rcrc|$(cat "$RCB/argv4" 2>/dev/null)|$(cat "$RCB/said4")"
 # #2112: a request for a pane that is gone is said through hook_fault, and agent-state exits 0.
-# tmux 3.8 refuses the guarded call with "no such pane" (slot-2112s3a3-q).
+# Its pane writes are set-option -pq, and tmux 3.8 skips a scope error under -q
+# (cmd-set-option.c:284-286), so the first error is the session sums', whose -t names the pane:
+# "no such session" (options.c:1041-1046).
 rqp=$(tmux new-window -d -P -F '#{pane_id}' -c "$RCB" 'exec sleep 300')
 tmux kill-pane -t "$rqp" >/dev/null 2>&1
 : > "$RCB/said4"
 PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
     st request running "$rqp"; rcrc=$?
 is "#2112: a request for a pane that is gone is said, and agent-state exits 0" \
-    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: no such pane: $rqp" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: no such session: $rqp" \
     "$rcrc|$(cat "$RCB/said4")"
 # #2112: a request tmux gives no answer to within TMUX_WAIT, 2 s, is said too. A stand-in tmux
 # first on PATH holds the guarded call 3 s and logs each message.
