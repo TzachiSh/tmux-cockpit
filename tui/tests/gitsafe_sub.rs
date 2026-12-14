@@ -370,7 +370,7 @@ fn only_a_scan_that_makes_a_scratch_dir_sweeps() {
     assert_eq!((run(), old.exists()), (String::new(), true), "a clean scan");
     r.write("n.txt", "n\n");
     let err = run();
-    let paths: Vec<&str> = err.lines().filter_map(|l| l.split(" path=").nth(1)).collect();
+    let paths: Vec<String> = err.lines().filter_map(|l| l.split(" path=").nth(1)).map(str::to_string).collect();
     assert_eq!((paths, old.exists()), (vec![format!("{old:?}")], false), "a scan beside n.txt");
 }
 
