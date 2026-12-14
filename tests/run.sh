@@ -28637,7 +28637,7 @@ chmod +x "$SPD/bin/git"
   git -c user.name=t -c user.email=t@t commit -qm one ) >/dev/null 2>&1
 sp_run() {      # the subcommand of each git call one diffstat of the repo made, space-joined
     rm -f "$SPD/calls"
-    PATH="$SPD/bin:$PATH" "$DSB" diffstat "$SPD/repo" >/dev/null 2>&1
+    PATH="$SPD/bin:$PATH" "$COCKPIT_TUI_BIN" diffstat "$SPD/repo" >/dev/null 2>&1
     awk '{ for (i = 1; i <= NF; i++)
              if ($i ~ /^(config|status|rev-parse|ls-files|add|diff|hash-object)$/) { print $i; next } }' \
         "$SPD/calls" | paste -sd' '
