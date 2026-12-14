@@ -2731,8 +2731,7 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     ];
     let state = f.0.join("state");
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
-    let names = "@cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state";
-    let why = format!("cockpit-tui: hook: tmux gave no {names}: no answer to the pane read\n");
+    let why = "cockpit-tui: hook: tmux gave no answer to the pane read of %1\n".to_string();
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");

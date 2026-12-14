@@ -123,9 +123,10 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// order asked, empty for one that is unset, which prints no record, and one answer a read, as
 /// `display-message` prints it, from its key to the next read's key or the end, so a value in it
 /// may hold a newline. When tmux does not answer, or its answer holds a line before the first key
-/// that is no record of a name asked for or a second record of one, or a read's key is missing, the
-/// error is `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). Nothing to read
-/// makes no call: tmux with no command at all is new-session.
+/// that is no record of a name asked for or a second record of one, the error is
+/// `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). When a read's key is
+/// missing, it is `tmux gave no answer to the pane read of <pane>`. Nothing to read makes no call:
+/// tmux with no command at all is new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -162,7 +163,8 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let out = tmux_said(&argv).map_err(|e| gave(&e.to_string()))?;
-    let (head, answers) = split_reads(&out, &keys).ok_or_else(|| gave("no answer to the pane read"))?;
+    let (head, answers) =
+        split_reads(&out, &keys).ok_or_else(|| format!("tmux gave no answer to the pane read of {}", reads.map_or("", |(p, _)| p)))?;
     Ok((records(head, names).map_err(|line| gave(&format!("{line:?}")))?, answers))
 }
 

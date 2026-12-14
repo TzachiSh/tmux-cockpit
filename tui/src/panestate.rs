@@ -342,14 +342,13 @@ pub fn bg_clear(pane: &str) -> Vec<String> {
 
 /// The calls ahead of done's guard: with no payload no task holds the pane, so `@cockpit_subs` and
 /// `@cockpit_bg` are unset when set, the first with the formats' write and the fleet's sums, as the
-/// fleet's ✦ counts the subagents (#1561). Each ends with tmux's `;`.
+/// fleet's ✦ counts the subagents (#1561), the second by [`bg_clear`]. Each ends with tmux's `;`.
 pub fn subs_clear(pane: &str) -> Vec<String> {
     let subs = format!("set-option -pu -t {pane} @cockpit_subs ; {}{}", defs(), fleet_sums(pane));
-    let bg = format!("set-option -pu -t {pane} @cockpit_bg");
     ["if-shell", "-F", "-t", pane, "#{@cockpit_subs}", subs.as_str(), ";"]
-        .into_iter()
-        .chain(["if-shell", "-F", "-t", pane, "#{@cockpit_bg}", bg.as_str(), ";"])
         .map(String::from)
+        .into_iter()
+        .chain(bg_clear(pane))
         .collect()
 }
 

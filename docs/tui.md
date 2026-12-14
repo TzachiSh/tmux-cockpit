@@ -3262,8 +3262,8 @@ note.
 ### Contract changes for a prompt's and a subagent's running (#2112)
 
 - The hook ABI stays 8, as no release carried 8 before this change. The pane-state plugin gains
-  UserPromptSubmit's grant, under
-  `session`, and SubagentStart's, under `sub-start`, each on the pane, its sums and the board.
+  UserPromptSubmit's grant, under `session`, and SubagentStart's, under `sub-start`, each on the
+  pane, its sums and the board.
   In a tmux pane a prompt plans `Req::Prompt`, running after `@cockpit_bg` is unset, and a
   subagent's start `Req::SubagentStart`, running that keeps an ask with a key (#1403). The two
   `agent-state running` lines under those events in `examples/claude-hooks.json` are gone, and
