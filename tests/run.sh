@@ -3883,6 +3883,21 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2112: a request to a board older than the plugin gets make tui's fix, and agent-state exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
     "$rcrc|$(cat "$RCB/said4")"
+# #2112: a board that takes the running request alone answers state done %N with that usage line,
+# exit 2, and agent-state says make tui's fix for it too.
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ] | state running %%N" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board3"
+chmod +x "$RCB/board3"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board3" st request done "$PANE"; rcrc=$?
+is "#2112: a done request to a board that takes running alone gets make tui's fix, and exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
 unset rcrc rqp rqv
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
@@ -39438,6 +39453,11 @@ ceset done; ce "$(cel tool.end ',"failed":true')" >/dev/null
 is "tool.end with failed true is running too" "running" "$(cev)"
 ceset running; ce "$(cel input.needed)" >/dev/null
 is "input.needed is needs-input" "needs-input" "$(cev)"
+# #2112: the request reads the clock for needs-input's stamp, within the line's run.
+ceset running; ce_t0=$(date +%s); ce "$(cel input.needed)" >/dev/null; ce_t1=$(date +%s)
+ce_s=$(ceo @panestate_since); case $ce_s in '' | *[!0-9]*) ce_s=0 ;; esac
+is "#2112: input.needed stamps the second the pane began to wait" "needs-input|1" \
+    "$(cev)|$((ce_s >= ce_t0 && ce_s <= ce_t1))"
 ceset running; ce "$(cel turn.end "$ANS")" >/dev/null
 is "turn.end answer is done" "done" "$(cev)"
 # done reads a Stop payload on its stdin (#310): the core gives it /dev/null, not the next line.
@@ -39453,6 +39473,24 @@ ceset running; cemark @cockpit_review pending; cemark @cockpit_review_spool 1; c
 ce "$(cel session.end)" >/dev/null
 is "session.end is off: the state, the review marks and the subs go" "|||" \
     "$(cev)|$(ceo @cockpit_review)|$(ceo @cockpit_review_spool)|$(ceo @cockpit_subs)"
+# #2112: each request writes its state and no fg mark, one row a request: the pane's own part is
+# its hooks', and no request writes it, though the core hands the line's pane as TMUX_PANE. Each
+# row is red at e9e2f8f7, where the core runs the hook verb of the same name on its own pane, and
+# that verb's unmark sets @cockpit_fg on a pane that has none, for every verb (agent-state's fgset).
+cefg() {                      # <request> <state before> <state after> <line>: one request's row
+    ceset "$2"; "$TMUX_REAL" -L "$CE" set-option -pu -t "$CEP" @cockpit_fg >/dev/null 2>&1
+    [ "$1" != input-ended ] || cemark @panestate_ask /Bash
+    ce "$4" >/dev/null
+    is "#2112: the $1 request writes ${3:-no state} and no fg mark" "$3|" "$(cev)|$(ceo @cockpit_fg)"
+}
+cefg wake done running "$(cel turn.start)"
+cefg running "" running "$(cel tool.start)"
+cefg needs-input running needs-input "$(cel input.needed)"
+cefg input-ended needs-input "" "$(cel input.ended)"
+cefg done running done "$(cel turn.end "$ANS")"
+cefg error running error "$(cel turn.end ',"outcome":"error"')"
+cefg interrupted running "" "$(cel turn.end ',"outcome":"aborted"')"
+cefg off running "" "$(cel session.end)"
 
 ABT=',"outcome":"aborted"'
 ceset running; cemark @cockpit_review_spool 1; ce "$(cel turn.end "$ABT")" >/dev/null
@@ -39535,7 +39573,7 @@ done
 : > "$CEST/calls"
 printf '{%s,"kind":"tool.start","pane":"%%1",%s,%s}\n' "$CEH" "$CES" "$CEA" \
     | "$CEST/cockpit-event" >/dev/null 2>&1
-is "and calls it once for a valid pane, with that pane" "%1|running %1" "$(cat "$CEST/calls")"
+is "and calls it once for a valid pane, with that pane" "%1|request running %1" "$(cat "$CEST/calls")"
 
 # A line past 4096 bytes is cut and refused whole, the rest of it too: 4096 blanks, then an
 # event that would be valid alone, on the one line.
@@ -39552,7 +39590,7 @@ is "with no tmux server it still exits 0" "0" \
 is "the core names no agent" "0" "$(grep -ciw claude "$DIR/scripts/cockpit-event")"
 is "the core names no fake agent" "0" "$(grep -ciw fake "$DIR/scripts/cockpit-event")"
 "$TMUX_REAL" -L "$CE" kill-server >/dev/null 2>&1
-unset -f ce cel ceo cev ceset cemark
+unset -f ce cel ceo cev ceset cemark cefg
 fi
 
 echo "== cockpit-event: input.ended ends a main-thread ask left with no answer (#1332) =="
@@ -39645,7 +39683,7 @@ chmod +x "$IEC/agent-state"
 printf '{"schema_version":2,"agent":"agentx","kind":"input.ended","pane":"%%1",%s}\n' "$IESA" \
     | "$IEC/cockpit-event" >/dev/null 2>&1
 is "#1332: the core hands input.ended to agent-state as input-ended, for its pane" \
-    "%1|input-ended %1" "$(cat "$IEC/calls" 2>/dev/null)"
+    "%1|request input-ended %1" "$(cat "$IEC/calls" 2>/dev/null)"
 "$TMUX_REAL" -L "$IE" kill-server >/dev/null 2>&1
 unset -f ieo ieset ieend iehook ieclear ieask iemain
 unset IESA IEPP IEPF IEST ie_b ie_a ie_n ie_p ie_s ie_st ie_r
@@ -39706,7 +39744,7 @@ facap() {                     # <pane> <word>...: the adapter's lines into $FAC/
 facap %1 begin tool fail end stop-by-user quit
 : > "$FAC/calls"; "$FAC/cockpit-event" < "$FAC/lines" >/dev/null 2>&1
 is "every line the fake adapter writes is a valid agent-event" \
-    "8|$(printf '%%1|%s %%1\n' wake running running running running done interrupted off)" \
+    "8|$(printf '%%1|request %s %%1\n' wake running running running running done interrupted off)" \
     "$(awk 'END { print NR }' "$FAC/lines")|$(cat "$FAC/calls")"
 # Each run ends on a known word, so a missing adapter reads 0 lines here, not a pass.
 facap %1 hello BEGIN 'begin now' ' end' 'quit!' '' begin

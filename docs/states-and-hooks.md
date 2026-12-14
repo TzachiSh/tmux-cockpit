@@ -89,9 +89,8 @@ timer.
 that cannot load either writes no state: unread, a subagent's `StopFailure` and a failed tool
 would read as the turn's `error`. Instead it shows on the hook's client which file did not
 load, as `hook_run` shows a cockpit-tui hook that fails (#2046). A main `StopFailure` then
-leaves no `✕`. `cockpit-event`'s `input.needed` and `turn.end` with `error` take the same path:
-they too write nothing, and the message says which file. The poller's writes read no payload
-and load neither.
+leaves no `✕`. The poller's writes and `cockpit-event`'s requests (`tui/src/panestate.rs`,
+#2112) read no payload and load neither.
 
 The other verbs say a lib that fails to load the same way, through `hook_fault` (#2053). The
 `sub-*` verbs and `session` say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own

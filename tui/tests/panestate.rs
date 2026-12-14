@@ -1,12 +1,12 @@
 //! The one second copy of the state call (#2112, Q10 of the S3 plan): scripts/agent-state builds
-//! the guarded call for the hook verbs and cockpit-event's requests, and the poller's and the
-//! running request's come from [`cockpit_tui::panestate`]. Until S3 moves the last verb, these
-//! rows hold the two equal for each verb, byte for byte: the guard's wrapper, the clauses both
-//! write, the formats, their stamp, the sums and the board wake. The hook verbs keep rules of their
-//! own, which the poller does not share: error and done are sticky (#1331), running drops the review
-//! mark, off drops the review marks and the counts, and only running and off drop the ask.
-//! needs-input has none, so its whole call is the poller's. S3h deletes the shell copy and these
-//! rows together.
+//! the guarded call for the hook verbs alone, and every request (each of the eight verbs, whether
+//! cockpit-event or review-gate sends it) and the poller's come from [`cockpit_tui::panestate`].
+//! Until S3 moves the last verb, these rows hold the two equal for each verb, byte for byte: the
+//! guard's wrapper, the clauses both write, the formats, their stamp, the sums and the board wake.
+//! The hook verbs keep rules of their own, which the poller does not share: error and done are
+//! sticky (#1331), running drops the review mark, off drops the review marks and the counts, and
+//! only running and off drop the ask. needs-input has none, so its whole call is the poller's. S3h
+//! deletes the shell copy and these rows together.
 mod fake;
 
 use cockpit_tui::panestate::{Req, State, ask_unset, guard, off_unset, poll_call, request_call, since_clear, stamp, tail};
@@ -92,17 +92,56 @@ fn body_of(verb: &str, c: &[String]) -> String {
     body.to_string()
 }
 
-/// The running request (#2112) is agent-state running's whole tmux call with no payload and no
-/// pane of its own, byte for byte: the one call it sends, no unmark, subs_cmd or auto around it.
-#[test]
-fn the_running_request_is_agent_state_runnings_whole_call() {
-    let words = shell_words("running");
+/// agent-state `verb`'s one tmux call, whole: every word between its END lines, with no unmark,
+/// subs_cmd or auto around it but what the call itself holds.
+fn shell_one_call(verb: &str) -> Vec<String> {
+    let words = shell_words(verb);
     let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
-    assert_eq!(calls.len(), 1, "agent-state running sent one tmux call:\n{words:?}");
+    assert_eq!(calls.len(), 1, "agent-state {verb} sent one tmux call:\n{words:?}");
+    calls[0].to_vec()
+}
+
+/// Each request (#2112) whose verb a hook still sends is agent-state's whole tmux call for that
+/// verb with no payload and no pane of its own, byte for byte: running, wake, error, done with its
+/// counts' clear ahead of the guard, and off.
+#[test]
+fn each_request_is_agent_state_verbs_whole_call() {
+    for (verb, r) in [
+        ("running", Req::Running),
+        ("wake", Req::Wake),
+        ("error", Req::Error),
+        ("done", Req::Done),
+        ("off", Req::Off),
+    ] {
+        assert_eq!(
+            shell_one_call(verb),
+            request_call("%1", r, None),
+            "the {verb} request is not agent-state's call"
+        );
+    }
+}
+
+/// The needs-input request is agent-state needs-input's whole call, its stamp the second agent-state
+/// took within the run, as the needs-input row below reads it.
+#[test]
+fn the_needs_input_request_is_agent_state_needs_inputs_whole_call() {
+    let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let t0 = secs();
+    let c = shell_one_call("needs-input");
+    let t1 = secs();
+    let n: u64 = c[6]
+        .split_once("@panestate_since ")
+        .and_then(|(_, r)| r.split(' ').next())
+        .and_then(|d| d.parse().ok())
+        .unwrap_or_else(|| panic!("needs-input stamps no second:\n{c:?}"));
+    assert!(
+        (t0..=t1).contains(&n),
+        "needs-input's second {n} is not within the run, {t0} to {t1}"
+    );
     assert_eq!(
-        calls[0].to_vec(),
-        request_call("%1", Req::Running),
-        "the running request is not agent-state's call"
+        c,
+        request_call("%1", Req::NeedsInput, Some(n)),
+        "the needs-input request is not agent-state's call"
     );
 }
 

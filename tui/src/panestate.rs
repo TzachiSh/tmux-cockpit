@@ -4,12 +4,13 @@
 //! `cockpit-tui state recount %N` writes a pane's sums after its review mark changes
 //! ([`recount()`]), and `cockpit-tui state sweep [SEQ]` writes every window's, session's and the
 //! fleet's ([`sweep()`]), each for scripts/agent-state's verb of the same name ([`main`]).
-//! `cockpit-tui state running %N` is a request ([`request()`]), review-gate's through
-//! `agent-state request`.
+//! `cockpit-tui state <verb> %N` is a request ([`request()`]), cockpit-event's and review-gate's
+//! through `agent-state request`.
 //!
-//! scripts/agent-state builds the same call for the hook verbs and cockpit-event's requests until
-//! #2112's S3 moves each of them here. Until then the formats, put's clause, the sums and the wake
-//! are in both languages, and so are the guard ([`guard`]) and the clauses both write
+//! Every request, each of the eight verbs whether cockpit-event or review-gate sends it, comes from
+//! here, and so does the poller's call. scripts/agent-state builds the same call for the hook verbs
+//! alone, until #2112's S3 moves each of them here. Until then the formats, put's clause, the sums
+//! and the wake are in both languages, and so are the guard ([`guard`]) and the clauses both write
 //! ([`off_unset`], [`since_clear`], [`ask_unset`]). tui/tests/panestate.rs pins each verb's call to
 //! these byte for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10
 //! of the S3 plan).
@@ -278,38 +279,102 @@ pub fn recount(pane: &str) -> Result<(), String> {
     tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
 }
 
-/// A request with a pane argument (#2112): `cockpit-tui state running %N`, which review-gate
-/// sends through `agent-state request` when its Stop hands a queued review over and so starts a
-/// turn. The set is closed, so no other word reaches tmux. A request carries no payload, so it
-/// writes no ask, key or count of its own. Nor does it write the pane's own part (the agent
-/// view's mark, `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's
-/// hooks write those.
+/// A request with a pane argument (#2112): `cockpit-tui state <verb> %N`, which cockpit-event
+/// sends through `agent-state request` for each agent-event line, and review-gate for running when
+/// its Stop hands a queued review over and so starts a turn. The set is closed, so no other word
+/// reaches tmux. A request carries no payload, so it writes no ask or key, and sets no count of its
+/// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
+/// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
+/// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
+/// those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Req {
     Running,
+    NeedsInput,
+    Error,
+    Done,
+    Off,
+    Interrupted,
+    InputEnded,
+    Wake,
 }
 
 impl Req {
-    /// The request a word names, or none.
+    /// The request a word names, the word agent-state's verb of the same name takes, or none.
     pub fn of(word: &str) -> Option<Req> {
-        (word == "running").then_some(Req::Running)
+        Some(match word {
+            "running" => Req::Running,
+            "needs-input" => Req::NeedsInput,
+            "error" => Req::Error,
+            "done" => Req::Done,
+            "off" => Req::Off,
+            "interrupted" => Req::Interrupted,
+            "input-ended" => Req::InputEnded,
+            "wake" => Req::Wake,
+            _ => return None,
+        })
     }
 }
 
-/// The request `r`'s guarded call for `pane`. Running is refused when the pane already reads
-/// running. Else it sets the state, drops the review mark, as entering running means a turn
-/// started, clears the stamp, drops the ask and its key, and ends with the tail. It is
-/// agent-state's call for the hook verb of the same name with no payload, byte for byte, which the
-/// pin row holds.
-pub fn request_call(pane: &str, r: Req) -> Vec<String> {
-    let (when, body) = match r {
+/// The clauses an ended session drops after [`off_unset`]: the review mark and its spool, the
+/// subagent count (#313) and the held count (#1561). An idle body keeps them.
+pub fn ended_unset(pane: &str) -> String {
+    ["@cockpit_review", "@cockpit_review_spool", "@cockpit_subs", "@cockpit_bg"]
+        .map(|o| format!(" ; set-option -pqu -t {pane} {o}"))
+        .concat()
+}
+
+/// The calls ahead of done's guard: with no payload no task holds the pane, so `@cockpit_subs` and
+/// `@cockpit_bg` are unset when set, the first with the formats' write and the fleet's sums, as the
+/// fleet's ✦ counts the subagents (#1561). Each ends with tmux's `;`.
+pub fn subs_clear(pane: &str) -> Vec<String> {
+    let subs = format!("set-option -pu -t {pane} @cockpit_subs ; {}{}", defs(), fleet_sums(pane));
+    let bg = format!("set-option -pu -t {pane} @cockpit_bg");
+    ["if-shell", "-F", "-t", pane, "#{@cockpit_subs}", subs.as_str(), ";"]
+        .into_iter()
+        .chain(["if-shell", "-F", "-t", pane, "#{@cockpit_bg}", bg.as_str(), ";"])
+        .map(String::from)
+        .collect()
+}
+
+/// The request `r`'s call for `pane`, with `now` the unix second for needs-input's stamp, none for a
+/// clock before 1970. It is agent-state's call for the hook verb of the same name with no payload,
+/// byte for byte, which the pin rows hold, for each verb a hook still sends.
+/// - running is refused when the pane already reads running, and drops the review mark, as entering
+///   running means a turn started. wake lifts done, or no state, to running and keeps the mark.
+/// - needs-input is the poller's call ([`poll_call`]): refused when already waiting, with the stamp.
+/// - error is refused on error and needs-input, and done on done, needs-input and error (#1331).
+///   done first clears the counts ([`subs_clear`]).
+/// - off runs from any state and ends the session: [`off_unset`] and [`ended_unset`].
+///   interrupted runs from any state too, with off's idle body, so the marks and counts stay
+///   (#1330). input-ended is interrupted's, only over needs-input whose ask's key is the main
+///   thread's, `/<tool>` (#1332, #1403).
+/// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
+///   (running, wake, off, interrupted, input-ended) drops the ask and its key.
+pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
+    let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
+    let (when, mut body) = match r {
+        Req::NeedsInput => return poll_call(pane, State::NeedsInput, now),
         Req::Running => (
             "#{!=:#{@panestate},running}",
-            format!("set-option -pq -t {pane} @panestate running ; set-option -pqu -t {pane} @cockpit_review"),
+            set("running") + &format!(" ; set-option -pqu -t {pane} @cockpit_review"),
         ),
+        Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}", set("running")),
+        Req::Error => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}", set("error")),
+        Req::Done => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}", set("done")),
+        Req::Off => ("1", off_unset(pane) + &ended_unset(pane)),
+        Req::Interrupted => ("1", off_unset(pane)),
+        Req::InputEnded => ("#{&&:#{==:#{@panestate},needs-input},#{m:/*,#{@panestate_ask}}}", off_unset(pane)),
     };
-    let body = body + &since_clear(pane) + &ask_unset(pane);
-    guard(pane, when, &format!("{}{}", quoted(&body), tail(pane)))
+    body += &since_clear(pane);
+    if !matches!(r, Req::Error | Req::Done) {
+        body += &ask_unset(pane);
+    }
+    let call = guard(pane, when, &format!("{}{}", quoted(&body), tail(pane)));
+    match r {
+        Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
+        _ => call,
+    }
 }
 
 /// Whether a request may write: the launch gate ([`acts`], #1992), asked only when the call comes
@@ -338,7 +403,8 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     if !gated(own, crate::data::launch)? {
         return Ok(Sent::Nested);
     }
-    tmux_write_said(&request_call(pane, r).iter().map(String::as_str).collect::<Vec<_>>())
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+    tmux_write_said(&request_call(pane, r, now).iter().map(String::as_str).collect::<Vec<_>>())
         .map_err(|e| format!("tmux refused the call: {e}"))?;
     Ok(Sent::Written)
 }
@@ -443,7 +509,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     }
 }
 
-/// `cockpit-tui state recount %N | state sweep [SEQ] | state running %N`, scripts/agent-state's
+/// `cockpit-tui state recount %N | state sweep [SEQ] | state <verb> %N`, scripts/agent-state's
 /// recount, sweep and request. recount exits 0 when tmux took its call and 1 when not, its words
 /// on stderr. sweep exits 0 when it walked and tmux took every batch, 1 when it walked and a call
 /// failed, each on stderr, and 3 when it walked nothing, so agent-state checks the poller only
@@ -480,7 +546,9 @@ pub fn main(args: &[String]) -> i32 {
             Swept::Nothing => 3,
         },
         _ => {
-            out::err_line("usage: cockpit-tui state recount %N | state sweep [SEQ] | state running %N");
+            out::err_line(
+                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|wake %N",
+            );
             2
         }
     }
@@ -622,24 +690,66 @@ mod tests {
     /// review mark, clears the stamp and the ask, and ends with the tail: no fg mark, no count.
     #[test]
     fn a_running_request_sets_running_and_drops_the_review_mark() {
-        let c = request_call("%3", Req::Running);
+        let c = request_call("%3", Req::Running, None);
         let body = "set-option -pq -t %3 @panestate running ; set-option -pqu -t %3 @cockpit_review";
         let body = format!("{body}{}{}", since_clear("%3"), ask_unset("%3"));
         assert_eq!(c, guard("%3", "#{!=:#{@panestate},running}", &format!("{body}{}", tail("%3"))));
         assert_eq!(c[4], "#{?#{==:#{!=:#{@panestate},running},1},0,1}");
-        assert!(!c[6].contains("@cockpit_fg"), "a request writes no fg mark");
-        assert!(!c[6].contains("@cockpit_subs "), "a request writes no count");
+        assert!(!c[6].contains("-t %3 @cockpit_fg"), "a request writes no fg mark");
+        assert!(!c[6].contains("-t %3 @cockpit_subs"), "the running request sets no count");
     }
 
-    /// Only "running" names a request in this cut: the hook verbs and any other word are none.
+    /// Each of the eight verbs names its request, and any other word, a hook-only verb included,
+    /// names none.
     #[test]
-    fn only_running_names_a_request() {
-        assert_eq!(Req::of("running"), Some(Req::Running));
-        for w in ["done", "wake", "off", "Running", ""] {
+    fn each_verb_names_its_request() {
+        for (w, r) in [
+            ("running", Req::Running),
+            ("needs-input", Req::NeedsInput),
+            ("error", Req::Error),
+            ("done", Req::Done),
+            ("off", Req::Off),
+            ("interrupted", Req::Interrupted),
+            ("input-ended", Req::InputEnded),
+            ("wake", Req::Wake),
+        ] {
+            assert_eq!(Req::of(w), Some(r), "{w:?}");
+        }
+        for w in ["notify", "recount", "Running", "input_ended", ""] {
             assert_eq!(Req::of(w), None, "{w:?}");
         }
         assert_eq!(main(&[String::from("running"), String::from("3")]), 2);
         assert_eq!(main(&[String::from("running")]), 2);
+    }
+
+    /// interrupted and input-ended have no hook, so no pin row: interrupted runs from any state and
+    /// input-ended only over a main-thread ask, each with off's idle body, which keeps the marks and
+    /// counts, and each drops the ask and clears the stamp. off ends the session and drops them.
+    #[test]
+    fn interrupted_and_input_ended_keep_the_marks_and_off_drops_them() {
+        let idle = format!("{}{}{}", off_unset("%3"), since_clear("%3"), ask_unset("%3"));
+        let t = tail("%3");
+        assert_eq!(request_call("%3", Req::Interrupted, None), guard("%3", "1", &format!("{idle}{t}")));
+        assert_eq!(
+            request_call("%3", Req::InputEnded, None),
+            guard(
+                "%3",
+                "#{&&:#{==:#{@panestate},needs-input},#{m:/*,#{@panestate_ask}}}",
+                &format!("{idle}{t}")
+            )
+        );
+        let off = request_call("%3", Req::Off, None);
+        assert!(off[6].contains(&ended_unset("%3")), "off drops the marks and counts");
+        // tail()'s fleet sum reads #{@cockpit_subs} in every call, so the test is for the unsets
+        for r in [Req::Interrupted, Req::InputEnded] {
+            let c = request_call("%3", r, None);
+            for o in ["@cockpit_subs", "@cockpit_bg", "@cockpit_review", "@cockpit_review_spool"] {
+                assert!(!c[6].contains(&format!("set-option -pqu -t %3 {o} ")), "{r:?} keeps {o}");
+            }
+        }
+        let done = request_call("%3", Req::Done, None);
+        assert_eq!(done[..14], subs_clear("%3")[..], "done clears the counts first");
+        assert_eq!(done.len(), 21);
     }
 
     /// A request exits 0 when tmux took its call, 4 for a nested claude's, which wrote nothing, and
