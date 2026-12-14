@@ -19,8 +19,9 @@ use std::time::Duration;
 
 /// The trace's folder in `tmux-cockpit/`.
 pub const DIR: &str = "trace";
-/// The contract's version, each line's `schema_version`.
-pub const VERSION: u32 = 2;
+/// The contract's version, each line's `schema_version`: 3 since `fleet` names a state call's
+/// sums among a plugin's effects (#2112).
+pub const VERSION: u32 = 3;
 /// The longest built-in tool name a line writes: the schema's `[A-Z][A-Za-z]{0,63}`.
 const TOOL_MAX: usize = 64;
 /// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
@@ -127,8 +128,9 @@ fn line(c: &Call, ran: &[Ran]) -> Option<String> {
 }
 
 /// The entry of record `r`: its name, its `on`'s time, what it kept and what was dropped (the
-/// folders of its writes, the pane's options and the board's wake), its switch when it is `off` or `observe`, and
-/// its fault's kind, with a panic's place when [`place`] keeps it. Never the fault's text.
+/// folders of its writes, the pane's options, the state's sums and the board's wake), its switch
+/// when it is `off` or `observe`, and its fault's kind, with a panic's place when [`place`] keeps
+/// it. Never the fault's text.
 fn entry(r: &Ran) -> Value {
     let names = |fx: &[Scope]| fx.iter().map(|e| e.name()).collect::<Vec<_>>();
     let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
@@ -627,6 +629,10 @@ pub(in crate::hook) mod tests {
             kept: vec![Scope::Board],
             ..ran("wake", 1, &[], &[], None)
         };
+        let state = Ran {
+            kept: vec![Scope::PaneOpts, Scope::FleetOpts, Scope::Board],
+            ..ran("pane-state", 1, &[], &[], None)
+        };
         let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
         let off = Ran {
             switch: Switch::Off,
@@ -664,6 +670,10 @@ pub(in crate::hook) mod tests {
             (
                 include_str!("../../../contracts/examples/trace-line/valid-stop-wake.json"),
                 built(Verb::SubReconcile, &said, Some("%5"), (false, 2050, 1), &[log(4), woke]),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-teammate-idle-wake.json"),
+                built(Verb::SubIdle, &said, Some("%5"), (false, 2310, 2), &[log(4), state]),
             ),
             (
                 include_str!("../../../contracts/examples/trace-line/valid-mcp.json"),
@@ -773,7 +783,8 @@ pub(in crate::hook) mod tests {
     /// The longest line the bounds allow is under PIPE_BUF, 4096 bytes, so it lands whole beside
     /// another hook's (apply's append): an entry for each plugin in [`crate::hook::plugins::ALL`]
     /// and one for the canary, which the default build leaves out, with every field at its bound:
-    /// each folder and the board both kept and dropped, and the longer switch, `observe`.
+    /// each folder, the pane, the sums and the board both kept and dropped, and the longer switch,
+    /// `observe`.
     /// A tool name or a pane past its bound writes no key.
     #[test]
     fn the_longest_line_the_bounds_allow_is_under_4096_bytes() {
@@ -784,8 +795,8 @@ pub(in crate::hook) mod tests {
                 switch: Switch::Observe,
                 ..ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))))
             };
-            r.kept.push(Scope::Board);
-            r.dropped.push(Scope::Board);
+            r.kept.extend([Scope::PaneOpts, Scope::FleetOpts, Scope::Board]);
+            r.dropped.extend([Scope::PaneOpts, Scope::FleetOpts, Scope::Board]);
             r
         };
         let records: Vec<Ran> = (0..=crate::hook::plugins::ALL.len()).map(record).collect();
@@ -844,8 +855,9 @@ pub(in crate::hook) mod tests {
     }
 
     /// #2119: the reader keeps each valid example, and skips a line of another schema_version
-    /// (invalid-version-1.json) and one with a key the schema does not hold (invalid-tool-input.json,
-    /// whose `tool_input` the closed key set refuses).
+    /// (invalid-version-1.json, and invalid-version-2.json since #2112) and one with a key the
+    /// schema does not hold (invalid-tool-input.json, whose `tool_input` the closed key set
+    /// refuses).
     #[test]
     fn the_reader_keeps_each_valid_example_and_skips_another_version_or_key() {
         for file in [
@@ -859,11 +871,13 @@ pub(in crate::hook) mod tests {
             include_str!("../../../contracts/examples/trace-line/valid-switch-observe.json"),
             include_str!("../../../contracts/examples/trace-line/valid-switch-off.json"),
             include_str!("../../../contracts/examples/trace-line/valid-taskstop.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-teammate-idle-wake.json"),
         ] {
             assert!(parsed(&compact(file)).is_some(), "{file}");
         }
         for file in [
             include_str!("../../../contracts/examples/trace-line/invalid-version-1.json"),
+            include_str!("../../../contracts/examples/trace-line/invalid-version-2.json"),
             include_str!("../../../contracts/examples/trace-line/invalid-tool-input.json"),
         ] {
             assert!(parsed(&compact(file)).is_none(), "{file}");

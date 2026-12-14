@@ -1,8 +1,9 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state <running|needs-input|error|done|off|notify|wake> [pane-id]
+#   usage: agent-state <running|needs-input|error|done|off|notify> [pane-id]
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
-#                                          subagent log (#361)
+#                                          subagent log (#361); sub-idle also lifts a finished
+#                                          lead to running, TeammateIdle's wake (#2112)
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
 #                                          in-flight set to its .live file (#403, #423) and
 #                                          its session id to the pane (#2112)
@@ -63,9 +64,11 @@ lib_fault() {
 # cockpit-tui's hook writes them all (tui/src/hook/subs.rs, #1621), through hook_run, with no pane
 # argument and no tmux call but hook_run's error, lib_fault's, under the env scrub lib/hook.sh's
 # scrub_state read of the state folder (#1622), and in a pane cockpit-tui's one read of
-# @cockpit_trace and the plugin switches (#2119). They set no pane state, but in a pane
-# sub-reconcile's Stop also runs the session plugin, which reads the pane's options and saves a new
-# session id (#2112).
+# @cockpit_trace and the plugin switches (#2119). In a pane sub-reconcile's Stop also runs the
+# session plugin, which reads the pane's options and saves a new session id, and sub-idle's
+# TeammateIdle runs the pane-state plugin, which lifts a finished lead to running with one guarded
+# call, as an idle teammate's message wakes its lead with no hook of its own (#2112). So sub-idle's
+# lost words name the state too.
 # session [pane]: SessionStart and UserPromptSubmit carry the session's identity (#302): the
 # reader is then right from turn 1 and after /clear or --resume, before any Stop. They and
 # CwdChanged carry its cwd, the tree the board shows (#312). No state change. cockpit-tui's hook
@@ -80,6 +83,7 @@ lib_fault() {
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile|session)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
+    [ "$1" != sub-idle ] || lost="the subagent log and the pane's state are unchanged"
     if [ "$1" = session ]; then
         lost="it saved no session id"
         case ${2:-} in
@@ -623,9 +627,6 @@ notify)
         fi
     fi
     ;;
-wake)
-    # TeammateIdle wakes the lead with no hook of its own, so lift done back to running.
-    ;;
 done)
     # A Stop while a task that holds runs ends the turn, not the work (#310, #1561): claude wakes
     # the session as a subagent reports back, a shell ends or a monitor speaks, and the Stop of
@@ -667,7 +668,6 @@ case "$state" in
     needs-input) when="#{!=:$cur,needs-input}" ;;
     error)       when="#{?#{m/r:^(error|needs-input)\$,$cur},0,1}" ;;
     done)        when="#{?#{m/r:^(done|needs-input|error)\$,$cur},0,1}" ;;
-    wake)        when="#{?$cur,#{==:$cur,done},1}" ;;
     # Claude goes idle while blocked on a prompt too, so idle must not clear an alert. Nor
     # does it end a turn that a background task holds (#1561): the idle prompt comes 60 s after
     # that Stop, and the task's end wakes the session after it. @cockpit_bg is that Stop's count,
@@ -705,12 +705,9 @@ if [ "$state" = off ]; then
     # clear or resume has that session right behind it (below).
     [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs ; set-option -pqu -t $pane @cockpit_bg"
 else
-    [ "$state" = wake ] && state=running
     body="set-option -pq -t $pane @panestate $state"
     # Entering running means the human pressed Enter, so a delivered-but-unsent review is gone.
-    # Not on wake: nobody pressed Enter.
-    [ "$state" = running ] && [ "$1" != wake ] \
-        && body="$body ; set-option -pqu -t $pane @cockpit_review"
+    [ "$state" = running ] && body="$body ; set-option -pqu -t $pane @cockpit_review"
 fi
 
 # @panestate_since (#225): the epoch second the pane entered needs-input, for tm's "waiting

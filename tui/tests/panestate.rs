@@ -102,13 +102,13 @@ fn shell_one_call(verb: &str) -> Vec<String> {
 }
 
 /// Each request (#2112) whose verb a hook still sends is agent-state's whole tmux call for that
-/// verb with no payload and no pane of its own, byte for byte: running, wake, error, done with its
-/// counts' clear ahead of the guard, and off.
+/// verb with no payload and no pane of its own, byte for byte: running, error, done with its
+/// counts' clear ahead of the guard, and off. wake has no shell verb since #2112: TeammateIdle's is
+/// the pane-state plugin's, through the same request_call.
 #[test]
 fn each_request_is_agent_state_verbs_whole_call() {
     for (verb, r) in [
         ("running", Req::Running),
-        ("wake", Req::Wake),
         ("error", Req::Error),
         ("done", Req::Done),
         ("off", Req::Off),

@@ -14,7 +14,8 @@
     "mid-turn, which fires no SubagentStop, and the set still in flight at a turn's end (#403).",
     "Rerun install.sh --hooks after an update to get them.",
     "",
-    "TeammateIdle -> wake: an idle teammate's message wakes its lead with no hook.",
+    "TeammateIdle -> sub-idle also lifts a finished lead to running: an idle teammate's",
+    "message wakes its lead with no hook of its own (#2112).",
     "SessionStart -> off skips compact, so compaction keeps the pane's review marks.",
     "SessionStart and UserPromptSubmit -> session save the payload's session_id and",
     "transcript_path in pane options, so the transcript reader is right from turn 1.",
@@ -76,7 +77,6 @@
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-stop" } ] }
     ],
     "TeammateIdle": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state wake" } ] },
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-idle" } ] }
     ],
     "Notification": [

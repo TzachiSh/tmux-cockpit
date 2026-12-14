@@ -1,9 +1,10 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes and no wake. The scopes are what subagent-log, session and wake
-//! use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not
-//! run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is kept and its
-//! wake is dropped (#2119, #2255). The trace line names either switch ([`super::trace`]).
+//! and keeps none of its writes and no wake. The scopes are what subagent-log, session, wake and
+//! pane-state use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]):
+//! `off` does not run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is
+//! kept and its wake is dropped (#2119, #2255). The trace line names either switch
+//! ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
@@ -16,17 +17,22 @@ pub enum Scope {
     Files(Dir),
     /// The options of the hook's own pane, set with `set-option -p` on it (#2112).
     PaneOpts,
+    /// The sums a pane's state feeds: its window's and its session's options and the global
+    /// fleet sums, which a state call writes after the pane's own (#2112).
+    FleetOpts,
     /// The board's wake (#2112 goal 3): a byte to each poller's FIFO, through
-    /// [`crate::push::poke`] (#2255).
+    /// [`crate::push::poke`] (#2255), or the state call's run-shell of `@cockpit_board_wake`
+    /// ([`crate::panestate::tail`]).
     Board,
 }
 
 impl Scope {
-    /// Its name in the trace line: the folder's, `pane` or `board`.
+    /// Its name in the trace line: the folder's, `pane`, `fleet` or `board`.
     pub fn name(self) -> &'static str {
         match self {
             Scope::Files(d) => d.name(),
             Scope::PaneOpts => "pane",
+            Scope::FleetOpts => "fleet",
             Scope::Board => "board",
         }
     }
@@ -63,6 +69,15 @@ impl Grant {
     /// Whether the grant's caps hold the board's wake.
     pub fn wakes(&self) -> bool {
         self.caps.contains(&Cap::State(Scope::Board))
+    }
+
+    /// Whether the grant's caps hold a state write (#2112): the pane, its sums and the boards'
+    /// wake, all three, as the one guarded call writes them all. A state is kept whole or
+    /// dropped whole: one without its sums would leave the bar stale.
+    pub fn states(&self) -> bool {
+        [Scope::PaneOpts, Scope::FleetOpts, Scope::Board]
+            .iter()
+            .all(|s| self.caps.contains(&Cap::State(*s)))
     }
 }
 
@@ -111,12 +126,15 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 }
 
 /// What a plugin hands back for one event: the writes it plans in the hook's folders, the tmux
-/// calls it plans on the pane's options, each an argv, and whether it asks the board's wake.
+/// calls it plans on the pane's options, each an argv, whether it asks the board's wake, and the
+/// state it writes on the hook's pane, which the dispatcher sends as one guarded call
+/// ([`crate::panestate::send`], #2112).
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
     pub tmux: Vec<Vec<String>>,
     pub wake: bool,
+    pub state: Option<crate::panestate::Req>,
 }
 
 /// What a plugin reads beside the payload: the unix second of the call, the pane the hook runs in

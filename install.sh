@@ -341,9 +341,10 @@ set*\ @catppuccin_window_current_text\ *)
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             6:*) row fail hooks "$ch_set $one" 'keep one JSON object in it' ;;
             0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
-            0:*) if [ -z "$ch_lack" ]; then row ok hooks "$ch_n cockpit hooks merged"
-                 else row warn hooks "$ch_n cockpit hooks merged, none for: $ch_lack" \
-                          're-run install.sh --hooks'
+            0:*) hkmsg="$ch_n cockpit hooks merged${ch_lack:+, none for: $ch_lack}"
+                 hkmsg="$hkmsg${ch_old:+, retired: $ch_old}"
+                 if [ -z "$ch_lack$ch_old" ]; then row ok hooks "$hkmsg"
+                 else row warn hooks "$hkmsg" 're-run install.sh --hooks'
                  fi ;;
             *) if jq -n -e --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$ch_ex" \
                       "$ours_jq"' $ex[0] | example_ok' >/dev/null 2>&1; then
@@ -830,7 +831,9 @@ if [ "$hooks" -eq 1 ]; then
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "".
     # Cockpit entries that change shape across versions are replaced (anchored): review-gate
-    # and a SessionStart `agent-state off`.
+    # and a SessionStart `agent-state off`. A line a release took out of the example, ours_jq's
+    # retired($e) under its own event, is stripped, and the user's own hooks on that event stay
+    # (#2112).
     # review-gate stays the last shipped Stop entry: --hooks strips and re-appends it, so a new Stop hook goes before it.
     # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
     # Under --wrap-statusline the user's own is wrapped instead: agent-context --pass first, and
@@ -860,6 +863,7 @@ if [ "$hooks" -eq 1 ]; then
             (map(if $k == "SessionStart" and $offm != null and (.matcher // "") != $offm
                  then .hooks |= map(select(ours("/scripts/agent-state off$") | not)) else . end)
              | map(.hooks |= map(select(ours("/scripts/review-gate$") | not)))
+             | map(.hooks |= map(select([retired($k)?] != [true])))
              | map(select((.hooks | length) > 0))))) as $h
         | $theirs + { hooks: (
             $h + ($mine | with_entries(

@@ -400,22 +400,25 @@ cockpit-tui trace %3
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are three:
+`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are four:
 `subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log"),
 `session`, which keeps a pane's session id, folder and transcript as its options (#2112,
-docs/states-and-hooks.md, "Session identity"), and `wake`, which wakes the board's poller when a
+docs/states-and-hooks.md, "Session identity"), `wake`, which wakes the board's poller when a
 session starts, takes a prompt or stops (#2255, #2112, docs/states-and-hooks.md, "Agent view and
-background jobs").
+background jobs"), and `pane-state`, which lifts a finished lead to running when a teammate idles
+(#2112, docs/states-and-hooks.md, "Deliberately unwired").
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
   session's end it deletes nothing either: the session's log stays, and so do the logs and lists
   nobody wrote for 7 days, as that sweep is the plugin's. The trace's own sweep still runs.
-  `session` off saves no session id, folder or transcript on the pane. With `@cockpit_trace`
-  `on`, each call's line names the plugin as `off`.
+  `session` off saves no session id, folder or transcript on the pane. `pane-state` off leaves a
+  finished lead on done when a teammate idles. With `@cockpit_trace` `on`, each call's line names
+  the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
   `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as
-  `observe`, the dropped folders, `pane` for the pane's options, and `board` for the wake.
+  `observe`, the dropped folders, `pane` for the pane's options, `fleet` for a state's sums, and
+  `board` for the wake. A state is dropped whole, as `pane`, `fleet` and `board` (#2112).
 
 ```tmux
 set -g @cockpit_plugin_subagent-log observe

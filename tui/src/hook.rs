@@ -24,8 +24,10 @@
 //! (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's, and `session`'s, to each
 //! plugin that holds a grant for its event ([`plugins`]) and keeps the writes and pane writes each
 //! grant allows, unless a plugin's `@cockpit_plugin_<name>` turns it off or has it observe
-//! ([`plugin::Switch`]). A call also appends one line to the hook's `trace/` folder when
-//! `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux pane reads both with one tmux call.
+//! ([`plugin::Switch`]). `sub-idle`'s TeammateIdle also runs the pane-state plugin, whose state
+//! the dispatcher sends as one guarded tmux call on the pane (#2112). A call also appends one line
+//! to the hook's `trace/` folder when `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux
+//! pane reads both with one tmux call.
 //! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
 //! account, after tmux names that account. The session plugin writes tmux options,
 //! not files, by the rules [`session`] holds.
@@ -49,9 +51,10 @@ mod trace;
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
 /// verb is called, its arguments or what it writes raises both in one PR. It was 6 from a sub verb
 /// whose plugin faults or drops a write appending a line to the hook's `trace/` folder (#2119). It
-/// is 7 since Stop's session id moved from review-gate's `session-id`, gone, into the session
-/// plugin under `sub-reconcile` (#2112).
-pub const ABI: u32 = 7;
+/// was 7 from Stop's session id moving from review-gate's `session-id`, gone, into the session
+/// plugin under `sub-reconcile` (#2112). It is 8 since `sub-idle` writes TeammateIdle's wake on
+/// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112).
+pub const ABI: u32 = 8;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,16 +62,18 @@ pub enum Exit {
     /// The work is done. A verb's write that cannot happen is no failure: a hook drops it
     /// and the next event writes again ([`apply`]). A `sub-*` verb or `session` whose plugin
     /// failed, panicked or planned a write beyond its grant is done too: the fault is the trace's
-    /// (#2119, #2112).
+    /// (#2119, #2112). A plugin's state call is not such a write ([`Exit::Failed`]).
     Done,
     /// The work failed, and why on stderr: `--abi`, when it cannot write its number, every verb
     /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
     /// way (#1750, #1992), a `sub-*` verb whose payload names another event, `session` whose
     /// payload names none of its events (#2112), or a `sub-*` verb or `session` whose read of
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
-    /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), and `acct-note` at a
-    /// closing edge whose `@cockpit_switch` [`switch_mode`](crate::data::accounts::switch_mode)
-    /// refuses or tmux does not answer, or whose `if-shell` tmux refuses (#1604).
+    /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), or whose state call
+    /// tmux refused or did not answer, after its files and its line are written (#2112), and
+    /// `acct-note` at a closing edge whose `@cockpit_switch`
+    /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or
+    /// whose `if-shell` tmux refuses (#1604).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
