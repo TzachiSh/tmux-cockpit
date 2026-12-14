@@ -692,8 +692,8 @@ mod tests {
         let body = format!("{body}{}{}", since_clear("%3"), ask_unset("%3"));
         assert_eq!(c, guard("%3", "#{!=:#{@panestate},running}", &format!("{body}{}", tail("%3"))));
         assert_eq!(c[4], "#{?#{==:#{!=:#{@panestate},running},1},0,1}");
-        assert!(!c[6].contains("@cockpit_fg"), "a request writes no fg mark");
-        assert!(!c[6].contains("@cockpit_subs "), "a request writes no count");
+        assert!(!c[6].contains("-t %3 @cockpit_fg"), "a request writes no fg mark");
+        assert!(!c[6].contains("-t %3 @cockpit_subs"), "a request writes no count");
     }
 
     /// Each of the eight verbs names its request, and any other word, a hook-only verb included,
@@ -737,8 +737,12 @@ mod tests {
         );
         let off = request_call("%3", Req::Off, None);
         assert!(off[6].contains(&ended_unset("%3")), "off drops the marks and counts");
+        // tail()'s fleet sum reads #{@cockpit_subs} in every call, so the test is for the unsets
         for r in [Req::Interrupted, Req::InputEnded] {
-            assert!(!request_call("%3", r, None)[6].contains("@cockpit_subs"), "{r:?} keeps the counts");
+            let c = request_call("%3", r, None);
+            for o in ["@cockpit_subs", "@cockpit_bg", "@cockpit_review", "@cockpit_review_spool"] {
+                assert!(!c[6].contains(&format!("set-option -pqu -t %3 {o} ")), "{r:?} keeps {o}");
+            }
         }
         let done = request_call("%3", Req::Done, None);
         assert_eq!(done[..14], subs_clear("%3")[..], "done clears the counts first");
