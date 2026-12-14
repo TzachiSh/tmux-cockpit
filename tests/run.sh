@@ -33118,7 +33118,8 @@ is "no pane: exit 0, nothing printed" "0:" \
 # carry the pane's id. A gone pane costs the dispatcher's one read, of the switches with the session
 # plugin's and pane-state's reads of the pane, and no write: neither plugin plans one (#2112). Each
 # call is logged here. The switches' read holds a newline in each of its formats, so it spans
-# lines, and the count is of the lines that start a call, "-u ". The payload's new session id would
+# lines: the calls are counted by the lines that start one, "-u ", and the reads and writes by
+# each occurrence, as one line holds both reads. The payload's new session id would
 # plan the layout bump's run-shell too, were the read taken.
 SCG=$(mktmpd); : > "$SCG/calls"
 cat > "$SCG/tmux" <<SCGEOF
@@ -33130,10 +33131,11 @@ chmod +x "$SCG/tmux"
 sc_o=$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
     COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
     "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
-is "a pane that is gone: exit 0, nothing printed, one tmux call that reads it, and no write (#2336)" \
+is "a pane that is gone: exit 0, nothing printed, one tmux call that reads it twice, and no write (#2336)" \
     "0:|1|2|0|0" "$sc_o|$(grep -c '^-u ' "$SCG/calls")|$(
-        grep -c -F 'display-message -p -t %999999 ' "$SCG/calls")|$(
-        grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
+        grep -o -F 'display-message -p -t %999999 ' "$SCG/calls" | wc -l | tr -d ' ')|$(
+        grep -o -F 'set-option' "$SCG/calls" | wc -l | tr -d ' ')|$(
+        grep -o -F 'run-shell' "$SCG/calls" | wc -l | tr -d ' ')"
 rm -rf "$SCG"; unset sc_o
 sc_clear
 printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
