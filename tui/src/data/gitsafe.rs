@@ -552,16 +552,24 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// [`tree_stat`] with the untracked paths' pathspec file written by
-/// `write_excludes`: a test makes that one write fail, or panic, and nothing else.
+/// `write_pathspec`: a test makes that one write fail, or panic, and nothing else.
 #[doc(hidden)]
-pub fn tree_stat_with(root: &str, gitdir: &str, write_excludes: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>) -> Option<Stat> {
+pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>) -> Option<Stat> {
     let filters = no_filters(root)?;
     // One pass lists every path the count can see change: `1` (changed) and `u`
     // (unmerged) records, and `?` for each untracked file. --no-renames keeps one
     // record per path, and the diff's -M below pairs a rename's two ends. A
     // submodule's own dirt is not read (#428), a moved commit still is. Hashing a
     // touched file runs its clean filter, so the blanking flags go first.
+    // status.showStash would add a `# stash N` record, which the parse below
+    // refuses, so it is off. -c, not --no-show-stash, works on every git. Checked
+    // with git 2.53.0 under these flags: status.branch, status.aheadBehind,
+    // status.renames, status.showUntrackedFiles, status.relativePaths,
+    // status.submoduleSummary, status.short, color.status and core.quotePath leave
+    // this output as it is.
     let args = [
+        "-c",
+        "status.showStash=false",
         "status",
         "--porcelain=v2",
         "-z",
@@ -627,17 +635,22 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_excludes: &dyn Fn(&Path, &
             list.push(0);
         }
         let ps = scratch.dir.join("pathspec");
-        if write_excludes(&ps, &list).is_err() {
+        if write_pathspec(&ps, &list).is_err() {
             return None; // never an add without its list
         }
         let mut from = OsString::from("--pathspec-from-file=");
         from.push(&ps);
-        run_raw(
+        let (code, _) = run_raw(
             root,
             &filters,
             Some(&idx),
             &[OsString::from("add"), "-N".into(), from, "--pathspec-file-nul".into()],
         );
+        // a path gone since status stops the whole add (git exits 128): no count
+        // from a copy that holds none of them
+        if code != Some(0) {
+            return None;
+        }
     }
     let specs: Vec<OsString> = tracked
         .iter()

@@ -28627,9 +28627,17 @@ echo "== cockpit-tui diffstat: one status pass lists what its add and diff read 
 # row wants the git subcommands one diffstat ran, in order, or the paths its add and diff got.
 SPD=$(cd "$(mktmpd)" && pwd -P); SPGIT=$(command -v git)
 mkdir -p "$SPD/bin" "$SPD/repo"
+# SP_VANISH: the shim removes that file before an add runs. SP_FAKE: one more record after
+# status's own.
 cat > "$SPD/bin/git" <<SPEOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$SPD/calls"
+case " \$* " in
+    *" add "*) [ -z "\${SP_VANISH:-}" ] || rm -f -- "\$SP_VANISH" ;;
+    *" status "*) if [ -n "\${SP_FAKE:-}" ]; then
+                      $(tq "$SPGIT") "\$@" || exit; printf '%s\0' "\$SP_FAKE"; exit 0
+                  fi ;;
+esac
 exec $(tq "$SPGIT") "\$@"
 SPEOF
 chmod +x "$SPD/bin/git"
@@ -28643,7 +28651,14 @@ sp_run() {      # the subcommand of each git call one diffstat of the repo made,
         "$SPD/calls" | paste -sd' '
 }
 sp_diff() { grep -o -- ' -- .*' "$SPD/calls" | sed 's/^ //'; }   # the diff's pathspec
+sp_out() { PATH="$SPD/bin:$PATH" "$COCKPIT_TUI_BIN" diffstat "$SPD/repo" 2>/dev/null; }   # its line
 is "diffstat on a clean repo: config and status, nothing more" "config status" "$(sp_run)"
+printf 'c\n' >> "$SPD/repo/f.txt"; git -C "$SPD/repo" -c user.name=t -c user.email=t@t stash -q
+git -C "$SPD/repo" config status.showStash true
+is "diffstat on a clean repo with a stash and status.showStash: clean" \
+   "$(printf '0\t0\t0\tclean')" "$(sp_out)"
+git -C "$SPD/repo" config --unset status.showStash
+is "diffstat when status gives a record it does not know: no count" "" "$(SP_FAKE='9 x' sp_out)"
 printf 'b\n' >> "$SPD/repo/f.txt"
 is "diffstat on a tracked edit: config, status, rev-parse and one diff" \
    "config status rev-parse diff" "$(sp_run)"
@@ -28655,9 +28670,15 @@ is "diffstat beside an untracked file: the add reads its paths from a file" \
    "--pathspec-file-nul" "$(awk '/ add -N --pathspec-from-file=/ { print $NF }' "$SPD/calls")"
 is "diffstat beside an untracked file: the diff reads both paths" \
    "-- :(literal)f.txt :(literal)n.txt" "$(sp_diff)"
+is "diffstat when an untracked file goes before its add: no count" "" \
+   "$(SP_VANISH="$SPD/repo/n.txt" sp_out)"
+printf 'n\n' > "$SPD/repo/n.txt"
 truncate -s 33M "$SPD/repo/huge"   # sparse, over BIGCAP's 32 MiB: never hashed
 is "diffstat beside a file over the cap: the diff leaves it off" \
    "-- :(literal)f.txt :(literal)n.txt" "$(sp_run >/dev/null; sp_diff)"
+git -C "$SPD/repo" checkout -q f.txt; rm "$SPD/repo/n.txt"
+is "diffstat beside a file over the cap alone: an add and no diff" \
+   "config status rev-parse add" "$(sp_run)"
 rm -rf "$SPD"
 
 echo "== tmux-review: approve keeps out of every gitlink, in a private temp dir (#441) =="
