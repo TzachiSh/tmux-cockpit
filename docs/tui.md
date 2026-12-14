@@ -3261,13 +3261,14 @@ note.
 
 ### Contract changes for a prompt's and a subagent's running (#2112)
 
-- The hook ABI is 9, from 8. The pane-state plugin gains UserPromptSubmit's grant, under
+- The hook ABI stays 8, as no release carried 8 before this change. The pane-state plugin gains
+  UserPromptSubmit's grant, under
   `session`, and SubagentStart's, under `sub-start`, each on the pane, its sums and the board.
   In a tmux pane a prompt plans `Req::Prompt`, running after `@cockpit_bg` is unset, and a
   subagent's start `Req::SubagentStart`, running that keeps an ask with a key (#1403). The two
   `agent-state running` lines under those events in `examples/claude-hooks.json` are gone, and
-  so are agent-state's prompt unset and its SubagentStart test. PreToolUse's and PostToolUse's
-  running lines stay.
+  so is agent-state's prompt unset. PreToolUse's and PostToolUse's running lines stay, and so does
+  agent-state's SubagentStart test, which an old SubagentStart line still reads.
 - A dispatch reads the switches and each granted plugin's pane read in one tmux call
   (`data::options_and_reads`), and sends the pane writes and the state in one more
   (`panestate::send_with`). A call tmux refuses fails the verb with tmux's words, the session
@@ -3275,11 +3276,8 @@ note.
   two tmux calls, where it made one for each write and one for the read.
 - `install.sh --hooks` strips the two retired lines, by event: `agent-state running` under
   PreToolUse and PostToolUse is still cockpit's. Until it runs, the old lines run beside the
-  plugin, and an old SubagentStart line, with agent-state's test gone, ends an ask with a key.
-  `install.sh --check`'s hooks row and the load's hooks hint name each one, a file that holds a
-  retired line alone too.
-- A board built before this change answers ABI 8, so it refuses every hook verb the scripts call
-  with ABI 9: `make tui`, as for ABI 8.
+  plugin, and an old SubagentStart line still keeps an ask with a key. `install.sh --check`'s
+  hooks row and the load's hooks hint name each one, a file that holds a retired line alone too.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for TeammateIdle's wake (#2112)

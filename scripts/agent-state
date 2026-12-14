@@ -449,12 +449,13 @@ agent_key() {
 # call_key -> ask_when, the test a tool event passes to end a waiting ask that has a key
 # (#1403). PostToolUse and PostToolUseFailure need the ask's agent and tool. PreToolUse needs
 # its agent only: the next call after an ask the person refused, which fires no hook of its
-# own. A tool event of a refused agent id never passes (#1487). Empty for any other event, which
-# follows the old rule. SubagentStart's, which never passes, is the pane-state plugin's (#2112).
+# own. SubagentStart never passes, and neither does a tool event of a refused agent id
+# (#1487). Empty for any other event, which follows the old rule.
 call_key() {
     ask_when=""
     agent_key; local known=$? a=$REPLY
     if is_event PreToolUse; then ask_when="#{m:$a/*,#{@panestate_ask}}"
+    elif is_event SubagentStart; then ask_when=0
     elif is_event PostToolUse || is_event PostToolUseFailure; then
         tool_key; ask_when="#{==:#{@panestate_ask},$a/$REPLY}"
     fi

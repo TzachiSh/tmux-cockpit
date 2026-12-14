@@ -52,11 +52,9 @@ mod trace;
 /// verb is called, its arguments or what it writes raises both in one PR. It was 6 from a sub verb
 /// whose plugin faults or drops a write appending a line to the hook's `trace/` folder (#2119). It
 /// was 7 from Stop's session id moving from review-gate's `session-id`, gone, into the session
-/// plugin under `sub-reconcile` (#2112). It was 8 from `sub-idle` writing TeammateIdle's wake on
-/// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112). It is 9
-/// since `session` and `sub-start` write UserPromptSubmit's and SubagentStart's running through
-/// that plugin, in place of their `agent-state running` lines, gone (#2112).
-pub const ABI: u32 = 9;
+/// plugin under `sub-reconcile` (#2112). It is 8 since `sub-idle` writes TeammateIdle's wake on
+/// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112).
+pub const ABI: u32 = 8;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
