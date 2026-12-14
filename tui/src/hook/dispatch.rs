@@ -14,7 +14,7 @@ use super::event::HookEvent;
 use super::plan::{Dir, Op};
 use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
 /// their grants, in plugin order, whether a grant kept a wake, the one state a grant kept, and one
@@ -185,7 +185,8 @@ pub fn sub(
     cut: bool,
     read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
 ) -> Result<(), String> {
-    let now = now_of(super::clock())?;
+    let at = now_of(super::clock())?;
+    let (now, us) = (at.as_secs(), u64::try_from(at.as_micros()).unwrap_or(u64::MAX));
     let pane = env.tmux_pane();
     let reads: Vec<&'static str> = match pane {
         Some(_) => plugins
@@ -203,6 +204,7 @@ pub fn sub(
     };
     let cx = Ctx {
         now,
+        us,
         pane,
         config: env.config(),
         said: None,
@@ -231,10 +233,10 @@ pub fn sub(
     sent.and(poked)
 }
 
-/// The call's unix second from `clock` ([`super::clock`]), or the verb's error for a clock before
-/// 1970. The trace line's `at` needs that second, so no line can name this fault, and a value in
-/// its place would be a fallback (#2112).
-fn now_of(clock: Option<u64>) -> Result<u64, String> {
+/// The call's time since the unix epoch from `clock` ([`super::clock`]), or the verb's error for a
+/// clock before 1970. The trace line's `at` needs its second, so no line can name this fault, and a
+/// value in its place would be a fallback (#2112).
+fn now_of(clock: Option<Duration>) -> Result<Duration, String> {
     clock.ok_or_else(|| "the clock is before 1970, so no plugin runs".to_string())
 }
 
@@ -329,6 +331,7 @@ mod tests {
     fn at() -> Ctx<'static> {
         Ctx {
             now: 1_793_700_000,
+            us: 1_793_700_000_250_000,
             pane: None,
             config: None,
             said: None,
@@ -430,9 +433,9 @@ mod tests {
         static G: &[Grant] = &[g(Event::PostToolUse, Some("TaskStop"))];
         let p = P("stop", G, a);
         let tool = |t: &str| format!(r#"{{"session_id":"s1","tool_name":"{t}"}}"#);
-        assert_eq!(ops(Verb::SubTaskstop, &tool("TaskStop"), &[&p]).0, vec![op(Dir::Subs, "a")]);
-        assert_eq!(ops(Verb::SubTaskstop, &tool("Bash"), &[&p]).0, vec![]);
-        assert_eq!(ops(Verb::SubTaskstop, S1, &[&p]).0, vec![], "no tool");
+        assert_eq!(ops(Verb::PostTool, &tool("TaskStop"), &[&p]).0, vec![op(Dir::Subs, "a")]);
+        assert_eq!(ops(Verb::PostTool, &tool("Bash"), &[&p]).0, vec![]);
+        assert_eq!(ops(Verb::PostTool, S1, &[&p]).0, vec![], "no tool");
     }
 
     #[test]
@@ -491,6 +494,7 @@ mod tests {
 
     /// subs::taskstop reads no tool name since #2119. The PostToolUse grant's matcher runs
     /// subagent-log for TaskStop alone, so another tool's payload of that shape writes nothing.
+    /// pane-state holds PostToolUse's grant too (#2112), and out of a tmux pane plans nothing.
     #[test]
     fn subagent_log_writes_a_taskstops_row_and_nothing_for_another_tool() {
         let stop = |tool: &str| {
@@ -504,10 +508,13 @@ mod tests {
             line: "1793700000\tkill\ta1\n".into(),
         };
         assert_eq!(
-            ops(Verb::SubTaskstop, &stop("TaskStop"), crate::hook::plugins::ALL),
-            (vec![kill], vec![clean("subagent-log", &[Dir::Subs])])
+            ops(Verb::PostTool, &stop("TaskStop"), crate::hook::plugins::ALL),
+            (vec![kill], vec![clean("subagent-log", &[Dir::Subs]), clean("pane-state", &[])])
         );
-        assert_eq!(ops(Verb::SubTaskstop, &stop("Bash"), crate::hook::plugins::ALL), (vec![], vec![]));
+        assert_eq!(
+            ops(Verb::PostTool, &stop("Bash"), crate::hook::plugins::ALL),
+            (vec![], vec![clean("pane-state", &[])])
+        );
     }
 
     /// #2119, ruling 5: a write beyond a plugin's grant is a fault the trace line holds, and the
@@ -669,7 +676,7 @@ mod tests {
     /// 1970 gives its second.
     #[test]
     fn a_clock_before_1970_is_the_verbs_error() {
-        assert_eq!(now_of(Some(5)), Ok(5));
+        assert_eq!(now_of(Some(Duration::from_secs(5))), Ok(Duration::from_secs(5)));
         assert_eq!(now_of(None), Err("the clock is before 1970, so no plugin runs".to_string()));
     }
 
@@ -1008,10 +1015,12 @@ mod tests {
             assert!(got, "{p} {ran:?}");
             assert!(ran.contains(&rec("wake", &[Scope::Board], &[])), "{p} {ran:?}");
         }
-        let pre = named("PreToolUse");
-        let subs = [Verb::SubStart, Verb::SubStop, Verb::SubIdle, Verb::SubEnd, Verb::SubTaskstop];
-        for (verb, p) in [(Verb::Session, cwd.as_str()), (Verb::PreTool, pre.as_str())]
+        let (pre, post) = (named("PreToolUse"), named("PostToolUse"));
+        let subs = [Verb::SubStart, Verb::SubStop, Verb::SubIdle, Verb::SubEnd];
+        let tools = [(Verb::PreTool, pre.as_str()), (Verb::PostTool, post.as_str())];
+        for (verb, p) in [(Verb::Session, cwd.as_str())]
             .into_iter()
+            .chain(tools)
             .chain(subs.map(|v| (v, S1)))
         {
             let (got, ran) = woke(verb, p, all, &on);

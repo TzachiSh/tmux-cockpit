@@ -19,7 +19,7 @@ child that needs a change here amends this page in its own PR and says so in the
 5. The user answers in one of two places:
    - **The popup.** The answer goes to the hook through the store (see "The answer channel").
      The hook prints its decision, the dialog closes, and `PostToolUse` clears ▲ through
-     `call_key` and agent-state's `when` guard for `running`, as after a pane answer.
+     the keyed guard of its running (`panestate::ask_test`), as after a pane answer.
    - **The pane.** Claude Code applies the answer at once, and the transcript gets the ask's
      `tool_result`. The popup closes with "answered in the pane", and the hook exits with no
      output (see "A pane answer while the hook waits").

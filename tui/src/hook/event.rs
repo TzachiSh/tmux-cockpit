@@ -1,8 +1,9 @@
-//! The payload a `sub-*` verb, `pre-tool` or `session` reads, typed (#2119, #2112): the head every
-//! event carries, the session, the event's name and the prompt so far, and one struct per event with
-//! the fields its verb reads. A sub verb or `pre-tool` picks the struct, and a payload that names
-//! another event is a fault ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events, and the
-//! payload's own name picks the struct ([`session`]): one that names none of them is a fault.
+//! The payload a `sub-*` verb, `pre-tool`, `post-tool` or `session` reads, typed (#2119, #2112):
+//! the head every event carries, the session, the event's name and the prompt so far, and one struct
+//! per event with the fields its verb reads. A sub verb, `pre-tool` or `post-tool` picks the struct,
+//! and a payload that names another event is a fault ([`HookEvent::agrees`], ruling 4 on #2119).
+//! `session` takes three events, and the payload's own name picks the struct ([`session`]): one that
+//! names none of them is a fault.
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
 //! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
@@ -156,24 +157,33 @@ pub struct PreToolUse {
     pub caller: Caller,
 }
 
-/// PostToolUse: its tool, which a grant's matcher reads ([`HookEvent::tool`]), and on TaskStop what
-/// [`super::subs::taskstop`] reads.
+/// PostToolUse, as `post-tool` reads it: its tool, which a grant's matcher reads
+/// ([`HookEvent::tool`]), who called it, its input, and on TaskStop what [`super::subs::taskstop`]
+/// reads. The caller is read from the walk ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PostToolUse<'a> {
     #[serde(borrow, deserialize_with = "lenient")]
     pub tool_name: Option<&'a str>,
+    #[serde(skip)]
+    pub caller: Caller,
     #[serde(borrow, deserialize_with = "object")]
-    pub tool_input: Option<TaskStopInput<'a>>,
+    pub tool_input: Option<ToolInput<'a>>,
     #[serde(borrow, deserialize_with = "object")]
     pub tool_response: Option<TaskStopResponse<'a>>,
 }
 
+/// A PostToolUse's `tool_input`: a TaskStop's task id, and the file a file tool wrote, `file_path`
+/// or a NotebookEdit's `notebook_path`, each read as [`SessionStart`]'s folder is (#1658).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct TaskStopInput<'a> {
+pub struct ToolInput<'a> {
     #[serde(borrow, deserialize_with = "id")]
     pub task_id: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub file_path: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub notebook_path: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -303,7 +313,6 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
         Verb::SubStart => Body::SubagentStart(typed(&m).map_err(fault)?),
         Verb::SubStop => Body::SubagentStop(typed(&m).map_err(fault)?),
         Verb::SubIdle => Body::TeammateIdle(typed(&m).map_err(fault)?),
-        Verb::SubTaskstop => Body::PostToolUse(typed(&m).map_err(fault)?),
         Verb::SubReconcile => Body::Stop(Stop {
             broke: m.broke_at("background_tasks"),
             ..typed(&m).map_err(fault)?
@@ -311,6 +320,7 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
         Verb::SubEnd => Body::SessionEnd,
         Verb::Session => session(&m, &head)?,
         Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
+        Verb::PostTool => post(&m)?,
     };
     Ok(HookEvent { head, body })
 }
@@ -353,6 +363,21 @@ fn caller(m: &Members) -> Caller {
         None => Caller::Main,
         Some(v) => plain_id(v).map_or(Caller::Refused, |a| Caller::Agent(a.to_string())),
     }
+}
+
+/// PostToolUse's struct from the walk `m`, with its caller. A payload the input cut inside
+/// `tool_input` keeps that object's members before the cut ([`Members::cut_in`]), so a Write past
+/// the input's bound still names its file, which comes before the content, as the shell's 4 KB
+/// read of the payload's head named it (#1658).
+fn post<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
+    let mut e: PostToolUse = typed(m).map_err(fault)?;
+    if e.tool_input.is_none()
+        && let Some(t) = m.cut_in("tool_input")
+    {
+        e.tool_input = Some(typed(&Members::of(t)).map_err(fault)?);
+    }
+    e.caller = caller(m);
+    Ok(Body::PostToolUse(e))
 }
 
 #[cfg(test)]
@@ -419,7 +444,7 @@ mod tests {
         assert_eq!(e.head.session_id, Some("6907fb6e-e1a9-4a23-9c18-f540e992d32e"));
         assert!(matches!(e.body, Body::SessionEnd));
         let e = ev(
-            Verb::SubTaskstop,
+            Verb::PostTool,
             include_str!("../../../tests/fixtures/hook-payloads/post-tool-bash-background.json"),
         );
         assert_eq!(e.head.session_id, Some("3fd5f063-a82e-4ed9-9645-b1d2864fe1a3"));
@@ -445,7 +470,7 @@ mod tests {
             assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), None), "{v}");
         }
         let p = r#"{"session_id":"s1","tool_name":7,"tool_input":"x","tool_response":{"task_id":"a1","task_type":["local_agent"],"command":"c"}}"#;
-        let Body::PostToolUse(t) = ev(Verb::SubTaskstop, p).body else {
+        let Body::PostToolUse(t) = ev(Verb::PostTool, p).body else {
             panic!("not a PostToolUse")
         };
         let r = t.tool_response.expect("a tool_response");
@@ -466,7 +491,7 @@ mod tests {
         let e = ev(Verb::SubStop, r#"{"session_id":"s1","agent_id":"../x","agent_id":"a1"}"#);
         assert_eq!(agent(&e), None, "the first wins, not the first plain one");
         let p = r#"{"session_id":"s1","tool_name":"TaskStop","tool_input":{"task_id":"t1","task_id":"t2"},"tool_response":{"task_type":"local_agent","task_type":"in_process_teammate","task_id":"a1"}}"#;
-        let Body::PostToolUse(t) = ev(Verb::SubTaskstop, p).body else {
+        let Body::PostToolUse(t) = ev(Verb::PostTool, p).body else {
             panic!("not a PostToolUse")
         };
         let (i, r) = (t.tool_input.expect("a tool_input"), t.tool_response.expect("a tool_response"));
@@ -572,6 +597,43 @@ mod tests {
             post.agrees(),
             Err("the payload's hook_event_name is PostToolUse, not PreToolUse".into())
         );
+    }
+
+    /// #1403, #2112: `post-tool`'s caller is the payload's own `agent_id`, as `pre-tool`'s is, and a
+    /// payload of another event is the verb's error, by [`HookEvent::agrees`].
+    #[test]
+    fn a_post_tool_caller_is_its_own_agent_id_and_its_event_is_post_tool_use() {
+        let p = r#"{"hook_event_name":"PostToolUse","session_id":"s1","agent_id":"a2","tool_name":"Bash"}"#;
+        let Ok(Body::PostToolUse(e)) = read(Verb::PostTool, p.as_bytes()).map(|e| e.body) else {
+            panic!("not a PostToolUse")
+        };
+        assert_eq!(e.caller, Caller::Agent("a2".into()));
+        let pre = ev(Verb::PostTool, r#"{"hook_event_name":"PreToolUse","session_id":"s1"}"#);
+        assert_eq!(
+            pre.agrees(),
+            Err("the payload's hook_event_name is PreToolUse, not PostToolUse".into())
+        );
+    }
+
+    /// #1658: a file tool's PostToolUse names its file, `file_path` or `notebook_path`, and a payload
+    /// the input cut inside `tool_input`, past the file's member, still names it.
+    #[test]
+    fn a_file_tools_path_reads_and_survives_a_cut_inside_its_input() {
+        let file = |p: &str| match read(Verb::PostTool, p.as_bytes()).map(|e| e.body) {
+            Ok(Body::PostToolUse(PostToolUse { tool_input: Some(i), .. })) => (i.file_path, i.notebook_path),
+            other => panic!("no tool_input: {other:?}"),
+        };
+        let head = r#"{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Write","tool_input":{"#;
+        assert_eq!(
+            file(&format!(r#"{head}"file_path":"/a/f","content":"x"}}}}"#)),
+            (Some("/a/f"), None)
+        );
+        assert_eq!(
+            file(&format!(r#"{head}"notebook_path":"/a/n.ipynb"}}}}"#)),
+            (None, Some("/a/n.ipynb"))
+        );
+        assert_eq!(file(&format!(r#"{head}"file_path":"/a/f","content":"xxxx"#)), (Some("/a/f"), None));
+        assert_eq!(file(&format!(r#"{head}"file_path":"/a"b","content":"x"}}}}"#)), (None, None));
     }
 
     /// A folder or a path with an escape in it reads as none, as session's byte scan refused one

@@ -40,6 +40,16 @@ pub fn plain(id: &str) -> bool {
 /// `^a(?:[\w-]{1,63}-)?[0-9a-f]{16}$` (#1473). The same bound takes session ids, a teammate's
 /// name and the `hook-agent-<uuid>` form.
 pub const ID_MAX: usize = 81;
+/// The longest tool name: 128 bytes. Claude Code 2.1.332 builds an MCP tool name as
+/// `mcp__<server>__<tool>` with no cut, and its own checks take a tool name of `[a-zA-Z0-9_-]` up
+/// to 128 bytes (#1489).
+pub const TOOL_MAX: usize = 128;
+
+/// A tool name as a waiting ask's key holds it (#1403, #1489): a [`plain`] name of [`TOOL_MAX`]
+/// bytes at most, the whole name or none, as agent-state's tool_key reads it.
+pub fn plain_tool(name: &str) -> Option<&str> {
+    (plain(name) && name.len() <= TOOL_MAX).then_some(name)
+}
 /// A Stop's `background_tasks` array, its text between the brackets, is read up to 64 KB, and
 /// up to [`ENTRIES_MAX`] entries (#423). The set is a part of the array, so the board reads a
 /// `.live` file up to the same figure (#1472).
@@ -133,10 +143,11 @@ impl<'a> Set<'a> {
 /// names no member a verb reads.
 #[derive(Debug)]
 pub struct Members<'a> {
+    text: &'a [u8],
     list: Vec<(&'a str, &'a RawValue)>,
-    /// Where the read stopped short: the key whose value did not parse, if it got that far,
-    /// and whether the text ran out (a cut) rather than broke.
-    stop: Option<(Option<&'a str>, bool)>,
+    /// Where the read stopped short: the key whose value did not parse, with the offset that value
+    /// starts at, if it got that far, and whether the text ran out (a cut) rather than broke.
+    stop: Option<(Option<(&'a str, usize)>, bool)>,
 }
 
 impl<'a> Members<'a> {
@@ -144,7 +155,7 @@ impl<'a> Members<'a> {
     pub fn of(text: &'a [u8]) -> Members<'a> {
         let mut list = Vec::new();
         let stop = walk(text, &mut list).err();
-        Members { list, stop }
+        Members { text, list, stop }
     }
 
     /// The first member named `key`.
@@ -160,13 +171,24 @@ impl<'a> Members<'a> {
     /// Whether the read stopped inside `key`'s value with text left after it: the value broke,
     /// and was not cut.
     pub fn broke_at(&self, key: &str) -> bool {
-        matches!(self.stop, Some((Some(k), false)) if k == key)
+        matches!(self.stop, Some((Some((k, _)), false)) if k == key)
+    }
+
+    /// The text of `key`'s value, from its start to the end of the payload, when the payload was
+    /// cut inside it. An object cut there keeps its members before the cut, read as [`Members`] in
+    /// turn (#1658).
+    pub fn cut_in(&self, key: &str) -> Option<&'a [u8]> {
+        match self.stop {
+            Some((Some((k, at)), true)) if k == key => self.text.get(at..),
+            _ => None,
+        }
     }
 }
 
 /// The members of the object in `b` onto `list`, until the object ends or the text stops being
-/// one: then the key whose value did not parse, if any, and whether the text ran out.
-fn walk<'a>(b: &'a [u8], list: &mut Vec<(&'a str, &'a RawValue)>) -> Result<(), (Option<&'a str>, bool)> {
+/// one: then the key whose value did not parse with the offset it starts at, if any, and whether
+/// the text ran out.
+fn walk<'a>(b: &'a [u8], list: &mut Vec<(&'a str, &'a RawValue)>) -> Result<(), (Option<(&'a str, usize)>, bool)> {
     let mut i = skip(b, 0);
     punct(b, &mut i, b'{').map_err(|eof| (None, eof))?;
     if b.get(skip(b, i)) == Some(&b'}') {
@@ -179,7 +201,7 @@ fn walk<'a>(b: &'a [u8], list: &mut Vec<(&'a str, &'a RawValue)>) -> Result<(), 
         };
         i = skip(b, j);
         punct(b, &mut i, b':').map_err(|eof| (None, eof))?;
-        let (v, j) = raw(b, i).map_err(|eof| (Some(key), eof))?;
+        let (v, j) = raw(b, i).map_err(|eof| (Some((key, i)), eof))?;
         list.push((key, v));
         i = skip(b, j);
         if b.get(i) == Some(&b'}') {
@@ -381,9 +403,9 @@ mod tests {
         }
     }
 
-    /// `s` typed as a PostToolUse payload, as `sub-taskstop` reads it.
+    /// `s` typed as a PostToolUse payload, as `post-tool` reads it.
     fn tool_of(s: &str) -> PostToolUse<'_> {
-        match read(Verb::SubTaskstop, s.as_bytes()) {
+        match read(Verb::PostTool, s.as_bytes()) {
             Ok(HookEvent {
                 body: Body::PostToolUse(e),
                 ..
@@ -402,9 +424,20 @@ mod tests {
         let p = r#"{"session_id":"s1","agent_id":"near1","m":"xxxx"#;
         let m = members(p);
         assert_eq!((m.id("session_id"), m.id("agent_id")), (Some("s1"), Some("near1")));
-        assert_eq!(m.stop, Some((Some("m"), true)));
+        assert_eq!(m.stop, Some((Some(("m", p.find("\"xxxx").expect("the cut value"))), true)));
+        assert_eq!((m.cut_in("m"), m.cut_in("agent_id")), (Some(&b"\"xxxx"[..]), None));
         assert_eq!(members("garbage").id("session_id"), None);
         assert_eq!(members(r#"{"session_id" :  "s1"}"#).id("session_id"), Some("s1"));
+    }
+
+    /// #1489: a tool name is the whole name of up to 128 plain bytes, or none.
+    #[test]
+    fn a_tool_name_is_plain_and_128_bytes_at_most() {
+        let (whole, past) = ("t".repeat(TOOL_MAX), "t".repeat(TOOL_MAX + 1));
+        assert_eq!(plain_tool(&whole), Some(whole.as_str()));
+        for name in [past.as_str(), "mcp.x", "a b", ""] {
+            assert_eq!(plain_tool(name), None, "{name}");
+        }
     }
 
     #[test]

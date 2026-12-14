@@ -96,7 +96,8 @@ across every session, attached or not. Nothing polls, and a redraw still runs no
 
 In a checkout two agents share, a pane's `◆` leaves out a file that only the other
 agent wrote (#1658). On `PostToolUse` of `Edit`, `MultiEdit`, `Write` and `NotebookEdit`,
-`agent-state running` appends the file to its session's list,
+cockpit-tui's hook, the writes plugin under `agent-state post-tool`, appends the file to its
+session's list,
 `$XDG_STATE_HOME/tmux-cockpit/writes/<session_id>` (`~/.local/state` if not absolute). A
 file is left out of a pane's mark only when the pane's own session has no line for it, and
 another session has a line newer than the file. That other session must also be live: a pane of
@@ -254,7 +255,7 @@ review sits there unsent. `prefix u` walks to those panes after the ones
 whose agent is blocked on you, so a review you pasted and then forgot is
 still reachable by a keypress instead of by memory. The mark clears the
 moment the agent starts working again — pressing Enter is what fires the
-`running` hook — so it never outlives the thing it describes.
+prompt's hook, which writes `running` — so it never outlives the thing it describes.
 
 **A delivery into a busy pane is queued, not refused.** When the target is
 running or sitting on a permission prompt, nothing is pasted: the composed

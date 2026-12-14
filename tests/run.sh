@@ -2046,7 +2046,7 @@ fi
 
 echo "== state transitions =="
 if need_tmux "state transitions"; then :; else
-st running "$PANE";      is "hook: running"  "running"     "$(sv)"
+st request running "$PANE";      is "hook: running"  "running"     "$(sv)"
 st needs-input "$PANE";  is "hook: wait"     "needs-input" "$(sv)"
 # from needs-input, done is refused by design -- see the sticky rule below
 st done "$PANE";         is "hook: done blocked while blocked" "needs-input" "$(sv)"
@@ -2066,7 +2066,7 @@ is "idle KEEPS done" "done" "$(sv)"
 tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
 echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
 is "idle KEEPS needs-input" "needs-input" "$(sv)"
-st running "$PANE"
+st request running "$PANE"
 is "resuming work clears needs-input" "running" "$(sv)"
 tmux set -p -t "$PANE" @panestate running >/dev/null 2>&1
 echo '{"message":"Claude needs your permission"}' | st notify "$PANE"
@@ -2083,7 +2083,7 @@ printf '{"message":"Claude needs your permission to run: make;"}' \
 is "#1908: an ask text that ends in ; is stored whole" \
    "Claude needs your permission to run: make;" \
    "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
-st running "$PANE"
+st request running "$PANE"
 is "resuming work clears the stale ask" "" \
    "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
 # "needs your permission" can appear WITHOUT a usable message value (missing,
@@ -2193,7 +2193,7 @@ echo "== the normal completion path =="
 if need_tmux "completion path"; then :; else
 # running -> done is how EVERY agent finishes. A ranking that blocked it meant
 # green could never appear; the bug hid behind a test that reset to off first.
-st running "$PANE"; is "agent starts working" "running" "$(sv)"
+st request running "$PANE"; is "agent starts working" "running" "$(sv)"
 st done "$PANE";    is "and finishing shows done" "done" "$(sv)"
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
 st done "$PANE";    is "done from idle also works" "done" "$(sv)"
@@ -2202,7 +2202,10 @@ fi
 
 echo "== realistic hook sequences =="
 if need_tmux "hook sequences"; then :; else
-seq_() { tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1; for x in "$@"; do st "$x" "$PANE"; done
+# running has no pane argument since #2112, PreToolUse's and PostToolUse's being cockpit-tui's:
+# the request writes the same state.
+seq_() { tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
+    for x in "$@"; do case $x in running) st request running "$PANE" ;; *) st "$x" "$PANE" ;; esac; done
     sv
 }
 # error is a failed turn's (StopFailure, #1331), and a later done does not clear it. A
@@ -2499,7 +2502,7 @@ is "a failed tool writes no text" "" "$(bgo @panestate_msg)"
 BGPT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"grep x f"}}'
 BGPR='{"hook_event_name":"PermissionRequest","tool_name":"Bash",'
 BGPR=$BGPR'"tool_input":{"command":"git push"}}'
-bgmsg; bgst session "$BGU"; bgst running "$BGPT"; bgst needs-input "$BGPR"
+bgmsg; bgst session "$BGU"; bgst pre-tool "$BGPT"; bgst needs-input "$BGPR"
 bgfail '"is_interrupt":false'
 bgis "an approved command that failed" running running 0
 is "and the ask it answered is gone" "" "$(bgo @panestate_msg)"
@@ -2531,7 +2534,7 @@ rm -f "$BGPF1"; unset BGPF1 bgleft
 # #1331: a routine failed command as the turn's last tool call, then its Stop.
 BGTF='{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":'
 BGTF=$BGTF'{"command":"grep x f"},"error":"Exit code 1","is_interrupt":false}'
-bgst session "$BGU"; bgst running "$BGPT"; bgst error "$BGTF"
+bgst session "$BGU"; bgst pre-tool "$BGPT"; bgst error "$BGTF"
 bgst done "$(bgstop "")"
 bgis "a failed command as the turn's last tool call, then Stop" done done 0
 is "and no ✕ is counted" 0 "$(bgo @cockpit_fleet_ne)"
@@ -2618,7 +2621,7 @@ bqask() {                     # <agent or empty>: a fresh Bash ask on a running 
     bgst needs-input "{\"session_id\":\"s1\",$ag\"hook_event_name\":\"PermissionRequest\",\
 \"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push\"}}"; }
 bqev() {                      # <event> <agent or empty> <tool>: a tool hook from that agent
-    local ag='' st=running tail=''
+    local ag='' st=post-tool tail=''
     [ -n "$2" ] && ag="\"agent_id\":\"$2\","
     [ "$1" = PostToolUseFailure ] && st=error tail=',"error":"Exit code 1","is_interrupt":false'
     [ "$1" = PreToolUse ] && st='pre-tool'
@@ -2640,20 +2643,33 @@ bqask ""; bqev PostToolUseFailure a1 Read
 bqis "#1403: a subagent's failed tool leaves it waiting" needs-input
 bqask ""; bgst sub-start "$BQSA"
 bqis "#1403: a SubagentStart leaves it waiting" needs-input
-# #2112: until install.sh --hooks strips it, an old SubagentStart line still runs agent-state
-# running, whose call_key keeps the ask as the plugin does.
-bqask ""; bgst running "$BQSA"
-bqis "#2112: an old SubagentStart line through agent-state running leaves a keyed ask waiting" needs-input
-# #2112: until install.sh --hooks strips it, an old PreToolUse line still runs agent-state running,
-# whose call_key keys the call by its agent as master's did, and so does pre-tool.
+# #2112: agent-state running is retired as a hook line under every event, as pre-tool and post-tool
+# took PreToolUse's and PostToolUse's running, and session and sub-start before them UserPromptSubmit's
+# and SubagentStart's. Until install.sh --hooks strips it, an old line is silent at hook time: it
+# makes no tmux call and writes nothing, and --check and the load hint name it. A tmux on PATH
+# writes a \036 for each call, then runs the shim.
+BQF=$(mktmpd)
+printf '#!/bin/sh\nprintf "\\036" >> %s\nexec %s "$@"\n' \
+    "$(printf '%q' "$BQF/calls")" "$(printf '%q' "$SHIM/tmux")" > "$BQF/tmux"
+chmod +x "$BQF/tmux"
+bqold() {                     # <payload>: an old running line's hook, the tmux calls it made
+    : > "$BQF/calls"
+    printf '%s\n' "$1" | PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+        TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" running "$BGP" >/dev/null 2>&1
+    tr -cd '\036' < "$BQF/calls" | wc -c | tr -d ' '; }
 bqpre() { printf '{"session_id":"s1","agent_id":"%s","hook_event_name":"PreToolUse","tool_name":"Read"}' "$1"; }
-bqask a1; bgst running "$(bqpre a2)"
-bqis "#2112: an old PreToolUse line through agent-state running leaves another agent's ask waiting" needs-input
-bqask a1; bgst running "$(bqpre a1)"
-bqis "#2112: and ends the asking agent's ask, as on master" running
+bqask ""; bqn=$(bqold "$BQSA")
+is "#2112: an old SubagentStart line through agent-state running is silent: no tmux call, a keyed ask waits" \
+    "needs-input|0" "$(bgo @panestate)|$bqn"
+bqask a1; bqn=$(bqold "$(bqpre a1)")
+is "#2112: an old PreToolUse line is silent too, for the asking agent's own call" \
+    "needs-input|0" "$(bgo @panestate)|$bqn"
+bqask ""; bqn=$(bqold '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}')
+is "#2112: and so is an old PostToolUse line, for the asking tool's own end" \
+    "needs-input|0" "$(bgo @panestate)|$bqn"
 # #2112: a tool call's running writes the pane's own part: from a stale @cockpit_fg and an agent
-# view's mark, a fresh @cockpit_fg and no mark. pre-tool does it in cockpit-tui's hook, and
-# agent-state running still does it for PostToolUse and for an old PreToolUse line.
+# view's mark, a fresh @cockpit_fg and no mark, in cockpit-tui's hook. An old running line writes
+# none of it.
 bqown() {                     # <verb> <event> <tool> <tool_input>: the hook on a done pane, stale and marked
     "$TMUX_REAL" -L "$BG" set -p -t "$BGP" @panestate done \; set -p -t "$BGP" @cockpit_fg 1000000000 \; \
         set -p -t "$BGP" @cockpit_agentview 1 >/dev/null 2>&1
@@ -2662,16 +2678,17 @@ bqown() {                     # <verb> <event> <tool> <tool_input>: the hook on 
         "$([ "$(bgo @cockpit_fg)" -gt 1000000000 ] && echo fresh)"; }
 is "#2112: a PreToolUse through pre-tool writes the own part: a fresh @cockpit_fg, no agent view mark" \
     "running||fresh" "$(bqown pre-tool PreToolUse Read '{}')"
-is "#2112: a PostToolUse Edit through agent-state running still writes it, as on master" \
-    "running||fresh" "$(bqown running PostToolUse Edit '{"file_path":"/x/f"}')"
-is "#2112: and so does an old PreToolUse line through agent-state running" \
-    "running||fresh" "$(bqown running PreToolUse Read '{}')"
+is "#2112: a PostToolUse Edit through post-tool writes it too" \
+    "running||fresh" "$(bqown post-tool PostToolUse Edit '{"file_path":"/x/f"}')"
+is "#2112: an old PostToolUse running line writes none of it: done, the mark and a stale @cockpit_fg stay" \
+    "done|1|" "$(bqown running PostToolUse Edit '{"file_path":"/x/f"}')"
+"$TMUX_REAL" -L "$BG" set -pu -t "$BGP" @cockpit_agentview >/dev/null 2>&1
 bqask ""; bqev PostToolUse "" Agent
 bqis "#1403: another tool's PostToolUse in the asking agent leaves it waiting" needs-input
 bqask a1; bqev PostToolUse "" Bash
 bqis "#1403: the main thread's PostToolUse leaves a subagent's ask waiting" needs-input
 # Only the payload's own agent_id counts: a main-thread call's input may hold one.
-bqask a1; bgst running "$BQIN"
+bqask a1; bgst post-tool "$BQIN"
 bqis "#1403: a main-thread tool_input holding agent_id is no subagent" needs-input
 bqask ""; bqev PreToolUse a1 Read; bqev PostToolUseFailure a1 Read
 bgst sub-start "$BQSA"; bqev PostToolUse "" Agent
@@ -2721,6 +2738,8 @@ BQT128=mcp__srv__$BQTO BQT129=mcp__srv__${BQTO}o
 BQTA=mcp__srv__${BQTO:0:89}a BQTB=mcp__srv__${BQTO:0:89}b
 bqtask "" "$BQTA"; bqev PostToolUse "" "$BQTB"
 bqis "#1489: a tool sharing an ask's first 64 bytes leaves the ask waiting" needs-input
+bqtask "" "$BQT128"; bqev PostToolUse "" "$BQT128"
+bqis "#1489: a 128-byte tool's own PostToolUse answers its ask" running
 bqtask "$BQA1" "$BQT128"
 is "#1489: the key and the text take a whole 128-byte tool name, after an 81-byte id" \
     "needs-input|$BQA1/$BQT128|$BQT128" \
@@ -2728,7 +2747,7 @@ is "#1489: the key and the text take a whole 128-byte tool name, after an 81-byt
 bqtask "" "$BQT129"
 is "#1489: a tool name past 128 bytes gives the ask no key and no text" "needs-input||" \
     "$(bgo @panestate)|$(bgo @panestate_ask)|$(bgo @panestate_msg)"
-unset -f bqask bqev bqis bqtask bqown bqpre; unset BQSA BQIN BQNK BQPP BQLB BQA1 BQA2 BQAX
+unset -f bqask bqev bqis bqtask bqown bqpre bqold; unset BQSA BQIN BQNK BQPP BQLB BQA1 BQA2 BQAX BQF bqn
 unset BQTO BQT128 BQT129 BQTA BQTB
 
 # Concurrent hooks: several report-back Stops and subagent tool calls at once.
@@ -2860,7 +2879,7 @@ unset lq_q lq_fix
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate done
 lqs notui '{"hook_event_name":"PreToolUse","tool_name":"Bash"}' "$LQP" running
 is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing" \
-    "$LQM running could not load scripts/lib/tui.sh, so it wrote no state|done" \
+    "$LQM running could not load scripts/lib/tui.sh, so the pane's state, the subagent log and the session's file list are unchanged|done" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "" notify "$LQP"
 is "#2053: notify without lib/hook.sh says so" \
@@ -3133,7 +3152,7 @@ done 3<<'EOT'
 session-start                off         idle        idle        idle        idle        idle
 user-prompt                  session     running     running     running     running     running
 pre-tool-bash-background     pre-tool    running     running     running     running     running
-post-tool-bash-background    running     running     running     running     running     running
+post-tool-bash-background    post-tool   running     running     running     running     running
 permission-request           needs-input needs-input needs-input needs-input needs-input needs-input
 notify-permission            notify      needs-input needs-input needs-input needs-input needs-input
 notify-idle                  notify      idle        idle        needs-input error       done
@@ -3163,7 +3182,7 @@ while read -r sxv sxf sxw <&3; do
 done 3<<'EOT'
 session user-prompt running
 pre-tool pre-tool-bash-background running
-running post-tool-bash-background running
+post-tool post-tool-bash-background running
 done stop-shell-running running
 notify notify-idle running
 session wake-shell-finished running
@@ -3205,7 +3224,8 @@ rk() { tmux set -p -t "$PANE" @panestate "$1" >/dev/null 2>&1; st "$2" "$PANE" 2
 is "error cannot demote a block"      "needs-input" "$(rk needs-input error)"
 is "done cannot demote an error"      "error"       "$(rk error done)"
 is "error does replace running"       "error"       "$(rk running error)"
-is "running always wins (work resumed)" "running"   "$(rk needs-input running)"
+is "running always wins (work resumed)" "running" \
+    "$(tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1; st request running "$PANE"; sv)"
 is "off always clears"                ""            "$(rk needs-input off)"
 is "error is a valid state"           "error"       "$(rk done error)"
 
@@ -3216,7 +3236,7 @@ if need_tmux "needs-input outranks done"; then :; else
 # Letting that write "done" turned a red "answer me" into a green "finished".
 tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
 st done "$PANE";     is "Stop cannot demote a blocked pane"  "needs-input" "$(sv)"
-st running "$PANE";  is "approving it does clear the block"  "running"     "$(sv)"
+st request running "$PANE";  is "approving it does clear the block"  "running"     "$(sv)"
 tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
 st off "$PANE";      is "session end still clears it"        ""            "$(sv)"
 
@@ -3226,7 +3246,7 @@ if need_tmux "done survives scanning"; then :; else
 # Switching windows is how you SCAN; the flag must outlive a glance and only
 # clear when the pane actually starts working again.
 tmux set -p -t "$PANE" @panestate done >/dev/null 2>&1
-st running "$PANE";  is "a new prompt clears done"      "running" "$(sv)"
+st request running "$PANE";  is "a new prompt clears done"      "running" "$(sv)"
 tmux set -p -t "$PANE" @panestate done >/dev/null 2>&1
 echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
 is "idle notification does not clear done" "done" "$(sv)"
@@ -3263,13 +3283,13 @@ is "unknown states never written" "done" "$(sv)"
 fi
 echo "== safety =="
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
-( unset TMUX_PANE; st running '' ) 2>/dev/null
+( unset TMUX_PANE; st error '' </dev/null ) 2>/dev/null
 is "no pane id and no TMUX_PANE writes nothing" "" "$(sv)"
 # Per-pane options die with the pane, so stale state cannot outlive a pane and
 # there is no sweep that could delete a live one.
 
 echo "== agent-state: a hook transition costs one tmux round-trip =="
-# `running` fires on UserPromptSubmit and on EVERY PreToolUse/PostToolUse
+# `pre-tool` and `post-tool` fire on EVERY PreToolUse and PostToolUse
 # (examples/claude-hooks.json), and the hook has to return before the tool call
 # proceeds -- so every extra `tmux` here is a fork plus a server round-trip on
 # the agent's critical path. Measured before the batching: 12 invocations for
@@ -3297,9 +3317,9 @@ chmod +x "$RTS/tmux"
 # path the fleet block drives too.
 rtcall() { : > "$RTLOG"
     PATH="$RTS:$PATH" TMUX="$SOCKDIR/$RT,0,0" "$DIR/scripts/agent-state" \
-        "$1" "$RTP" >/dev/null 2>&1
+        "$@" "$RTP" >/dev/null 2>&1
     wc -l < "$RTLOG" | tr -d ' '; }
-rtrun=$(rtcall running)
+rtrun=$(rtcall request running)
 rtdone=$(rtcall done)
 is "running costs one tmux invocation" "1" "$rtrun"
 is "done costs one tmux invocation" "1" "$rtdone"
@@ -3332,7 +3352,7 @@ is "an unchanged state costs one call and no writes" "1 0" \
 "$TMUX_REAL" -L "$RT" new-window -t t: 'exec -a claude bash' >/dev/null 2>&1
 RTP2=$("$TMUX_REAL" -L "$RT" list-panes -t t:1 -F '#{pane_id}')
 PATH="$RTS:$PATH" TMUX="$SOCKDIR/$RT,0,0" "$DIR/scripts/agent-state" \
-    running "$RTP2" >/dev/null 2>&1
+    request running "$RTP2" >/dev/null 2>&1
 is "the hook sees the transition's own writes" "1" "$(grep -c '@panestate running' "$RTSETS")"
 is "an unchanged fleet count is never rewritten" "0" \
    "$(grep -c '@cockpit_fleet\|@cockpit_sess_' "$RTSETS")"
@@ -3410,8 +3430,8 @@ BW="cockpit-bw-$$"; SOCKS="$SOCKS $BW"; BWD=$(mktmpd)
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$BW" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 BWP=$("$TMUX_REAL" -L "$BW" list-panes -t t -F '#{pane_id}')
-bw_trans() {                  # one real transition on this block's server
-    PATH="$SHIM:$PATH" TMUX="$SOCKDIR/$BW,0,0" "$DIR/scripts/agent-state" "$1" \
+bw_trans() {                  # <verb...>: one real transition on this block's server
+    PATH="$SHIM:$PATH" TMUX="$SOCKDIR/$BW,0,0" "$DIR/scripts/agent-state" "$@" \
         "$BWP" >/dev/null 2>&1
 }
 bw_list() { "$TMUX_REAL" -L "$BW" show-option -gqv @cockpit_board_wake; }
@@ -3444,7 +3464,7 @@ sleep 0.5
 BWN1=$(bw_wakes 1)
 # %N, not %6N: uutils date drops the leading zeros of %6N (0.015 s prints as 153677).
 BWT0=$(( $(date +%s%N) / 1000 ))
-bw_trans running
+bw_trans request running
 # The log's microsecond stamp, not the poll, times it: the poll's own forks would count.
 BWMS=-1
 bw_woke 1 $((BWN1 + 1)) \
@@ -3494,7 +3514,7 @@ case "$(bw_list)" in
     *) ok "the next board drops the dead entry" ;; esac
 sleep 0.5
 BWN2=$(bw_wakes 2); BWN3=$(bw_wakes 3)
-bw_trans running
+bw_trans request running
 if bw_woke 3 $((BWN3 + 1)) && bw_woke 2 $((BWN2 + 1)); then
     ok "after a SIGKILLed board the boards still wake"
 else
@@ -3523,10 +3543,10 @@ done
 PTPANES=$("$TMUX_REAL" -L "$PT" list-panes -a -F '#{pane_id}')
 until_out '*claude*' "$TMUX_REAL" -L "$PT" display-message -p -t "t:19" \
     '#{pane_current_command}' >/dev/null
-ptall() {                     # <state>: every pane at once, then wait for all
+ptall() {                     # <verb...>: every pane at once, then wait for all
     local p pids=""
     for p in $PTPANES; do
-        TMUX="$SOCKDIR/$PT,0,0" "$DIR/scripts/agent-state" "$1" "$p" >/dev/null 2>&1 &
+        TMUX="$SOCKDIR/$PT,0,0" "$DIR/scripts/agent-state" "$@" "$p" >/dev/null 2>&1 &
         pids="$pids $!"
     done
     wait $pids                # only ours: the suite may have other jobs running
@@ -3538,7 +3558,7 @@ is "and the session and fleet counts agree" "20 20" \
    "$("$TMUX_REAL" -L "$PT" show-option -qv -t t: \
        @cockpit_sess_nb) $("$TMUX_REAL" -L "$PT" show-option -gqv @cockpit_fleet_nb)"
 ptall error
-ptall running
+ptall request running
 ptall error
 is "20 panes erroring at once after a resume count ✕20" '#[fg=themecyan]✕20#[default] ' \
    "$("$TMUX_REAL" -L "$PT" show-option -gqv @cockpit_fleet)"
@@ -3601,7 +3621,7 @@ SGS="$SGS|#{@cockpit_ctx_all}"
 sgf=0 sgs=0 sgf1="" sgs1="" sgu=0 sgu1=""
 if [ -n "$SGP" ]; then
     read -r SGC0 _ < "/proc/$SGP/schedstat"
-    for i in 1 2 3 4; do sg_hook running; sg_hook off; done
+    for i in 1 2 3 4; do sg_hook error; sg_hook off; done
     read -r SGC _ < "/proc/$SGP/schedstat"; SGPER=$(( (SGC - SGC0) / 8 ))
     for i in $(seq 1 32); do
         ctx=12; [ $((i % 2)) = 0 ] && ctx=345
@@ -4774,21 +4794,32 @@ ow_stop() {                   # <pane> <session>: its Stop, then the pane's mark
     "$TMUX_REAL" -L "$OW" show-option -pqv -t "$1" @cockpit_review
 }
 ow_has() { [ -e "$1" ] && echo yes || echo no; }
-# The record: agent-state running, on PostToolUse of a file tool only.
-ow_tool PreToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+# The record: the writes plugin under agent-state post-tool, on PostToolUse of a file tool only.
+ow_tool PreToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" pre-tool
 is "#1658: a PreToolUse Edit puts nothing in the session's list" "no" "$(ow_has "$OWL/$OWU2")"
-ow_tool PostToolUse "$OWU2" Read file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+ow_tool PostToolUse "$OWU2" Read file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
 is "#1658: nor does a PostToolUse Read" "no" "$(ow_has "$OWL/$OWU2")"
 ow_tool PostToolUse "$OWU1" Write file_path "$OWDIR/a\\\"b"
-ow "$OWA" "$DIR/scripts/agent-state" running
+ow "$OWA" "$DIR/scripts/agent-state" post-tool
 is "#1658: nor a path with a JSON escape in it" "no" "$(ow_has "$OWL/$OWU1")"
+ow_tool PostToolUse "$OWU1" Edit file_path "$OWDIR/f"
+TMUX="$OWSP,0,0" XDG_STATE_HOME="$OWST" "$DIR/scripts/agent-state" post-tool < "$OWP" >/dev/null 2>&1
+is "#1658: nor a PostToolUse Edit out of a tmux pane" "no" "$(ow_has "$OWL/$OWU1")"
 ow_tool PostToolUse "$OWU1" NotebookEdit notebook_path "$OWDIR/n.ipynb"
-ow "$OWA" "$DIR/scripts/agent-state" running
+ow "$OWA" "$DIR/scripts/agent-state" post-tool
 is "#1658: a PostToolUse NotebookEdit records its notebook_path" "$OWDIR/n.ipynb" \
     "$(cut -f2 "$OWL/$OWU1" 2>/dev/null)"
 rm -f -- "$OWL/$OWU1"
+# A Write past the hook's 256 KB input bound: file_path comes before the content, so it is read.
+{ printf '{"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"Write",' "$OWU1"
+  printf '"tool_input":{"file_path":"%s/big","content":"' "$OWDIR"; head -c 300000 /dev/zero | tr '\0' x
+  printf '"}}\n'; } > "$OWP"
+ow "$OWA" "$DIR/scripts/agent-state" post-tool
+is "#1658: a Write past the hook's 256 KB input bound still records its file_path" "$OWDIR/big" \
+    "$(cut -f2 "$OWL/$OWU1" 2>/dev/null)"
+rm -f -- "$OWL/$OWU1"
 printf 'b\n' > "$OWDIR/f"
-ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
 is "#1658: a PostToolUse Edit records its file_path" "$OWDIR/f" \
     "$(cut -f2 "$OWL/$OWU2" 2>/dev/null)"
 # The mark: f is now B's alone.
@@ -4803,17 +4834,17 @@ is "#1658: and that mark goes once the file is back" "" "$(ow_stop "$OWA" "$OWU1
 printf 'c\n' > "$OWDIR/f"
 is "#1658: a file written again after the session's line is nobody's" "pending" \
     "$(ow_stop "$OWA" "$OWU1")"
-ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
 is "#1658: a new line from that session takes it back" "" "$(ow_stop "$OWA" "$OWU1")"
 # A's Edit of the file B wrote: B's edit may still be in it, so B's own line counts whatever
 # its time, and both panes keep the ◆.
 printf 'd\n' > "$OWDIR/f"
-ow_tool PostToolUse "$OWU1" Edit file_path "$OWDIR/f"; ow "$OWA" "$DIR/scripts/agent-state" running
+ow_tool PostToolUse "$OWU1" Edit file_path "$OWDIR/f"; ow "$OWA" "$DIR/scripts/agent-state" post-tool
 is "#1658: a file both sessions wrote flags both panes, the earlier writer's too" \
     "pending pending" "$(ow_stop "$OWA" "$OWU1") $(ow_stop "$OWB" "$OWU2")"
 rm -f -- "$OWL/$OWU1"
 printf 'e\n' > "$OWDIR/f"
-ow_tool PostToolUse "$OWU2" Write file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+ow_tool PostToolUse "$OWU2" Write file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
 is "#1658: a PostToolUse Write records its file_path too" "" "$(ow_stop "$OWA" "$OWU1")"
 "$TMUX_REAL" -L "$OW" set-option -pu -t "$OWB" @cockpit_session
 is "#1658: the list of a session no pane holds counts for nothing" "pending" \
@@ -4844,7 +4875,7 @@ for _ in $(seq 1 50); do [ "$(ow_cmd)" = 2.1.318 ] && break; sleep 0.1; done
 OWU3=cccccccc-dddd-4eee-8fff-000000000000
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWC" @cockpit_session "$OWU3"
 printf 'b\n' > "$OWDIR/g"
-ow_tool PostToolUse "$OWU3" Write file_path "$OWDIR/g"; ow "$OWC" "$DIR/scripts/agent-state" running
+ow_tool PostToolUse "$OWU3" Write file_path "$OWDIR/g"; ow "$OWC" "$DIR/scripts/agent-state" post-tool
 is "#1658: the list of a session whose pane is named for its claude version counts" "" \
     "$(ow_stop "$OWA" "$OWU1")"
 unset -f ow ow_tool ow_stop ow_has ow_cmd
@@ -6050,7 +6081,7 @@ st notify "$PANE" <<'JSON'
 }
 JSON
 is "a pretty-printed payload is still classified" "needs-input" "$(sv)"
-st running "$PANE"
+st request running "$PANE"
 st notify "$PANE" <<'JSON'
 {
   "message": "Claude is waiting for your input"
@@ -9497,6 +9528,20 @@ lh_load "$LHD/pre"
 is "a Claude dir that holds the retired PreToolUse running line alone is named with it (#2112)" \
    "tmux-cockpit: $(lh_set pre) holds a retired cockpit hook: PreToolUse agent-state running. $lh_run" \
    "$(lh_hint)"
+jq -n --arg c '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state running' \
+    '{hooks: {PostToolUse: [{matcher: "", hooks: [{type: "command", command: $c}]}]}}' > "$LHD/post.json"
+lh_home post "$LHD/post.json"
+lh_load "$LHD/post"
+is "a Claude dir that holds the retired PostToolUse running line alone is named with it (#2112)" \
+   "tmux-cockpit: $(lh_set post) holds a retired cockpit hook: PostToolUse agent-state running. $lh_run" \
+   "$(lh_hint)"
+jq -n --arg c '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state sub-taskstop' \
+    '{hooks: {PostToolUse: [{matcher: "TaskStop", hooks: [{type: "command", command: $c}]}]}}' > "$LHD/taskstop.json"
+lh_home taskstop "$LHD/taskstop.json"
+lh_load "$LHD/taskstop"
+is "a Claude dir that holds the retired TaskStop line alone is named with it (#2112)" \
+   "tmux-cockpit: $(lh_set taskstop) holds a retired cockpit hook: PostToolUse agent-state sub-taskstop. $lh_run" \
+   "$(lh_hint)"
 # A settings.json that is no object holds no hook, as --check's hooks row reads it (#2031), and
 # the read of retired lines walks it by the same rule (#2112).
 printf '[]\n' > "$LHD/arr.json"
@@ -11213,10 +11258,10 @@ echo "== the fixes review found =="
 # (A raw newline INSIDE a JSON string is invalid JSON and cannot reach us, so
 # the reverse -- a wrapped message failing to match -- is not a real case.)
 if need_tmux "notify line fusion"; then :; else
-st running "$PANE"
+st request running "$PANE"
 printf '{\n  "a": "Claude needs your ",\n  "b": "permission to use Bash"\n}\n' | st notify "$PANE"
 is "adjacent lines do not fuse into a false match" "running" "$(sv)"
-st running "$PANE"
+st request running "$PANE"
 printf '{"message":"Claude needs your permission to use Bash"}\n' | st notify "$PANE"
 is "and the real single-line payload still matches" "needs-input" "$(sv)"
 st off "$PANE"
@@ -12632,12 +12677,12 @@ until_out '*claude*claude*' "$TMUX_REAL" -L "$EW" list-panes -a \
     -F '#{pane_current_command}' >/dev/null
 EWA=$("$TMUX_REAL" -L "$EW" list-panes -t a: -F '#{pane_id}')
 EWB=$("$TMUX_REAL" -L "$EW" list-panes -t b: -F '#{pane_id}')
-asEW() { TMUX="$SOCKDIR/$EW,0,0" "$DIR/scripts/agent-state" "$1" "$2" >/dev/null 2>&1; }
+asEW() { TMUX="$SOCKDIR/$EW,0,0" "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1; }
 away() { "$TMUX_REAL" -L "$EW" display-message -p -t "$1" '#{E:@cockpit_away}'; }
 asEW needs-input "$EWA"; asEW error "$EWB"
 is "a session whose own agent waits sees only the other's failure" "e" "$(away a:)"
 is "the failed session sees the other one waiting" "w" "$(away b:)"
-asEW running "$EWB"
+asEW request running "$EWB"
 is "and with the other session quiet there is no mark" "" "$(away a:)"
 "$TMUX_REAL" -L "$EW" kill-server >/dev/null 2>&1
 fi
@@ -12793,13 +12838,13 @@ done
 # ranking is proved by the pane that should LOSE sitting next to the one that wins.
 "$TMUX_REAL" -L "$WD" split-window -d -t s:blkwin 'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$WD" split-window -d -t s:errwin 'exec -a claude sleep 300' >/dev/null 2>&1
-asWD() { TMUX="$SOCKDIR/$WD,0,0" "$DIR/scripts/agent-state" "$1" "$2" >/dev/null 2>&1; }
+asWD() { TMUX="$SOCKDIR/$WD,0,0" "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1; }
 p1() { "$TMUX_REAL" -L "$WD" list-panes -t "s:$1" -F '#{pane_id}' | sed -n "${2:-1}p"; }
 # idlewin: a bare agent that only ever saw SessionStart -> off must still dot ○.
 asWD off "$(p1 idlewin)"
-asWD running "$(p1 blkwin 1)"; asWD needs-input "$(p1 blkwin 2)"   # needs-input > running
+asWD request running "$(p1 blkwin 1)"; asWD needs-input "$(p1 blkwin 2)"   # needs-input > running
 asWD done "$(p1 errwin 1)";    asWD error       "$(p1 errwin 2)"   # error > done
-asWD running "$(p1 runwin)"
+asWD request running "$(p1 runwin)"
 asWD done "$(p1 finwin)"
 wdren() { "$TMUX_REAL" -L "$WD" display-message -p -t "s:$1" '#{E:@cockpit_marks}'; }
 wdst()  { "$TMUX_REAL" -L "$WD" show-option -wqv -t "s:$1" @cockpit_win_state; }
@@ -13046,6 +13091,30 @@ is "and --hooks --remove leaves the review-gate --pretool entry too (#1369)" "1"
    "$(jq '[.hooks[][].hooks[].command | select(test("review-gate --pretool"))] | length' \
        "$HKP/.claude/settings.json")"
 rm -rf "$HKP"
+# #2112: PostToolUse's retired running and TaskStop lines go under PostToolUse, and post-tool comes
+# in once. The user's own PostToolUse hook stays, and so does a sub-taskstop line under another
+# event, as retired names that line under PostToolUse alone.
+HKQ=$(mktmpd); mkdir -p "$HKQ/.claude"
+cat > "$HKQ/.claude/settings.json" <<'EOF'
+{ "hooks": { "PostToolUse": [
+    { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state running" } ] },
+    { "matcher": "TaskStop", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-taskstop" } ] },
+    { "matcher": "Write", "hooks": [ { "type": "command", "command": "my-post-hook" } ] }
+  ],
+  "Notification": [
+    { "matcher": "x", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-taskstop" } ] }
+  ] } }
+EOF
+HOME="$HKQ" "$DIR/install.sh" --hooks >/dev/null 2>&1
+is "--hooks strips PostToolUse's running and sub-taskstop, adds post-tool once, keeps the user's hook and another event's line (#2112)" \
+   "0 0 1 1 1" \
+   "$(jq -r '[ ([.hooks.PostToolUse[].hooks[].command | select(test("/scripts/agent-state running$"))] | length),
+             ([.hooks.PostToolUse[].hooks[].command | select(test("/scripts/agent-state sub-taskstop$"))] | length),
+             ([.hooks.PostToolUse[].hooks[].command | select(test("/scripts/agent-state post-tool$"))] | length),
+             ([.hooks.PostToolUse[] | select(. == {matcher: "Write", hooks: [{type: "command", command: "my-post-hook"}]})] | length),
+             ([.hooks.Notification[].hooks[].command | select(test("/scripts/agent-state sub-taskstop$"))] | length) ] | join(" ")' \
+       "$HKQ/.claude/settings.json")"
+rm -rf "$HKQ"
 # The pre-#166 SessionStart `agent-state off` had an empty matcher, so it also ran
 # on compact; an upgrade must replace it, not keep it beside the new one.
 HKS=$(mktmpd); mkdir -p "$HKS/.claude"
@@ -13948,7 +14017,7 @@ FCP3=$("$TMUX_REAL" -L "$FC" list-panes -t b:1 -F '#{pane_id}')
 # Drive state through agent-state, the production path: the count is now a
 # precomputed @cockpit_fleet option agent-state writes on every transition, not
 # a live walk in status-right, so a raw set-option would never move the counter.
-asFC() { TMUX="$SOCKDIR/$FC,0,0" "$DIR/scripts/agent-state" "$1" "$2" >/dev/null 2>&1; }
+asFC() { TMUX="$SOCKDIR/$FC,0,0" "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1; }
 asFC needs-input "$FCP1"
 asFC needs-input "$FCP2"
 asFC error       "$FCP3"
@@ -13961,9 +14030,9 @@ fccount() { "$TMUX_REAL" -L "$FC" display-message -p -t "$1" \
               '#{@cockpit_fleet_nb} #{@cockpit_fleet_ne} #{@cockpit_sess_nb} #{@cockpit_sess_ne}'; }
 is "session a: fleet 2 waiting and 1 failed, its own 1 waiting" "2 1 1 0" "$(fccount a:)"
 is "session b: its own 1 waiting and 1 failed" "2 1 1 1" "$(fccount b:)"
-asFC running "$FCP1"
-asFC running "$FCP2"
-asFC running "$FCP3"
+asFC request running "$FCP1"
+asFC request running "$FCP2"
+asFC request running "$FCP3"
 is "a quiet fleet renders nothing at all" "[]" "$(fleet)"
 # A pane whose agent has exited keeps its last @panestate forever. Unguarded,
 # the fleet count would include it and never come back down. agent-state writes
@@ -21125,7 +21194,7 @@ is "a switch set to no switch's name: agent-state exits 0 and writes nothing (#2
 ss_new
 printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}\n' \
     '"tool_input":{"file_path":"/x/a"}' |
-    ss_hook srv 1 "$DIR/scripts/agent-state" running >/dev/null 2>&1
+    ss_hook srv 1 "$DIR/scripts/agent-state" post-tool >/dev/null 2>&1
 is "the scrub on: a PostToolUse Write lists its file in the server's folder (#1658)" \
     "srv/tmux-cockpit/writes/s1 " "$(ss_all)"
 ss_new
@@ -25300,25 +25369,25 @@ ATF='{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_
 ATA='{"session_id":"s1","agent_id":"a1","hook_event_name":"StopFailure","error":"rate_limit"}'
 until_out claude "$TMUX_REAL" -L "$ATR" display-message -p -t "$atp" '#{pane_current_command}' \
     >/dev/null
-atr running "$ATU"; atr done "$ATS"
+atr session "$ATU"; atr done "$ATS"
 "$TMUX_REAL" -L "$ATR" set -g @cockpit_switch auto >/dev/null 2>&1
-atr running "$ATU"; atr error "$ATL"
+atr session "$ATU"; atr error "$ATL"
 until_file "$atd/calls" '?*'
 is "with the switch unset a done runs nothing, and a StopFailure on rate_limit adds limit (#1604)" \
     "accounts auto $atp limit|$atd/log" "$(atc)"
-atr running "$ATU"; atr done "$ATS"
+atr session "$ATU"; atr done "$ATS"
 until_file "$atd/calls" '*'$'\n''?*'
 is "a done of the pane's own claude runs account-auto for the pane (#1604)" \
     "accounts auto $atp|$atd/log" "$(atc | sed -n 2p)"
-atr running "$ATU"; atr error "$ATE"
+atr session "$ATU"; atr error "$ATE"
 until_file "$atd/calls" '*'$'\n''*'$'\n''?*'
 is "a StopFailure on another error runs it without limit (#1604)" \
     "accounts auto $atp|$atd/log" "$(atc | sed -n 3p)"
-atr running "$ATU"
+atr session "$ATU"
 atr error "$ATF"; atr error "$ATA"
 printf '%s\n' "$ATS" | env -u TMUX_PANE -u CLAUDE_CONFIG_DIR HOME="$atd" TMUX="$SOCKDIR/$ATR,0,0" \
     COCKPIT_TUI_BIN="$atd/tui" "$DIR/scripts/agent-state" done "$atp" >/dev/null 2>&1
-atr running "$ATU"; atr error "$ATL"
+atr session "$ATU"; atr error "$ATL"
 until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''?*'
 is "a failed tool, a subagent's StopFailure and a hook not the pane's own run nothing (#1604)" \
     "accounts auto $atp limit|$atd/log" "$(atc | sed -n '4,$p')"
@@ -25329,7 +25398,7 @@ is "a failed account-auto shows nothing in the pane (#1604)" 0 \
 # past the fourth, so a run at the Stop, which starts first, has written its line by then. The row
 # reads the fourth word of each line from the fifth: limit for the StopFailure's run, nothing for
 # a run at the Stop.
-atr running "$ATU"; atr done "$(cat "$DIR/tests/fixtures/hook-payloads/stop-shell-running.json")"
+atr session "$ATU"; atr done "$(cat "$DIR/tests/fixtures/hook-payloads/stop-shell-running.json")"
 atr error "$ATL"
 until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''*'$'\n''*limit*'
 is "a Stop held by a shell runs no account-auto (#1561)" limit \
@@ -26462,8 +26531,8 @@ av_bg() {                     # av_bg <script> [args] -> "<rc> <tmux calls>", pa
     printf '%s %s' "$?" "$(wc -l < "$AVLOG" | tr -d ' ')"
 }
 AVPAY='{"notification_type":"agent_needs_input","message":"m","session_id":"s"}'
-is "agent-state running in a bg worker: exit 0, no tmux call" "0 0" \
-   "$(av_bg "$DIR/scripts/agent-state" running </dev/null)"
+is "agent-state pre-tool in a bg worker: exit 0, no tmux call" "0 0" \
+   "$(printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}' | av_bg "$DIR/scripts/agent-state" pre-tool)"
 is "agent-state notify in a bg worker: exit 0, no tmux call" "0 0" \
    "$(printf '%s' "$AVPAY" | av_bg "$DIR/scripts/agent-state" notify)"
 is "agent-state off in a bg worker: exit 0, no tmux call" "0 0" \
@@ -26795,7 +26864,7 @@ av_fgst() {                   # av_fgst <pane> <verb>: that session's state hook
 }
 # The left arrow in a foreground session sends it to the background and leaves the process in
 # the pane, no SessionEnd: its worker's line, with the job's marker, is the pane's from then on.
-AVF4=$(av_mk ""); av_fgst "$AVF4" running; av_fgst "$AVF4" done
+AVF4=$(av_mk ""); av_fgst "$AVF4" done
 av_mk s-aa claude "$AVF4" >/dev/null; av_bind
 is "a foreground session sent to the background binds the job its marker names" \
    "aa|alpha|running|" "$(avj "$AVF4")"
@@ -26807,8 +26876,9 @@ av_fg "$AVF6" permission_prompt "same"
 is "a foreground hook that changes no state still marks the pane" "yes" \
    "$([ -n "$(avo @cockpit_fg "$AVF6")" ] && echo yes || echo no)"
 av_tm set-option -p -t "$AVF6" @cockpit_fg 1000000000
-env TMUX="$AVT" TMUX_PANE="$AVF6" PATH="$AVBIN:$PATH" "$DIR/scripts/agent-state" running \
-    </dev/null >/dev/null 2>&1
+printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}' |
+    env TMUX="$AVT" TMUX_PANE="$AVF6" PATH="$AVBIN:$PATH" "$DIR/scripts/agent-state" pre-tool \
+    >/dev/null 2>&1
 AVEPOCH=$(avo @cockpit_fg "$AVF6")
 is "...and a state change refreshes it to the present" "yes" \
    "$([ "$AVEPOCH" -gt 1700000000 ] && echo yes || echo no)"
@@ -27350,7 +27420,7 @@ is "marked again, already on needs-input" "1 needs-input" \
    "$(avo @cockpit_agentview) $(avo @panestate)"
 av_plain notify
 is "a plain prompt for a state it already holds still unmarks" "" "$(avo @cockpit_agentview)"
-for AVV in running done off; do
+for AVV in done off; do
     av_tm set-option -p -t "$AVP" @cockpit_agentview 1
     av_plain "$AVV"
     is "a plain $AVV hook unmarks, in its one tmux invocation" "|1" \
@@ -27358,7 +27428,7 @@ for AVV in running done off; do
 done
 # What is not the pane's own session keeps the mark.
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
-env -u TMUX_PANE TMUX="$AVT" "$DIR/scripts/agent-state" running "$AVP" </dev/null >/dev/null 2>&1
+env -u TMUX_PANE TMUX="$AVT" "$DIR/scripts/agent-state" done "$AVP" </dev/null >/dev/null 2>&1
 is "a tmux hook that passes the pane, with no TMUX_PANE, keeps the mark" "1" \
    "$(avo @cockpit_agentview)"
 av_once done.json >/dev/null
@@ -33505,9 +33575,9 @@ SBT='{"id":"a1","type":"subagent","status":"running","description":"lane","agent
 SBSH='{"id":"b1","type":"shell","status":"running","description":"npm test"}'
 SBTM='{"id":"c1","type":"teammate","status":"running","description":"helper"}'
 SBU='{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
-sbst running "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT")"
+sbst session "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT")"
 is "a Stop with 3 background subagents writes @cockpit_subs 3" "3" "$(sbn)"
-sbst running "$SBU"
+sbst session "$SBU"
 is "a report-back UserPromptSubmit leaves it: the others still run" "3" "$(sbn)"
 sbst done "$(sbstop "$SBT,$SBSH,$SBT,$SBTM")"
 is "only type subagent counts, not a shell or a teammate" "2" "$(sbn)"
@@ -33534,7 +33604,7 @@ is "a 1 MB final message before the array: still 2" "2" "$(sbn)"
 sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 is "a needs-input pane keeps its state" "needs-input" "$(sbo @panestate)"
 is "and still takes the count" "4" "$(sbn)"
-sbst running "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
+sbst session "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt","message":"waiting for your input"}'
 # @cockpit_bg counts the subagents too: the idle prompt leaves a pane they hold running (#1561).
 is "the idle notification leaves a pane that 4 subagents hold running" "running" "$(sbo @panestate)"
@@ -35305,6 +35375,9 @@ chmod +x "$CQD/bin/tmux"
 cqt set -g @cockpit_agents_glob '|claude|'
 until_out claude cqt display -p -t "$CQP" '#{pane_current_command}' >/dev/null
 printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end.json"
+# A failed tool: error writes running, the shell's last running since #2112.
+printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}' \
+    > "$CQD/fail.json"
 cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
 printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
 # <state> <pane> <stdin> [config dir]: agent-state as that pane's own hook, on the cut server.
@@ -35314,7 +35387,7 @@ cqhook() {
     "${e[@]}" TMUX_PANE="$2" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" "$1" "$2" \
         < "$3" >/dev/null 2>&1
 }
-cqA() { cqhook running "$CQP" /dev/null "$CQD/cfg"; }
+cqA() { cqhook error "$CQP" "$CQD/fail.json" "$CQD/cfg"; }
 cqB() { cqhook off "$CQP" "$CQD/end.json" "$CQD/cfg"$'\001'; }
 cqC() { cqhook off "$CQP" "$CQD/end.json"; }
 cqD() { cqhook needs-input "$CQP" "$CQD/ask.json"; }
@@ -35376,7 +35449,7 @@ cqreset needs-input =/b ask ""; cqA
 cqwalk cqA needs-input =/b ask "" running running msg; cqa=$(cqsum "")
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
     "$([ "$CQKEPT" -gt 0 ] && echo yes || echo "none of $CQN calls")"
-is "a running hook with a config dir: a cut name loses no more than its own set" \
+is "a failed tool's running with a config dir: a cut name loses no more than its own set" \
     "bad=0 own=1" "$cqa"
 cqwalk cqB needs-input = ask "" "" idle msg
 is "SessionEnd's off, with a refused config dir and an empty dir record: the same" \
@@ -35390,7 +35463,7 @@ is "a PermissionRequest: the same, and only a cut on the ask key's own name lose
 # where it stopped at the first one before. The stock formats come back first (no stamp).
 cqt set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
     \; set -g @cockpit_fleet_nb 7 \; set -gu @cockpit_cfg_any
-cqhook running %999999 /dev/null "$CQD/cfg"
+cqhook error %999999 "$CQD/fail.json" "$CQD/cfg"
 is "a hook of a pane that is gone sets nothing on another pane, and counts the fleet again" \
     "1|needs-input|1" \
     "$(cqt display -p -t "$CQP" '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}')"
@@ -36377,17 +36450,17 @@ twi() {                       # [env...]: one TeammateIdle through sub-idle on $
 }
 twi_seq() {                   # <states...>: the pane cleared, each state set, then the idle
     tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
-    for x in "$@"; do st "$x" "$PANE"; done
+    for x in "$@"; do case $x in running) st request running "$PANE" ;; *) st "$x" "$PANE" ;; esac; done
     twi >/dev/null; sv
 }
 is "#2112: a teammate idling wakes a finished lead" "running" "$(twi_seq running done)"
 is "#2112: and a lead that never ran" "running" "$(twi_seq)"
 is "#2112: but not one blocked on a prompt" "needs-input" "$(twi_seq running needs-input)"
 is "#2112: nor one that errored" "error" "$(twi_seq running error)"
-# The mark is set once the pane is done: agent-state running, the setup's first state, unsets it
+# The mark is set once the pane is done: running's request, the setup's first state, unsets it
 # as a turn starts, so the wake is the one call after it.
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
-st running "$PANE"; st done "$PANE"
+st request running "$PANE"; st done "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
 twi >/dev/null
 is "#2112: and a pending review survives the wake" "running|pending" \
@@ -36712,16 +36785,16 @@ jq '{hooks: .hooks}' "$DIR/tests/fixtures/hooks-pre-361.json" > "$SLU/.claude/se
 slucount() { jq -r --arg c \
         "$1" '[.. | strings | select(test("TMUX_COCKPIT_DIR.*/scripts/agent-state " + $c + "$"))] | length' "$SLU/.claude/settings.json"
 }
-sluall() { for c in running wake off sub-start sub-stop sub-idle sub-end pre-tool; do slucount $c
+sluall() { for c in running wake off sub-start sub-stop sub-idle sub-end pre-tool post-tool; do slucount $c
     done | tr '\n' ' ' | sed 's/ $//'
 }
 is "master's hooks as the starting point: running, wake and off as shipped, no sub-* yet" \
-    "4 1 2 0 0 0 0 0" "$(sluall)"
+    "4 1 2 0 0 0 0 0 0" "$(sluall)"
 for i in 1 2; do env HOME="$SLU" XDG_BIN_HOME="$SLU/bin" "$DIR/install.sh" --hooks >/dev/null 2>&1
 done
-is "upgrading, twice: the retired wake and running lines go, the others hold, each sub-* and pre-tool added once (#2112)" \
-    "1 0 2 1 1 1 1 1" "$(sluall)"
-is "the running line kept is PostToolUse's: PreToolUse's goes, a pre-tool in its place (#2112)" "PostToolUse" \
+is "upgrading, twice: the retired wake and running lines go, the others hold, each sub-*, pre-tool and post-tool added once (#2112)" \
+    "0 0 2 1 1 1 1 1 1" "$(sluall)"
+is "no running line is kept under any event: pre-tool and post-tool in their place (#2112)" "" \
     "$(jq -r '[.hooks | to_entries[] | select(any(.value[].hooks[].command; test("/scripts/agent-state running$")))
         | .key] | sort | join(" ")' "$SLU/.claude/settings.json")"
 SLH=$(mktmpd); mkdir -p "$SLH/.claude"
@@ -36781,15 +36854,19 @@ is "--check: a settings.json that holds the retired wake line alone has 0 merged
 # The running line is retired under UserPromptSubmit, SubagentStart and PreToolUse alone: under
 # PostToolUse it still counts, so the walk keeps each hook's event.
 SLRUN='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state running'
-jq --arg c "$SLRUN" '.hooks.UserPromptSubmit += [{matcher: "", hooks: [{type: "command", command: $c}]}]
+SLTS='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state sub-taskstop'
+jq --arg c "$SLRUN" --arg t "$SLTS" '.hooks.UserPromptSubmit += [{matcher: "", hooks: [{type: "command", command: $c}]}]
     | .hooks.SubagentStart += [{matcher: "", hooks: [{type: "command", command: $c}]}]
-    | .hooks.PreToolUse += [{matcher: "", hooks: [{type: "command", command: $c}]}]' \
+    | .hooks.PreToolUse += [{matcher: "", hooks: [{type: "command", command: $c}]}]
+    | .hooks.PostToolUse += [{matcher: "", hooks: [{type: "command", command: $c}]},
+        {matcher: "TaskStop", hooks: [{type: "command", command: $t}]}]' \
     "$SLH/wired.json" > "$SLH/.claude/settings.json"
-is "--check: the retired running lines are named by event, PostToolUse's still counted (#2112)" \
-    "warn $slall cockpit hooks merged, retired: PreToolUse agent-state running, $(:
+is "--check: the retired running and sub-taskstop lines are named by event (#2112)" \
+    "warn $slall cockpit hooks merged, retired: PostToolUse agent-state running, $(:
+    )PostToolUse agent-state sub-taskstop, PreToolUse agent-state running, $(:
     )SubagentStart agent-state running, UserPromptSubmit agent-state running re-run install.sh --hooks" \
     "$(slrow hooks)"
-unset SLRUN
+unset SLRUN SLTS
 # --hooks strips it, under TeammateIdle and at cockpit's root alone: the user's own TeammateIdle
 # hook, and a lookalike wake at another root, stay.
 jq -n --arg c "$SLWAKE" '{hooks: {TeammateIdle: [
@@ -37166,12 +37243,15 @@ printf '%s\n' "\$*" >> "$WSLOG"
 exec "$TMUX_REAL" "\$@"
 SHIMEOF
 chmod +x "$WSD/tmux"
+# A failed tool's payload, for error's running: the shell's last running since #2112.
+WSF="$WSD/fail.json"
+printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}' > "$WSF"
 wscall() { : > "$WSLOG"
     PATH="$WSD:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/agent-state" "$@" \
-        </dev/null >/dev/null 2>&1
+        < "${WSIN:-/dev/null}" >/dev/null 2>&1
     wc -l < "$WSLOG" | tr -d ' '; }
 wssince() { "$TMUX_REAL" -L "$WS" show-option -pqv -t "$WSP" @panestate_since; }
-wscall running "$WSP" >/dev/null
+WSIN=$WSF wscall error "$WSP" >/dev/null
 is "a running pane carries no stamp" "" "$(wssince)"
 wsb=$(date +%s); wsn=$(wscall needs-input "$WSP"); wsa=$(date +%s); ws1=$(wssince)
 is "entering needs-input still costs one tmux invocation" "1" "$wsn"
@@ -37185,7 +37265,7 @@ wscall needs-input "$WSP" >/dev/null
 is "a repeat needs-input keeps the first stamp" "1000" "$(wssince)"
 wscall done "$WSP" >/dev/null; wscall error "$WSP" >/dev/null
 is "the sticky done and error leave the waiting pane's stamp" "1000" "$(wssince)"
-is "leaving for running costs one tmux invocation" "1" "$(wscall running "$WSP")"
+is "leaving for running costs one tmux invocation" "1" "$(WSIN=$WSF wscall error "$WSP")"
 is "and clears the stamp" "" "$(wssince)"
 wscall needs-input "$WSP" >/dev/null
 # off without idle: the session ended (SessionEnd/SessionStart).
@@ -37241,7 +37321,7 @@ sv_key Escape; until_file "$SVD/rc" '?*'
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 fi
 
-echo "== agent-state sub-taskstop and sub-reconcile: a TaskStop in the subagent log, a Stop's in-flight set in its .live file (#403, #423) =="
+echo "== agent-state post-tool's TaskStop and sub-reconcile: a TaskStop in the subagent log, a Stop's in-flight set in its .live file (#403, #423) =="
 # Payloads as Claude Code 2.1.318 sends them (the #403 rig's hooks.log).
 TSD=$(mktmpd); TSS=abb33da9-fbf7-4833-820e-2c21cad69dac
 TSLOG="$TSD/state/tmux-cockpit/subs/$TSS.log"
@@ -37258,31 +37338,31 @@ tsstop() {                    # <tool_input.task_id> <tool_response.task_id> <ta
     printf '{"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"TaskStop","tool_input":{"task_id":"%s"},"tool_response":{"message":"Successfully stopped task: %s (%s)","task_id":"%s","task_type":"%s","command":"%s"},"tool_use_id":"toolu_01W2","duration_ms":2}' \
         "$TSS" "$1" "$2" "$4" "$2" "$3" "$4"
 }
-is "sub-taskstop exits 0 and prints nothing" "rc=0" \
-    "$(ts sub-taskstop "$(tsstop sleeper3 a317be06712f142ac local_agent 's3 sleeper')")"
+is "post-tool on a TaskStop exits 0 and prints nothing" "rc=0" \
+    "$(ts post-tool "$(tsstop sleeper3 a317be06712f142ac local_agent 's3 sleeper')")"
 is "a plain agent's stop is keyed by tool_response's task_id, its agent id" \
     "kill a317be06712f142ac" "$(tsrows)"
 rm -rf "$TSD/state"
 # The longest agent id Claude Code 2.1.331 builds: a, a label cut to 63, a dash, 16 hex (#1473)
 TS81=a$(printf 'x%.0s' $(seq 1 63))-0123456789abcdef
-ts sub-taskstop "$(tsstop long1 "$TS81" local_agent 'a long label')" >/dev/null
+ts post-tool "$(tsstop long1 "$TS81" local_agent 'a long label')" >/dev/null
 is "a TaskStop of an 81-byte agent writes its kill row" "kill $TS81" "$(tsrows)"
 rm -rf "$TSD/state"
-ts sub-taskstop "$(tsstop tm1 t0sm6hcnt in_process_teammate 'i1 named')" >/dev/null
-ts sub-taskstop "$(tsstop t0sm6hcnt t0sm6hcnt in_process_teammate 'say \"hi\" }]')" >/dev/null
+ts post-tool "$(tsstop tm1 t0sm6hcnt in_process_teammate 'i1 named')" >/dev/null
+ts post-tool "$(tsstop t0sm6hcnt t0sm6hcnt in_process_teammate 'say \"hi\" }]')" >/dev/null
 is "a teammate's stop carries the name the model gave and the description, escapes kept" \
    'kill-tm tm1 i1 named|kill-tm t0sm6hcnt say \"hi\" }]' "$(tsrows)"
 # The name is tool_input's own task_id. With none there, the shell took the next one in the
 # payload, tool_response's task id, which no file holds (#1621).
 rm -rf "$TSD/state"
-ts sub-taskstop "{\"session_id\":\"$TSS\",\"tool_name\":\"TaskStop\",\"tool_input\":{},\"tool_response\":{\"task_id\":\"t0sm6hcnt\",\"task_type\":\"in_process_teammate\",\"command\":\"i1 named\"}}" >/dev/null
+ts post-tool "{\"session_id\":\"$TSS\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"TaskStop\",\"tool_input\":{},\"tool_response\":{\"task_id\":\"t0sm6hcnt\",\"task_type\":\"in_process_teammate\",\"command\":\"i1 named\"}}" >/dev/null
 is "a teammate's TaskStop with no tool_input task_id names none, and keeps the description (#1621)" \
    'kill-tm  i1 named' "$(tsrows)"
 rm -rf "$TSD/state"
-ts sub-taskstop "{\"session_id\":\"$TSS\",\"tool_name\":\"Bash\",\"tool_input\":{\"task_id\":\"x\"},\"tool_response\":{\"task_id\":\"a1\",\"task_type\":\"local_agent\"}}" >/dev/null
-ts sub-taskstop "{\"session_id\":\"$TSS\",\"tool_name\":\"TaskStop\",\"tool_input\":{\"task_id\":\"a1\"},\"tool_response\":\"Error: no task\"}" >/dev/null
-ts sub-taskstop "{\"session_id\":\"$TSS\",\"tool_name\":\"TaskStop\",\"tool_input\":{\"task_id\":\"../x\"},\"tool_response\":{\"message\":\"m\",\"task_id\":\"../x\",\"task_type\":\"local_agent\"}}" >/dev/null
-ts sub-taskstop "garbage" >/dev/null; ts sub-taskstop "" >/dev/null
+ts post-tool "{\"session_id\":\"$TSS\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"task_id\":\"x\"},\"tool_response\":{\"task_id\":\"a1\",\"task_type\":\"local_agent\"}}" >/dev/null
+ts post-tool "{\"session_id\":\"$TSS\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"TaskStop\",\"tool_input\":{\"task_id\":\"a1\"},\"tool_response\":\"Error: no task\"}" >/dev/null
+ts post-tool "{\"session_id\":\"$TSS\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"TaskStop\",\"tool_input\":{\"task_id\":\"../x\"},\"tool_response\":{\"message\":\"m\",\"task_id\":\"../x\",\"task_type\":\"local_agent\"}}" >/dev/null
+ts post-tool "garbage" >/dev/null; ts post-tool "" >/dev/null
 is "another tool, a failed stop, a path for an id, garbage: no log" "0" \
     "$(find "$TSD/state" -type f 2>/dev/null | grep -c .)"
 tsfin() {                     # <background_tasks array body> [last message]
@@ -37380,7 +37460,7 @@ for tsd in "ASCII:$(tsrep x 1000)" "CJK, 3000 bytes:$(tsrep $'\xe4\xb8\xad' 1000
         "whole []" "$(tsdesc "${tsd#*:}")"
 done
 rm -rf "$TSD/state"
-ts sub-taskstop "$(tsstop tm1 t0sm6hcnt in_process_teammate "$(tsrep x 1000)")" >/dev/null
+ts post-tool "$(tsstop tm1 t0sm6hcnt in_process_teammate "$(tsrep x 1000)")" >/dev/null
 is "a teammate's TaskStop keeps a description of 1000 units in its kill-tm row (#1466)" \
     "kill-tm tm1 whole" "$(cut -f2,3 "$TSLOG" | tr '\t' ' ') $(
         [ "$(cut -f4 "$TSLOG")" = "$(tsrep x 1000)" ] && echo whole || echo changed)"
@@ -37421,15 +37501,15 @@ for a in "$TSHUGE" "$TSSHELLS" "$TSMANY"; do ts sub-reconcile "$(tsfin "${a%,}")
 is "2000 tasks, 200 shells, 600 subagents: only the shells write a set, an empty one" \
     "set=[] bail bound|bail bound" "$(tslive) $(tsrows)"
 rm -rf "$TSD/state"
-ts sub-taskstop "$(tsstop b1 b1 local_bash 'i1 named')" >/dev/null
-ts sub-taskstop "$(tsstop m1 m1 monitor 'i1 named')" >/dev/null
+ts post-tool "$(tsstop b1 b1 local_bash 'i1 named')" >/dev/null
+ts post-tool "$(tsstop m1 m1 monitor 'i1 named')" >/dev/null
 is "a shell's or a monitor's TaskStop writes no row (only a teammate's is kill-tm)" "0" \
     "$(find "$TSD/state" -type f 2>/dev/null | grep -c .)"
 TSBIN="$TSD/bin"; mkdir -p "$TSBIN"
 printf '#!/bin/sh\ntouch "%s/tmux-ran"\n' "$TSD" > "$TSBIN/tmux"; chmod +x "$TSBIN/tmux"
 printf '%s\n' "$(tsstop a1 a1 local_agent x)" |
     env PATH="$TSBIN:$PATH" TMUX_PANE=%1 XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" \
-    sub-taskstop >/dev/null 2>&1
+    running >/dev/null 2>&1
 printf '%s\n' "$(tsfin '')" |
     env PATH="$TSBIN:$PATH" TMUX_PANE=%1 XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" \
     sub-reconcile >/dev/null 2>&1
@@ -37538,11 +37618,13 @@ is "--check with the scrub on and no server answering reads nothing, and says wh
 "$TMUX_REAL" -L "$TSV" kill-server >/dev/null 2>&1
 fi
 
-echo "== install.sh --hooks: the TaskStop matcher and the Stop reconcile merge in once, beside a user's own Stop hook (#403) =="
+echo "== install.sh --hooks: the retired TaskStop line goes and the Stop reconcile merges in once, beside a user's own Stop hook (#403, #2112) =="
 if command -v jq >/dev/null 2>&1; then
 TIH=$(mktmpd); mkdir -p "$TIH/.claude"
-# A box from before #403: master's cockpit hooks, plus a Stop hook of the user's own.
-jq '{hooks: (.hooks | .PostToolUse |= map(select(.matcher != "TaskStop"))
+# A box from before #403, with PostToolUse's TaskStop line from before #2112: cockpit's hooks, plus
+# a Stop hook of the user's own.
+jq --arg ts '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state sub-taskstop' \
+    '{hooks: (.hooks | .PostToolUse += [{matcher: "TaskStop", hooks: [{type: "command", command: $ts}]}]
     | .Stop |= (map(select(.hooks[0].command | test("sub-reconcile") | not))
                 + [{matcher: "", hooks: [{type: "command", command: "my-own-stop-hook"}]}]))}' \
     "$DIR/examples/claude-hooks.json" > "$TIH/.claude/settings.json"
@@ -37567,9 +37649,9 @@ is "and Stop keeps done and the user's hook in place, then sub-reconcile and rev
 tin() { jq -r --arg ev "$1" --arg m "$2" --arg c \
         "$3" '[.hooks[$ev][]? | select((.matcher // "") == $m) | .hooks[].command | select(test("agent-state " + $c + "$"))] | length' "$TIH/.claude/settings.json"
 }
-is "--hooks twice: sub-taskstop once under PostToolUse TaskStop, sub-reconcile once under Stop" \
-    "1 1" \
-   "$(tin PostToolUse TaskStop sub-taskstop) $(tin Stop '' sub-reconcile)"
+is "--hooks twice: the retired sub-taskstop and running go, post-tool once, sub-reconcile once under Stop" \
+    "0 0 1 1" \
+   "$(tin PostToolUse TaskStop sub-taskstop) $(tin PostToolUse '' running) $(tin PostToolUse '' post-tool) $(tin Stop '' sub-reconcile)"
 is "and the user's own Stop hook and cockpit's done and review-gate are all still there" "1 1 1" \
    "$(jq '[.. | strings | select(. == "my-own-stop-hook")] | length' "$TIH/.claude/settings.json") $(tin Stop '' done) $(jq '[.hooks.Stop[].hooks[].command | select(test("review-gate$"))] | length' "$TIH/.claude/settings.json")"
 is "--check after: none lacking (#1740)" "ok $tiall cockpit hooks merged" "$(tihk)"
@@ -38309,8 +38391,9 @@ PE=$(mktmpd); PES="cockpit-pe-$$"; SOCKS="$SOCKS $PES"
 fresh_server -L "$PES" -f /dev/null -- -d -s t -x 80 -y 24 -c "$PE" 'sleep 300'
 PEP=$("$TMUX_REAL" -L "$PES" list-panes -t t -F '#{pane_id}')
 pe_hook() {                   # pe_hook [env...]: this pane's own session goes to running
-    env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" TMUX_PANE="$PEP" \
-        COCKPIT_NO_AUTOSTART=1 "$DIR/scripts/agent-state" running </dev/null >/dev/null 2>&1
+    printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}' |
+        env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" TMUX_PANE="$PEP" \
+        COCKPIT_NO_AUTOSTART=1 "$DIR/scripts/agent-state" running >/dev/null 2>&1
 }
 pe_cfg() { "$TMUX_REAL" -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg; }
 pe_mark() {                   # pe_mark [env...]: mark_agentview for the pane, its start a no-op
@@ -39913,7 +39996,7 @@ ieclear() {                   # a running pane with no ask and no mark
              @cockpit_review_spool @cockpit_subs; do
         "$TMUX_REAL" -L "$IE" set-option -pu -t "$IEP" "$o" >/dev/null 2>&1
     done
-    iehook running '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
+    iehook session '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
 }
 ieask() {                     # <agent or empty>: a Bash ask from that agent, as Claude sends it
     local ag=''

@@ -137,13 +137,15 @@ pub struct Effects {
     pub state: Option<crate::panestate::Req>,
 }
 
-/// What a plugin reads beside the payload: the unix second of the call, the pane the hook runs in
+/// What a plugin reads beside the payload: the unix second of the call and its microsecond, from the
+/// one clock read, the pane the hook runs in
 /// when it runs in a tmux pane ([`super::env::Env::tmux_pane`]), Claude Code's config dir, and
 /// tmux's answer to the plugin's pane read ([`Plugin::reads`]). That answer is none when the
 /// plugin names no read, there is no pane, or tmux did not answer.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub now: u64,
+    pub us: u64,
     pub pane: Option<&'a str>,
     pub config: Option<&'a Path>,
     pub said: Option<&'a str>,

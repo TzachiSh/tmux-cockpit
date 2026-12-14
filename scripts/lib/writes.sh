@@ -5,9 +5,10 @@
 #   <the state folder, lib/xdg.sh>/tmux-cockpit/writes/<session_id>
 #   one line per write: <microseconds since the epoch>\t<the absolute path the tool was given>
 #
-# agent-state running appends the line on PostToolUse, so a denied or failed call names
-# nothing. Another session's line counts while the file is older than it: a later write by
-# anything else, a Bash command or a person, makes the file nobody's. A pane's own session's
+# cockpit-tui's hook appends the line on PostToolUse, its writes plugin under `agent-state
+# post-tool` (tui/src/hook/plugins/writes.rs, #1936), so a denied or failed call names nothing.
+# Another session's line counts while the file is older than it: a later write by anything else,
+# a Bash command or a person, makes the file nobody's. A pane's own session's
 # line counts whatever its time, since its edit may still be in the file. A file a Bash command
 # wrote is in no list, and a file in no list flags every pane on the tree, as it did before.
 # Append-only, one short write per line, so hooks writing side by side lose nothing.
@@ -21,34 +22,6 @@
 writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
     state_home || return 1
     REPLY=$REPLY/tmux-cockpit/writes
-}
-
-# writes_record: the PostToolUse payload's file, from read_capped's first 4 KB, as a line in its
-# session's list. The caller checks the event and has lib/subslog.sh for subs_id and lib/hook.sh
-# for scrub_state, the state folder under the env scrub (#1622). The file tools put file_path or
-# notebook_path first in tool_input. A path with a backslash or a quote is not recorded: its JSON
-# escapes would need a decoder, and in no list it flags every pane.
-# shellcheck disable=SC2154  # payload: the caller's read_capped
-writes_record() {
-    local LC_ALL=C sid f now dir
-    local re_t='"tool_name": ?"(Edit|MultiEdit|Write|NotebookEdit)"'
-    local re_p='"(file_path|notebook_path)": ?"(/[^"\\]*)"'
-    [[ $payload =~ $re_t ]] || return 0
-    [[ $payload =~ $re_p ]] || return 0
-    f=${BASH_REMATCH[2]}
-    subs_id session_id; sid=$REPLY
-    [ -n "$sid" ] || return 0
-    now=${EPOCHREALTIME:-}; now=${now/./}
-    case $now in ''|*[!0-9]*) return 0 ;; esac
-    scrub_state || return 0
-    writes_dir || return 0; dir=$REPLY
-    # 0700 dir, 0600 list, whatever the caller's umask; no link is ever followed.
-    umask 077
-    [ -L "$dir" ] && return 0
-    [ -d "$dir" ] || mkdir -p -- "$dir" 2>/dev/null || return 0
-    [ -L "$dir/$sid" ] && return 0
-    printf '%s\t%s\n' "$now" "$f" >> "$dir/$sid" 2>/dev/null
-    return 0
 }
 
 # writes_elsewhere <pane> <root> <numstat>: 0 when every file in the numstat, git diff --numstat
