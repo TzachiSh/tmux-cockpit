@@ -69,9 +69,8 @@ def hooks_at(f): objects | .hooks | objects | f | arrays | .[] | objects | .hook
     | objects;
 def unroot: gsub(root; "\u0000");
 def cmds($e): [hooks_at(.[$e]) | .command | strings | unroot];
-def olds: [.hooks | objects | to_entries[] | .key as $e | .value | arrays | .[] | objects
-    | .hooks | arrays | .[] | objects | select([retired($e)?] == [true])
-    | $e + " " + (.command | sub(".*/scripts/"; ""))] | unique;
+def olds: . as $s | [objects | .hooks | objects | keys[] as $e | $s | hooks_at(.[$e])
+    | select([retired($e)?] == [true]) | $e + " " + (.command | sub(".*/scripts/"; ""))] | unique;
 def example_ok: .hooks | type == "object"
     and all(.[]; type == "array" and all(.[]; (.hooks | type == "array")
         and all(.hooks[]; .command | type == "string")))

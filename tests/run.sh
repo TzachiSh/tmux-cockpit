@@ -9450,6 +9450,13 @@ lh_load "$LHD/old"
 is "a Claude dir that still holds the retired wake line is named with it (#2112)" \
    "tmux-cockpit: $(lh_set old) holds a retired cockpit hook: TeammateIdle agent-state wake. $lh_run" \
    "$(lh_hint)"
+# A settings.json that is no object holds no hook, as --check's hooks row reads it (#2031), and
+# the read of retired lines walks it by the same rule (#2112).
+printf '[]\n' > "$LHD/arr.json"
+lh_home arr "$LHD/arr.json"
+lh_load "$LHD/arr"
+is "a settings.json that is no object has no cockpit hooks, and no read fails (#2112)" \
+   "tmux-cockpit: $(lh_set arr) has no cockpit hooks. $lh_run" "$(lh_hint)"
 lh_home empty "$LHD/empty.json"
 lh_load "$LHD/empty"
 is "a Claude dir whose settings.json has no cockpit hook is named (#1740)" \
@@ -36258,8 +36265,12 @@ is "#2112: a teammate idling wakes a finished lead" "running" "$(twi_seq running
 is "#2112: and a lead that never ran" "running" "$(twi_seq)"
 is "#2112: but not one blocked on a prompt" "needs-input" "$(twi_seq running needs-input)"
 is "#2112: nor one that errored" "error" "$(twi_seq running error)"
+# The mark is set once the pane is done: agent-state running, the setup's first state, unsets it
+# as a turn starts, so the wake is the one call after it.
+tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
+st running "$PANE"; st done "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
-twi_seq running done >/dev/null
+twi >/dev/null
 is "#2112: and a pending review survives the wake" "running|pending" \
     "$(sv)|$(tmux show-option -pqv -t "$PANE" @cockpit_review)"
 tmux set-option -pu -t "$PANE" @cockpit_review >/dev/null 2>&1
@@ -36701,6 +36712,10 @@ is "--check: an entry that is no object leaves the hooks row's count (#2031)" \
 printf '[]\n' > "$SLSET"
 is "--check: a settings.json that is no object is a warn hooks row of 0 (#2031)" \
     "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+# #2112: --hooks, whose merge strips the retired lines, refuses that file as it did before the
+# strip: it says the merge failed and leaves the file as it was.
+is "--hooks on a settings.json that is no object says the merge failed and keeps it (#2112)" \
+    "1|[]" "$(slrun --hooks | grep -cxF "merge failed; $SLSET untouched")|$(cat "$SLSET")"
 rm -f "$SLSET"; ln -s "$SLH/nowhere.json" "$SLSET"
 is "--check: a settings.json link that leads nowhere is a fail hooks row that names it (#2031)" \
     "fail $slbad" "$(slrow hooks)"
