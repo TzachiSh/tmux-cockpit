@@ -1,6 +1,9 @@
 //! A pane's agent state and the bar's sums that follow it (#2112, #174, #222, #448): the one
 //! guarded tmux call that writes `@panestate` and its ask, stamp and counts, and wakes every
 //! board in the same call. The poller ([`crate::poll`]) writes each pane it owns through [`poll()`].
+//! `cockpit-tui state recount %N` writes a pane's sums after its review mark changes
+//! ([`recount()`]), and `cockpit-tui state sweep [SEQ]` writes every window's, session's and the
+//! fleet's ([`sweep()`]), each for scripts/agent-state's verb of the same name ([`main`]).
 //!
 //! scripts/agent-state builds the same call for the hook verbs and the requests until #2112's S3
 //! moves each of them here. Until then the formats, put's clause, the sums and the wake are in both
@@ -12,9 +15,12 @@
 //! Every set redraws, so each write is a compare in the server: a state already held writes
 //! nothing. tmux 3.7+ cuts a format that runs past 100 ms to "" from that point on (#707), so
 //! each test reads 1 only when its compare was whole, and anything else writes.
+use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::{NOT_POPUP, TmuxError, tmux_said, tmux_set};
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::data::agents::all_digits;
+use crate::data::{NOT_POPUP, TmuxError, tmux_said, tmux_set, tmux_write_said};
+use crate::out;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A pane's agent state as the poller writes it: claude's job state, mapped (`poll::tick`). The
 /// set is closed, so no other word reaches tmux.
@@ -150,16 +156,31 @@ fn quoted(s: &str) -> String {
 /// compares it with agent-state's.
 pub fn tail(pane: &str) -> String {
     let mut b = format!(" ; {}", defs());
-    b += &put(pane, "-w", "@cockpit_win_state", "state", false);
-    b += &put(pane, "-w", "@cockpit_win_review", "review", false);
-    b += &put(pane, "-", "@cockpit_sess_nb", "snb", false);
-    b += &put(pane, "-", "@cockpit_sess_ne", "sne", false);
-    b += &put(pane, "-", "@cockpit_ctx_all", "cells", true);
-    b += &put(pane, "-g", "@cockpit_fleet_nb", "nb", false);
-    b += &put(pane, "-g", "@cockpit_fleet_ne", "ne", false);
-    b += &put(pane, "-gq", "@cockpit_fleet", "fleet", false);
+    b += &win_sums(pane);
+    b += &sess_sums(pane);
+    b += &fleet_sums(pane);
     b += " ; run-shell -C '#{@cockpit_board_wake}'";
     quoted(&b)
+}
+
+/// The window's sums on target `t`: its worst state and its review mark.
+fn win_sums(t: &str) -> String {
+    put(t, "-w", "@cockpit_win_state", "state", false) + &put(t, "-w", "@cockpit_win_review", "review", false)
+}
+
+/// The session's sums on target `t`: its waiting and failed counts, and its gauge cells, compared
+/// as numbers, so a session with no gauge is never written.
+fn sess_sums(t: &str) -> String {
+    put(t, "-", "@cockpit_sess_nb", "snb", false)
+        + &put(t, "-", "@cockpit_sess_ne", "sne", false)
+        + &put(t, "-", "@cockpit_ctx_all", "cells", true)
+}
+
+/// The fleet's sums, global options, with `t` as the target their formats expand on.
+fn fleet_sums(t: &str) -> String {
+    put(t, "-g", "@cockpit_fleet_nb", "nb", false)
+        + &put(t, "-g", "@cockpit_fleet_ne", "ne", false)
+        + &put(t, "-gq", "@cockpit_fleet", "fleet", false)
 }
 
 /// The call that writes `body` on `pane` only when the format `when` reads 1: an if-shell whose
@@ -241,6 +262,137 @@ pub fn ask_call(pane: &str, have: &str, ask: &str) -> Option<Vec<String>> {
 pub fn write(pane: &str, st: State) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
     tmux_set(&poll_call(pane, st, now).iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+/// The recount of `pane`: the guarded call with a test that always reads 1 and the tail alone as
+/// its body, so its window's, session's and the fleet's sums are written and every board woken,
+/// whatever the pane's state. It writes nothing of the pane's own.
+pub fn recount_call(pane: &str) -> Vec<String> {
+    guard(pane, "1", &tail(pane)[" ; ".len()..])
+}
+
+/// [`recount_call`] sent, with tmux's words when it refuses it or does not answer.
+pub fn recount(pane: &str) -> Result<(), String> {
+    tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
+}
+
+/// The most bytes one batch of a sweep holds: a clause that would bring it to this starts the next.
+/// tmux's client refuses a command whose words pass 16384 bytes (`MAX_IMSGSIZE`), and the
+/// formats' write alone takes about 2.5 KB of a batch (#222).
+const BATCH_MAX: usize = 12_000;
+
+/// How long a sweep with a seq waits before it reads whether a newer event superseded it (#258).
+const SWEEP_PAUSE: Duration = Duration::from_millis(200);
+
+/// `clauses` joined into batches of fewer than [`BATCH_MAX`] bytes, in order. A clause longer than
+/// that goes alone.
+fn batches(clauses: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut b = String::new();
+    for c in clauses {
+        if !b.is_empty() && b.len() + c.len() >= BATCH_MAX {
+            out.push(std::mem::take(&mut b));
+        }
+        b += c;
+    }
+    if !b.is_empty() {
+        out.push(b);
+    }
+    out
+}
+
+/// The window list's format for a sweep with `seq`: each window's id only while
+/// `@cockpit_sweep_seq` still holds that seq, so a sweep a newer event superseded lists none, in
+/// the same call. A seq that is not all digits is none, and every window is listed.
+fn window_format(seq: Option<&str>) -> String {
+    match seq.filter(|s| all_digits(s)) {
+        Some(s) => format!("#{{?#{{==:#{{@cockpit_sweep_seq}},{s}}},#{{window_id}},}}"),
+        None => "#{window_id}".to_string(),
+    }
+}
+
+/// What a sweep did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Swept {
+    /// It walked, and tmux took every batch.
+    Walked,
+    /// It walked, and tmux refused these calls, each in its words.
+    Refused(Vec<String>),
+    /// It walked nothing: no server, no window, or a newer event's seq.
+    Nothing,
+}
+
+/// The sweep: the formats' write, then every window's sums, every session's and the fleet's, in
+/// batches under [`BATCH_MAX`], each one `if-shell -F 1` call. tmux's hooks run it for what moves
+/// or ends panes with no transition (cockpit.tmux), and the load runs it with no seq. With a seq of
+/// digits it waits [`SWEEP_PAUSE`] first and walks only if no newer event bumped
+/// `@cockpit_sweep_seq` meanwhile, so the newest one of a burst walks, after the last event. A
+/// window list tmux fails is no server, and walks nothing. One that tmux gives no answer to
+/// within `TMUX_WAIT` is refused, so the sweep says it. Each batch is sent even after one is
+/// refused. No lock: a sweep that dies leaves the counts stale until the next event, never stuck.
+/// A session id goes quoted, as tmux's parser leaves `$<digit>` alone today and the id need not
+/// rely on it.
+pub fn sweep(seq: Option<&str>) -> Swept {
+    if seq.is_some_and(all_digits) {
+        std::thread::sleep(SWEEP_PAUSE);
+    }
+    let listed = match tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) {
+        Ok(l) => l,
+        Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("list-windows: {}", TmuxError::NoAnswer)]),
+        Err(TmuxError::Failed(_)) => return Swept::Nothing,
+    };
+    let windows: Vec<&str> = listed.split_whitespace().collect();
+    let Some(last) = windows.last() else {
+        return Swept::Nothing;
+    };
+    let mut refused = Vec::new();
+    let mut clauses = vec![format!(" ; {}", defs())];
+    clauses.extend(windows.iter().map(|&w| win_sums(w)));
+    match tmux_said(&["list-sessions", "-F", "#{session_id}"]) {
+        Ok(s) => clauses.extend(s.split_whitespace().map(|s| sess_sums(&format!("'{s}'")))),
+        Err(e) => refused.push(format!("list-sessions: {e}")),
+    }
+    clauses.push(fleet_sums(last));
+    for b in batches(&clauses) {
+        if let Err(e) = tmux_write_said(&["if-shell", "-F", "1", &b[" ; ".len()..]]) {
+            refused.push(e);
+        }
+    }
+    if refused.is_empty() {
+        Swept::Walked
+    } else {
+        Swept::Refused(refused)
+    }
+}
+
+/// `cockpit-tui state recount %N | state sweep [SEQ]`, scripts/agent-state's verbs of the same
+/// names. recount exits 0 when tmux took its call and 1 when not, its words on stderr. sweep exits
+/// 0 when it walked and tmux took every batch, 1 when it walked and a call failed, each on
+/// stderr, and 3 when it walked nothing, so agent-state checks the poller only after a walk.
+pub fn main(args: &[String]) -> i32 {
+    match args {
+        [v, pane] if v == "recount" && is_pane_id(pane) => match recount(pane) {
+            Ok(()) => 0,
+            Err(e) => {
+                out::err_line(format_args!("cockpit-tui state recount: tmux refused the call: {e}"));
+                1
+            }
+        },
+        [v, seq @ ..] if v == "sweep" && seq.len() <= 1 => match sweep(seq.first().map(String::as_str)) {
+            Swept::Walked => 0,
+            Swept::Refused(said) => {
+                for e in said {
+                    out::err_line(format_args!("cockpit-tui state sweep: tmux refused a call: {e}"));
+                }
+                1
+            }
+            Swept::Nothing => 3,
+        },
+        _ => {
+            out::err_line("usage: cockpit-tui state recount %N | state sweep [SEQ]");
+            2
+        }
+    }
 }
 
 /// The poller's write of `st` on `pane`, with its ask for NeedsInput: the ask in a call of its
@@ -361,5 +513,39 @@ mod tests {
         assert_eq!(ask_call("%3", "", "\u{7}\u{1b}"), None);
         let c = ask_call("%3", "", "a\tb\u{1}c").expect("a scrubbed ask writes");
         assert_eq!(c[5], "abc");
+    }
+
+    /// A recount is the guarded call with a test that always reads 1 and the tail alone as its body,
+    /// as agent-state sent it: no write of the pane's own state, ask, stamp or marks.
+    #[test]
+    fn a_recount_is_the_tail_under_a_test_that_reads_1() {
+        let c = recount_call("%3");
+        assert_eq!(c, guard("%3", "1", &tail("%3")[3..]));
+        assert_eq!(c[4], "#{?#{==:1,1},0,1}");
+        assert!(c[6].starts_with("if -F -t %3 '#{?#{==:1,1},0,1}' '' \"if -F '#{?#{==:#{@cockpit_fmt_v},"));
+        assert!(!c[6].contains("@panestate "), "a recount writes no state");
+        assert!(!c[6].contains("@cockpit_fg"), "a recount writes no fg mark");
+    }
+
+    /// Batches stay under 12000 bytes, counted in bytes, so a multibyte mark counts each of its
+    /// bytes, and keep the clauses' order. A clause that would reach the limit starts the next.
+    #[test]
+    fn a_batch_stays_under_the_limit_in_bytes() {
+        let c: Vec<String> = (0..30).map(|i| format!(" ; {i:02}{}", "▲".repeat(332))).collect();
+        assert_eq!(c[0].len(), 1001);
+        let b = batches(&c);
+        assert!(b.iter().all(|b| b.len() < BATCH_MAX));
+        assert_eq!(b.iter().map(String::len).collect::<Vec<_>>(), [11011, 11011, 8008]);
+        assert_eq!(b.concat(), c.concat());
+        assert_eq!(batches(&[]), Vec::<String>::new());
+    }
+
+    /// The seq test rides in the window list's format, and only for a seq of digits.
+    #[test]
+    fn the_window_list_holds_the_seq_test_for_digits_alone() {
+        assert_eq!(window_format(Some("007")), "#{?#{==:#{@cockpit_sweep_seq},007},#{window_id},}");
+        for s in [None, Some(""), Some("5a"), Some("-1")] {
+            assert_eq!(window_format(s), "#{window_id}", "{s:?}");
+        }
     }
 }

@@ -989,12 +989,12 @@ mode with the same function, `switch_mode`.
     press.
   - `cockpit.tmux:116`, the sweep sequence: a cut in the bump's value writes an empty value
     or 0, or leaves the number as it was. That event's sweep still walks
-    (`scripts/agent-state:185-187`), older sweeps skip, and the next event counts on from
+    (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts on from
     there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5 at
     each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
     option name, or in the `run-shell` command's own expansion, can lose that event's sweep
     instead, and the counts wait for the next event. The per window test of a sweep
-    (`scripts/agent-state:201`) can drop one window from the newest walk, until the next
+    (`window_format()` in `tui/src/panestate.rs`) can drop one window from the newest walk, until the next
     event.
 - The same cut can land on an option's name. tmux expands every `set-option` and
   `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so

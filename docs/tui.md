@@ -4264,7 +4264,7 @@ workspace, no crate split.
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, which also removes the scans' scratch folders (#2387), and whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
 | `poll` | `cockpit-tui poll [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the twin of `poll_alive`), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states in process through `panestate::poll` (#2112). The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`, and `E_PID` for the wake's read of the server pid, #2364), for a start whose read of `@cockpit_poll_err` failed (`E_HELD`) and for a tick whose `list-panes` failed or listed no pane (`E_PANES`, #2356), which ends it, and for one whose `list-panes` gave no answer in `TMUX_WAIT`, which ends that tick only (`E_LATE`, a read error, #2372), and for a pane's ask whose read failed, which the tick does not write (`E_ASK`, a read error, #2112), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255) |
-| `panestate` | a pane's agent state and the bar's sums in one guarded tmux call (#2112): `State`, the closed set the poller writes, `poll()`, its write with the ask's read and write for needs-input, and `poll_call()` and `tail()`, the call it makes, with `guard()`, its wrapper, and `off_unset()`, `since_clear()` and `ask_unset()`, the clauses agent-state writes too. The tail is the formats' write under their `stamp()`, the window, session and fleet sums and the boards' wake. `scripts/agent-state` builds the same call for the hook verbs until #2112's S3 moves each one here. tui/tests/panestate.rs holds agent-state's call for each verb equal to these, wrapper, clauses, tail and stamp, byte for byte, the one second copy allowed until then |
+| `panestate` | a pane's agent state and the bar's sums in one guarded tmux call (#2112): `State`, the closed set the poller writes, `poll()`, its write with the ask's read and write for needs-input, and `poll_call()` and `tail()`, the call it makes, with `guard()`, its wrapper, and `off_unset()`, `since_clear()` and `ask_unset()`, the clauses agent-state writes too. The tail is the formats' write under their `stamp()`, the window, session and fleet sums and the boards' wake. `recount()`, its call `recount_call()`, and `sweep()`, which sends its clauses in `batches()` under 12000 bytes, are agent-state's recount and sweep, run as `cockpit-tui state` (`main`). `scripts/agent-state` builds the same call for the hook verbs until #2112's S3 moves each one here. tui/tests/panestate.rs holds agent-state's call for each verb equal to these, wrapper, clauses, tail and stamp, byte for byte, the one second copy allowed until then |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
@@ -4366,6 +4366,26 @@ ended turn without waiting for its tick. A poke that fails is the `session` or `
 call's error, exit 1. A wake beyond a plugin's grant, or an
 observed plugin's, is dropped and named `board` in the trace line. docs/states-and-hooks.md,
 "Agent view and background jobs", has the worker's side.
+
+#### The state verb
+
+`cockpit-tui state recount %N` and `cockpit-tui state sweep [SEQ]` write the bar's sums for
+`agent-state recount` and `agent-state sweep`, which run them (#2112). recount sends the pane's
+window, session and fleet sums and the boards' wake in one guarded tmux call, whatever the pane's
+state, and writes nothing of the pane's own, which the hook verbs write. It exits 0 when tmux took
+the call, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
+stderr. sweep writes the formats, then every window's sums, every session's and the fleet's, in
+`if-shell -F 1` batches under 12000 bytes, as tmux's client refuses a command over 16384 bytes. With
+a SEQ of digits it waits 200 ms and lists the windows only while `@cockpit_sweep_seq` still holds
+it, so of a burst of window events the newest walks (#258). It exits 0 after a walk tmux took
+whole, 1 after a walk with a refused call or a window list tmux gave no answer to within
+`TMUX_WAIT`, each named on stderr, and 3 when it walked nothing (no server, no window, or a newer
+seq). agent-state checks the poller after 0 or 1 alone. A sweep
+whose board is missing or below TUI_MIN says nothing and exits 0, as the load hint names both and
+the sweep hooks fire at a server's first start, where a fault would replace that hint. Any other
+failure of a recount is said through hook_fault, and of a sweep on stderr. Both refuse
+to write under `COCKPIT_READONLY`, as every cockpit-tui tmux write does, and any other argument is
+a usage exit 2.
 
 ### The VS16 backend shim
 
