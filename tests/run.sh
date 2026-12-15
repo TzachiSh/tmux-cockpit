@@ -35613,7 +35613,7 @@ cqwalk_ask() {
     : > "$CQD/reasons"
     cqreset running =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqD)
     CQW=$(awk '/@panestate needs-input/ { print $1 + 1; exit }' "$CQD/inv")
-    CQCALLS=$(awk '{ printf "%s%s %s at %s", NR > 1 ? ", " : "", $2, $3, $1 }' "$CQD/inv")
+    CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
     for j in $(seq 1 $((CQN + 1))); do
         cqreset running =/b "" ""; : > "$CQD/inv"; cqat "$j" cqD
         g=$(cqt display -p -t "$CQP" "$CQF")
