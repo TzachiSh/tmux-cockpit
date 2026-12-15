@@ -402,7 +402,7 @@ impl Req {
 }
 
 /// What a SessionEnd does with the pane's folder (#323), by its `reason` and the record
-/// `@cockpit_dir_before` holds ([`crate::hook::session::record`]).
+/// `@cockpit_dir_before` holds (`hook::session::record`, private to the hook).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
     /// `clear` or `resume`: a new session follows in the pane at once, and nothing orders this
