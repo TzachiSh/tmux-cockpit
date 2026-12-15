@@ -93,11 +93,11 @@ fn ask(e: &PermissionRequest) -> Option<Ask> {
 const PROGRAM_MAX: usize = 32;
 
 /// The program a Bash call's command runs (#1330, #1334): its first word, path dropped, cut to
-/// [`PROGRAM_MAX`] bytes, and only when that whole word is ASCII letters, digits and `._/+-`. A word
-/// with `=`, a quote, `(`, `;` or `$` may carry a value, an argument or a path, which the board shows
-/// to anyone at the screen, so it names none, and `FOO=1 git` names none either (#1334). The command
-/// is read as written in the JSON, up to its first quote: an escaped newline, tab or return is a
-/// blank, and any other escape leaves a backslash, which names no program.
+/// [`PROGRAM_MAX`] bytes, and only when that whole word is ASCII letters, digits and `._/+-`. A
+/// word with `=`, a quote, `(`, `;` or `$` may carry a value, an argument or a path, which the
+/// board shows to anyone at the screen, so it names none, and `FOO=1 git` names none either
+/// (#1334). The command is read as written in the JSON, up to its first quote: an escaped newline,
+/// tab or return is a blank, and any other escape leaves a backslash, which names no program.
 fn program(command: Option<&RawValue>) -> Option<String> {
     let s = command?.get().strip_prefix('"')?;
     let s = &s[..s.find('"').unwrap_or(s.len())];
@@ -197,9 +197,9 @@ mod tests {
         );
     }
 
-    /// #2112, #1330, #1403: a PermissionRequest through `needs-input` plans needs-input after its ask,
-    /// in a pane alone: the tool, a Bash call's program in the text, and the caller that keys it. A
-    /// tool past 128 bytes names no tool, so the ask has no key and no text.
+    /// #2112, #1330, #1403: a PermissionRequest through `needs-input` plans needs-input after its
+    /// ask, in a pane alone: the tool, a Bash call's program in the text, and the caller that keys
+    /// it. A tool past 128 bytes names no tool, so the ask has no key and no text.
     #[test]
     fn a_permission_request_plans_its_ask_in_a_pane() {
         use crate::panestate::Caller;
@@ -227,8 +227,8 @@ mod tests {
     }
 
     /// #1330, #1334: a command names its program only by a first word of letters, digits and
-    /// `._/+-`, its path dropped and cut to 32 bytes. An escaped newline, tab or return ends the word,
-    /// and any other escape, a NAME=value, a quote or an expansion names none.
+    /// `._/+-`, its path dropped and cut to 32 bytes. An escaped newline, tab or return ends the
+    /// word, and any other escape, a NAME=value, a quote or an expansion names none.
     #[test]
     fn a_command_names_its_program_by_its_whole_first_word() {
         let p = |c: &str| program(Some(&*RawValue::from_string(format!("\"{c}\"")).expect("a JSON string")));

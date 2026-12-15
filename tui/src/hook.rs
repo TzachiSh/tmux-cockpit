@@ -20,19 +20,19 @@
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds, [`mod@env`] reads the
 //! environment once, the writes are planned with no IO, and [`apply`] makes them, the only file
-//! writes. A `sub-*` verb's payload, `pre-tool`'s, `post-tool`'s and `needs-input`'s is typed
-//! for its verb first ([`event`], #2119), and one that names another event fails there, before any
+//! writes. A `sub-*` verb's payload, `pre-tool`'s, `post-tool`'s and `needs-input`'s is typed for
+//! its verb first ([`event`], #2119), and one that names another event fails there, before any
 //! write. `session`'s payload is typed by the event it names, and one that names none of its three
 //! events fails the same way (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's,
 //! `pre-tool`'s, `post-tool`'s, `needs-input`'s and `session`'s to each plugin that holds a grant
-//! for its event ([`plugins`]) and keeps the writes and pane writes each grant allows, unless a plugin's `@cockpit_plugin_<name>`
-//! turns it off or has it observe ([`plugin::Switch`]). `sub-idle`'s TeammateIdle also runs the
-//! pane-state plugin, whose state the dispatcher sends as one guarded tmux call on the pane (#2112).
-//! A call also appends one line to the hook's `trace/` folder when `@cockpit_trace` asks for it
-//! ([`trace`]). A verb in a tmux pane reads both with one tmux call.
-//! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
-//! account, after tmux names that account. The session plugin writes tmux options,
-//! not files, by the rules [`session`] holds.
+//! for its event ([`plugins`]) and keeps the writes and pane writes each grant allows, unless a
+//! plugin's `@cockpit_plugin_<name>` turns it off or has it observe ([`plugin::Switch`]).
+//! `sub-idle`'s TeammateIdle also runs the pane-state plugin, whose state the dispatcher sends as
+//! one guarded tmux call on the pane (#2112). A call also appends one line to the hook's `trace/`
+//! folder when `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux pane reads both with one
+//! tmux call. `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of
+//! the pane's account, after tmux names that account. The session plugin writes tmux options, not
+//! files, by the rules [`session`] holds.
 use crate::data::{Launch, acts, options_and_reads};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};

@@ -337,11 +337,11 @@ pub struct Ask {
 }
 
 /// The writes of PermissionRequest's ask on `pane`, each a tmux command that ends with tmux's `;`,
-/// ahead of the pane's own part in the one call. The key is the asking agent's id, empty on the main
-/// thread, a slash and the tool (#1403), and only a call of that agent ends the ask. An agent whose
-/// id the plain rule refuses gives no key (#1487), and the text still names the tool. With no tool
-/// the key is unset and the text left as it is, so a notification's text stays. Each set carries
-/// -q, so a cut option name loses that set alone and not the state after it (#1450).
+/// ahead of the pane's own part in the one call. The key is the asking agent's id, empty on the
+/// main thread, a slash and the tool (#1403), and only a call of that agent ends the ask. An agent
+/// whose id the plain rule refuses gives no key (#1487), and the text still names the tool. With no
+/// tool the key is unset and the text left as it is, so a notification's text stays. Each set
+/// carries -q, so a cut option name loses that set alone and not the state after it (#1450).
 fn ask_writes(pane: &str, ask: &Option<Ask>) -> Vec<String> {
     let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
     let unkey = w(&["set-option", "-pqu", "-t", pane, "@panestate_ask"]);
@@ -545,8 +545,8 @@ fn owns(r: &Req) -> bool {
 /// The hook's state call for its own pane (#2112): a PermissionRequest's ask ([`ask_writes`]), then
 /// [`own_part`], then [`request_call`] for `r` with `@cockpit_fg` set to `now` inside the guard, as
 /// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
-/// already made the verb's error (crate::hook::dispatch's now_of), so there is no second to stand in
-/// for it.
+/// already made the verb's error (crate::hook::dispatch's now_of), so there is no second to stand
+/// in for it.
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
     let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
     let ask = match &r {
@@ -610,8 +610,8 @@ fn ask_test(c: &Caller, tool: Option<&str>) -> String {
 
 /// [`request_call`] with `more`, clauses that each start with tmux's ` ; `, at the end of its
 /// guarded body, before the tail: [`own_call`]'s `@cockpit_fg` refresh, written only with a state
-/// change, as agent-state writes it. NeedsInput and a PermissionRequest's Asked are needs-input's call
-/// ([`needs_call`]), with `more` in it.
+/// change, as agent-state writes it. NeedsInput and a PermissionRequest's Asked are needs-input's
+/// call ([`needs_call`]), with `more` in it.
 fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
     let (when, mut body): (String, String) = match r {

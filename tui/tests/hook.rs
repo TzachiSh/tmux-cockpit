@@ -138,9 +138,9 @@ fn a_sub_verb_exits_0_and_prints_nothing_for_a_payload_that_names_no_other_event
 }
 
 /// Ruling 4 on #2119: a payload whose `hook_event_name` names another event is a fault, though its
-/// session id is plain, for `pre-tool`, `post-tool` and `needs-input` too (#2112). The verb exits 1 with both names
-/// on stderr and writes nothing. The same payload with the verb's own event exits 0 and writes as
-/// before. sub-end goes first, so the rows the others write stay for the last check.
+/// session id is plain, for `pre-tool`, `post-tool` and `needs-input` too (#2112). The verb exits 1
+/// with both names on stderr and writes nothing. The same payload with the verb's own event exits 0
+/// and writes as before. sub-end goes first, so the rows the others write stay for the last check.
 #[test]
 fn a_sub_verb_whose_payload_names_another_event_fails_with_why() {
     let f = fixture("other-event");
@@ -3311,10 +3311,10 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     );
 }
 
-/// #2112, #1330, #1403: a PermissionRequest through `needs-input` in a tmux pane writes its ask, the
-/// key `a1/Bash` and the text naming the command's program alone, then the pane's own part, then
-/// needs-input with its stamp and `@cockpit_fg`'s refresh, in the one call after the one read, where
-/// agent-state wrote the ask in a call of its own.
+/// #2112, #1330, #1403: a PermissionRequest through `needs-input` in a tmux pane writes its ask,
+/// the key `a1/Bash` and the text naming the command's program alone, then the pane's own part,
+/// then needs-input with its stamp and `@cockpit_fg`'s refresh, in the one call after the one read,
+/// where agent-state wrote the ask in a call of its own.
 #[test]
 fn a_permission_request_through_needs_input_writes_its_ask_and_state_in_one_call() {
     use cockpit_tui::panestate::{Ask, Caller, Req};

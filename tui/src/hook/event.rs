@@ -1,10 +1,9 @@
 //! The payload a `sub-*` verb, `pre-tool`, `post-tool`, `needs-input` or `session` reads, typed
-//! (#2119, #2112): the head every event carries, the session, the event's name and the prompt so far,
-//! and one struct per event with the fields its verb reads. A sub verb, `pre-tool`, `post-tool` or
-//! `needs-input` picks the struct,
-//! and a payload that names another event is a fault ([`HookEvent::agrees`], ruling 4 on #2119).
-//! `session` takes three events, and the payload's own name picks the struct ([`session`]): one that
-//! names none of them is a fault.
+//! (#2119, #2112): the head every event carries, the session, the event's name and the prompt so
+//! far, and one struct per event with the fields its verb reads. A sub verb, `pre-tool`,
+//! `post-tool` or `needs-input` picks the struct, and a payload that names another event is a fault
+//! ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events, and the payload's own
+//! name picks the struct ([`session`]): one that names none of them is a fault.
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
 //! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
@@ -202,9 +201,9 @@ pub struct TaskStopResponse<'a> {
     pub command: Option<&'a RawValue>,
 }
 
-/// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls it,
-/// which the ask's key names (#1403), and its input. The caller is read from the walk ([`caller`]),
-/// not by serde.
+/// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls
+/// it, which the ask's key names (#1403), and its input. The caller is read from the walk
+/// ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PermissionRequest<'a> {
@@ -516,8 +515,9 @@ mod tests {
         );
     }
 
-    /// #2112: `needs-input` types a PermissionRequest alone. A payload of another event is the verb's
-    /// error, which names both events, and a caller's id is read from the payload's own members.
+    /// #2112: `needs-input` types a PermissionRequest alone. A payload of another event is the
+    /// verb's error, which names both events, and a caller's id is read from the payload's own
+    /// members.
     #[test]
     fn needs_input_types_a_permission_request_alone() {
         let e = ev(Verb::NeedsInput, r#"{"hook_event_name":"PostToolUse","tool_name":"Bash"}"#);
