@@ -113,7 +113,7 @@ pub enum Verb {
     SubEnd,
     /// Stop: the in-flight set to the `.live` file, or a `bail` row, and the turn's end on the
     /// pane: done with auto mode's account-auto, or only the counts while a task holds it (#310,
-    /// #1561, #2112). Its payload may take [`input::STOP_WAIT`] to arrive (#743).
+    /// #1561, #2112). Its payload is read whole, within [`input::STOP_WAIT`] ([`input::bounds`], #743).
     SubReconcile,
     /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
     /// folder and transcript as the pane's options (#1624, #2112).
@@ -264,15 +264,14 @@ fn ends(done: Result<(), String>) -> Exit {
 /// outside tmux reaches no server (#2069).
 /// `acct-note` plans its writes and makes them in the hook's folders
 /// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
-/// line or several (#2340, #2112), within [`input::WAIT`], or [`input::STOP_WAIT`] for a Stop's.
+/// line or several (#2340, #2112), under the verb's [`input::bounds`].
 /// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();
     let (wait, max, end) = match c {
         Call::Launch => return Ok(()),
-        Call::Sub(Verb::SubReconcile) => (input::STOP_WAIT, input::MAX, input::End::Value),
-        Call::Sub(_) => (input::WAIT, input::MAX, input::End::Value),
-        Call::AcctNote => (input::WAIT, input::MAX, input::End::Line(input::first_line)),
+        Call::Sub(v) => input::bounds(Some(v)),
+        Call::AcctNote => input::bounds(None),
     };
     let payload = input::read(input::stdin(), wait, max, end);
     let env = env::read();

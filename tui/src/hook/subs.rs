@@ -418,8 +418,8 @@ pub struct Held {
 /// The count of a Stop's `background_tasks`, by each entry's own `type`. Unlike [`set`] it reads
 /// every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must still hold its
 /// pane. An entry that is no object, or of a type [`TYPES`] does not hold, counts nothing. An array
-/// the walk did not keep whole, such as one the input cut (256 KB), counts none, and the Stop is
-/// done, as a read that failed is (#320).
+/// the walk did not keep whole, such as one cut by the read's wait (10 s), counts none, and the
+/// Stop is done, as a read that failed is (#320).
 pub fn held(e: &Stop) -> Held {
     let entries: Vec<&RawValue> = e
         .background_tasks

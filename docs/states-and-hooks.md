@@ -315,8 +315,9 @@ that ends the last report-back turn sets or clears it (#315). With no `timeout` 
 `review-gate` reads no payload and leaves the `◆` with that reason (#2154). The hook needs none.
 
 The hook reads every entry, each by its own `type`, with no cap on their number (Q3 of #2112's
-S3f), within its read of 256 KB and 10 s (#743). A payload cut before the list ends, as one
-whose final message runs past 256 KB, counts nothing, and the `Stop` writes `done`, as a read that
+S3f). It reads a `Stop`'s whole payload, with no byte bound, within 10 s (#743), as the shell read
+its whole line: the list comes after the final message, which can be any size (#310). A payload
+cut by the wait before the list ends counts nothing, and the `Stop` writes `done`, as a read that
 failed did (#320). Before #2112 the shell counted a type's text anywhere in the list, even inside
 an entry's own object. The hook counts each entry's own type alone.
 
@@ -522,7 +523,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   write (`store::own_leaf`, #1921), and the board puts the first such folder on its footer,
   once per run (`hook::refused_dir`). The log is 0600 whatever the umask, a symlink in the
   way is never followed, the payload is read up to the close of its JSON value, on one line or
-  pretty-printed (#2340), for 2 s and 256 KB at most, and the hook always exits 0. A
+  pretty-printed (#2340), for 2 s and 256 KB at most, a `Stop`'s for 10 s with no byte bound
+(#310, #743), and the hook always exits 0. A
   `cockpit-tui` that cannot run the verb (missing, or older than the scripts) writes nothing,
   and the hook says so on the client on each call in tmux.
 - **Install.** The entries come with `install.sh --hooks`; an update needs it rerun
@@ -1150,7 +1152,7 @@ title, until the binary is fixed, and `hook_run` says why on the client at each 
 wrapped one still shows the user's own line (#2115). The hooks stop the same way.
 
 `hook session` reads the payload up to the close of its JSON value, on one line or several, and
-256 KB at most, as every typed verb reads one (#2340, #2112). `UserPromptSubmit` carries the
+256 KB at most, as every typed verb but a `Stop`'s reads one (#2340, #2112). `UserPromptSubmit` carries the
 whole prompt. `review-gate` reads the `Stop` payload's whole line with `head`, for the
 `background_tasks` after the final message, and `hook sub-reconcile` reads it as `hook session`
 does (#2112). Claude sends the ids first. One past the cap, or cut by it, is skipped and the old

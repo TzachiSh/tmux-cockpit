@@ -2332,12 +2332,13 @@ is "a Stop of 300 shells and a subagent, past 64 KB, holds with each counted" \
     "running|301|1|$((${#BGMANY} > 65536))" \
     "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_subs)|1"
 unset BGMANY
-# A long final message comes before the key: the hook's read stops at 256 KB, so the array after a
-# 1 MB message is never seen, and the Stop is done, as a read that failed was (#320).
+# A long final message comes before the key: a Stop's read has no byte bound, unlike every other
+# verb's 256 KB, so the array after a 1 MB message is read whole and holds (#310).
 BGBIG=$(printf '%01048576d' 0)
 is "the long message is 1 MB" 1048576 "${#BGBIG}"
 bgst session "$BGU"; bgbig sub-reconcile "$(bgstop "$BGT" "$BGBIG")"
-is "#320: a subagent past the 256 KB read is not seen, and the Stop is done" done "$(bgo @panestate)"
+is "#310: a subagent after a 1 MB message still holds it" "running|1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)"
 bgst session "$BGU"; bgbig sub-reconcile "$(bgstop "" "$BGBIG")"
 is "an empty array after a 1 MB message is done" done "$(bgo @panestate)"
 # stdin held open past the payload: the writer's read -t is a hang guard, released once
@@ -2366,8 +2367,8 @@ bgst session "$BGU"
     | TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
     >/dev/null 2>&1
 is "a writer that pauses 3 s mid-payload still holds" "running|1" "$(bgo @panestate)|$(bgo @cockpit_bg)"
-# A writer that never finishes, 8 KB every 0.2 s and no newline, is cut at the read's 256 KB
-# within its 10 s, and the Stop is done. Polled for 15 s.
+# A writer that never finishes, 8 KB every 0.2 s and no newline, is cut at the Stop read's 10 s,
+# and the Stop is done. Polled for 15 s.
 # The fifo stays open on fd 3 for the whole loop, so a line written while the feeder is
 # blocked in a write waits there instead of being dropped (#805). A failed write ends it:
 # with SIGPIPE ignored, as on GitHub's runners, a reader that is gone is only an error.

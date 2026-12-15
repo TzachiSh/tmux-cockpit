@@ -2943,8 +2943,9 @@ note.
   folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
   reader.
 - The payload is stdin up to the close of its one JSON value, on one line or pretty-printed over
-  several, 256 KB at most, as much of it as arrives within 2 s (#2340). Bytes after the value are
-  dropped, and only a value still open at 256 KB is cut. It is read as JSON, member by member, so
+  several, 256 KB at most, as much of it as arrives within 2 s (#2340), but for a Stop's, which
+  has no byte bound and 10 s (`input::bounds`, #310, #743). Bytes after the value are dropped, and
+  only a value still open at 256 KB is cut. It is read as JSON, member by member, so
   the members before a cut are read.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
@@ -3362,11 +3363,13 @@ note.
 - The count is `subs::held`, over `subs::TYPES`, the one table of the Stop list's types, which
   `subs::set` reads too. It reads every entry by its own `type`, past `set`'s 64 KB and 256-entry
   bounds, where agent-state counted a type's text anywhere in the list, even inside an entry's
-  object. A list cut by the read, missing or not an array of values counts nothing, and the Stop is
+  object. A list missing, cut by the wait or not an array of values counts nothing, and the Stop is
   done (#320).
-- A Stop's payload is read under 256 KB and 10 s (`input::STOP_WAIT`, #743), the other verbs' under
-  2 s. agent-state read a whole line of any size within 10 s, so a final message past 256 KB now
-  hides the list after it and the Stop is done. The read needs no `timeout` on PATH, so #2154's
+- A Stop's payload alone is read with no byte bound, within 10 s (`input::bounds`,
+  `input::STOP_WAIT`), as agent-state's done read the Stop's whole line within 10 s (#310, #743):
+  `background_tasks` comes after `last_assistant_message`, which can be any size, so a byte bound
+  would show a busy agent as done after a long final message. Every other verb keeps 256 KB and
+  2 s. The read needs no `timeout` on PATH, so #2154's
   message for a Stop is gone. A payload that names no event is read as a Stop, as each sub verb
   reads its one event (ruling 4 on #2119), and one that names another is the verb's exit 1.
 - agent-state's done arm goes, with `subs_build` and its copy of the auto clause, so `auto_part` is

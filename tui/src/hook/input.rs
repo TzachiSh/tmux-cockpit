@@ -1,12 +1,14 @@
 //! The hook's payload, read under two bounds so no writer holds the hook (#320, #322, #746). At
 //! most `max` bytes, and what arrived within [`WAIT`]: a writer that sends neither the
-//! payload's end nor EOF is cut there, and the verb reads what came. A read error ends the payload
+//! payload's end nor EOF is cut there, and the verb reads what came. A Stop's has no byte bound and
+//! [`STOP_WAIT`] ([`bounds`]). A read error ends the payload
 //! as EOF does. Where the payload ends is its verb's [`End`]. A sub verb's and `session`'s end at
 //! the close of the one JSON value, on one line or pretty-printed over several (#2340, #2112).
 //! acct-note's ends at its first newline ([`first_line`]), as the shell's
 //! `bound 2 head -n 1 | head -c 262144` read it.
 //! Nothing past `max` is taken from the pipe: it stays for its writer, as bash's capped read left
 //! it (#1137). So the read takes stdin through a file of its own ([`stdin`]).
+use super::Verb;
 use std::io::{ErrorKind, Read};
 use std::os::fd::AsFd;
 use std::sync::mpsc;
@@ -18,7 +20,7 @@ pub const WAIT: Duration = Duration::from_secs(2);
 /// and a 1 MB one through a 64 KiB pipe on a loaded box, or a writer that pauses, took past 2 s,
 /// which showed done with subagents in flight. A writer that never ends holds the Stop this long.
 pub const STOP_WAIT: Duration = Duration::from_secs(10);
-/// The longest payload read: what came after is never seen.
+/// The longest payload read, but for a Stop's: what came after is never seen.
 pub const MAX: usize = 256 * 1024;
 /// The most one read takes from the pipe.
 const CHUNK: usize = 8192;
@@ -26,6 +28,20 @@ const CHUNK: usize = 8192;
 /// the final parse in [`read`] and the one in [`cut`], each of at most [`MAX`], a payload costs at
 /// most 1310720 bytes parsed, 5 times [`MAX`], whatever the size of each read (#2340).
 const BUDGET: usize = 3 * MAX;
+
+/// The bounds of a payload's read, the wait, the most bytes and where it ends, chosen by the hook
+/// verb that reads it, none for acct-note, whose payload ends at its first newline. A Stop's,
+/// `sub-reconcile`'s, has no byte bound and [`STOP_WAIT`], as agent-state's done read the Stop's
+/// whole line within 10 s (#310, #743): `background_tasks` comes after `last_assistant_message`,
+/// which can be any size, and a byte bound would cut the in-flight array off a long final message
+/// and show a busy agent as done. Every other verb's is [`MAX`] and [`WAIT`].
+pub fn bounds(verb: Option<Verb>) -> (Duration, usize, End) {
+    match verb {
+        Some(Verb::SubReconcile) => (STOP_WAIT, usize::MAX, End::Value),
+        Some(_) => (WAIT, MAX, End::Value),
+        None => (WAIT, MAX, End::Line(first_line)),
+    }
+}
 
 /// A verb's test of the bytes read so far, at each newline: true ends the read there.
 pub type Done = fn(&[u8]) -> bool;
@@ -163,6 +179,25 @@ pub fn cut(payload: &[u8], max: usize) -> bool {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    /// #310, #743: a Stop's read has no byte bound and waits 10 s, so a final message past 256 KB
+    /// still leaves the in-flight array after it. Every other verb's is 256 KB and 2 s.
+    #[test]
+    fn a_stops_read_has_no_byte_bound_and_the_others_256_kb() {
+        let (wait, max, _) = bounds(Some(Verb::SubReconcile));
+        assert_eq!((wait, max), (STOP_WAIT, usize::MAX));
+        for v in [Some(Verb::SubStart), Some(Verb::Session), Some(Verb::Error), None] {
+            let (w, m, _) = bounds(v);
+            assert_eq!((w, m), (WAIT, MAX), "{v:?}");
+        }
+        let big = format!(
+            r#"{{"last_assistant_message":"{}","background_tasks":[{{"type":"subagent"}}]}}"#,
+            "x".repeat(4 * MAX)
+        );
+        let got = read(Cursor::new(big.clone().into_bytes()), wait, max, End::Value);
+        assert_eq!(got, big.as_bytes());
+        assert!(!cut(&got, max));
+    }
 
     /// Sends its bytes, then blocks for good, as a writer that never closes the pipe.
     struct Held(Option<Vec<u8>>);
