@@ -2776,34 +2776,19 @@ bgjobs() {                    # <n> <state> <payload>: n hooks at once, then wai
     # shellcheck disable=SC2086  # one pid per word
     wait $pids; }
 bgst session "$BGU"
-bgjobs 8 done "$(bgstop "$BGT")"
+bgjobs 8 sub-reconcile "$(bgstop "$BGT")"
 bgis "8 concurrent Stops with subagents alone" running running 0
 bgst needs-input '{"hook_event_name":"PermissionRequest","agent_id":"a1"}'
-bgjobs 8 done "$(bgstop "$BGT")" & bgjobs 8 done "$(bgstop "")"
+bgjobs 8 sub-reconcile "$(bgstop "$BGT")" & bgjobs 8 sub-reconcile "$(bgstop "")"
 wait $!
 bgis "16 concurrent Stops on a blocked pane" needs-input needs-input 1
-bgst session "$BGU"; bgjobs 8 done "$(bgstop "")"
+bgst session "$BGU"; bgjobs 8 sub-reconcile "$(bgstop "")"
 bgis "8 concurrent Stops with nothing in flight" done done 0
 
 # A subagent that never stops is listed by every Stop until claude ends; SessionEnd clears.
 bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGT")"
 bgst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
 bgis "SessionEnd with a subagent still listed" "" idle 0
-# Typed at a terminal, done reads no payload: the line typed next is the shell's, not eaten.
-# util-linux script(1) gives the call a terminal; read's -t is a hang guard, not a measure.
-if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
-    bgst session "$BGU"
-    out=$(printf 'XYZ\n' | BGA="$DIR/scripts/agent-state" BGP="$BGP" TMUX="$SOCKDIR/$BG,0,0" \
-        script -qec 'bash -c '\''"$BGA" done "$BGP" >/dev/null 2>&1
-            IFS= read -r -t 5 l; printf "got=%s.\n" "$l"'\''' /dev/null)
-    case "$out" in
-        *got=XYZ.*) ok "done at a terminal leaves the next typed line to the shell" ;;
-        *) bad "done at a terminal leaves the next typed line to the shell" "got=XYZ." "$out" ;;
-    esac
-    is "and the pane is done" done "$(bgo @panestate)"
-else
-    skip_ "done at a terminal (no util-linux script)"; skip_ "and the pane is done"
-fi
 "$TMUX_REAL" -L "$BG" kill-server >/dev/null 2>&1
 fi
 fi
@@ -26950,7 +26935,7 @@ av_fgst() {                   # av_fgst <pane> <verb>: that session's state hook
 }
 # The left arrow in a foreground session sends it to the background and leaves the process in
 # the pane, no SessionEnd: its worker's line, with the job's marker, is the pane's from then on.
-AVF4=$(av_mk ""); av_fgst "$AVF4" done
+AVF4=$(av_mk ""); av_fgst "$AVF4" sub-reconcile
 av_mk s-aa claude "$AVF4" >/dev/null; av_bind
 is "a foreground session sent to the background binds the job its marker names" \
    "aa|alpha|running|" "$(avj "$AVF4")"
@@ -33715,9 +33700,11 @@ if [ "$sb_iso" != ok ]; then skip_ "subagent count: the rest, not isolated"; els
 SBP=$("$TMUX_REAL" -L "$SB" list-panes -t t -F '#{pane_id}')
 SBQ=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec -a claude sleep 300')
 SBX=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec sleep 300')
-sbst() {                      # <state> <payload> [pane]: one hook, its payload on stdin
-    printf '%s\n' "$2" | HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0" \
-        "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
+sbst() {                      # <verb> <payload> [pane]: one hook, its payload on stdin
+    # A Stop's sub-reconcile is the pane's own hook, which reads the pane from TMUX_PANE (#2112).
+    local e=(env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0")
+    [ "$1" != sub-reconcile ] || e+=(TMUX_PANE="${3:-$SBP}")
+    printf '%s\n' "$2" | "${e[@]}" "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
 sbn() { "$TMUX_REAL" -L "$SB" show-option -pqv -t "${1:-$SBP}" @cockpit_subs; }
 sbo() { "$TMUX_REAL" -L "$SB" display-message -p -t "$SBP" "#{$1}"; }
 sbstop() {                    # <tasks json> [assistant text]: a Stop payload
@@ -33727,36 +33714,36 @@ SBT='{"id":"a1","type":"subagent","status":"running","description":"lane","agent
 SBSH='{"id":"b1","type":"shell","status":"running","description":"npm test"}'
 SBTM='{"id":"c1","type":"teammate","status":"running","description":"helper"}'
 SBU='{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
-sbst session "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT")"
+sbst session "$SBU"; sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT")"
 is "a Stop with 3 background subagents writes @cockpit_subs 3" "3" "$(sbn)"
 sbst session "$SBU"
 is "a report-back UserPromptSubmit leaves it: the others still run" "3" "$(sbn)"
-sbst done "$(sbstop "$SBT,$SBSH,$SBT,$SBTM")"
+sbst sub-reconcile "$(sbstop "$SBT,$SBSH,$SBT,$SBTM")"
 is "only type subagent counts, not a shell or a teammate" "2" "$(sbn)"
 is "subagents, a shell and a teammate: @cockpit_bg 3 (#1561)" "3" "$(sbo @cockpit_bg)"
-sbst done "$(sbstop '{"id":"f1","type":"shell","description":"subagent"},'"$SBT")"
+sbst sub-reconcile "$(sbstop '{"id":"f1","type":"shell","description":"subagent"},'"$SBT")"
 is "a description that reads subagent is not a type" "1" "$(sbn)"
-sbst done "$(sbstop "")"
+sbst sub-reconcile "$(sbstop "")"
 is "an empty array clears it" "" "$(sbn)"
-sbst done "$(sbstop "$SBT")"; sbst done '{"hook_event_name":"Stop","stop_hook_active":false}'
+sbst sub-reconcile "$(sbstop "$SBT")"; sbst sub-reconcile '{"hook_event_name":"Stop","stop_hook_active":false}'
 is "a Stop with no background_tasks clears it" "" "$(sbn)"
-sbst done "$(sbstop "" 'say \"type\":\"subagent\" twice: \"type\": \"subagent\"')"
+sbst sub-reconcile "$(sbstop "" 'say \"type\":\"subagent\" twice: \"type\": \"subagent\"')"
 is "subagent in the message text is not counted" "" "$(sbn)"
-sbst done '{"hook_event_name":"Stop","background_tasks":['"$SBSH"'],"later":['"$SBT"']}'
+sbst sub-reconcile '{"hook_event_name":"Stop","background_tasks":['"$SBSH"'],"later":['"$SBT"']}'
 is "nor a subagent object in a key after the array" "" "$(sbn)"
-sbst done "$(sbstop '{"id":"d1","type":"shell","description":"a ] b \"]\""},'"$SBT")"
+sbst sub-reconcile "$(sbstop '{"id":"d1","type":"shell","description":"a ] b \"]\""},'"$SBT")"
 is "a ] inside a string does not end the array" "1" "$(sbn)"
-sbst done "$(sbstop '{"id":"e1","type": "subagent","description":"x \"type\":\"subagent\""}')"
+sbst sub-reconcile "$(sbstop '{"id":"e1","type": "subagent","description":"x \"type\":\"subagent\""}')"
 is "a space after the colon counts; an escaped one in a string does not" "1" "$(sbn)"
-SB12=$(for _ in $(seq 1 12); do printf '%s,' "$SBT"; done); sbst done "$(sbstop "${SB12%,}")"
+SB12=$(for _ in $(seq 1 12); do printf '%s,' "$SBT"; done); sbst sub-reconcile "$(sbstop "${SB12%,}")"
 is "12 subagents: 12" "12" "$(sbn)"
-SBBIG=$(head -c 1048576 /dev/zero | tr '\0' x); sbst done "$(sbstop "$SBT,$SBT" "$SBBIG")"
+SBBIG=$(head -c 1048576 /dev/zero | tr '\0' x); sbst sub-reconcile "$(sbstop "$SBT,$SBT" "$SBBIG")"
 is "a 1 MB final message before the array: still 2" "2" "$(sbn)"
 "$TMUX_REAL" -L "$SB" set -p -t "$SBP" @panestate needs-input
-sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
+sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 is "a needs-input pane keeps its state" "needs-input" "$(sbo @panestate)"
 is "and still takes the count" "4" "$(sbn)"
-sbst session "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
+sbst session "$SBU"; sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt","message":"waiting for your input"}'
 # @cockpit_bg counts the subagents too: the idle prompt leaves a pane they hold running (#1561).
 is "the idle notification leaves a pane that 4 subagents hold running" "running" "$(sbo @panestate)"
@@ -33764,12 +33751,12 @@ is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(
 sbst off '{"hook_event_name":"SessionStart","source":"startup"}'
 is "SessionStart (off) clears it: a new process runs no subagent" "" "$(sbn)"
 is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
-sbst done "$(sbstop "$SBT,$SBT")"; sbst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
+sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; sbst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
 is "SessionEnd clears it" "" "$(sbn)"
 # The bar: ✦N, the sum over agent panes, last in @cockpit_fleet; a non-agent pane is not one.
-sbst done "$(sbstop "$SBT,$SBT,$SBT")"; sbst done "$(sbstop "$SBT,$SBT")" "$SBQ"
+sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT")"; sbst sub-reconcile "$(sbstop "$SBT,$SBT")" "$SBQ"
 "$TMUX_REAL" -L "$SB" set -p -t "$SBX" @cockpit_subs 7
-sbst done "$(sbstop "$SBT,$SBT,$SBT")"
+sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT")"
 sbf() { "$TMUX_REAL" -L "$SB" display-message -p -t "$SBP" '#{E:@cockpit_fleet}' | plain; }
 is "the fleet string ends with ✦5 for 3 and 2 running" "✦5 " "$(sbf)"
 "$TMUX_REAL" -L "$SB" set -p -t "$SBP" @panestate needs-input; sbst recount '' "$SBP"
@@ -33781,31 +33768,31 @@ is "after the other marks: ▲1 then ✦5" "▲1 ✦5 " "$(sbf)"
 is "touch mode hides it" "▲1 " "$(sbf)"
 "$TMUX_REAL" -L "$SB" set -g @cockpit_touch off
 is "and shows it again out of touch mode" "▲1 ✦5 " "$(sbf)"
-sbst done "$(sbstop "$SBT")"
+sbst sub-reconcile "$(sbstop "$SBT")"
 is "a Stop that holds the pane still refreshes the sum (1 and 2)" "▲1 ✦3 " "$(sbf)"
-sbst done "$(sbstop "")" "$SBQ"
+sbst sub-reconcile "$(sbstop "")" "$SBQ"
 is "a Stop that ends one pane's subagents takes them off" "▲1 ✦1 " "$(sbf)"
-sbst done "$(sbstop "")"
+sbst sub-reconcile "$(sbstop "")"
 is "a sticky needs-input pane's last Stop takes the ✦ away" "▲1 " "$(sbf)"
-sbst done "$(sbstop "$SBT,$SBT")" "$SBQ"; "$TMUX_REAL" -L "$SB" kill-pane -t "$SBQ"
+sbst sub-reconcile "$(sbstop "$SBT,$SBT")" "$SBQ"; "$TMUX_REAL" -L "$SB" kill-pane -t "$SBQ"
 TMUX="$SOCKDIR/$SB,0,0" "$DIR/scripts/agent-state" sweep >/dev/null 2>&1
 is "a killed pane's subagents leave the sum at the sweep" "▲1 " "$(sbf)"
 # Compare-then-set: every set redraws. A server hook sees the writes inside the one call.
-sbst done "$(sbstop "$SBT,$SBT")"; SBSETS=$(mktmpf)
+sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; SBSETS=$(mktmpf)
 "$TMUX_REAL" -L "$SB" set-environment -g CKLOG "$SBSETS" >/dev/null 2>&1
 "$TMUX_REAL" -L "$SB" set-hook -g after-set-option \
     "run-shell 'echo \"#{hook_arguments}\" >> \"\$CKLOG\"'"
-sbst done "$(sbstop "$SBT,$SBT")"
+sbst sub-reconcile "$(sbstop "$SBT,$SBT")"
 is "an unchanged count is not set again" "0" "$(grep -c '@cockpit_subs' "$SBSETS")"
-sbst done "$(sbstop "$SBT,$SBT,$SBT")"
+sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT")"
 is "a changed one is, once" "1" "$(grep -c '@cockpit_subs 3' "$SBSETS")"
 "$TMUX_REAL" -L "$SB" set-hook -gu after-set-option
 # A bound, not a clock: CPU time. The count was a regex pass per subagent, 24 s at 3000.
 SB3K=$(mktmpf); { printf '{"hook_event_name":"Stop","background_tasks":['
     for _ in $(seq 1 2999); do printf '%s,' "$SBT"; done; printf '%s]}\n' "$SBT"; } > "$SB3K"
 cpu_under "3000 subagents are counted in under 1 s of CPU" 1 \
-    env TMUX="$SOCKDIR/$SB,0,0" bash -c '"$1" done "$2" < "$3"' _ \
-        "$DIR/scripts/agent-state" "$SBP" "$SB3K"
+    env TMUX="$SOCKDIR/$SB,0,0" TMUX_PANE="$SBP" bash -c '"$1" sub-reconcile < "$2"' _ \
+        "$DIR/scripts/agent-state" "$SB3K"
 is "and every one of them counts" "3000" "$(sbn)"
 rm -f "$SBSETS" "$SB3K"
 "$TMUX_REAL" -L "$SB" kill-server >/dev/null 2>&1
@@ -36732,9 +36719,11 @@ is "#2112: ...and that TeammateIdle's sub-idle writes the wake once, in its one 
 # The retired done line runs the same way beside sub-reconcile until --hooks strips it: agent-state
 # has no done verb since sub-reconcile took Stop's turn end (#2112).
 tmux set-option -p -t "$PANE" @panestate running >/dev/null 2>&1; : > "$TWD/calls"
-twk=$(printf '{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","hook_event_name":"Stop"}\n' |
-    env PATH="$TWD/log:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" \
-    XDG_STATE_HOME="$TWD/state" "$DIR/scripts/agent-state" done 2>&1; echo "rc=$?")
+# The payload is a here-string, not a pipe: the retired word reads no stdin, and a printf whose
+# reader left first would say so on stderr.
+twk=$(env PATH="$TWD/log:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" \
+    XDG_STATE_HOME="$TWD/state" "$DIR/scripts/agent-state" done 2>&1 \
+    <<< '{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","hook_event_name":"Stop"}'; echo "rc=$?")
 is "#2112: a retired done line exits 0, prints nothing, calls no tmux and leaves running" \
     "rc=0||running" "$twk|$(cat "$TWD/calls")|$(sv)"
 # A state call tmux refuses, or gives no answer to, fails the hook verb, and hook_run says it with
