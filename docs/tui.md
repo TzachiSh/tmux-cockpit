@@ -5054,7 +5054,9 @@ and the branch. The stat is `+a -d`, the lines added and deleted in tracked file
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
 `no repo`, `unresolved`, or `git slow`, or blank while a folder's first scan is
-under 1 s old (#2363, below). `prefix r`'s review still diffs untracked files in
+under 1 s old (#2363, below). The stat of a repo with untracked files needs git
+2.34 or later, for `add --sparse`, which in a sparse checkout adds an untracked
+file outside the cone too. `prefix r`'s review still diffs untracked files in
 full. The branch
 cell is `repo⑂branch` (`repo⑂@<short sha>` on a detached HEAD), plus
 ` · wt <name>` for a pane in a linked worktree (#312), the repo being the main
@@ -5666,10 +5668,21 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   unless no pane of that window is made: its note is then `fails: no pane to restore`. When the
   holder is a window of the save and not a live one, the note adds `, a window of this save`,
   made or not: the plan takes its index before it checks its panes.
-- **Where a pane starts** goes by its fate (`PanePlan::start_dir`). A conversation resumes in
-  the folder its session started in, the save's `dir`, where `claude --resume` finds it; its
-  pane's `cwd`, which follows a `cd`, is not read. A shell standing in for a conversation that
-  runs already, and every other pane, starts in its `cwd`, where the pane was.
+- **Where a pane starts** goes by its fate, which holds the folder (`pane_fate`). A
+  conversation resumes in the folder its session started in, the save's `dir`, where
+  `claude --resume` finds it; its pane's `cwd`, which follows a `cd`, is not read. A shell
+  standing in for a conversation that runs already, and every other pane, starts in its `cwd`,
+  where the pane was.
+- **A conversation saved with no start folder** (`dir` null) takes the one its transcript
+  names (#2406). The hooks record that folder only for a new session id or a
+  `claude --resume` launch, so a session that ran before the plugin was updated is saved
+  without one. The restore finds the transcript by the session's id under its account's
+  `projects` folder, the saved `config` or `~/.claude` for an empty one, and reads its records
+  up to the first one with a non-empty `cwd`, in the first 8 MB. That `cwd` is the folder. The
+  line says `, folder from its transcript` after the folder, as in
+  `claude 0b5e7c1a (main) in /w, folder from its transcript`. When a later check fails the
+  pane, the note ends its line, after the bracket that names what the pane ran. A saved `dir`
+  always wins, and the transcript is not read for it.
 - **A Claude pane's flags.** Its line names the ones the restore passes again, the save's
   `args`, after the account, a JSON value as `{...}` (#2008). When it is to be resumed, the
   line also says `without <note> and <note>` for what the save left out of the launch, its
@@ -5693,10 +5706,13 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
-  conversation runs already, which needs only its id. Every pane: the folder it starts in,
-  `no folder saved` (for a conversation to resume `no folder its session started in`),
-  `folder gone: <dir>` (missing, or not a folder, after links are followed) and `folder can't
-  be entered: <dir>` (no permission to enter it, or to reach it through its parents, #1796).
+  conversation runs already, which needs only its id. A conversation to resume with no start
+  folder saved is checked for its account first, as below, then `no start folder for <id8>:
+  no transcript under <config dir>/projects`, `...: its projects folder cannot be read: <why>`,
+  `...: its transcript cannot be read: <why>` or `...: its transcript names no folder in its
+  first 8 MB` (#2406). Every pane: the folder it starts in, `no folder saved`, `folder gone:
+  <dir>` (missing, or not a folder, after links are followed) and `folder can't be entered:
+  <dir>` (no permission to enter it, or to reach it through its parents, #1796).
   Read permission is not needed. A conversation to resume: `account unknown` (the hooks
   recorded none), `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one)
   and `no transcript of <id8> for <dir>` (`claude --resume` finds a session only under the

@@ -6778,8 +6778,39 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
         is "on a server with no session, layout restore makes every saved pane, from new-session" \
             "0|s:0.0  restored: shell in /|$tmy_done|s" \
             "$tmy_rc|${out%%$'\n'*}|${out##*$'\n'}|$tmy_live"
+        # #2406: a Claude pane saved with no start folder resumes in the first cwd its transcript
+        # names, found by its id under its account, here Claude Code's default in HOME. The pane's
+        # own folder is /, and so is the transcript's later cwd. The stub claude logs its folder
+        # and words, then marks its pane with the id, as the SessionStart hook does, so the
+        # restore sees it run. The server now has a session, whose live read needs the agent
+        # list cockpit.tmux would set.
+        tmy_sid=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
+        tmy_resume="${tmy_save%000-event.json}001-manual.json"
+        tmy_tx="$TMR/.claude/projects/${TMR//[!A-Za-z0-9-]/-}-started"
+        mkdir -p "$TMR/started" "$tmy_tx"
+        printf '%s\n' '{"type":"summary"}' "{\"type\":\"user\",\"cwd\":\"$TMR/started\"}" \
+            '{"type":"user","cwd":"/"}' > "$tmy_tx/$tmy_sid.jsonl"
+        printf '%s\n' '#!/bin/sh' 'printf "[%s][%s][%s]\n" "$PWD" "$1" "$2" > "$TMYOUT"' \
+            '"$TMYTMUX" set-option -p -t "$TMUX_PANE" @cockpit_session "$2"' \
+            'exec tail --pid="$TMYPID" -f "$SUITE_IDLE"' > "$TMR/zzclaude"
+        chmod +x "$TMR/zzclaude"
+        "$TMUX_REAL" -L "$TMY" set-environment -g TMYOUT "$TMR/resumed" \; \
+            set-environment -g TMYTMUX "$TMUX_REAL" \; set-environment -g TMYPID "$$" \; \
+            set-environment -g SUITE_IDLE "$SUITE_IDLE" \; \
+            set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+        printf '%s\n' '{"schema_version":4,"sessions":[{"name":"c","windows":[
+{"index":0,"name":"w","auto_name":true,"layout":"","panes":[{"index":0,"cwd":"/","role":"",
+"run":{"claude":{"session":"'"$tmy_sid"'","config":"","dir":null,"args":[],"args_fault":null,"left_out":[]}}}]}]}]}' \
+            > "$TMR/xstate/tmux-cockpit/layouts/$tmy_resume"
+        out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" \
+            XDG_STATE_HOME="$TMR/xstate" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            COCKPIT_CLAUDE="$TMR/zzclaude" "$DIR/bin/cockpit-tui" layout restore "$tmy_resume" 2>/dev/null)
+        tmy_rc=$?
+        is "a Claude pane saved with no start folder resumes in the folder its transcript names (#2406)" \
+            "0|c:0.0  restored: claude 0b5e7c1a (main) in $TMR/started, folder from its transcript|[$TMR/started][--resume][$tmy_sid]" \
+            "$tmy_rc|${out%%$'\n'*}|$(cat "$TMR/resumed" 2>/dev/null)"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
-        unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done
+        unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done tmy_sid tmy_resume tmy_tx
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
@@ -21946,14 +21977,16 @@ if [ ! -d /proc/self ] || ! command -v python3 >/dev/null 2>&1; then
 elif need_tmux "an exit mid-scan"; then :; else
 # An agent pane in a repo, and a stand-in git first on PATH that runs the real git for every
 # call but the scan's add -N, which it holds in a sleep with the scratch folder already made
-# (gitsafe's tree_stat makes it first). Each exit then finds that scan in flight. Every run gets
+# (gitsafe's tree_stat makes it first, and adds only when the repo has an untracked file, so
+# the repo has one). Each exit then finds that scan in flight. Every run gets
 # a TMPDIR of its own, where the folder would be left. A run whose scan never reached the add
 # proves nothing: --json is tried up to 3 times for one that did. Only a pid whose comm reads
 # sleep, or cockpit-tui for the boards, is signalled.
 GX="cockpit-gx-$$"; SOCKS="$SOCKS $GX"; GXD=$(cd "$(mktmpd)" && pwd -P); GXGIT=$(command -v git)
 mkdir -p "$GXD/bin" "$GXD/repo"
 git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo" add f &&
-    git -C "$GXD/repo" -c user.name=t -c user.email=t@t commit -qm one && printf 'b\n' >> "$GXD/repo/f"
+    git -C "$GXD/repo" -c user.name=t -c user.email=t@t commit -qm one && printf 'b\n' >> "$GXD/repo/f" &&
+    printf 'n\n' > "$GXD/repo/n"
 cat > "$GXD/bin/git" <<GXEOF
 #!/bin/sh
 case " \$* " in *" add -N "*)
@@ -28739,6 +28772,73 @@ ds_shell "$GD/r" >/dev/null
 is "and tree_diff's unborn path runs it in neither diff" "" "$(ls "$GD" | grep '^PWNED')"
 rm -rf "$GD"
 unset -f ds_shell
+
+echo "== cockpit-tui diffstat: one status pass lists what its add and diff read =="
+# A git first on PATH logs each call's words, one call a line, then runs the real git. Each
+# row wants the git subcommands one diffstat ran, in order, or the paths its add and diff got.
+SPD=$(cd "$(mktmpd)" && pwd -P); SPGIT=$(command -v git)
+mkdir -p "$SPD/bin" "$SPD/repo"
+# SP_VANISH: the shim removes that file before an add runs. SP_FAKE: one more record after
+# status's own.
+cat > "$SPD/bin/git" <<SPEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SPD/calls"
+case " \$* " in
+    *" add "*) [ -z "\${SP_VANISH:-}" ] || rm -f -- "\$SP_VANISH" ;;
+    *" status "*) if [ -n "\${SP_FAKE:-}" ]; then
+                      $(tq "$SPGIT") "\$@" || exit; printf '%s\0' "\$SP_FAKE"; exit 0
+                  fi ;;
+esac
+exec $(tq "$SPGIT") "\$@"
+SPEOF
+chmod +x "$SPD/bin/git"
+( cd "$SPD/repo" && git init -q -b main . && printf 'a\n' > f.txt && git add f.txt &&
+  git -c user.name=t -c user.email=t@t commit -qm one ) >/dev/null 2>&1
+sp_run() {      # the subcommand of each git call one diffstat of the repo made, space-joined
+    rm -f "$SPD/calls"
+    PATH="$SPD/bin:$PATH" "$COCKPIT_TUI_BIN" diffstat "$SPD/repo" >/dev/null 2>&1
+    awk '{ for (i = 1; i <= NF; i++)
+             if ($i ~ /^(config|status|rev-parse|ls-files|add|diff|hash-object)$/) { print $i; next } }' \
+        "$SPD/calls" | paste -sd' '
+}
+sp_diff() { grep -o -- ' -- .*' "$SPD/calls" | sed 's/^ //'; }   # the diff's pathspec
+sp_out() { PATH="$SPD/bin:$PATH" "$COCKPIT_TUI_BIN" diffstat "$SPD/repo" 2>/dev/null; }   # its line
+is "diffstat on a clean repo: config and status, nothing more" "config status" "$(sp_run)"
+printf 'c\n' >> "$SPD/repo/f.txt"; git -C "$SPD/repo" -c user.name=t -c user.email=t@t stash -q
+git -C "$SPD/repo" config status.showStash true
+is "diffstat on a clean repo with a stash and status.showStash: clean" \
+   "$(printf '0\t0\t0\tclean')" "$(sp_out)"
+git -C "$SPD/repo" config --unset status.showStash
+is "diffstat when status gives a record it does not know: no count" "" "$(SP_FAKE='9 x' sp_out)"
+printf 'b\n' >> "$SPD/repo/f.txt"
+is "diffstat on a tracked edit: config, status, rev-parse and one diff" \
+   "config status rev-parse diff" "$(sp_run)"
+is "diffstat on a tracked edit: the diff reads the edited path alone" "-- :(literal)f.txt" "$(sp_diff)"
+printf 'n\n' > "$SPD/repo/n.txt"
+is "diffstat beside an untracked file: an add before the one diff" \
+   "config status rev-parse add diff" "$(sp_run)"
+is "diffstat beside an untracked file: the add reads its paths from a file" \
+   "--pathspec-file-nul" "$(awk '/ add -N --sparse --pathspec-from-file=/ { print $NF }' "$SPD/calls")"
+is "diffstat beside an untracked file: the diff reads both paths" \
+   "-- :(literal)f.txt :(literal)n.txt" "$(sp_diff)"
+is "diffstat when an untracked file goes before its add: no count" "" \
+   "$(SP_VANISH="$SPD/repo/n.txt" sp_out)"
+printf 'n\n' > "$SPD/repo/n.txt"
+truncate -s 33M "$SPD/repo/huge"   # sparse, over BIGCAP's 32 MiB: never hashed
+is "diffstat beside a file over the cap: the diff leaves it off" \
+   "-- :(literal)f.txt :(literal)n.txt" "$(sp_run >/dev/null; sp_diff)"
+git -C "$SPD/repo" checkout -q f.txt; rm "$SPD/repo/n.txt"
+is "diffstat beside a file over the cap alone: an add and no diff" \
+   "config status rev-parse add" "$(sp_run)"
+( cd "$SPD" && git init -q -b main sparse && cd sparse && mkdir in out &&
+  printf 'a\n' > in/a && printf 'b\n' > out/b && git add . &&
+  git -c user.name=t -c user.email=t@t commit -qm one &&
+  git sparse-checkout set --cone in && printf 'n\n' > in/n && mkdir -p out &&
+  printf 'u\n' > out/u && printf 'e\n' >> in/a ) >/dev/null 2>&1
+is "diffstat in a sparse checkout beside an untracked file outside the cone: the count" \
+   "$(printf '1\t0\t2\t+1 -0  ?2 new')" \
+   "$(PATH="$SPD/bin:$PATH" "$COCKPIT_TUI_BIN" diffstat "$SPD/sparse" 2>/dev/null)"
+rm -rf "$SPD"
 
 echo "== tmux-review: approve keeps out of every gitlink, in a private temp dir (#441) =="
 # ^A's approve() had tree_diff's two flaws (#434, #435): an add -A that ran
