@@ -28,7 +28,7 @@ pub(super) struct WindowPlan {
 #[derive(Debug, PartialEq)]
 pub(super) struct PanePlan {
     pub saved_index: u32,
-    /// The folder the pane was in; where it starts is [`PanePlan::start_dir`].
+    /// The folder the pane was in; where it starts is its fate's `folder`.
     pub cwd: Option<String>,
     pub role: String,
     pub run: Run,
@@ -39,38 +39,31 @@ pub(super) struct PanePlan {
 #[derive(Debug, PartialEq)]
 pub(super) enum Run {
     Shell,
-    /// `dir` is the folder its session started in. `flags` is the save's `args`, the flags to
-    /// pass again, or its `args_fault`, why they cannot be. `left_out` notes what `args` leave out
-    /// of its launch ([`super::pass_again`]).
+    /// `dir` is the folder its session started in, as the save holds it. `dir_read` is true once
+    /// [`pane_fate`] has read that folder from the session's transcript, the save having none
+    /// (#2406). `flags` is the save's `args`, the flags to pass again, or its `args_fault`, why
+    /// they cannot be. `left_out` notes what `args` leave out of its launch
+    /// ([`super::pass_again`]).
     Claude {
         id: Option<String>,
         config: Option<String>,
         dir: Option<String>,
+        dir_read: bool,
         flags: Result<Vec<String>, String>,
         left_out: Vec<String>,
     },
     Ssh(Option<Vec<String>>),
 }
 
-impl PanePlan {
-    /// The folder the pane starts in under `fate`, or why it has none. A conversation resumes in
-    /// the folder its session started in, where `claude --resume` finds it. A shell, one standing
-    /// in for a conversation that runs already included, and ssh start where the pane was.
-    fn start_dir(&self, fate: &PaneFate) -> Result<&str, &'static str> {
-        match (fate, &self.run) {
-            (PaneFate::Restore { .. }, Run::Claude { dir, .. }) => dir.as_deref().ok_or("no folder its session started in"),
-            _ => self.cwd.as_deref().ok_or("no folder saved"),
-        }
-    }
-}
-
+/// The fate of a saved pane. One that is made holds the `folder` it starts in, which
+/// [`pane_fate`] chose.
 #[derive(Debug, PartialEq)]
 pub(super) enum PaneFate {
     /// Made, running what it ran; `role_held_by` is the live pane that holds its role already.
-    Restore { role_held_by: Option<String> },
-    /// Its conversation runs in this pane already, or in one this restore starts first: made
+    Restore { role_held_by: Option<String>, folder: String },
+    /// Its conversation runs in the pane `at` already, or in one this restore starts first: made
     /// as a shell.
-    Running(String),
+    Running { at: String, folder: String },
     /// Not made, for this reason.
     Fail(String),
     /// In a window that is there; `missing` is the session id (8 chars) of its Claude Code that
@@ -183,12 +176,17 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 /// The fate of a pane of a window the restore adds: the first check that fails names why it is
 /// not made. Whether its conversation runs already comes first and needs only its id, so a pane
 /// is checked for what its own fate uses: a shell standing in needs no start folder, account,
-/// transcript or flags. No fallback: a folder tmux could not enter ([`folder_fault`], #1796), or
-/// an account, a transcript, a flag to pass again ([`check_flags`]) or an ssh command that is not
-/// there, fails the pane.
+/// transcript or flags. The one place that chooses the folder a made pane starts in: a
+/// conversation resumes in the folder its session started in, where `claude --resume` finds
+/// it, and a shell, one standing in for a conversation that runs already included, and ssh
+/// start where the pane was. A conversation to resume whose save has no start folder takes the
+/// one its transcript names ([`crate::data::transcript::first_cwd`]), under its account (#2406),
+/// and `p` is marked so. No other fallback: a folder tmux could not enter ([`folder_fault`],
+/// #1796), or an account, a transcript, a flag to pass again ([`check_flags`]) or an ssh command
+/// that is not there, fails the pane.
 fn pane_fate(
     w: &dyn super::World,
-    p: &PanePlan,
+    p: &mut PanePlan,
     home: Option<&str>,
     live: &[LayoutPane],
     started: &mut Vec<(String, String)>,
@@ -199,29 +197,53 @@ fn pane_fate(
         .iter()
         .find(|l| !p.role.is_empty() && l.role == p.role)
         .map(|l| place(&l.session, l.window, l.pane));
-    let mut fate = PaneFate::Restore { role_held_by };
+    let mut running = None;
     if let Run::Claude { id, .. } = &p.run {
         let Some(id) = id.as_deref().filter(|id| crate::board::is_session_id(id)) else {
             return fail("no session id saved".into());
         };
         let first = || started.iter().find(|(s, _)| s == id).map(|(_, at)| at.clone());
-        if let Some(at) = w.running(id)?.or_else(first) {
-            fate = PaneFate::Running(at);
-        }
+        running = w.running(id)?.or_else(first);
     }
-    let folder = match p.start_dir(&fate) {
-        Ok(folder) => folder,
-        Err(why) => return fail(why.into()),
+    let folder = match (&running, &mut p.run) {
+        (
+            None,
+            Run::Claude {
+                id: Some(id),
+                config,
+                dir,
+                dir_read,
+                ..
+            },
+        ) => match dir {
+            Some(dir) => dir.clone(),
+            None => {
+                let read = crate::resume::account(config.as_deref(), home).and_then(|cfg| {
+                    crate::data::transcript::first_cwd(&cfg, id).map_err(|why| format!("no start folder for {}: {why}", short(id)))
+                });
+                match read {
+                    Ok(read) => {
+                        *dir_read = true;
+                        read
+                    }
+                    Err(why) => return fail(why),
+                }
+            }
+        },
+        _ => match &p.cwd {
+            Some(cwd) => cwd.clone(),
+            None => return fail("no folder saved".into()),
+        },
     };
-    if let Some(why) = folder_reason(folder) {
+    if let Some(why) = folder_reason(&folder) {
         return fail(why);
     }
-    match (&fate, &p.run) {
+    match (&running, &p.run) {
         (_, Run::Ssh(argv)) if argv.as_ref().is_none_or(Vec::is_empty) => {
             return fail("no ssh command saved".into());
         }
         (
-            PaneFate::Restore { .. },
+            None,
             Run::Claude {
                 id: Some(id),
                 config,
@@ -233,7 +255,7 @@ fn pane_fate(
                 Ok(dir) => dir,
                 Err(why) => return fail(why),
             };
-            if !crate::data::transcript::transcript_in(&dir, id, folder).is_some_and(|f| f.is_file()) {
+            if !crate::data::transcript::transcript_in(&dir, id, &folder).is_some_and(|f| f.is_file()) {
                 return fail(format!("no transcript of {} for {folder}", short(id)));
             }
             if let Err(why) = check_flags(flags) {
@@ -243,7 +265,10 @@ fn pane_fate(
         }
         _ => {}
     }
-    Ok(fate)
+    Ok(match running {
+        Some(at) => PaneFate::Running { at, folder },
+        None => PaneFate::Restore { role_held_by, folder },
+    })
 }
 
 /// Why a pane fails in `folder`, one tmux could not enter ([`folder_fault`], #1796), or `None`
@@ -597,14 +622,15 @@ fn announce(w: &dyn super::World, win: &WindowPlan, k: usize, starts: &mut Start
 /// [`START_WAIT`] is a note. Whether the pane is still there.
 fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str) -> bool {
     let p = &win.panes[k];
-    // what runs, on the report's lines, and the session id a Claude's pane is marked with
-    let (what, id) = match (&p.fate, &p.run) {
-        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), .. }) => (format!("claude {}", short(id)), Some(id.clone())),
-        (PaneFate::Restore { .. }, Run::Ssh(Some(_))) => ("ssh".to_string(), None),
+    // what runs, on the report's lines, the session id a Claude's pane is marked with, and the
+    // folder the plan checked
+    let (what, id, folder) = match (&p.fate, &p.run) {
+        (PaneFate::Restore { folder, .. }, Run::Claude { id: Some(id), .. }) => {
+            (format!("claude {}", short(id)), Some(id.clone()), folder.clone())
+        }
+        (PaneFate::Restore { folder, .. }, Run::Ssh(Some(_))) => ("ssh".to_string(), None, folder.clone()),
         _ => return true,
     };
-    // a pane to make has a folder, which the plan checked
-    let folder = p.start_dir(&p.fate).unwrap_or_default().to_string();
     // counted reads, not the clock: a restore runs at boot, when the clock may step
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();
     for read in 0..=reads {
@@ -642,7 +668,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     let mut made: Vec<usize> = Vec::new();
     let mut command: Vec<Option<String>> = vec![None; win.panes.len()];
     for (k, pane) in win.panes.iter_mut().enumerate() {
-        if !matches!(pane.fate, PaneFate::Restore { .. } | PaneFate::Running(_)) {
+        if !matches!(pane.fate, PaneFate::Restore { .. } | PaneFate::Running { .. }) {
             continue;
         }
         match command_of(w, pane) {
@@ -660,7 +686,14 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     // tmux reads -s, -n and -c as formats; a target it takes as it is
     let fesc = crate::branch::fesc;
     // only a pane to make reads its own, and the plan checked that one
-    let dir: Vec<String> = win.panes.iter().map(|p| fesc(p.start_dir(&p.fate).unwrap_or_default())).collect();
+    let dir: Vec<String> = win
+        .panes
+        .iter()
+        .map(|p| match &p.fate {
+            PaneFate::Restore { folder, .. } | PaneFate::Running { folder, .. } => fesc(folder),
+            _ => String::new(),
+        })
+        .collect();
     let size = layout_size(&win.layout).filter(|_| new_session);
     if new_session && size.is_none() && !made.is_empty() {
         let layout = quoted(&win.layout);
@@ -744,7 +777,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     }
     for (k, id) in panes {
         let p = &win.panes[k];
-        if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None }) {
+        if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None, .. }) {
             continue;
         }
         // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
@@ -770,26 +803,24 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
 /// claude program `env` cannot run, and for flags that cannot be passed, never a command without
 /// them.
 fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, String> {
-    let words = match (&p.fate, &p.run) {
-        (
-            PaneFate::Restore { .. },
-            Run::Claude {
-                id: Some(id),
-                config: Some(config),
-                flags,
-                ..
-            },
-        ) => {
+    let PaneFate::Restore { folder, .. } = &p.fate else {
+        return Ok(None);
+    };
+    let words = match &p.run {
+        Run::Claude {
+            id: Some(id),
+            config: Some(config),
+            flags,
+            ..
+        } => {
             let run = crate::resume::run_as(config, &w.claude())?;
             crate::resume::command(id, &run, flags.as_ref().map_err(String::clone)?)
         }
-        (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => {
-            Some(argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" "))
-        }
+        Run::Ssh(Some(argv)) => Some(argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ")),
         _ => None,
     };
     let Some(words) = words else { return Ok(None) };
-    Ok(Some(crate::resume::in_folder(p.start_dir(&p.fate)?, "", &words)))
+    Ok(Some(crate::resume::in_folder(folder, "", &words)))
 }
 
 /// A window layout's size: `<csum>,<w>x<h>,...` (tmux 3.8 and before), or the `"w"` and `"h"` of
@@ -823,27 +854,36 @@ fn lines(p: &Plan, done: bool) -> String {
         let mut made = 0;
         for pane in &w.panes {
             total += 1;
-            let folder = flag_word(pane.start_dir(&pane.fate).unwrap_or_default());
+            // #2406: a folder read from the transcript, on a line that names it or a failure
+            let read = match &pane.run {
+                Run::Claude { dir_read: true, .. } => ", folder from its transcript",
+                _ => "",
+            };
             let line = match &pane.fate {
-                PaneFate::Restore { role_held_by } => {
+                PaneFate::Restore { role_held_by, folder } => {
                     (restore, made) = (restore + 1, made + 1);
                     let held = role_held_by
                         .as_ref()
                         .map_or(String::new(), |by| format!(", role {} held by {by}, left off", quoted(&pane.role)));
                     let without = without(&pane.run);
-                    format!("{}: {} in {folder}{without}{held}", word("restore", "restored"), what(&pane.run))
+                    let folder = flag_word(folder);
+                    format!(
+                        "{}: {} in {folder}{read}{without}{held}",
+                        word("restore", "restored"),
+                        what(&pane.run)
+                    )
                 }
-                PaneFate::Running(at) => {
+                PaneFate::Running { at, folder } => {
                     (there, made) = (there + 1, made + 1);
                     let id = match &pane.run {
                         Run::Claude { id: Some(id), .. } => short(id),
                         _ => "",
                     };
-                    format!("already running in {at}: claude {id}, a shell in {folder}")
+                    format!("already running in {at}: claude {id}, a shell in {}", flag_word(folder))
                 }
                 PaneFate::Fail(why) => {
                     fail += 1;
-                    format!("{}: {} ({})", word("fail", "failed"), escaped(why), what(&pane.run))
+                    format!("{}: {} ({}){read}", word("fail", "failed"), escaped(why), what(&pane.run))
                 }
                 PaneFate::There { missing } => {
                     there += 1;
@@ -948,12 +988,6 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
                 }
                 None => add(&mut held, &w, !session_live && k == 0)?,
             };
-            let mut panes = w.panes;
-            if matches!(fate, WindowFate::There { .. }) {
-                for p in &mut panes {
-                    p.fate = PaneFate::There { missing: None };
-                }
-            }
             out.push(WindowPlan {
                 session: session.to_string(),
                 saved_index: w.index,
@@ -961,7 +995,7 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
                 auto_name: w.auto_name,
                 layout: w.layout,
                 fate,
-                panes,
+                panes: w.panes,
                 notes: Vec::new(),
             });
         }
@@ -993,7 +1027,8 @@ fn saved_window(session: &str, w: &Value) -> Result<SavedWindow, String> {
     })
 }
 
-/// A saved pane, its fate a restore until [`plan`] checks it.
+/// A saved pane, its fate `There`: so it stays in a window that is there, and in a window to add
+/// [`pane_fate`] decides it.
 fn saved_pane(p: &Value) -> Option<PanePlan> {
     let text = |v: &Value| v.as_str().map(String::from);
     let list = |v: &Value| -> Option<Vec<String>> { v.as_array()?.iter().map(text).collect() };
@@ -1005,6 +1040,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
                 id: text(&c["session"]),
                 config: text(&c["config"]),
                 dir: text(&c["dir"]),
+                dir_read: false,
                 // both are there, and exactly one is not `null`
                 flags: match (c.get("args")?, c.get("args_fault")?) {
                     (args, Value::Null) => Ok(list(args)?),
@@ -1025,7 +1061,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
         cwd: text(&p["cwd"]),
         role: text(&p["role"])?,
         run,
-        fate: PaneFate::Restore { role_held_by: None },
+        fate: PaneFate::There { missing: None },
     })
 }
 
@@ -2415,9 +2451,9 @@ mod tests {
             assert_eq!(lines.lines().next(), Some(format!("s:0.0  fail: {why}").as_str()), "{lines}");
         }
         // the main account with no HOME to find it under
-        let p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))).unwrap();
+        let mut p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))).unwrap();
         assert_eq!(
-            pane_fate(&w, &p, None, &[], &mut Vec::new(), "s:0.0".into()),
+            pane_fate(&w, &mut p, None, &[], &mut Vec::new(), "s:0.0".into()),
             Ok(PaneFate::Fail("account gone: no HOME for the main account".into()))
         );
     }
@@ -2452,15 +2488,137 @@ mod tests {
         );
     }
 
-    /// #1691: a conversation whose start folder the save does not hold is not resumed, whatever
-    /// the pane's own folder: a resume anywhere else does not find it.
+    /// The transcript of `id` under the config dir `cfg`, in the project dir of `folder`, its
+    /// `records` one a line.
+    fn transcript(cfg: &str, id: &str, folder: &str, records: &[Value]) {
+        let f = crate::data::transcript::transcript_in(Path::new(cfg), id, folder).unwrap();
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, records.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    }
+
+    /// #2406: a conversation saved with no start folder resumes in the first `cwd` its
+    /// transcript's records hold, and its line says where that folder came from. Red when the
+    /// transcript is not read, when its last `cwd` is taken in place of the first (no transcript
+    /// of it for `a`), or when the pane's own `cwd`, `a`, stands in.
     #[test]
-    fn a_conversation_with_no_start_folder_is_not_resumed() {
-        let (_t, w, r) = rig("nodir", &[ID]);
+    fn a_conversation_saved_with_no_start_folder_resumes_where_its_transcript_says() {
+        let (_t, w, r) = rig("readdir", &[]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        let records = [
+            json!({ "type": "summary" }),
+            json!({ "type": "user", "cwd": b }),
+            json!({ "type": "user", "cwd": a }),
+        ];
+        transcript(&acct, ID, &b, &records);
+        let pane = pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), None));
+        let line = format!("s:0.0  restore: claude 0b5e7c1a ({acct}) in {b}, folder from its transcript");
+        assert_eq!(first_line(&w, pane), line);
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(made_in(&w), [("new-session".to_string(), b.clone())]);
+        let words = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' 'claude' --resume '{ID}'");
+        assert_eq!(writes(&w)[0].last(), Some(&entered(&b, &words)));
+        let restored = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) in {b}, folder from its transcript\n");
+        assert!(report.starts_with(&restored), "{report}");
+        assert_eq!(code, 0);
+    }
+
+    /// #2406: the save's own start folder wins: the transcript is not read for it. Red when the
+    /// transcript's first `cwd`, `a`, is taken over the saved `b`.
+    #[test]
+    fn a_saved_start_folder_wins_over_the_transcript() {
+        let (_t, w, r) = rig("savedwins", &[]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        transcript(&acct, ID, &b, &[json!({ "type": "user", "cwd": a })]);
+        assert_eq!(
+            first_line(&w, pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), Some(&b)))),
+            format!("s:0.0  restore: claude 0b5e7c1a ({acct}) in {b}")
+        );
+    }
+
+    /// #2406: a conversation with no start folder saved and no transcript to read one from is not
+    /// resumed, whatever the pane's own folder: a resume anywhere else does not find it. The
+    /// reason names the session and where its transcript was looked for. Red when the pane's own
+    /// `cwd` stands in.
+    #[test]
+    fn a_conversation_with_no_start_folder_and_no_transcript_is_not_resumed() {
+        let (_t, w, r) = rig("nodir", &[]);
         let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
         assert_eq!(
             first_line(&w, pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), None))),
-            format!("s:0.0  fail: no folder its session started in (claude 0b5e7c1a ({acct}))")
+            format!("s:0.0  fail: no start folder for 0b5e7c1a: no transcript under {acct}/projects (claude 0b5e7c1a ({acct}))")
+        );
+    }
+
+    /// #2406: nor is one whose transcript holds no record with a `cwd`: an empty one, `null` and
+    /// a line that is not JSON name no folder. Red when an empty `cwd` counts, or the pane's own
+    /// `cwd` stands in.
+    #[test]
+    fn a_conversation_whose_transcript_names_no_folder_is_not_resumed() {
+        let (_t, w, r) = rig("nocwd", &[]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let f = crate::data::transcript::transcript_in(Path::new(&acct), ID, &b).unwrap();
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "{\"type\":\"summary\"}\n{\"cwd\":\"\"}\nnot json\n{\"cwd\":null}\n").unwrap();
+        assert_eq!(
+            first_line(&w, pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), None))),
+            format!(
+                "s:0.0  fail: no start folder for 0b5e7c1a: its transcript names no folder in its first 8 MB (claude 0b5e7c1a ({acct}))"
+            )
+        );
+    }
+
+    /// #2406: the transcript is read under the pane's own account: the saved config dir, or
+    /// `~/.claude` for an empty one. Each holds a transcript of the session naming another
+    /// folder. Red when the saved config dir is not the one read.
+    #[test]
+    fn the_transcript_is_read_under_the_panes_account() {
+        let (t, w, r) = rig("readacct", &[]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        let main = t.0.join(".claude").display().to_string();
+        transcript(&main, ID, &a, &[json!({ "cwd": a })]);
+        transcript(&acct, ID, &b, &[json!({ "cwd": b })]);
+        for (config, shown, dir) in [(acct.as_str(), acct.as_str(), &b), ("", "main", &a)] {
+            let pane = pane_json(0, None, "", claude_run(Some(ID), Some(config), None));
+            let line = format!("s:0.0  restore: claude 0b5e7c1a ({shown}) in {dir}, folder from its transcript");
+            assert_eq!(first_line(&w, pane), line, "{config:?}");
+        }
+    }
+
+    /// #2406: a conversation saved with no start folder has its account checked before its
+    /// transcript is read: one the hooks recorded none for, or one whose folder is gone, fails
+    /// for that. `~/.claude` holds a transcript of the session, which neither reads. Red when the
+    /// transcript is read before the account is checked.
+    #[test]
+    fn a_conversation_with_no_start_folder_has_its_account_checked_first() {
+        let (t, w, r) = rig("readnoacct", &[]);
+        let (b, gone) = (format!("{r}/b"), format!("{r}/gone"));
+        let main = t.0.join(".claude").display().to_string();
+        transcript(&main, ID, &b, &[json!({ "cwd": b })]);
+        let rows = [
+            (None, "account unknown (claude 0b5e7c1a)".to_string()),
+            (Some(gone.as_str()), format!("account gone: {gone} (claude 0b5e7c1a ({gone}))")),
+        ];
+        for (config, why) in rows {
+            let pane = pane_json(0, Some(&b), "", claude_run(Some(ID), config, None));
+            assert_eq!(first_line(&w, pane), format!("s:0.0  fail: {why}"), "{config:?}");
+        }
+    }
+
+    /// #2406: a pane whose folder came from its transcript says so when a later check fails it
+    /// too: a folder that is gone, or a transcript that is not under that folder's project dir.
+    /// Red when a failure's line leaves that out.
+    #[test]
+    fn a_failure_after_the_transcript_was_read_says_where_the_folder_came_from() {
+        let (_t, w, r) = rig("readfail", &[]);
+        let (a, b, acct, gone) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"), format!("{r}/gone"));
+        let pane = || pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), None));
+        let read = format!("(claude 0b5e7c1a ({acct})), folder from its transcript");
+        transcript(&acct, ID, &b, &[json!({ "cwd": gone })]);
+        assert_eq!(first_line(&w, pane()), format!("s:0.0  fail: folder gone: {gone} {read}"));
+        transcript(&acct, ID, &b, &[json!({ "cwd": a })]);
+        assert_eq!(
+            first_line(&w, pane()),
+            format!("s:0.0  fail: no transcript of 0b5e7c1a for {a} {read}")
         );
     }
 
@@ -2650,7 +2808,11 @@ mod tests {
         assert!(report.starts_with(&format!("s:0.0  failed: {why}\n")), "{report}");
         assert_eq!((writes(&w), code), (Vec::new(), 4));
         // no command is made without the flags, whatever the plan said
-        let pane = saved_pane(&fault()).unwrap();
+        let mut pane = saved_pane(&fault()).unwrap();
+        pane.fate = PaneFate::Restore {
+            role_held_by: None,
+            folder: b.clone(),
+        };
         assert_eq!(command_of(&w, &pane), Err("its flags could not be read".into()));
         put(&w, one_window(vec![fault(), pane_json(1, Some(&b), "", run())]));
         let lines = go(&w, &["plan", "latest"]).unwrap();

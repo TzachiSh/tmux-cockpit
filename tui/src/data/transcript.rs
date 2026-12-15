@@ -190,6 +190,44 @@ fn find(dirs: &[PathBuf], opt: &str, sid: &str, cwd: &str, now: Option<std::time
     found
 }
 
+/// How much of a transcript [`first_cwd`] reads for its first `cwd`. The folder is in the first
+/// records, but one can be large: a pasted image is in the record.
+const START_READ: u64 = 8 << 20;
+
+/// #2406: the folder session `sid` of the config dir `cfg` started in, where `claude --resume`
+/// finds it: the first non-empty `cwd` its transcript's records hold, in its first
+/// [`START_READ`] bytes. The transcript is the one [`locate`]'s third step finds by id under
+/// `cfg`'s projects dir, in one read of that dir: a project dir's name is a lossy slug of the
+/// folder, so it is not decoded. `Err` says why there is none: no transcript (a projects dir
+/// that is not there holds none), a projects dir or a transcript that cannot be read, or no such
+/// record.
+pub(crate) fn first_cwd(cfg: &Path, sid: &str) -> Result<String, String> {
+    use std::io::BufRead;
+    let projects = projects_of(cfg);
+    // no @cockpit_transcript and no folder to slug, so only the read by id; it takes a dir it
+    // cannot list for an empty one, so a miss lists it again to tell them apart
+    let Some(path) = find(std::slice::from_ref(&projects), "", sid, "", None) else {
+        return Err(match std::fs::read_dir(&projects) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => format!("its projects folder cannot be read: {e}"),
+            _ => format!("no transcript under {}", projects.display()),
+        });
+    };
+    let unread = |e: std::io::Error| format!("its transcript cannot be read: {e}");
+    let mut read = std::io::BufReader::new(std::fs::File::open(&path).map_err(unread)?.take(START_READ));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if read.read_until(b'\n', &mut line).map_err(unread)? == 0 {
+            break;
+        }
+        let Ok(r) = serde_json::from_slice::<Value>(&line) else { continue };
+        if let Some(cwd) = r["cwd"].as_str().filter(|c| !c.is_empty()) {
+            return Ok(cwd.to_string());
+        }
+    }
+    Err(format!("its transcript names no folder in its first {} MB", START_READ >> 20))
+}
+
 /// `claude agents --json` takes about 0.4 s and could hang: bounded to 2 s when
 /// `timeout` exists. Rows are (pid, sessionId), in the list's order.
 fn agents() -> Vec<(i64, String)> {
@@ -767,6 +805,53 @@ mod tests {
         std::fs::write(t.join("projects/-p/a.jsonl"), "{}").unwrap();
         std::fs::write(t.join("out.jsonl"), "{}").unwrap();
         (t.join("projects"), Tmp(t))
+    }
+
+    /// #2406: [`first_cwd`] reads no further than [`START_READ`]: a `cwd` record that ends at it
+    /// is found, one wholly past it is not. Red when the read is not bounded, or bounded lower.
+    #[test]
+    fn first_cwd_reads_only_the_first_bytes() {
+        let t = std::env::temp_dir().join(format!("tx-start-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let _t = Tmp(t.clone());
+        let f = t.join("projects/-w/s1.jsonl");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let cwd = "{\"cwd\":\"/w\"}\n";
+        let pad = |n: usize| format!("{{\"pad\":\"{}\"}}\n", "x".repeat(n - 11));
+        std::fs::write(&f, pad(START_READ as usize - cwd.len()) + cwd).unwrap();
+        assert_eq!(first_cwd(&t, "s1"), Ok("/w".into()), "the record ends at the bound");
+        std::fs::write(&f, pad(START_READ as usize) + cwd).unwrap();
+        assert_eq!(first_cwd(&t, "s1"), Err("its transcript names no folder in its first 8 MB".into()));
+    }
+
+    /// #2406: a projects folder or a transcript that cannot be read says so. Red when the folder
+    /// is taken as one that holds no transcript, or the transcript as one that names no folder.
+    /// Root reads both anyway.
+    #[test]
+    fn first_cwd_says_what_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::store::euid() == 0 {
+            return;
+        }
+        let t = std::env::temp_dir().join(format!("tx-unread-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let _t = Tmp(t.clone());
+        let f = t.join("projects/-w/s1.jsonl");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "{\"cwd\":\"/w\"}\n").unwrap();
+        let projects = t.join("projects");
+        std::fs::set_permissions(&projects, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unlisted = first_cwd(&t, "s1");
+        std::fs::set_permissions(&projects, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            unlisted,
+            Err("its projects folder cannot be read: Permission denied (os error 13)".into())
+        );
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            first_cwd(&t, "s1"),
+            Err("its transcript cannot be read: Permission denied (os error 13)".into())
+        );
     }
 
     /// tests/fixtures/transcript-rule.tsv: the transcript paths [`under`] takes and refuses.
