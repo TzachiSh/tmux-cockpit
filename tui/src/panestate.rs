@@ -297,9 +297,9 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt, SubagentStart, PreTool, PostTool, Asked and Failed are the pane-state plugin's
-/// alone, for UserPromptSubmit, SubagentStart, PreToolUse, PostToolUse or PostToolUseFailure,
-/// PermissionRequest and StopFailure (#2112), and no word names them.
+/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped and Held are the
+/// pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse, PostToolUse or
+/// PostToolUseFailure, PermissionRequest, StopFailure and Stop (#2112), and no word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -327,6 +327,12 @@ pub enum Req {
     /// StopFailure of the main thread: error, as [`Req::Error`], then auto mode's account-auto for
     /// the pane ([`auto_part`], #1604), with `limit` when the turn failed on its rate limit.
     Failed(bool),
+    /// Stop with no task in flight that holds the pane (#310, #1561): done, as [`Req::Done`], then
+    /// auto mode's account-auto for the pane with no limit ([`auto_part`], #1604).
+    Stopped,
+    /// Stop while tasks that hold the pane run (#310, #313, #1561): no state, as the turn ends and
+    /// not the work, only the subagent count and the held count, in that order ([`counts`]).
+    Held(u32, u32),
 }
 
 /// The ask a PermissionRequest leaves (#1330, #1403, #1489): who asked, the tool by
@@ -397,26 +403,44 @@ pub fn ended_unset(pane: &str) -> String {
         .concat()
 }
 
-/// The call ahead of a prompt's guard (#1561): the Stop that ends a turn writes `@cockpit_bg` whole,
-/// and between the two the count says nothing, so a prompt unsets it when set. Outside the guard, as
-/// a held pane already reads running and the guard refuses it. It ends with tmux's `;`.
-pub fn bg_clear(pane: &str) -> Vec<String> {
-    let bg = format!("set-option -pu -t {pane} @cockpit_bg");
-    ["if-shell", "-F", "-t", pane, "#{@cockpit_bg}", bg.as_str(), ";"]
+/// The call that sets the count option `opt` of `pane` to `n` only when it differs, or unsets it
+/// at 0 only when it is set, as every set redraws, with `more` after the set. It ends with tmux's `;`.
+fn count(pane: &str, opt: &str, n: u32, more: &str) -> Vec<String> {
+    let (test, set) = if n > 0 {
+        (
+            format!("#{{!=:#{{{opt}}},{n}}}"),
+            format!("set-option -p -t {pane} {opt} {n}{more}"),
+        )
+    } else {
+        (format!("#{{{opt}}}"), format!("set-option -pu -t {pane} {opt}{more}"))
+    };
+    ["if-shell", "-F", "-t", pane, test.as_str(), set.as_str(), ";"]
         .map(String::from)
         .into()
 }
 
-/// The calls ahead of done's guard: with no payload no task holds the pane, so `@cockpit_subs` and
-/// `@cockpit_bg` are unset when set, the first with the formats' write and the fleet's sums, as the
-/// fleet's ✦ counts the subagents (#1561), the second by [`bg_clear`]. Each ends with tmux's `;`.
-pub fn subs_clear(pane: &str) -> Vec<String> {
-    let subs = format!("set-option -pu -t {pane} @cockpit_subs ; {}{}", defs(), fleet_sums(pane));
-    ["if-shell", "-F", "-t", pane, "#{@cockpit_subs}", subs.as_str(), ";"]
-        .map(String::from)
+/// The call ahead of a prompt's guard (#1561): the Stop that ends a turn writes `@cockpit_bg` whole,
+/// and between the two the count says nothing, so a prompt unsets it when set. Outside the guard, as
+/// a held pane already reads running and the guard refuses it. It ends with tmux's `;`.
+pub fn bg_clear(pane: &str) -> Vec<String> {
+    count(pane, "@cockpit_bg", 0, "")
+}
+
+/// A Stop's counts on `pane` (#313, #1561): `@cockpit_subs`, the subagents in flight, with the
+/// formats' write and the fleet's sums, as the fleet's ✦ counts the subagents, then `@cockpit_bg`,
+/// the tasks that hold the pane, which the idle prompt's guard reads. Each ends with tmux's `;`.
+fn counts(pane: &str, subs: u32, held: u32) -> Vec<String> {
+    let more = format!(" ; {}{}", defs(), fleet_sums(pane));
+    count(pane, "@cockpit_subs", subs, &more)
         .into_iter()
-        .chain(bg_clear(pane))
+        .chain(count(pane, "@cockpit_bg", held, ""))
         .collect()
+}
+
+/// The calls ahead of done's guard: no task holds the pane, so both counts are unset when set
+/// ([`counts`]). Each ends with tmux's `;`.
+pub fn subs_clear(pane: &str) -> Vec<String> {
+    counts(pane, 0, 0)
 }
 
 /// lib/hook.sh's SCRUB_MSG: with the env scrub on a hook sees no config dir, so its pane is polled on
@@ -536,13 +560,14 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
 }
 
 /// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
-/// tool call's, a failed tool's, a PermissionRequest's and a failed turn's, whose agent-state lines
-/// wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as
-/// #2399 ruled (its Q1).
+/// tool call's, a failed tool's, a PermissionRequest's, a failed turn's and a Stop's done, whose
+/// agent-state lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake
+/// writes none, as #2399 ruled (its Q1), and neither does a held Stop, whose line wrote the counts
+/// alone.
 fn owns(r: &Req) -> bool {
     matches!(
         r,
-        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_) | Req::Failed(_)
+        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_) | Req::Failed(_) | Req::Stopped
     )
 }
 
@@ -574,7 +599,8 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
 /// - needs-input is the poller's call ([`needs_call`]): refused when already waiting, with the
 ///   stamp.
 /// - error is refused on error and needs-input, and done on done, needs-input and error (#1331).
-///   done first clears the counts ([`subs_clear`]).
+///   done first clears the counts ([`subs_clear`]). A Stop's done, Stopped, is done's call, then
+///   auto mode's ([`auto_part`]), and a held Stop, Held, is its counts alone, with no guard.
 /// - off runs from any state and ends the session: [`off_unset`] and [`ended_unset`].
 ///   interrupted runs from any state too, with off's idle body, so the marks and counts stay
 ///   (#1330). input-ended is interrupted's, only over needs-input whose ask's key is the main
@@ -620,13 +646,18 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
     let (when, mut body): (String, String) = match r {
         Req::NeedsInput | Req::Asked(_) => return needs_call(pane, now, more),
+        Req::Held(subs, held) => {
+            let mut c = counts(pane, *subs, *held);
+            c.pop();
+            return c;
+        }
         Req::Running | Req::Prompt => ("#{!=:#{@panestate},running}".into(), running(pane)),
         Req::SubagentStart => (keyed("0"), running(pane)),
         Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane)),
         Req::PostTool(c, t) => (keyed(&ask_test(c, Some(t))), running(pane)),
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
-        Req::Done => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
+        Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
         Req::Off => ("1".into(), off_unset(pane) + &ended_unset(pane)),
         Req::Interrupted => ("1".into(), off_unset(pane)),
         Req::InputEnded => (
@@ -635,7 +666,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         ),
     };
     body += &since_clear(pane);
-    if !matches!(r, Req::Error | Req::Failed(_) | Req::Done) {
+    if !matches!(r, Req::Error | Req::Failed(_) | Req::Done | Req::Stopped) {
         body += &ask_unset(pane);
     }
     body += more;
@@ -644,6 +675,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
         Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
+        Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
         _ => call,
     }
 }
@@ -1100,10 +1132,19 @@ mod tests {
             Req::PostTool(Caller::Main, "Edit".into()),
             Req::Asked(None),
             Req::Failed(false),
+            Req::Stopped,
         ] {
             assert!(owns(&r), "{r:?}");
         }
-        for r in [Req::Wake, Req::Running, Req::NeedsInput, Req::Error, Req::Done, Req::Off] {
+        for r in [
+            Req::Wake,
+            Req::Running,
+            Req::NeedsInput,
+            Req::Error,
+            Req::Done,
+            Req::Off,
+            Req::Held(1, 2),
+        ] {
             assert!(!owns(&r), "{r:?}");
         }
     }
@@ -1123,6 +1164,40 @@ mod tests {
             want.extend([";", "if-shell", "-F", "-t", "%3", on, run].map(String::from));
             assert_eq!(request_call("%3", Req::Failed(limit), Some(9)), want, "{limit}");
         }
+    }
+
+    /// #2112, #310, #1604: a Stop's done is done's call, the counts unset first, then auto mode's
+    /// account-auto with no limit. A held Stop's call is the two counts alone, each set only when it
+    /// differs, the subagents' with the formats' write and the fleet's sums, with no guard and no
+    /// state, and a count of 0 unset.
+    #[test]
+    fn a_stops_done_is_dones_call_then_auto_mode_and_a_held_one_its_counts() {
+        let on = "#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}";
+        let run = r#"run-shell -b "exec #{@cockpit_state_cmd} account-auto %3""#;
+        let mut want = request_call("%3", Req::Done, Some(9));
+        want.extend([";", "if-shell", "-F", "-t", "%3", on, run].map(String::from));
+        assert_eq!(request_call("%3", Req::Stopped, Some(9)), want);
+        let more = format!(" ; {}{}", defs(), fleet_sums("%3"));
+        let subs = format!("set-option -p -t %3 @cockpit_subs 2{more}");
+        let want: Vec<String> = ["if-shell", "-F", "-t", "%3", "#{!=:#{@cockpit_subs},2}", subs.as_str(), ";"]
+            .into_iter()
+            .chain([
+                "if-shell",
+                "-F",
+                "-t",
+                "%3",
+                "#{!=:#{@cockpit_bg},3}",
+                "set-option -p -t %3 @cockpit_bg 3",
+            ])
+            .map(String::from)
+            .collect();
+        assert_eq!(request_call("%3", Req::Held(2, 3), Some(9)), want);
+        let none = request_call("%3", Req::Held(0, 1), Some(9));
+        assert_eq!(
+            none[4..6],
+            ["#{@cockpit_subs}".to_string(), format!("set-option -pu -t %3 @cockpit_subs{more}")]
+        );
+        assert!(!none.iter().any(|w| w.contains("@panestate ")), "a held Stop writes no state");
     }
 
     /// #2112: the own part reads CLAUDE_CONFIG_DIR as agent-state does, empty as unset, a control

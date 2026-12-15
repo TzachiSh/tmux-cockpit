@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The hooks' stdin payload. Sourced, never run; only read_stop forks to read, and bash 3.2 safe:
-# agent-state has no bash-4 floor.
+# agent-state and review-gate have no bash-4 floor.
 
 # Bounded read, not `cat`: a hook must never wait on its writer. Claude Code 2.1.317 ends
 # the payload with a newline and closes stdin; nothing promises either.
@@ -43,7 +43,8 @@ read_stop() {                 # <secs>
 # "running" in claude's registry for the life of its team (#403). A cloud session, an MCP task
 # and any type not named here do not either, until the owner rules on them (D2 on #1560).
 # Matched structurally: inside a JSON string the quotes arrive escaped, so no message text can
-# match. No array: 0 and 0.
+# match. No array: 0 and 0. review-gate's alone: cockpit-tui's hook counts a Stop's own
+# (tui/src/hook/subs.rs, held), by the same types, until S4 of #2112 moves review-gate there too.
 subs_count() {
     local re arr m n t
     SUBS=0 HELD=0

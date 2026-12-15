@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 
 /// How long the payload may take to arrive.
 pub const WAIT: Duration = Duration::from_secs(2);
+/// How long a Stop's payload may take (#743): its final message comes before the in-flight array,
+/// and a 1 MB one through a 64 KiB pipe on a loaded box, or a writer that pauses, took past 2 s,
+/// which showed done with subagents in flight. A writer that never ends holds the Stop this long.
+pub const STOP_WAIT: Duration = Duration::from_secs(10);
 /// The longest payload read: what came after is never seen.
 pub const MAX: usize = 256 * 1024;
 /// The most one read takes from the pipe.

@@ -1,12 +1,16 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state <done|off|notify> [pane-id]
+#   usage: agent-state <off|notify> [pane-id]
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361); sub-idle also lifts a finished
 #                                          lead to running, TeammateIdle's wake, and sub-start
 #                                          writes running (#2112)
-#          agent-state sub-reconcile   a Stop's in-flight set to its .live file (#423) and
-#                                          its session id to the pane (#2112)
+#          agent-state sub-reconcile   a Stop's in-flight set to its .live file (#423), its
+#                                          session id to the pane, and the turn's end: done with
+#                                          auto mode's account-auto, or only the counts while a
+#                                          task holds the pane (#310, #1561): cockpit-tui's hook
+#                                          does it (#2112). By hand it is agent-state request
+#                                          done <pane-id>
 #          agent-state pre-tool   PreToolUse's running on the pane with its own part:
 #                                          cockpit-tui's hook does it (#2112)
 #          agent-state post-tool   PostToolUse's running on the pane with its own part, a file
@@ -41,8 +45,9 @@
 #                                          asks for each agent-event line and review-gate when
 #                                          its Stop hands a queued review over: cockpit-tui
 #                                          state <verb>
-#          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
-#                                          pane's own done or error hook has run-shell run (#1604)
+#          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which
+#                                          cockpit-tui's hook has run-shell run at a turn's end,
+#                                          done or error (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
 #                                          acct-note has run-shell run when the account closes
 #          agent-state account-mod <pane-id> loaded|held|on <account>|refused <account> <why>
@@ -82,7 +87,9 @@ lib_fault() {
 # argument and no tmux call but hook_run's error, lib_fault's, under the env scrub lib/hook.sh's
 # scrub_state read of the state folder (#1622), and in a pane cockpit-tui's one read of
 # @cockpit_trace and the plugin switches (#2119). In a pane sub-reconcile's Stop also runs the
-# session plugin, which reads the pane's options and saves a new session id. sub-idle's TeammateIdle
+# session plugin, which reads the pane's options and saves a new session id, and the pane-state
+# plugin, which ends the turn: done with auto mode's account-auto, or only the counts while a task
+# that holds the pane runs (#310, #313, #1561, #1604). sub-idle's TeammateIdle
 # runs the pane-state plugin, which lifts a finished lead to running with one guarded call, as an
 # idle teammate's message wakes its lead with no hook of its own, and sub-start's SubagentStart runs
 # it to write running (#2112). So their lost words name the state too. pre-tool and post-tool:
@@ -113,7 +120,7 @@ lib_fault() {
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
-    case $1 in sub-idle|sub-start) lost="the subagent log and the pane's state are unchanged" ;; esac
+    case $1 in sub-idle|sub-start|sub-reconcile) lost="the subagent log and the pane's state are unchanged" ;; esac
     case $1 in pre-tool|error) lost="the pane's state is unchanged" ;; esac
     [ "$1" != needs-input ] || lost="the pane's state and its ask are unchanged"
     [ "$1" != post-tool ] || lost="the pane's state, the subagent log and the session's file list are unchanged"
@@ -132,9 +139,10 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     scrub_state && TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;
-# account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). The pane's own done or
-# error hook has tmux run it (below), through run-shell -b: outside claude's process tree, so the
-# restart it may make cannot end the hook that asked for it. It runs cockpit-tui's accounts auto
+# account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). cockpit-tui's hook has
+# tmux run it at a turn's end, done or error (tui/src/panestate.rs, auto_part), through run-shell
+# -b: outside claude's process tree, so the restart it may make cannot end the hook that asked for
+# it. It runs cockpit-tui's accounts auto
 # with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0: run-shell would show
 # its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
@@ -428,31 +436,6 @@ if [ "$pane" = "${TMUX_PANE:-}" ]; then
     hook_run launch < /dev/null || exit 0
 fi
 
-# subs_cmd <- the tmux commands for @cockpit_subs <- SUBS and @cockpit_bg <- HELD (#1561), each
-# compare-then-set, and the fleet's ✦ sum with the first: a Stop that holds the pane, or meets a
-# sticky state, writes no state and so runs no sums of its own. Only digits reach the formats. A
-# Stop that holds runs it alone; any other rides in the one invocation below, so done still costs
-# one tmux call. @cockpit_bg is read by the idle prompt's guard below (the `off)` arm). A
-# UserPromptSubmit's unset of it is the pane-state plugin's, under session (#2112).
-subs_cmd=()
-subs_build() {
-    local cond body bcond bbody T
-    if [ "$SUBS" -gt 0 ]; then
-        cond="#{!=:#{@cockpit_subs},$SUBS}" body="set-option -p -t $pane @cockpit_subs $SUBS"
-    else
-        cond='#{@cockpit_subs}' body="set-option -pu -t $pane @cockpit_subs"
-    fi
-    if [ "$HELD" -gt 0 ]; then
-        bcond="#{!=:#{@cockpit_bg},$HELD}" bbody="set-option -p -t $pane @cockpit_bg $HELD"
-    else
-        bcond='#{@cockpit_bg}' bbody="set-option -pu -t $pane @cockpit_bg"
-    fi
-    T=$pane body="$body ; $defs"
-    fleet_sums
-    subs_cmd=(if-shell -F -t "$pane" "$cond" "$body" ';' if-shell -F -t "$pane" "$bcond" "$bbody")
-}
-
-
 case "$state" in
 notify)
     # ESC-cancel fires no hook at all; the idle Notification is the only way out of running.
@@ -508,50 +491,21 @@ notify)
         fi
     fi
     ;;
-done)
-    # A Stop while a task that holds runs ends the turn, not the work (#310, #1561): claude wakes
-    # the session as a subagent reports back, a shell ends or a monitor speaks, and the Stop of
-    # the turn after the last of them writes done. Which types hold is lib/hook.sh's subs_count.
-    # No state is written meanwhile, so sticky states and the counters stay as they are; the
-    # counts are (#313). A terminal is a person typing the command.
-    # The read and the count are lib/hook.sh's, shared with review-gate (#315). A read that
-    # fails counts 0: the Stop fails open to done (#320). With no timeout on PATH no read runs,
-    # and hook_fault says so (#2154).
-    # 10 s, not 2 (#743): a 1 MB payload through a 64 KiB pipe on a loaded box, or a writer
-    # that pauses, can take past 2 s and showed done with subagents in flight. A bound on
-    # progress instead cost a temp file and three more processes on every Stop, and failed a
-    # single long pause that this one reads. The cost: a writer that never ends holds 10 s.
-    if [ ! -t 0 ]; then
-        SUBS=0 HELD=0
-        # $d is the script's own path, resolved once at the top.
-        # shellcheck source=lib/hook.sh
-        if . "${d%/*}/lib/hook.sh" 2>/dev/null; then
-            read_stop 10; stop_rc=$?
-            if [ "$stop_rc" = 0 ]; then subs_count
-            elif [ "$stop_rc" = 2 ]; then
-                hook_fault "agent-state done: $BOUND_MISS, so the Stop payload was not read"
-            fi
-        fi
-        subs_build
-        if [ "$HELD" -gt 0 ]; then tmux "${subs_cmd[@]}" 2>/dev/null; exit 0; fi
-    fi
-    ;;
 off) ;;
 # Any other word is no verb of this script, as a retired hook line's is (lib/claudedir.sh's
-# retired): past the launch gate it exits 0, says nothing, calls no tmux and writes nothing
-# (#2112).
+# retired), done's since Stop's turn end moved into cockpit-tui's hook under sub-reconcile: past
+# the launch gate it exits 0, says nothing, calls no tmux and writes nothing (#2112).
 *) exit 0 ;;
 esac
 
 # `when` guards the transition on the current @panestate. needs-input and error, a failed
 # turn's (#1331, cockpit-tui's hook writes it), are sticky against Stop/idle; an unchanged state is
 # refused: a set redraws.
-# The case above lets only these three states through, each with its arm here: a word that is no
+# The case above lets only these two states through, each with its arm here: a word that is no
 # verb ends at that case's last arm.
 cur='#{@panestate}'
 case "$state" in
     needs-input) when="#{!=:$cur,needs-input}" ;;
-    done)        when="#{?#{m/r:^(done|needs-input|error)\$,$cur},0,1}" ;;
     # Claude goes idle while blocked on a prompt too, so idle must not clear an alert. Nor
     # does it end a turn that a background task holds (#1561): the idle prompt comes 60 s after
     # that Stop, and the task's end wakes the session after it. @cockpit_bg is that Stop's count,
@@ -750,22 +704,8 @@ q=${body# ; } bs=\\ dq='"' dl='$'
 case $q in *[\\\"\$]*)
     q=${q//"$bs"/"$bs$bs"}; q=${q//"$dq"/"$bs$dq"}; q=${q//"$dl"/"$bs$dl"} ;;
 esac
-# Auto mode (#1604): at the end of a turn of the pane's own claude, done, tmux runs account-auto
-# for the pane while @cockpit_switch is set, and cockpit-tui's accounts auto reads whether it is
-# auto and whether the pane's account is closed. A failed turn's error, with limit on its rate
-# limit, is cockpit-tui's hook's (tui/src/panestate.rs, auto_part, #2112). Last in this call:
-# tmux runs a command list in order, and the transition's if-shell puts its commands right after
-# itself, so the state it reads is this hook's. run-shell -b starts it apart from claude, and
-# returns at once.
-auto=()
-if [ -n "$fgown" ]; then
-    case "$state" in done)
-        auto=(';' if-shell -F -t "$pane" '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}'
-            "run-shell -b \"exec #{@cockpit_state_cmd} account-auto $pane\"") ;;
-    esac
-fi
-tmux ${unmark[@]+"${unmark[@]}"} ${subs_cmd[@]+"${subs_cmd[@]}" ';'} \
-    if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" ${auto[@]+"${auto[@]}"} \
+tmux ${unmark[@]+"${unmark[@]}"} \
+    if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" \
     >/dev/null 2>&1 || true
 # The recorded dir comes back through cockpit-tui's workdir --set (#2118), after the call above
 # dropped the dir the session set and its name: it sets @cockpit_dir and, in one tmux call,

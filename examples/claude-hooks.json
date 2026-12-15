@@ -10,14 +10,15 @@
     "SubagentStart, SubagentStop, TeammateIdle and SessionEnd also run agent-state sub-*:",
     "they append to a per-session log under $XDG_STATE_HOME/tmux-cockpit/subs/, which the",
     "board's subagent tree reads (#361). They set no pane state. PostToolUse's post-tool on a",
-    "TaskStop and the 2nd Stop entry (sub-reconcile) add a TaskStop mid-turn, which fires no",
+    "TaskStop and Stop's sub-reconcile add a TaskStop mid-turn, which fires no",
     "SubagentStop, and the set still in flight at a turn's end (#403).",
     "Rerun install.sh --hooks after an update to get them.",
     "",
     "TeammateIdle -> sub-idle also lifts a finished lead to running: an idle teammate's",
     "message wakes its lead with no hook of its own (#2112). UserPromptSubmit -> session",
     "and SubagentStart -> sub-start also write running, as a turn or a subagent starts,",
-    "and PreToolUse -> pre-tool as a tool call starts.",
+    "and PreToolUse -> pre-tool as a tool call starts. Stop -> sub-reconcile also ends the",
+    "turn: done, or only the counts while a subagent, shell, monitor or workflow runs (#1561).",
     "SessionStart -> off skips compact, so compaction keeps the pane's review marks.",
     "SessionStart and UserPromptSubmit -> session save the payload's session_id and",
     "transcript_path in pane options, so the transcript reader is right from turn 1.",
@@ -89,7 +90,6 @@
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state error" } ] }
     ],
     "Stop": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state done" } ] },
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-reconcile" } ] },
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/review-gate", "timeout": 5 } ] }
     ],

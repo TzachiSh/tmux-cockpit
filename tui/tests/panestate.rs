@@ -58,7 +58,7 @@ fn shell_words(verb: &str, payload: &str) -> Vec<String> {
 }
 
 /// [`shell_words`]'s guarded call: the 7 words from if-shell to the quoted inner command. The hook
-/// path's unmark, subs_cmd and auto around it are left out.
+/// path's unmark before it is left out.
 fn shell_call(verb: &str, payload: &str) -> Vec<String> {
     let words = shell_words(verb, payload);
     let calls = words.join("\n");
@@ -101,7 +101,7 @@ fn body_of(verb: &str, c: &[String]) -> String {
 }
 
 /// agent-state `verb`'s one tmux call with no payload, whole: every word between its END lines,
-/// with no unmark, subs_cmd or auto around it but what the call itself holds.
+/// with no unmark around it but what the call itself holds.
 fn shell_one_call(verb: &str) -> Vec<String> {
     let words = shell_words(verb, "");
     let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
@@ -210,20 +210,17 @@ fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
     );
 }
 
-/// Each request (#2112) whose verb a hook still sends is agent-state's whole tmux call for that
-/// verb with no payload and no pane of its own, byte for byte: done with its counts' clear ahead of
-/// the guard, and off. wake, running and error have no shell verb since #2112: TeammateIdle's wake,
-/// the tool calls' running and a failed turn's error are the pane-state plugin's, through the same
-/// call_with.
+/// The off request (#2112), whose verb a hook still sends, is agent-state's whole tmux call for
+/// that verb with no payload and no pane of its own, byte for byte. wake, running, error and done
+/// have no shell verb since #2112: TeammateIdle's wake, the tool calls' running, a failed turn's
+/// error and a Stop's done are the pane-state plugin's, through the same call_with.
 #[test]
-fn each_request_is_agent_state_verbs_whole_call() {
-    for (verb, r) in [("done", Req::Done), ("off", Req::Off)] {
-        assert_eq!(
-            shell_one_call(verb),
-            request_call("%1", r, None),
-            "the {verb} request is not agent-state's call"
-        );
-    }
+fn the_off_request_is_agent_state_offs_whole_call() {
+    assert_eq!(
+        shell_one_call("off"),
+        request_call("%1", Req::Off, None),
+        "the off request is not agent-state's call"
+    );
 }
 
 /// A Notification's permission_prompt, the payload agent-state notify reads as needs-input.
@@ -327,13 +324,6 @@ fn a_permission_requests_call_is_its_ask_the_own_part_and_needs_inputs_call() {
             .collect();
         assert_eq!(own_call("%1", r.clone(), n, &own), want, "{r:?}");
     }
-}
-
-/// done: the since clear is the core's.
-#[test]
-fn agent_state_done_sends_the_cores_call() {
-    let body = body_of("done", &shell_call("done", ""));
-    assert!(body.contains(&since_clear("%1")), "done's since clear is not the core's:\n{body}");
 }
 
 /// off: the body opens with the core's unset, and the since clear and the ask's unset are the

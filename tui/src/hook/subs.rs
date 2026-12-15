@@ -345,8 +345,8 @@ fn holds(t: &str, open: u8, close: u8) -> bool {
 ///
 /// The type list is closed (#423): a type renamed by a Claude Code update would otherwise drop
 /// its agents from the set, and the set would end them all. The skipped labels are the
-/// non-agent ones code.claude.com/docs/en/hooks (Stop input) lists; a raw discriminant, the
-/// fallback for a type it does not know, is not one of them.
+/// non-agent ones [`TYPES`] names; a raw discriminant, the fallback for a type it does not know,
+/// is not one of them.
 pub fn set<'a>(e: &Stop<'a>) -> Result<Set<'a>, &'static str> {
     let Some(arr) = e.background_tasks else {
         return Err(if e.broke { "nested" } else { "array" });
@@ -377,13 +377,63 @@ pub fn set<'a>(e: &Stop<'a>) -> Result<Set<'a>, &'static str> {
         }
         let m = Members::of(t.as_bytes());
         match m.get("type").map(RawValue::get) {
-            Some(r#""subagent""#) => set.ids.push(m.id("id").ok_or("id")?),
+            Some(SUBAGENT) => set.ids.push(m.id("id").ok_or("id")?),
             Some(r#""teammate""#) => set.descs.push(m.get("description").and_then(desc).ok_or("desc")?),
-            Some(r#""shell""# | r#""monitor""# | r#""workflow""# | r#""cloud session""# | r#""MCP task""#) => {}
+            Some(t) if TYPES.iter().any(|&(w, _)| w == t) => {}
             _ => return Err("type"),
         }
     }
     Ok(set)
+}
+
+/// A subagent's type, as its JSON string.
+const SUBAGENT: &str = r#""subagent""#;
+
+/// The types a Stop's `background_tasks` names, each as its JSON string, the ones
+/// code.claude.com/docs/en/hooks (Stop input) lists, and whether a task of it holds the pane
+/// (#1561). A task holds when Claude Code wakes the session as it ends or speaks: a subagent's
+/// report-back, a shell's end and a monitor's event each arrive as a UserPromptSubmit, so that
+/// Stop ends the turn, not the work. A workflow holds by the same rule, though no payload of one is
+/// recorded yet. A teammate does not: an idle one stays running in claude's registry for the life
+/// of its team (#403). A cloud session and an MCP task do not either, until the owner rules on them
+/// (D2 on #1560).
+const TYPES: [(&str, bool); 7] = [
+    (SUBAGENT, true),
+    (r#""teammate""#, false),
+    (r#""shell""#, true),
+    (r#""monitor""#, true),
+    (r#""workflow""#, true),
+    (r#""cloud session""#, false),
+    (r#""MCP task""#, false),
+];
+
+/// What a Stop's `background_tasks` lists in flight (#310, #313, #1561): its subagents, and the
+/// tasks that hold the pane ([`TYPES`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Held {
+    pub subs: u32,
+    pub held: u32,
+}
+
+/// The count of a Stop's `background_tasks`, by each entry's own `type`. Unlike [`set`] it reads
+/// every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must still hold its
+/// pane. An entry that is no object, or of a type [`TYPES`] does not hold, counts nothing. An array
+/// the walk did not keep whole, such as one the input cut (256 KB), counts none, and the Stop is
+/// done, as a read that failed is (#320).
+pub fn held(e: &Stop) -> Held {
+    let entries: Vec<&RawValue> = e
+        .background_tasks
+        .and_then(|a| serde_json::from_str(a.get()).ok())
+        .unwrap_or_default();
+    let mut h = Held::default();
+    for t in entries {
+        let ty = Members::of(t.get().as_bytes()).get("type").map(RawValue::get);
+        if TYPES.iter().any(|&(w, holds)| holds && Some(w) == ty) {
+            h.held += 1;
+            h.subs += u32::from(ty == Some(SUBAGENT));
+        }
+    }
+    h
 }
 
 #[cfg(test)]
@@ -505,6 +555,40 @@ mod tests {
         assert_eq!(set(&stop_of(r#"{"session_id":"s1"}"#)), Err("array"));
         let cut = stop(r#"{"id":"a1","type":"subagent"}"#);
         assert_eq!(set(&stop_of(&cut[..cut.len() - 30])), Err("array"));
+    }
+
+    /// #310, #313, #1561, #403: a Stop's count reads each entry's own type. A subagent, a shell, a
+    /// monitor and a workflow hold the pane, and a subagent counts as one; a teammate, a cloud
+    /// session, an MCP task, a type it does not know and an entry that is no object hold nothing.
+    #[test]
+    fn a_stops_count_holds_by_each_entrys_own_type() {
+        let held = |tasks: &str| super::held(&stop_of(&stop(tasks)));
+        let h = |subs, held| Held { subs, held };
+        assert_eq!(held(r#"{"id":"a1","type":"subagent"},{"id":"a2","type": "subagent"}"#), h(2, 2));
+        for t in ["shell", "monitor", "workflow"] {
+            assert_eq!(held(&format!(r#"{{"id":"b1","type":"{t}"}}"#)), h(0, 1), "{t}");
+        }
+        for t in ["teammate", "cloud session", "MCP task", "local_agent"] {
+            assert_eq!(held(&format!(r#"{{"id":"t1","type":"{t}"}}"#)), h(0, 0), "{t}");
+        }
+        assert_eq!(held(r#""a1",{"id":"t1"},{"m":{"type":"subagent"}}"#), h(0, 0));
+        assert_eq!(held(""), h(0, 0));
+    }
+
+    /// The count reads past the set's bounds, so a busy lead still holds its pane (Q3 of #2112's
+    /// S3f), and an array the walk did not keep, missing or cut, counts none (#320).
+    #[test]
+    fn a_stops_count_reads_past_the_sets_bound_and_none_of_a_cut_array() {
+        let shells = vec![r#"{"id":"b1","type":"shell","command":"tail -f x"}"#; ENTRIES_MAX + 44];
+        let many = [shells, vec![r#"{"id":"a1","type":"subagent"}"#]].concat().join(",");
+        assert!(many.matches(r#""shell""#).count() > ENTRIES_MAX);
+        let p = stop(&many);
+        assert_eq!(set(&stop_of(&p)), Err("bound"));
+        let all = u32::try_from(ENTRIES_MAX + 45).expect("a count");
+        assert_eq!(held(&stop_of(&p)), Held { subs: 1, held: all });
+        assert_eq!(held(&stop_of(r#"{"session_id":"s1"}"#)), Held::default());
+        let cut = stop(r#"{"id":"a1","type":"subagent"}"#);
+        assert_eq!(held(&stop_of(&cut[..cut.len() - 30])), Held::default());
     }
 
     #[test]
