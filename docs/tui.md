@@ -5681,7 +5681,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   up to the first one with a non-empty `cwd`, in the first 8 MB. That `cwd` is the folder. The
   line says `, folder from its transcript` after the folder, as in
   `claude 0b5e7c1a (main) in /w, folder from its transcript`. When a later check fails the
-  pane, the note ends its line, after the bracket that names what the pane ran. A saved `dir` always wins, and the transcript is not read for it.
+  pane, the note ends its line, after the bracket that names what the pane ran. A saved `dir`
+  always wins, and the transcript is not read for it.
 - **A Claude pane's flags.** Its line names the ones the restore passes again, the save's
   `args`, after the account, a JSON value as `{...}` (#2008). When it is to be resumed, the
   line also says `without <note> and <note>` for what the save left out of the launch, its
