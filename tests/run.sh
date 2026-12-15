@@ -35513,8 +35513,10 @@ elif [ "$cqr" != 0 ]; then
         "$CUT_WHY"
 else
 CQP=$(cqt display -p -t t: '#{pane_id}')
+# Each call it passes on adds a line to inv: the server's clock calls so far, then its words.
 cat > "$CQD/bin/tmux" <<CQSHIM
 #!/bin/sh
+printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$*" >> "$CQD/inv"
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
 chmod +x "$CQD/bin/tmux"
@@ -35570,11 +35572,10 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # transition when the state and the window's sum are the new ones. It is the cut on
 # @panestate's own name when both are the old state and the tail, a later set of the same list,
 # still ran: the message went (msg), or the stamp came (since). Sets CQN (the calls), CQBAD,
-# CQOWN, CQ1 (the first other J), CQKEPT (Js that left the message as it was) and CQLOST (Js
-# after which the ask key is not a1/Bash).
+# CQOWN, CQ1 (the first other J) and CQKEPT (Js that left the message as it was).
 cqwalk() {
     local run=$1 s0=$2 rec=$3 m0=$4 k0=$5 s1=$6 w1=$7 tail=$8 j g st win msg since ask tl
-    CQBAD=0 CQOWN=0 CQ1="" CQKEPT=0 CQLOST=0
+    CQBAD=0 CQOWN=0 CQ1="" CQKEPT=0
     cqreset "$s0" "$rec" "$m0" "$k0"; CQN=$(cqcount "$run")
     for j in $(seq 1 $((CQN + 1))); do
         cqreset "$s0" "$rec" "$m0" "$k0"; cqat "$j" "$run"
@@ -35589,6 +35590,44 @@ cqwalk() {
             CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
         fi
         [ -z "$m0" ] || [ "$msg" != "$m0" ] || CQKEPT=$((CQKEPT + 1))
+    done
+}
+# cqD's walk from running (#2112). The hook reads the pane in one tmux call and writes the ask and
+# the state in the next, so each J is placed in its call by inv, from the count's run: CQW is the
+# write's first clock call, the one after those the server made before the write. A J in the
+# write is cqwalk's: it lands needs-input, or it is the cut on @panestate's own name and the stamp
+# still came, and only that cut may lose the ask's key a1/Bash (CQLOST). A J in the read spoils an
+# answer the hook needs, so the verb fails as a joined read with no answer does (#2400): the pane
+# keeps running with no stamp and no key, and hook_fault's display-message names the verb (CQRF).
+# A read J that lands is CQRL. Any other J is CQBAD in the write, with the first in CQ1, and CQRB
+# in the read, with the first in CQR1. CQCALLS names each call and the clock calls before it.
+cqwalk_ask() {
+    local j g st win msg since ask
+    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRF=0 CQRL=0 CQRB=0 CQR1=""
+    cqreset running =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqD)
+    CQW=$(awk '/@panestate needs-input/ { print $1 + 1; exit }' "$CQD/inv")
+    CQCALLS=$(awk '{ printf "%s%s %s at %s", NR > 1 ? ", " : "", $2, $3, $1 }' "$CQD/inv")
+    for j in $(seq 1 $((CQN + 1))); do
+        cqreset running =/b "" ""; : > "$CQD/inv"; cqat "$j" cqD
+        g=$(cqt display -p -t "$CQP" "$CQF")
+        IFS='|' read -r st win msg since ask <<<"$g"
+        if [ "$j" -lt "${CQW:-1}" ]; then
+            if [ "$st|$win|$ask" = "needs-input|needs-input|a1/Bash" ] && [ -n "$since" ]; then
+                CQRL=$((CQRL + 1))
+            elif [ "$st|$win|$since|$ask" = "running|running||" ] &&
+                grep -q 'display-message.*cockpit-tui hook needs-input' "$CQD/inv"; then
+                CQRF=$((CQRF + 1))
+            else
+                CQRB=$((CQRB + 1)); [ -n "$CQR1" ] || CQR1="J=$j [$g]"
+            fi
+            continue
+        fi
+        if [ "$st" = needs-input ] && [ "$win" = needs-input ]; then :
+        elif [ "$st" = running ] && [ "$win" = running ] && [ -n "$since" ]; then
+            CQOWN=$((CQOWN + 1))
+        else
+            CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
+        fi
         [ "$ask" = a1/Bash ] || CQLOST=$((CQLOST + 1))
     done
 }
@@ -35605,9 +35644,12 @@ is "SessionEnd's off, with a refused config dir and an empty dir record: the sam
     "bad=0 own=1" "$(cqsum "")"
 cqwalk cqC needs-input =/b ask "" "" idle msg
 is "SessionEnd's off, with no config dir and a dir record: the same" "bad=0 own=1" "$(cqsum "")"
-cqwalk cqD running =/b "" "" needs-input needs-input since
-is "a PermissionRequest: the same, and only a cut on the ask key's own name loses the key" \
-    "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")"
+cqwalk_ask
+is "a PermissionRequest's write: the same, and only a cut on the ask key's own name loses the key" \
+    "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
+is "and a cut in its read writes nothing and says so, as a read with no answer does" "faults" \
+    "$([ "$CQRF" -gt 0 ] && [ "$CQRB" = 0 ] && echo faults ||
+        echo "faults=$CQRF lands=$CQRL bad=$CQRB${CQR1:+, first $CQR1}, calls [$CQCALLS]")"
 # A hook of a pane that is gone: its pane sets end normally now, so the rest of its list runs,
 # where it stopped at the first one before. The stock formats come back first (no stamp).
 cqt set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
