@@ -16,7 +16,9 @@
 #          agent-state needs-input   PermissionRequest's ask, the tool and for Bash its program,
 #                                          keyed by agent and tool, then needs-input on the pane
 #                                          with its own part, in one call: cockpit-tui's hook does
-#                                          it (#1330, #1403, #2112)
+#                                          it (#1330, #1403, #2112). It reads the hook's payload,
+#                                          so by hand it is agent-state request needs-input
+#                                          <pane-id>, the state alone with no ask
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
 #                                          and cwd as @cockpit_dir (#312); a new session_id, or
 #                                          a SessionStart that launched claude (#2077), also
