@@ -2372,8 +2372,10 @@ is "a writer that pauses 3 s mid-payload still holds" "running|1" "$(bgo @panest
 # The fifo stays open on fd 3 for the whole loop, so a line written while the feeder is
 # blocked in a write waits there instead of being dropped (#805). A failed write ends it:
 # with SIGPIPE ignored, as on GitHub's runners, a reader that is gone is only an error.
+# The opening brace is printf's octal 173: a top-level function's braces must balance, as
+# tests/only.sh ends one where they do, and a lone one would carry the rest of run.sh with it.
 bgfeed() {                    # <fifo>: 8 KB every 0.2 s, no newline, until a line on <fifo>
-    printf '{"last_assistant_message":"'
+    printf '\173"last_assistant_message":"'
     { while ! read -r -t 0.2 -u 3 _; do printf '%08192d' 0 || break; done; } 3<> "$1"
 }
 bgst session "$BGU"
