@@ -17285,9 +17285,11 @@ is "the paste never executes (still one prompt, no fresh one after Enter)" \
 is "a landed review marks the pane" "sent" \
    "$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review)"
 # Driven from NP, a shell inside the session, so agent-state sees a real $TMUX
-# exactly as a Claude Code hook does. Poll the option, never a fixed sleep.
+# exactly as a Claude Code hook does: AP's own PostToolUse through post-tool, with
+# TMUX_PANE set to AP as its hook has it. Poll the option, never a fixed sleep.
+RDPOST='{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}'
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "$(shq_test "$DIR/scripts/agent-state") running $AP" Enter
+    "printf '%s\\n' $(shq_test "$RDPOST") | TMUX_PANE=$AP $(shq_test "$DIR/scripts/agent-state") post-tool" Enter
 for i in $(seq 1 20); do
     [ -z "$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review)" ] && break
     sleep 0.1
@@ -37524,7 +37526,7 @@ TSBIN="$TSD/bin"; mkdir -p "$TSBIN"
 printf '#!/bin/sh\ntouch "%s/tmux-ran"\n' "$TSD" > "$TSBIN/tmux"; chmod +x "$TSBIN/tmux"
 printf '%s\n' "$(tsstop a1 a1 local_agent x)" |
     env PATH="$TSBIN:$PATH" TMUX_PANE=%1 XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" \
-    running >/dev/null 2>&1
+    post-tool >/dev/null 2>&1
 printf '%s\n' "$(tsfin '')" |
     env PATH="$TSBIN:$PATH" TMUX_PANE=%1 XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" \
     sub-reconcile >/dev/null 2>&1
