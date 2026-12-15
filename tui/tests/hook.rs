@@ -3355,8 +3355,8 @@ fn a_refused_permission_request_fails_with_tmuxs_words() {
 /// PostToolUseFailure writes PostToolUse's running with the own part, and the main thread's
 /// StopFailure on its rate limit writes error with the own part and auto mode's account-auto with
 /// limit, each in the one call after the one read, where agent-state made one call and no read. A
-/// tool stopped with Esc and a subagent's StopFailure write nothing, and a payload of neither event
-/// fails with both names.
+/// tool stopped with Esc and a subagent's StopFailure write nothing, a payload of neither event
+/// fails with both names, and an empty one fails as naming no event (#2119).
 #[test]
 fn a_failed_tool_and_a_failed_turn_through_error_write_in_one_call() {
     use cockpit_tui::panestate::{Caller, Req};
@@ -3395,6 +3395,12 @@ fn a_failed_tool_and_a_failed_turn_through_error_write_in_one_call() {
     assert_eq!(
         verb_said(&f.0.join("state"), "error", stop, &[]),
         (Some(1), String::new(), why.into())
+    );
+    let none = "cockpit-tui: hook: the payload names no hook_event_name\n";
+    assert_eq!(
+        verb_said(&f.0.join("state"), "error", "", &[]),
+        (Some(1), String::new(), none.into()),
+        "an empty payload names no event, and no event is guessed (#2119)"
     );
 }
 

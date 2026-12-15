@@ -2634,6 +2634,12 @@ printf '%s\n' '{"session_id":"s1","hook_event_name":"Stop"}' \
     TMUX_PANE="$BGP" "$DIR/scripts/agent-state" error >/dev/null 2>&1
 is "#2112: error fed another event's payload writes nothing and says why" "running|1" \
     "$(bgo @panestate)|$(command grep -c 'is Stop, not PostToolUseFailure or StopFailure' "$BGLLOG")"
+# #2112, #2119: an empty stdin names no event: error writes nothing, and says so, no event guessed.
+bgst session "$BGU"; : > "$BGLLOG"
+PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" \
+    "$DIR/scripts/agent-state" error < /dev/null > /dev/null 2>&1
+is "#2112: error with an empty stdin writes nothing and says the payload names no event" "running|1" \
+    "$(bgo @panestate)|$(command grep -c 'error exited 1: cockpit-tui: hook: the payload names no hook_event_name' "$BGLLOG")"
 unset -f bgbad; unset BGL BGLLOG BGLM
 bgmsg; unset -f bgmsg bgpr bgfail; unset BGPP BGPT BGPR BGTF BGSF BGIP BGSS BGSR BGSQ
 
