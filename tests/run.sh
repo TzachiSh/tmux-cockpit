@@ -3643,9 +3643,9 @@ case "$SGN" in
     tmux*) trap 'trap "" HUP INT TERM; pid_sig CONT "$SGP" "$SGS" >/dev/null; cleanup' EXIT ;;
     *) SGP="" ;;
 esac
-sg_hook() {                   # <state>: its write, needs-input's as a request, as no hook sends it bare
-    local sgw=("$1")
-    [ "$1" != needs-input ] || sgw=(request needs-input)
+sg_hook() {                   # <state>: its write, needs-input's and error's as a request, as no hook
+    local sgw=("$1")          # sends either bare: both are cockpit-tui's hook with a payload (#2112)
+    case $1 in needs-input|error) sgw=(request "$1") ;; esac
     TMUX="$SOCKDIR/$SG,0,0" "$DIR/scripts/agent-state" "${sgw[@]}" "$SGA" </dev/null >/dev/null 2>&1
 }
 sg_stall() {                  # <state>: the hook, with one stop at a random point of its CPU
@@ -37474,9 +37474,10 @@ WS="cockpit-since-$$"; SOCKS="$SOCKS $WS"
 "$TMUX_REAL" -L "$WS" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 WSP=$("$TMUX_REAL" -L "$WS" list-panes -t t -F '#{pane_id}')
 WSD=$(mktmpd); WSLOG="$WSD/calls"
+# One line a call: cockpit-tui's joined read holds a newline in each option's record (#2112).
 cat > "$WSD/tmux" <<SHIMEOF
 #!/bin/sh
-printf '%s\n' "\$*" >> "$WSLOG"
+{ printf '%s' "\$*" | tr '\n' ' '; printf '\n'; } >> "$WSLOG"
 exec "$TMUX_REAL" "\$@"
 SHIMEOF
 chmod +x "$WSD/tmux"
