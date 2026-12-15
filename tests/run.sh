@@ -38537,7 +38537,7 @@ fi
 if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     is "#2404: after cfg_unrecordable the caller's C.UTF-8 is back: a two-byte é still matches as one character" "1|one" \
        "$(export LC_ALL=C.UTF-8; . "$DIR/scripts/lib/hook.sh" && { cfg_unrecordable "/d/"$'\xc3\xa9'; r=$?
-          s=$'\xc3\xa9'; case $s in ?) w=one ;; *) w=more ;; esac; printf '%s|%s' "$r" "$w"; })"
+          s=$'\xc3\xa9'; case $s in ?) w='one' ;; *) w='more' ;; esac; printf '%s|%s' "$r" "$w"; })"
 else
     skip_ "#2404: after cfg_unrecordable the caller's C.UTF-8 is back: a two-byte é still matches as one character: no C.UTF-8 locale"
 fi
