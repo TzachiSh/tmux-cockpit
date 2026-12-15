@@ -4812,6 +4812,11 @@ ow "$OWA" "$DIR/scripts/agent-state" post-tool
 is "#1658: a PostToolUse NotebookEdit records its notebook_path" "$OWDIR/n.ipynb" \
     "$(cut -f2 "$OWL/$OWU1" 2>/dev/null)"
 rm -f -- "$OWL/$OWU1"
+ow_tool PostToolUse "$OWU1" MultiEdit file_path "$OWDIR/m"
+ow "$OWA" "$DIR/scripts/agent-state" post-tool
+is "#1658: a PostToolUse MultiEdit records its file_path" "$OWDIR/m" \
+    "$(cut -f2 "$OWL/$OWU1" 2>/dev/null)"
+rm -f -- "$OWL/$OWU1"
 # A Write past the hook's 256 KB input bound: file_path comes before the content, so it is read.
 { printf '{"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"Write",' "$OWU1"
   printf '"tool_input":{"file_path":"%s/big","content":"' "$OWDIR"; head -c 300000 /dev/zero | tr '\0' x

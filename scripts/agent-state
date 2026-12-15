@@ -646,6 +646,8 @@ esac
 
 # `when` guards the transition on the current @panestate. needs-input and error, a failed
 # turn's (#1331), are sticky against Stop/idle; an unchanged state is refused: a set redraws.
+# The case above lets only these five states through, each with its arm here: a word that is no
+# verb ends at that case's last arm.
 cur='#{@panestate}'
 case "$state" in
     # error's failed tool writes running: a waiting ask with a key ends only on the asking agent's
@@ -661,7 +663,6 @@ case "$state" in
     off)         when=1
                  [ -n "$idle" ] &&
                      when="#{?#{||:#{m/r:^(done|needs-input|error)\$,$cur},#{@cockpit_bg}},0,1}" ;;
-    *) exit 0 ;;
 esac
 
 # Each set at the top of the body's list, and of unmark's below, carries -q (#1450). tmux expands
