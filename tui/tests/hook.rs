@@ -138,7 +138,7 @@ fn a_sub_verb_exits_0_and_prints_nothing_for_a_payload_that_names_no_other_event
 }
 
 /// Ruling 4 on #2119: a payload whose `hook_event_name` names another event is a fault, though its
-/// session id is plain, for `pre-tool` and `post-tool` too (#2112). The verb exits 1 with both names
+/// session id is plain, for `pre-tool`, `post-tool` and `needs-input` too (#2112). The verb exits 1 with both names
 /// on stderr and writes nothing. The same payload with the verb's own event exits 0 and writes as
 /// before. sub-end goes first, so the rows the others write stay for the last check.
 #[test]
@@ -153,6 +153,7 @@ fn a_sub_verb_whose_payload_names_another_event_fails_with_why() {
         ("sub-reconcile", "Stop"),
         ("pre-tool", "PreToolUse"),
         ("post-tool", "PostToolUse"),
+        ("needs-input", "PermissionRequest"),
     ];
     let pay = |e: &str| format!(r#"{{"session_id":"s1","agent_id":"a1","hook_event_name":"{e}"}}"#);
     for (v, own) in verbs {
@@ -3308,6 +3309,46 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
         pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
         "{pre}"
     );
+}
+
+/// #2112, #1330, #1403: a PermissionRequest through `needs-input` in a tmux pane writes its ask, the
+/// key `a1/Bash` and the text naming the command's program alone, then the pane's own part, then
+/// needs-input with its stamp and `@cockpit_fg`'s refresh, in the one call after the one read, where
+/// agent-state wrote the ask in a call of its own.
+#[test]
+fn a_permission_request_through_needs_input_writes_its_ask_and_state_in_one_call() {
+    use cockpit_tui::panestate::{Ask, Caller, Req};
+    let p = format!(
+        r#"{{"hook_event_name":"PermissionRequest","session_id":"{ROUTED}","agent_id":"a1","tool_name":"Bash","tool_input":{{"command":"git -C /srv/secret push"}}}}"#
+    );
+    let (code, err, calls, line, _, _) = stated("ask-needs", "needs-input", &p, Some("%5"), "on", "", "", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let ask = Ask {
+        caller: Caller::Agent("a1".into()),
+        tool: "Bash".into(),
+        text: "Bash: git".into(),
+    };
+    let asked = own_state(&calls, Req::Asked(Some(ask)));
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines, ["show-options", asked.as_str()], "{calls}");
+    assert!(asked.starts_with("set-option -pq -t %5 @panestate_ask a1/Bash ; "), "{asked}");
+    assert!(!calls.contains("secret"), "{calls}");
+    let line = line.expect("a trace line");
+    assert_eq!(line["event"], "PermissionRequest", "{line}");
+    let want = serde_json::json!({"name": "pane-state", "effects": ["pane", "fleet", "board"], "dropped": []});
+    assert_eq!((pane_state_entry(&line), &line["tmux_calls"]), (want, &serde_json::json!(2)));
+}
+
+/// #2112: a PermissionRequest's call that tmux refuses fails `needs-input` with tmux's words, where
+/// agent-state dropped both its calls without a word.
+#[test]
+fn a_refused_permission_request_fails_with_tmuxs_words() {
+    let p = format!(r#"{{"hook_event_name":"PermissionRequest","session_id":"{ROUTED}","tool_name":"Edit"}}"#);
+    let (code, err, calls, _, _, _) = stated("ask-refused", "needs-input", &p, Some("%5"), "", "", "", true);
+    let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
+    assert_eq!((code, err.as_str()), (Some(1), want));
+    let write = calls.lines().nth(1).unwrap_or_default();
+    assert!(write.starts_with("set-option -pq -t %5 @panestate_ask /Edit ; "), "{calls}");
 }
 
 /// #2112, #1658: a PostToolUse whose `tool_input` breaks, rather than being cut, reads as one with

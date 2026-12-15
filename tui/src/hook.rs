@@ -1,7 +1,8 @@
 //! The Claude Code hooks' verbs (epic #1618). `hook_run` in `scripts/lib/tui.sh`, the thin entry,
 //! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far
 //! are agent-state's five `sub-*`, the subagent log's writers (#1621, [`subs`]), its `pre-tool`
-//! and `post-tool`, PreToolUse's and PostToolUse's running (#2112), agent-context's `acct-note`,
+//! and `post-tool`, PreToolUse's and PostToolUse's running (#2112), its `needs-input`,
+//! PermissionRequest's ask and state (#2112), agent-context's `acct-note`,
 //! which keeps each account's newest reading (#1603), the session's id, folder and transcript as
 //! pane options: agent-state's `session` and, for Stop's id, `sub-reconcile` ([`session`], #1624),
 //! and `launch`, which agent-state, review-gate and agent-context run before they write on the pane
@@ -19,12 +20,12 @@
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds, [`mod@env`] reads the
 //! environment once, the writes are planned with no IO, and [`apply`] makes them, the only file
-//! writes. A `sub-*` verb's payload, `pre-tool`'s and `post-tool`'s is typed for its verb first
-//! ([`event`], #2119), and one that names another event fails there, before any write.
-//! `session`'s payload is typed by the event it names, and one that names none of its three events
-//! fails the same way (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's, `pre-tool`'s,
-//! `post-tool`'s and `session`'s to each plugin that holds a grant for its event ([`plugins`]) and
-//! keeps the writes and pane writes each grant allows, unless a plugin's `@cockpit_plugin_<name>`
+//! writes. A `sub-*` verb's payload, `pre-tool`'s, `post-tool`'s and `needs-input`'s is typed
+//! for its verb first ([`event`], #2119), and one that names another event fails there, before any
+//! write. `session`'s payload is typed by the event it names, and one that names none of its three
+//! events fails the same way (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's,
+//! `pre-tool`'s, `post-tool`'s, `needs-input`'s and `session`'s to each plugin that holds a grant
+//! for its event ([`plugins`]) and keeps the writes and pane writes each grant allows, unless a plugin's `@cockpit_plugin_<name>`
 //! turns it off or has it observe ([`plugin::Switch`]). `sub-idle`'s TeammateIdle also runs the
 //! pane-state plugin, whose state the dispatcher sends as one guarded tmux call on the pane (#2112).
 //! A call also appends one line to the hook's `trace/` folder when `@cockpit_trace` asks for it
@@ -120,6 +121,9 @@ pub enum Verb {
     /// PostToolUse: running on the pane, with its own part, a file tool's file in the session's list
     /// (#1658) and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
+    /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
+    /// in one call (#1330, #1403, #2112).
+    NeedsInput,
 }
 
 impl Verb {
@@ -133,6 +137,7 @@ impl Verb {
             "session" => Verb::Session,
             "pre-tool" => Verb::PreTool,
             "post-tool" => Verb::PostTool,
+            "needs-input" => Verb::NeedsInput,
             _ => return None,
         })
     }

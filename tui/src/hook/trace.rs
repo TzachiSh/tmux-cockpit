@@ -672,6 +672,16 @@ pub(in crate::hook) mod tests {
                 built(Verb::SubReconcile, &said, Some("%5"), (false, 2050, 1), &[log(4), woke]),
             ),
             (
+                include_str!("../../../contracts/examples/trace-line/valid-permission-request.json"),
+                built(
+                    Verb::NeedsInput,
+                    &tool("Bash"),
+                    Some("%5"),
+                    (false, 1640, 2),
+                    std::slice::from_ref(&state),
+                ),
+            ),
+            (
                 include_str!("../../../contracts/examples/trace-line/valid-teammate-idle-wake.json"),
                 built(Verb::SubIdle, &said, Some("%5"), (false, 2310, 2), &[log(4), state]),
             ),
@@ -867,6 +877,7 @@ pub(in crate::hook) mod tests {
             include_str!("../../../contracts/examples/trace-line/valid-mcp.json"),
             include_str!("../../../contracts/examples/trace-line/valid-panic-no-at.json"),
             include_str!("../../../contracts/examples/trace-line/valid-panic.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-permission-request.json"),
             include_str!("../../../contracts/examples/trace-line/valid-stop-wake.json"),
             include_str!("../../../contracts/examples/trace-line/valid-switch-observe.json"),
             include_str!("../../../contracts/examples/trace-line/valid-switch-off.json"),

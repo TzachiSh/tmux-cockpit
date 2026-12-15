@@ -1,6 +1,6 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state <needs-input|error|done|off|notify> [pane-id]
+#   usage: agent-state <error|done|off|notify> [pane-id]
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361); sub-idle also lifts a finished
 #                                          lead to running, TeammateIdle's wake, and sub-start
@@ -13,6 +13,10 @@
 #                                          tool's file in the session's list (#1658) and a
 #                                          TaskStop to the subagent log (#403): cockpit-tui's
 #                                          hook does it (#2112)
+#          agent-state needs-input   PermissionRequest's ask, the tool and for Bash its program,
+#                                          keyed by agent and tool, then needs-input on the pane
+#                                          with its own part, in one call: cockpit-tui's hook does
+#                                          it (#1330, #1403, #2112)
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
 #                                          and cwd as @cockpit_dir (#312); a new session_id, or
 #                                          a SessionStart that launched claude (#2077), also
@@ -78,8 +82,10 @@ lib_fault() {
 # PreToolUse and PostToolUse run the pane-state plugin, which writes running with the pane's own part
 # and ends an ask with a key only on its key (#1403), and PostToolUse also the writes plugin, which
 # lists a file tool's file (#1658), and subagent-log on TaskStop, each in cockpit-tui's hook under
-# the dispatcher (#2112). A payload of another event is the verb's error. Their lost words name the
-# state, and post-tool's the log and the file list too.
+# the dispatcher (#2112). needs-input: PermissionRequest runs the pane-state plugin, which writes
+# the ask's key and text, then needs-input with the pane's own part, in one tmux call (#1330,
+# #1403). A payload of another event is the verb's error. Their lost words name the state,
+# needs-input's the ask too, and post-tool's the log and the file list too.
 # session [pane]: SessionStart and UserPromptSubmit carry the session's identity (#302): the
 # reader is then right from turn 1 and after /clear or --resume, before any Stop. They and
 # CwdChanged carry its cwd, the tree the board shows (#312). cockpit-tui's hook checks each value
@@ -92,13 +98,14 @@ lib_fault() {
 # the board's poller through the wake plugin (#2112, #2255). The hook asks the launch gate itself
 # (#1992). Its pane argument, session's alone, is refused on stderr before any hook runs when it
 # is no %N id: -t prefix-matches session names, and the hook would take it for a call out of a pane
-# (#2112). A sub verb, pre-tool and post-tool ignore a second argument and keep the hook's own
-# TMUX_PANE. Always exit 0.
+# (#2112). A sub verb, pre-tool, post-tool and needs-input ignore a second argument and keep the
+# hook's own TMUX_PANE. Always exit 0.
 case "${1:-}" in
-sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool)
+sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
     case $1 in sub-idle|sub-start) lost="the subagent log and the pane's state are unchanged" ;; esac
     [ "$1" != pre-tool ] || lost="the pane's state is unchanged"
+    [ "$1" != needs-input ] || lost="the pane's state and its ask are unchanged"
     [ "$1" != post-tool ] || lost="the pane's state, the subagent log and the session's file list are unchanged"
     if [ "$1" = session ]; then
         lost="it saved no session id and wrote no state"
@@ -467,32 +474,13 @@ call_key() {
     tool_key; ask_when="#{==:#{@panestate_ask},$a/$REPLY}"
     [ "$known" = 0 ] || ask_when=0
 }
-# prog_name <- the program a Bash tool_input's command runs: its first word, path dropped, 32
-# at most, and only when that whole word is [A-Za-z0-9._/+-]. Anything else names no program,
-# and the ask reads plain "Bash": a word with `=`, a quote, `(`, `;` or `$` may carry a
-# value, an argument or a path, and the board shows it to anyone at the screen (#1330). So
-# `FOO=1 git` names none either (#1334: skipping NAME=value leaked a value three times).
-# JSON's \n, \t and \r are blanks. A word cut by the 4 KB cap is cut short, no more. The
-# letters are spelled out, not a range: a range follows the locale.
-al=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
-prog_name() {
-    local LC_ALL=C s w re='"command": ?"([^"]*)'
-    REPLY=""
-    s=${payload#*\"tool_input\"}
-    [ "$s" != "$payload" ] && [[ $s =~ $re ]] || return 0
-    s=${BASH_REMATCH[1]}; s=${s//\\[ntr]/ }
-    s=${s#"${s%%[! $'\t']*}"}; w=${s%%[ $'\t']*}
-    case $w in ''|*[!"$al"._/+-]*) return 0 ;; esac
-    w=${w##*/}; REPLY=${w:0:32}
-}
-
 is_event() { case "$payload" in *"\"hook_event_name\":\"$1\""*) return 0 ;;
     *"\"hook_event_name\": \"$1\""*) return 0 ;; esac; return 1; }
 
 case "$state" in
-needs-input|error)
-    # PermissionRequest names the tool (#1330), and PostToolUseFailure, which runs error as
-    # StopFailure does, is its tool's end (#1331). A terminal is a person typing the command.
+error)
+    # PostToolUseFailure, which runs error as StopFailure does, is its tool's end (#1331). A
+    # terminal is a person typing the command.
     [ ! -t 0 ] || state_only=1
     # $d is the script's own path, resolved once at the top: nothing on this path reassigns it.
     # agent_key's subs_id is lib/subslog.sh's (#1487). A terminal loads neither. A
@@ -504,36 +492,10 @@ needs-input|error)
         # shellcheck source=lib/hook.sh
         . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh; exit 0; }
     fi
-    if [ -n "${state_only:-}" ]; then :
-    elif [ "$state" = needs-input ]; then
-        # The tool name and the command's head come before the rest of tool_input, which can
-        # be a whole file: 4 KB is read, no more.
-        read_capped 4096 true
-        if is_event PermissionRequest; then
-            tool_key; tool=$REPLY msg=$REPLY
-            if [ "$msg" = Bash ]; then prog_name; [ -z "$REPLY" ] || msg="Bash: $REPLY"; fi
-            # Before the sticky guard, as notify writes: a pane already waiting can be asked
-            # again. Argv, not a format. No tool, no text, so notify's ask stays. The same call
-            # keeps the ask's key, <agent_id>/<tool_name> with no agent on the main thread: only
-            # a call of that agent ends it (#1403, call_key). An ask that names no tool has no
-            # key, and any running ends it. So does the ask of an agent whose id subs_id refuses
-            # (#1487, agent_key), which still names its tool. The key goes first: a cut option
-            # name ends the list there (#1450), and a cut on the text's name must not take the
-            # key with it.
-            if [ -z "$tool" ]; then
-                tmux set-option -pu -t "$pane" @panestate_ask 2>/dev/null
-            elif agent_key; then
-                tmux set-option -p -t "$pane" @panestate_ask "$REPLY/$tool" ';' \
-                    set-option -p -t "$pane" @panestate_msg "$msg" 2>/dev/null
-            else
-                tmux set-option -pu -t "$pane" @panestate_ask ';' \
-                    set-option -p -t "$pane" @panestate_msg "$msg" 2>/dev/null
-            fi
-        fi
-    else
-        # 4 KB, as above: bash reads a pipe a byte per syscall, and a failed Write's tool_input
-        # can be a whole file, which held the hook 2 s (#1334). is_interrupt comes after
-        # tool_input and the error text: past the cap it is not seen.
+    if [ -z "${state_only:-}" ]; then
+        # 4 KB: bash reads a pipe a byte per syscall, and a failed Write's tool_input can be a
+        # whole file, which held the hook 2 s (#1334). is_interrupt comes after tool_input and the
+        # error text: past the cap it is not seen.
         read_capped 4096 true
         if is_event PostToolUseFailure; then
             # A tool the person stopped (Esc) did not fail.
@@ -640,8 +602,7 @@ done)
 off) ;;
 # Any other word is no verb of this script, as a retired hook line's is (lib/claudedir.sh's
 # retired): past the launch gate it exits 0, says nothing, calls no tmux and writes nothing
-# (#2112). error's failed tool sets running itself, in this case's needs-input|error arm above
-# (call_key).
+# (#2112). error's failed tool sets running itself, in this case's error arm above (call_key).
 *) exit 0 ;;
 esac
 
