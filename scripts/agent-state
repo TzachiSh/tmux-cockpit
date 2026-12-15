@@ -583,8 +583,9 @@ esac
 # next. Without a builtin clock the value is one that no job starts after.
 # off serves SessionEnd alone since SessionStart's moved into cockpit-tui's hook (#2112). By the
 # rule of a verb that serves one event (#320, #2119), a payload that names no event is a
-# SessionEnd, and one that names another event, as a retired SessionStart line's does, is said and
-# writes nothing (lib/claudedir.sh's retired names that line). The event is read from the
+# SessionEnd, and one that names another event, as a retired SessionStart line's does, is said,
+# writes nothing and exits 1, which Claude Code shows as a hook error that blocks nothing
+# (lib/claudedir.sh's retired names that line, and install.sh --hooks strips it). The event is read from the
 # payload, a builtin read capped at 4 KB.
 fgown="" ended="" payload="" fgnow=""
 if [ -z "$view" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
@@ -595,7 +596,7 @@ if [ -z "$view" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
             *'"hook_event_name":"SessionEnd"'*|*'"hook_event_name": "SessionEnd"'*) ended=1 ;;
             *'"hook_event_name"'*)
                 hook_fault "agent-state off: the payload names an event other than SessionEnd, so it wrote no state"
-                exit 0 ;;
+                exit 1 ;;
             *) ended=1 ;;
         esac
     fi

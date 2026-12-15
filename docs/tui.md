@@ -3394,8 +3394,10 @@ note.
   it is installed. SessionEnd's `off` stays until S3g-2.
 - `agent-state off` serves SessionEnd alone. By the rule of a verb that serves one event (#320,
   #2119), a payload that names no event is a SessionEnd's, and one that names another event is
-  said through `hook_fault` and writes nothing. Before, a payload that named no SessionEnd was
-  SessionStart's off.
+  said through `hook_fault`, writes nothing and exits 1. Before, a payload that named no
+  SessionEnd was SessionStart's off. So a settings.json that still holds the retired SessionStart
+  line gets a hook error that blocks nothing on each session start, until `install.sh --hooks`
+  strips the line. S3g-2 retires `off` whole, and the line is then silent, as each retired word is.
 - The pin row in tui/tests/panestate.rs holds the own part against agent-state notify's idle call,
   the last shell verb that writes it.
 - The hook ABI stays 8. `--json` and `--rows` are unchanged.

@@ -33638,11 +33638,15 @@ sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"
 sc_endp "{\"session_id\":\"$SCU1\",\"reason\":\"other\"}"
 is "#2112: off's payload that names no event is a SessionEnd's: the dir comes back" \
     "$SCD/w::|" "$(sc_all)|$(cat "$SCF/shown")"
-sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"
-sc_endp "{\"session_id\":\"$SCU1\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}"
-is "#2112: off's payload of another event writes nothing, and the client is told" \
-    "$SCD/a:$SCD/a:=$SCD/w|$sc_say the payload names an event other than SessionEnd, so it wrote no state" \
-    "$(sc_all)|$(cat "$SCF/shown")"
+# The retired SessionStart off line, still in a settings.json that install.sh --hooks has not
+# rewritten, sends off a SessionStart: a hook error on each session start until it does (#2112).
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; tmux set-option -p -t "$SCP" @panestate running
+sc_o=$(sc_endp "{\"session_id\":\"$SCU1\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}" 2>&1)
+sc_rc=$?
+is "#2112: the retired SessionStart off line exits 1, prints nothing, writes nothing, and the client is told" \
+    "1||running|$SCD/a:$SCD/a:=$SCD/w|$sc_say the payload names an event other than SessionEnd, so it wrote no state" \
+    "$sc_rc|$sc_o|$(tmux show-option -pqv -t "$SCP" @panestate)|$(sc_all)|$(cat "$SCF/shown")"
+unset sc_o sc_rc; tmux set-option -pu -t "$SCP" @panestate
 rm -rf "$SCF"; unset -f sc_endf sc_endp sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call. A prompt makes two tmux calls wherever
 # it is: the dispatcher's one read, of the switches and the pane reads, and its one write, of the
