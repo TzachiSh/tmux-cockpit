@@ -1157,7 +1157,10 @@ fn a_session_resumed_under_the_id_its_pane_held_is_saved_with_its_folder_and_com
         .env("TMUX_PANE", &claude)
         // a pane's TMUX, which the verb needs to write (#2069): COCKPIT_TMUX's -L picks the server
         .env("TMUX", "/zz/default,1,0")
-        .env_remove("CLAUDE_CONFIG_DIR")
+        // the resumed claude's own config dir, which a SessionStart's off records with the pane's
+        // own part (#194, #2112), as the hook of a claude on that account sees it
+        .env("CLAUDE_CONFIG_DIR", &acct_s)
+        .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
         .env_remove("COCKPIT_READONLY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

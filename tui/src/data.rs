@@ -1954,7 +1954,7 @@ fn row_options(f: &[&str]) -> Candidates {
 
 /// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (22) and
 /// @cockpit_cfg_unseen (23), for a pane whose hooks recorded them: one @panestate (4) marks, or,
-/// with @panestate unset as agent-state leaves it for `off` (SessionStart, SessionEnd,
+/// with @panestate unset as the hooks leave it for `off` (SessionStart, SessionEnd,
 /// idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs (3, 4 and 7,
 /// [`session_runs`], #2013, #2039). Each row here passed [`row_pane`], whose agent test is the
 /// rule's own, @panestate set, an agentish command or an agent in the process tree, so the rule is
@@ -2005,7 +2005,7 @@ fn cfg_unseen(mark: &str) -> bool {
 /// (@cockpit_session), the hooks' mark `unseen` (@cockpit_cfg_unseen) and the dir they recorded,
 /// `cfg` (@cockpit_cfg, empty for Claude Code's default). That is `cfg` when the pane holds a
 /// session id ([`crate::board::is_session_id`], #2039) and the dir is not marked unseen, else
-/// `None`. The test is not @panestate: agent-state unsets it for `off` (SessionStart, SessionEnd,
+/// `None`. The test is not @panestate: the hooks unset it for `off` (SessionStart, SessionEnd,
 /// idle_prompt), `interrupted` and `input-ended`, while the dir stays the session's. The layout
 /// save's ([`LayoutPane::cfg`]) and the board's `o` (`resume::pane_words`).
 pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Option<&'a str> {

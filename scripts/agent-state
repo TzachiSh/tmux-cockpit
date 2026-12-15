@@ -35,7 +35,8 @@
 #                                          @cockpit_layout_bump, a layout save a second later
 #                                          (#1691); cockpit-tui's hook does it (#1624), and
 #                                          its SessionStart or prompt wakes the board's poller,
-#                                          in a pane or not, and a prompt writes running (#2112)
+#                                          in a pane or not, a SessionStart of startup, resume
+#                                          or clear writes off, and a prompt running (#2112)
 #          agent-state recount [pane-id]   the pane's window, session and fleet summaries, after
 #                                          its review mark changes: cockpit-tui state recount
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
@@ -108,7 +109,8 @@ lib_fault() {
 # CwdChanged carry its cwd, the tree the board shows (#312). cockpit-tui's hook checks each value
 # and saves it, through hook_run, with the pane in TMUX_PANE: the session plugin under the
 # dispatcher (tui/src/hook/plugins/session.rs, #1624, #2112). UserPromptSubmit also starts the
-# pane's turn: the pane-state plugin writes running, after the held count is unset (#1561), so
+# pane's turn: the pane-state plugin writes running, after the held count is unset (#1561), and
+# a SessionStart of startup, resume or clear ends the last session's state with off (#157), so
 # session's lost words name the state too. Stop's sub-reconcile saves
 # the id alone by the same rule. It shares the sub verbs' path, before the pane checks below, so an
 # agent-view worker, which has no pane, reaches the dispatcher too: its start and its prompt wake
@@ -521,11 +523,11 @@ esac
 # With -q only that set is lost. A cut on @panestate's own name keeps the old state, until the
 # pane's next event.
 if [ "$state" = off ]; then
-    # No early exit when already clear: a fresh agent's SessionStart must still light its ○ dot.
+    # No early exit when already clear: the sums and the wake still run.
     body="if -F -t $pane '#{?$cur,0,1}' {} { set-option -pu -t $pane @panestate }"
     # An ended session takes its review marks with it; an idle one keeps them. And its subagent
-    # count (#313) and @cockpit_bg (#1561): SessionStart's off is a new process, which runs
-    # none. Not at idle: the lead idles while its subagents work, and a report-back's
+    # count (#313) and @cockpit_bg (#1561): the next session is a new process, which runs none.
+    # Not at idle: the lead idles while its subagents work, and a report-back's
     # UserPromptSubmit leaves the others.
     # The rest of the record stays (#2073), but for the account mod's bill and marks, which a
     # SessionEnd that ends claude unsets (below, #1817). After a SessionEnd that ends claude, the
@@ -536,10 +538,9 @@ if [ "$state" = off ]; then
     # writes @cockpit_cfg (which the poller reads meanwhile, #194) and @cockpit_cfg_unseen, and its
     # status line writes @panestate_ctx, @panestate_rl and @cockpit_title (#2091). #1312 keeps
     # @cockpit_review_err. data::CLAUDE_RECORD is the restart's list. A forget
-    # here could race a new session's writes. At SessionStart it would unset the @cockpit_cfg that
-    # unmark sets first in this call, and agent-state session's writes have no order against it:
-    # "its matching hooks run in parallel" (https://code.claude.com/docs/en/hooks). A SessionEnd for
-    # clear or resume has that session right behind it (below).
+    # here could race a new session's writes: a SessionEnd for clear or resume has that session
+    # right behind it (below), and "its matching hooks run in parallel"
+    # (https://code.claude.com/docs/en/hooks).
     [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs ; set-option -pqu -t $pane @cockpit_bg"
 else
     body="set-option -pq -t $pane @panestate $state"
@@ -579,15 +580,25 @@ esac
 # second: the session itself, sent to the background with the left arrow (no hook says so).
 # Set when the pane has none (with any bind it had), refreshed with each state change, inside
 # `when`. The session's end (SessionEnd runs `off`) takes it away: the pane may show a job
-# next. The event is read from the payload, a builtin read capped at 4 KB. Without a builtin
-# clock the value is one that no job starts after.
+# next. Without a builtin clock the value is one that no job starts after.
+# off serves SessionEnd alone since SessionStart's moved into cockpit-tui's hook (#2112). By the
+# rule of a verb that serves one event (#320, #2119), a payload that names no event is a
+# SessionEnd, and one that names another event, as a retired SessionStart line's does, is said,
+# writes nothing and exits 1, which Claude Code shows as a hook error that blocks nothing
+# (lib/claudedir.sh's retired names that line, and install.sh --hooks strips it). The event is read from the
+# payload, a builtin read capped at 4 KB.
 fgown="" ended="" payload="" fgnow=""
 if [ -z "$view" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
     fgown=1
-    if [ "${1:-off}" = off ] && [ ! -t 0 ]; then
-        IFS= read -r -t 2 -n 4096 payload 2>/dev/null
-        case "$payload" in *'"hook_event_name":"SessionEnd"'*|*'"hook_event_name": "SessionEnd"'*)
-            ended=1 ;; esac
+    if [ "${1:-off}" = off ]; then
+        [ -t 0 ] || IFS= read -r -t 2 -n 4096 payload 2>/dev/null
+        case "$payload" in
+            *'"hook_event_name":"SessionEnd"'*|*'"hook_event_name": "SessionEnd"'*) ended=1 ;;
+            *'"hook_event_name"'*)
+                hook_fault "agent-state off: the payload names an event other than SessionEnd, so it wrote no state"
+                exit 1 ;;
+            *) ended=1 ;;
+        esac
     fi
     fgnow=${EPOCHSECONDS:-}
     [ -n "$fgnow" ] || printf -v fgnow '%(%s)T' -1 2>/dev/null
@@ -650,8 +661,8 @@ fi
 # what the hooks and the agent set goes, a dir set by hand before the agent started stays.
 # @cockpit_cwd, the folder's name the hook published from it (#2116) and the record go with it,
 # in this same call. A recorded dir comes back after it, through cockpit-tui's workdir --set
-# (below, #2118), with its own name. Only at SessionEnd, read from the payload: `off` also runs
-# at SessionStart. Not when the reason is clear or resume: a new
+# (below, #2118), with its own name. Only at SessionEnd: `off` also runs at idle, through
+# notify. Not when the reason is clear or resume: a new
 # session follows in this pane at once, and nothing makes this hook finish before that
 # session's first hook writes, so a restore could land after it. The reasons are clear, resume,
 # logout, prompt_input_exit and other (https://code.claude.com/docs/en/hooks, SessionEnd).

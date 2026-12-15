@@ -3036,7 +3036,7 @@ fn the_tile_names_the_account_its_hooks_saw() {
     assert!(foot.contains(" 2 · opus · 84k "), "{foot}");
 }
 
-/// #2013: agent-state unsets @panestate (field 4) for `off` (SessionStart, SessionEnd,
+/// #2013: the hooks unset @panestate (field 4) for `off` (SessionStart, SessionEnd,
 /// idle_prompt), `interrupted` and `input-ended` while the claude runs on. A pane that runs claude,
 /// by its name or its version title, and holds a session id (field 7) is named the account its
 /// hooks saw all the same.

@@ -78,7 +78,7 @@ fn panes() -> Result<String, &'static str> {
 /// "a session runs", as (pane, id): it holds a session id in `@cockpit_session` and its command is
 /// Claude Code's, an agent's by its `@panestate` or its command (#2050). A pane whose claude ended
 /// and that runs codex runs none (#2039). A claude the agent list leaves out runs one while its
-/// hooks mark the pane, but SessionStart and idle run `agent-state off`, so such a claude (the one
+/// hooks mark the pane, but SessionStart and idle unset its `@panestate`, so such a claude (the one
 /// `o` just opened, too) often runs none here. No process tree, which the board reads: a live
 /// claude under a foreground editor is not seen here.
 fn live_rows(out: &str) -> impl Iterator<Item = (&str, &str)> {

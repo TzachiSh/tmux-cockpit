@@ -3379,6 +3379,29 @@ note.
   the state. `lib/hook.sh`'s `read_stop` and `subs_count` stay for review-gate until S4.
 - The hook ABI stays 8. `--json` and `--rows` are unchanged.
 
+### Contract changes for SessionStart's off (#2112)
+
+- SessionStart's `session` runs the pane-state plugin too, which in a tmux pane plans `Req::Off`
+  for a `source` of `startup`, `resume` or `clear`, the matcher of the line it takes over (#157):
+  the pane's own part, then off's guard with `@panestate`, the review mark and spool, both counts,
+  the stamp and the ask dropped, and `@cockpit_fg` refreshed. It rides the session plugin's
+  writes in the one tmux call after the one read, where agent-state off ran as a process of its own
+  beside session's, with no order between them. A fork, a compact, another source or none plans
+  nothing. A request `off` (`cockpit-tui state off %N`) is unchanged: it carries no own part.
+- `examples/claude-hooks.json` drops SessionStart's `agent-state off` line, and that line is
+  retired under SessionStart: `install.sh --hooks` strips it, whatever its matcher, so the rule
+  that replaced an off line of another matcher goes, and `--check` and the load hint name it while
+  it is installed. SessionEnd's `off` stays until S3g-2.
+- `agent-state off` serves SessionEnd alone. By the rule of a verb that serves one event (#320,
+  #2119), a payload that names no event is a SessionEnd's, and one that names another event is
+  said through `hook_fault`, writes nothing and exits 1. Before, a payload that named no
+  SessionEnd was SessionStart's off. So a settings.json that still holds the retired SessionStart
+  line gets a hook error that blocks nothing on each session start, until `install.sh --hooks`
+  strips the line. S3g-2 retires `off` whole, and the line is then silent, as each retired word is.
+- The pin row in tui/tests/panestate.rs holds the own part against agent-state notify's idle call,
+  the last shell verb that writes it.
+- The hook ABI stays 8. `--json` and `--rows` are unchanged.
+
 ### Contract changes for the pane's own part on a dispatched state (#2112)
 
 - pane-state's state call for the hook's own pane, on UserPromptSubmit and SubagentStart, carries
@@ -3389,9 +3412,8 @@ note.
   moved those events' state calls out of agent-state without it, so a prompt with no tool call
   after it left `@cockpit_fg` stale and the agent view's mark in place.
 - TeammateIdle's wake still writes none of it, as #2399 ruled.
-- `tui/tests/panestate.rs` holds `own_call` byte for byte equal to agent-state's call from the
-  pane's own session, off with no payload since the failed tool's running moved (#2112), until S3
-  moves the last hook verb that writes it.
+- `tui/tests/panestate.rs` holds the own part byte for byte equal to agent-state's from the pane's
+  own session, notify's idle call since SessionStart's off moved (#2112), until S3h moves notify.
 - A `CLAUDE_CONFIG_DIR` that is not UTF-8 counts as a dir that cannot be recorded, as no tmux
   argument here carries it, and `CFG_BAD` says so. agent-state records its bytes, a known difference
   tracked in #2401.
@@ -3716,13 +3738,13 @@ note.
   as one argument. In auto mode `accounts auto-all` refuses one that names no account, with
   `accounts auto-all <word>: account <word> is not listed ...` in the log (`data::agents_on`), and
   exits 1.
-- agent-state's `done` and `error`, from the pane's own claude (`TMUX_PANE` is the pane, not the
-  poller and not an agent view), end their one tmux call with `if-shell -F -t %N
-  '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec #{@cockpit_state_cmd}
-  account-auto %N\""`, with ` limit` after a StopFailure whose `error` is `rate_limit`. A failed
-  tool's `error` is `running` by then, and a subagent's StopFailure writes nothing (#1704), so
-  neither runs it. A done that holds the pane for a background subagent, shell, monitor or
-  workflow task (#1561) writes no state and runs nothing.
+- cockpit-tui's hook, for a Stop's `done` and a StopFailure's `error` from the pane's own claude
+  (`TMUX_PANE` is the pane, not the poller and not an agent view), ends its one tmux call with
+  `if-shell -F -t %N '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec
+  #{@cockpit_state_cmd} account-auto %N\""`, with ` limit` after a StopFailure whose `error` is
+  `rate_limit` (`panestate::auto_part`, #2417, #2418). A failed tool's `error` is `running`, and a
+  subagent's StopFailure writes nothing (#1704), so neither runs it. A Stop that holds the pane for
+  a background subagent, shell, monitor or workflow task (#1561) writes no state and runs nothing.
 - `cockpit-tui accounts auto-all <name>` reads `@cockpit_switch` by the same rule. Unset or `key`,
   it exits 0 and asks tmux for nothing more. On `auto` it runs the per-pane move above on each
   pane the board names account `<name>` for (`data::agents_on`), in tmux's order: a busy pane's
@@ -5457,7 +5479,7 @@ on top.
     hooks recorded for its session when the pane holds a session id and they did not mark the
     dir `@cockpit_cfg_unseen`, as they do for a dir with a control character
     (docs/states-and-hooks.md). Otherwise `config` is `null` (`data::session_cfg`, #2003).
-    `@panestate` is not the test: `agent-state` unsets it for `off` (SessionStart,
+    `@panestate` is not the test: the hooks unset it for `off` (SessionStart,
     SessionEnd, idle_prompt), `interrupted` and `input-ended`, while the dir stays the
     session's. An unknown account is never saved as the default. Its `run` is
     `{"claude": {"session", "config", "dir", "args", "args_fault", "left_out"}}`. `dir` is

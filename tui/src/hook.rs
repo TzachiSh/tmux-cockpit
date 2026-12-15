@@ -116,7 +116,8 @@ pub enum Verb {
     /// #1561, #2112). Its payload is read whole, within [`input::STOP_WAIT`] ([`input::bounds`], #743).
     SubReconcile,
     /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
-    /// folder and transcript as the pane's options (#1624, #2112).
+    /// folder and transcript as the pane's options (#1624, #2112), and in a pane a SessionStart's
+    /// off and a prompt's running.
     Session,
     /// PreToolUse: running on the pane, with its own part, and a waiting ask with a key ends only on
     /// a call of the agent that asked (#1403, #2112).

@@ -830,8 +830,8 @@ if [ "$hooks" -eq 1 ]; then
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "".
-    # Cockpit entries that change shape across versions are replaced (anchored): review-gate
-    # and a SessionStart `agent-state off`. A line a release took out of the example, ours_jq's
+    # Cockpit's review-gate entry, which changed shape across versions, is replaced (anchored).
+    # A line a release took out of the example, ours_jq's
     # retired($e) under its own event, is stripped, and the user's own hooks on that event stay
     # (#2112).
     # review-gate stays the last shipped Stop entry: --hooks strips and re-appends it, so a new Stop hook goes before it.
@@ -858,11 +858,8 @@ if [ "$hooks" -eq 1 ]; then
         def norm: if type == "object" then . + {matcher: (.matcher // "")} else . end;
         .[0].hooks as $mine | .[1] as $theirs
         | (.[0].statusLine // error("examples/claude-hooks.json holds no statusLine")) as $line
-        | ([$mine.SessionStart[]? | select(any(.hooks[]?; ours("/scripts/agent-state off$"))) | .matcher // ""] | first) as $offm
         | ($theirs.hooks // {} | with_entries(.key as $k | .value |=
-            (map(if $k == "SessionStart" and $offm != null and (.matcher // "") != $offm
-                 then .hooks |= map(select(ours("/scripts/agent-state off$") | not)) else . end)
-             | map(.hooks |= map(select(ours("/scripts/review-gate$") | not)))
+            (map(.hooks |= map(select(ours("/scripts/review-gate$") | not)))
              | map(.hooks |= map(select([retired($k)?] != [true])))
              | map(select((.hooks | length) > 0))))) as $h
         | $theirs + { hooks: (
