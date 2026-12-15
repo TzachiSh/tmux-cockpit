@@ -2202,10 +2202,12 @@ fi
 
 echo "== realistic hook sequences =="
 if need_tmux "hook sequences"; then :; else
-# running has no pane argument since #2112, PreToolUse's and PostToolUse's being cockpit-tui's:
-# the request writes the same state.
+# running and needs-input have no pane argument since #2112, PreToolUse's, PostToolUse's and
+# PermissionRequest's being cockpit-tui's: the request writes the same state.
 seq_() { tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
-    for x in "$@"; do case $x in running) st request running "$PANE" ;; *) st "$x" "$PANE" ;; esac; done
+    for x in "$@"; do
+        case $x in running|needs-input) st request "$x" "$PANE" ;; *) st "$x" "$PANE" ;; esac
+    done
     sv
 }
 # error is a failed turn's (StopFailure, #1331), and a later done does not clear it. A
@@ -35524,17 +35526,20 @@ printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error
     > "$CQD/fail.json"
 cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
 printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
-# <state> <pane> <stdin> [config dir]: agent-state as that pane's own hook, on the cut server.
+# <state> <pane> <stdin> [config dir] [TMUX]: agent-state as that pane's own hook, on the cut
+# server. needs-input is cockpit-tui's hook since #2112, which plans nothing out of a tmux pane, so
+# its run gives TMUX. The hook reaches tmux through PATH, so the shim still names the cut server.
 cqhook() {
     local e=(env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX)
     [ -z "${4:-}" ] || e+=("CLAUDE_CONFIG_DIR=$4")
+    [ -z "${5:-}" ] || e+=("TMUX=$5")
     "${e[@]}" TMUX_PANE="$2" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" "$1" "$2" \
         < "$3" >/dev/null 2>&1
 }
 cqA() { cqhook error "$CQP" "$CQD/fail.json" "$CQD/cfg"; }
 cqB() { cqhook off "$CQP" "$CQD/end.json" "$CQD/cfg"$'\001'; }
 cqC() { cqhook off "$CQP" "$CQD/end.json"; }
-cqD() { cqhook needs-input "$CQP" "$CQD/ask.json"; }
+cqD() { cqhook needs-input "$CQP" "$CQD/ask.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key>: the pane as each run finds it, and the swapped
 # formats.
 cqreset() {
@@ -36594,7 +36599,9 @@ twi() {                       # [env...]: one TeammateIdle through sub-idle on $
 }
 twi_seq() {                   # <states...>: the pane cleared, each state set, then the idle
     tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
-    for x in "$@"; do case $x in running) st request running "$PANE" ;; *) st "$x" "$PANE" ;; esac; done
+    for x in "$@"; do
+        case $x in running|needs-input) st request "$x" "$PANE" ;; *) st "$x" "$PANE" ;; esac
+    done
     twi >/dev/null; sv
 }
 is "#2112: a teammate idling wakes a finished lead" "running" "$(twi_seq running done)"
