@@ -4860,12 +4860,14 @@ is "#1658: the list of a session whose pane runs no agent counts for nothing" "p
 rm -f -- "$OWDIR/f"
 is "#1658: a file another session holds is nobody's once it is deleted" "pending" \
     "$(ow_stop "$OWA" "$OWU1")"
-# SessionEnd: the session's list goes, and so does a list nobody wrote for 7 days.
-: > "$OWL/$OWU1"; : > "$OWL/old"; touch -d '8 days ago' "$OWL/old"
+# SessionEnd: the session's list goes, and so does a list nobody wrote for 7 days. The lists go
+# only into the folder the writes plugin made: a board that made none fails the row on its own
+# figure, with no error of the shell's.
+if [ -d "$OWL" ]; then : > "$OWL/$OWU1"; : > "$OWL/old"; touch -d '8 days ago' "$OWL/old"; fi
 printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"exit"}\n' "$OWU2" > "$OWP"
 ow "$OWB" "$DIR/scripts/agent-state" sub-end
 is "#1658: SessionEnd drops its session's list and the lists past 7 days, and nothing else" \
-    "$OWU1" "$(ls "$OWL")"
+    "$OWU1" "$(if [ -d "$OWL" ]; then ls "$OWL"; else echo "no writes folder"; fi)"
 # A native install's claude renames itself to its version, which no agent glob names:
 # version_cmd is what tells its pane runs an agent.
 git -C "$OWDIR" checkout -q -- f
@@ -37475,8 +37477,8 @@ done
 rm -rf "$TSD/state"
 ts post-tool "$(tsstop tm1 t0sm6hcnt in_process_teammate "$(tsrep x 1000)")" >/dev/null
 is "a teammate's TaskStop keeps a description of 1000 units in its kill-tm row (#1466)" \
-    "kill-tm tm1 whole" "$(cut -f2,3 "$TSLOG" | tr '\t' ' ') $(
-        [ "$(cut -f4 "$TSLOG")" = "$(tsrep x 1000)" ] && echo whole || echo changed)"
+    "kill-tm tm1 whole" "$(if [ -f "$TSLOG" ]; then printf '%s %s' "$(cut -f2,3 "$TSLOG" | tr '\t' ' ')" \
+        "$([ "$(cut -f4 "$TSLOG")" = "$(tsrep x 1000)" ] && echo whole || echo changed)"; else echo "no log"; fi)"
 # #1472: the set is a part of the array, so the array's 64 KB bound bounds it too, and no
 # bound of its own refuses a set the board reads.
 TSCJK=$(tsrep $'\xe4\xb8\xad' 1000)
