@@ -1077,10 +1077,11 @@ mod tests {
             Req::SubagentStart,
             Req::PreTool(Caller::Main),
             Req::PostTool(Caller::Main, "Edit".into()),
+            Req::Asked(None),
         ] {
             assert!(owns(&r), "{r:?}");
         }
-        for r in [Req::Wake, Req::Running, Req::Done, Req::Off] {
+        for r in [Req::Wake, Req::Running, Req::NeedsInput, Req::Done, Req::Off] {
             assert!(!owns(&r), "{r:?}");
         }
     }
