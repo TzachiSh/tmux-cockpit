@@ -33497,8 +33497,9 @@ sc_rec() { tmux show-option -pqv -t "$SCP" @cockpit_dir_before; }
 sc_all() { echo "$(sc_dir):$(sc_cwd):$(sc_rec)"; }
 sc_hand() { tmux set-option -p -t "$SCP" @cockpit_dir "$1"; }
 sc_end() {                    # [reason]  SessionEnd, as wired: sub-end, its pane its own
+    # TMUX too: the hook writes only in a tmux pane (#2069)
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' "$SCU1" \
-        "${1:-other}" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
+        "${1:-other}" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SCTM" \
         "$DIR/scripts/agent-state" sub-end; }
 sc_clear; sc "$SCD/a"
 is "the first hook records the dir it found, an empty one as =" "$SCD/a:$SCD/a:=" "$(sc_all)"
@@ -33620,17 +33621,18 @@ is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the
     "::||$sc_say \"$SCD/rm\" $sc_no$sc_back" \
     "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")"
 # A board older than the plugin, or one on an older hook ABI, puts no dir back at SessionEnd: the
-# pane's own hook stops at the launch gate, where hook_run says why, and the folder, the cwd and
-# the record stay as they were (#2112). Each run asks the board's version once (#2155).
-sc_say_l="display-message -d 0 -l tmux-cockpit: cockpit-tui hook launch exited 3;"
+# sub verb's hook asks the launch gate itself, so hook_run says why under sub-end's name, and the
+# folder, the cwd and the record stay as they were (#2112). Each run asks the board's version once
+# (#2155).
+sc_say_e="display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-end exited 3;"
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/tui"
 is "#2118: SessionEnd with a board older than the plugin puts no dir back, and says so" \
-    "$SCD/a:$SCD/a:=$SCD/w|$sc_say_l $sc_stale|1,0" "$(sc_all)|$(cat "$SCF/shown")|$(sc_board)"
+    "$SCD/a:$SCD/a:=$SCD/w|$sc_say_e $sc_stale|1,0" "$(sc_all)|$(cat "$SCF/shown")|$(sc_board)"
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/old"
 is "#2118: SessionEnd with a board on an older hook ABI puts no dir back, and says run make tui" \
-    "$SCD/a:$SCD/a:=$SCD/w|$sc_say_l $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")|1,0" \
+    "$SCD/a:$SCD/a:=$SCD/w|$sc_say_e $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")|1,0" \
     "$(sc_all)|$(cat "$SCF/shown")|$(sc_board)"
-unset sc_say_l
+unset sc_say_e
 # #2155: each run asks the board's version once, and stale_fix reads that answer: one --version
 # where a second ask made two.
 : > "$SCF/calls"
@@ -33732,7 +33734,7 @@ unset sc_cut_got
 rm -rf "$SCKD"
 is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
-        TMUX_PANE=%999999 "$DIR/scripts/agent-state" sub-end 2>&1; echo "$?:")"
+        TMUX_PANE=%999999 TMUX="$SCTM" "$DIR/scripts/agent-state" sub-end 2>&1; echo "$?:")"
 # #1691: @cockpit_resume_dir, the folder the session started in, where a restore resumes it.
 # Written with a new id, and by a SessionStart that launched claude (#2077, tui/tests/hook.rs),
 # so a cd later leaves it, and a new id drops the old one first.
