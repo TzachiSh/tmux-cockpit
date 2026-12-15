@@ -65,8 +65,7 @@ timer.
 | `UserPromptSubmit` | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` (see [Subagent count](#subagent-count), #2112) |
 | `CwdChanged` | `session` — saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input` — `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
-| `PostToolUse` | `running`; over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` it also adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](review.md#review-the-agents-changes), #1658) |
-| `PostToolUse` (matcher `TaskStop`) | `sub-taskstop` — records the stopped agent in the subagent log, since a TaskStop mid-turn fires no `SubagentStop` for a plain agent (see [Subagent event log](#subagent-event-log)); no pane state |
+| `PostToolUse` | `post-tool` — cockpit-tui's hook: its pane-state plugin writes `running` with the pane's own part; over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` its writes plugin adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](review.md#review-the-agents-changes), #1658), and a Write past the hook's 256 KB input bound still names its file, which comes before the content. On `TaskStop` its subagent-log plugin records the stopped agent in the subagent log, since a TaskStop mid-turn fires no `SubagentStop` for a plain agent (see [Subagent event log](#subagent-event-log), #2112). `install.sh --hooks` strips the retired `running` and `sub-taskstop` lines |
 | `PostToolUseFailure` | `running`, as `PostToolUse`: a tool's failure is not the turn's (#1331). So a routine non-zero Bash exit as a turn's last tool call ends the turn `done`, and an approved command that fails answers its ask (#1341). It runs `agent-state error`, as `StopFailure` does, and the payload's `hook_event_name` tells the two apart. Not when `is_interrupt` is true: a tool stopped with Esc writes nothing (#1330). Only the payload's first 4 KB is read: an `is_interrupt` past it, behind a large `tool_input`, is not seen, and the pane goes `running` (#1334). Over an ask with a key it ends the ask only as `PostToolUse` does (#1403) |
 | `SubagentStart` | `sub-start` — appends the event to the session's subagent log (see [Subagent event log](#subagent-event-log)). In a tmux pane its pane-state plugin also writes `running`, but never over an ask with a key: an Agent call beside the ask fires it while the ask waits (#1403, #2112) |
 | `SubagentStop` | `sub-stop` — the same log; no pane state (see [Deliberately unwired](#deliberately-unwired)) |
@@ -90,15 +89,16 @@ leaves no `✕`. The poller's writes and `cockpit-event`'s requests (`tui/src/pa
 #2112) read no payload and load neither.
 
 The other verbs say a lib that fails to load the same way, through `hook_fault` (#2053). The
-`sub-*` verbs and `session` say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own
+`sub-*` verbs, `session`, `pre-tool` and `post-tool` say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own
 pane for `lib/tui.sh`. `notify` and the sweep say it for
 `lib/hook.sh`, and the sweep
 still exits with its own status. The sweep runs on each window or pane change, and the pane check
 on every hook, so the message comes back each time until the install is fixed, as
 `hook_run`'s does. Some loads stay unsaid. `lib/fmt.sh` holds `hook_fault`, and
-`cockpit.tmux`'s own load stops on it. The `running` hooks' loads stay unsaid (#2051), and
-`done`'s fails open to `done` (#320). The scrub note's `lib/hook.sh` runs on every `running`,
-`done` and `off` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
+`cockpit.tmux`'s own load stops on it, and `done`'s fails open to `done` (#320). The tool
+calls' loads, unsaid while agent-state's running wrote their state (#2051), are said since
+`pre-tool` and `post-tool` took it over (#2112). The scrub note's `lib/hook.sh` runs on each
+state agent-state writes on its own pane, such as `done` and `off`, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
 In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the
@@ -457,8 +457,8 @@ trace file past 1 MiB moves to its name with `.1` added, and `sub-end` deletes t
 unwritten for 7 days. With `@cockpit_plugin_subagent-log` `off` or `observe` the log is not
 written (docs/configuration.md, Plugin switches).
 
-Two more rows say how an agent ended (#403), from `PostToolUse` with the matcher `TaskStop`
-(`sub-taskstop`), and a file beside the log from `Stop` (`sub-reconcile`):
+Two more rows say how an agent ended (#403), from `PostToolUse` on `TaskStop` (`post-tool`'s
+subagent-log plugin, #2112), and a file beside the log from `Stop` (`sub-reconcile`):
 
 | row | written when |
 |-----|--------------|
@@ -528,8 +528,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   pretty-printed (#2340), for 2 s and 256 KB at most, and the hook always exits 0. A
   `cockpit-tui` that cannot run the verb (missing, or older than the scripts) writes nothing,
   and the hook says so on the client on each call in tmux.
-- **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
-  (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check`'s `hooks` row warns
+- **Install.** The entries come with `install.sh --hooks`; an update needs it rerun
+  (the TaskStop row and `sub-reconcile` came with #403), and `install.sh --check`'s `hooks` row warns
   when any is missing. It names, sorted, each event of examples/claude-hooks.json that lacks one of
   its (event, command) pairs ("none for: Stop", "re-run install.sh --hooks"), and a checkout
   without that file, or with one that is not a sound hooks file, is a fail row that names it. A

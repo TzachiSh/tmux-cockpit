@@ -9,9 +9,9 @@
     "",
     "SubagentStart, SubagentStop, TeammateIdle and SessionEnd also run agent-state sub-*:",
     "they append to a per-session log under $XDG_STATE_HOME/tmux-cockpit/subs/, which the",
-    "board's subagent tree reads (#361). They set no pane state. PostToolUse with the",
-    "matcher TaskStop (sub-taskstop) and the 2nd Stop entry (sub-reconcile) add a TaskStop",
-    "mid-turn, which fires no SubagentStop, and the set still in flight at a turn's end (#403).",
+    "board's subagent tree reads (#361). They set no pane state. PostToolUse's post-tool on a",
+    "TaskStop and the 2nd Stop entry (sub-reconcile) add a TaskStop mid-turn, which fires no",
+    "SubagentStop, and the set still in flight at a turn's end (#403).",
     "Rerun install.sh --hooks after an update to get them.",
     "",
     "TeammateIdle -> sub-idle also lifts a finished lead to running: an idle teammate's",
@@ -23,7 +23,9 @@
     "transcript_path in pane options, so the transcript reader is right from turn 1.",
     "They and CwdChanged also save the payload's cwd as @cockpit_dir, the tree the",
     "board reads, when the agent moved or a new session began (#312).",
-    "PreToolUse runs before the permission prompt, so PostToolUse clears needs-input.",
+    "PreToolUse runs before the permission prompt, so PostToolUse clears needs-input. Both",
+    "write the pane's state in cockpit-tui's hook, and PostToolUse's post-tool also lists a",
+    "file tool's file for the shared-checkout ◆ (#1658, #2112).",
     "",
     "Stop also runs review-gate: it flags an unreviewed diff (◆), hands over a queued",
     "review, and caps a /goal rewake chain at @cockpit_rewake_cap. It never waits",
@@ -64,8 +66,7 @@
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state pre-tool" } ] }
     ],
     "PostToolUse": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state running" } ] },
-      { "matcher": "TaskStop", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-taskstop" } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state post-tool" } ] }
     ],
     "PostToolUseFailure": [
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state error" } ] }

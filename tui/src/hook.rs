@@ -1,11 +1,11 @@
 //! The Claude Code hooks' verbs (epic #1618). `hook_run` in `scripts/lib/tui.sh`, the thin entry,
 //! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far
-//! are agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), its `pre-tool`,
-//! PreToolUse's running (#2112), agent-context's
-//! `acct-note`, which keeps each account's newest reading (#1603), the session's id, folder and
-//! transcript as pane options: agent-state's `session` and, for Stop's id, `sub-reconcile`
-//! ([`session`], #1624), and `launch`, which agent-state, review-gate and agent-context run before
-//! they write on the pane (#1992, #2091). `--abi` alone is what the config load asks.
+//! are agent-state's five `sub-*`, the subagent log's writers (#1621, [`subs`]), its `pre-tool`
+//! and `post-tool`, PreToolUse's and PostToolUse's running (#2112), agent-context's `acct-note`,
+//! which keeps each account's newest reading (#1603), the session's id, folder and transcript as
+//! pane options: agent-state's `session` and, for Stop's id, `sub-reconcile` ([`session`], #1624),
+//! and `launch`, which agent-state, review-gate and agent-context run before they write on the pane
+//! (#1992, #2091). `--abi` alone is what the config load asks.
 //!
 //! Every verb but `acct-note` first asks how the claude above the hook was started (`gate`): a
 //! nested claude's hook does nothing and exits 4 (#1750, #1992).
@@ -17,25 +17,24 @@
 //! 0 whatever it returns, and this side never offers it a 2. Nothing goes to stdout but `--abi`'s
 //! number.
 //!
-//! A verb runs in four steps: [`input`] reads the payload under its bounds,
-//! [`mod@env`] reads the environment once, the writes are planned with no IO, and [`apply`] makes
-//! them, the only file writes. A `sub-*` verb's payload, and `pre-tool`'s, is typed for its verb
-//! first ([`event`], #2119), and one that names another event fails there, before any write. `session`'s payload
-//! is typed by the event it names, and one that names none of its three events fails the same way
-//! (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's, `pre-tool`'s and `session`'s, to
-//! each
-//! plugin that holds a grant for its event ([`plugins`]) and keeps the writes and pane writes each
-//! grant allows, unless a plugin's `@cockpit_plugin_<name>` turns it off or has it observe
-//! ([`plugin::Switch`]). `sub-idle`'s TeammateIdle also runs the pane-state plugin, whose state
-//! the dispatcher sends as one guarded tmux call on the pane (#2112). A call also appends one line
-//! to the hook's `trace/` folder when `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux
-//! pane reads both with one tmux call.
+//! A verb runs in four steps: [`input`] reads the payload under its bounds, [`mod@env`] reads the
+//! environment once, the writes are planned with no IO, and [`apply`] makes them, the only file
+//! writes. A `sub-*` verb's payload, `pre-tool`'s and `post-tool`'s is typed for its verb first
+//! ([`event`], #2119), and one that names another event fails there, before any write.
+//! `session`'s payload is typed by the event it names, and one that names none of its three events
+//! fails the same way (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's, `pre-tool`'s,
+//! `post-tool`'s and `session`'s to each plugin that holds a grant for its event ([`plugins`]) and
+//! keeps the writes and pane writes each grant allows, unless a plugin's `@cockpit_plugin_<name>`
+//! turns it off or has it observe ([`plugin::Switch`]). `sub-idle`'s TeammateIdle also runs the
+//! pane-state plugin, whose state the dispatcher sends as one guarded tmux call on the pane (#2112).
+//! A call also appends one line to the hook's `trace/` folder when `@cockpit_trace` asks for it
+//! ([`trace`]). A verb in a tmux pane reads both with one tmux call.
 //! `acct-note`'s writes come from [`plan::note`], and its edge also reads the file of the pane's
 //! account, after tmux names that account. The session plugin writes tmux options,
 //! not files, by the rules [`session`] holds.
 use crate::data::{Launch, acts, options_and_reads};
 use std::io::Write;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 mod apply;
 mod dispatch;
@@ -110,8 +109,6 @@ pub enum Verb {
     /// SessionEnd: the session's subagent log, set and list of written files dropped, and those
     /// nobody wrote for 7 days.
     SubEnd,
-    /// PostToolUse on TaskStop: a `kill` or `kill-tm` row.
-    SubTaskstop,
     /// Stop: the in-flight set to the `.live` file, or a `bail` row.
     SubReconcile,
     /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
@@ -120,6 +117,9 @@ pub enum Verb {
     /// PreToolUse: running on the pane, with its own part, and a waiting ask with a key ends only on
     /// a call of the agent that asked (#1403, #2112).
     PreTool,
+    /// PostToolUse: running on the pane, with its own part, a file tool's file in the session's list
+    /// (#1658) and a TaskStop's `kill` or `kill-tm` row (#2112).
+    PostTool,
 }
 
 impl Verb {
@@ -129,10 +129,10 @@ impl Verb {
             "sub-stop" => Verb::SubStop,
             "sub-idle" => Verb::SubIdle,
             "sub-end" => Verb::SubEnd,
-            "sub-taskstop" => Verb::SubTaskstop,
             "sub-reconcile" => Verb::SubReconcile,
             "session" => Verb::Session,
             "pre-tool" => Verb::PreTool,
+            "post-tool" => Verb::PostTool,
             _ => return None,
         })
     }
@@ -162,7 +162,7 @@ impl Call {
 /// The first of the hook's folders in `root`, the state folder's `tmux-cockpit/`, that
 /// [`crate::store::present_dir`] refuses, as it words the refusal. The hook writes nothing in a
 /// refused `subs/`, `accounts/` or `trace/`, and the readers of the first two take nothing from
-/// it. `writes/` holds that rule only once #1936 moves its shell writer into the hook. The board
+/// it. `writes/` holds it too, as its writer is the hook's writes plugin (#1936). The board
 /// puts the line on its footer (#1921). None while each one is private or missing.
 pub fn refused_dir(root: &std::path::Path) -> Option<String> {
     let me = crate::store::euid();
@@ -315,17 +315,17 @@ fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Result<Vec<p
     let Some(root) = env.root() else {
         return Ok(());
     };
-    let Some(now) = clock() else {
+    let Some(now) = clock().map(|d| d.as_secs()) else {
         return Ok(());
     };
     apply::apply(&root, &ops(&root, now)?);
     Ok(())
 }
 
-/// The unix second of the call, or none for a clock before 1970. Then [`files`] writes nothing and
-/// says nothing (#2351), and a dispatched verb fails ([`dispatch::sub`]).
-fn clock() -> Option<u64> {
-    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs())
+/// The time of the call since the unix epoch, or none for a clock before 1970. Then [`files`]
+/// writes nothing and says nothing (#2351), and a dispatched verb fails ([`dispatch::sub`]).
+fn clock() -> Option<Duration> {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()
 }
 
 #[cfg(test)]

@@ -4,8 +4,8 @@
 //! Until S3 moves the last verb, these rows hold the two equal for each verb, byte for byte: the
 //! guard's wrapper, the clauses both write, the formats, their stamp, the sums and the board wake.
 //! The hook verbs keep rules of their own, which the poller does not share: error and done are
-//! sticky (#1331), running drops the review mark, off drops the review marks and the counts, and
-//! only running and off drop the ask. needs-input has none, so its whole call is the poller's. S3h
+//! sticky (#1331), a failed tool's running, error's on PostToolUseFailure, drops the review mark,
+//! off drops the review marks and the counts, and only running and off drop the ask. needs-input has none, so its whole call is the poller's. S3h
 //! deletes the shell copy and these rows together.
 mod fake;
 
@@ -106,10 +106,10 @@ fn shell_one_call(verb: &str) -> Vec<String> {
     calls[0].to_vec()
 }
 
-/// agent-state running on pane %1 from the pane's own session (TMUX_PANE %1, so the launch gate runs
-/// through this build's cockpit-tui and the own part is built), with `config` as CLAUDE_CONFIG_DIR and
-/// `scrub` as CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, each unset when None: its last tmux call, whole, by
-/// [`shell_words`]'s stand-in. `payload` is its stdin, the hook's payload.
+/// agent-state error on pane %1 from the pane's own session (TMUX_PANE %1, so the launch gate runs
+/// through this build's cockpit-tui and the own part is built), fed `payload`, with `config` as
+/// CLAUDE_CONFIG_DIR and `scrub` as CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, each unset when None: its last
+/// tmux call, whole, by [`shell_words`]'s stand-in.
 fn own_shell_call(config: Option<&str>, scrub: Option<&str>, payload: &str) -> Vec<String> {
     let n = RUN.fetch_add(1, Ordering::Relaxed);
     let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-own-{}-{n}", std::process::id())));
@@ -120,7 +120,7 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>, payload: &str) -> V
     );
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
     let mut c = Command::new(&script);
-    c.args(["running", "%1"])
+    c.args(["error", "%1"])
         .env("PATH", format!("{d}:{}", std::env::var("PATH").unwrap_or_default()))
         .env("TMUX_PANE", "%1")
         .env("COCKPIT_TUI_BIN", env!("CARGO_BIN_EXE_cockpit-tui"))
@@ -138,7 +138,7 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>, payload: &str) -> V
     let mut child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
     let st = child.wait().unwrap();
-    assert!(st.success(), "agent-state running: {st}");
+    assert!(st.success(), "agent-state error: {st}");
     let words: Vec<String> = std::fs::read_to_string(s.join("calls"))
         .unwrap_or_default()
         .lines()
@@ -147,12 +147,14 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>, payload: &str) -> V
     let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
     calls
         .last()
-        .unwrap_or_else(|| panic!("agent-state running sent no call: {words:?}"))
+        .unwrap_or_else(|| panic!("agent-state error sent no call: {words:?}"))
         .to_vec()
 }
 
-/// #2112: the hook's state call for its own pane ([`own_call`]) is agent-state running's whole call
-/// from the pane's own session, byte for byte: the own part ahead of the guard (the agent view's
+/// #2112: the hook's state call for its own pane ([`own_call`]) on a PostToolUse is agent-state
+/// error's whole call for a failed tool from the pane's own session, the running whose guard ends a
+/// keyed ask only on the asking agent's call of the asked tool, byte for byte: call_key's test for
+/// the main thread, an agent and a refused id (#1403, #1487), and the own part ahead of the guard (the agent view's
 /// mark, `@cockpit_fg` with the job marks, the config dir by tmux's `;` rule or its refusal, the
 /// scrub's note and `@cockpit_cfg_unseen`) and `@cockpit_fg`'s refresh inside it, for no dir, a dir,
 /// one that ends in `;`, one with a control character, one with a C1 character and one with U+2028,
@@ -161,9 +163,10 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>, payload: &str) -> V
 /// The second is the one agent-state wrote, within the run. Until S3 moves the last hook verb that
 /// writes the own part, this row holds the two copies equal, SCRUB_MSG and CFG_BAD with them (Q10).
 #[test]
-fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
+fn the_hooks_own_state_call_is_agent_state_errors_failed_tool_from_its_own_pane() {
     let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    for (config, scrub) in [
+    let long = format!("a{}-0123456789abcdef", "x".repeat(64));
+    let mut cases: Vec<(Option<&str>, Option<&str>, String, Caller)> = [
         (None, None),
         (Some("/c/x"), None),
         (Some("/c/x;"), None),
@@ -172,9 +175,18 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
         (Some("/c/\u{2028}x"), None),
         (None, Some(" On ")),
         (Some("/c/x"), Some("1")),
-    ] {
+    ]
+    .into_iter()
+    .map(|(config, scrub)| (config, scrub, String::new(), Caller::Main))
+    .collect();
+    cases.push((None, None, r#""agent_id":"a1","#.into(), Caller::Agent("a1".into())));
+    cases.push((None, None, format!(r#""agent_id":"{long}","#), Caller::Refused));
+    for (config, scrub, agent, caller) in cases {
+        let p = format!(
+            r#"{{"session_id":"s1",{agent}"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{{"command":"ls"}},"error":"Exit code 1","is_interrupt":false}}"#
+        );
         let t0 = secs();
-        let c = own_shell_call(config, scrub, "");
+        let c = own_shell_call(config, scrub, &p);
         let t1 = secs();
         let n: u64 = c
             .iter()
@@ -182,32 +194,11 @@ fn the_hooks_own_state_call_is_agent_state_runnings_from_its_own_pane() {
             .unwrap_or_else(|| panic!("no @cockpit_fg second for {config:?} {scrub:?}:\n{c:?}"));
         assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
         let own = Own::from_env(config.map(OsStr::new), scrub.map(OsStr::new));
-        assert_eq!(c, own_call("%1", Req::Running, n, &own), "{config:?} {scrub:?}");
-    }
-}
-
-/// #2112: a PreToolUse's state call for its own pane ([`own_call`] of [`Req::PreTool`]) is agent-state
-/// running's whole call for the same payload, byte for byte, its ask's key tested by the caller:
-/// the main thread, an agent and an agent id the plain rule refuses (#1403, #1487).
-#[test]
-fn a_pre_tool_uses_own_state_call_is_agent_state_runnings_for_its_payload() {
-    let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    for (agent, caller) in [
-        ("", Caller::Main),
-        (r#","agent_id":"a1""#, Caller::Agent("a1".into())),
-        (r#","agent_id":"../x""#, Caller::Refused),
-    ] {
-        let p = format!(r#"{{"session_id":"s1","hook_event_name":"PreToolUse"{agent},"tool_name":"Read"}}"#);
-        let t0 = secs();
-        let c = own_shell_call(None, None, &p);
-        let t1 = secs();
-        let n: u64 = c
-            .iter()
-            .find_map(|w| w.split_once("@cockpit_fg ").and_then(|(_, r)| r.split(' ').next()?.parse().ok()))
-            .unwrap_or_else(|| panic!("no @cockpit_fg second for {p}:\n{c:?}"));
-        assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
-        let own = Own::from_env(None, None);
-        assert_eq!(c, own_call("%1", Req::PreTool(caller), n, &own), "{p}");
+        assert_eq!(
+            c,
+            own_call("%1", Req::PostTool(caller, "Bash".into()), n, &own),
+            "{config:?} {scrub:?} {agent}"
+        );
     }
 }
 
@@ -230,17 +221,12 @@ fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
 }
 
 /// Each request (#2112) whose verb a hook still sends is agent-state's whole tmux call for that
-/// verb with no payload and no pane of its own, byte for byte: running, error, done with its
-/// counts' clear ahead of the guard, and off. wake has no shell verb since #2112: TeammateIdle's is
-/// the pane-state plugin's, through the same request_call.
+/// verb with no payload and no pane of its own, byte for byte: error, done with its counts' clear
+/// ahead of the guard, and off. wake and running have no shell verb since #2112: TeammateIdle's
+/// wake and the tool calls' running are the pane-state plugin's, through the same request_call.
 #[test]
 fn each_request_is_agent_state_verbs_whole_call() {
-    for (verb, r) in [
-        ("running", Req::Running),
-        ("error", Req::Error),
-        ("done", Req::Done),
-        ("off", Req::Off),
-    ] {
+    for (verb, r) in [("error", Req::Error), ("done", Req::Done), ("off", Req::Off)] {
         assert_eq!(
             shell_one_call(verb),
             request_call("%1", r, None),
@@ -271,17 +257,6 @@ fn the_needs_input_request_is_agent_state_needs_inputs_whole_call() {
         request_call("%1", Req::NeedsInput, Some(n)),
         "the needs-input request is not agent-state's call"
     );
-}
-
-/// running: the since clear and the ask's unset are the core's.
-#[test]
-fn agent_state_running_sends_the_cores_call() {
-    let body = body_of("running", &shell_call("running"));
-    assert!(
-        body.contains(&since_clear("%1")),
-        "running's since clear is not the core's:\n{body}"
-    );
-    assert!(body.contains(&ask_unset("%1")), "running's ask unset is not the core's:\n{body}");
 }
 
 /// needs-input: the whole call is the poller's for NeedsInput. agent-state stamps the second from

@@ -43,9 +43,9 @@ fn another_abi_is_refused_with_3_and_no_stdout() {
 
 #[test]
 fn a_verb_this_binary_lacks_is_refused_on_the_right_abi() {
-    let (code, out, err) = bin(&["--abi", &ABI.to_string(), "running"]);
+    let (code, out, err) = bin(&["--abi", &ABI.to_string(), "sub-taskstop"]);
     assert_eq!((code, out.as_str()), (Some(3), ""));
-    assert!(err.contains("no verb running"), "{err}");
+    assert!(err.contains("no verb sub-taskstop"), "{err}");
 }
 
 /// #2112: review-gate's `session-id` is gone. Stop's id is the session plugin's, under
@@ -129,7 +129,7 @@ fn verb_said(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Opt
 fn a_sub_verb_exits_0_and_prints_nothing_for_a_payload_that_names_no_other_event() {
     let f = fixture("fed");
     let state = f.0.join("state");
-    for v in ["sub-start", "sub-stop", "sub-idle", "sub-end", "sub-taskstop", "sub-reconcile"] {
+    for v in ["sub-start", "sub-stop", "sub-idle", "sub-end", "sub-reconcile"] {
         for p in ["", "garbage", "{}", r#"{"session_id":"../x","agent_id":"a1"}"#] {
             assert_eq!(verb(&state, v, p), (Some(0), String::new()), "{v} {p}");
         }
@@ -138,9 +138,9 @@ fn a_sub_verb_exits_0_and_prints_nothing_for_a_payload_that_names_no_other_event
 }
 
 /// Ruling 4 on #2119: a payload whose `hook_event_name` names another event is a fault, though its
-/// session id is plain, for `pre-tool` too (#2112). The verb exits 1 with both names on stderr and writes nothing. The same
-/// payload with the verb's own event exits 0 and writes as before. sub-end goes first, so the rows
-/// the others write stay for the last check.
+/// session id is plain, for `pre-tool` and `post-tool` too (#2112). The verb exits 1 with both names
+/// on stderr and writes nothing. The same payload with the verb's own event exits 0 and writes as
+/// before. sub-end goes first, so the rows the others write stay for the last check.
 #[test]
 fn a_sub_verb_whose_payload_names_another_event_fails_with_why() {
     let f = fixture("other-event");
@@ -150,9 +150,9 @@ fn a_sub_verb_whose_payload_names_another_event_fails_with_why() {
         ("sub-start", "SubagentStart"),
         ("sub-stop", "SubagentStop"),
         ("sub-idle", "TeammateIdle"),
-        ("sub-taskstop", "PostToolUse"),
         ("sub-reconcile", "Stop"),
         ("pre-tool", "PreToolUse"),
+        ("post-tool", "PostToolUse"),
     ];
     let pay = |e: &str| format!(r#"{{"session_id":"s1","agent_id":"a1","hook_event_name":"{e}"}}"#);
     for (v, own) in verbs {
@@ -206,7 +206,7 @@ fn the_board_reads_what_the_sub_verbs_write() {
     let stop = format!(
         r#"{{"session_id":"{sid}","tool_name":"TaskStop","tool_input":{{"task_id":"a2"}},"tool_response":{{"task_id":"a2","task_type":"local_agent"}}}}"#
     );
-    assert_eq!(verb(&state, "sub-taskstop", &stop), (Some(0), String::new()));
+    assert_eq!(verb(&state, "post-tool", &stop), (Some(0), String::new()));
     let subs = state_dir(state.to_str(), None).unwrap();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let got: Vec<(String, SubState)> = read_in(&dir, now, &subs).into_iter().map(|s| (s.id, s.state)).collect();
@@ -251,7 +251,7 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     assert_eq!(
         calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state\n".repeat(2)
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state @cockpit_plugin_writes\n".repeat(2)
     );
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
@@ -276,7 +276,7 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
     for (stub, why) in [
         (
             ("STUB_FAIL", "1"),
-            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state: no server running on /zz",
+            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state, @cockpit_plugin_writes: no server running on /zz",
         ),
         (("STUB_TRACE", "loud"), r#"@cockpit_trace is "loud": off, on or errors"#),
     ] {
@@ -303,7 +303,7 @@ fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     assert_eq!(
         calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state\n".repeat(2)
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state @cockpit_plugin_writes\n".repeat(2)
     );
     assert!(!state.join("tmux-cockpit/subs").exists(), "subagent-log ran");
 }
@@ -2749,7 +2749,7 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
-    assert_eq!(calls.matches("show-options -gq").count(), 5, "the one read: {calls}");
+    assert_eq!(calls.matches("show-options -gq").count(), 6, "the one read: {calls}");
     assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "{calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
@@ -3097,7 +3097,7 @@ fn idled(
     refuse: bool,
 ) -> (Option<i32>, String, String, Option<serde_json::Value>, bool) {
     let p = format!(r#"{{"hook_event_name":"TeammateIdle","session_id":"{ROUTED}","agent_id":"a1"}}"#);
-    let (code, err, calls, line, subs) = stated(name, "sub-idle", &p, pane.then_some("%5"), trace, switch, "", refuse);
+    let (code, err, calls, line, subs, _) = stated(name, "sub-idle", &p, pane.then_some("%5"), trace, switch, "", refuse);
     (code, err, calls, line, subs.contains("\tidle\ta1"))
 }
 
@@ -3106,8 +3106,8 @@ fn idled(
 /// its tmux a stub that logs each call, the switches' read by its name alone. It answers that read
 /// with `@cockpit_trace` `trace` and `@cockpit_plugin_pane-state` `switch`, each unset when empty,
 /// and any other pane read that rides in it with `read` ([`READS`]). Under `refuse` it refuses
-/// each write call, for a reason of tmux's own. It gives the exit, stderr, the calls logged, the one trace line, and the
-/// subagent log.
+/// each write call, for a reason of tmux's own. It gives the exit, stderr, the calls logged, the one
+/// trace line, the subagent log and the session's list of written files.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn stated(
     name: &str,
@@ -3118,7 +3118,7 @@ fn stated(
     switch: &str,
     read: &str,
     refuse: bool,
-) -> (Option<i32>, String, String, Option<serde_json::Value>, String) {
+) -> (Option<i32>, String, String, Option<serde_json::Value>, String, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
@@ -3155,7 +3155,8 @@ fn stated(
         serde_json::from_str(&t).expect("a JSON line")
     });
     let subs = std::fs::read_to_string(state.join(format!("tmux-cockpit/subs/{ROUTED}.log"))).unwrap_or_default();
-    (code, err, calls, line, subs)
+    let writes = std::fs::read_to_string(state.join(format!("tmux-cockpit/writes/{ROUTED}"))).unwrap_or_default();
+    (code, err, calls, line, subs, writes)
 }
 
 /// The pane-state plugin's entry in `line`, its time left out.
@@ -3211,7 +3212,7 @@ fn an_observed_pane_state_writes_no_state_and_its_line_drops_all_three() {
 #[test]
 fn a_teammate_idle_on_a_gone_pane_exits_0_with_one_read_and_no_write() {
     let p = format!(r#"{{"hook_event_name":"TeammateIdle","session_id":"{ROUTED}","agent_id":"a1"}}"#);
-    let (code, err, calls, _, subs) = stated("idle-gone", "sub-idle", &p, Some(""), "", "", "", true);
+    let (code, err, calls, _, subs, _) = stated("idle-gone", "sub-idle", &p, Some(""), "", "", "", true);
     assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"));
     assert!(subs.contains("\tidle\ta1"), "{subs}");
 }
@@ -3233,7 +3234,7 @@ fn a_refused_state_call_fails_sub_idle_with_tmuxs_words_after_the_row() {
 #[test]
 fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/"}}"#);
-    let (code, err, calls, line, _) = stated("prompt-running", "session", &p, Some("%5"), "on", "", CUT, false);
+    let (code, err, calls, line, _, _) = stated("prompt-running", "session", &p, Some("%5"), "on", "", CUT, false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let prompt = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     let lines: Vec<&str> = calls.lines().collect();
@@ -3254,7 +3255,7 @@ fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
 #[test]
 fn a_subagent_start_through_sub_start_writes_the_running_that_keeps_a_keyed_ask() {
     let p = format!(r#"{{"hook_event_name":"SubagentStart","session_id":"{ROUTED}","agent_id":"a1"}}"#);
-    let (code, err, calls, _, subs) = stated("start-running", "sub-start", &p, Some("%5"), "", "", "", false);
+    let (code, err, calls, _, subs, _) = stated("start-running", "sub-start", &p, Some("%5"), "", "", "", false);
     assert_eq!((code, err.as_str(), subs.contains("\tstart\ta1")), (Some(0), "", true), "{subs}");
     let start = own_state(&calls, cockpit_tui::panestate::Req::SubagentStart);
     let lines: Vec<&str> = calls.lines().collect();
@@ -3268,7 +3269,7 @@ fn a_subagent_start_through_sub_start_writes_the_running_that_keeps_a_keyed_ask(
 #[test]
 fn pane_writes_with_no_state_carry_no_own_part() {
     let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"startup"}}"#);
-    let (code, err, calls, _, _) = stated("start-own", "session", &p, Some("%5"), "", "", WHOLE, false);
+    let (code, err, calls, _, _, _) = stated("start-own", "session", &p, Some("%5"), "", "", WHOLE, false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let write = calls.lines().nth(1).unwrap_or_default();
     assert!(write.contains(&format!("@cockpit_session {ROUTED}")), "{calls}");
@@ -3282,7 +3283,7 @@ fn pane_writes_with_no_state_carry_no_own_part() {
 #[test]
 fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/"}}"#);
-    let (code, err, calls, _, _) = stated("prompt-refused", "session", &p, Some("%5"), "", "", WHOLE, true);
+    let (code, err, calls, _, _, _) = stated("prompt-refused", "session", &p, Some("%5"), "", "", WHOLE, true);
     let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
     assert_eq!((code, err.as_str()), (Some(1), want));
     let write = calls.lines().nth(1).unwrap_or_default();
@@ -3298,7 +3299,7 @@ fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
 fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     use cockpit_tui::panestate::{Caller, Req};
     let p = format!(r#"{{"hook_event_name":"PreToolUse","session_id":"{ROUTED}","agent_id":"a1","tool_name":"Read"}}"#);
-    let (code, err, calls, _, _) = stated("pre-running", "pre-tool", &p, Some("%5"), "", "", "", false);
+    let (code, err, calls, _, _, _) = stated("pre-running", "pre-tool", &p, Some("%5"), "", "", "", false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let pre = own_state(&calls, Req::PreTool(Caller::Agent("a1".into())));
     let lines: Vec<&str> = calls.lines().collect();
@@ -3306,5 +3307,47 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     assert!(
         pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
         "{pre}"
+    );
+}
+
+/// #2112, #1658: a PostToolUse whose `tool_input` breaks, rather than being cut, reads as one with
+/// no `tool_input`, the walk's rule for every verb since #1621 (the "garbage" payloads above) and
+/// ruling 4 on #2119. `post-tool` exits 0 and writes the tool call's running, and the writes
+/// plugin lists no file, so the file flags every pane on its tree.
+#[test]
+fn a_post_tool_use_whose_tool_input_breaks_writes_running_and_lists_no_file() {
+    use cockpit_tui::panestate::{Caller, Req};
+    let p = format!(
+        r#"{{"hook_event_name":"PostToolUse","session_id":"{ROUTED}","tool_name":"Edit","tool_input":{{"file_path":"/w/f","old_string":"a"b"}}}}"#
+    );
+    let (code, err, calls, _, _, writes) = stated("post-broken", "post-tool", &p, Some("%5"), "", "", "", false);
+    assert_eq!((code, err.as_str(), writes.as_str()), (Some(0), "", ""));
+    let post = own_state(&calls, Req::PostTool(Caller::Main, "Edit".into()));
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines, ["show-options", post.as_str()], "{calls}");
+}
+
+/// #2112, #1658: a PostToolUse of Edit through `post-tool` in a tmux pane lists its file in the
+/// session's list, the call's microsecond and the path, and writes the tool call's running with the
+/// pane's own part in the one call after the one read.
+#[test]
+fn a_post_tool_use_edit_through_post_tool_lists_its_file_and_writes_running_with_the_own_part() {
+    use cockpit_tui::panestate::{Caller, Req};
+    let p = format!(
+        r#"{{"hook_event_name":"PostToolUse","session_id":"{ROUTED}","tool_name":"Edit","tool_input":{{"file_path":"/w/f","old_string":"a","new_string":"b"}}}}"#
+    );
+    let (code, err, calls, _, _, writes) = stated("post-running", "post-tool", &p, Some("%5"), "", "", "", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let post = own_state(&calls, Req::PostTool(Caller::Main, "Edit".into()));
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines, ["show-options", post.as_str()], "{calls}");
+    assert!(
+        post.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        "{post}"
+    );
+    let (us, path) = writes.trim_end_matches('\n').split_once('\t').unwrap_or_default();
+    assert!(
+        us.len() >= 16 && us.bytes().all(|b| b.is_ascii_digit()) && path == "/w/f",
+        "{writes:?}"
     );
 }

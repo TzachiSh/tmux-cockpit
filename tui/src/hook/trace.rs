@@ -665,7 +665,7 @@ pub(in crate::hook) mod tests {
             ),
             (
                 include_str!("../../../contracts/examples/trace-line/valid-taskstop.json"),
-                built(Verb::SubTaskstop, &stop, Some("%5"), (false, 1990, 1), &[log(5)]),
+                built(Verb::PostTool, &stop, Some("%5"), (false, 1990, 1), &[log(5)]),
             ),
             (
                 include_str!("../../../contracts/examples/trace-line/valid-stop-wake.json"),
@@ -677,7 +677,7 @@ pub(in crate::hook) mod tests {
             ),
             (
                 include_str!("../../../contracts/examples/trace-line/valid-mcp.json"),
-                built(Verb::SubTaskstop, &mcp, Some("%5"), (false, 1990, 1), &[log(5)]),
+                built(Verb::PostTool, &mcp, Some("%5"), (false, 1990, 1), &[log(5)]),
             ),
             (
                 include_str!("../../../contracts/examples/trace-line/valid-switch-off.json"),
@@ -772,7 +772,7 @@ pub(in crate::hook) mod tests {
             Verb::SubStop,
             Verb::SubIdle,
             Verb::SubEnd,
-            Verb::SubTaskstop,
+            Verb::PostTool,
             Verb::SubReconcile,
         ] {
             let l = built(verb, &p, Some("%5"), (false, 1, 0), &faults).expect("a line");
@@ -802,7 +802,7 @@ pub(in crate::hook) mod tests {
         let records: Vec<Ran> = (0..=crate::hook::plugins::ALL.len()).map(record).collect();
         let longest = |tool: &str, pane: &str| {
             let p = format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}","tool_name":"{tool}"}}"#);
-            let ev = read(Verb::SubTaskstop, p.as_bytes()).expect("the payload types");
+            let ev = read(Verb::PostTool, p.as_bytes()).expect("the payload types");
             let l = line(&call(&ev, Some(pane), (true, u64::MAX, u32::MAX)), &records).expect("a line");
             serde_json::from_str::<Value>(&l).expect("the line is JSON")
         };

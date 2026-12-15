@@ -12,10 +12,12 @@
 //! - UserPromptSubmit: a turn starts, running, after the held count is unset ([`Req::Prompt`]).
 //! - SubagentStart: running, but an ask with a key waits for the agent that asked
 //!   ([`Req::SubagentStart`], #1403).
-//! - PreToolUse, under `pre-tool`: running, and an ask with a key ends only on a call of the agent
-//!   that asked ([`Req::PreTool`], #1403, #1487).
+//! - PreToolUse under `pre-tool` and PostToolUse under `post-tool`: running, and an ask with a key
+//!   ends only on the asking agent's call, of the asked tool for PostToolUse ([`Req::PreTool`],
+//!   [`Req::PostTool`], #1403, #1487, #1489).
 use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
+use crate::hook::subs::plain_tool;
 use crate::panestate::Req;
 
 const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
@@ -26,6 +28,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: STATE },
     Grant { event: Event::SubagentStart, matcher: None, caps: STATE },
     Grant { event: Event::PreToolUse, matcher: None, caps: STATE },
+    Grant { event: Event::PostToolUse, matcher: None, caps: STATE },
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336).
@@ -53,6 +56,7 @@ impl Plugin for PaneState {
             Body::UserPromptSubmit(_) => Req::Prompt,
             Body::SubagentStart(_) => Req::SubagentStart,
             Body::PreToolUse(e) => Req::PreTool(e.caller.clone()),
+            Body::PostToolUse(e) => Req::PostTool(e.caller.clone(), e.tool_name.and_then(plain_tool).unwrap_or_default().to_string()),
             _ => return Ok(Effects::default()),
         };
         let here = cx.pane.zip(cx.said).is_some_and(|(p, s)| crate::data::pane_answer(p, s).is_some());
@@ -72,6 +76,7 @@ mod tests {
     fn cx(pane: Option<&'static str>) -> Ctx<'static> {
         Ctx {
             now: 0,
+            us: 0,
             pane,
             config: None,
             said: pane.map(|_| "%1\n"),
@@ -121,6 +126,26 @@ mod tests {
         assert_eq!(PaneState.on(&pre, &cx(None)).expect("no fault").state, None);
     }
 
+    /// #2112, #1489: a PostToolUse through `post-tool` plans the tool call's running with the
+    /// payload's caller and its tool by the key's rule, in a pane alone: a tool name past 128 bytes
+    /// names none.
+    #[test]
+    fn a_post_tool_use_plans_its_running_with_its_caller_and_tool() {
+        use crate::panestate::Caller;
+        let post = event::read(Verb::PostTool, br#"{"session_id":"s1","tool_name":"Bash"}"#).expect("the payload types");
+        assert_eq!(
+            PaneState.on(&post, &cx(Some("%1"))).expect("no fault").state,
+            Some(Req::PostTool(Caller::Main, "Bash".into()))
+        );
+        assert_eq!(PaneState.on(&post, &cx(None)).expect("no fault").state, None);
+        let long = format!(r#"{{"session_id":"s1","tool_name":"{}"}}"#, "t".repeat(129));
+        let past = event::read(Verb::PostTool, long.as_bytes()).expect("the payload types");
+        assert_eq!(
+            PaneState.on(&past, &cx(Some("%1"))).expect("no fault").state,
+            Some(Req::PostTool(Caller::Main, String::new()))
+        );
+    }
+
     /// #2112, #2336: a pane that is gone answers its read with no id, or another pane's, and then
     /// the plugin plans nothing, with no fault, for each of its events. No answer plans nothing too.
     #[test]
@@ -130,6 +155,7 @@ mod tests {
             event::read(Verb::Session, br#"{"session_id":"s1","hook_event_name":"UserPromptSubmit"}"#),
             event::read(Verb::SubStart, br#"{"session_id":"s1","agent_id":"a1"}"#),
             event::read(Verb::PreTool, br#"{"session_id":"s1","hook_event_name":"PreToolUse"}"#),
+            event::read(Verb::PostTool, br#"{"session_id":"s1","hook_event_name":"PostToolUse"}"#),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

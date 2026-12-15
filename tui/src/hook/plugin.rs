@@ -1,9 +1,9 @@
-//! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
-//! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes and no wake. The scopes are what subagent-log, session, wake and
-//! pane-state use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]):
-//! `off` does not run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is
-//! kept and its wake is dropped (#2119, #2255). The trace line names either switch
+//! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]), by
+//! #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run and
+//! keeps none of its writes and no wake. The scopes are what subagent-log, session, wake,
+//! pane-state and writes use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin
+//! ([`Switch`]): `off` does not run it, and `observe` runs it under [`Cap::Observe`], so none of
+//! its writes is kept and its wake is dropped (#2119, #2255). The trace line names either switch
 //! ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
@@ -137,13 +137,15 @@ pub struct Effects {
     pub state: Option<crate::panestate::Req>,
 }
 
-/// What a plugin reads beside the payload: the unix second of the call, the pane the hook runs in
-/// when it runs in a tmux pane ([`super::env::Env::tmux_pane`]), Claude Code's config dir, and
-/// tmux's answer to the plugin's pane read ([`Plugin::reads`]). That answer is none when the
-/// plugin names no read, there is no pane, or tmux did not answer.
+/// What a plugin reads beside the payload: the unix second of the call and its microsecond, from
+/// the one clock read, the pane the hook runs in when it runs in a tmux pane
+/// ([`super::env::Env::tmux_pane`]), Claude Code's config dir, and tmux's answer to the plugin's
+/// pane read ([`Plugin::reads`]). That answer is none when the plugin names no read, there is no
+/// pane, or tmux did not answer.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub now: u64,
+    pub us: u64,
     pub pane: Option<&'a str>,
     pub config: Option<&'a Path>,
     pub said: Option<&'a str>,
