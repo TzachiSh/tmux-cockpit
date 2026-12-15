@@ -3310,6 +3310,23 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     );
 }
 
+/// #2112, #1658: a PostToolUse whose `tool_input` breaks, rather than being cut, reads as one with
+/// no `tool_input`, the walk's rule for every verb since #1621 (the "garbage" payloads above) and
+/// ruling 4 on #2119. `post-tool` exits 0 and writes the tool call's running, and the writes
+/// plugin lists no file, so the file flags every pane on its tree.
+#[test]
+fn a_post_tool_use_whose_tool_input_breaks_writes_running_and_lists_no_file() {
+    use cockpit_tui::panestate::{Caller, Req};
+    let p = format!(
+        r#"{{"hook_event_name":"PostToolUse","session_id":"{ROUTED}","tool_name":"Edit","tool_input":{{"file_path":"/w/f","old_string":"a"b"}}}}"#
+    );
+    let (code, err, calls, _, _, writes) = stated("post-broken", "post-tool", &p, Some("%5"), "", "", "", false);
+    assert_eq!((code, err.as_str(), writes.as_str()), (Some(0), "", ""));
+    let post = own_state(&calls, Req::PostTool(Caller::Main, "Edit".into()));
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines, ["show-options", post.as_str()], "{calls}");
+}
+
 /// #2112, #1658: a PostToolUse of Edit through `post-tool` in a tmux pane lists its file in the
 /// session's list, the call's microsecond and the path, and writes the tool call's running with the
 /// pane's own part in the one call after the one read.

@@ -36827,8 +36827,8 @@ is "--check: a wired box is an ok hooks row, no event lacking (#1740)" \
 cp "$SLH/.claude/settings.json" "$SLH/wired.json"
 jq 'del(.. | objects | select((.command // "") | test("agent-state sub-")))' "$SLH/wired.json" \
     > "$SLH/.claude/settings.json"
-is "--check: cockpit hooks without the six sub-* name their events in the hooks row (#1740)" \
-    "warn $((slall - 6)) cockpit hooks merged, none for: PostToolUse, SessionEnd, Stop, $(:
+is "--check: cockpit hooks without the five sub-* name their events in the hooks row (#1740)" \
+    "warn $((slall - 5)) cockpit hooks merged, none for: SessionEnd, Stop, $(:
     )SubagentStart, SubagentStop, TeammateIdle re-run install.sh --hooks" "$(slrow hooks)"
 cp "$SLH/orig.json" "$SLH/.claude/settings.json"
 is "--check: a lookalike agent-state at another root is no cockpit hook (#1740)" \
@@ -36851,8 +36851,8 @@ jq -n --arg c "$SLWAKE" \
     '{hooks: {TeammateIdle: [{matcher: "", hooks: [{type: "command", command: $c}]}]}}' > "$SLH/.claude/settings.json"
 is "--check: a settings.json that holds the retired wake line alone has 0 merged and names it (#2112)" \
     "warn 0 cockpit hooks merged, retired: TeammateIdle agent-state wake install.sh --hooks" "$(slrow hooks)"
-# The running line is retired under UserPromptSubmit, SubagentStart and PreToolUse alone: under
-# PostToolUse it still counts, so the walk keeps each hook's event.
+# The running line is retired under every event since post-tool, and the sub-taskstop line under
+# PostToolUse, so the walk keeps each hook's event.
 SLRUN='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state running'
 SLTS='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state sub-taskstop'
 jq --arg c "$SLRUN" --arg t "$SLTS" '.hooks.UserPromptSubmit += [{matcher: "", hooks: [{type: "command", command: $c}]}]
@@ -36866,6 +36866,19 @@ is "--check: the retired running and sub-taskstop lines are named by event (#211
     )PostToolUse agent-state sub-taskstop, PreToolUse agent-state running, $(:
     )SubagentStart agent-state running, UserPromptSubmit agent-state running re-run install.sh --hooks" \
     "$(slrow hooks)"
+# A retired line covers no event: with PostToolUse's post-tool swapped for the retired running
+# line, the box counts one hook fewer, PostToolUse lacks, and the line is named. Alone, the two
+# retired PostToolUse lines count 0.
+jq --arg c "$SLRUN" '.hooks.PostToolUse |= map(.hooks |= map(if (.command | test("agent-state post-tool$"))
+    then .command = $c else . end))' "$SLH/wired.json" > "$SLH/.claude/settings.json"
+is "--check: a retired PostToolUse line in post-tool's place leaves PostToolUse lacking and counts nothing (#2112)" \
+    "warn $((slall - 1)) cockpit hooks merged, none for: PostToolUse, $(:
+    )retired: PostToolUse agent-state running re-run install.sh --hooks" "$(slrow hooks)"
+jq -n --arg c "$SLRUN" --arg t "$SLTS" '{hooks: {PostToolUse: [{matcher: "", hooks: [{type: "command", command: $c}]},
+    {matcher: "TaskStop", hooks: [{type: "command", command: $t}]}]}}' > "$SLH/.claude/settings.json"
+is "--check: a settings.json that holds the retired PostToolUse lines alone has 0 merged and names them (#2112)" \
+    "warn 0 cockpit hooks merged, retired: PostToolUse agent-state running, $(:
+    )PostToolUse agent-state sub-taskstop install.sh --hooks" "$(slrow hooks)"
 unset SLRUN SLTS
 # --hooks strips it, under TeammateIdle and at cockpit's root alone: the user's own TeammateIdle
 # hook, and a lookalike wake at another root, stay.
@@ -37635,9 +37648,9 @@ tiall=$(jq '[.hooks[][].hooks[]] | length' "$DIR/examples/claude-hooks.json")
 tihk() { tirun --check | sed -n 's/^\[ *\([a-z]*\) *\] *hooks *\(.*\)/\1 \2/p' |
         sed 's/  */ /g; s/ $//'
 }
-is "--check before: the hooks row names PostToolUse and Stop, and says to re-run --hooks (#1740)" \
-    "warn $((tiall - 2)) cockpit hooks merged, none for: PostToolUse, Stop $(:
-    )re-run install.sh --hooks" \
+is "--check before: the hooks row names Stop and the retired TaskStop line, and says to re-run --hooks (#1740, #2112)" \
+    "warn $((tiall - 1)) cockpit hooks merged, none for: Stop, $(:
+    )retired: PostToolUse agent-state sub-taskstop re-run install.sh --hooks" \
     "$(tihk)"
 tirun --hooks >/dev/null; TIONE=$(cat "$TIH/.claude/settings.json"); tirun --hooks >/dev/null
 is "upgrading a pre-#403 box: a second --hooks changes nothing" "$TIONE" \
