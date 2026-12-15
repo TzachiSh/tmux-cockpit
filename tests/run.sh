@@ -37686,6 +37686,16 @@ rm -rf "$TSD/state"
 ts sub-reconcile "$(tsfin "{\"id\":\"$TS81\",\"type\":\"subagent\"}")" >/dev/null
 is "a Stop's set takes an 81-byte subagent id" "set=[$TS81]" "$(tslive)"
 rm -rf "$TSD/state"
+# #2112: a Stop's read has no byte bound, so the array after a 300 KB message is read whole and
+# its set written, where a 256 KB cut left the array short and wrote a bail row instead. The
+# writer's stderr is the row's too: a reader that takes it all leaves the writer nothing to say.
+TSBIG=$(printf '%0300000d' 0)
+tsbig=$(printf '%s\n' "$(tsfin '{"id":"a1","type":"subagent"}' "$TSBIG")" 2> "$TSD/big.err" |
+    env XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" sub-reconcile 2>&1; echo "rc=$?")
+is "#2112: a Stop's set after a 300 KB message is written whole, with no bail row" \
+    "300000 rc=0 set=[a1] rows=[] err=[]" \
+    "${#TSBIG} $tsbig $(tslive) rows=[$(tsrows)] err=[$(cat "$TSD/big.err")]"
+rm -rf "$TSD/state" "$TSD/big.err"; unset TSBIG tsbig
 # #423: as log rows, a busy lead's sets pushed an idle teammate's stop out of the reader's tail
 TSMATES=$(for i in $(seq 1 25); do \
         printf '{"id":"t%d","type":"teammate","status":"running","description":"teammate number %d, a long task line"},' \
