@@ -9,6 +9,7 @@ mod pane_state;
 mod session;
 mod subagent_log;
 mod wake;
+mod writes;
 
 /// Every plugin, in the order each event runs them.
 pub static ALL: &[&dyn super::plugin::Plugin] = &[
@@ -18,4 +19,5 @@ pub static ALL: &[&dyn super::plugin::Plugin] = &[
     &session::Session,
     &wake::Wake,
     &pane_state::PaneState,
+    &writes::Writes,
 ];

@@ -69,6 +69,7 @@ mod tests {
         let ev = event::read(Verb::SubReconcile, p.as_bytes()).expect("the payload types");
         let cx = Ctx {
             now: 0,
+            us: 0,
             pane: Some("%1"),
             config: None,
             said: Some("%1\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),

@@ -1,8 +1,8 @@
-//! subagent-log (#361, #403, #1621): the plugin of agent-state's six `sub-*` verbs. It writes the
+//! subagent-log (#361, #403, #1621): the plugin of agent-state's five `sub-*` verbs. It writes the
 //! session's subagent log and its `.live` file in `subs/`. At SessionEnd it drops them and the
 //! session's list of written files in `writes/` (#1658), and sweeps both folders. Its grants are
 //! #2112's row with ruling 8 on #2119: `Files(Subs)` on each event, and `Files(Writes)` too at
-//! SessionEnd. PostToolUse runs it for TaskStop alone, by its matcher.
+//! SessionEnd. PostToolUse, under `post-tool`, runs it for TaskStop alone, by its matcher (#2112).
 use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plan::{Dir, Op, sweep};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
@@ -84,8 +84,8 @@ fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
             },
             writes_swept,
         ],
-        // the session verb's events, which no grant of this plugin names (GRANTS)
-        Body::SessionStart(_) | Body::UserPromptSubmit(_) | Body::CwdChanged(_) => vec![],
+        // the session verb's events and pre-tool's, which no grant of this plugin names (GRANTS)
+        Body::SessionStart(_) | Body::UserPromptSubmit(_) | Body::CwdChanged(_) | Body::PreToolUse(_) => vec![],
     }
 }
 

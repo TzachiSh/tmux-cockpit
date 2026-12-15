@@ -287,9 +287,9 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt and SubagentStart are the pane-state plugin's alone, for the hook events of those
-/// names (#2112), and no word names them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// those. Prompt, SubagentStart, PreTool and PostTool are the pane-state plugin's alone, for the
+/// hook events of those names (#2112), and no word names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
     NeedsInput,
@@ -303,6 +303,24 @@ pub enum Req {
     Prompt,
     /// SubagentStart: running, but never over a waiting ask with a key (#1403).
     SubagentStart,
+    /// PreToolUse: running, over a waiting ask with a key only for a call of the agent that asked
+    /// (#1403).
+    PreTool(Caller),
+    /// PostToolUse: running, over a waiting ask with a key only for the asking agent's call of the
+    /// asked tool, the tool's name by [`crate::hook::subs::plain_tool`], empty for one it refuses
+    /// (#1403, #1489).
+    PostTool(Caller, String),
+}
+
+/// Who calls a tool, as a tool event's payload names it by its own `agent_id` (#1403, #1487): the
+/// main thread, an agent by its plain id, or an id the plain rule refuses, whose call ends no ask
+/// with a key.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Caller {
+    #[default]
+    Main,
+    Agent(String),
+    Refused,
 }
 
 impl Req {
@@ -468,11 +486,11 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
     c
 }
 
-/// Whether the hook's state for `r` carries the pane's own part: a prompt's and a SubagentStart's,
-/// whose agent-state running lines wrote it until #2400. TeammateIdle's wake writes none, as #2399
-/// ruled (its Q1).
-fn owns(r: Req) -> bool {
-    matches!(r, Req::Prompt | Req::SubagentStart)
+/// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's and
+/// a tool call's, whose agent-state running lines wrote it before #2112 moved them into this hook
+/// (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1).
+fn owns(r: &Req) -> bool {
+    matches!(r, Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..))
 }
 
 /// The hook's state call for its own pane (#2112): [`own_part`], then [`request_call`] for `r` with
@@ -483,7 +501,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
     let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
     own_part(pane, &own.config, own.scrub, now)
         .into_iter()
-        .chain(call_with(pane, r, Some(now), &fg))
+        .chain(call_with(pane, &r, Some(now), &fg))
         .collect()
 }
 
@@ -493,7 +511,8 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
 /// - running is refused when the pane already reads running, and drops the review mark, as entering
 ///   running means a turn started. wake lifts done, or no state, to running and keeps the mark.
 ///   Prompt is running after [`bg_clear`]. SubagentStart is running, refused over needs-input that
-///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403).
+///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403). PreTool and
+///   PostTool are running that ends such an ask only on its key ([`keyed`], [`ask_test`]).
 /// - needs-input is the poller's call ([`poll_call`]): refused when already waiting, with the stamp.
 /// - error is refused on error and needs-input, and done on done, needs-input and error (#1331).
 ///   done first clears the counts ([`subs_clear`]).
@@ -504,35 +523,65 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
 /// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
 ///   (running, wake, off, interrupted, input-ended) drops the ask and its key.
 pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
-    call_with(pane, r, now, "")
+    call_with(pane, &r, now, "")
+}
+
+/// The guard of a running that a waiting ask with a key holds back (#1403): over needs-input with
+/// an ask's key, `test` decides, else running's own guard, as agent-state's `when` wraps
+/// call_key's test.
+fn keyed(test: &str) -> String {
+    [
+        "#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_ask}},",
+        test,
+        ",#{!=:#{@panestate},running}}",
+    ]
+    .concat()
+}
+
+/// The test a tool call passes to end a waiting ask with a key, agent-state's call_key (#1403,
+/// #1487, #1489). PreToolUse's, with no `tool`, needs the asking agent alone: an ask the person
+/// refused fires no hook of its own, and that agent's next call ends it. PostToolUse's needs the
+/// agent and the tool. The main thread's agent is empty, and a refused caller's call never passes.
+fn ask_test(c: &Caller, tool: Option<&str>) -> String {
+    let a = match c {
+        Caller::Main => "",
+        Caller::Agent(a) => a,
+        Caller::Refused => return "0".into(),
+    };
+    match tool {
+        None => ["#{m:", a, "/*,#{@panestate_ask}}"].concat(),
+        Some(t) => ["#{==:#{@panestate_ask},", a, "/", t, "}"].concat(),
+    }
 }
 
 /// [`request_call`] with `more`, clauses that each start with tmux's ` ; `, at the end of its
 /// guarded body, before the tail: [`own_call`]'s `@cockpit_fg` refresh, written only with a state
 /// change, as agent-state writes it. NeedsInput's call is the poller's whole, and no dispatched event
 /// plans it, so it takes none.
-fn call_with(pane: &str, r: Req, now: Option<u64>, more: &str) -> Vec<String> {
+fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
-    let (when, mut body) = match r {
+    let (when, mut body): (String, String) = match r {
         Req::NeedsInput => return poll_call(pane, State::NeedsInput, now),
-        Req::Running | Req::Prompt => ("#{!=:#{@panestate},running}", running(pane)),
-        Req::SubagentStart => (
-            "#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_ask}},0,#{!=:#{@panestate},running}}",
-            running(pane),
+        Req::Running | Req::Prompt => ("#{!=:#{@panestate},running}".into(), running(pane)),
+        Req::SubagentStart => (keyed("0"), running(pane)),
+        Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane)),
+        Req::PostTool(c, t) => (keyed(&ask_test(c, Some(t))), running(pane)),
+        Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
+        Req::Error => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
+        Req::Done => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
+        Req::Off => ("1".into(), off_unset(pane) + &ended_unset(pane)),
+        Req::Interrupted => ("1".into(), off_unset(pane)),
+        Req::InputEnded => (
+            "#{&&:#{==:#{@panestate},needs-input},#{m:/*,#{@panestate_ask}}}".into(),
+            off_unset(pane),
         ),
-        Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}", set("running")),
-        Req::Error => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}", set("error")),
-        Req::Done => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}", set("done")),
-        Req::Off => ("1", off_unset(pane) + &ended_unset(pane)),
-        Req::Interrupted => ("1", off_unset(pane)),
-        Req::InputEnded => ("#{&&:#{==:#{@panestate},needs-input},#{m:/*,#{@panestate_ask}}}", off_unset(pane)),
     };
     body += &since_clear(pane);
     if !matches!(r, Req::Error | Req::Done) {
         body += &ask_unset(pane);
     }
     body += more;
-    let call = guard(pane, when, &format!("{}{}", quoted(&body), tail(pane)));
+    let call = guard(pane, &when, &format!("{}{}", quoted(&body), tail(pane)));
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
@@ -602,7 +651,7 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option
         if !argv.is_empty() {
             argv.push(";".into());
         }
-        argv.extend(match own.filter(|_| owns(r)) {
+        argv.extend(match own.filter(|_| owns(&r)) {
             Some((o, at)) => own_call(pane, r, at, o),
             None => request_call(pane, r, now),
         });
@@ -907,7 +956,7 @@ mod tests {
 
     /// #2112: a prompt's request is running's call after `@cockpit_bg`'s unset, as agent-state's
     /// UserPromptSubmit sent it, and a SubagentStart's is running's call with the guard refused over
-    /// needs-input that holds an ask's key, as agent-state's call_key gave it (ask_when 0).
+    /// needs-input that holds an ask's key, the 0 test of [`keyed`], as agent-state's call_key gave it.
     #[test]
     fn a_prompt_clears_the_held_count_first_and_a_subagent_start_keeps_a_keyed_ask() {
         let run = request_call("%3", Req::Running, None);
@@ -932,6 +981,53 @@ mod tests {
         assert_eq!(sub[6].replace(when, "W"), run[6].replace("#{!=:#{@panestate},running}", "W"));
         for w in ["prompt", "subagent-start", "SubagentStart"] {
             assert_eq!(Req::of(w), None, "{w:?}");
+        }
+    }
+
+    /// #1403, #1487, #1489: a tool call's running ends a waiting ask with a key only on that key, by
+    /// agent-state's call_key at c7096466 (scripts/agent-state:459, :462, :464): PreToolUse by the
+    /// asking agent, PostToolUse by that agent and tool, the main thread's agent empty, and never for
+    /// a refused caller. Over no keyed ask each is running's own guard, with running's body.
+    #[test]
+    fn a_tool_calls_running_ends_a_keyed_ask_only_on_its_key() {
+        let run = request_call("%3", Req::Running, None);
+        let wrap =
+            |t: &str| format!("#{{?#{{&&:#{{==:#{{@panestate}},needs-input}},#{{@panestate_ask}}}},{t},#{{!=:#{{@panestate}},running}}}}");
+        let agent = || Caller::Agent("a1".into());
+        for (r, test) in [
+            (Req::PreTool(Caller::Main), "#{m:/*,#{@panestate_ask}}"),
+            (Req::PreTool(agent()), "#{m:a1/*,#{@panestate_ask}}"),
+            (Req::PreTool(Caller::Refused), "0"),
+            (Req::PostTool(Caller::Main, "Bash".into()), "#{==:#{@panestate_ask},/Bash}"),
+            (Req::PostTool(agent(), "Bash".into()), "#{==:#{@panestate_ask},a1/Bash}"),
+            (Req::PostTool(agent(), String::new()), "#{==:#{@panestate_ask},a1/}"),
+            (Req::PostTool(Caller::Refused, "Bash".into()), "0"),
+        ] {
+            let when = wrap(test);
+            let c = request_call("%3", r.clone(), None);
+            assert_eq!(c[4], format!("#{{?#{{==:{when},1}},0,1}}"), "{r:?}");
+            assert_eq!(
+                c[6].replace(&when, "W"),
+                run[6].replace("#{!=:#{@panestate},running}", "W"),
+                "{r:?}"
+            );
+        }
+    }
+
+    /// #2112: every pane-state state but TeammateIdle's wake carries the pane's own part, as each
+    /// one's agent-state running line wrote it before #2112, and no request does.
+    #[test]
+    fn the_own_part_rides_every_hook_state_but_the_wake() {
+        for r in [
+            Req::Prompt,
+            Req::SubagentStart,
+            Req::PreTool(Caller::Main),
+            Req::PostTool(Caller::Main, "Edit".into()),
+        ] {
+            assert!(owns(&r), "{r:?}");
+        }
+        for r in [Req::Wake, Req::Running, Req::Done, Req::Off] {
+            assert!(!owns(&r), "{r:?}");
         }
     }
 
@@ -1041,7 +1137,7 @@ mod tests {
         assert!(off[6].contains(&ended_unset("%3")), "off drops the marks and counts");
         // tail()'s fleet sum reads #{@cockpit_subs} in every call, so the test is for the unsets
         for r in [Req::Interrupted, Req::InputEnded] {
-            let c = request_call("%3", r, None);
+            let c = request_call("%3", r.clone(), None);
             for o in ["@cockpit_subs", "@cockpit_bg", "@cockpit_review", "@cockpit_review_spool"] {
                 assert!(!c[6].contains(&format!("set-option -pqu -t %3 {o} ")), "{r:?} keeps {o}");
             }

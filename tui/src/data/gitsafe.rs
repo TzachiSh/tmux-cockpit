@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{DirBuilder, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -267,7 +268,7 @@ const SCRATCH: &str = "cockpit-tui-idx.";
 /// The excludes file's name before it moved into a scratch dir (#433).
 const OLD_PS: &str = "cockpit-tui-ps.";
 
-/// One scan's private dir for its index copy and excludes file (#435). A
+/// One scan's private dir for its index copy and pathspec file (#435). A
 /// shared temp dir is the agent's to write too: a fixed name there was a
 /// symlink the copy wrote through. This one is mkdir'd 0700 under a name no
 /// one can guess, never reused. Drop removes it on a return and on an unwind.
@@ -550,49 +551,140 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     File::options().write(true).create_new(true).mode(0o600).open(p)?.write_all(bytes)
 }
 
-/// [`tree_stat`] with the excludes file written by `write_excludes`: a test
-/// makes that one write fail, or panic, and nothing else.
+/// [`tree_stat`] with the untracked paths' pathspec file written by
+/// `write_pathspec`: a test makes that one write fail, or panic, and nothing else.
 #[doc(hidden)]
-pub fn tree_stat_with(root: &str, gitdir: &str, write_excludes: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>) -> Option<Stat> {
+pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>) -> Option<Stat> {
     let filters = no_filters(root)?;
-    // -m re-hashes a touched tracked file, and hashing runs its clean filter
-    let listed = git(root, &filters, None, &["ls-files", "-o", "-m", "--exclude-standard", "-z"]);
-    let big: Vec<&str> = listed
-        .split('\0')
-        .filter(|f| !f.is_empty())
-        .filter(|f| std::fs::metadata(Path::new(root).join(f)).is_ok_and(|m| m.is_file() && m.len() > BIGCAP))
-        .collect();
-    // A gitlink's repo has its own config, filters included (#428), and `add -A`
-    // checks every gitlink for dirt by running status inside it. add has no
-    // --ignore-submodules and overrides diff.ignoreSubmodules, so only a
-    // pathspec keeps it out, read from a file: a path need not be UTF-8, and
-    // thousands of them would pass ARG_MAX.
-    let (code, staged) = run_raw(root, &[], None, &["ls-files", "-s", "-z"]);
+    // One pass lists every path the count can see change: `1` (changed) and `u`
+    // (unmerged) records, and `?` for each untracked file. --no-renames keeps one
+    // record per path, and the diff's -M below pairs a rename's two ends. A
+    // submodule's own dirt is not read (#428), a moved commit still is. Hashing a
+    // touched file runs its clean filter, so the blanking flags go first.
+    // status.showStash would add a `# stash N` record, which the parse below
+    // refuses, so it is off. -c, not --no-show-stash, works on every git. Checked
+    // with git 2.53.0 under these flags: status.branch, status.aheadBehind,
+    // status.renames, status.showUntrackedFiles, status.relativePaths,
+    // status.submoduleSummary, status.short, status.compact,
+    // status.displayCommentPrefix, status.showIgnored, color.status,
+    // core.quotePath, core.untrackedCache, diff.renames, diff.ignoreSubmodules and
+    // submodule.<name>.ignore leave this output as it is.
+    let args = [
+        "-c",
+        "status.showStash=false",
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=dirty",
+        "--no-renames",
+    ];
+    let (code, listing) = run_raw(root, &filters, None, &args);
     if code != Some(0) {
         return None;
     }
-    let excludes = gitlink_excludes(&staged);
+    if listing.is_empty() {
+        return Some((0, 0, 0, "clean".into()));
+    }
+    let (mut tracked, mut touched, mut dropped, mut fresh) = (vec![], vec![], vec![], vec![]);
+    for rec in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let (xy, path) = match rec[0] {
+            b'1' => xy_path(rec, 8)?,
+            b'u' => xy_path(rec, 10)?,
+            b'?' => {
+                fresh.push(rec.strip_prefix(b"? ")?);
+                continue;
+            }
+            _ => return None, // a record this parse does not know: no guess
+        };
+        if xy[0] == b'D' {
+            dropped.push(path);
+        }
+        if xy[1] != b'.' {
+            touched.push(path);
+        }
+        tracked.push(path);
+    }
+    // #454, the owner's pick: `+a -d` counts tracked changes only. A file the real
+    // index does not hold is untracked: the intent-to-add below only lets the diff
+    // see it, and it counts once, in `?N new`, its lines nowhere. A staged new
+    // file is tracked and counts.
+    let untracked: std::collections::HashSet<&[u8]> = fresh.iter().copied().collect();
+    let big: std::collections::HashSet<&[u8]> = touched
+        .iter()
+        .chain(&fresh)
+        .copied()
+        .filter(|p| std::fs::metadata(Path::new(root).join(OsStr::from_bytes(p))).is_ok_and(|m| m.is_file() && m.len() > BIGCAP))
+        .collect();
+    // a HEAD git failed to read is no unborn tree: no count, as a failed diff (#2277)
+    let unborn = match head(|a| Some(run_raw(root, &[], None, a))) {
+        Some(Head::Commit(_)) => false,
+        Some(Head::Unborn) => true,
+        _ => return None,
+    };
     let scratch = Scratch::new()?;
     let idx = scratch.dir.join("index");
     if copy_index(&Path::new(gitdir).join("index"), &idx).is_err() {
         let _ = std::fs::remove_file(&idx); // no index yet: git starts an empty one
     }
-    let mut intent: Vec<OsString> = ["add", "-N", "-A"].map(OsString::from).into();
-    if !excludes.is_empty() {
+    // Only the untracked paths go to add, read from a file: a path need not be
+    // UTF-8, and thousands of them would pass ARG_MAX. A gitlink is tracked, so
+    // add never runs a status inside one (#428).
+    if !fresh.is_empty() {
+        let mut list = vec![];
+        for p in &fresh {
+            list.extend_from_slice(spec(":(literal)", p).as_bytes());
+            list.push(0);
+        }
         let ps = scratch.dir.join("pathspec");
-        if write_excludes(&ps, &excludes).is_err() {
-            return None; // never an add without its excludes
+        if write_pathspec(&ps, &list).is_err() {
+            return None; // never an add without its list
         }
         let mut from = OsString::from("--pathspec-from-file=");
         from.push(&ps);
-        intent.extend([from, "--pathspec-file-nul".into()]);
+        // --sparse (git 2.34): in a sparse checkout an untracked file outside the
+        // cone is added as one inside it is; without it add exits 1 and the count
+        // is lost (RelNotes 2.34.0; git-add(1), --sparse)
+        let (code, _) = run_raw(
+            root,
+            &filters,
+            Some(&idx),
+            &[
+                OsString::from("add"),
+                "-N".into(),
+                "--sparse".into(),
+                from,
+                "--pathspec-file-nul".into(),
+            ],
+        );
+        // a path gone since status stops the whole add (git exits 128): no count
+        // from a copy that holds none of them
+        if code != Some(0) {
+            return None;
+        }
     }
-    run_raw(root, &filters, Some(&idx), &intent);
-    let ex: Vec<String> = big.iter().map(|b| format!(":(exclude,literal){b}")).collect();
-    // -z: paths raw, as ls-files gives them, so a name with a tab, a quote or a
+    let specs: Vec<OsString> = tracked
+        .iter()
+        .chain(&fresh)
+        .filter(|p| !big.contains(*p))
+        .map(|p| spec(":(literal)", p))
+        .collect();
+    // One diff call, so -M pairs a rename's two ends: rename detection never spans
+    // two calls, and git diff takes no pathspec file. The list goes on it while it
+    // fits ARGS_BUDGET (#665's ARG_MAX). Past that, the diff takes no list and
+    // excludes only `big`. That is a size bound, not a second source: a path
+    // status did not list is the same in HEAD, the index and the tree, so it adds
+    // no row and pairs with nothing, and the count is the same.
+    let some = !specs.is_empty();
+    let limit = if specs.iter().map(|s| arg_cost(s)).sum::<usize>() <= ARGS_BUDGET {
+        specs
+    } else {
+        big.iter().map(|p| spec(":(exclude,literal)", p)).collect()
+    };
+    // -z: paths raw, as status gives them, so a name with a tab, a quote or a
     // non-UTF-8 byte compares as itself (#657 review)
     let diff = |rev: &[&str]| {
-        let mut args = vec![
+        let mut args: Vec<OsString> = [
             "-c",
             "core.quotePath=false",
             "diff",
@@ -606,59 +698,33 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_excludes: &dyn Fn(&Path, &
             "-M",
             "--numstat",
             "-z",
-        ];
-        args.extend(rev);
-        if !ex.is_empty() {
-            args.push("--");
-            args.extend(ex.iter().map(String::as_str));
-        }
+        ]
+        .map(OsString::from)
+        .into();
+        args.extend(rev.iter().map(OsString::from));
+        args.push("--".into());
+        args.extend(limit.iter().cloned());
         let (code, out) = run_raw(root, &filters, Some(&idx), &args);
         (code == Some(0), out)
     };
-    // a HEAD git failed to read is no unborn tree: no count, as a failed diff (#2277)
-    let unborn = match head(|a| Some(run_raw(root, &[], None, a))) {
-        Some(Head::Commit(_)) => false,
-        Some(Head::Unborn) => true,
-        _ => return None,
-    };
     // An unborn tree has no commit to diff: the staged lines (the index against
     // nothing) and the worktree's change to them, both, every time (#657 review).
-    let outs: Vec<(bool, Vec<u8>)> = if unborn {
-        vec![diff(&[]), diff(&["--cached"])]
-    } else {
-        vec![diff(&["HEAD"])]
+    // With every listed path past BIGCAP there is nothing left to diff.
+    let outs: Vec<(bool, Vec<u8>)> = match (some, unborn) {
+        (false, _) => vec![],
+        (true, true) => vec![diff(&[]), diff(&["--cached"])],
+        (true, false) => vec![diff(&["HEAD"])],
     };
     if outs.iter().any(|(ok, _)| !ok) {
         return None;
     }
-    // #454, the owner's pick: `+a -d` counts tracked changes only. A file the real
-    // index does not hold is untracked: the intent-to-add above only lets the diff
-    // see it, and it counts once, in `?N new`, its lines nowhere. A staged new
-    // file is tracked and counts.
-    let (code, others) = run_raw(root, &filters, None, &["ls-files", "-o", "--exclude-standard", "-z"]);
-    if code != Some(0) {
-        return None;
-    }
-    let untracked: std::collections::HashSet<&[u8]> = others.split(|b| *b == 0).filter(|p| !p.is_empty()).collect();
     let num = |x: &[u8]| std::str::from_utf8(x).ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
     let (mut add, mut del, mut rows) = (0u64, 0u64, false);
     // a tracked file whose lines left the tree for an untracked one: a plain `mv`
     // (rename detection pairs it with the new name's intent-to-add copy), or
-    // `git rm --cached` (the copy re-adds it unchanged, so no row shows at all)
-    let mut gone: Vec<&[u8]> = vec![];
-    // `git rm --cached`: deleted from the real index against HEAD, and in the
-    // tree still, untracked; the intent-to-add copy hides it from the diff
-    let (ok, dropped) = if unborn {
-        (true, vec![])
-    } else {
-        let args = ["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D", "HEAD"];
-        let (code, out) = run_raw(root, &filters, None, &args);
-        (code == Some(0), out)
-    };
-    if !ok {
-        return None;
-    }
-    gone.extend(dropped.split(|b| *b == 0).filter(|p| untracked.contains(p)));
+    // `git rm --cached`, deleted from the real index and in the tree still,
+    // untracked (the copy re-adds it unchanged, so no row shows at all)
+    let mut gone: Vec<&[u8]> = dropped.into_iter().filter(|p| untracked.contains(p)).collect();
     for (_, out) in &outs {
         let mut t = out.split(|b| *b == 0);
         while let Some(rec) = t.next() {
@@ -694,12 +760,28 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_excludes: &dyn Fn(&Path, &
     Some((add, del, new, pm))
 }
 
+/// The XY field and the path of a `git status --porcelain=v2 -z` record with `n`
+/// space-separated fields before its path, which may hold spaces itself.
+fn xy_path(rec: &[u8], n: usize) -> Option<(&[u8], &[u8])> {
+    let f: Vec<&[u8]> = rec.splitn(n + 1, |b| *b == b' ').collect();
+    match f[..] {
+        [_, xy, .., path] if f.len() == n + 1 && xy.len() == 2 => Some((xy, path)),
+        _ => None,
+    }
+}
+
+/// `p`, a path byte for byte, as a pathspec under `magic`.
+fn spec(magic: &str, p: &[u8]) -> OsString {
+    let mut s = OsString::from(magic);
+    s.push(OsStr::from_bytes(p));
+    s
+}
+
 /// The lines `paths` held at HEAD, the diff's base: the empty tree diffed
 /// against it, so each path's lines are its additions. 0 in an unborn tree or
 /// with no paths, which is the usual case: these are only the files a plain `mv`
 /// or `git rm --cached` took out of the tracked tree.
 fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]]) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
     if unborn || paths.is_empty() {
         return Some(0);
     }
@@ -724,14 +806,7 @@ fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]]) -> 
     let mut paths = paths.to_vec();
     paths.sort_unstable();
     paths.dedup();
-    let specs: Vec<OsString> = paths
-        .iter()
-        .map(|p| {
-            let mut spec = OsString::from(":(literal)");
-            spec.push(std::ffi::OsStr::from_bytes(p));
-            spec
-        })
-        .collect();
+    let specs: Vec<OsString> = paths.iter().map(|p| spec(":(literal)", p)).collect();
     let num = |x: &[u8]| std::str::from_utf8(x).ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
     let mut lines = 0;
     for batch in batches(&specs, ARGS_BUDGET) {
@@ -748,9 +823,9 @@ fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]]) -> 
     Some(lines)
 }
 
-/// Pathspec bytes on one [`base_lines`] diff (#665). A plain `mv` of a big tree
-/// drops thousands of paths, and all of them on one command line passed ARG_MAX:
-/// the spawn failed and the row read `?`. Linux allows at least 128 KiB of
+/// Pathspec bytes on one diff, [`tree_stat_with`]'s or one of [`base_lines`]'s
+/// (#665). A plain `mv` of a big tree drops thousands of paths, and all of them
+/// on one command line passed ARG_MAX: the spawn failed and the row read `?`. Linux allows at least 128 KiB of
 /// arguments and environment together; half of that leaves the rest to the
 /// environment and the fixed flags. A test lowers it to cross it cheaply.
 #[cfg(not(test))]
@@ -758,14 +833,19 @@ const ARGS_BUDGET: usize = 64 * 1024;
 #[cfg(test)]
 const ARGS_BUDGET: usize = 256;
 
+/// What execve counts for one argument: its bytes, a NUL and a pointer.
+fn arg_cost(s: &OsStr) -> usize {
+    s.len() + 1 + std::mem::size_of::<usize>()
+}
+
 /// `specs` cut in order into runs costing at most `budget` bytes each, as
-/// execve counts an argument: its bytes, a NUL and a pointer. A spec over the
-/// budget goes alone, so every spec is in exactly one run.
+/// [`arg_cost`] counts them. A spec over the budget goes alone, so every spec is
+/// in exactly one run.
 fn batches(specs: &[OsString], budget: usize) -> Vec<&[OsString]> {
     let mut out = vec![];
     let (mut start, mut used) = (0, 0);
     for (i, s) in specs.iter().enumerate() {
-        let cost = s.len() + 1 + std::mem::size_of::<usize>();
+        let cost = arg_cost(s);
         if i > start && used + cost > budget {
             out.push(&specs[start..i]);
             (start, used) = (i, 0);
@@ -774,22 +854,6 @@ fn batches(specs: &[OsString], budget: usize) -> Vec<&[OsString]> {
     }
     if start < specs.len() {
         out.push(&specs[start..]);
-    }
-    out
-}
-
-/// A NUL-separated exclusion pathspec for each gitlink in `git ls-files -s -z`
-/// output, its path byte for byte.
-fn gitlink_excludes(staged: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for r in staged.split(|b| *b == 0) {
-        let Some(rest) = r.strip_prefix(b"160000 ") else { continue };
-        let Some(tab) = rest.iter().position(|b| *b == b'\t') else {
-            continue;
-        };
-        out.extend_from_slice(b":(exclude,literal)");
-        out.extend_from_slice(&rest[tab + 1..]);
-        out.push(0);
     }
     out
 }
@@ -1136,6 +1200,21 @@ mod tests {
     fn the_fixture_crosses_the_lowered_budget() {
         let spec = OsString::from(":(literal)top/file-001");
         assert!(FILES * (spec.len() + 9) > 4 * ARGS_BUDGET, "too few files to batch");
+    }
+
+    /// Past ARGS_BUDGET the count's one diff takes no path list, so a staged rename
+    /// still pairs its two ends there: a size bound with plain git's answer.
+    #[test]
+    fn a_staged_rename_past_the_budget_counts_what_git_does() {
+        let r = Repo::committed("renamed", FILES);
+        r.git(&["mv", "top/file-040", "top/renamed-040"]);
+        for i in 1..FILES {
+            let p = r.0.join(format!("top/file-{i:03}"));
+            std::fs::write(&p, "x\n".repeat(i + 1)).unwrap();
+        }
+        let (add, del, new, _) = r.stat().expect("a stat");
+        assert_eq!((add, del, new), r.reference());
+        assert_eq!((add, del), ((FILES - 1) as u64, 0), "one line on each file, the rename paired");
     }
 
     #[test]
