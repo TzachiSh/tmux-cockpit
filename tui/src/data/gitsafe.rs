@@ -565,8 +565,10 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
     // refuses, so it is off. -c, not --no-show-stash, works on every git. Checked
     // with git 2.53.0 under these flags: status.branch, status.aheadBehind,
     // status.renames, status.showUntrackedFiles, status.relativePaths,
-    // status.submoduleSummary, status.short, color.status and core.quotePath leave
-    // this output as it is.
+    // status.submoduleSummary, status.short, status.compact,
+    // status.displayCommentPrefix, status.showIgnored, color.status,
+    // core.quotePath, core.untrackedCache, diff.renames, diff.ignoreSubmodules and
+    // submodule.<name>.ignore leave this output as it is.
     let args = [
         "-c",
         "status.showStash=false",
@@ -640,11 +642,20 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
         }
         let mut from = OsString::from("--pathspec-from-file=");
         from.push(&ps);
+        // --sparse (git 2.34): in a sparse checkout an untracked file outside the
+        // cone is added as one inside it is; without it add exits 1 and the count
+        // is lost (RelNotes 2.34.0; git-add(1), --sparse)
         let (code, _) = run_raw(
             root,
             &filters,
             Some(&idx),
-            &[OsString::from("add"), "-N".into(), from, "--pathspec-file-nul".into()],
+            &[
+                OsString::from("add"),
+                "-N".into(),
+                "--sparse".into(),
+                from,
+                "--pathspec-file-nul".into(),
+            ],
         );
         // a path gone since status stops the whole add (git exits 128): no count
         // from a copy that holds none of them

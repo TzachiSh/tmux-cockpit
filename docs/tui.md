@@ -4989,7 +4989,9 @@ and the branch. The stat is `+a -d`, the lines added and deleted in tracked file
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
 `no repo`, `unresolved`, or `git slow`, or blank while a folder's first scan is
-under 1 s old (#2363, below). `prefix r`'s review still diffs untracked files in
+under 1 s old (#2363, below). The stat of a repo with untracked files needs git
+2.34 or later, for `add --sparse`, which in a sparse checkout adds an untracked
+file outside the cone too. `prefix r`'s review still diffs untracked files in
 full. The branch
 cell is `repo⑂branch` (`repo⑂@<short sha>` on a detached HEAD), plus
 ` · wt <name>` for a pane in a linked worktree (#312), the repo being the main

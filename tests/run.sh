@@ -28667,7 +28667,7 @@ printf 'n\n' > "$SPD/repo/n.txt"
 is "diffstat beside an untracked file: an add before the one diff" \
    "config status rev-parse add diff" "$(sp_run)"
 is "diffstat beside an untracked file: the add reads its paths from a file" \
-   "--pathspec-file-nul" "$(awk '/ add -N --pathspec-from-file=/ { print $NF }' "$SPD/calls")"
+   "--pathspec-file-nul" "$(awk '/ add -N --sparse --pathspec-from-file=/ { print $NF }' "$SPD/calls")"
 is "diffstat beside an untracked file: the diff reads both paths" \
    "-- :(literal)f.txt :(literal)n.txt" "$(sp_diff)"
 is "diffstat when an untracked file goes before its add: no count" "" \
@@ -28679,6 +28679,14 @@ is "diffstat beside a file over the cap: the diff leaves it off" \
 git -C "$SPD/repo" checkout -q f.txt; rm "$SPD/repo/n.txt"
 is "diffstat beside a file over the cap alone: an add and no diff" \
    "config status rev-parse add" "$(sp_run)"
+( cd "$SPD" && git init -q -b main sparse && cd sparse && mkdir in out &&
+  printf 'a\n' > in/a && printf 'b\n' > out/b && git add . &&
+  git -c user.name=t -c user.email=t@t commit -qm one &&
+  git sparse-checkout set --cone in && printf 'n\n' > in/n && mkdir -p out &&
+  printf 'u\n' > out/u && printf 'e\n' >> in/a ) >/dev/null 2>&1
+is "diffstat in a sparse checkout beside an untracked file outside the cone: the count" \
+   "$(printf '1\t0\t2\t+1 -0  ?2 new')" \
+   "$(PATH="$SPD/bin:$PATH" "$COCKPIT_TUI_BIN" diffstat "$SPD/sparse" 2>/dev/null)"
 rm -rf "$SPD"
 
 echo "== tmux-review: approve keeps out of every gitlink, in a private temp dir (#441) =="
