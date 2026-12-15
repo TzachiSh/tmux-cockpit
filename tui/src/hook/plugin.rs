@@ -1,7 +1,7 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes and no wake. The scopes are what subagent-log, session, wake and
-//! pane-state use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]):
+//! and keeps none of its writes and no wake. The scopes are what subagent-log, session, wake,
+//! pane-state and writes use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]):
 //! `off` does not run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is
 //! kept and its wake is dropped (#2119, #2255). The trace line names either switch
 //! ([`super::trace`]).

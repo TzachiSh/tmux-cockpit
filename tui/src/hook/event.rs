@@ -622,7 +622,7 @@ mod tests {
         fn file(p: &str) -> (Option<&str>, Option<&str>) {
             match read(Verb::PostTool, p.as_bytes()).map(|e| e.body) {
                 Ok(Body::PostToolUse(PostToolUse { tool_input: Some(i), .. })) => (i.file_path, i.notebook_path),
-                other => panic!("no tool_input: {other:?}"),
+                other => panic!("no tool_input for {p}: {other:?}"),
             }
         }
         let head = r#"{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Write","tool_input":{"#;
@@ -635,7 +635,7 @@ mod tests {
             (None, Some("/a/n.ipynb"))
         );
         assert_eq!(file(&format!(r#"{head}"file_path":"/a/f","content":"xxxx"#)), (Some("/a/f"), None));
-        assert_eq!(file(&format!(r#"{head}"file_path":"/a"b","content":"x"}}}}"#)), (None, None));
+        assert_eq!(file(&format!(r#"{head}"file_path":"/a\"b","content":"x"}}}}"#)), (None, None));
     }
 
     /// A folder or a path with an escape in it reads as none, as session's byte scan refused one

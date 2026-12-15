@@ -147,7 +147,7 @@ pub struct Members<'a> {
     list: Vec<(&'a str, &'a RawValue)>,
     /// Where the read stopped short: the key whose value did not parse, with the offset that value
     /// starts at, if it got that far, and whether the text ran out (a cut) rather than broke.
-    stop: Option<(Option<(&'a str, usize)>, bool)>,
+    stop: Option<WalkStop<'a>>,
 }
 
 impl<'a> Members<'a> {
@@ -185,10 +185,14 @@ impl<'a> Members<'a> {
     }
 }
 
+/// Where a walk stopped short: the key whose value did not parse with the offset that value starts
+/// at, if it got that far, and whether the text ran out (a cut) rather than broke.
+type WalkStop<'a> = (Option<(&'a str, usize)>, bool);
+
 /// The members of the object in `b` onto `list`, until the object ends or the text stops being
 /// one: then the key whose value did not parse with the offset it starts at, if any, and whether
 /// the text ran out.
-fn walk<'a>(b: &'a [u8], list: &mut Vec<(&'a str, &'a RawValue)>) -> Result<(), (Option<(&'a str, usize)>, bool)> {
+fn walk<'a>(b: &'a [u8], list: &mut Vec<(&'a str, &'a RawValue)>) -> Result<(), WalkStop<'a>> {
     let mut i = skip(b, 0);
     punct(b, &mut i, b'{').map_err(|eof| (None, eof))?;
     if b.get(skip(b, i)) == Some(&b'}') {
