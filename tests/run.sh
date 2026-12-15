@@ -35513,14 +35513,13 @@ elif [ "$cqr" != 0 ]; then
         "$CUT_WHY"
 else
 CQP=$(cqt display -p -t t: '#{pane_id}')
-# Each call it passes on adds a line to inv, the server's clock calls so far and its words, and
-# keeps its answer in call.N, N its place in inv (the #2112 diagnostic, cqdiag).
+# Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
+# each newline in them a blank (the joined read's option records hold one).
 cat > "$CQD/bin/tmux" <<CQSHIM
 #!/bin/sh
-n=\$((\$(cat "$CQD/inv" 2>/dev/null | wc -l) + 1))
-printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$*" >> "$CQD/inv"
-"$TMUX_REAL" -L "$CQ" "\$@" > "$CQD/call.\$n"; rc=\$?
-cat "$CQD/call.\$n"; exit \$rc
+printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$(printf '%s' "\$*" | tr '\n' ' ')" \
+    >> "$CQD/inv"
+exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
 chmod +x "$CQD/bin/tmux"
 cqt set -g @cockpit_agents_glob '|claude|'
@@ -35575,16 +35574,13 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # transition when the state and the window's sum are the new ones. It is the cut on
 # @panestate's own name when both are the old state and the tail, a later set of the same list,
 # still ran: the message went (msg), or the stamp came (since). Sets CQN (the calls), CQBAD,
-# CQOWN, CQ1 (the first other J), CQKEPT (Js that left the message as it was) and CQLOST (Js
-# after which the ask key is not a1/Bash). With CQDIAG set, each bad J adds cqdiag's line to
-# CQDIAGS, which the row's got carries after its sum.
+# CQOWN, CQ1 (the first other J) and CQKEPT (Js that left the message as it was).
 cqwalk() {
     local run=$1 s0=$2 rec=$3 m0=$4 k0=$5 s1=$6 w1=$7 tail=$8 j g st win msg since ask tl
-    CQBAD=0 CQOWN=0 CQ1="" CQKEPT=0 CQLOST=0 CQDIAGS=""
-    cqreset "$s0" "$rec" "$m0" "$k0"; rm -f "$CQD"/call.*; : > "$CQD/inv"; CQN=$(cqcount "$run")
-    rm -rf "$CQD/base"; mkdir "$CQD/base"; cp "$CQD/inv" "$CQD"/call.* "$CQD/base/" 2>/dev/null
+    CQBAD=0 CQOWN=0 CQ1="" CQKEPT=0
+    cqreset "$s0" "$rec" "$m0" "$k0"; CQN=$(cqcount "$run")
     for j in $(seq 1 $((CQN + 1))); do
-        cqreset "$s0" "$rec" "$m0" "$k0"; rm -f "$CQD"/call.*; : > "$CQD/inv"; cqat "$j" "$run"
+        cqreset "$s0" "$rec" "$m0" "$k0"; cqat "$j" "$run"
         g=$(cqt display -p -t "$CQP" "$CQF")
         IFS='|' read -r st win msg since ask <<<"$g"
         tl=1
@@ -35594,27 +35590,57 @@ cqwalk() {
             CQOWN=$((CQOWN + 1))
         else
             CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
-            [ -z "${CQDIAG:-}" ] || cqdiag "$j" "$g"
         fi
         [ -z "$m0" ] || [ "$msg" != "$m0" ] || CQKEPT=$((CQKEPT + 1))
-        [ "$ask" = a1/Bash ] || CQLOST=$((CQLOST + 1))
     done
 }
-# <J> <g>: the #2112 diagnostic's line for a bad J, added to CQDIAGS. The call J fell in is the
-# last one in the count's inv (base/inv) whose clock count before it is under J. emptied lists the
-# lines of that call's uncut answer (base/call.N) that the cut run's answer lacks, and new the
-# lines it gained, each with its key's \037 shown as |. did is hook_fault's message, or none.
-cqdiag() {
-    local j=$1 g=$2 c w e x d
-    c=$(awk -v j="$j" '$1 < j { n = NR } END { print n + 0 }' "$CQD/base/inv")
-    w=$(sed -n "${c}p" "$CQD/base/inv" | cut -d' ' -f2-4)
-    e=$(grep -vxF -f "$CQD/call.$c" "$CQD/base/call.$c" 2>/dev/null | tr '\037' '|' | cut -c1-80 |
-        paste -sd';')
-    x=$(grep -vxF -f "$CQD/base/call.$c" "$CQD/call.$c" 2>/dev/null | tr '\037' '|' | cut -c1-80 |
-        paste -sd';')
-    [ -e "$CQD/call.$c" ] || e="the cut run made no call $c"
-    d=$(sed -n 's/.*display-message.*tmux-cockpit: //p' "$CQD/inv" | cut -c1-160)
-    CQDIAGS+=$'\n'"cqD-diag J=$j call=$c ($w) [$g] emptied=[$e] new=[$x] did=[${d:-none}]"
+# cqD's walk from running (#2112). The hook reads the pane in one tmux call and writes the ask and
+# the state in the next, so each J is placed in its call by inv, from the count's run: CQW is the
+# write's first clock call, the one after those the server made before the write. A J in the
+# write is cqwalk's: it lands needs-input, or it is the cut on @panestate's own name and the stamp
+# still came, and only that cut may lose the ask's key a1/Bash (CQLOST). A J before the write
+# lands, or it spoils an answer of the hook's joined read, and the hook writes nothing: the pane
+# keeps running with no stamp and no key. Then either hook_fault's display-message says why, as a
+# read with no answer does (#2400), and CQREASONS holds its words with the pane's id as %P, or
+# nothing is said, as for a gone pane: an empty #{pane_id} reads as one for every pane-state verb
+# (#1769), and CQREASONS holds "gone pane, nothing said". CQREASONS is the sorted set of those
+# outcomes, with no count, so it does not follow the read's format. Any other J is CQBAD in the
+# write, with the first in CQ1, and CQRB before it, with the first in CQR1. CQCALLS names each
+# call and the clock calls before it.
+cqwalk_ask() {
+    local j g st win msg since ask
+    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1=""
+    : > "$CQD/reasons"
+    cqreset running =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqD)
+    CQW=$(awk '/@panestate needs-input/ { print $1 + 1; exit }' "$CQD/inv")
+    CQCALLS=$(awk '{ printf "%s%s %s at %s", NR > 1 ? ", " : "", $2, $3, $1 }' "$CQD/inv")
+    for j in $(seq 1 $((CQN + 1))); do
+        cqreset running =/b "" ""; : > "$CQD/inv"; cqat "$j" cqD
+        g=$(cqt display -p -t "$CQP" "$CQF")
+        IFS='|' read -r st win msg since ask <<<"$g"
+        if [ "$j" -lt "${CQW:-1}" ]; then
+            if [ "$st|$win|$ask" = "needs-input|needs-input|a1/Bash" ] && [ -n "$since" ]; then :
+            elif [ "$st|$win|$since|$ask" = "running|running||" ] &&
+                grep -q 'tmux-cockpit: cockpit-tui hook needs-input' "$CQD/inv"; then
+                sed -n "s/.*tmux-cockpit: cockpit-tui hook needs-input //p" \
+                    "$CQD/inv" | sed "s/$CQP/%P/g" >> "$CQD/reasons"
+            elif [ "$st|$win|$since|$ask" = "running|running||" ] &&
+                ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then
+                echo "gone pane, nothing said" >> "$CQD/reasons"
+            else
+                CQRB=$((CQRB + 1)); [ -n "$CQR1" ] || CQR1="J=$j [$g]"
+            fi
+            continue
+        fi
+        if [ "$st" = needs-input ] && [ "$win" = needs-input ]; then :
+        elif [ "$st" = running ] && [ "$win" = running ] && [ -n "$since" ]; then
+            CQOWN=$((CQOWN + 1))
+        else
+            CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
+        fi
+        [ "$ask" = a1/Bash ] || CQLOST=$((CQLOST + 1))
+    done
+    CQREASONS=$(sort -u "$CQD/reasons" | paste -sd'|')
 }
 cqsum() { printf 'bad=%s own=%s%s%s' "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"; }
 # The stamp, written with the stock formats by one whole run.
@@ -35629,9 +35655,13 @@ is "SessionEnd's off, with a refused config dir and an empty dir record: the sam
     "bad=0 own=1" "$(cqsum "")"
 cqwalk cqC needs-input =/b ask "" "" idle msg
 is "SessionEnd's off, with no config dir and a dir record: the same" "bad=0 own=1" "$(cqsum "")"
-CQDIAG=1 cqwalk cqD running =/b "" "" needs-input needs-input since
-is "a PermissionRequest: the same, and only a cut on the ask key's own name loses the key" \
-    "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")$CQDIAGS"
+cqwalk_ask
+is "a PermissionRequest's write: the same, and only a cut on the ask key's own name loses the key" \
+    "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
+cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
+is "and a cut in its read writes nothing: a lost answer says so, an empty pane id is a gone pane" \
+    "$cqrw|gone pane, nothing said, bad=0" \
+    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 # A hook of a pane that is gone: its pane sets end normally now, so the rest of its list runs,
 # where it stopped at the first one before. The stock formats come back first (no stamp).
 cqt set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
