@@ -2899,7 +2899,9 @@ lqs nohook '{"session_id":"s1","hook_event_name":"SessionStart"}' "$LQP" session
 is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
     "$LQM session could not load scripts/lib/hook.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate running
-lqs nohook '{"hook_event_name":"SessionStart","source":"startup"}' "$LQP" off
+# off serves SessionEnd alone (#2112), and a clear reads no folder record, so the call reaches the
+# lib's load and nothing else.
+lqs nohook '{"hook_event_name":"SessionEnd","reason":"clear"}' "$LQP" off
 is "#2053: the scrub note without lib/hook.sh stays unsaid, as the running path does (#2051)" \
     "|" "$(lqo @panestate)|$(cat "$LQLOG")"
 lqs nofmt '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' "" sub-start
