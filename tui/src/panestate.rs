@@ -297,9 +297,9 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt, SubagentStart, PreTool, PostTool and Asked are the pane-state plugin's alone, for
-/// UserPromptSubmit, SubagentStart, PreToolUse, PostToolUse and PermissionRequest (#2112), and no
-/// word names them.
+/// those. Prompt, SubagentStart, PreTool, PostTool, Asked and Failed are the pane-state plugin's
+/// alone, for UserPromptSubmit, SubagentStart, PreToolUse, PostToolUse or PostToolUseFailure,
+/// PermissionRequest and StopFailure (#2112), and no word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -324,6 +324,9 @@ pub enum Req {
     /// PermissionRequest: needs-input, after its ask is written ([`ask_writes`], #1330, #1403), or
     /// after the ask's key alone is unset when the payload names no tool.
     Asked(Option<Ask>),
+    /// StopFailure of the main thread: error, as [`Req::Error`], then auto mode's account-auto for
+    /// the pane ([`auto_part`], #1604), with `limit` when the turn failed on its rate limit.
+    Failed(bool),
 }
 
 /// The ask a PermissionRequest leaves (#1330, #1403, #1489): who asked, the tool by
@@ -533,12 +536,13 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
 }
 
 /// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
-/// tool call's and a PermissionRequest's, whose agent-state lines wrote it before #2112 moved them
-/// into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1).
+/// tool call's, a failed tool's, a PermissionRequest's and a failed turn's, whose agent-state lines
+/// wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as
+/// #2399 ruled (its Q1).
 fn owns(r: &Req) -> bool {
     matches!(
         r,
-        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_)
+        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_) | Req::Failed(_)
     )
 }
 
@@ -567,7 +571,8 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
 ///   Prompt is running after [`bg_clear`]. SubagentStart is running, refused over needs-input that
 ///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403). PreTool and
 ///   PostTool are running that ends such an ask only on its key ([`keyed`], [`ask_test`]).
-/// - needs-input is the poller's call ([`poll_call`]): refused when already waiting, with the stamp.
+/// - needs-input is the poller's call ([`needs_call`]): refused when already waiting, with the
+///   stamp.
 /// - error is refused on error and needs-input, and done on done, needs-input and error (#1331).
 ///   done first clears the counts ([`subs_clear`]).
 /// - off runs from any state and ends the session: [`off_unset`] and [`ended_unset`].
@@ -581,8 +586,7 @@ pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
 }
 
 /// The guard of a running that a waiting ask with a key holds back (#1403): over needs-input with
-/// an ask's key, `test` decides, else running's own guard, as agent-state's `when` wraps
-/// call_key's test.
+/// an ask's key, `test` decides, else running's own guard.
 fn keyed(test: &str) -> String {
     [
         "#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_ask}},",
@@ -592,10 +596,10 @@ fn keyed(test: &str) -> String {
     .concat()
 }
 
-/// The test a tool call passes to end a waiting ask with a key, agent-state's call_key (#1403,
-/// #1487, #1489). PreToolUse's, with no `tool`, needs the asking agent alone: an ask the person
-/// refused fires no hook of its own, and that agent's next call ends it. PostToolUse's needs the
-/// agent and the tool. The main thread's agent is empty, and a refused caller's call never passes.
+/// The test a tool call passes to end a waiting ask with a key (#1403, #1487, #1489). PreToolUse's,
+/// with no `tool`, needs the asking agent alone: an ask the person refused fires no hook of its
+/// own, and that agent's next call ends it. PostToolUse's needs the agent and the tool. The main
+/// thread's agent is empty, and a refused caller's call never passes.
 fn ask_test(c: &Caller, tool: Option<&str>) -> String {
     let a = match c {
         Caller::Main => "",
@@ -621,7 +625,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane)),
         Req::PostTool(c, t) => (keyed(&ask_test(c, Some(t))), running(pane)),
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
-        Req::Error => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
+        Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
         Req::Off => ("1".into(), off_unset(pane) + &ended_unset(pane)),
         Req::Interrupted => ("1".into(), off_unset(pane)),
@@ -631,7 +635,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         ),
     };
     body += &since_clear(pane);
-    if !matches!(r, Req::Error | Req::Done) {
+    if !matches!(r, Req::Error | Req::Failed(_) | Req::Done) {
         body += &ask_unset(pane);
     }
     body += more;
@@ -639,8 +643,24 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
+        Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
         _ => call,
     }
+}
+
+/// Auto mode at the end of a turn of the pane's own claude (#1604): while `@cockpit_switch` is
+/// set, tmux runs `account-auto` for the pane, with `limit` when the turn failed on its rate
+/// limit, and cockpit-tui's `accounts auto` reads whether it is auto and whether the pane's account
+/// is closed. Last in the call, after the guard: tmux runs a command list in order, and the guard
+/// puts its commands right after itself, so the state it reads is this call's. `run-shell -b`
+/// starts it apart from claude, and returns at once. The list starts with tmux's `;`.
+fn auto_part(pane: &str, limit: bool) -> Vec<String> {
+    let run = format!(
+        "run-shell -b \"exec #{{@cockpit_state_cmd}} account-auto {pane}{}\"",
+        if limit { " limit" } else { "" }
+    );
+    let on = "#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}";
+    [";", "if-shell", "-F", "-t", pane, on, run.as_str()].map(String::from).into()
 }
 
 /// Running's body: the state set, and the review mark dropped, as entering running means a turn
@@ -1010,7 +1030,7 @@ mod tests {
 
     /// #2112: a prompt's request is running's call after `@cockpit_bg`'s unset, as agent-state's
     /// UserPromptSubmit sent it, and a SubagentStart's is running's call with the guard refused over
-    /// needs-input that holds an ask's key, the 0 test of [`keyed`], as agent-state's call_key gave it.
+    /// needs-input that holds an ask's key, the 0 test of [`keyed`].
     #[test]
     fn a_prompt_clears_the_held_count_first_and_a_subagent_start_keeps_a_keyed_ask() {
         let run = request_call("%3", Req::Running, None);
@@ -1038,10 +1058,11 @@ mod tests {
         }
     }
 
-    /// #1403, #1487, #1489: a tool call's running ends a waiting ask with a key only on that key, by
-    /// agent-state's call_key at c7096466 (scripts/agent-state:459, :462, :464): PreToolUse by the
-    /// asking agent, PostToolUse by that agent and tool, the main thread's agent empty, and never for
-    /// a refused caller. Over no keyed ask each is running's own guard, with running's body.
+    /// #1403, #1487, #1489: a tool call's running ends a waiting ask with a key only on that key,
+    /// by the rule agent-state held at c7096466 (scripts/agent-state:459, :462, :464): PreToolUse
+    /// by the asking agent, PostToolUse by that agent and tool, the main thread's agent empty, and
+    /// never for a refused caller. Over no keyed ask each is running's own guard, with running's
+    /// body.
     #[test]
     fn a_tool_calls_running_ends_a_keyed_ask_only_on_its_key() {
         let run = request_call("%3", Req::Running, None);
@@ -1078,11 +1099,29 @@ mod tests {
             Req::PreTool(Caller::Main),
             Req::PostTool(Caller::Main, "Edit".into()),
             Req::Asked(None),
+            Req::Failed(false),
         ] {
             assert!(owns(&r), "{r:?}");
         }
-        for r in [Req::Wake, Req::Running, Req::NeedsInput, Req::Done, Req::Off] {
+        for r in [Req::Wake, Req::Running, Req::NeedsInput, Req::Error, Req::Done, Req::Off] {
             assert!(!owns(&r), "{r:?}");
+        }
+    }
+
+    /// #2112, #1604: a failed turn's call is error's guarded call, then auto mode's account-auto
+    /// for the pane, with limit for a turn that failed on its rate limit, after the guard and only
+    /// while @cockpit_switch is set.
+    #[test]
+    fn a_failed_turn_is_errors_call_then_auto_mode() {
+        let error = request_call("%3", Req::Error, Some(9));
+        for (limit, run) in [
+            (false, r#"run-shell -b "exec #{@cockpit_state_cmd} account-auto %3""#),
+            (true, r#"run-shell -b "exec #{@cockpit_state_cmd} account-auto %3 limit""#),
+        ] {
+            let mut want = error.clone();
+            let on = "#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}";
+            want.extend([";", "if-shell", "-F", "-t", "%3", on, run].map(String::from));
+            assert_eq!(request_call("%3", Req::Failed(limit), Some(9)), want, "{limit}");
         }
     }
 

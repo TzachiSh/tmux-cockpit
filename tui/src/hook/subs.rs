@@ -46,7 +46,8 @@ pub const ID_MAX: usize = 81;
 pub const TOOL_MAX: usize = 128;
 
 /// A tool name as a waiting ask's key holds it (#1403, #1489): a [`plain`] name of [`TOOL_MAX`]
-/// bytes at most, the whole name or none, as agent-state's tool_key reads it.
+/// bytes at most, the whole name or none, never a cut one, which two tools of one long prefix
+/// share.
 pub fn plain_tool(name: &str) -> Option<&str> {
     (plain(name) && name.len() <= TOOL_MAX).then_some(name)
 }

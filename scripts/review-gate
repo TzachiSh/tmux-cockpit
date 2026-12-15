@@ -97,7 +97,7 @@ here=$(cd -P "$(dirname "$d")" && pwd)
 
 # The payload's whole line, as agent-state done reads it (#315): background_tasks, the work
 # still in flight, comes after last_assistant_message, which can be any size. 2 s, as
-# read_capped's deadline, inside the hook's own 5 s timeout. HELD, the tasks that hold the pane
+# read_payload's deadline, inside the hook's own 5 s timeout. HELD, the tasks that hold the pane
 # (subs_count, #1561), is empty when the read fails, and whether the Stop is paused is then not
 # known. stop_rc keeps read_stop's code: 2, no timeout
 # on PATH, is named in the reason (#2154).

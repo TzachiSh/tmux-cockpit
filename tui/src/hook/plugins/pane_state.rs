@@ -18,10 +18,15 @@
 //! - PermissionRequest under `needs-input`: needs-input after the ask ([`Req::Asked`]), which names
 //!   the tool, for Bash its program alone ([`program`], #1330, #1334), and keys it by the asking
 //!   agent and tool (#1403, #1487, #1489).
+//! - PostToolUseFailure under `error`: PostToolUse's running, as a tool's failure is not the turn's
+//!   (#1331), and nothing for a tool the person stopped with Esc (#1330).
+//! - StopFailure under `error`: the turn's error with auto mode's account-auto ([`Req::Failed`],
+//!   #1604), and nothing for a subagent's failed call, which fires it on the parent session and
+//!   names that agent, or an `agent_id` the plain rule refuses (#1704).
 use crate::hook::event::{Body, Event, HookEvent, PermissionRequest};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs::plain_tool;
-use crate::panestate::{Ask, Req};
+use crate::panestate::{Ask, Caller, Req};
 use serde_json::value::RawValue;
 
 const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
@@ -34,6 +39,8 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::PreToolUse, matcher: None, caps: STATE },
     Grant { event: Event::PostToolUse, matcher: None, caps: STATE },
     Grant { event: Event::PermissionRequest, matcher: None, caps: STATE },
+    Grant { event: Event::PostToolUseFailure, matcher: None, caps: STATE },
+    Grant { event: Event::StopFailure, matcher: None, caps: STATE },
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336).
@@ -61,8 +68,10 @@ impl Plugin for PaneState {
             Body::UserPromptSubmit(_) => Req::Prompt,
             Body::SubagentStart(_) => Req::SubagentStart,
             Body::PreToolUse(e) => Req::PreTool(e.caller.clone()),
-            Body::PostToolUse(e) => Req::PostTool(e.caller.clone(), e.tool_name.and_then(plain_tool).unwrap_or_default().to_string()),
+            Body::PostToolUse(e) => post_tool(&e.caller, e.tool_name),
             Body::PermissionRequest(e) => Req::Asked(ask(e)),
+            Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name),
+            Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
             _ => return Ok(Effects::default()),
         };
         let here = cx.pane.zip(cx.said).is_some_and(|(p, s)| crate::data::pane_answer(p, s).is_some());
@@ -71,6 +80,13 @@ impl Plugin for PaneState {
             ..Effects::default()
         })
     }
+}
+
+/// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends a
+/// waiting ask with a key only for `caller`'s call of the asked tool, named by [`plain_tool`] and
+/// empty for a name it refuses (#1331, #1403, #1489).
+fn post_tool(caller: &Caller, tool: Option<&str>) -> Req {
+    Req::PostTool(caller.clone(), tool.and_then(plain_tool).unwrap_or_default().to_string())
 }
 
 /// The ask of a PermissionRequest: its tool by [`plain_tool`], none for a name it refuses, and the
@@ -164,7 +180,6 @@ mod tests {
     /// in a pane alone.
     #[test]
     fn a_pre_tool_use_plans_its_running_with_its_caller() {
-        use crate::panestate::Caller;
         let pre = event::read(
             Verb::PreTool,
             br#"{"session_id":"s1","hook_event_name":"PreToolUse","agent_id":"a1"}"#,
@@ -182,7 +197,6 @@ mod tests {
     /// names none.
     #[test]
     fn a_post_tool_use_plans_its_running_with_its_caller_and_tool() {
-        use crate::panestate::Caller;
         let post = event::read(Verb::PostTool, br#"{"session_id":"s1","tool_name":"Bash"}"#).expect("the payload types");
         assert_eq!(
             PaneState.on(&post, &cx(Some("%1"))).expect("no fault").state,
@@ -197,12 +211,37 @@ mod tests {
         );
     }
 
+    /// #2112, #1331, #1604, #1704: `error` plans a failed tool's running as PostToolUse's, with its
+    /// caller and tool, and nothing for a tool the person stopped with Esc. It plans a main
+    /// thread's failed turn as Failed, with limit on its rate limit, and nothing for a subagent's
+    /// or a refused id's. Each in a pane alone.
+    #[test]
+    fn error_plans_a_failed_tools_running_and_a_failed_turns_error() {
+        let plan = |p: &str| {
+            let ev = event::read(Verb::Error, p.as_bytes()).expect("the payload types");
+            (
+                PaneState.on(&ev, &cx(Some("%1"))).expect("no fault").state,
+                PaneState.on(&ev, &cx(None)).expect("no fault").state,
+            )
+        };
+        let tool = |i: &str| format!(r#"{{"hook_event_name":"PostToolUseFailure","agent_id":"a1","tool_name":"Bash","is_interrupt":{i}}}"#);
+        assert_eq!(
+            plan(&tool("false")),
+            (Some(Req::PostTool(Caller::Agent("a1".into()), "Bash".into())), None)
+        );
+        assert_eq!(plan(&tool("true")), (None, None));
+        let turn = |more: &str| format!(r#"{{"hook_event_name":"StopFailure"{more}}}"#);
+        assert_eq!(plan(&turn(r#","error":"rate_limit""#)), (Some(Req::Failed(true)), None));
+        assert_eq!(plan(&turn(r#","error":"server_error""#)), (Some(Req::Failed(false)), None));
+        assert_eq!(plan(&turn(r#","agent_id":"a1","error":"rate_limit""#)), (None, None));
+        assert_eq!(plan(&turn(r#","agent_id":"../a1""#)), (None, None));
+    }
+
     /// #2112, #1330, #1403: a PermissionRequest through `needs-input` plans needs-input after its
     /// ask, in a pane alone: the tool, a Bash call's program in the text, and the caller that keys
     /// it. A tool past 128 bytes names no tool, so the ask has no key and no text.
     #[test]
     fn a_permission_request_plans_its_ask_in_a_pane() {
-        use crate::panestate::Caller;
         let plan = |p: &str| {
             let ev = event::read(Verb::NeedsInput, p.as_bytes()).expect("the payload types");
             (
@@ -268,6 +307,8 @@ mod tests {
                 Verb::NeedsInput,
                 br#"{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash"}"#,
             ),
+            event::read(Verb::Error, br#"{"session_id":"s1","hook_event_name":"PostToolUseFailure"}"#),
+            event::read(Verb::Error, br#"{"session_id":"s1","hook_event_name":"StopFailure"}"#),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

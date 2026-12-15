@@ -634,6 +634,10 @@ pub(in crate::hook) mod tests {
             ..ran("pane-state", 1, &[], &[], None)
         };
         let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
+        let failed_tool =
+            format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}","hook_event_name":"PostToolUseFailure","tool_name":"Bash"}}"#);
+        let failed_turn =
+            format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}","hook_event_name":"StopFailure","error":"rate_limit"}}"#);
         let off = Ran {
             switch: Switch::Off,
             ..ran("subagent-log", 0, &[], &[], None)
@@ -678,6 +682,26 @@ pub(in crate::hook) mod tests {
                     &tool("Bash"),
                     Some("%5"),
                     (false, 1640, 2),
+                    std::slice::from_ref(&state),
+                ),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-tool-failure.json"),
+                built(
+                    Verb::Error,
+                    &failed_tool,
+                    Some("%5"),
+                    (false, 1710, 2),
+                    std::slice::from_ref(&state),
+                ),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-stop-failure.json"),
+                built(
+                    Verb::Error,
+                    &failed_turn,
+                    Some("%5"),
+                    (false, 1730, 2),
                     std::slice::from_ref(&state),
                 ),
             ),
@@ -878,11 +902,13 @@ pub(in crate::hook) mod tests {
             include_str!("../../../contracts/examples/trace-line/valid-panic-no-at.json"),
             include_str!("../../../contracts/examples/trace-line/valid-panic.json"),
             include_str!("../../../contracts/examples/trace-line/valid-permission-request.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-stop-failure.json"),
             include_str!("../../../contracts/examples/trace-line/valid-stop-wake.json"),
             include_str!("../../../contracts/examples/trace-line/valid-switch-observe.json"),
             include_str!("../../../contracts/examples/trace-line/valid-switch-off.json"),
             include_str!("../../../contracts/examples/trace-line/valid-taskstop.json"),
             include_str!("../../../contracts/examples/trace-line/valid-teammate-idle-wake.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-tool-failure.json"),
         ] {
             assert!(parsed(&compact(file)).is_some(), "{file}");
         }
