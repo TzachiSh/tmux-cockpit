@@ -302,7 +302,7 @@ fn edge(c: Call) -> Result<(), String> {
 /// passed has just closed ([`plan::note`]). With `@cockpit_switch auto`
 /// ([`switch_mode`](crate::data::accounts::switch_mode), the mode rule `accounts auto` reads
 /// too), tmux starts agent-state's `account-auto-all` apart, through `run-shell -b`, as it starts
-/// `account-auto` at a turn's end (scripts/agent-state) and `sweep` (cockpit.tmux): a switch of
+/// `account-auto` at a turn's end (`panestate::auto_part`) and `sweep` (cockpit.tmux): a switch of
 /// each idle pane on the account must not hold the status line. A server cockpit.tmux has not
 /// loaded has no `@cockpit_state_cmd`, and starts nothing. A mode it does not know is an error,
 /// which hook_run shows: the reading is kept by then. So is an `if-shell` tmux refuses, as for a

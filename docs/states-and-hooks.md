@@ -969,9 +969,9 @@ mode with the same function, `switch_mode`.
   1 only for a compare read whole: basket_clear's (#1453) and the board's kill (#1454). A
   cut option name is a class of its own (#1450, the next item). These tests stay as they
   are, since the next event puts each one right:
-  - `scripts/agent-state:248` and `:250`, in `subs_build`: a cut skips the subagent count
-    and the fleet sums with it. The pane's next Stop writes them, or its session's end
-    clears them (`:569`).
+  - `count()` in `tui/src/panestate.rs`, the test of each Stop count: a cut skips the
+    count, and for `@cockpit_subs` the fleet sums with it. The pane's next Stop writes them,
+    or its session's end clears the counts (`ended_unset()`).
   - `scripts/agent-state:647-649`, the unmark guards: a cut leaves the agent view mark, or
     `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:646`) it keeps
     `@cockpit_fg`, which the poller reads only as set or unset (`tui/src/poll/tick.rs:35`).
@@ -1020,8 +1020,8 @@ mode with the same function, `switch_mode`.
     its retest still runs.
   - `scripts/agent-state:141-145`, the stored formats: the stamp is set last, so after a cut
     the next call sets them all again. With `-q` a cut would leave one of them missing.
-  - `scripts/agent-state:248` and `:250`, in `subs_build`: a cut drops the fleet sums until
-    the pane's next Stop.
+  - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
+    after it until the pane's next Stop.
   - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. A foreground session's screen shows no job marker, so the poller's next tick
     takes the bind off.
