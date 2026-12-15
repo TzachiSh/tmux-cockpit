@@ -37557,18 +37557,21 @@ is "#2112: and writes error, a fresh @cockpit_fg and auto mode's clause" "error|
 wsstop() { printf '{"session_id":"s1","hook_event_name":"Stop","background_tasks":[%s]}\n' "$1"; }
 wsstop "" > "$WSD/stop.json"; wsstop '{"id":"b1","type":"shell","status":"running"}' > "$WSD/held.json"
 wsg() { "$TMUX_REAL" -L "$WS" display -p -t "$WSP" "$1"; }
-for wsk in stop held; do
+wsrun() {                     # <stop|held>: its calls, then the pane's state, count and auto runs
+    local n
     "$TMUX_REAL" -L "$WS" set -p -t "$WSP" @panestate running \; set -pu -t "$WSP" @cockpit_bg \
         >/dev/null 2>&1
-    wsn=$(TMUX_PANE="$WSP" WSIN="$WSD/$wsk.json" wscall sub-reconcile)
-    printf -v "ws_$wsk" '%s|%s|%s|%s' "$wsn" "$(wsg '#{@panestate}')" "$(wsg '#{@cockpit_bg}')" \
+    n=$(TMUX_PANE="$WSP" WSIN="$WSD/$1.json" wscall sub-reconcile)
+    printf '%s|%s|%s|%s' "$n" "$(wsg '#{@panestate}')" "$(wsg '#{@cockpit_bg}')" \
         "$(command grep "account-auto $WSP" "$WSLOG" | command grep -vc limit)"
-done
+}
+ws_stop=$(wsrun stop)
+ws_held=$(wsrun held)
 is "#2112: a Stop through sub-reconcile's hook costs two tmux invocations and writes done with auto mode's clause" \
     "2|done||1" "$ws_stop"
 is "#2112: a held Stop through sub-reconcile's hook costs two and writes its count alone" \
     "2|running|1|0" "$ws_held"
-unset -f wsstop wsg; unset ws_stop ws_held wsk wsn
+unset -f wsstop wsg wsrun; unset ws_stop ws_held wsn
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
