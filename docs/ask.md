@@ -10,8 +10,8 @@ child that needs a change here amends this page in its own PR and says so in the
 1. An agent's main thread calls AskUserQuestion. Claude Code fires `PreToolUse`, then
    `PermissionRequest`, about 40 ms apart (docs/research/1500/spike.md, Q3).
 2. Two `PermissionRequest` hooks run in parallel, since hooks on one event do:
-   - `agent-state needs-input` sets ▲ and the ask's key `/AskUserQuestion`
-     (its `is_event PermissionRequest` branch in scripts/agent-state). It returns at once.
+   - `agent-state needs-input` sets ▲ and the ask's key `/AskUserQuestion`, in cockpit-tui's
+     hook (the pane-state plugin, #2112). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits (spike.md, case C2).
 4. On the board, `a` on that ▲ row opens the ask popup (D1). The popup reads the ask from the
@@ -377,8 +377,8 @@ Each child after #1504 that adds a file under `tui/src/ask/` also adds its `mod`
 
 - **#1512, ▲ after an instant answer.** In C1, `PostToolUse` came 30 ms after
   `PermissionRequest`. If `agent-state needs-input` lands after that `PostToolUse`'s
-  `running`, ▲ stays, because agent-state's `when` guards for `done` and the idle `off` refuse
-  both over `needs-input`. It clears at the agent's next main-thread call or prompt. #1507's
+  `running`, ▲ stays, because the guards of `done` and the idle `off` refuse both over
+  `needs-input`. It clears at the agent's next main-thread call or prompt. #1507's
   answers come seconds later and do not meet it.
 - **#1510, the evaluator's process.** #1510 says the hook starts the evaluator in the
   background. Claude Code sends a hook SIGTERM on an Escape and at its timeout (spike.md B2

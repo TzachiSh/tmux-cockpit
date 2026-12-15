@@ -64,7 +64,7 @@ timer.
 | `SessionStart` (3rd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
 | `UserPromptSubmit` | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` (see [Subagent count](#subagent-count), #2112) |
 | `CwdChanged` | `session` — saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
-| `PermissionRequest` | `needs-input` — `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
+| `PermissionRequest` | `needs-input` — cockpit-tui's hook writes the ask and the state, with the pane's own part, in one tmux call. `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
 | `PostToolUse` | `post-tool` — cockpit-tui's hook: its pane-state plugin writes `running` with the pane's own part; over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` its writes plugin adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](review.md#review-the-agents-changes), #1658), and a Write past the hook's 256 KB input bound still names its file, which comes before the content. On `TaskStop` its subagent-log plugin records the stopped agent in the subagent log, since a TaskStop mid-turn fires no `SubagentStop` for a plain agent (see [Subagent event log](#subagent-event-log), #2112). `install.sh --hooks` strips the retired `running` and `sub-taskstop` lines |
 | `PostToolUseFailure` | `running`, as `PostToolUse`: a tool's failure is not the turn's (#1331). So a routine non-zero Bash exit as a turn's last tool call ends the turn `done`, and an approved command that fails answers its ask (#1341). It runs `agent-state error`, as `StopFailure` does, and the payload's `hook_event_name` tells the two apart. Not when `is_interrupt` is true: a tool stopped with Esc writes nothing (#1330). Only the payload's first 4 KB is read: an `is_interrupt` past it, behind a large `tool_input`, is not seen, and the pane goes `running` (#1334). Over an ask with a key it ends the ask only as `PostToolUse` does (#1403) |
 | `SubagentStart` | `sub-start` — appends the event to the session's subagent log (see [Subagent event log](#subagent-event-log)). In a tmux pane its pane-state plugin also writes `running`, but never over an ask with a key: an Agent call beside the ask fires it while the ask waits (#1403, #2112) |
@@ -81,7 +81,7 @@ timer.
 | `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (`cockpit-tui workdir --set`, #2118), and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323) |
 | `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days |
 
-`needs-input` and `error` read the payload through `lib/subslog.sh` and `lib/hook.sh`. A hook
+`error` reads the payload through `lib/subslog.sh` and `lib/hook.sh`. A hook
 that cannot load either writes no state: unread, a subagent's `StopFailure` and a failed tool
 would read as the turn's `error`. Instead it shows on the hook's client which file did not
 load, as `hook_run` shows a cockpit-tui hook that fails (#2046). A main `StopFailure` then
@@ -89,7 +89,7 @@ leaves no `✕`. The poller's writes and `cockpit-event`'s requests (`tui/src/pa
 #2112) read no payload and load neither.
 
 The other verbs say a lib that fails to load the same way, through `hook_fault` (#2053). The
-`sub-*` verbs, `session`, `pre-tool` and `post-tool` say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own
+`sub-*` verbs, `session`, `pre-tool`, `post-tool` and `needs-input` say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own
 pane for `lib/tui.sh`. `notify` and the sweep say it for
 `lib/hook.sh`, and the sweep
 still exits with its own status. The sweep runs on each window or pane change, and the pane check

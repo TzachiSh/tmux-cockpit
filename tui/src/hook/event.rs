@@ -1,9 +1,9 @@
-//! The payload a `sub-*` verb, `pre-tool`, `post-tool` or `session` reads, typed (#2119, #2112):
-//! the head every event carries, the session, the event's name and the prompt so far, and one struct
-//! per event with the fields its verb reads. A sub verb, `pre-tool` or `post-tool` picks the struct,
-//! and a payload that names another event is a fault ([`HookEvent::agrees`], ruling 4 on #2119).
-//! `session` takes three events, and the payload's own name picks the struct ([`session`]): one that
-//! names none of them is a fault.
+//! The payload a `sub-*` verb, `pre-tool`, `post-tool`, `needs-input` or `session` reads, typed
+//! (#2119, #2112): the head every event carries, the session, the event's name and the prompt so
+//! far, and one struct per event with the fields its verb reads. A sub verb, `pre-tool`,
+//! `post-tool` or `needs-input` picks the struct, and a payload that names another event is a fault
+//! ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events, and the payload's own
+//! name picks the struct ([`session`]): one that names none of them is a fault.
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
 //! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
@@ -49,6 +49,7 @@ pub enum Body<'a> {
     TeammateIdle(TeammateIdle<'a>),
     PreToolUse(PreToolUse),
     PostToolUse(PostToolUse<'a>),
+    PermissionRequest(PermissionRequest<'a>),
     Stop(Stop<'a>),
     SessionEnd,
     SessionStart(SessionStart<'a>),
@@ -65,6 +66,7 @@ pub enum Event {
     TeammateIdle,
     PreToolUse,
     PostToolUse,
+    PermissionRequest,
     Stop,
     SessionEnd,
     SessionStart,
@@ -81,6 +83,7 @@ impl Event {
             Event::TeammateIdle => "TeammateIdle",
             Event::PreToolUse => "PreToolUse",
             Event::PostToolUse => "PostToolUse",
+            Event::PermissionRequest => "PermissionRequest",
             Event::Stop => "Stop",
             Event::SessionEnd => "SessionEnd",
             Event::SessionStart => "SessionStart",
@@ -99,6 +102,7 @@ impl Body<'_> {
             Body::TeammateIdle(_) => Event::TeammateIdle,
             Body::PreToolUse(_) => Event::PreToolUse,
             Body::PostToolUse(_) => Event::PostToolUse,
+            Body::PermissionRequest(_) => Event::PermissionRequest,
             Body::Stop(_) => Event::Stop,
             Body::SessionEnd => Event::SessionEnd,
             Body::SessionStart(_) => Event::SessionStart,
@@ -193,6 +197,29 @@ pub struct TaskStopResponse<'a> {
     pub task_id: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub task_type: Option<&'a str>,
+    #[serde(borrow)]
+    pub command: Option<&'a RawValue>,
+}
+
+/// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls
+/// it, which the ask's key names (#1403), and its input. The caller is read from the walk
+/// ([`caller`]), not by serde.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PermissionRequest<'a> {
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub tool_name: Option<&'a str>,
+    #[serde(skip)]
+    pub caller: Caller,
+    #[serde(borrow, deserialize_with = "object")]
+    pub tool_input: Option<AskInput<'a>>,
+}
+
+/// A PermissionRequest's `tool_input`: a Bash call's command, as its raw JSON value, which the
+/// ask's program rule reads with its escapes as written (#1330, #1334).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AskInput<'a> {
     #[serde(borrow)]
     pub command: Option<&'a RawValue>,
 }
@@ -321,6 +348,7 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
         Verb::Session => session(&m, &head)?,
         Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
         Verb::PostTool => post(&m)?,
+        Verb::NeedsInput => ask(&m)?,
     };
     Ok(HookEvent { head, body })
 }
@@ -378,6 +406,20 @@ fn post<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
     }
     e.caller = caller(m);
     Ok(Body::PostToolUse(e))
+}
+
+/// PermissionRequest's struct from the walk `m`, with its caller. A payload the input cut inside
+/// `tool_input` keeps that object's members before the cut ([`Members::cut_in`]), as [`post`]
+/// reads PostToolUse's.
+fn ask<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
+    let mut e: PermissionRequest = typed(m).map_err(fault)?;
+    if e.tool_input.is_none()
+        && let Some(t) = m.cut_in("tool_input")
+    {
+        e.tool_input = Some(typed(&Members::of(t)).map_err(fault)?);
+    }
+    e.caller = caller(m);
+    Ok(Body::PermissionRequest(e))
 }
 
 #[cfg(test)]
@@ -458,6 +500,39 @@ mod tests {
         );
         assert!(matches!(e.body, Body::PreToolUse(_)), "{e:?}");
         assert_eq!(e.agrees(), Ok(()));
+        let e = ev(
+            Verb::NeedsInput,
+            include_str!("../../../tests/fixtures/hook-payloads/permission-request.json"),
+        );
+        assert_eq!(e.agrees(), Ok(()));
+        let Body::PermissionRequest(a) = e.body else {
+            panic!("not a PermissionRequest")
+        };
+        let command = a.tool_input.and_then(|i| i.command).map(RawValue::get);
+        assert_eq!(
+            (a.tool_name, a.caller, command),
+            (Some("Bash"), Caller::Main, Some(r#""touch rig-needs-input.txt""#))
+        );
+    }
+
+    /// #2112: `needs-input` types a PermissionRequest alone. A payload of another event is the
+    /// verb's error, which names both events, and a caller's id is read from the payload's own
+    /// members.
+    #[test]
+    fn needs_input_types_a_permission_request_alone() {
+        let e = ev(Verb::NeedsInput, r#"{"hook_event_name":"PostToolUse","tool_name":"Bash"}"#);
+        assert_eq!(
+            e.agrees(),
+            Err("the payload's hook_event_name is PostToolUse, not PermissionRequest".into())
+        );
+        let e = ev(
+            Verb::NeedsInput,
+            r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"agent_id":"a1","command":"ls"}}"#,
+        );
+        let Body::PermissionRequest(a) = e.body else {
+            panic!("not a PermissionRequest")
+        };
+        assert_eq!(a.caller, Caller::Main);
     }
 
     #[test]

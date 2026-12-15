@@ -222,6 +222,9 @@ pub fn ask_unset(pane: &str) -> String {
 /// key. Each set carries -q, so a cut option name loses that set alone (#1450). The test of the
 /// whole runs twice, and only a whole refusal skips the body.
 pub fn poll_call(pane: &str, st: State, now: Option<u64>) -> Vec<String> {
+    if st == State::NeedsInput {
+        return needs_call(pane, now, "");
+    }
     let w = st.word();
     let (when, mut body) = if st == State::Off {
         ("#{?#{@panestate},1,0}".to_string(), off_unset(pane))
@@ -231,15 +234,22 @@ pub fn poll_call(pane: &str, st: State, now: Option<u64>) -> Vec<String> {
             format!("set-option -pq -t {pane} @panestate {w}"),
         )
     };
-    match (st, now) {
-        (State::NeedsInput, Some(n)) => body += &format!(" ; set-option -pq -t {pane} @panestate_since {n}"),
-        (State::NeedsInput, None) => {}
-        _ => body += &since_clear(pane),
-    }
-    if st != State::NeedsInput {
-        body += &ask_unset(pane);
-    }
+    body += &since_clear(pane);
+    body += &ask_unset(pane);
     guard(pane, &when, &format!("{}{}", quoted(&body), tail(pane)))
+}
+
+/// needs-input's guarded call on `pane`, the poller's and a PermissionRequest's: refused when the
+/// pane already waits, so a pane that stays waiting keeps its first stamp (#225). The body sets the
+/// state, stamps `@panestate_since` with `now` when there is one, keeps the ask, and ends with
+/// `more`, clauses that each start with tmux's ` ; `, before the tail.
+fn needs_call(pane: &str, now: Option<u64>, more: &str) -> Vec<String> {
+    let mut body = format!("set-option -pq -t {pane} @panestate needs-input");
+    if let Some(n) = now {
+        body += &format!(" ; set-option -pq -t {pane} @panestate_since {n}");
+    }
+    body += more;
+    guard(pane, "#{!=:#{@panestate},needs-input}", &format!("{}{}", quoted(&body), tail(pane)))
 }
 
 /// The write of the poller's ask `ask` on `pane` for NeedsInput, when `have`, what
@@ -287,8 +297,9 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt, SubagentStart, PreTool and PostTool are the pane-state plugin's alone, for the
-/// hook events of those names (#2112), and no word names them.
+/// those. Prompt, SubagentStart, PreTool, PostTool and Asked are the pane-state plugin's alone, for
+/// UserPromptSubmit, SubagentStart, PreToolUse, PostToolUse and PermissionRequest (#2112), and no
+/// word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -310,6 +321,41 @@ pub enum Req {
     /// asked tool, the tool's name by [`crate::hook::subs::plain_tool`], empty for one it refuses
     /// (#1403, #1489).
     PostTool(Caller, String),
+    /// PermissionRequest: needs-input, after its ask is written ([`ask_writes`], #1330, #1403), or
+    /// after the ask's key alone is unset when the payload names no tool.
+    Asked(Option<Ask>),
+}
+
+/// The ask a PermissionRequest leaves (#1330, #1403, #1489): who asked, the tool by
+/// [`crate::hook::subs::plain_tool`], and the text `@panestate_msg` shows, which the
+/// pane-state plugin builds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub caller: Caller,
+    pub tool: String,
+    pub text: String,
+}
+
+/// The writes of PermissionRequest's ask on `pane`, each a tmux command that ends with tmux's `;`,
+/// ahead of the pane's own part in the one call. The key is the asking agent's id, empty on the
+/// main thread, a slash and the tool (#1403), and only a call of that agent ends the ask. An agent
+/// whose id the plain rule refuses gives no key (#1487), and the text still names the tool. With no
+/// tool the key is unset and the text left as it is, so a notification's text stays. Each set
+/// carries -q, so a cut option name loses that set alone and not the state after it (#1450).
+fn ask_writes(pane: &str, ask: &Option<Ask>) -> Vec<String> {
+    let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
+    let unkey = w(&["set-option", "-pqu", "-t", pane, "@panestate_ask"]);
+    let Some(a) = ask else {
+        return unkey;
+    };
+    let key = match &a.caller {
+        Caller::Main => w(&["set-option", "-pq", "-t", pane, "@panestate_ask", &format!("/{}", a.tool)]),
+        Caller::Agent(id) => w(&["set-option", "-pq", "-t", pane, "@panestate_ask", &format!("{id}/{}", a.tool)]),
+        Caller::Refused => unkey,
+    };
+    key.into_iter()
+        .chain(w(&["set-option", "-pq", "-t", pane, "@panestate_msg", &a.text]))
+        .collect()
 }
 
 /// Who calls a tool, as a tool event's payload names it by its own `agent_id` (#1403, #1487): the
@@ -486,21 +532,29 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
     c
 }
 
-/// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's and
-/// a tool call's, whose agent-state running lines wrote it before #2112 moved them into this hook
-/// (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1).
+/// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
+/// tool call's and a PermissionRequest's, whose agent-state lines wrote it before #2112 moved them
+/// into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1).
 fn owns(r: &Req) -> bool {
-    matches!(r, Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..))
+    matches!(
+        r,
+        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_)
+    )
 }
 
-/// The hook's state call for its own pane (#2112): [`own_part`], then [`request_call`] for `r` with
-/// `@cockpit_fg` set to `now` inside the guard, as each state change refreshes it. `now` is the
-/// dispatch's second, which a clock before 1970 has already made the verb's error
-/// (crate::hook::dispatch's now_of), so there is no second to stand in for it.
+/// The hook's state call for its own pane (#2112): a PermissionRequest's ask ([`ask_writes`]), then
+/// [`own_part`], then [`request_call`] for `r` with `@cockpit_fg` set to `now` inside the guard, as
+/// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
+/// already made the verb's error (crate::hook::dispatch's now_of), so there is no second to stand
+/// in for it.
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
     let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
-    own_part(pane, &own.config, own.scrub, now)
-        .into_iter()
+    let ask = match &r {
+        Req::Asked(a) => ask_writes(pane, a),
+        _ => Vec::new(),
+    };
+    ask.into_iter()
+        .chain(own_part(pane, &own.config, own.scrub, now))
         .chain(call_with(pane, &r, Some(now), &fg))
         .collect()
 }
@@ -556,12 +610,12 @@ fn ask_test(c: &Caller, tool: Option<&str>) -> String {
 
 /// [`request_call`] with `more`, clauses that each start with tmux's ` ; `, at the end of its
 /// guarded body, before the tail: [`own_call`]'s `@cockpit_fg` refresh, written only with a state
-/// change, as agent-state writes it. NeedsInput's call is the poller's whole, and no dispatched event
-/// plans it, so it takes none.
+/// change, as agent-state writes it. NeedsInput and a PermissionRequest's Asked are needs-input's
+/// call ([`needs_call`]), with `more` in it.
 fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
     let (when, mut body): (String, String) = match r {
-        Req::NeedsInput => return poll_call(pane, State::NeedsInput, now),
+        Req::NeedsInput | Req::Asked(_) => return needs_call(pane, now, more),
         Req::Running | Req::Prompt => ("#{!=:#{@panestate},running}".into(), running(pane)),
         Req::SubagentStart => (keyed("0"), running(pane)),
         Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane)),
@@ -1023,10 +1077,11 @@ mod tests {
             Req::SubagentStart,
             Req::PreTool(Caller::Main),
             Req::PostTool(Caller::Main, "Edit".into()),
+            Req::Asked(None),
         ] {
             assert!(owns(&r), "{r:?}");
         }
-        for r in [Req::Wake, Req::Running, Req::Done, Req::Off] {
+        for r in [Req::Wake, Req::Running, Req::NeedsInput, Req::Done, Req::Off] {
             assert!(!owns(&r), "{r:?}");
         }
     }

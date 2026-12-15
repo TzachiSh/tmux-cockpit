@@ -15,10 +15,14 @@
 //! - PreToolUse under `pre-tool` and PostToolUse under `post-tool`: running, and an ask with a key
 //!   ends only on the asking agent's call, of the asked tool for PostToolUse ([`Req::PreTool`],
 //!   [`Req::PostTool`], #1403, #1487, #1489).
-use crate::hook::event::{Body, Event, HookEvent};
+//! - PermissionRequest under `needs-input`: needs-input after the ask ([`Req::Asked`]), which names
+//!   the tool, for Bash its program alone ([`program`], #1330, #1334), and keys it by the asking
+//!   agent and tool (#1403, #1487, #1489).
+use crate::hook::event::{Body, Event, HookEvent, PermissionRequest};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs::plain_tool;
-use crate::panestate::Req;
+use crate::panestate::{Ask, Req};
+use serde_json::value::RawValue;
 
 const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
 
@@ -29,6 +33,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::SubagentStart, matcher: None, caps: STATE },
     Grant { event: Event::PreToolUse, matcher: None, caps: STATE },
     Grant { event: Event::PostToolUse, matcher: None, caps: STATE },
+    Grant { event: Event::PermissionRequest, matcher: None, caps: STATE },
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336).
@@ -57,6 +62,7 @@ impl Plugin for PaneState {
             Body::SubagentStart(_) => Req::SubagentStart,
             Body::PreToolUse(e) => Req::PreTool(e.caller.clone()),
             Body::PostToolUse(e) => Req::PostTool(e.caller.clone(), e.tool_name.and_then(plain_tool).unwrap_or_default().to_string()),
+            Body::PermissionRequest(e) => Req::Asked(ask(e)),
             _ => return Ok(Effects::default()),
         };
         let here = cx.pane.zip(cx.said).is_some_and(|(p, s)| crate::data::pane_answer(p, s).is_some());
@@ -65,6 +71,51 @@ impl Plugin for PaneState {
             ..Effects::default()
         })
     }
+}
+
+/// The ask of a PermissionRequest: its tool by [`plain_tool`], none for a name it refuses, and the
+/// text, the tool's name, or for Bash the word Bash, a colon and its [`program`] when it names one.
+fn ask(e: &PermissionRequest) -> Option<Ask> {
+    let tool = e.tool_name.and_then(plain_tool)?;
+    let prog = if tool == "Bash" {
+        program(e.tool_input.as_ref().and_then(|i| i.command))
+    } else {
+        None
+    };
+    Some(Ask {
+        caller: e.caller.clone(),
+        tool: tool.to_string(),
+        text: prog.map_or_else(|| tool.to_string(), |p| format!("Bash: {p}")),
+    })
+}
+
+/// The longest program name an ask's text keeps.
+const PROGRAM_MAX: usize = 32;
+
+/// The program a Bash call's command runs (#1330, #1334): its first word, path dropped, cut to
+/// [`PROGRAM_MAX`] bytes, and only when that whole word is ASCII letters, digits and `._/+-`. A
+/// word with `=`, a quote, `(`, `;` or `$` may carry a value, an argument or a path, which the
+/// board shows to anyone at the screen, so it names none, and `FOO=1 git` names none either
+/// (#1334). The command is read as written in the JSON, up to its first quote: an escaped newline,
+/// tab or return is a blank, and any other escape leaves a backslash, which names no program.
+fn program(command: Option<&RawValue>) -> Option<String> {
+    let s = command?.get().strip_prefix('"')?;
+    let s = &s[..s.find('"').unwrap_or(s.len())];
+    let mut t = String::with_capacity(s.len());
+    let mut cs = s.chars().peekable();
+    while let Some(c) = cs.next() {
+        if c == '\\' && cs.next_if(|n| matches!(n, 'n' | 't' | 'r')).is_some() {
+            t.push(' ');
+        } else {
+            t.push(c);
+        }
+    }
+    let w = t.trim_start_matches([' ', '\t']).split([' ', '\t']).next()?;
+    if !w.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/+-".contains(&b)) {
+        return None;
+    }
+    let w = w.rsplit('/').next()?;
+    (!w.is_empty()).then(|| w[..w.len().min(PROGRAM_MAX)].to_string())
 }
 
 #[cfg(test)]
@@ -146,6 +197,63 @@ mod tests {
         );
     }
 
+    /// #2112, #1330, #1403: a PermissionRequest through `needs-input` plans needs-input after its
+    /// ask, in a pane alone: the tool, a Bash call's program in the text, and the caller that keys
+    /// it. A tool past 128 bytes names no tool, so the ask has no key and no text.
+    #[test]
+    fn a_permission_request_plans_its_ask_in_a_pane() {
+        use crate::panestate::Caller;
+        let plan = |p: &str| {
+            let ev = event::read(Verb::NeedsInput, p.as_bytes()).expect("the payload types");
+            (
+                PaneState.on(&ev, &cx(Some("%1"))).expect("no fault").state,
+                PaneState.on(&ev, &cx(None)).expect("no fault").state,
+            )
+        };
+        let asked = |caller, tool: &str, text: &str| {
+            Some(Req::Asked(Some(Ask {
+                caller,
+                tool: tool.into(),
+                text: text.into(),
+            })))
+        };
+        let bash =
+            r#"{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"git -C /x push"}}"#;
+        assert_eq!(plan(bash), (asked(Caller::Agent("a1".into()), "Bash", "Bash: git"), None));
+        let edit = r#"{"hook_event_name":"PermissionRequest","tool_name":"Edit","tool_input":{"command":"git"}}"#;
+        assert_eq!(plan(edit), (asked(Caller::Main, "Edit", "Edit"), None));
+        let long = format!(r#"{{"hook_event_name":"PermissionRequest","tool_name":"{}"}}"#, "t".repeat(129));
+        assert_eq!(plan(&long), (Some(Req::Asked(None)), None));
+    }
+
+    /// #1330, #1334: a command names its program only by a first word of letters, digits and
+    /// `._/+-`, its path dropped and cut to 32 bytes. An escaped newline, tab or return ends the
+    /// word, and any other escape, a NAME=value, a quote or an expansion names none.
+    #[test]
+    fn a_command_names_its_program_by_its_whole_first_word() {
+        let p = |c: &str| program(Some(&*RawValue::from_string(format!("\"{c}\"")).expect("a JSON string")));
+        for (c, want) in [
+            ("git status", Some("git")),
+            ("  /usr/bin/git x", Some("git")),
+            ("./run-me.sh", Some("run-me.sh")),
+            (r"git\nstatus", Some("git")),
+            (r"\tmake -j4", Some("make")),
+            (r"git\rx", Some("git")),
+            (r"\\git", None),
+            (r#"\"git\" status"#, None),
+            ("FOO=1 git", None),
+            ("ls;cat f", None),
+            ("$(cat k)", None),
+            ("", None),
+            ("dir/", None),
+        ] {
+            assert_eq!(p(c).as_deref(), want, "{c:?}");
+        }
+        assert_eq!(p(&"p".repeat(40)), Some("p".repeat(32)));
+        assert_eq!(program(None), None);
+        assert_eq!(program(Some(&*RawValue::from_string("7".into()).expect("a JSON number"))), None);
+    }
+
     /// #2112, #2336: a pane that is gone answers its read with no id, or another pane's, and then
     /// the plugin plans nothing, with no fault, for each of its events. No answer plans nothing too.
     #[test]
@@ -156,6 +264,10 @@ mod tests {
             event::read(Verb::SubStart, br#"{"session_id":"s1","agent_id":"a1"}"#),
             event::read(Verb::PreTool, br#"{"session_id":"s1","hook_event_name":"PreToolUse"}"#),
             event::read(Verb::PostTool, br#"{"session_id":"s1","hook_event_name":"PostToolUse"}"#),
+            event::read(
+                Verb::NeedsInput,
+                br#"{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash"}"#,
+            ),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

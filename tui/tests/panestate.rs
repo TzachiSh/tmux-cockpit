@@ -5,8 +5,9 @@
 //! guard's wrapper, the clauses both write, the formats, their stamp, the sums and the board wake.
 //! The hook verbs keep rules of their own, which the poller does not share: error and done are
 //! sticky (#1331), a failed tool's running, error's on PostToolUseFailure, drops the review mark,
-//! off drops the review marks and the counts, and only running and off drop the ask. needs-input has none, so its whole call is the poller's. S3h
-//! deletes the shell copy and these rows together.
+//! off drops the review marks and the counts, and only running and off drop the ask. needs-input,
+//! which notify's permission_prompt writes since PermissionRequest's moved into the hook (#2112),
+//! has none, so its whole call is the poller's. S3h deletes the shell copy and these rows together.
 mod fake;
 
 use cockpit_tui::panestate::{
@@ -24,11 +25,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// test threads never share a scratch folder: one's fresh folder would clear the other's mid-run.
 static RUN: AtomicUsize = AtomicUsize::new(0);
 
-/// agent-state `verb` on pane %1 with stdin from /dev/null and no TMUX_PANE, so no gate runs and
-/// no own pane part is built, through a stand-in tmux that logs each argument on a line and ends
-/// each call with a line of its own: every word it sent, each call ended by END. Its scratch folder
-/// is its own, named by the pid and the run's number ([`RUN`]).
-fn shell_words(verb: &str) -> Vec<String> {
+/// agent-state `verb` on pane %1 fed `payload` and no TMUX_PANE, so no gate runs and no own pane
+/// part is built, through a stand-in tmux that logs each argument on a line and ends each call with
+/// a line of its own: every word it sent, each call ended by END. Its scratch folder is its own,
+/// named by the pid and the run's number ([`RUN`]).
+fn shell_words(verb: &str, payload: &str) -> Vec<String> {
     let n = RUN.fetch_add(1, Ordering::Relaxed);
     let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-pin-{verb}-{}-{n}", std::process::id())));
     let d = s.display().to_string();
@@ -37,18 +38,20 @@ fn shell_words(verb: &str) -> Vec<String> {
         &format!("for a in \"$@\"; do printf '%s\\n' \"$a\" >> {d}/calls; done\nprintf 'END\\n' >> {d}/calls\n"),
     );
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
-    let st = Command::new(&script)
+    let mut child = Command::new(&script)
         .args([verb, "%1"])
         .env("PATH", format!("{d}:{}", std::env::var("PATH").unwrap_or_default()))
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
         .env_remove("TMUX_COCKPIT_DIR")
         .env_remove("CLAUDE_CODE_SESSION_KIND")
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .unwrap();
+    child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+    let st = child.wait().unwrap();
     assert!(st.success(), "agent-state {verb}: {st}");
     let calls = std::fs::read_to_string(s.join("calls")).unwrap_or_default();
     calls.lines().map(String::from).collect()
@@ -56,8 +59,8 @@ fn shell_words(verb: &str) -> Vec<String> {
 
 /// [`shell_words`]'s guarded call: the 7 words from if-shell to the quoted inner command. The hook
 /// path's unmark, subs_cmd and auto around it are left out.
-fn shell_call(verb: &str) -> Vec<String> {
-    let words = shell_words(verb);
+fn shell_call(verb: &str, payload: &str) -> Vec<String> {
+    let words = shell_words(verb, payload);
     let calls = words.join("\n");
     let i = (0..words.len().saturating_sub(6))
         .rev()
@@ -97,10 +100,10 @@ fn body_of(verb: &str, c: &[String]) -> String {
     body.to_string()
 }
 
-/// agent-state `verb`'s one tmux call, whole: every word between its END lines, with no unmark,
-/// subs_cmd or auto around it but what the call itself holds.
+/// agent-state `verb`'s one tmux call with no payload, whole: every word between its END lines,
+/// with no unmark, subs_cmd or auto around it but what the call itself holds.
 fn shell_one_call(verb: &str) -> Vec<String> {
-    let words = shell_words(verb);
+    let words = shell_words(verb, "");
     let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
     assert_eq!(calls.len(), 1, "agent-state {verb} sent one tmux call:\n{words:?}");
     calls[0].to_vec()
@@ -235,14 +238,23 @@ fn each_request_is_agent_state_verbs_whole_call() {
     }
 }
 
-/// The needs-input request is agent-state needs-input's whole call, its stamp the second agent-state
-/// took within the run, as the needs-input row below reads it.
+/// A Notification's permission_prompt, the payload agent-state notify reads as needs-input.
+const PROMPT: &str = r#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#;
+
+/// The needs-input request is agent-state notify's last call for a permission_prompt, whole, its
+/// stamp the second agent-state took within the run, as the needs-input row below reads it. The
+/// calls before it read the ask and unset the text a payload with no message leaves.
 #[test]
-fn the_needs_input_request_is_agent_state_needs_inputs_whole_call() {
+fn the_needs_input_request_is_agent_state_notifys_whole_call_for_a_permission_prompt() {
     let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let t0 = secs();
-    let c = shell_one_call("needs-input");
+    let words = shell_words("notify", PROMPT);
     let t1 = secs();
+    let c = words
+        .split(|w| w == "END")
+        .rfind(|c| !c.is_empty())
+        .unwrap_or_else(|| panic!("agent-state notify sent no call: {words:?}"))
+        .to_vec();
     let n: u64 = c[6]
         .split_once("@panestate_since ")
         .and_then(|(_, r)| r.split(' ').next())
@@ -259,17 +271,18 @@ fn the_needs_input_request_is_agent_state_needs_inputs_whole_call() {
     );
 }
 
-/// needs-input: the whole call is the poller's for NeedsInput. agent-state stamps the second from
-/// bash's EPOCHSECONDS, which a stand-in date cannot reach and the test cannot fix, so the row takes
-/// that second from the call itself, after a check that it falls within the run, and builds the
-/// core's call with it. No sleep, and no second clock in the compare.
+/// needs-input, through notify's permission_prompt: the whole call is the poller's for NeedsInput.
+/// agent-state stamps the second from bash's EPOCHSECONDS, which a stand-in date cannot reach and
+/// the test cannot fix, so the row takes that second from the call itself, after a check that it
+/// falls within the run, and builds the core's call with it. No sleep, and no second clock in the
+/// compare.
 #[test]
-fn agent_state_needs_input_sends_the_cores_call() {
+fn agent_state_notifys_permission_prompt_sends_the_cores_call() {
     let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let t0 = secs();
-    let c = shell_call("needs-input");
+    let c = shell_call("notify", PROMPT);
     let t1 = secs();
-    let body = body_of("needs-input", &c);
+    let body = body_of("notify", &c);
     let n: u64 = body
         .split_once("@panestate_since ")
         .and_then(|(_, r)| r.split(' ').next())
@@ -286,17 +299,59 @@ fn agent_state_needs_input_sends_the_cores_call() {
     );
 }
 
+/// #2112, #1330, #1403: a PermissionRequest's call on its own pane is its ask's writes, each set
+/// with -q and ended by tmux's `;`, then the pane's own part, then needs-input's call, the
+/// poller's, with `@cockpit_fg` refreshed inside the guard after the stamp. The key is the caller's
+/// id, empty on the main thread, a slash and the tool. A refused id unsets the key and still writes
+/// the text, and an ask with no tool unsets the key alone.
+#[test]
+fn a_permission_requests_call_is_its_ask_the_own_part_and_needs_inputs_call() {
+    use cockpit_tui::panestate::{Ask, own_part};
+    let n = 1_700_000_000;
+    let own = Own::default();
+    let since = format!(" ; set-option -pq -t %1 @panestate_since {n}");
+    let needs: Vec<String> = poll_call("%1", State::NeedsInput, Some(n))
+        .into_iter()
+        .map(|w| w.replace(&since, &format!("{since} ; set-option -pq -t %1 @cockpit_fg {n}")))
+        .collect();
+    assert_ne!(needs, poll_call("%1", State::NeedsInput, Some(n)), "the fg refresh rides the guard");
+    let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+    let ask = |caller| {
+        Req::Asked(Some(Ask {
+            caller,
+            tool: "Bash".into(),
+            text: "Bash: git".into(),
+        }))
+    };
+    let unkey = words("set-option -pqu -t %1 @panestate_ask ;");
+    let text = ["set-option", "-pq", "-t", "%1", "@panestate_msg", "Bash: git", ";"].map(String::from);
+    let keyed = |k: &str| [words(&format!("set-option -pq -t %1 @panestate_ask {k} ;")), text.to_vec()].concat();
+    for (r, head) in [
+        (ask(Caller::Main), keyed("/Bash")),
+        (ask(Caller::Agent("a1".into())), keyed("a1/Bash")),
+        (ask(Caller::Refused), [unkey.clone(), text.to_vec()].concat()),
+        (Req::Asked(None), unkey),
+    ] {
+        let want: Vec<String> = head
+            .into_iter()
+            .chain(own_part("%1", &own.config, own.scrub, n))
+            .chain(needs.clone())
+            .collect();
+        assert_eq!(own_call("%1", r.clone(), n, &own), want, "{r:?}");
+    }
+}
+
 /// error: the since clear is the core's.
 #[test]
 fn agent_state_error_sends_the_cores_call() {
-    let body = body_of("error", &shell_call("error"));
+    let body = body_of("error", &shell_call("error", ""));
     assert!(body.contains(&since_clear("%1")), "error's since clear is not the core's:\n{body}");
 }
 
 /// done: the since clear is the core's.
 #[test]
 fn agent_state_done_sends_the_cores_call() {
-    let body = body_of("done", &shell_call("done"));
+    let body = body_of("done", &shell_call("done", ""));
     assert!(body.contains(&since_clear("%1")), "done's since clear is not the core's:\n{body}");
 }
 
@@ -304,7 +359,7 @@ fn agent_state_done_sends_the_cores_call() {
 /// core's.
 #[test]
 fn agent_state_off_sends_the_cores_call() {
-    let body = body_of("off", &shell_call("off"));
+    let body = body_of("off", &shell_call("off", ""));
     assert!(body.starts_with(&off_unset("%1")), "off's unset is not the core's:\n{body}");
     assert!(body.contains(&since_clear("%1")), "off's since clear is not the core's:\n{body}");
     assert!(body.contains(&ask_unset("%1")), "off's ask unset is not the core's:\n{body}");
