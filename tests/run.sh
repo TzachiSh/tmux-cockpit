@@ -2363,10 +2363,13 @@ is "a Stop with no newline and stdin held open is read to its close and holds" "
 # verbs' 2 s, is read whole within a Stop's 10 s and still holds.
 BGPL=$(bgstop "$BGT")
 bgst session "$BGU"
-{ printf '%s' "${BGPL:0:40}"; sleep 3; printf '%s\n' "${BGPL:40}"; } \
+# The writer's stderr goes to a file the row reads: a read that ended early leaves the writer's
+# EPIPE there, so the row also proves the hook read the whole payload.
+{ printf '%s' "${BGPL:0:40}"; sleep 3; printf '%s\n' "${BGPL:40}"; } 2> "${BGF%/*}/pause.err" \
     | TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
     >/dev/null 2>&1
-is "a writer that pauses 3 s mid-payload still holds" "running|1" "$(bgo @panestate)|$(bgo @cockpit_bg)"
+is "a writer that pauses 3 s mid-payload still holds" "running|1|" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(cat "${BGF%/*}/pause.err")"
 # A writer that never finishes, 8 KB every 0.2 s and no newline, is cut at the Stop read's 10 s,
 # and the Stop is done. Polled for 15 s.
 # The fifo stays open on fd 3 for the whole loop, so a line written while the feeder is
@@ -33714,7 +33717,8 @@ sbst() {                      # <verb> <payload> [pane]: one hook, its payload o
     # A Stop's sub-reconcile is the pane's own hook, which reads the pane from TMUX_PANE (#2112).
     local e=(env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0")
     [ "$1" != sub-reconcile ] || e+=(TMUX_PANE="${3:-$SBP}")
-    printf '%s\n' "$2" | "${e[@]}" "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
+    printf '%s\n' "$2" 2> "${SBCFG%/*}/writer.err" |
+        "${e[@]}" "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
 sbn() { "$TMUX_REAL" -L "$SB" show-option -pqv -t "${1:-$SBP}" @cockpit_subs; }
 sbo() { "$TMUX_REAL" -L "$SB" display-message -p -t "$SBP" "#{$1}"; }
 sbstop() {                    # <tasks json> [assistant text]: a Stop payload
@@ -33748,7 +33752,8 @@ is "a space after the colon counts; an escaped one in a string does not" "1" "$(
 SB12=$(for _ in $(seq 1 12); do printf '%s,' "$SBT"; done); sbst sub-reconcile "$(sbstop "${SB12%,}")"
 is "12 subagents: 12" "12" "$(sbn)"
 SBBIG=$(head -c 1048576 /dev/zero | tr '\0' x); sbst sub-reconcile "$(sbstop "$SBT,$SBT" "$SBBIG")"
-is "a 1 MB final message before the array: still 2" "2" "$(sbn)"
+# Its writer met no closed pipe either, so the hook read the whole 1 MB (sbst keeps its stderr).
+is "a 1 MB final message before the array: still 2" "2|" "$(sbn)|$(cat "${SBCFG%/*}/writer.err")"
 "$TMUX_REAL" -L "$SB" set -p -t "$SBP" @panestate needs-input
 sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 is "a needs-input pane keeps its state" "needs-input" "$(sbo @panestate)"
