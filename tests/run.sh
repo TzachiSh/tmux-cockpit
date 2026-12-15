@@ -26494,11 +26494,11 @@ av_setup() {                  # the fixtures every agent-view block needs; each 
     AVBIN=$(mktmpd); ln -s "$AVF/claude" "$AVBIN/claude"
     AVREC=$(mktmpd); AVLOG="$AVREC/calls"; : > "$AVLOG"
     AVWD=$(mktmpd)
-    # One line per call, each newline in its words a blank (the joined read's option records hold
-    # one), so a count of lines is a count of calls.
+    # Each call's words, then a \036 to end the call: a Rust hook's joined read holds a newline per
+    # option record, so its lines are no count of calls, and a row of its calls counts the \036.
     cat > "$AVREC/tmux" <<SHIMEOF
 #!/bin/sh
-{ printf '%s' "\$*" | tr '\n' ' '; printf '\n'; } >> "$AVLOG"
+printf '%s\036\n' "\$*" >> "$AVLOG"
 exec "$TMUX_REAL" "\$@"
 SHIMEOF
     chmod +x "$AVREC/tmux"
@@ -27502,7 +27502,7 @@ printf '{"hook_event_name":"Stop","stop_hook_active":false}\n' \
     | env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
         "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
 is "a Stop's sub-reconcile unmarks the pane, in its two tmux invocations" "|2" \
-   "$(avo @cockpit_agentview)|$(wc -l < "$AVLOG" | tr -d ' ')"
+   "$(avo @cockpit_agentview)|$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 av_plain off
 is "a plain off hook unmarks, in its one tmux invocation" "|1" \
