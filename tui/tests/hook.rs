@@ -3404,6 +3404,33 @@ fn a_failed_tool_and_a_failed_turn_through_error_write_in_one_call() {
     );
 }
 
+/// #2112, #310, #1561, #1604: a Stop through `sub-reconcile` in a tmux pane. With nothing in flight
+/// that holds the pane it writes done with the pane's own part, then auto mode's account-auto with
+/// no limit. With a shell in flight it writes only the counts, with no own part and no state. Each
+/// is the one call after the one read, where agent-state done made a call of its own.
+#[test]
+fn a_stop_through_sub_reconcile_writes_done_or_its_counts_in_one_call() {
+    use cockpit_tui::panestate::{Req, request_call};
+    let stop = |tasks: &str| format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[{tasks}]}}"#);
+    let (code, err, calls, line, _, _) = stated("stop-done", "sub-reconcile", &stop(""), Some("%5"), "on", "", "", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!((lines.len(), lines[0]), (2, "show-options"), "{calls}");
+    let done = own_state(&calls, Req::Stopped);
+    assert!(lines[1].ends_with(&done), "{calls}");
+    let auto =
+        r#" ; if-shell -F -t %5 #{&&:#{@cockpit_switch},#{@cockpit_state_cmd}} run-shell -b "exec #{@cockpit_state_cmd} account-auto %5""#;
+    assert!(done.ends_with(auto), "{done}");
+    assert_eq!(line.expect("a trace line")["event"], "Stop");
+    let shell = stop(r#"{"id":"b1","type":"shell","status":"running"}"#);
+    let (code, err, calls, _, _, _) = stated("stop-held", "sub-reconcile", &shell, Some("%5"), "", "", "", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!((lines.len(), lines[0]), (2, "show-options"), "{calls}");
+    assert!(lines[1].ends_with(&request_call("%5", Req::Held(0, 1), None).join(" ")), "{calls}");
+    assert!(!calls.contains("@cockpit_fg") && !calls.contains("@panestate "), "{calls}");
+}
+
 /// #2112, #1658: a PostToolUse whose `tool_input` breaks, rather than being cut, reads as one with
 /// no `tool_input`, the walk's rule for every verb since #1621 (the "garbage" payloads above) and
 /// ruling 4 on #2119. `post-tool` exits 0 and writes the tool call's running, and the writes

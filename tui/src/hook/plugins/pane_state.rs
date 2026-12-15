@@ -23,9 +23,13 @@
 //! - StopFailure under `error`: the turn's error with auto mode's account-auto ([`Req::Failed`],
 //!   #1604), and nothing for a subagent's failed call, which fires it on the parent session and
 //!   names that agent, or an `agent_id` the plain rule refuses (#1704).
+//! - Stop under `sub-reconcile`: the turn's end. With a task in flight that holds the pane, a
+//!   subagent, a shell, a monitor or a workflow, the turn ends and not the work, so only the two
+//!   counts are written ([`Req::Held`], #310, #313, #1561). With none, done with auto mode's
+//!   account-auto ([`Req::Stopped`], #1604). The count is [`subs::held`]'s.
 use crate::hook::event::{Body, Event, HookEvent, PermissionRequest};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
-use crate::hook::subs::plain_tool;
+use crate::hook::subs::{self, plain_tool};
 use crate::panestate::{Ask, Caller, Req};
 use serde_json::value::RawValue;
 
@@ -41,6 +45,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::PermissionRequest, matcher: None, caps: STATE },
     Grant { event: Event::PostToolUseFailure, matcher: None, caps: STATE },
     Grant { event: Event::StopFailure, matcher: None, caps: STATE },
+    Grant { event: Event::Stop, matcher: None, caps: STATE },
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336).
@@ -72,6 +77,10 @@ impl Plugin for PaneState {
             Body::PermissionRequest(e) => Req::Asked(ask(e)),
             Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name),
             Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
+            Body::Stop(e) => match subs::held(e) {
+                h if h.held > 0 => Req::Held(h.subs, h.held),
+                _ => Req::Stopped,
+            },
             _ => return Ok(Effects::default()),
         };
         let here = cx.pane.zip(cx.said).is_some_and(|(p, s)| crate::data::pane_answer(p, s).is_some());
@@ -237,6 +246,30 @@ mod tests {
         assert_eq!(plan(&turn(r#","agent_id":"../a1""#)), (None, None));
     }
 
+    /// #2112, #310, #1561: a Stop through `sub-reconcile` plans Held with its counts while a task
+    /// that holds the pane is in flight, and Stopped with none, or a teammate alone, or no array.
+    /// Each in a pane alone.
+    #[test]
+    fn a_stop_plans_held_with_its_counts_or_stopped() {
+        let plan = |tasks: &str| {
+            let p = format!(r#"{{"session_id":"s1","hook_event_name":"Stop","background_tasks":[{tasks}]}}"#);
+            let ev = event::read(Verb::SubReconcile, p.as_bytes()).expect("the payload types");
+            (
+                PaneState.on(&ev, &cx(Some("%1"))).expect("no fault").state,
+                PaneState.on(&ev, &cx(None)).expect("no fault").state,
+            )
+        };
+        let sub = r#"{"id":"a1","type":"subagent"}"#;
+        let shell = r#"{"id":"b1","type":"shell"}"#;
+        let mate = r#"{"id":"t1","type":"teammate","description":"d"}"#;
+        assert_eq!(plan(&format!("{sub},{shell},{mate}")), (Some(Req::Held(1, 2)), None));
+        assert_eq!(plan(shell), (Some(Req::Held(0, 1)), None));
+        assert_eq!(plan(mate), (Some(Req::Stopped), None));
+        assert_eq!(plan(""), (Some(Req::Stopped), None));
+        let none = event::read(Verb::SubReconcile, br#"{"hook_event_name":"Stop"}"#).expect("the payload types");
+        assert_eq!(PaneState.on(&none, &cx(Some("%1"))).expect("no fault").state, Some(Req::Stopped));
+    }
+
     /// #2112, #1330, #1403: a PermissionRequest through `needs-input` plans needs-input after its
     /// ask, in a pane alone: the tool, a Bash call's program in the text, and the caller that keys
     /// it. A tool past 128 bytes names no tool, so the ask has no key and no text.
@@ -309,6 +342,7 @@ mod tests {
             ),
             event::read(Verb::Error, br#"{"session_id":"s1","hook_event_name":"PostToolUseFailure"}"#),
             event::read(Verb::Error, br#"{"session_id":"s1","hook_event_name":"StopFailure"}"#),
+            event::read(Verb::SubReconcile, br#"{"session_id":"s1","hook_event_name":"Stop"}"#),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

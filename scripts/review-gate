@@ -1,5 +1,5 @@
 #!/bin/bash
-# review-gate: the third Stop hook, after agent-state's done and sub-reconcile. Hands over a review
+# review-gate: the second Stop hook, after agent-state sub-reconcile. Hands over a review
 # queued while the agent was busy, and flags the pane ◆ when its diff is unreviewed.
 #   --concede <line>: end the agent's next turn, giving up the active /goal (#52).
 # Fail-open everywhere: a hook must never block the agent that fired it.
@@ -95,7 +95,7 @@ json() {                            # <text> -> the JSON string body
 # The sibling scripts sit beside the real script: d, resolved above, not a link (#1283).
 here=$(cd -P "$(dirname "$d")" && pwd)
 
-# The payload's whole line, as agent-state done reads it (#315): background_tasks, the work
+# The payload's whole line (#315): background_tasks, the work
 # still in flight, comes after last_assistant_message, which can be any size. 2 s, as
 # read_payload's deadline, inside the hook's own 5 s timeout. HELD, the tasks that hold the pane
 # (subs_count, #1561), is empty when the read fails, and whether the Stop is paused is then not

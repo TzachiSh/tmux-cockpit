@@ -51,8 +51,10 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # with TeammateIdle's agent-state wake, which the pane-state plugin under sub-idle took over, then
 # UserPromptSubmit's, SubagentStart's and PreToolUse's agent-state running, which it took over under
 # session, sub-start and pre-tool. agent-state running is retired under every event since post-tool
-# took PostToolUse's, and so is PostToolUse's sub-taskstop, whose TaskStop row post-tool writes. The
-# wake and sub-taskstop entries keep their event, so the walk keeps each hook's event.
+# took PostToolUse's, and so is PostToolUse's sub-taskstop, whose TaskStop row post-tool writes.
+# agent-state done is retired under every event since the pane-state plugin under sub-reconcile took
+# Stop's turn end. The wake and sub-taskstop entries keep their event, so the walk keeps each hook's
+# event.
 # each_hook is each hook of hooks_at with its event, {e, h}: olds and ch_n's count walk with it.
 # one_value is the file's one JSON value. jq runs a filter once for each value its inputs hold, so
 # a settings.json of two would be read as its first. Under -n jq reads nothing itself, and inputs
@@ -71,6 +73,7 @@ def mine: ours("/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|re
     or runs("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$");
 def retired($e): ($e == "TeammateIdle" and ours("/scripts/agent-state wake$"))
     or ours("/scripts/agent-state running$")
+    or ours("/scripts/agent-state done$")
     or ($e == "PostToolUse" and ours("/scripts/agent-state sub-taskstop$"));
 def hooks_at(f): objects | .hooks | objects | f | arrays | .[] | objects | .hooks | arrays | .[]
     | objects;

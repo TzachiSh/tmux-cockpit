@@ -111,7 +111,9 @@ pub enum Verb {
     /// SessionEnd: the session's subagent log, set and list of written files dropped, and those
     /// nobody wrote for 7 days.
     SubEnd,
-    /// Stop: the in-flight set to the `.live` file, or a `bail` row.
+    /// Stop: the in-flight set to the `.live` file, or a `bail` row, and the turn's end on the
+    /// pane: done with auto mode's account-auto, or only the counts while a task holds it (#310,
+    /// #1561, #2112). Its payload is read whole, within [`input::STOP_WAIT`] ([`input::bounds`], #743).
     SubReconcile,
     /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
     /// folder and transcript as the pane's options (#1624, #2112).
@@ -262,16 +264,16 @@ fn ends(done: Result<(), String>) -> Exit {
 /// outside tmux reaches no server (#2069).
 /// `acct-note` plans its writes and makes them in the hook's folders
 /// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
-/// line or several (#2340, #2112).
+/// line or several (#2340, #2112), under the verb's [`input::bounds`].
 /// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();
-    let (max, end) = match c {
+    let (wait, max, end) = match c {
         Call::Launch => return Ok(()),
-        Call::Sub(_) => (input::MAX, input::End::Value),
-        Call::AcctNote => (input::MAX, input::End::Line(input::first_line)),
+        Call::Sub(v) => input::bounds(Some(v)),
+        Call::AcctNote => input::bounds(None),
     };
-    let payload = input::read(input::stdin(), input::WAIT, max, end);
+    let payload = input::read(input::stdin(), wait, max, end);
     let env = env::read();
     match c {
         Call::Sub(v) => {
@@ -300,7 +302,7 @@ fn edge(c: Call) -> Result<(), String> {
 /// passed has just closed ([`plan::note`]). With `@cockpit_switch auto`
 /// ([`switch_mode`](crate::data::accounts::switch_mode), the mode rule `accounts auto` reads
 /// too), tmux starts agent-state's `account-auto-all` apart, through `run-shell -b`, as it starts
-/// `account-auto` at a turn's end (scripts/agent-state) and `sweep` (cockpit.tmux): a switch of
+/// `account-auto` at a turn's end (`panestate::auto_part`) and `sweep` (cockpit.tmux): a switch of
 /// each idle pane on the account must not hold the status line. A server cockpit.tmux has not
 /// loaded has no `@cockpit_state_cmd`, and starts nothing. A mode it does not know is an error,
 /// which hook_run shows: the reading is kept by then. So is an `if-shell` tmux refuses, as for a
