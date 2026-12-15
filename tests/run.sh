@@ -3339,7 +3339,7 @@ rtcall() { : > "$RTLOG"
         "$@" "$RTP" >/dev/null 2>&1
     wc -l < "$RTLOG" | tr -d ' '; }
 rtrun=$(rtcall request running)
-rtdone=$(rtcall done)
+rtdone=$(rtcall request done)
 is "running costs one tmux invocation" "1" "$rtrun"
 is "done costs one tmux invocation" "1" "$rtdone"
 # Batching must not buy the count with correctness: every option the unbatched
@@ -13100,7 +13100,9 @@ HKN=$(mktmpd); mkdir -p "$HKN/.claude"
 jq '.hooks.Stop[0] |= del(.matcher)' "$DIR/examples/claude-hooks.json" \
     | jq '{hooks: {Stop: .hooks.Stop}}' > "$HKN/.claude/settings.json"
 HOME="$HKN" "$DIR/install.sh" --hooks >/dev/null 2>&1
-is "a matcher-less twin does not duplicate" "3" \
+# Two: the example's Stop groups are sub-reconcile's and review-gate's since done's line was retired
+# (#2112). A stacked twin would make three.
+is "a matcher-less twin does not duplicate" "2" \
    "$(jq '.hooks.Stop | length' "$HKN/.claude/settings.json")"
 rm -rf "$HKN"
 # review-gate's own Stop entry is REPLACED on upgrade, not duplicated: seed a
@@ -27491,12 +27493,18 @@ is "marked again, already on needs-input" "1 needs-input" \
    "$(avo @cockpit_agentview) $(avo @panestate)"
 av_plain notify
 is "a plain prompt for a state it already holds still unmarks" "" "$(avo @cockpit_agentview)"
-for AVV in done off; do
-    av_tm set-option -p -t "$AVP" @cockpit_agentview 1
-    av_plain "$AVV"
-    is "a plain $AVV hook unmarks, in its one tmux invocation" "|1" \
-       "$(avo @cockpit_agentview)|$(wc -l < "$AVLOG" | tr -d ' ')"
-done
+# A Stop's done is sub-reconcile's hook since #2112. Its own part takes the mark in its write, after
+# the hook's read: two tmux invocations.
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1; : > "$AVLOG"
+printf '{"hook_event_name":"Stop","stop_hook_active":false}\n' \
+    | env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+        "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
+is "a Stop's sub-reconcile unmarks the pane, in its two tmux invocations" "|2" \
+   "$(avo @cockpit_agentview)|$(wc -l < "$AVLOG" | tr -d ' ')"
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1
+av_plain off
+is "a plain off hook unmarks, in its one tmux invocation" "|1" \
+   "$(avo @cockpit_agentview)|$(wc -l < "$AVLOG" | tr -d ' ')"
 # What is not the pane's own session keeps the mark.
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 env -u TMUX_PANE TMUX="$AVT" "$DIR/scripts/agent-state" request done "$AVP" </dev/null >/dev/null 2>&1
