@@ -53,7 +53,7 @@ pub enum Body<'a> {
     PostToolUseFailure(PostToolUseFailure<'a>),
     StopFailure(StopFailure<'a>),
     Stop(Stop<'a>),
-    SessionEnd,
+    SessionEnd(SessionEnd<'a>),
     SessionStart(SessionStart<'a>),
     UserPromptSubmit(UserPromptSubmit<'a>),
     CwdChanged(CwdChanged<'a>),
@@ -112,7 +112,7 @@ impl Body<'_> {
             Body::PostToolUseFailure(_) => Event::PostToolUseFailure,
             Body::StopFailure(_) => Event::StopFailure,
             Body::Stop(_) => Event::Stop,
-            Body::SessionEnd => Event::SessionEnd,
+            Body::SessionEnd(_) => Event::SessionEnd,
             Body::SessionStart(_) => Event::SessionStart,
             Body::UserPromptSubmit(_) => Event::UserPromptSubmit,
             Body::CwdChanged(_) => Event::CwdChanged,
@@ -269,6 +269,16 @@ pub struct Stop<'a> {
     pub broke: bool,
 }
 
+/// SessionEnd, as `sub-end` reads it: the `reason` the session ended for, by the id rule, as
+/// [`SessionStart`]'s `source` is read. The pane-state plugin keeps the folder for `clear` and
+/// `resume`, whose new session follows in the pane at once (#323, #2112).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SessionEnd<'a> {
+    #[serde(borrow, deserialize_with = "id")]
+    pub reason: Option<&'a str>,
+}
+
 /// SessionStart, as `session` reads it: the folder claude started in, its transcript, and the
 /// `source` that started it. The folder and the path read as a borrowed str, so a string with an
 /// escape in it reads as none: a folder is taken whole and as written, or not at all.
@@ -378,7 +388,7 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
             broke: m.broke_at("background_tasks"),
             ..typed(&m).map_err(fault)?
         }),
-        Verb::SubEnd => Body::SessionEnd,
+        Verb::SubEnd => Body::SessionEnd(typed(&m).map_err(fault)?),
         Verb::Session => named(&m, &head, &SESSION)?,
         Verb::Error => named(&m, &head, &FAILURE)?,
         Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
@@ -532,7 +542,12 @@ mod tests {
         }
         let e = ev(Verb::SubEnd, include_str!("../../../tests/fixtures/hook-payloads/session-end.json"));
         assert_eq!(e.head.session_id, Some("6907fb6e-e1a9-4a23-9c18-f540e992d32e"));
-        assert!(matches!(e.body, Body::SessionEnd));
+        assert!(matches!(
+            e.body,
+            Body::SessionEnd(SessionEnd {
+                reason: Some("prompt_input_exit")
+            })
+        ));
         let e = ev(
             Verb::PostTool,
             include_str!("../../../tests/fixtures/hook-payloads/post-tool-bash-background.json"),

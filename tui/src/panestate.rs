@@ -297,9 +297,10 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped and Held are the
+/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held and Ended are the
 /// pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse, PostToolUse or
-/// PostToolUseFailure, PermissionRequest, StopFailure and Stop (#2112), and no word names them.
+/// PostToolUseFailure, PermissionRequest, StopFailure, Stop and SessionEnd (#2112), and no word
+/// names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -309,6 +310,9 @@ pub enum Req {
     /// off: a request's, and the pane-state plugin's for a SessionStart, which carries the pane's own
     /// part (#2112).
     Off,
+    /// SessionEnd: off's guard and body with the pane's own part, `@cockpit_fg` taken away, and the
+    /// folder the session found put back as [`End`] says ([`end_part`], #323, #1817, #2112).
+    Ended(End),
     Interrupted,
     InputEnded,
     Wake,
@@ -397,12 +401,69 @@ impl Req {
     }
 }
 
+/// What a SessionEnd does with the pane's folder (#323), by its `reason` and the record
+/// `@cockpit_dir_before` holds ([`crate::hook::session::record`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    /// `clear` or `resume`: a new session follows in the pane at once, and nothing orders this
+    /// hook before its first write, so the folder, its name, the record and the account mod's bill
+    /// stay, and that session's end puts the folder back.
+    Keep,
+    /// The record names this folder: the folder and its name the session set go in the call, and
+    /// this one comes back after it ([`crate::data::set_workdir`], #2118).
+    Back(String),
+    /// The record names no folder: the folder and its name go.
+    Bare,
+    /// No record, as a session begun before #323 leaves: the folder and its name go only when the
+    /// folder is the hooks' own, `@cockpit_cwd`, as the hooks write the two together.
+    Unrecorded,
+}
+
 /// The clauses an ended session drops after [`off_unset`]: the review mark and its spool, the
 /// subagent count (#313) and the held count (#1561). An idle body keeps them.
 pub fn ended_unset(pane: &str) -> String {
     ["@cockpit_review", "@cockpit_review_spool", "@cockpit_subs", "@cockpit_bg"]
         .map(|o| format!(" ; set-option -pqu -t {pane} {o}"))
         .concat()
+}
+
+/// A SessionEnd's folder clauses for `end`, each ending with tmux's `;`, ahead of off's guard, as
+/// agent-state off wrote them (#323, #2116, #1817). [`End::Keep`] has none. A record drops
+/// `@cockpit_dir` and `@cockpit_folder`, and no record drops them only when `@cockpit_dir` is
+/// `@cockpit_cwd`, a test that reads 1 only when whole. Then `@cockpit_cwd` and the record go, and
+/// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
+/// them again, and a loaded mark left behind would bill a new claude without the mod.
+fn end_part(pane: &str, end: &End) -> Vec<String> {
+    let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
+    let mut c = match end {
+        End::Keep => return Vec::new(),
+        End::Back(_) | End::Bare => [unset("@cockpit_dir"), unset("@cockpit_folder")].concat(),
+        End::Unrecorded => {
+            let undo = format!("set-option -pu -t {pane} @cockpit_dir ; set-option -pu -t {pane} @cockpit_folder");
+            [
+                "if-shell",
+                "-F",
+                "-t",
+                pane,
+                "#{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0}",
+                undo.as_str(),
+                ";",
+            ]
+            .map(String::from)
+            .to_vec()
+        }
+    };
+    for o in [
+        "@cockpit_cwd",
+        "@cockpit_dir_before",
+        "@cockpit_bill",
+        "@cockpit_bill_file",
+        "@cockpit_bill_mod",
+        "@cockpit_bill_said",
+    ] {
+        c.extend(unset(o));
+    }
+    c
 }
 
 /// The call that sets the count option `opt` of `pane` to `n` only when it differs, or unsets it
@@ -507,10 +568,21 @@ impl Own {
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
 /// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, else unset.
 pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<String> {
-    let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
-    let fg = ["", "_name", "_state", "_session"]
+    let jobs = ["", "_name", "_state", "_session"]
         .map(|o| format!(" ; set-option -pu -t {pane} @cockpit_job{o}"))
         .concat();
+    let fg = [
+        "#{?#{@cockpit_fg},0,1}".to_string(),
+        format!("set-option -p -t {pane} @cockpit_fg {now}{jobs}"),
+    ];
+    own_part_with(pane, config, scrub, &fg)
+}
+
+/// [`own_part`] with `fg`, the test and the command of its `@cockpit_fg` clause: the session's set
+/// for a hook of a live session, and for a SessionEnd its unset, when set, so the pane may show a
+/// job next (#448).
+fn own_part_with(pane: &str, config: &Config, scrub: bool, fg: &[String; 2]) -> Vec<String> {
+    let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
     let mut c = w(&[
         "if-shell",
         "-F",
@@ -519,14 +591,7 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
         "#{@cockpit_agentview}",
         &format!("set-option -pu -t {pane} @cockpit_agentview"),
     ]);
-    c.extend(w(&[
-        "if-shell",
-        "-F",
-        "-t",
-        pane,
-        "#{?#{@cockpit_fg},0,1}",
-        &format!("set-option -p -t {pane} @cockpit_fg {now}{fg}"),
-    ]));
+    c.extend(w(&["if-shell", "-F", "-t", pane, &fg[0], &fg[1]]));
     match config {
         Config::Dir(d) => {
             c.extend(w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg", &semi_esc(d.clone())]));
@@ -562,14 +627,22 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
 }
 
 /// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
-/// tool call's, a failed tool's, a PermissionRequest's, a failed turn's, a Stop's done and a
-/// SessionStart's off, whose agent-state lines wrote it before #2112 moved them into this hook
+/// tool call's, a failed tool's, a PermissionRequest's, a failed turn's, a Stop's done, a
+/// SessionStart's off and a SessionEnd's, whose agent-state lines wrote it before #2112 moved them into this hook
 /// (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
 /// whose line wrote the counts alone. A request writes none whatever it is ([`send`]).
 fn owns(r: &Req) -> bool {
     matches!(
         r,
-        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_) | Req::Failed(_) | Req::Stopped | Req::Off
+        Req::Prompt
+            | Req::SubagentStart
+            | Req::PreTool(_)
+            | Req::PostTool(..)
+            | Req::Asked(_)
+            | Req::Failed(_)
+            | Req::Stopped
+            | Req::Off
+            | Req::Ended(_)
     )
 }
 
@@ -577,8 +650,17 @@ fn owns(r: &Req) -> bool {
 /// [`own_part`], then [`request_call`] for `r` with `@cockpit_fg` set to `now` inside the guard, as
 /// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
 /// already made the verb's error (crate::hook::dispatch's now_of), so there is no second to stand
-/// in for it.
+/// in for it. A SessionEnd's [`Req::Ended`] is its own part with `@cockpit_fg` unset when set, then
+/// its folder clauses ([`end_part`]), then off's call, with no refresh: the session is over.
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
+    if let Req::Ended(e) = &r {
+        let fg = ["#{@cockpit_fg}".to_string(), format!("set-option -pu -t {pane} @cockpit_fg")];
+        return own_part_with(pane, &own.config, own.scrub, &fg)
+            .into_iter()
+            .chain(end_part(pane, e))
+            .chain(call_with(pane, &r, Some(now), ""))
+            .collect();
+    }
     let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
     let ask = match &r {
         Req::Asked(a) => ask_writes(pane, a),
@@ -660,7 +742,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
-        Req::Off => ("1".into(), off_unset(pane) + &ended_unset(pane)),
+        Req::Off | Req::Ended(_) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
         Req::Interrupted => ("1".into(), off_unset(pane)),
         Req::InputEnded => (
             "#{&&:#{==:#{@panestate},needs-input},#{m:/*,#{@panestate_ask}}}".into(),
@@ -1137,6 +1219,7 @@ mod tests {
             Req::Failed(false),
             Req::Stopped,
             Req::Off,
+            Req::Ended(End::Keep),
         ] {
             assert!(owns(&r), "{r:?}");
         }
@@ -1145,6 +1228,42 @@ mod tests {
         }
         let off = request_call("%3", Req::Off, Some(7)).join(" ");
         assert!(!off.contains("@cockpit_agentview") && !off.contains("@cockpit_fg"), "{off}");
+    }
+
+    /// #2112, #323, #448, #1817: a SessionEnd's call is its own part with `@cockpit_fg` unset when
+    /// set, then its folder clauses, then off's call with no refresh. clear and resume keep the
+    /// folder, the record and the bill. A record drops the folder and its name, no record drops them
+    /// only when the folder is the hooks' own, and either then drops the hooks' folder, the record
+    /// and the bill.
+    #[test]
+    fn a_session_ends_call_is_its_own_part_its_folder_and_offs_call() {
+        let own = Own::default();
+        let call = |e: End| own_call("%3", Req::Ended(e), 7, &own).join(" ");
+        let jobs = ["", "_name", "_state", "_session"]
+            .map(|o| format!(" ; set-option -pu -t %3 @cockpit_job{o}"))
+            .concat();
+        let refresh = format!("#{{?#{{@cockpit_fg}},0,1}} set-option -p -t %3 @cockpit_fg 7{jobs}");
+        let part = own_part("%3", &own.config, own.scrub, 7).join(" ");
+        assert!(part.contains(&refresh), "{part}");
+        let part = part.replace(&refresh, "#{@cockpit_fg} set-option -pu -t %3 @cockpit_fg");
+        let off = request_call("%3", Req::Off, Some(7)).join(" ");
+        let tail = [
+            "@cockpit_cwd",
+            "@cockpit_dir_before",
+            "@cockpit_bill",
+            "@cockpit_bill_file",
+            "@cockpit_bill_mod",
+            "@cockpit_bill_said",
+        ]
+        .map(|o| format!(" set-option -pqu -t %3 {o} ;"))
+        .concat();
+        let dropped = "set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ;";
+        assert_eq!(call(End::Keep), format!("{part} {off}"));
+        assert_eq!(call(End::Back("/w".into())), format!("{part} {dropped}{tail} {off}"));
+        assert_eq!(call(End::Bare), format!("{part} {dropped}{tail} {off}"));
+        let hooks = "if-shell -F -t %3 #{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0} set-option -pu -t %3 @cockpit_dir ; set-option -pu -t %3 @cockpit_folder ;";
+        assert_eq!(call(End::Unrecorded), format!("{part} {hooks}{tail} {off}"));
+        assert!(!off.contains("@cockpit_fg"), "{off}");
     }
 
     /// #2112, #1604: a failed turn's call is error's guarded call, then auto mode's account-auto

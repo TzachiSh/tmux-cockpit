@@ -76,8 +76,7 @@ timer.
 | `Notification` | `notify` (parses the JSON on stdin) |
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
-| `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (`cockpit-tui workdir --set`, #2118), and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323). `off` serves this event alone, so a payload that names no event is a `SessionEnd`'s, and one that names another event, as a retired `SessionStart` line's does, is said on the hook's client, writes nothing and exits 1, a hook error that blocks nothing until `install.sh --hooks` strips that line (#320, #2112, #2119) |
-| `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days |
+| `SessionEnd` | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
 The verbs say a lib that fails to load through `hook_fault` (#2053). The `sub-*` verbs, `session`,
 `pre-tool`, `post-tool`, `needs-input` and `error` say it for `lib/tui.sh` and `lib/hook.sh`, and a
@@ -357,7 +356,7 @@ At every `Stop` in a pane, the pane-state plugin writes `@cockpit_subs`, the num
 pane's state changes, so a sticky `needs-input` pane still takes it.
 
 - **Cleared** by the pane-state plugin's `off` at `SessionStart` (`startup`, `resume` or
-  `clear`, as a new process runs no subagent) and by `off` at `SessionEnd`.
+  `clear`, as a new process runs no subagent) and by its end at `SessionEnd`, under `sub-end`.
 - **Not cleared** at `UserPromptSubmit`. A background subagent reporting back
   fires one while the others still run, and so does a prompt you type while
   they run. It is not cleared at the idle notification either, because the lead
@@ -733,7 +732,7 @@ session's last state change, and nothing reads that value. A session sent to the
 with the left arrow stays in the same process with no `SessionEnd`. Its worker's status
 line, with the job's marker, is the pane's from then on, so the pane binds to its own job and
 the poller drops the mark. `/bg` instead ends the foreground process, so `SessionEnd` fires,
-and its `agent-state off` removes the mark, as do the agent view's relayed notification and
+and its `sub-end` removes the mark, as do the agent view's relayed notification and
 the poller once the pane stops running an agent.
 
 **Start and stop.** One poller runs per server, its pid in `@cockpit_poll_pid`. It
@@ -971,11 +970,11 @@ mode with the same function, `switch_mode`.
   - `count()` in `tui/src/panestate.rs`, the test of each Stop count: a cut skips the
     count, and for `@cockpit_subs` the fleet sums with it. The pane's next Stop writes them,
     or its session's end clears the counts (`ended_unset()`).
-  - `scripts/agent-state:647-649`, the unmark guards: a cut leaves the agent view mark, or
-    `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:646`) it keeps
+  - `own_part()` in `tui/src/panestate.rs`, the unmark guards: a cut leaves the agent view
+    mark, or `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd it keeps
     `@cockpit_fg`, which the poller reads only as set or unset (`tui/src/poll/tick.rs:35`).
     The poller drops it once the pane runs no agent (`tui/src/poll/tick.rs:207`), and the
-    next session's start writes a new one (`scripts/agent-state:629`).
+    next session's start writes a new one.
   - `tui/src/poll.rs:416` and `:620`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
     poller's slot. That poller exits at its next tick (`tui/src/poll/tick.rs:131`), and the next
@@ -1184,13 +1183,13 @@ hand-made worktree with `git -C` sets `@cockpit_dir` itself with `agent-state di
 publishes its name in the same tmux call (`cockpit-tui workdir --set`, [review.md](review.md),
 #2118), and a prompt in the same cwd leaves that value alone; its next `cd` replaces it.
 The first hook of a session records the `@cockpit_dir` it found, empty or not, in
-`@cockpit_dir_before`. `SessionEnd`'s `agent-state off` reads the event from its payload,
-clears `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and the record, then puts a recorded
-dir back through `cockpit-tui workdir --set`, which publishes its name (#323, #2118): a dir
-set by hand before the agent started stays, and one set during the session, by the hooks, the
-agent or by hand, goes. A recorded dir that is gone, not absolute or holds a control character is
-not put back, and neither is any dir while the board is older than the plugin: the hook says so
-on its client. When the reason is `clear` or `resume`, a new session follows in the same pane
+`@cockpit_dir_before`. At `SessionEnd`, cockpit-tui's hook under `sub-end` reads the record
+in its one read, clears `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and the record in its
+one write, then puts a recorded dir back by `workdir --set`'s rule and write, which publishes its
+name (#323, #2118, #2112): a dir set by hand before the agent started stays, and one set during
+the session, by the hooks, the agent or by hand, goes. A recorded dir that is gone, not absolute
+or holds a control character is not put back: the hook says so on its client and exits 1. A
+read of the record that tmux cuts short writes nothing, and the trace line names the fault. When the reason is `clear` or `resume`, a new session follows in the same pane
 at once, so nothing is restored and the record stays; that session's end puts it back.
 A session killed without `SessionEnd` leaves its record, so the next session's end restores the
 value the crashed session found at its start, which also undoes the crashed session's own

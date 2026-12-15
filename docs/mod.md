@@ -662,7 +662,7 @@ PATH, `install.sh` says so and skips the mod. A failed call prints a FAILED
 line naming the command, and `install.sh` exits 1. `--dry-run` runs no
 `claude` and prints the calls it would make. Each call runs without
 `TMUX_PANE`: a `claude plugin` call can fire the SessionEnd hooks, and their
-`agent-state off` would otherwise clear the pane `install.sh` runs in.
+`agent-state sub-end` would otherwise end the pane `install.sh` runs in.
 
 A new session loads the mod at start, and a session already open loads it
 after `/reload-plugins`. Edits to the checkout, a `git pull` among them,

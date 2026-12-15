@@ -5,9 +5,10 @@
 //! guard's wrapper, the clauses both write, the formats, their stamp, the sums and the board wake.
 //! The hook verbs keep rules of their own, which the poller does not share: error and done are
 //! sticky (#1331), a failed tool's running, error's on PostToolUseFailure, drops the review mark,
-//! off drops the review marks and the counts, and only running and off drop the ask. needs-input,
-//! which notify's permission_prompt writes since PermissionRequest's moved into the hook (#2112),
-//! has none, so its whole call is the poller's. S3h deletes the shell copy and these rows together.
+//! a session's end drops the review marks and the counts, and only running and off drop the ask.
+//! needs-input, which notify's permission_prompt writes since PermissionRequest's moved into the
+//! hook (#2112), has none, so its whole call is the poller's. S3h deletes the shell copy and these
+//! rows together.
 mod fake;
 
 use cockpit_tui::panestate::{
@@ -98,15 +99,6 @@ fn body_of(verb: &str, c: &[String]) -> String {
         stamp()
     );
     body.to_string()
-}
-
-/// agent-state `verb`'s one tmux call with no payload, whole: every word between its END lines,
-/// with no unmark around it but what the call itself holds.
-fn shell_one_call(verb: &str) -> Vec<String> {
-    let words = shell_words(verb, "");
-    let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
-    assert_eq!(calls.len(), 1, "agent-state {verb} sent one tmux call:\n{words:?}");
-    calls[0].to_vec()
 }
 
 /// A Notification's idle_prompt, the payload agent-state notify reads as off at idle.
@@ -213,19 +205,6 @@ fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
     );
 }
 
-/// The off request (#2112), whose verb a hook still sends, is agent-state's whole tmux call for
-/// that verb with no payload and no pane of its own, byte for byte. wake, running, error and done
-/// have no shell verb since #2112: TeammateIdle's wake, the tool calls' running, a failed turn's
-/// error and a Stop's done are the pane-state plugin's, through the same call_with.
-#[test]
-fn the_off_request_is_agent_state_offs_whole_call() {
-    assert_eq!(
-        shell_one_call("off"),
-        request_call("%1", Req::Off, None),
-        "the off request is not agent-state's call"
-    );
-}
-
 /// A Notification's permission_prompt, the payload agent-state notify reads as needs-input.
 const PROMPT: &str = r#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#;
 
@@ -329,12 +308,15 @@ fn a_permission_requests_call_is_its_ask_the_own_part_and_needs_inputs_call() {
     }
 }
 
-/// off: the body opens with the core's unset, and the since clear and the ask's unset are the
-/// core's.
+/// notify's idle_prompt, off at idle, the last shell verb that writes off: the body opens with the
+/// core's unset, and the since clear and the ask's unset are the core's. wake, running, error,
+/// done and off have no shell verb since #2112: TeammateIdle's wake, the tool calls' running, a
+/// failed turn's error, a Stop's done and a session's start and end are the pane-state plugin's,
+/// through the same call_with.
 #[test]
-fn agent_state_off_sends_the_cores_call() {
-    let body = body_of("off", &shell_call("off", ""));
-    assert!(body.starts_with(&off_unset("%1")), "off's unset is not the core's:\n{body}");
-    assert!(body.contains(&since_clear("%1")), "off's since clear is not the core's:\n{body}");
-    assert!(body.contains(&ask_unset("%1")), "off's ask unset is not the core's:\n{body}");
+fn agent_state_notifys_idle_sends_the_cores_off_body() {
+    let body = body_of("notify", &shell_call("notify", IDLE));
+    assert!(body.starts_with(&off_unset("%1")), "idle's unset is not the core's:\n{body}");
+    assert!(body.contains(&since_clear("%1")), "idle's since clear is not the core's:\n{body}");
+    assert!(body.contains(&ask_unset("%1")), "idle's ask unset is not the core's:\n{body}");
 }

@@ -98,7 +98,7 @@ pub fn op(c: &Call, ran: &[Ran], mode: Mode) -> Option<Op> {
 /// The trace's sweep at SessionEnd ([`super::plan::sweep`]), in every mode, so `off` still clears
 /// the old files (#2119). None at any other event.
 pub fn sweep(ev: &HookEvent, now: u64) -> Option<Op> {
-    matches!(ev.body, Body::SessionEnd).then(|| super::plan::sweep(Dir::Trace, now))
+    matches!(ev.body, Body::SessionEnd(_)).then(|| super::plan::sweep(Dir::Trace, now))
 }
 
 /// The line of call `c` with the records `ran`, one JSON object by the contract: its keys in the

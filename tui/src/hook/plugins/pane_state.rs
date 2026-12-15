@@ -31,10 +31,15 @@
 //!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
 //!   over (#157, #2112). fork and compact keep the pane's state and its marks, and so does a source
 //!   it does not name.
+//! - SessionEnd under `sub-end`: the session ends, off with its marks and counts dropped,
+//!   `@cockpit_fg` taken away and the folder it found put back ([`Req::Ended`], #323, #448,
+//!   #1817), by the `reason` and the record the read carries ([`end`]). A record that read cuts is
+//!   the plugin's fault, and nothing is written.
 use crate::hook::event::{Body, Event, HookEvent, PermissionRequest};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
+use crate::hook::session;
 use crate::hook::subs::{self, plain_tool};
-use crate::panestate::{Ask, Caller, Req};
+use crate::panestate::{Ask, Caller, End, Req};
 use serde_json::value::RawValue;
 
 const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
@@ -51,10 +56,12 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::StopFailure, matcher: None, caps: STATE },
     Grant { event: Event::Stop, matcher: None, caps: STATE },
     Grant { event: Event::SessionStart, matcher: None, caps: STATE },
+    Grant { event: Event::SessionEnd, matcher: None, caps: STATE },
 ];
 
-/// The pane read: the pane's id, which a pane that is gone answers empty (#2336).
-const READ: &str = "#{pane_id}";
+/// The pane read: the pane's id, which a pane that is gone answers empty (#2336), then the folder
+/// record a SessionEnd puts back (#323), then a 1, so a read that a #707 cut ends early is known.
+const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}\u{1f}1";
 
 /// The plugin, with no state of its own.
 pub struct PaneState;
@@ -73,6 +80,9 @@ impl Plugin for PaneState {
     }
 
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
+        let Some(rest) = cx.pane.zip(cx.said).and_then(|(p, s)| crate::data::pane_answer(p, s)) else {
+            return Ok(Effects::default());
+        };
         let r = match &ev.body {
             Body::TeammateIdle(_) => Req::Wake,
             Body::UserPromptSubmit(_) => Req::Prompt,
@@ -87,14 +97,30 @@ impl Plugin for PaneState {
                 _ => Req::Stopped,
             },
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off,
+            Body::SessionEnd(e) => Req::Ended(end(e.reason, &rest)?),
             _ => return Ok(Effects::default()),
         };
-        let here = cx.pane.zip(cx.said).is_some_and(|(p, s)| crate::data::pane_answer(p, s).is_some());
         Ok(Effects {
-            state: here.then_some(r),
+            state: Some(r),
             ..Effects::default()
         })
     }
+}
+
+/// What a SessionEnd for `reason` does with the folder, from `rest`, the read after the pane's
+/// id: [`End::Keep`] for `clear` and `resume`, else by the record ([`session::record`]). A
+/// read with no whole end, as a #707 cut leaves, is the plugin's fault, and nothing is written: a
+/// cut record would read as another folder, or as none.
+fn end(reason: Option<&str>, rest: &str) -> Result<End, ()> {
+    let before = rest.strip_suffix("\u{1f}1").ok_or(())?;
+    if matches!(reason, Some("clear" | "resume")) {
+        return Ok(End::Keep);
+    }
+    Ok(match session::record(before) {
+        Some(Some(d)) => End::Back(d.to_string()),
+        Some(None) => End::Bare,
+        None => End::Unrecorded,
+    })
 }
 
 /// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends a
@@ -303,6 +329,35 @@ mod tests {
         }
     }
 
+    /// #2112, #323: a SessionEnd through `sub-end` plans Ended in a pane alone: the folder kept for
+    /// clear and resume, else put back by the record the read carries, "=" and a folder, "=" alone,
+    /// or none, for any other reason or none. A read with no whole end is the plugin's fault.
+    #[test]
+    fn a_session_end_plans_ended_by_its_reason_and_the_record() {
+        let plan = |reason: &str, said: &'static str| {
+            let p = format!(r#"{{"session_id":"s1","hook_event_name":"SessionEnd"{reason}}}"#);
+            let ev = event::read(Verb::SubEnd, p.as_bytes()).expect("the payload types");
+            let cx = Ctx {
+                said: Some(said),
+                ..cx(Some("%1"))
+            };
+            PaneState.on(&ev, &cx).map(|e| e.state)
+        };
+        for r in [r#","reason":"clear""#, r#","reason":"resume""#] {
+            assert_eq!(plan(r, "%1\u{1f}=/d\u{1f}1\n"), Ok(Some(Req::Ended(End::Keep))), "{r}");
+        }
+        for r in [r#","reason":"other""#, r#","reason":"logout""#, r#","reason":7"#, ""] {
+            assert_eq!(plan(r, "%1\u{1f}=/d\u{1f}1\n"), Ok(Some(Req::Ended(End::Back("/d".into())))), "{r}");
+            assert_eq!(plan(r, "%1\u{1f}=\u{1f}1\n"), Ok(Some(Req::Ended(End::Bare))), "{r}");
+            assert_eq!(plan(r, "%1\u{1f}\u{1f}1\n"), Ok(Some(Req::Ended(End::Unrecorded))), "{r}");
+            for cut in ["%1\u{1f}=/d\n", "%1\u{1f}=/d\u{1f}\n", "%1\n"] {
+                assert_eq!(plan(r, cut), Err(()), "{r} {cut:?}");
+            }
+        }
+        let ev = event::read(Verb::SubEnd, br#"{"hook_event_name":"SessionEnd"}"#).expect("the payload types");
+        assert_eq!(PaneState.on(&ev, &cx(None)).map(|e| e.state), Ok(None));
+    }
+
     /// #2112, #1330, #1403: a PermissionRequest through `needs-input` plans needs-input after its
     /// ask, in a pane alone: the tool, a Bash call's program in the text, and the caller that keys
     /// it. A tool past 128 bytes names no tool, so the ask has no key and no text.
@@ -380,6 +435,7 @@ mod tests {
                 Verb::Session,
                 br#"{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}"#,
             ),
+            event::read(Verb::SubEnd, br#"{"session_id":"s1","hook_event_name":"SessionEnd"}"#),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

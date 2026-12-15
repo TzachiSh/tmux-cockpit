@@ -47,7 +47,7 @@ impl Plugin for SubagentLog {
 fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
     let [subs_swept, writes_swept] = [Dir::Subs, Dir::Writes].map(|dir| sweep(dir, now));
     let Some(sid) = ev.head.session_id else {
-        return if matches!(ev.body, Body::SessionEnd) {
+        return if matches!(ev.body, Body::SessionEnd(_)) {
             vec![subs_swept, writes_swept]
         } else {
             vec![]
@@ -72,7 +72,7 @@ fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
             },
             Err(why) => row(Row::Bail(why)),
         }],
-        Body::SessionEnd => vec![
+        Body::SessionEnd(_) => vec![
             Op::Remove {
                 dir: Dir::Subs,
                 names: vec![log.clone(), format!("{sid}.live")],

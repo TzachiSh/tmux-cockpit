@@ -79,9 +79,9 @@ config dir and the scrub's note) or starts auto mode: the pane's hooks write tho
 So `interrupted` and `input-ended`, which no hook sends, no longer refresh
 `@cockpit_fg` at that transition, and the pane's next hook does.
 
-`session.end` is not all of an agent's SessionEnd hook. That hook's `off` reads
-its payload, and puts `@cockpit_dir` back to the value the session found and
-drops `@cockpit_fg`. A request reads no payload, so after a `session.end` both
+`session.end` is not all of an agent's SessionEnd hook. That hook's `sub-end`
+reads its payload, and puts `@cockpit_dir` back to the value the session found
+and drops `@cockpit_fg`. A request reads no payload, so after a `session.end` both
 stay until the pane's next session writes them. The core sends no made-up
 payload.
 
