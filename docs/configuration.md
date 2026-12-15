@@ -118,6 +118,10 @@ allowance; with one there is none to tell apart.
   reading is kept there, and each account's line gives the folder's refusal with what to do
   (#1921).
 
+Give each folder a UTF-8 path with no control character: a hook cannot record another on its
+pane, and the board then names no account for that pane
+([states-and-hooks.md](states-and-hooks.md), #1601, #2401).
+
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
 opens the accounts picker, a row per account: its name, the email of its login, then for the

@@ -1,9 +1,9 @@
-//! The payload a `sub-*` verb, `pre-tool`, `post-tool`, `needs-input` or `session` reads, typed
-//! (#2119, #2112): the head every event carries, the session, the event's name and the prompt so
-//! far, and one struct per event with the fields its verb reads. A sub verb, `pre-tool`,
+//! The payload a `sub-*` verb, `pre-tool`, `post-tool`, `needs-input`, `session` or `error` reads,
+//! typed (#2119, #2112): the head every event carries, the session, the event's name and the prompt
+//! so far, and one struct per event with the fields its verb reads. A sub verb, `pre-tool`,
 //! `post-tool` or `needs-input` picks the struct, and a payload that names another event is a fault
-//! ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events, and the payload's own
-//! name picks the struct ([`session`]): one that names none of them is a fault.
+//! ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events and `error` two, and
+//! the payload's own name picks the struct ([`named`]): one that names none of them is a fault.
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
 //! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
@@ -50,6 +50,8 @@ pub enum Body<'a> {
     PreToolUse(PreToolUse),
     PostToolUse(PostToolUse<'a>),
     PermissionRequest(PermissionRequest<'a>),
+    PostToolUseFailure(PostToolUseFailure<'a>),
+    StopFailure(StopFailure<'a>),
     Stop(Stop<'a>),
     SessionEnd,
     SessionStart(SessionStart<'a>),
@@ -67,6 +69,8 @@ pub enum Event {
     PreToolUse,
     PostToolUse,
     PermissionRequest,
+    PostToolUseFailure,
+    StopFailure,
     Stop,
     SessionEnd,
     SessionStart,
@@ -84,6 +88,8 @@ impl Event {
             Event::PreToolUse => "PreToolUse",
             Event::PostToolUse => "PostToolUse",
             Event::PermissionRequest => "PermissionRequest",
+            Event::PostToolUseFailure => "PostToolUseFailure",
+            Event::StopFailure => "StopFailure",
             Event::Stop => "Stop",
             Event::SessionEnd => "SessionEnd",
             Event::SessionStart => "SessionStart",
@@ -103,6 +109,8 @@ impl Body<'_> {
             Body::PreToolUse(_) => Event::PreToolUse,
             Body::PostToolUse(_) => Event::PostToolUse,
             Body::PermissionRequest(_) => Event::PermissionRequest,
+            Body::PostToolUseFailure(_) => Event::PostToolUseFailure,
+            Body::StopFailure(_) => Event::StopFailure,
             Body::Stop(_) => Event::Stop,
             Body::SessionEnd => Event::SessionEnd,
             Body::SessionStart(_) => Event::SessionStart,
@@ -224,6 +232,32 @@ pub struct AskInput<'a> {
     pub command: Option<&'a RawValue>,
 }
 
+/// PostToolUseFailure, as `error` reads it: the failed tool and its caller, as [`PostToolUse`]'s,
+/// and whether the person stopped it with Esc, `is_interrupt`, a top-level member only (#1330).
+/// The caller is read from the walk ([`caller`]), not by serde.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PostToolUseFailure<'a> {
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub tool_name: Option<&'a str>,
+    #[serde(skip)]
+    pub caller: Caller,
+    #[serde(deserialize_with = "lenient")]
+    pub is_interrupt: Option<bool>,
+}
+
+/// StopFailure, as `error` reads it: who failed, the main thread or a subagent whose failed API
+/// call fires it on the parent session (#1704), and its `error`, `rate_limit` for a turn that hit
+/// its limit (#1604). The caller is read from the walk ([`caller`]), not by serde.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct StopFailure<'a> {
+    #[serde(skip)]
+    pub caller: Caller,
+    #[serde(borrow, deserialize_with = "id")]
+    pub error: Option<&'a str>,
+}
+
 /// Stop: the in-flight array as its raw text, for [`super::subs::set`]'s checks, and whether the
 /// walk broke inside it. `broke` is no member: [`read`] sets it.
 #[derive(Debug, Default, Deserialize)]
@@ -331,8 +365,8 @@ fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option
 }
 
 /// The payload typed for `verb`: the walk once, then the head and the verb's struct from that one
-/// list. `session`'s struct is the one its payload names ([`session`]). The error is derive's,
-/// which the field readers above leave no way to reach, or `session`'s.
+/// list. `session`'s and `error`'s struct is the one its payload names ([`named`]). The error is
+/// derive's, which the field readers above leave no way to reach, or [`named`]'s.
 pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
     let m = Members::of(payload);
     let head: Head = typed(&m).map_err(fault)?;
@@ -345,7 +379,8 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
             ..typed(&m).map_err(fault)?
         }),
         Verb::SubEnd => Body::SessionEnd,
-        Verb::Session => session(&m, &head)?,
+        Verb::Session => named(&m, &head, &SESSION)?,
+        Verb::Error => named(&m, &head, &FAILURE)?,
         Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
         Verb::PostTool => post(&m)?,
         Verb::NeedsInput => ask(&m)?,
@@ -361,19 +396,32 @@ fn fault(e: serde_json::Error) -> String {
 /// The events `session` types, each by its [`Event::name`], in the order its error names them.
 const SESSION: [Event; 3] = [Event::SessionStart, Event::UserPromptSubmit, Event::CwdChanged];
 
-/// `session`'s struct, for a payload that SessionStart, UserPromptSubmit or CwdChanged runs: the
-/// one its `hook_event_name` names, from the walk `m` and its head. A payload that names no
-/// event, or one that is no plain id ([`Head`]), or another event, is the error: no event is
-/// guessed (#2112).
-fn session<'a>(m: &Members<'a>, head: &Head<'a>) -> Result<Body<'a>, String> {
-    Ok(match SESSION.into_iter().find(|e| head.hook_event_name == Some(e.name())) {
+/// The events `error` types, PostToolUseFailure and StopFailure, which both run `agent-state error`
+/// (#1331, #2112), in the order its error names them.
+const FAILURE: [Event; 2] = [Event::PostToolUseFailure, Event::StopFailure];
+
+/// The struct of a verb that takes several events, `session` ([`SESSION`]) or `error`
+/// ([`FAILURE`]): the one of `events` its `hook_event_name` names, from the walk `m` and its head.
+/// A payload that names no event, or one that is no plain id ([`Head`]), or another event, is the
+/// error: no event is guessed (#2112).
+fn named<'a>(m: &Members<'a>, head: &Head<'a>, events: &[Event]) -> Result<Body<'a>, String> {
+    Ok(match events.iter().copied().find(|e| head.hook_event_name == Some(e.name())) {
         Some(Event::SessionStart) => Body::SessionStart(typed(m).map_err(fault)?),
         Some(Event::UserPromptSubmit) => Body::UserPromptSubmit(typed(m).map_err(fault)?),
         Some(Event::CwdChanged) => Body::CwdChanged(typed(m).map_err(fault)?),
+        Some(Event::PostToolUseFailure) => Body::PostToolUseFailure(PostToolUseFailure {
+            caller: caller(m),
+            ..typed(m).map_err(fault)?
+        }),
+        Some(Event::StopFailure) => Body::StopFailure(StopFailure {
+            caller: caller(m),
+            ..typed(m).map_err(fault)?
+        }),
         _ => match (head.hook_event_name, m.get("hook_event_name")) {
             (Some(got), _) => {
-                let [a, b, c] = SESSION.map(Event::name);
-                return Err(format!("the payload's hook_event_name is {got}, not {a}, {b} or {c}"));
+                let names: Vec<&str> = events.iter().map(|e| e.name()).collect();
+                let (last, rest) = names.split_last().expect("a verb types one event at least");
+                return Err(format!("the payload's hook_event_name is {got}, not {} or {last}", rest.join(", ")));
             }
             (None, None) => return Err("the payload names no hook_event_name".into()),
             (None, Some(v)) if !v.get().starts_with('"') => return Err("the payload's hook_event_name is not a string".into()),
@@ -384,7 +432,7 @@ fn session<'a>(m: &Members<'a>, head: &Head<'a>) -> Result<Body<'a>, String> {
 
 /// The caller a tool event's payload names by its own `agent_id` (#1403, #1487): the main thread
 /// with no such member, an agent for a plain id ([`plain_id`]), and refused for any other value,
-/// null too, as agent-state's agent_key reads the member's name. The walk reads the payload's own
+/// null too, as the member's name alone says an agent called. The walk reads the payload's own
 /// members alone, so a `tool_input` that holds an `agent_id` names no caller.
 fn caller(m: &Members) -> Caller {
     match m.get("agent_id") {
@@ -533,6 +581,34 @@ mod tests {
             panic!("not a PermissionRequest")
         };
         assert_eq!(a.caller, Caller::Main);
+    }
+
+    /// #2112: `error` types PostToolUseFailure or StopFailure by the payload's own name, each with
+    /// its caller from the payload's own members, and a payload that names neither is the verb's
+    /// error, which names both. `is_interrupt` and `error` are top-level members alone.
+    #[test]
+    fn error_types_a_failed_tool_or_a_failed_turn_by_its_name() {
+        let p = r#"{"hook_event_name":"PostToolUseFailure","agent_id":"a1","tool_name":"Bash","tool_input":{"is_interrupt":true},"is_interrupt":false}"#;
+        let Body::PostToolUseFailure(t) = ev(Verb::Error, p).body else {
+            panic!("not a PostToolUseFailure")
+        };
+        assert_eq!(
+            (t.tool_name, t.caller, t.is_interrupt),
+            (Some("Bash"), Caller::Agent("a1".into()), Some(false))
+        );
+        let p = r#"{"hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"{\"agent_id\":\"a1\"}"}"#;
+        let Body::StopFailure(s) = ev(Verb::Error, p).body else {
+            panic!("not a StopFailure")
+        };
+        assert_eq!((s.caller, s.error), (Caller::Main, Some("rate_limit")));
+        assert_eq!(
+            read(Verb::Error, br#"{"hook_event_name":"Stop"}"#).map(|_| ()),
+            Err("the payload's hook_event_name is Stop, not PostToolUseFailure or StopFailure".into())
+        );
+        assert_eq!(
+            read(Verb::Error, b"").map(|_| ()),
+            Err("the payload names no hook_event_name".into())
+        );
     }
 
     #[test]

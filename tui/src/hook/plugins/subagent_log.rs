@@ -84,11 +84,15 @@ fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
             },
             writes_swept,
         ],
-        // the session verb's events, pre-tool's and needs-input's, which no grant of this plugin
-        // names (GRANTS)
-        Body::SessionStart(_) | Body::UserPromptSubmit(_) | Body::CwdChanged(_) | Body::PreToolUse(_) | Body::PermissionRequest(_) => {
-            vec![]
-        }
+        // the session verb's events, pre-tool's, needs-input's and error's, which no grant of this
+        // plugin names (GRANTS)
+        Body::SessionStart(_)
+        | Body::UserPromptSubmit(_)
+        | Body::CwdChanged(_)
+        | Body::PreToolUse(_)
+        | Body::PermissionRequest(_)
+        | Body::PostToolUseFailure(_)
+        | Body::StopFailure(_) => vec![],
     }
 }
 

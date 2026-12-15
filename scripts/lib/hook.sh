@@ -16,24 +16,6 @@ read_payload() {              # <stop-cmd...>: ends the read early once it succe
     done
 }
 
-# The same read, capped at <cap> bytes (#308, #315): bash reads a pipe a byte at a time, and
-# a payload can carry a whole prompt or final message. A key past the cap is not seen.
-# Bytes, not characters: a UTF-8 locale would count `read -n` in characters. The locale is
-# put back on return; <stop-cmd> runs under C too. A cap that is no number reads nothing.
-read_capped() {               # <cap> <stop-cmd...>
-    payload="" chunk=""
-    case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
-    local LC_ALL=C cap=$1 deadline=$(( SECONDS + 2 )) left
-    shift
-    while left=$(( deadline - SECONDS )); [ "$left" -gt 0 ] && [ ${#payload} -lt "$cap" ]; do
-        IFS= read -r -n $(( cap - ${#payload} )) -t "$left" chunk ||
-            { payload="$payload$chunk"; break; }
-        payload="$payload$chunk
-"; chunk=""
-        "$@" && break
-    done
-}
-
 # The Stop payload's first line, whole, into payload (#310). head, not read_payload: bash reads
 # a pipe a byte per syscall, about 2.4 s a MB, and a 2 s deadline then cut the array off a long
 # final message. The payload is compact JSON, one line: claude writes it with a newline and

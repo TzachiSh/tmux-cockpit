@@ -1,6 +1,6 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state <error|done|off|notify> [pane-id]
+#   usage: agent-state <done|off|notify> [pane-id]
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361); sub-idle also lifts a finished
 #                                          lead to running, TeammateIdle's wake, and sub-start
@@ -19,6 +19,11 @@
 #                                          it (#1330, #1403, #2112). It reads the hook's payload,
 #                                          so by hand it is agent-state request needs-input
 #                                          <pane-id>, the state alone with no ask
+#          agent-state error   PostToolUseFailure's running, as PostToolUse's, or StopFailure's
+#                                          error with auto mode's account-auto, each with the
+#                                          pane's own part in one call: cockpit-tui's hook does it
+#                                          (#1331, #1604, #1704, #2112). By hand it is agent-state
+#                                          request error <pane-id>
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
 #                                          and cwd as @cockpit_dir (#312); a new session_id, or
 #                                          a SessionStart that launched claude (#2077), also
@@ -86,8 +91,11 @@ lib_fault() {
 # lists a file tool's file (#1658), and subagent-log on TaskStop, each in cockpit-tui's hook under
 # the dispatcher (#2112). needs-input: PermissionRequest runs the pane-state plugin, which writes
 # the ask's key and text, then needs-input with the pane's own part, in one tmux call (#1330,
-# #1403). A payload of another event is the verb's error. Their lost words name the state,
-# needs-input's the ask too, and post-tool's the log and the file list too.
+# #1403). error: PostToolUseFailure runs the pane-state plugin for PostToolUse's running, and
+# StopFailure for the turn's error with auto mode's account-auto, nothing for a subagent's or a
+# tool the person stopped (#1331, #1604, #1704). A payload of another event is the verb's error.
+# Their lost words name the state, needs-input's the ask too, and post-tool's the log and the file
+# list too.
 # session [pane]: SessionStart and UserPromptSubmit carry the session's identity (#302): the
 # reader is then right from turn 1 and after /clear or --resume, before any Stop. They and
 # CwdChanged carry its cwd, the tree the board shows (#312). cockpit-tui's hook checks each value
@@ -100,13 +108,13 @@ lib_fault() {
 # the board's poller through the wake plugin (#2112, #2255). The hook asks the launch gate itself
 # (#1992). Its pane argument, session's alone, is refused on stderr before any hook runs when it
 # is no %N id: -t prefix-matches session names, and the hook would take it for a call out of a pane
-# (#2112). A sub verb, pre-tool, post-tool and needs-input ignore a second argument and keep the
-# hook's own TMUX_PANE. Always exit 0.
+# (#2112). A sub verb, pre-tool, post-tool, needs-input and error ignore a second argument and
+# keep the hook's own TMUX_PANE. Always exit 0.
 case "${1:-}" in
-sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input)
+sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
     case $1 in sub-idle|sub-start) lost="the subagent log and the pane's state are unchanged" ;; esac
-    [ "$1" != pre-tool ] || lost="the pane's state is unchanged"
+    case $1 in pre-tool|error) lost="the pane's state is unchanged" ;; esac
     [ "$1" != needs-input ] || lost="the pane's state and its ask are unchanged"
     [ "$1" != post-tool ] || lost="the pane's state, the subagent log and the session's file list are unchanged"
     if [ "$1" = session ]; then
@@ -323,7 +331,7 @@ recount|sweep|request)
 esac
 
 state="${1:-off}"
-view="" limit=""
+view=""
 pane="${2:-${TMUX_PANE:-}}"
 # Window, session and fleet summaries are precomputed here so status redraws walk no
 # panes (tmux#2774/#3352). They refresh only on a transition in that window or session.
@@ -444,81 +452,8 @@ subs_build() {
     subs_cmd=(if-shell -F -t "$pane" "$cond" "$body" ';' if-shell -F -t "$pane" "$bcond" "$bbody")
 }
 
-# tool_key -> REPLY: the payload's own tool_name, read before "tool_input", whose input may hold
-# the same key (#1403). The whole name or none, never a cut one, which two tools of one long
-# prefix share (#1489). Claude Code 2.1.332 builds an MCP tool name as mcp__<server>__<tool>,
-# each part's other characters made `_` and nothing cut, and its own checks take a tool name of
-# [a-zA-Z0-9_-] up to 128 bytes: the tool_use names it keeps for clear_tool_inputs, withdrawn
-# tool names, a frame's disallowed_tools (mcp__ names) and each part of an MCP name. The key is
-# matched with its quotes, so text inside a string, where the quotes arrive escaped, cannot
-# match, and only those characters ever leave: the name lands in tmux options the bar and the
-# board print. Empty for any other name: it names no tool.
-tool_key() {
-    local LC_ALL=C re='"tool_name": ?"([A-Za-z0-9_-]{1,128})"' s=${payload%%\"tool_input\"*}
-    REPLY=""; [[ $s =~ $re ]] && REPLY=${BASH_REMATCH[1]}
-    return 0
-}
-# agent_key -> REPLY: the payload's own agent_id, read before "tool_input" (a main-thread call
-# has none of its own, and its input may hold one, #1403) by subs_id's rule in lib/subslog.sh:
-# the whole id or none, never a cut one, which two agents of one long label share (#1487).
-# Empty on the main thread. Status 1 when the payload names an agent whose id subs_id refuses:
-# that id names no ask.
-agent_key() {
-    local payload=${payload%%\"tool_input\"*}
-    subs_id agent_id
-    [ -n "$REPLY" ] || [[ $payload != *'"agent_id":'* ]]
-}
-# call_key -> ask_when, the test a failed tool's PostToolUseFailure passes to end a waiting ask
-# that has a key (#1403): the ask's agent and tool, as cockpit-tui's hook tests PostToolUse's
-# (tui/src/panestate.rs, ask_test, #2112). A refused agent id never passes (#1487).
-call_key() {
-    agent_key; local known=$? a=$REPLY
-    tool_key; ask_when="#{==:#{@panestate_ask},$a/$REPLY}"
-    [ "$known" = 0 ] || ask_when=0
-}
-is_event() { case "$payload" in *"\"hook_event_name\":\"$1\""*) return 0 ;;
-    *"\"hook_event_name\": \"$1\""*) return 0 ;; esac; return 1; }
 
 case "$state" in
-error)
-    # PostToolUseFailure, which runs error as StopFailure does, is its tool's end (#1331). A
-    # terminal is a person typing the command.
-    [ ! -t 0 ] || state_only=1
-    # $d is the script's own path, resolved once at the top: nothing on this path reassigns it.
-    # agent_key's subs_id is lib/subslog.sh's (#1487). A terminal loads neither. A
-    # failed load writes no state (#2046): unread, the state the hook names may be the wrong one,
-    # as a subagent's StopFailure and a failed tool would read as the turn's error.
-    if [ -z "${state_only:-}" ]; then
-        # shellcheck source=lib/subslog.sh
-        . "${d%/*}/lib/subslog.sh" 2>/dev/null || { lib_fault subslog.sh; exit 0; }
-        # shellcheck source=lib/hook.sh
-        . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh; exit 0; }
-    fi
-    if [ -z "${state_only:-}" ]; then
-        # 4 KB: bash reads a pipe a byte per syscall, and a failed Write's tool_input can be a
-        # whole file, which held the hook 2 s (#1334). is_interrupt comes after tool_input and the
-        # error text: past the cap it is not seen.
-        read_capped 4096 true
-        if is_event PostToolUseFailure; then
-            # A tool the person stopped (Esc) did not fail.
-            case "$payload" in *'"is_interrupt":true'*|*'"is_interrupt": true'*) exit 0 ;; esac
-            # A tool's failure is not the turn's (#1331): it ends the tool as PostToolUse
-            # does, and answers an approved ask (#1341). Only StopFailure stays error.
-            state=running
-            call_key
-        elif is_event StopFailure; then
-            # #1704: a subagent's failed API call fires StopFailure on the parent session, and
-            # its input names that subagent's agent_id (read from Claude Code 2.1.335's code,
-            # not from a run). Not the pane's turn: a payload that names an agent, by
-            # agent_key's rule (subs_id's), writes nothing, an id it refuses too. A main
-            # StopFailure names none, and stays error.
-            agent_key || exit 0
-            [ -z "$REPLY" ] || exit 0
-            # The turn's own failure on its limit, for auto mode (#1604, account-auto's limit).
-            json_str error; [ "$REPLY" != rate_limit ] || limit=1
-        fi
-    fi
-    ;;
 notify)
     # ESC-cancel fires no hook at all; the idle Notification is the only way out of running.
     d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -604,21 +539,18 @@ done)
 off) ;;
 # Any other word is no verb of this script, as a retired hook line's is (lib/claudedir.sh's
 # retired): past the launch gate it exits 0, says nothing, calls no tmux and writes nothing
-# (#2112). error's failed tool sets running itself, in this case's error arm above (call_key).
+# (#2112).
 *) exit 0 ;;
 esac
 
 # `when` guards the transition on the current @panestate. needs-input and error, a failed
-# turn's (#1331), are sticky against Stop/idle; an unchanged state is refused: a set redraws.
-# The case above lets only these five states through, each with its arm here: a word that is no
+# turn's (#1331, cockpit-tui's hook writes it), are sticky against Stop/idle; an unchanged state is
+# refused: a set redraws.
+# The case above lets only these three states through, each with its arm here: a word that is no
 # verb ends at that case's last arm.
 cur='#{@panestate}'
 case "$state" in
-    # error's failed tool writes running: a waiting ask with a key ends only on the asking agent's
-    # call of the asked tool (#1403, call_key).
-    running)     when="#{?#{&&:#{==:$cur,needs-input},#{@panestate_ask}},$ask_when,#{!=:$cur,running}}" ;;
     needs-input) when="#{!=:$cur,needs-input}" ;;
-    error)       when="#{?#{m/r:^(error|needs-input)\$,$cur},0,1}" ;;
     done)        when="#{?#{m/r:^(done|needs-input|error)\$,$cur},0,1}" ;;
     # Claude goes idle while blocked on a prompt too, so idle must not clear an alert. Nor
     # does it end a turn that a background task holds (#1561): the idle prompt comes 60 s after
@@ -818,17 +750,18 @@ q=${body# ; } bs=\\ dq='"' dl='$'
 case $q in *[\\\"\$]*)
     q=${q//"$bs"/"$bs$bs"}; q=${q//"$dq"/"$bs$dq"}; q=${q//"$dl"/"$bs$dl"} ;;
 esac
-# Auto mode (#1604): at the end of a turn of the pane's own claude, done or error, tmux runs
-# account-auto for the pane while @cockpit_switch is set, and cockpit-tui's accounts auto reads
-# whether it is auto and whether the pane's account is closed. A failed tool's error is running by
-# now, and a subagent's StopFailure wrote nothing (#1704). Last in this call: tmux runs a command
-# list in order, and the transition's if-shell puts its commands right after itself, so the state
-# it reads is this hook's. run-shell -b starts it apart from claude, and returns at once.
+# Auto mode (#1604): at the end of a turn of the pane's own claude, done, tmux runs account-auto
+# for the pane while @cockpit_switch is set, and cockpit-tui's accounts auto reads whether it is
+# auto and whether the pane's account is closed. A failed turn's error, with limit on its rate
+# limit, is cockpit-tui's hook's (tui/src/panestate.rs, auto_part, #2112). Last in this call:
+# tmux runs a command list in order, and the transition's if-shell puts its commands right after
+# itself, so the state it reads is this hook's. run-shell -b starts it apart from claude, and
+# returns at once.
 auto=()
 if [ -n "$fgown" ]; then
-    case "$state" in done|error)
+    case "$state" in done)
         auto=(';' if-shell -F -t "$pane" '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}'
-            "run-shell -b \"exec #{@cockpit_state_cmd} account-auto $pane${limit:+ limit}\"") ;;
+            "run-shell -b \"exec #{@cockpit_state_cmd} account-auto $pane\"") ;;
     esac
 fi
 tmux ${unmark[@]+"${unmark[@]}"} ${subs_cmd[@]+"${subs_cmd[@]}" ';'} \

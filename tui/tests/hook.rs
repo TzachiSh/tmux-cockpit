@@ -3351,6 +3351,53 @@ fn a_refused_permission_request_fails_with_tmuxs_words() {
     assert!(write.starts_with("set-option -pq -t %5 @panestate_ask /Edit ; "), "{calls}");
 }
 
+/// #2112, #1331, #1604, #1704: a failed tool and a failed turn through `error` in a tmux pane. A
+/// PostToolUseFailure writes PostToolUse's running with the own part, and the main thread's
+/// StopFailure on its rate limit writes error with the own part and auto mode's account-auto with
+/// limit, each in the one call after the one read, where agent-state made one call and no read. A
+/// tool stopped with Esc and a subagent's StopFailure write nothing, and a payload of neither event
+/// fails with both names.
+#[test]
+fn a_failed_tool_and_a_failed_turn_through_error_write_in_one_call() {
+    use cockpit_tui::panestate::{Caller, Req};
+    let tool = format!(
+        r#"{{"hook_event_name":"PostToolUseFailure","session_id":"{ROUTED}","tool_name":"Bash","error":"Exit code 1","is_interrupt":false}}"#
+    );
+    let (code, err, calls, line, _, _) = stated("err-tool", "error", &tool, Some("%5"), "on", "", "", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let running = own_state(&calls, Req::PostTool(Caller::Main, "Bash".into()));
+    assert_eq!(calls.lines().collect::<Vec<_>>(), ["show-options", running.as_str()], "{calls}");
+    assert_eq!(line.expect("a trace line")["event"], "PostToolUseFailure");
+    let turn = format!(r#"{{"hook_event_name":"StopFailure","session_id":"{ROUTED}","error":"rate_limit"}}"#);
+    let (code, err, calls, _, _, _) = stated("err-turn", "error", &turn, Some("%5"), "", "", "", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let failed = own_state(&calls, Req::Failed(true));
+    assert_eq!(calls.lines().collect::<Vec<_>>(), ["show-options", failed.as_str()], "{calls}");
+    let auto = r#" ; if-shell -F -t %5 #{&&:#{@cockpit_switch},#{@cockpit_state_cmd}} run-shell -b "exec #{@cockpit_state_cmd} account-auto %5 limit""#;
+    assert!(failed.ends_with(auto), "{failed}");
+    let quiet = [
+        (
+            "err-esc",
+            format!(r#"{{"hook_event_name":"PostToolUseFailure","session_id":"{ROUTED}","tool_name":"Bash","is_interrupt":true}}"#),
+        ),
+        (
+            "err-agent",
+            format!(r#"{{"hook_event_name":"StopFailure","session_id":"{ROUTED}","agent_id":"a1","error":"rate_limit"}}"#),
+        ),
+    ];
+    for (name, p) in quiet {
+        let (code, err, calls, _, _, _) = stated(name, "error", &p, Some("%5"), "", "", "", false);
+        assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"), "{name}");
+    }
+    let f = fixture("err-other");
+    let why = "cockpit-tui: hook: the payload's hook_event_name is Stop, not PostToolUseFailure or StopFailure\n";
+    let stop = r#"{"session_id":"s1","hook_event_name":"Stop"}"#;
+    assert_eq!(
+        verb_said(&f.0.join("state"), "error", stop, &[]),
+        (Some(1), String::new(), why.into())
+    );
+}
+
 /// #2112, #1658: a PostToolUse whose `tool_input` breaks, rather than being cut, reads as one with
 /// no `tool_input`, the walk's rule for every verb since #1621 (the "garbage" payloads above) and
 /// ruling 4 on #2119. `post-tool` exits 0 and writes the tool call's running, and the writes
