@@ -203,9 +203,9 @@ fn option_record(key: &str) -> String {
     format!("{key}\u{1f}#{{s/\n/\u{1f}/:option_value}}")
 }
 
-/// The value of each of `names` in `out`, the answer of [`global_options`]'s call, empty for a
-/// name with no record. Err holds the first line that is no record of a name asked for, or a
-/// second record of one.
+/// The value of each of `names` in `out`, the head of [`options_and_reads`]'s answer before the
+/// first read's key, empty for a name with no record. Err holds the first line that is no record of
+/// a name asked for, or a second record of one.
 fn records(out: &str, names: &[&str]) -> Result<Vec<String>, String> {
     let mut values: Vec<Option<String>> = vec![None; names.len()];
     let body = out.strip_suffix('\n').unwrap_or(out);
