@@ -27,6 +27,10 @@
 //!   subagent, a shell, a monitor or a workflow, the turn ends and not the work, so only the two
 //!   counts are written ([`Req::Held`], #310, #313, #1561). With none, done with auto mode's
 //!   account-auto ([`Req::Stopped`], #1604). The count is [`subs::held`]'s.
+//! - SessionStart under `session`: a new session, off with the review marks and the counts dropped
+//!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
+//!   over (#157, #2112). fork and compact keep the pane's state and its marks, and so does a source
+//!   it does not name.
 use crate::hook::event::{Body, Event, HookEvent, PermissionRequest};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs::{self, plain_tool};
@@ -46,6 +50,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::PostToolUseFailure, matcher: None, caps: STATE },
     Grant { event: Event::StopFailure, matcher: None, caps: STATE },
     Grant { event: Event::Stop, matcher: None, caps: STATE },
+    Grant { event: Event::SessionStart, matcher: None, caps: STATE },
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336).
@@ -81,6 +86,7 @@ impl Plugin for PaneState {
                 h if h.held > 0 => Req::Held(h.subs, h.held),
                 _ => Req::Stopped,
             },
+            Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off,
             _ => return Ok(Effects::default()),
         };
         let here = cx.pane.zip(cx.said).is_some_and(|(p, s)| crate::data::pane_answer(p, s).is_some());
@@ -270,6 +276,33 @@ mod tests {
         assert_eq!(PaneState.on(&none, &cx(Some("%1"))).expect("no fault").state, Some(Req::Stopped));
     }
 
+    /// #2112, #157: a SessionStart through `session` plans off for a source of startup, resume or
+    /// clear, in a pane alone, and nothing for fork, compact, another source, one that is no string,
+    /// or none.
+    #[test]
+    fn a_session_start_plans_off_for_startup_resume_and_clear_alone() {
+        let plan = |more: &str| {
+            let p = format!(r#"{{"session_id":"s1","hook_event_name":"SessionStart"{more}}}"#);
+            let ev = event::read(Verb::Session, p.as_bytes()).expect("the payload types");
+            (
+                PaneState.on(&ev, &cx(Some("%1"))).expect("no fault").state,
+                PaneState.on(&ev, &cx(None)).expect("no fault").state,
+            )
+        };
+        for s in ["startup", "resume", "clear"] {
+            assert_eq!(plan(&format!(r#","source":"{s}""#)), (Some(Req::Off), None), "{s}");
+        }
+        for more in [
+            r#","source":"fork""#,
+            r#","source":"compact""#,
+            r#","source":"other""#,
+            r#","source":7"#,
+            "",
+        ] {
+            assert_eq!(plan(more), (None, None), "{more}");
+        }
+    }
+
     /// #2112, #1330, #1403: a PermissionRequest through `needs-input` plans needs-input after its
     /// ask, in a pane alone: the tool, a Bash call's program in the text, and the caller that keys
     /// it. A tool past 128 bytes names no tool, so the ask has no key and no text.
@@ -343,6 +376,10 @@ mod tests {
             event::read(Verb::Error, br#"{"session_id":"s1","hook_event_name":"PostToolUseFailure"}"#),
             event::read(Verb::Error, br#"{"session_id":"s1","hook_event_name":"StopFailure"}"#),
             event::read(Verb::SubReconcile, br#"{"session_id":"s1","hook_event_name":"Stop"}"#),
+            event::read(
+                Verb::Session,
+                br#"{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}"#,
+            ),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

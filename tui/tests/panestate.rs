@@ -11,7 +11,7 @@
 mod fake;
 
 use cockpit_tui::panestate::{
-    CFG_BAD, Caller, Own, Req, State, ask_unset, guard, off_unset, own_call, poll_call, request_call, since_clear, stamp, tail,
+    CFG_BAD, Caller, Own, Req, State, ask_unset, guard, off_unset, own_call, own_part, poll_call, request_call, since_clear, stamp, tail,
 };
 use std::ffi::OsStr;
 use std::io::Write;
@@ -109,11 +109,13 @@ fn shell_one_call(verb: &str) -> Vec<String> {
     calls[0].to_vec()
 }
 
-/// agent-state off on pane %1 from the pane's own session (TMUX_PANE %1, so the launch gate runs
-/// through this build's cockpit-tui and the own part is built), with no payload, so not a
-/// SessionEnd's, with `config` as CLAUDE_CONFIG_DIR and `scrub` as
-/// CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, each unset when None: its last tmux call, whole, by
-/// [`shell_words`]'s stand-in.
+/// A Notification's idle_prompt, the payload agent-state notify reads as off at idle.
+const IDLE: &str = r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
+
+/// agent-state notify's idle_prompt on pane %1 from the pane's own session (TMUX_PANE %1, so the
+/// launch gate runs through this build's cockpit-tui and the own part is built), with `config` as
+/// CLAUDE_CONFIG_DIR and `scrub` as CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, each unset when None: its
+/// last tmux call, whole, by [`shell_words`]'s stand-in.
 fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
     let n = RUN.fetch_add(1, Ordering::Relaxed);
     let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-own-{}-{n}", std::process::id())));
@@ -124,7 +126,7 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
     );
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
     let mut c = Command::new(&script);
-    c.args(["off", "%1"])
+    c.args(["notify", "%1"])
         .env("PATH", format!("{d}:{}", std::env::var("PATH").unwrap_or_default()))
         .env("TMUX_PANE", "%1")
         .env("COCKPIT_TUI_BIN", env!("CARGO_BIN_EXE_cockpit-tui"))
@@ -140,9 +142,9 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
         c.env("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", v);
     }
     let mut child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    drop(child.stdin.take());
+    child.stdin.take().unwrap().write_all(IDLE.as_bytes()).unwrap();
     let st = child.wait().unwrap();
-    assert!(st.success(), "agent-state off: {st}");
+    assert!(st.success(), "agent-state notify: {st}");
     let words: Vec<String> = std::fs::read_to_string(s.join("calls"))
         .unwrap_or_default()
         .lines()
@@ -151,23 +153,22 @@ fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
     let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
     calls
         .last()
-        .unwrap_or_else(|| panic!("agent-state off sent no call: {words:?}"))
+        .unwrap_or_else(|| panic!("agent-state notify sent no call: {words:?}"))
         .to_vec()
 }
 
-/// #2112: the hook's state call for its own pane ([`own_call`]) is agent-state's whole call from
-/// the pane's own session, byte for byte, for off with no payload, the last shell verb that writes
-/// the pane's own part with no count or auto mode around it, since the failed tool's running moved.
-/// It holds the own part ahead of the guard (the agent view's mark, `@cockpit_fg` with the job
-/// marks, the config dir by tmux's `;` rule or its refusal, the scrub's note and
-/// `@cockpit_cfg_unseen`) and `@cockpit_fg`'s refresh inside it, for no dir, a dir, one that ends
-/// in `;`, one with a control character, one with a C1 character and one with U+2028, which the C
-/// locale's control class that cfg_unrecordable reads leaves out, so both are recorded, and the
-/// scrub on with and without a dir. The second is the one agent-state wrote, within the run. Until
-/// S3 moves the last hook verb that writes the own part, this row holds the two copies equal,
-/// SCRUB_MSG and CFG_BAD with them (Q10).
+/// #2112: the pane's own part ([`own_part`]) is the one agent-state's notify writes from the pane's
+/// own session at idle, byte for byte, ahead of its guarded call. notify is the last shell verb
+/// that writes it, since SessionStart's off moved into the hook, and no request of the core has
+/// its idle guard, so the row holds the own part alone: the agent view's mark, `@cockpit_fg` with
+/// the job marks, the config dir by tmux's `;` rule or its refusal, the scrub's note and
+/// `@cockpit_cfg_unseen`. It runs for no dir, a dir, one that ends in `;`, one with a control
+/// character, one with a C1 character and one with U+2028, which the C locale's control class that
+/// cfg_unrecordable reads leaves out, so both are recorded, and the scrub on with and without a
+/// dir. The second is the one agent-state wrote, within the run. Until S3h moves notify, this row
+/// holds the two copies equal, SCRUB_MSG and CFG_BAD with them (Q10).
 #[test]
-fn the_hooks_own_state_call_is_agent_state_offs_from_its_own_pane() {
+fn the_hooks_own_part_is_agent_state_notifys_from_its_own_pane() {
     let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     for (config, scrub) in [
         (None, None),
@@ -188,7 +189,9 @@ fn the_hooks_own_state_call_is_agent_state_offs_from_its_own_pane() {
             .unwrap_or_else(|| panic!("no @cockpit_fg second for {config:?} {scrub:?}:\n{c:?}"));
         assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
         let own = Own::from_env(config.map(OsStr::new), scrub.map(OsStr::new));
-        assert_eq!(c, own_call("%1", Req::Off, n, &own), "{config:?} {scrub:?}");
+        let part = own_part("%1", &own.config, own.scrub, n);
+        assert_eq!(c.get(..part.len()), Some(&part[..]), "{config:?} {scrub:?}");
+        assert_eq!(c.get(part.len()).map(String::as_str), Some("if-shell"), "{config:?} {scrub:?}");
     }
 }
 
@@ -291,7 +294,7 @@ fn agent_state_notifys_permission_prompt_sends_the_cores_call() {
 /// the text, and an ask with no tool unsets the key alone.
 #[test]
 fn a_permission_requests_call_is_its_ask_the_own_part_and_needs_inputs_call() {
-    use cockpit_tui::panestate::{Ask, own_part};
+    use cockpit_tui::panestate::Ask;
     let n = 1_700_000_000;
     let own = Own::default();
     let since = format!(" ; set-option -pq -t %1 @panestate_since {n}");

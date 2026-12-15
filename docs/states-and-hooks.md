@@ -59,9 +59,8 @@ timer.
 
 | hook | state |
 |------|-------|
-| `SessionStart` | `off` — a resumed pane must not inherit old state |
-| `SessionStart` (2nd) | `session` — saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)) |
-| `SessionStart` (3rd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
+| `SessionStart` | `session` — saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). `install.sh --hooks` strips the retired `off` line under this event |
+| `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
 | `UserPromptSubmit` | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` (see [Subagent count](#subagent-count), #2112) |
 | `CwdChanged` | `session` — saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input` — cockpit-tui's hook writes the ask and the state, with the pane's own part, in one tmux call. `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
@@ -77,7 +76,7 @@ timer.
 | `Notification` | `notify` (parses the JSON on stdin) |
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
-| `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (`cockpit-tui workdir --set`, #2118), and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323) |
+| `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (`cockpit-tui workdir --set`, #2118), and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323). `off` serves this event alone, so a payload that names no event is a `SessionEnd`'s, and one that names another event, as a retired `SessionStart` line's does, is said on the hook's client and writes nothing (#320, #2112, #2119) |
 | `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days |
 
 The verbs say a lib that fails to load through `hook_fault` (#2053). The `sub-*` verbs, `session`,
@@ -357,8 +356,8 @@ At every `Stop` in a pane, the pane-state plugin writes `@cockpit_subs`, the num
 `background_tasks` entries of type `subagent`, read as the hold above reads them. At 0 the option is unset. It is written whether or not the
 pane's state changes, so a sticky `needs-input` pane still takes it.
 
-- **Cleared** by `off` at `SessionStart` (`startup|resume|clear`; a new process
-  runs no subagent) and at `SessionEnd`.
+- **Cleared** by the pane-state plugin's `off` at `SessionStart` (`startup`, `resume` or
+  `clear`, as a new process runs no subagent) and by `off` at `SessionEnd`.
 - **Not cleared** at `UserPromptSubmit`. A background subagent reporting back
   fires one while the others still run, and so does a prompt you type while
   they run. It is not cleared at the idle notification either, because the lead

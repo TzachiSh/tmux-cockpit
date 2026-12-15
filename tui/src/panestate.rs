@@ -306,6 +306,8 @@ pub enum Req {
     NeedsInput,
     Error,
     Done,
+    /// off: a request's, and the pane-state plugin's for a SessionStart, which carries the pane's own
+    /// part (#2112).
     Off,
     Interrupted,
     InputEnded,
@@ -560,14 +562,14 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
 }
 
 /// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
-/// tool call's, a failed tool's, a PermissionRequest's, a failed turn's and a Stop's done, whose
-/// agent-state lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake
-/// writes none, as #2399 ruled (its Q1), and neither does a held Stop, whose line wrote the counts
-/// alone.
+/// tool call's, a failed tool's, a PermissionRequest's, a failed turn's, a Stop's done and a
+/// SessionStart's off, whose agent-state lines wrote it before #2112 moved them into this hook
+/// (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
+/// whose line wrote the counts alone. A request writes none whatever it is ([`send`]).
 fn owns(r: &Req) -> bool {
     matches!(
         r,
-        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_) | Req::Failed(_) | Req::Stopped
+        Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Asked(_) | Req::Failed(_) | Req::Stopped | Req::Off
     )
 }
 
@@ -1121,8 +1123,9 @@ mod tests {
         }
     }
 
-    /// #2112: every pane-state state but TeammateIdle's wake carries the pane's own part, as each
-    /// one's agent-state running line wrote it before #2112, and no request does.
+    /// #2112: every pane-state state but TeammateIdle's wake and a held Stop carries the pane's own
+    /// part, as each one's agent-state line wrote it before #2112, a SessionStart's off too. No
+    /// request does: a request's call is request_call's, off's as well, with no own part in it.
     #[test]
     fn the_own_part_rides_every_hook_state_but_the_wake() {
         for r in [
@@ -1133,20 +1136,15 @@ mod tests {
             Req::Asked(None),
             Req::Failed(false),
             Req::Stopped,
+            Req::Off,
         ] {
             assert!(owns(&r), "{r:?}");
         }
-        for r in [
-            Req::Wake,
-            Req::Running,
-            Req::NeedsInput,
-            Req::Error,
-            Req::Done,
-            Req::Off,
-            Req::Held(1, 2),
-        ] {
+        for r in [Req::Wake, Req::Running, Req::NeedsInput, Req::Error, Req::Done, Req::Held(1, 2)] {
             assert!(!owns(&r), "{r:?}");
         }
+        let off = request_call("%3", Req::Off, Some(7)).join(" ");
+        assert!(!off.contains("@cockpit_agentview") && !off.contains("@cockpit_fg"), "{off}");
     }
 
     /// #2112, #1604: a failed turn's call is error's guarded call, then auto mode's account-auto

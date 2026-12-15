@@ -2156,16 +2156,17 @@ is "while a session end still clears them" "" \
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
 fi
 
-echo "== SessionStart runs off on startup, resume and clear, never on compact (#157) =="
+echo "== SessionStart's off is session's, on startup, resume and clear, never on compact (#157) =="
 # Claude Code matches the SessionStart source against the matcher as a regex;
-# compaction mid-work used to run `off` and drop the pane's review mark.
+# compaction mid-work used to run `off` and drop the pane's review mark. The pane-state plugin
+# under session writes off for startup, resume and clear alone (its unit rows in
+# tui/src/hook/plugins/pane_state.rs), so no SessionStart line runs agent-state off (#2112).
 ssm() { jq -r --arg s "$1" '[.hooks.SessionStart[]
         | select(.hooks[].command | test("agent-state off"))
         | select((.matcher // "") as $m | $m == "" or ($s | test("^(" + $m + ")$")))] | length' \
         "$DIR/examples/claude-hooks.json"; }
-is "SessionStart off fires on startup, resume and clear" "1 1 1" \
-    "$(ssm startup) $(ssm resume) $(ssm clear)"
-is "but not on compact" "0" "$(ssm compact)"
+is "#2112: no SessionStart line runs agent-state off, on any source" "0 0 0 0 0" \
+    "$(ssm startup) $(ssm resume) $(ssm clear) $(ssm compact) $(ssm fork)"
 
 # tests: cockpit.tmux
 echo "== stale state is disbelieved =="
@@ -3140,7 +3141,7 @@ sxs() {                       # the pane's state, idle when it has none
     local s; s=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}')
     printf %s "${s:-idle}"; }
 sxfrom() {                    # <state>: a new session brought there by its own hooks
-    sxh off session-start
+    sxh session session-start
     case $1 in
         running) sxh session user-prompt ;;
         needs-input) sxh session user-prompt; sxh needs-input permission-request ;;
@@ -3156,7 +3157,7 @@ while read -r sxf sxv sx1 sx2 sx3 sx4 sx5 <&3; do
         is "$sxf from ${sxw%% *}" "${sxw#* }" "$(sxs)"
     done
 done 3<<'EOT'
-session-start                off         idle        idle        idle        idle        idle
+session-start                session     idle        idle        idle        idle        idle
 user-prompt                  session     running     running     running     running     running
 pre-tool-bash-background     pre-tool    running     running     running     running     running
 post-tool-bash-background    post-tool   running     running     running     running     running
@@ -3182,7 +3183,7 @@ is "every recorded payload has a row in the table" "" "$sxm"
 # The recorded run of one background shell, in the order its hooks fired: the turn ends with
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
 # with a UserPromptSubmit. The pane reads running until the Stop after that wake (#1561).
-sxh off session-start; sxn=0
+sxh session session-start; sxn=0
 while read -r sxv sxf sxw <&3; do
     sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
     is "the background shell run, step $sxn $sxf" "$sxw" "$(sxs)"
@@ -3199,7 +3200,7 @@ EOT
 # A wake's turn cut with Esc (#1561). Esc fires no hook, so the replay has no step for it: the
 # idle prompt follows the wake's UserPromptSubmit with no Stop between. That prompt unset
 # @cockpit_bg, so the idle prompt ends the turn.
-sxh off session-start; sxn=0
+sxh session session-start; sxn=0
 while read -r sxv sxf sxw <&3; do
     sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
     is "a wake's turn cut with Esc, step $sxn $sxf" "$sxw" "$(sxs)"
@@ -3211,7 +3212,7 @@ notify notify-idle idle
 EOT
 # Only a UserPromptSubmit unsets it: a background subagent's tool hooks fire on the lead's pane
 # while the lead is held, and they leave the count.
-sxh off session-start; sxn=0
+sxh session session-start; sxn=0
 while read -r sxv sxf sxw <&3; do
     sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
     is "a pane held by a subagent, step $sxn $sxf" "$sxw" "$(sxs)"
@@ -12909,7 +12910,7 @@ done
 "$TMUX_REAL" -L "$WD" split-window -d -t s:errwin 'exec -a claude sleep 300' >/dev/null 2>&1
 asWD() { TMUX="$SOCKDIR/$WD,0,0" "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1; }
 p1() { "$TMUX_REAL" -L "$WD" list-panes -t "s:$1" -F '#{pane_id}' | sed -n "${2:-1}p"; }
-# idlewin: a bare agent that only ever saw SessionStart -> off must still dot ○.
+# idlewin: a bare agent whose state off cleared, as its session's start does, must still dot ○.
 asWD off "$(p1 idlewin)"
 asWD request running "$(p1 blkwin 1)"; asWD request needs-input "$(p1 blkwin 2)"   # needs-input > running
 asWD request done "$(p1 errwin 1)";    asWD request error "$(p1 errwin 2)"   # error > done
@@ -13073,7 +13074,7 @@ esac
 is "the unslop skill is injected on SessionStart" "1" \
    "$(jq '[.hooks.SessionStart[].hooks[].command | select(test("unslop/SKILL.md"))] | length' \
        "$HK/.claude/settings.json")"
-is "beside agent-state off and session, not instead of them" "3" \
+is "beside session, not instead of it" "2" \
     "$(jq '.hooks.SessionStart | length' "$HK/.claude/settings.json")"
 # Run the shipped command itself: the string landing in settings.json says
 # nothing about the JSON it emits, and a jq typo would otherwise ship green.
@@ -13186,8 +13187,9 @@ is "--hooks strips PostToolUse's running and sub-taskstop, adds post-tool once, 
              ([.hooks.Notification[].hooks[].command | select(test("/scripts/agent-state sub-taskstop$"))] | length) ] | join(" ")' \
        "$HKQ/.claude/settings.json")"
 rm -rf "$HKQ"
-# The pre-#166 SessionStart `agent-state off` had an empty matcher, so it also ran
-# on compact; an upgrade must replace it, not keep it beside the new one.
+# The pre-#166 SessionStart `agent-state off` had an empty matcher, so it also ran on compact. Any
+# SessionStart agent-state off is retired since session's pane-state plugin writes off (#2112):
+# an upgrade strips it, whatever its matcher.
 HKS=$(mktmpd); mkdir -p "$HKS/.claude"
 cat > "$HKS/.claude/settings.json" <<'EOF'
 { "hooks": {
@@ -13198,9 +13200,9 @@ cat > "$HKS/.claude/settings.json" <<'EOF'
     "SessionEnd": [ { "matcher": "", "hooks": [ { "type": "command", "command": "my-session-end" } ] } ] } }
 EOF
 HOME="$HKS" "$DIR/install.sh" --hooks >/dev/null 2>&1
-is "an upgrade replaces the empty-matcher SessionStart agent-state off" "1 startup|resume|clear" \
+is "#2112: an upgrade strips the retired SessionStart agent-state off, empty matcher and all" "0" \
    "$(jq -r '[.hooks.SessionStart[] | select(any(.hooks[]; .command | test("/scripts/agent-state off$")))]
-             | "\(length) \(map(.matcher) | join(","))"' "$HKS/.claude/settings.json")"
+             | length' "$HKS/.claude/settings.json")"
 is "and the user's own SessionStart and SessionEnd hooks are untouched" "1 1" \
    "$(jq -r '[ ([.hooks.SessionStart[] | select(. == {matcher: "", hooks: [{type: "command", command: "my-session-start"}]})] | length),
              ([.hooks.SessionEnd[] | select(. == {matcher: "", hooks: [{type: "command", command: "my-session-end"}]})] | length) ] | join(" ")' \
@@ -26931,10 +26933,12 @@ is "...turned foreground session (its hook unmarked it) is no longer the poller'
    "||needs-input|perm fg" "$(avj "$AVF2")"
 av_tm select-pane -t "$AVF2" -T "something else"; av_bind
 is "...and a title change then does not wipe its state" "||needs-input|perm fg" "$(avj "$AVF2")"
-av_fgoff() {                  # av_fgoff <pane> <event>: that session's `off` hook
-    printf '{"session_id":"s","cwd":"/x","hook_event_name":"%s"}' "$2" \
+av_fgoff() {                  # av_fgoff <pane> <event>: that session's off, session's hook at
+    # SessionStart (#2112), `off` at SessionEnd
+    local v=off; [ "$2" != SessionStart ] || v=session
+    printf '{"session_id":"s","cwd":"/x","hook_event_name":"%s","source":"startup"}' "$2" \
         | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
-            "$DIR/scripts/agent-state" off >/dev/null 2>&1
+            "$DIR/scripts/agent-state" "$v" >/dev/null 2>&1
 }
 av_fgst() {                   # av_fgst <pane> <verb>: that session's state hook
     env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" "$DIR/scripts/agent-state" "$2" \
@@ -27476,11 +27480,13 @@ if need_tmux "agent-view unmark" || [ ! -d /proc/self ]; then :; else
 av_srv plain
 av_tm set-environment -g AV_RC 1
 av_tm set-option -g @cockpit_bg_poll 3600
-av_plain() {                  # av_plain <verb> [args]: a hook of the pane's own session
+av_plain() {                  # av_plain <verb> [args]: a hook of the pane's own session, fed
+    # AVPAY_PLAIN, else a permission prompt
+    local p='{"notification_type":"permission_prompt","message":"Claude needs your permission"}'
+    [ -z "${AVPAY_PLAIN:-}" ] || p=$AVPAY_PLAIN
     : > "$AVLOG"
-    printf '{"notification_type":"permission_prompt","message":"Claude needs your permission"}' \
-        | env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
-            "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1
+    printf '%s' "$p" | env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+        "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1
 }
 av_hook agent_needs_input
 av_wait av_published
@@ -27507,7 +27513,8 @@ printf '{"hook_event_name":"Stop","stop_hook_active":false}\n' \
 is "a Stop's sub-reconcile unmarks the pane, in its two tmux invocations" "|2" \
    "$(avo @cockpit_agentview)|$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
-av_plain off
+# A SessionEnd for clear: off serves SessionEnd alone (#2112), and clear reads no folder record.
+AVPAY_PLAIN='{"hook_event_name":"SessionEnd","reason":"clear"}' av_plain off
 is "a plain off hook unmarks, in its one tmux invocation" "|1" \
    "$(avo @cockpit_agentview)|$(wc -l < "$AVLOG" | tr -d ' ')"
 # What is not the pane's own session keeps the mark.
@@ -33513,8 +33520,9 @@ is "no record and no hook value: a hand-set dir stays" "$SCD/w::" "$(sc_all)"
 sc_clear; sc "$SCD/a"
 printf '{"hook_event_name":"Notification","notification_type":"idle_prompt"}\n' |
     "$DIR/scripts/agent-state" notify "$SCP" >/dev/null 2>&1
+# SessionStart's off rides session's hook (#2112).
 printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup"}\n' "$SCU1" |
-    TMUX_PANE="$SCP" "$DIR/scripts/agent-state" off >/dev/null 2>&1
+    sc_raw >/dev/null 2>&1
 is "the idle notify and SessionStart's off clear nothing" "$SCD/a:$SCD/a:=" "$(sc_all)"
 for r in clear resume; do
     sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_end "$r"
@@ -33617,7 +33625,25 @@ sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/old"; sc_end9="$(sc_all)|
 sc_o=$(COCKPIT_TUI_BIN="$SCF/old" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" 2>&1)
 is "#2118: a board that answers workdir --set with its old usage says run make tui, both ways" \
     "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|2,2" "$sc_end9|$?|$sc_o|$(sc_board)"
-rm -rf "$SCF"; unset -f sc_endf sc_board
+# #320, #2119: off serves SessionEnd alone since SessionStart's moved into cockpit-tui's hook
+# (#2112). A payload that names no event is a SessionEnd's, so the recorded dir comes back. One
+# that names another event, as a retired SessionStart line's does, writes nothing, and the client
+# is told.
+sc_endp() {                   # <payload>: off through $SCF's tmux, with TMUX set
+    : > "$SCF/shown"
+    printf '%s\n' "$1" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
+        TMUX="$SOCKDIR/$SUITE_SOCK,0,0" PATH="$SCF:$PATH" "$DIR/scripts/agent-state" off
+}
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"
+sc_endp "{\"session_id\":\"$SCU1\",\"reason\":\"other\"}"
+is "#2112: off's payload that names no event is a SessionEnd's: the dir comes back" \
+    "$SCD/w::|" "$(sc_all)|$(cat "$SCF/shown")"
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"
+sc_endp "{\"session_id\":\"$SCU1\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}"
+is "#2112: off's payload of another event writes nothing, and the client is told" \
+    "$SCD/a:$SCD/a:=$SCD/w|$sc_say the payload names an event other than SessionEnd, so it wrote no state" \
+    "$(sc_all)|$(cat "$SCF/shown")"
+rm -rf "$SCF"; unset -f sc_endf sc_endp sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call. A prompt makes two tmux calls wherever
 # it is: the dispatcher's one read, of the switches and the pane reads, and its one write, of the
 # session plugin's writes, none where nothing moved, and pane-state's running (#2112, #2398).
@@ -33763,8 +33789,8 @@ sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt"
 # @cockpit_bg counts the subagents too: the idle prompt leaves a pane they hold running (#1561).
 is "the idle notification leaves a pane that 4 subagents hold running" "running" "$(sbo @panestate)"
 is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(sbo @cockpit_bg)"
-sbst off '{"hook_event_name":"SessionStart","source":"startup"}'
-is "SessionStart (off) clears it: a new process runs no subagent" "" "$(sbn)"
+sbst session '{"hook_event_name":"SessionStart","source":"startup"}'
+is "SessionStart (session's off) clears it: a new process runs no subagent" "" "$(sbn)"
 is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
 sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; sbst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
 is "SessionEnd clears it" "" "$(sbn)"
@@ -37048,8 +37074,8 @@ is "master's hooks as the starting point: running, wake and off as shipped, no s
     "4 1 2 0 0 0 0 0 0" "$(sluall)"
 for i in 1 2; do env HOME="$SLU" XDG_BIN_HOME="$SLU/bin" "$DIR/install.sh" --hooks >/dev/null 2>&1
 done
-is "upgrading, twice: the retired wake and running lines go, the others hold, each sub-*, pre-tool and post-tool added once (#2112)" \
-    "0 0 2 1 1 1 1 1 1" "$(sluall)"
+is "upgrading, twice: the retired wake, running and SessionStart off lines go, the others hold, each sub-*, pre-tool and post-tool added once (#2112)" \
+    "0 0 1 1 1 1 1 1 1" "$(sluall)"
 is "no running line is kept under any event: pre-tool and post-tool in their place (#2112)" "" \
     "$(jq -r '[.hooks | to_entries[] | select(any(.value[].hooks[].command; test("/scripts/agent-state running$")))
         | .key] | sort | join(" ")' "$SLU/.claude/settings.json")"
