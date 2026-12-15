@@ -2652,21 +2652,23 @@ BQF=$(mktmpd)
 printf '#!/bin/sh\nprintf "\\036" >> %s\nexec %s "$@"\n' \
     "$(printf '%q' "$BQF/calls")" "$(printf '%q' "$SHIM/tmux")" > "$BQF/tmux"
 chmod +x "$BQF/tmux"
-bqold() {                     # <payload>: an old running line's hook, the tmux calls it made
+bqold() {                     # <payload>: an old running line's hook: its tmux calls|exit|stderr
+    local rc=0
     : > "$BQF/calls"
     printf '%s\n' "$1" | PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
-        TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" running "$BGP" >/dev/null 2>&1
-    tr -cd '\036' < "$BQF/calls" | wc -c | tr -d ' '; }
+        TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" running "$BGP" \
+        >/dev/null 2>"$BQF/err" || rc=$?
+    printf '%s|%s|%s' "$(tr -cd '\036' < "$BQF/calls" | wc -c | tr -d ' ')" "$rc" "$(cat "$BQF/err")"; }
 bqpre() { printf '{"session_id":"s1","agent_id":"%s","hook_event_name":"PreToolUse","tool_name":"Read"}' "$1"; }
 bqask ""; bqn=$(bqold "$BQSA")
 is "#2112: an old SubagentStart line through agent-state running is silent: no tmux call, a keyed ask waits" \
-    "needs-input|0" "$(bgo @panestate)|$bqn"
+    "needs-input|0|0|" "$(bgo @panestate)|$bqn"
 bqask a1; bqn=$(bqold "$(bqpre a1)")
 is "#2112: an old PreToolUse line is silent too, for the asking agent's own call" \
-    "needs-input|0" "$(bgo @panestate)|$bqn"
+    "needs-input|0|0|" "$(bgo @panestate)|$bqn"
 bqask ""; bqn=$(bqold '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}')
 is "#2112: and so is an old PostToolUse line, for the asking tool's own end" \
-    "needs-input|0" "$(bgo @panestate)|$bqn"
+    "needs-input|0|0|" "$(bgo @panestate)|$bqn"
 # #2112: a tool call's running writes the pane's own part: from a stale @cockpit_fg and an agent
 # view's mark, a fresh @cockpit_fg and no mark, in cockpit-tui's hook. An old running line writes
 # none of it.
