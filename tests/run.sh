@@ -26494,9 +26494,11 @@ av_setup() {                  # the fixtures every agent-view block needs; each 
     AVBIN=$(mktmpd); ln -s "$AVF/claude" "$AVBIN/claude"
     AVREC=$(mktmpd); AVLOG="$AVREC/calls"; : > "$AVLOG"
     AVWD=$(mktmpd)
+    # One line per call, each newline in its words a blank (the joined read's option records hold
+    # one), so a count of lines is a count of calls.
     cat > "$AVREC/tmux" <<SHIMEOF
 #!/bin/sh
-printf '%s\n' "\$*" >> "$AVLOG"
+{ printf '%s' "\$*" | tr '\n' ' '; printf '\n'; } >> "$AVLOG"
 exec "$TMUX_REAL" "\$@"
 SHIMEOF
     chmod +x "$AVREC/tmux"
