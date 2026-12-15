@@ -640,7 +640,8 @@ done)
 off) ;;
 # Any other word is no verb of this script, as a retired hook line's is (lib/claudedir.sh's
 # retired): past the launch gate it exits 0, says nothing, calls no tmux and writes nothing
-# (#2112). error's failed tool sets running itself, below this case.
+# (#2112). error's failed tool sets running itself, in this case's needs-input|error arm above
+# (call_key).
 *) exit 0 ;;
 esac
 

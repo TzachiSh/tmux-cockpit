@@ -756,16 +756,18 @@ uses, so each hook records it on the pane as `@cockpit_cfg`, and a pane on anoth
 polled against that dir's agents by a poller of its own, in `@cockpit_poll_pid_<cksum>` beside
 `@cockpit_poll_dir_<cksum>`. The dir is compared as `claude` got it, never normalised or
 resolved: two spellings of one dir give two pollers, which is harmless. A dir that ends in `;`
-is recorded whole; one with a control character in it cannot be: its pane is left on the
-default dir, and the default poller polls it, which `@cockpit_poll_err` says. The hook also
-marks that pane `@cockpit_cfg_unseen bad`, so the board names no account for it (#1601). A
-relayed agent notification starts that poller if none runs (#685). A dir's poller leaves after
-three ticks with none of its panes, and a sweep takes back the slot of one that is gone. Two
-dirs on one cksum never share a slot: the second starts none, and says so in
-`@cockpit_poll_err`. With no `CLAUDE_CONFIG_DIR` anywhere nothing changes: one poller,
-`@cockpit_poll_pid`, the same number of tmux calls. One thing does: a pane whose hook saw no
-`CLAUDE_CONFIG_DIR` is polled against the default dir, never the tmux server's own value, which
-is what that pane's `claude` reads (#194).
+is recorded whole; one with a control character in it, a byte 0x00-0x1F or 0x7F in any locale,
+cannot be: its pane is left on the default dir, and the default poller polls it, which
+`@cockpit_poll_err` says. The hook also marks that pane `@cockpit_cfg_unseen bad`, so the board
+names no account for it (#1601). A UTF-8 locale's wider control class, which adds C1 and
+U+2028/U+2029, does not count: since #2404 a dir holding one of them is recorded and polled in
+any locale, where under a UTF-8 locale it was not. A relayed agent notification starts that
+poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
+a sweep takes back the slot of one that is gone. Two dirs on one cksum never share a slot: the
+second starts none, and says so in `@cockpit_poll_err`. With no `CLAUDE_CONFIG_DIR` anywhere
+nothing changes: one poller, `@cockpit_poll_pid`, the same number of tmux calls. One thing
+does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled against the default dir, never the
+tmux server's own value, which is what that pane's `claude` reads (#194).
 
 **Claude Code's env scrub hides the dirs.** With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on (`1`,
 `true`, `yes` or `on`, in any case), Claude Code removes `CLAUDE_CONFIG_DIR` and the XDG

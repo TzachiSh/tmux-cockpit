@@ -99,10 +99,12 @@ With two accounts or more, the board names the account on each agent's tile, bef
 allowance; with one there is none to tell apart.
 
 - The name is that of the folder the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
-  runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all,
-  so the tile shows `?` and never guesses the default
-  ([Agent view and background jobs](states-and-hooks.md#agent-view-and-background-jobs)). So
-  it does for a dir with a control character in it, which the hooks cannot record.
+  runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all, so
+  the tile shows `?` and never guesses the default
+  ([Agent view and background jobs](states-and-hooks.md#agent-view-and-background-jobs)). So it
+  does for a dir with a control character in it, a byte 0x00-0x1F or 0x7F in any locale, which the
+  hooks cannot record. A dir holding a C1 character or U+2028/U+2029 is recorded since #2404, in a
+  UTF-8 locale too.
 - The board reads a transcript under the `projects` dir of any account, after its
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the

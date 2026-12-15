@@ -1,9 +1,9 @@
 //! The environment a verb reads, once: the state folder's two variables, by the rule of
-//! lib/xdg.sh's `state_home` (#1588), the pane, and for the session plugin Claude Code's
-//! config dir (#1624), and for the pane's own part the raw config dir and the env scrub (#2112). TMUX with the pane says a dispatched verb runs in a tmux pane (#2119). Under
-//! Claude Code's env scrub
-//! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own. The sub-*
-//! verbs' entry, scripts/agent-state, sets it from the tmux server's global environment first
+//! lib/xdg.sh's `state_home` (#1588), the pane, and for the session plugin Claude Code's config dir
+//! (#1624), and for the pane's own part the raw config dir and the env scrub (#2112). TMUX with the
+//! pane says a dispatched verb runs in a tmux pane (#2119). Under Claude Code's env scrub
+//! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own. The sub-* verbs'
+//! entry, scripts/agent-state, sets it from the tmux server's global environment first
 //! (lib/hook.sh's `scrub_state`, #1622), so they read the folder the board reads. acct-note's
 //! entry, scripts/agent-context, does not: under the scrub that verb keeps nothing (plan.rs).
 use std::path::{Path, PathBuf};
