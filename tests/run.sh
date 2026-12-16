@@ -27753,6 +27753,22 @@ av_tm set-option -g @cockpit_bg_poll off
 av_wait '[ -z "$(av_pub)" ] && [ "$(polls_on "$AV" /proc/[0-9]*)" = 0 ]'
 is "the sweep's poller leaves when the option says off" "|0" \
    "$(av_pub)|$(polls_on "$AV" /proc/[0-9]*)"
+# #2112: a sweep whose batch tmux refuses exits 1 and still makes sure the poller runs
+# (panestate.rs's Refused arm): it loses that sweep's counts, not the poller. Its tmux refuses
+# the batch alone, as the refused batch row of the 40-window sweep does.
+mkdir -p "$AVREC/nb"
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$AVREC/nb/tmux" "$AVREC/tmux" '[ "$1 $2 $3" = "if-shell -F 1" ] && { echo "refused here" >&2; exit 1; }'
+av_tm set-option -g @cockpit_bg_poll 1
+: > "$AVLOG"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/nb:$AVREC:$AVBIN:$PATH" \
+    "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
+avrc=$?
+is "#2112: a sweep whose batch tmux refuses exits 1, and still starts a poller" "1|1" "$avrc|$(av_runs)"
+unset avrc
+av_wait av_published
+av_tm set-option -g @cockpit_bg_poll off
+av_wait '[ -z "$(av_pub)" ] && [ "$(polls_on "$AV" /proc/[0-9]*)" = 0 ]'
 # #2112: the slot holds a live process that is no poller, this shell. The sweep's start reads the
 # name at that pid (poll.rs's alive), not that a pid is there, so it starts one, which takes the
 # slot over at its claim.
