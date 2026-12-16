@@ -2308,6 +2308,113 @@ mod tests {
         assert_eq!(writes(&w), Vec::<Vec<String>>::new(), "nothing to do writes nothing");
     }
 
+    /// #2429: tmux refuses the `new-session` of a session the plan did not find, as another
+    /// client (tmux-continuum) made it during the restore. The server is read again, and the
+    /// saved window is added to that session with `new-window`.
+    #[test]
+    fn a_session_made_during_the_restore_gets_its_windows_added() {
+        let (_t, w, r) = rig("madeduring", &[]);
+        let a = format!("{r}/a");
+        put(
+            &w,
+            json!([
+                { "name": "alpha", "windows": [
+                    { "index": 1, "name": "a", "auto_name": false, "layout": LAY2, "panes": [pane_json(1, Some(&a), "", Value::Null)] } ] },
+                { "name": "beta", "windows": [
+                    { "index": 1, "name": "b", "auto_name": false, "layout": LAY2, "panes": [pane_json(1, Some(&a), "", Value::Null)] } ] } ]),
+        );
+        // the plan reads no pane, as `tm -r` plans against its placeholder session
+        *w.up.borrow_mut() = Ok(false);
+        *w.panes.borrow_mut() = Some(vec![live("beta", 0, "bash", true)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-session -d -s beta".into(), "duplicate session: beta".into()));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(
+            writes(&w)
+                .iter()
+                .any(|a| a.starts_with(&argv(&["new-window", "-d", "-t", "=beta:1", "-n", "b"]))),
+            "{:?}",
+            writes(&w)
+        );
+        assert_eq!(
+            (report, code),
+            (
+                format!(
+                    "alpha:1.1  restored: shell in {a}\n\
+                     beta:1.1  restored: shell in {a}\n\
+                     restored 2 of 2 panes, 0 already there or running, 0 failed\n"
+                ),
+                0
+            )
+        );
+    }
+
+    /// #2429: a window made during the restore, after the plan, is matched as a live session's
+    /// is: its panes are already there, and its Claude comes off the progress total.
+    #[test]
+    fn a_window_made_during_the_restore_is_already_there() {
+        let (_t, w, r) = rig("theremade", &[ID, ID2]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        put(
+            &w,
+            json!([
+                { "name": "beta", "windows": [
+                    { "index": 1, "name": "b", "auto_name": false, "layout": LAY2, "panes": [
+                        pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] } ] },
+                { "name": "alpha", "windows": [
+                    { "index": 1, "name": "a", "auto_name": false, "layout": LAY2, "panes": [
+                        pane_json(1, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] } ] } ]),
+        );
+        *w.up.borrow_mut() = Ok(false);
+        // beta's window, named by hand, with a shell in it
+        *w.panes.borrow_mut() = Some(vec![live("beta", 1, "b", false)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-session -d -s beta".into(), "duplicate session: beta".into()));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report.lines().next(),
+            Some("beta:1.1  already there, no claude 0b5e7c1a in it"),
+            "{report}"
+        );
+        assert!(
+            !writes(&w)
+                .iter()
+                .any(|a| a[0] == "new-window" && a.get(3).is_some_and(|t| t.starts_with("=beta:"))),
+            "{:?}",
+            writes(&w)
+        );
+        assert_eq!(
+            w.progress.borrow().last().map(String::as_str),
+            Some("starting Claude 1 of 1: alpha:1.1")
+        );
+        assert_eq!(
+            (report.lines().last(), code),
+            (Some("restored 1 of 2 panes, 1 already there or running, 0 failed"), 0)
+        );
+    }
+
+    /// #2429: a read of the server after a refused `new-session` that fails is said with tmux's
+    /// words, and nothing takes its place.
+    #[test]
+    fn a_refused_session_whose_reread_fails_says_both() {
+        let (_t, w, r) = rig("rereadfails", &[]);
+        let a = format!("{r}/a");
+        put(&w, one_window(vec![pane_json(0, Some(&a), "", Value::Null)]));
+        *w.up.borrow_mut() = Ok(false);
+        *w.panes.borrow_mut() = None;
+        w.fail_on.borrow_mut().push(("new-session".into(), "duplicate session: s".into()));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.lines().next(), code),
+            (
+                Some("s:0.0  failed: tmux: duplicate session: s, and the live read after it failed: tmux is not reachable (shell)"),
+                4
+            )
+        );
+    }
+
     #[test]
     fn readonly_refuses_before_any_step() {
         let (_t, w, r) = rig("ro", &[]);
