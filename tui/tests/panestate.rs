@@ -20,7 +20,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// test threads never share a scratch folder: one's fresh folder would clear the other's mid-run.
 static RUN: AtomicUsize = AtomicUsize::new(0);
 
-/// agent-state `verb` on pane %1 fed `payload` and no TMUX_PANE, so no gate runs, through this
+/// agent-state `verb` on pane %1, its TMUX_PANE, so the launch gate runs as for every notify, fed
+/// `payload`, through this
 /// build's cockpit-tui with no poller start (#1111), and a stand-in tmux that logs each argument on a line and ends each call with
 /// a line of its own: every word it sent, each call ended by END. Its scratch folder is its own,
 /// named by the pid and the run's number ([`RUN`]).
@@ -34,12 +35,12 @@ fn shell_words(verb: &str, payload: &str) -> Vec<String> {
     );
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
     let mut child = Command::new(&script)
-        .args([verb, "%1"])
+        .arg(verb)
         .env("PATH", format!("{d}:{}", std::env::var("PATH").unwrap_or_default()))
         .env("COCKPIT_TUI_BIN", env!("CARGO_BIN_EXE_cockpit-tui"))
         .env("COCKPIT_NO_AUTOSTART", "1")
+        .env("TMUX_PANE", "%1")
         .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
         .env_remove("TMUX_COCKPIT_DIR")
         .env_remove("CLAUDE_CODE_SESSION_KIND")
         .stdin(Stdio::piped())
