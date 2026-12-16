@@ -39036,7 +39036,7 @@ is "#2112: ...and so does a read of the dir slots that tmux fails" \
 # #2112, C2 of S3h-2: the relay's start reads the slot after the state call. A slot read tmux
 # fails is the hook verb's error, said on the client through hook_run with the hook's words, and
 # the pane keeps the state the call wrote. poll --ensure exited 0 there and said it on stderr
-# alone. No run-shell is made.
+# alone. No poller start (run-shell -b) is made.
 # The four fields: the poller starts (run-shell -b), the client lines that say the hook exited 1,
 # the pane's state, and agent-state's own exit, 0 as for every fault of a hook verb (lib/tui.sh's
 # hook_run).
