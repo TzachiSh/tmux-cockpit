@@ -58,7 +58,7 @@
     },
     "effect": {
       "description": "A folder of the hook's own, by its name in tmux-cockpit/, pane: the options of the hook's own pane (#2112), fleet: the window's, session's and global sums a state call writes after the pane's (#2112), or board: the board's wake, a poke of each poller's FIFO (#2255) or a state call's run-shell of @cockpit_board_wake (#2112).",
-      "enum": ["subs", "writes", "accounts", "trace", "review", "pane", "fleet", "board"]
+      "enum": ["subs", "writes", "accounts", "trace", "pane", "fleet", "board"]
     },
     "plugin": {
       "type": "object",

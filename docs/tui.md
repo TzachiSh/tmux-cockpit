@@ -3417,8 +3417,7 @@ note.
 - `review/` is a hook folder (`hook::plan::Dir::Review`), held to the store's private-folder rule:
   made 0700 when missing, and one that is a link, another user's or open to others is refused
   with what to do, where review-gate wrote it with `mkdir -p`. `hook::refused_dir` checks it after
-  `trace/`, so the board's footer names a refused `review/` too, and the trace line's folder names
-  (contracts/trace-line.schema.json) take `review`, which no plugin writes yet.
+  `trace/`, so the board's footer names a refused `review/` too.
 - `review-gate --concede` is a thin shim. It loads lib/tui.sh and lib/hook.sh, takes the tmux
   server's state folder under the env scrub when called from a pane, TMUX and TMUX_PANE set
   (`scrub_state`, #1622), so a call from no pane asks tmux nothing, then checks the
