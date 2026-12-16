@@ -624,8 +624,9 @@ fn starts_claude(p: &PanePlan) -> bool {
 /// there now, as when another client (tmux-continuum) made it during the restore, its windows
 /// from here on are matched against the read as a live session's are ([`session_fates`]). A
 /// window there now takes [`there_fates`] and its Claudes come off the progress total. A window
-/// to add keeps its panes' fates. Whether the session is there. A read that fails or leaves rows
-/// out is the error: nothing takes its place.
+/// to add keeps its panes' fates, and the first loses the notes the refused new-session left.
+/// Whether the session is there. A read that fails or leaves rows out is the error: nothing takes
+/// its place.
 fn rematch(w: &dyn super::World, windows: &mut [WindowPlan], session: &str, first: usize, starts: &mut Starts) -> Result<bool, String> {
     let (live, left_out) = w.panes().map_err(|e| format!("the live read after it failed: {e}"))?;
     if left_out > 0 {
@@ -651,6 +652,8 @@ fn rematch(w: &dyn super::World, windows: &mut [WindowPlan], session: &str, firs
     if starts_claude(&windows[0].panes[first]) {
         starts.n -= 1;
     }
+    // the refused new-session's notes: no step of it ran (#2429)
+    windows[0].notes.clear();
     for (win, fate) in windows.iter_mut().filter(|win| win.session == session).zip(fates) {
         if let WindowFate::There { index } = fate {
             starts.of -= win.panes.iter().filter(|pn| starts_claude(pn)).count();
@@ -2422,9 +2425,10 @@ mod tests {
                 { "name": "alpha", "windows": [
                     { "index": 1, "name": "a", "auto_name": false, "layout": LAY2, "panes": [pane_json(1, Some(&a), "", Value::Null)] } ] },
                 { "name": "beta", "windows": [
-                    { "index": 1, "name": "b", "auto_name": false, "layout": LAY2, "panes": [pane_json(1, Some(&a), "", Value::Null)] } ] } ]),
+                    { "index": 1, "name": "b", "auto_name": false, "layout": "lay", "panes": [pane_json(1, Some(&a), "", Value::Null)] } ] } ]),
         );
-        // the plan reads no pane, as `tm -r` plans against its placeholder session
+        // beta's layout gives no size, so a note the refused new-session left would show. The plan
+        // reads no pane, as `tm -r` plans against its placeholder session.
         *w.up.borrow_mut() = Ok(false);
         *w.panes.borrow_mut() = Some(vec![live("beta", 0, "bash", true)]);
         w.fail_on
