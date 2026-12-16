@@ -166,7 +166,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// ([`crate::panestate::send_with`], #2398, #2112), then at SessionEnd the folder the session
 /// found comes back ([`put_back`]), and after the agent view's relay that marks the pane the
 /// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174), and a call tmux
-/// refuses or does not answer, or a read of the start's that fails, is the verb's error, after
+/// refuses or does not answer, or a start that cannot run, is the verb's error, after
 /// the files and the line are written. A plugin's fault is in the trace line alone,
 /// and the verb is done (ruling 5 on #2119): with `off`, or a line that cannot be written, the
 /// fault leaves no sign. A read that
@@ -250,8 +250,8 @@ pub fn sub(
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
 /// default dir's for none and for one the own part cannot record, as that pane is polled on the
-/// default dir (#685). A read of its slot or its dir option that fails is the verb's error, and
-/// the state written before it stays.
+/// default dir (#685). A read of its slot or its dir option that fails, or no board to run, is the
+/// verb's error, and the state written before it stays.
 fn start_poller(config: &crate::panestate::Config) -> Result<(), String> {
     let dir = match config {
         crate::panestate::Config::Dir(d) => Some(d.as_str()),

@@ -38992,12 +38992,23 @@ pf_relay "$PFB" COCKPIT_TUI_BIN="$PFB" PATH="$PF/mv:$PATH" 2>/dev/null
 is "#2112: a start after a new board moved over the running one spawns the plugin's path" "yes|1" \
    "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFB' poll" \
        "$PFLOG")"
-# ...and with COCKPIT_TUI_BIN empty the start has no board to run: it says so and starts nothing.
+# ...and with COCKPIT_TUI_BIN empty the start has no board to run: the hook verb fails with why,
+# which hook_run says on the client, and starts nothing.
 : > "$PFLOG"
-pf_relay "$PFB" COCKPIT_TUI_BIN= PATH="$PF/rec:$PATH" 2>"$PF/nobin.err"
-is "#2112: ...and with COCKPIT_TUI_BIN empty the start says so and starts nothing" "0|1" \
-   "$(grep -c 'run-shell' "$PFLOG")|$(grep -cxF \
-       'cockpit-tui poll: cannot start a poller: COCKPIT_TUI_BIN names no board' "$PF/nobin.err")"
+pf_relay "$PFB" COCKPIT_TUI_BIN= PATH="$PF/rec:$PATH" 2>"$PF/nobin.err"; pfrc=$?
+is "#2112: ...and with COCKPIT_TUI_BIN empty the hook verb fails, says why and starts nothing" "1|0|1" \
+   "$pfrc|$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
+       "cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: COCKPIT_TUI_BIN names no board" \
+       "$PF/nobin.err")"
+# The sweep shares the start and keeps its own words: with COCKPIT_TUI_BIN empty it starts nothing
+# and says so on stderr, as #2423 made it, and goes on.
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" COCKPIT_TUI_BIN= PATH="$PF/rec:$PATH" \
+    "$PFB" state sweep </dev/null >/dev/null 2>"$PF/nobin-sweep.err"
+is "#2112: a sweep with COCKPIT_TUI_BIN empty starts nothing and says so on stderr in its own words" "0|1" \
+   "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
+       'cockpit-tui poll: cannot start a poller: COCKPIT_TUI_BIN names no board' "$PF/nobin-sweep.err")"
 # #2112: a read of the start's that tmux fails is said on stderr, and the start stops there: no
 # empty value takes its place (check 3). This tmux fails each call that PF_FAIL, a glob, matches.
 mkdir -p "$PF/fail"
@@ -39068,7 +39079,19 @@ pf_relay "$COCKPIT_TUI_BIN" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" CLAUDE_CONFIG_DIR
     PATH="$PF/rec:$PATH" 2>/dev/null
 is "#2112: a relay from a dir that holds a control character starts the default dir's poller" "1|0" \
    "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
-unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI
+# agent-state hands the hook the board's path, which lib/tui.sh resolves from the plugin's own
+# folder and does not export: its hook arm exports it, so the relay's start runs that board. The
+# suite exports COCKPIT_TUI_BIN for every row, so this one runs with it unset, and only
+# agent-state's export can name the board to the start.
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
+: > "$PFLOG"
+printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR \
+    TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" notify \
+    >/dev/null 2>&1
+PFD=$(cd -P "$DIR" && pwd)
+is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
+   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
+unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI PFD pfrc
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi

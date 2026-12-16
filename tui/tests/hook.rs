@@ -3505,8 +3505,8 @@ fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
 
 /// The agent view's relay through `notify` from %5 (#174, #2112), by a stub tmux that answers the
 /// one read with `read`, logs every other call on a line, and answers the poller slot's read with
-/// nothing, or fails it with `fail`. The board's path is /zz/board. Its exit, stderr and calls.
-fn relayed(name: &str, payload: &str, read: &str, fail: bool) -> (Option<i32>, String, String) {
+/// nothing, or fails it with `fail`. The board's path is `bin`. Its exit, stderr and calls.
+fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Option<i32>, String, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
@@ -3530,7 +3530,7 @@ fn relayed(name: &str, payload: &str, read: &str, fail: bool) -> (Option<i32>, S
         ("STUB_FAIL", if fail { "1" } else { "" }),
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%5"),
-        ("COCKPIT_TUI_BIN", "/zz/board"),
+        ("COCKPIT_TUI_BIN", bin),
     ];
     let state = f.0.join("state");
     let (code, _, err) = verb_said(&state, "notify", payload, &env);
@@ -3543,7 +3543,7 @@ fn relayed(name: &str, payload: &str, read: &str, fail: bool) -> (Option<i32>, S
 /// path, as mark_agentview did. agent_completed writes the view part alone, then the start. With
 /// `@cockpit_bg_poll` off agent_needs_input writes its text and needs-input alone, with no slot
 /// read. A slot read tmux fails is the verb's error, said, after the state is written, where
-/// poll --ensure exited 0.
+/// poll --ensure exited 0. A start with no board to run (COCKPIT_TUI_BIN empty) is the same.
 #[test]
 fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller() {
     use cockpit_tui::panestate::{Msg, Own, Req, own_call};
@@ -3557,27 +3557,33 @@ fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller(
     };
     let call = |msg, view, n| own_call("%5", Req::Relayed { msg, view }, n, &Own::default()).join(" ");
     let start = |l: &str| l.starts_with("run-shell -b ") && l.contains("/zz/board") && l.contains("unset CLAUDE_CONFIG_DIR");
-    let (code, err, calls) = relayed("relay-ask", &ask, "%5\u{1f}0\u{1f}", false);
+    let (code, err, calls) = relayed("relay-ask", &ask, "%5\u{1f}0\u{1f}", false, "/zz/board");
     assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
     assert_eq!(lines[..3], ["show-options", want.as_str(), "slot-read"], "{calls}");
     assert!(lines.len() == 4 && start(lines[3]), "{calls}");
     assert!(!want.contains("@cockpit_job") && want.contains("@cockpit_agentview 1"), "{want}");
-    let (code, err, calls) = relayed("relay-done", &done, "%5\u{1f}0\u{1f}5", false);
+    let (code, err, calls) = relayed("relay-done", &done, "%5\u{1f}0\u{1f}5", false, "/zz/board");
     assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(None, true, 0);
     assert_eq!(lines[..3], ["show-options", want.as_str(), "slot-read"], "{calls}");
     assert!(lines.len() == 4 && start(lines[3]) && !want.contains("@panestate "), "{calls}");
-    let (code, err, calls) = relayed("relay-off", &ask, "%5\u{1f}0\u{1f}off", false);
+    let (code, err, calls) = relayed("relay-off", &ask, "%5\u{1f}0\u{1f}off", false, "/zz/board");
     assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
     let want = call(Some(Msg::Set("m1".into())), false, since(&calls));
     assert_eq!(calls.lines().collect::<Vec<_>>(), ["show-options", want.as_str()], "{calls}");
-    let (code, err, calls) = relayed("relay-off-done", &done, "%5\u{1f}0\u{1f}off", false);
+    let (code, err, calls) = relayed("relay-off-done", &done, "%5\u{1f}0\u{1f}off", false, "/zz/board");
     assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"));
-    let (code, err, calls) = relayed("relay-fail", &ask, "%5\u{1f}0\u{1f}", true);
+    let (code, err, calls) = relayed("relay-fail", &ask, "%5\u{1f}0\u{1f}", true, "/zz/board");
     let why = "cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid";
+    assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
+    let lines: Vec<&str> = calls.lines().collect();
+    let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
+    assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
+    let (code, err, calls) = relayed("relay-nobin", &ask, "%5\u{1f}0\u{1f}", false, "");
+    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: COCKPIT_TUI_BIN names no board";
     assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));

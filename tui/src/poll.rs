@@ -585,9 +585,9 @@ fn ensure_dirs() {
 
 /// The poller of `dir`, the default dir's for None, started unless its slot holds a live one
 /// ([`alive`]): for each dir a sweep finds ([`ensure_dirs`]), and for the hook's dispatcher after
-/// the agent view's relay (#174, #2112). A slot tmux does not give, or a read of the start's that
-/// fails ([`start`]), is Err with why, and nothing starts: the sweep says it on stderr and goes on
-/// to the next dir, and the hook fails its verb with it.
+/// the agent view's relay (#174, #2112). A slot tmux does not give, or a start that cannot run
+/// ([`start`]: no board, or a failed read), is Err with why, and nothing starts: the sweep says it
+/// on stderr and goes on, and the hook fails its verb with it.
 pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
     if no_autostart() {
         return Ok(());
@@ -611,13 +611,12 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
 /// a board started before it reads /proc/self/exe as `<path> (deleted)` (std::env::current_exe's
-/// docs). One unset, empty or not UTF-8 is said on stderr, and nothing starts. A read of the dir
-/// option that tmux fails is Err with why, and nothing starts: the one read the start makes, which
-/// its callers say ([`ensure_one`], #2112).
+/// docs). One unset, empty or not UTF-8 is Err with why, and so is a read of the dir option that
+/// tmux fails, the one read the start makes: nothing starts, and its callers say it, the sweep on
+/// stderr and the hook as its verb's error ([`ensure_one`], #2112).
 fn start(dir: Option<&str>) -> Result<(), String> {
     let Some(exe) = std::env::var("COCKPIT_TUI_BIN").ok().filter(|b| !b.is_empty()) else {
-        said("cannot start a poller: COCKPIT_TUI_BIN names no board");
-        return Ok(());
+        return Err("cannot start a poller: COCKPIT_TUI_BIN names no board".into());
     };
     let exe = exe.as_str();
     let cmd = match dir {
