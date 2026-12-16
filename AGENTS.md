@@ -113,18 +113,15 @@ until a check shows it is still that process: its name in `/proc/<pid>/comm`
 (the kernel keeps only the first 15 characters, so compare those), or its
 command line or start time where the name is not enough. The rule holds for
 any option added later. `@cockpit_poll_pid` and each `@cockpit_poll_pid_<key>`
-are checked by name in `poll_alive` (`scripts/lib/hook.sh`): code that reads
-such a pid calls it rather than writing a new copy. Its one twin is `alive` in
-`tui/src/poll.rs`, because `cockpit-tui poll` runs the claim in Rust,
-which cannot call a shell function. `poll_alive`'s check has this shape:
+are checked by name in `alive` (`tui/src/poll.rs`), which the claim and the
+poller's start both call: code that reads such a pid calls it rather than
+writing a new copy. `alive`'s check has this shape:
 
-```sh
-case $pid in ''|*[!0-9]*) false ;; *)
-    read -r comm 2>/dev/null < "/proc/$pid/comm" && [ "$comm" = cockpit-poll ] ;;
-esac
+```rust
+all_digits(pid)
+    && fs::read(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim_ascii_end() == b"cockpit-poll")
 ```
 
-`2>/dev/null` goes before the `<`, or bash reports a missing `/proc` entry.
 The publisher unpublishes the pid on every exit path, signal handlers included.
 SIGKILL and a crash still leave it behind, so the reader checks anyway.
 
@@ -177,9 +174,9 @@ number in the verdict:
 2. **The old way is gone.** `git grep` for the old name, option or format
    finds only a test that asserts it is gone, or a line that records why it
    was retired. The grep also follows each holder of the name: a variable or
-   option set to it, or a function that prints it (`SLOT` and `poll_slot`
-   hold `@cockpit_poll_pid`). Literal and held uses are counted apart, and a
-   "none" names the holders checked.
+   option set to it, or a function that prints it (`SLOT` and `slot_of` in
+   tui/src/poll.rs hold `@cockpit_poll_pid`). Literal and held uses are
+   counted apart, and a "none" names the holders checked.
 3. **No new fallback.** When the first way to get a value fails, the code
    errors or says so. A second path that quietly takes over (an older value,
    a cached copy, another source) is a fallback, even when a comment documents
