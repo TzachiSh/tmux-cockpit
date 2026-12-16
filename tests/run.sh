@@ -32949,25 +32949,41 @@ is "a Stop that sets the pane's ◆ does it in sub-reconcile, and only review-ga
     "commits[1] tree[?? new] ◆[pending]
 hook --abi $SSABI sub-reconcile $SSQ
 hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
-# #2146: a board that passes the hook's own check but that tmux-review --delta refuses, with exit 5:
-# this board's first --version answer, hook_run's, is 9.9.9, and every later one, tmux-review's, is
-# 0.8.3. The ◆ stays as it was, and the reason is "cannot run (exit 5)" with tmux-review's line.
+# #2146: a board below TUI_MIN can still run the hook (its ABI is this one), so sub-reconcile's
+# review-gate plugin reaches tmux-review --delta, which refuses that board with exit 5. This board
+# answers --version with 0.8.3 and hands every other call to the real board. The ◆ stays as it
+# was, and the reason is "cannot run (exit 5)" with tmux-review's line.
 ss_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 ss_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
-printf '#!/bin/sh\nif [ "$1" = --version ]; then\n' > "$SSD/flip"
-printf '    if [ -s %s ]; then echo "cockpit-tui 0.8.3"; else echo "cockpit-tui 9.9.9"; fi\n' \
-    "$(tq "$SSD/flip.n")" >> "$SSD/flip"
-printf '    echo x >> %s; exit 0\nfi\nexec %s "$@"\n' "$(tq "$SSD/flip.n")" \
-    "$(tq "$COCKPIT_TUI_BIN")" >> "$SSD/flip"
-chmod +x "$SSD/flip"; : > "$SSD/flip.n"
-COCKPIT_TUI_BIN="$SSD/flip" ss_one $SSU1 "$SSQ" agent-state sub-reconcile
+printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }\nexec %s "$@"\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$SSD/old"
+chmod +x "$SSD/old"
+COCKPIT_TUI_BIN="$SSD/old" ss_one $SSU1 "$SSQ" agent-state sub-reconcile
 is "a Stop whose tmux-review refuses the board (exit 5) keeps the ◆ and says its line (#2146, #2112)" \
    "pending|tmux-review cannot run (exit 5): cockpit: cockpit-tui 0.8.3 is older than the plugin, \
-which needs $ss_min: $ss_fix|2" \
+which needs $ss_min: $ss_fix" \
    "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
-      tmux show-option -pqv -t "$SSQ" @cockpit_review_err)|$(grep -c x "$SSD/flip.n")"
+      tmux show-option -pqv -t "$SSQ" @cockpit_review_err)"
 tmux set-option -pu -t "$SSQ" @cockpit_review_err
-unset ss_min ss_fix
+# #2152: a board that runs the hook and does not answer --version within TUI_BOUND. tmux-review
+# --delta's check waits once and exits 5 inside the plugin's bound, and hook_run's own check waits
+# once more after the hook says the new reason, so the Stop ends inside a cap the board alone
+# would pass, with the ◆ kept and the line that says so.
+printf '#!/bin/sh\n[ "$1" != --version ] || exec sleep 15\nexec %s "$@"\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$SSD/hang"
+chmod +x "$SSD/hang"
+printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$SSU1" |
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSQ" XDG_STATE_HOME="$SSD/rg" \
+    COCKPIT_TUI_BIN="$SSD/hang" timeout 8 "$DIR/scripts/agent-state" sub-reconcile \
+    >/dev/null 2>&1
+ss_rc=$?
+is "a Stop on a board silent on --version for 2 s ends, keeps the ◆, and says so (#2152, #2112)" \
+   "0|pending|tmux-review cannot run (exit 5): cockpit: cockpit-tui at $SSD/hang did not answer \
+--version within 2 s: $ss_fix" \
+   "$ss_rc|$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
+      tmux show-option -pqv -t "$SSQ" @cockpit_review_err)"
+tmux set-option -pu -t "$SSQ" @cockpit_review_err
+unset ss_min ss_fix ss_rc
 tmux kill-pane -t "$SSQ"
 unset -f ss_hooks ss_one ss_stop
 # #2112: agent-state sub-reconcile saves Stop's session id, under the session plugin's Stop grant.
