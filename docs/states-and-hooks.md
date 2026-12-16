@@ -1007,22 +1007,24 @@ mode with the same function, `switch_mode`.
   line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call
   (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
   unbind unsets `@cockpit_job` last. These stay as they are:
-  - `scripts/agent-state:574` and `:554`, the state itself: a cut on `@panestate`'s own name
-    keeps the old state until the pane's next event. The rest of the list still runs.
-  - `scripts/agent-state:159`, put's set, and its copies at `cockpit.tmux:123` and
+  - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
+    `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
+    event. The rest of the list still runs.
+  - `put` in `tui/src/panestate.rs`, a sum's set, and its copies at `cockpit.tmux:123` and
     `scripts/agent-context:71`: a cut name drops that put's retest, so a session's or the
     fleet's sum waits for the next event. A window's set sits in an `if` body of its own, so
     its retest still runs.
-  - `scripts/agent-state:141-145`, the stored formats: the stamp is set last, so after a cut
+  - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
     the next call sets them all again. With `-q` a cut would leave one of them missing.
   - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
     after it until the pane's next Stop.
-  - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
-    job bind. A foreground session's screen shows no job marker, so the poller's next tick
-    takes the bind off.
+  - `own_part_with` in `tui/src/panestate.rs`, the own part's and the view part's list: a cut
+    after the mark keeps the pane's job bind. A foreground session's screen shows no job marker,
+    so the poller's next tick takes the bind off.
   - `tui/src/poll.rs:620` and `tui/src/poll/tick.rs:316`, the slot's release and a job's bind:
     the next claim clears a dead pid, and the next tick compares the bind and sets it again.
-  - `scripts/lib/hook.sh:344` and `:369`: the next sweep or hook runs them again.
+  - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
+    again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
   - `scripts/lib/review-deliver.sh:178-180`, the paste: a cut on the spool's name queues the
     review for the agent's next stop, and one on the `sent` mark's name delivers nothing.

@@ -208,8 +208,8 @@ stale_fix() {
 # needs one pane id like %3", the whole line, when workdir has no --set (#2118), or layout's usage
 # when layout has no every (#2255), or state's usage, the whole line, when state has no request
 # (#2112). Exit 2 alone is not enough: pick also exits 2 when stdout is gone. Wrappers capture
-# stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir, and tui_failed hand what they read
-# in on /dev/stdin, by a here-string.
+# stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir, and
+# tui_failed hand what they read in on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
 # a current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set,
