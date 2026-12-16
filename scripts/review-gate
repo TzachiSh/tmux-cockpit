@@ -208,7 +208,8 @@ fi
 if [ -z "$state" ]; then :      # no state folder: no rewake count (#1588)
 elif [ "$active" = true ]; then
     n=$(cat -- "$loop" 2>/dev/null); case "$n" in ''|*[!0-9]*) n=0 ;; esac
-    n=$((n + 1)); mkdir -p -- "$state" 2>/dev/null; printf '%s' "$n" > "$loop"
+    # Made private, as cockpit-tui concede holds review/ to the store's rule (#1921, #2112).
+    n=$((n + 1)); (umask 077; mkdir -p -- "$state") 2>/dev/null; printf '%s' "$n" > "$loop"
     # 10+ digits fall back too: past intmax `[ -gt ]` errors and would leave the cap off.
     cap=$(tmux show-option -gqv @cockpit_rewake_cap 2>/dev/null); case "$cap" in ''|*[!0-9]*|??????????*) cap=10 ;; esac
     [ "$cap" -gt 0 ] && [ "$n" -ge "$cap" ] && \

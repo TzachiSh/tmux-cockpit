@@ -4200,6 +4200,10 @@ rgi_pay 11111111-2222-4333-8444-555555555555 true "$RGIPAD"; rg_run "$RGIF"
 is "a Stop with a 10 KB final message still flags ◆" "pending" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)"
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
+# #2112: that count made review/, which cockpit-tui concede holds to the store's private-folder
+# rule, so the Stop makes it 0700 whatever the umask.
+is "#2112: the rewake count's folder is private, so a concession can be written in it" "700" \
+    "$(stat -c %a "$RGSTATE/tmux-cockpit/review" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 unset RGIF RGIPAD RGILOOP; unset -f rgi_pay
 # #315: a Stop paused on background subagents is no turn's end. Claude Code wakes the session

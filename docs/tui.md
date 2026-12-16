@@ -3425,7 +3425,9 @@ note.
   and exit on. Its refusals keep the words `review-gate --concede: WHY; nothing recorded`. It no
   longer loads lib/xdg.sh, and now needs a board, which it did not before.
 - review-gate's Stop still names the files by its own copy of the key until S4 of #2112 moves the
-  Stop into the hook. A run.sh row holds the two copies equal.
+  Stop into the hook. A run.sh row holds the two copies equal. The Stop makes `review/` for its
+  rewake count 0700 whatever the umask, so a concession can be written there. A `review/` an
+  earlier Stop made open to others is refused until `chmod 700`, as the store's line says.
 - The usage line names `concede`. `--json` and `--rows` are unchanged.
 
 ### Contract changes for the agent view's relayed Notification (#2112)
