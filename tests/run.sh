@@ -33893,6 +33893,14 @@ is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(
 sbst session '{"hook_event_name":"SessionStart","source":"startup"}'
 is "SessionStart (session's off) clears it: a new process runs no subagent" "" "$(sbn)"
 is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
+# #2112: sbst names the pane as notify's argument with no TMUX_PANE, as a tmux hook does. The
+# routed call hands that pane to cockpit-tui's hook as its TMUX_PANE, so an idle prompt on a pane
+# no task holds ends its turn there.
+sbst session "$SBU"; sbw=$(sbo @panestate)
+sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt"}'
+is "#2112: a notify that names its pane by the argument alone writes the idle on it" "running|" \
+    "$sbw|$(sbo @panestate)"
+unset sbw
 sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; sbst sub-end '{"hook_event_name":"SessionEnd","reason":"exit"}'
 is "SessionEnd clears it" "" "$(sbn)"
 # The bar: ✦N, the sum over agent panes, last in @cockpit_fleet; a non-agent pane is not one.
