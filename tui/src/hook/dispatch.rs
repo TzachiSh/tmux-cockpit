@@ -88,7 +88,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
             }
         };
         let clock = Instant::now();
-        let answer = p.reads().zip(cx.pane).and_then(|(format, pane)| said(pane, format));
+        let answer = p.reads(ev.body.event()).zip(cx.pane).and_then(|(format, pane)| said(pane, format));
         let cx = Ctx {
             said: answer.as_deref(),
             ..*cx
@@ -193,7 +193,7 @@ pub fn sub(
         Some(_) => plugins
             .iter()
             .filter(|p| grant(**p, ev).is_some())
-            .filter_map(|p| p.reads())
+            .filter_map(|p| p.reads(ev.body.event()))
             .collect(),
         None => Vec::new(),
     };
@@ -734,7 +734,7 @@ mod tests {
                 START
             }
 
-            fn reads(&self) -> Option<&'static str> {
+            fn reads(&self, _: Event) -> Option<&'static str> {
                 Some("#{pane_id}x")
             }
 

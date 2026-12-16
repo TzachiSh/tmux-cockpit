@@ -32,7 +32,7 @@ impl Plugin for Session {
         GRANTS
     }
 
-    fn reads(&self) -> Option<&'static str> {
+    fn reads(&self, _: Event) -> Option<&'static str> {
         Some(session::READ)
     }
 

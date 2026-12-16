@@ -35,11 +35,17 @@
 //!   `@cockpit_fg` taken away and the folder it found put back ([`Req::Ended`], #323, #448,
 //!   #1817), by the `reason` and the record the read carries ([`end`]). A record that read cuts is
 //!   the plugin's fault, and nothing is written.
-use crate::hook::event::{Body, Event, HookEvent, PermissionRequest};
+//! - Notification under `notify`: needs-input for a permission prompt, an elicitation dialog or,
+//!   with no type, the permission text, with the ask's text ([`Req::Notice`]), and off at idle for
+//!   an idle prompt or, with no type, the idle text ([`Req::Idle`]), by agent-state's rule
+//!   ([`notice`], #157, #1330, #1561). A permission_prompt keeps the text a PermissionRequest left
+//!   on a pane that already waits, by the read [`NOTICE`]. The agent view's relayed types stay in
+//!   agent-state, which hands none of them here.
+use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
 use crate::hook::subs::{self, plain_tool};
-use crate::panestate::{Ask, Caller, End, Req};
+use crate::panestate::{Ask, Caller, End, Msg, Req, ask_text};
 use serde_json::value::RawValue;
 
 const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
@@ -57,11 +63,17 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::Stop, matcher: None, caps: STATE },
     Grant { event: Event::SessionStart, matcher: None, caps: STATE },
     Grant { event: Event::SessionEnd, matcher: None, caps: STATE },
+    Grant { event: Event::Notification, matcher: None, caps: STATE },
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336), then the folder
 /// record a SessionEnd puts back (#323), then a 1, so a read that a #707 cut ends early is known.
 const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}\u{1f}1";
+
+/// A Notification's pane read: the pane's id, then 1 when the pane waits on needs-input with a
+/// text, as agent-state's one read for a permission_prompt asked it (#1330). A read a #707 cut
+/// ends early reads no 1, and the text is written, as agent-state wrote it.
+const NOTICE: &str = "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}";
 
 /// The plugin, with no state of its own.
 pub struct PaneState;
@@ -75,8 +87,11 @@ impl Plugin for PaneState {
         GRANTS
     }
 
-    fn reads(&self) -> Option<&'static str> {
-        Some(READ)
+    fn reads(&self, event: Event) -> Option<&'static str> {
+        Some(match event {
+            Event::Notification => NOTICE,
+            _ => READ,
+        })
     }
 
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
@@ -98,6 +113,12 @@ impl Plugin for PaneState {
             },
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off,
             Body::SessionEnd(e) => Req::Ended(end(e.reason, &rest)?),
+            Body::Notification(e) => {
+                let Some(r) = notice(e, &rest) else {
+                    return Ok(Effects::default());
+                };
+                r
+            }
             _ => return Ok(Effects::default()),
         };
         Ok(Effects {
@@ -121,6 +142,35 @@ fn end(reason: Option<&str>, rest: &str) -> Result<End, ()> {
         Some(None) => End::Bare,
         None => End::Unrecorded,
     })
+}
+
+/// What a Notification plans, by agent-state's rule (#157, #1330, #1561, #2112). Its type decides:
+/// needs-input for permission_prompt and elicitation_dialog, idle for idle_prompt, and nothing for
+/// any other. With no type, or an empty one, the payload's whole text decides, as Claude versions
+/// that send no type are matched: "waiting for your input" first, idle, then "needs your
+/// permission", needs-input, and nothing with neither. A needs-input's text is the message's raw
+/// JSON text up to its first quote, as agent-state's json_str read it, by [`ask_text`], and an
+/// empty one unsets the old text. A permission_prompt keeps the text when `keep`, the rest of the
+/// [`NOTICE`] read, is 1.
+fn notice(e: &Notification, keep: &str) -> Option<Req> {
+    let has = |t: &[u8]| e.text.windows(t.len()).any(|w| w == t);
+    let asks = match e.notification_type.filter(|t| !t.is_empty()) {
+        Some("permission_prompt" | "elicitation_dialog") => true,
+        Some("idle_prompt") => false,
+        Some(_) => return None,
+        None if has(b"waiting for your input") => false,
+        None if has(b"needs your permission") => true,
+        None => return None,
+    };
+    if !asks {
+        return Some(Req::Idle);
+    }
+    if e.notification_type == Some("permission_prompt") && keep == "1" {
+        return Some(Req::Notice(Msg::Kept));
+    }
+    let raw = e.message.and_then(|m| m.get().strip_prefix('"')).unwrap_or("");
+    let text = ask_text(raw.split('"').next().unwrap_or(""));
+    Some(Req::Notice(if text.is_empty() { Msg::Unset } else { Msg::Set(text) }))
 }
 
 /// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends a
@@ -386,6 +436,71 @@ mod tests {
         assert_eq!(plan(&long), (Some(Req::Asked(None)), None));
     }
 
+    /// #157, #1330, #2112: a Notification through `notify` plans by its type, and with none, or an
+    /// empty one, by the payload's whole text, the idle text first, as agent-state planned it:
+    /// needs-input with the message's raw text up to its first quote, unset for an empty one, kept
+    /// for a permission_prompt alone on a pane that waits with a text, which a cut read does not
+    /// say, and idle. Any other type plans nothing, whatever its text, and so does a text with
+    /// neither. The message is the payload's own member, never one inside another value. Out of a
+    /// pane it plans nothing.
+    #[test]
+    fn a_notification_plans_by_its_type_or_with_none_its_whole_text() {
+        let plan = |p: &str, said: &'static str| {
+            let ev = event::read(Verb::Notify, p.as_bytes()).expect("the payload types");
+            let c = Ctx {
+                said: Some(said),
+                ..cx(Some("%1"))
+            };
+            assert_eq!(PaneState.on(&ev, &cx(None)).expect("no fault").state, None, "{p}");
+            PaneState.on(&ev, &c).expect("no fault").state
+        };
+        let typed = |t: &str, m: &str| format!(r#"{{"hook_event_name":"Notification","notification_type":"{t}","message":"{m}"}}"#);
+        let set = |t: &str| Some(Req::Notice(Msg::Set(t.into())));
+        let (waits, free, cut) = ("%1\u{1f}1\n", "%1\u{1f}0\n", "%1\u{1f}\n");
+        for (p, said, want) in [
+            (
+                typed("permission_prompt", "Claude needs your permission to use Bash"),
+                free,
+                set("Claude needs your permission to use Bash"),
+            ),
+            (typed("permission_prompt", "x"), waits, Some(Req::Notice(Msg::Kept))),
+            (typed("permission_prompt", "x"), cut, set("x")),
+            (typed("elicitation_dialog", "y"), waits, set("y")),
+            (typed("permission_prompt", ""), free, Some(Req::Notice(Msg::Unset))),
+            (typed("idle_prompt", "Claude needs your permission"), free, Some(Req::Idle)),
+            (typed("auth_success", "Claude needs your permission"), free, None),
+            (typed("", "Claude is waiting for your input"), free, Some(Req::Idle)),
+            (
+                r#"{"message":"Claude needs your permission"}"#.into(),
+                waits,
+                set("Claude needs your permission"),
+            ),
+            (
+                r#"{"reason":"Claude needs your permission","message":""}"#.into(),
+                free,
+                Some(Req::Notice(Msg::Unset)),
+            ),
+            (
+                r#"{"message":"waiting for your input, needs your permission"}"#.into(),
+                free,
+                Some(Req::Idle),
+            ),
+            (r#"{"message":"unrelated"}"#.into(), free, None),
+            (
+                r#"{"notification_type":"permission_prompt","message":"a \"b\" c"}"#.into(),
+                free,
+                set("a \\"),
+            ),
+            (
+                r#"{"x":{"message":"inner"},"message":"outer","notification_type":"permission_prompt"}"#.into(),
+                free,
+                set("outer"),
+            ),
+        ] {
+            assert_eq!(plan(&p, said), want, "{p} {said:?}");
+        }
+    }
+
     /// #1330, #1334: a command names its program only by a first word of letters, digits and
     /// `._/+-`, its path dropped and cut to 32 bytes. An escaped newline, tab or return ends the
     /// word, and any other escape, a NAME=value, a quote or an expansion names none.
@@ -436,6 +551,7 @@ mod tests {
                 br#"{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}"#,
             ),
             event::read(Verb::SubEnd, br#"{"session_id":"s1","hook_event_name":"SessionEnd"}"#),
+            event::read(Verb::Notify, br#"{"session_id":"s1","notification_type":"idle_prompt"}"#),
         ];
         for ev in evs.map(|e| e.expect("the payload types")) {
             for said in [Some("\n"), Some(""), Some("%2\n"), None] {

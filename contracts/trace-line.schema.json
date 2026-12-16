@@ -20,7 +20,7 @@
     },
     "pane": { "type": "string", "pattern": "^%[0-9]{1,10}$" },
     "event": {
-      "enum": ["SubagentStart", "SubagentStop", "TeammateIdle", "PreToolUse", "PostToolUse", "PermissionRequest", "PostToolUseFailure", "StopFailure", "Stop", "SessionEnd", "SessionStart", "UserPromptSubmit", "CwdChanged"]
+      "enum": ["SubagentStart", "SubagentStop", "TeammateIdle", "PreToolUse", "PostToolUse", "PermissionRequest", "PostToolUseFailure", "StopFailure", "Stop", "SessionEnd", "SessionStart", "UserPromptSubmit", "CwdChanged", "Notification"]
     },
     "tool": {
       "description": "A built-in tool's name as sent, or mcp for every MCP tool. Any other name writes no key.",
