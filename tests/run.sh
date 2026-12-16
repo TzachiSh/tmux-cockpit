@@ -2863,10 +2863,11 @@ lqs notui '{"session_id":"s1","hook_event_name":"PreToolUse"}' "" pre-tool
 is "#2112: pre-tool without lib/tui.sh says the pane's state is unchanged" \
     "$LQM pre-tool could not load scripts/lib/tui.sh, so the pane's state is unchanged" \
     "$(cat "$LQLOG")"
+# #2112: the sweep's poller check is cockpit-tui state sweep's own (tui/src/poll.rs's ensure), so a
+# copy with no lib/hook.sh sweeps as the checkout does: no fault to say.
 lq_no=1; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
-is "#2053: sweep without lib/hook.sh says so, and still exits 1 on a refused batch" \
-    "1|$LQM sweep could not load scripts/lib/hook.sh, so the poller was not checked" \
-    "$lqrc|$(cat "$LQLOG")"
+is "#2053, #2112: sweep needs no lib/hook.sh, and still exits 1 on a refused batch" \
+    "1|" "$lqrc|$(cat "$LQLOG")"
 lq_no=stale; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
 is "#2112: sweep says a board older than the plugin, and writes no count" \
     "0|$LQM sweep: cockpit-tui is older than the plugin: run make tui|" \
@@ -2892,6 +2893,11 @@ is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing
 lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "" notify "$LQP"
 is "#2053: notify without lib/hook.sh says so" \
     "$LQM notify could not load scripts/lib/hook.sh, so it wrote no state" "$(cat "$LQLOG")"
+# #2112: a relayed agent-view notification starts the poller through cockpit-tui poll --ensure, so
+# one for a pane not the hook's own, whose launch gate loads no lib/tui.sh, loads it to find the board.
+lqs notui '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "" notify "$LQP"
+is "#2112: an agent-view notify without lib/tui.sh says the poller was not checked" \
+    "$LQM notify could not load scripts/lib/tui.sh, so the poller was not checked" "$(cat "$LQLOG")"
 lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2053: session for a pane not its own without lib/tui.sh says so" \
     "$LQM session could not load scripts/lib/tui.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
@@ -27225,7 +27231,7 @@ av_hook() {                   # av_hook <type>: a front end's relayed notificati
         | env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
-av_runs() { grep -c '^run-shell -b ' "$AVLOG"; }
+av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
 av_polls() { polls_on "$AV" /proc/[0-9]*; }   # live poller processes on this server
 av_published() {              # the published pid is a live poller
     local p; p=$(av_tm show-option -gqv @cockpit_poll_pid)
@@ -27250,8 +27256,10 @@ av_hook agent_needs_input
 is "agent_needs_input keeps today's write: needs-input and its text" "needs-input m1" \
    "$(avo @panestate) $(avo @panestate_msg)"
 is "a second notification with a live poller starts none" "0" "$(av_runs)"
-is "...the hook cost one extra tmux read over the plain notify (msg + batch + read)" "3" \
-   "$(wc -l < "$AVLOG" | tr -d ' ')"
+# #2112: the start's read of the slot is cockpit-tui poll --ensure's own, one more call, counted by
+# the \036 as its read holds a newline.
+is "...the hook cost two tmux reads over the plain notify (msg + batch + its read + the slot's)" "4" \
+   "$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 is "...and exactly one poller is running" "1" "$(av_polls)"
 AVPOLLPID=$(av_tm show-option -gqv @cockpit_poll_pid)
 is "the poller is sent a TERM, its pid checked at the kill (#1213)" "" \
@@ -27704,7 +27712,7 @@ cp "$AVF/bind.json" "$AVLIVE"; : > "$AVCLOG"
 av_tm set-environment -g AV_JSON "$AVLIVE"
 av_tm set-environment -g AV_CLAUDELOG "$AVCLOG"
 av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
-av_runs() { grep -c '^run-shell -b ' "$AVLOG"; }
+av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
 av_reads() { wc -l < "$AVCLOG" | tr -d ' '; }
 av_ticks() { av_tickn "$AVTRACE"; }
 av_sweep() {                  # av_sweep [env...]: the sweep a window event or the load runs
@@ -27745,6 +27753,15 @@ av_tm set-option -g @cockpit_bg_poll off
 av_wait '[ -z "$(av_pub)" ] && [ "$(polls_on "$AV" /proc/[0-9]*)" = 0 ]'
 is "the sweep's poller leaves when the option says off" "|0" \
    "$(av_pub)|$(polls_on "$AV" /proc/[0-9]*)"
+# #2112: the slot holds a live process that is no poller, this shell. The sweep's start reads the
+# name at that pid (poll.rs's alive), not that a pid is there, so it starts one, which takes the
+# slot over at its claim.
+av_tm set-option -g @cockpit_bg_poll 1 \; set-option -g @cockpit_poll_pid "$$"
+av_sweep
+is "#2112: a sweep whose slot holds a live process that is no poller starts one" "1" "$(av_runs)"
+av_wait '[ "$(av_pub)" != "$$" ] && av_published'
+av_tm set-option -g @cockpit_bg_poll off
+av_wait '[ -z "$(av_pub)" ] && [ "$(polls_on "$AV" /proc/[0-9]*)" = 0 ]'
 # A poller of our own, its tmux calls logged: the ticks are counted, never timed.
 : > "$AVTRACE"; : > "$AVCLOG"
 av_tm set-option -g @cockpit_bg_poll 1
@@ -27989,7 +28006,7 @@ env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel \
 wkrc=$?
 is "#2255: poke in tmux with no state folder exits 1 and says so on the client" "1|1" \
    "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
-# W11: the sweeps start the poller through run-shell -b (lib/hook.sh's start_poller), and tmux
+# W11: the sweeps start the poller through run-shell -b (tui/src/poll.rs's start), and tmux
 # shows a -b job that exits non-zero as "'<cmd>' returned N" on a pane in view mode (#493). A
 # poller with no state folder exits 0 and says why in @cockpit_poll_err, so no pane goes into a
 # mode, and no pane shows "returned". The job's HOME and XDG_STATE_HOME are the server's.
@@ -27997,9 +28014,8 @@ is "#2255: poke in tmux with no state folder exits 1 and says so on the client" 
 WKSRV=$(av_tm display-message -p '#{pid}')
 av_tm set-option -gu @cockpit_poll_err \; set-environment -g HOME rel \; \
     set-environment -gu XDG_STATE_HOME \; set-environment -g AV_JSON "$AVF/bind.json"
-env -u TMUX_PANE -u COCKPIT_NO_AUTOSTART TMUX="$AVT" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" \
-    bash -c '. "$1/scripts/lib/hook.sh"; start_poller' _ "$DIR" \
-        </dev/null >/dev/null 2>&1
+env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" \
+    "$COCKPIT_TUI_BIN" poll --ensure </dev/null >/dev/null 2>&1
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$WKE" ] &&
     ! pgrep -P "$WKSRV" -f " poll$" >/dev/null'
 # Three round trips after the job is gone: tmux has handled its exit by then (#493).
@@ -28078,63 +28094,27 @@ is "#2255: ...but a step message a poller before #2255 left stays" "yes|$WKST" \
     "$WKHAD|$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err
 av_tm set-option -gu @cockpit_poll_dir_7
-# #2255: a cockpit-tui with no poll verb (0.8.4 meets TUI_MIN), or none at its path, starts no
-# poller from start_poller: run-shell -b would show its exit 2 or 127 as "returned" on a pane in
-# view mode, on every sweep that finds no live poller. It says E_CLAIM, as a claim that fails
-# does, and two sweeps say it once. The stand-in runs the real binary for every verb but poll.
-printf '#!/bin/sh\n[ "$1" != poll ] || { echo "cockpit-tui: unknown screen poll" >&2; exit 2; }\n' \
-    > "$WKS/old-tui"
-printf 'exec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" >> "$WKS/old-tui"
-chmod +x "$WKS/old-tui"
-# The panes before the sweeps come first, as "start <modes>|<returned>": a leftover of a row
-# before it shows there, by name, and is not cleared here.
-wk_nopoll() {                 # <cockpit-tui path>: start <panes>, err|<panes>|messages
-    local n0 st
-    st=$(wk_panes)
-    av_tm set-option -gu @cockpit_poll_err
-    n0=$(wk_said "tmux-cockpit: the agent view cannot poll: $WKC")
-    for _ in 1 2; do
-        env -u TMUX_PANE -u COCKPIT_NO_AUTOSTART TMUX="$AVT" COCKPIT_TUI_BIN="$1" \
-            bash -c '. "$1/scripts/lib/hook.sh"; start_poller' _ "$DIR" \
-                </dev/null >/dev/null 2>&1
-    done
-    for _ in 1 2 3; do av_tm display-message -p '#{pid}' >/dev/null 2>&1; done
-    printf 'start %s, %s|%s|%s' "$st" "$(av_tm show-option -gqv @cockpit_poll_err)" "$(
-        wk_panes)" "$(($(wk_said "tmux-cockpit: the agent view cannot poll: $WKC") - n0))"
-}
-is "#2255: a cockpit-tui with no poll verb starts no poller, and two sweeps say why once" \
-    "start 0|0, $WKC|0|0|1" "$(wk_nopoll "$WKS/old-tui")"
-is "#2255: ...and so does a cockpit-tui path with no binary at it" \
-    "start 0|0, $WKC|0|0|1" "$(wk_nopoll "$WKS/none")"
-# One below TUI_MIN with a poll verb all the same: tui_state refuses it before it can run a poll
-# whose tick runs scripts/agent-poll, which #2255 deleted. Its --version alone is old.
-printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 0.0.1"; exit 0; }\n' \
-    > "$WKS/low-tui"
-printf 'exec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" >> "$WKS/low-tui"
-chmod +x "$WKS/low-tui"
-is "#2255: ...and so does a cockpit-tui below TUI_MIN, which tui_state refuses" \
-    "start 0|0, $WKC|0|0|1" "$(wk_nopoll "$WKS/low-tui")"
+# #2112: no row here starts a poller from a board with no poll verb, none at its path, or one
+# below TUI_MIN, as lib/hook.sh's start did. The start is cockpit-tui's own now: it runs inside
+# "$COCKPIT_TUI_BIN" state sweep or poll --ensure, and tui/src/poll.rs's start spawns that same
+# path's poll, so the board it starts is the one that has just run the start, poll verb and all.
 av_tm set-option -gu @cockpit_poll_err
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
-unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop wk_nopoll wk_unmode wk_panes
+unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop wk_unmode wk_panes
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC WKSRV
 fi
 
-echo "== poller: lib/hook.sh's copies of the poller's texts and names are poll.rs's (#2255) =="
-# The poller writes E_CLAIM when its claim fails, and start_poller when no poller can start: one
-# text, with one shell copy in lib/hook.sh, pinned here to tui/src/poll.rs as the hook ABI is
-# pinned. So are the words before each message, the key clash message, the slot's names, the
-# empty option's test and the take-back, which the sweeps and the pane's own part (#2112) read and
-# write beside the poller. A const is read with its pub(crate) too, as the own part reuses EMPTY and
-# ERR_UNSET from poll.rs.
+echo "== poller: lib/hook.sh's copies of the poller's take-back texts are poll.rs's (#2255) =="
+# The empty option's test and the take-back have one shell copy in lib/hook.sh, which the scrub's
+# note writes beside the poller, pinned here to tui/src/poll.rs as the hook ABI is pinned. A const
+# is read with its pub(crate) too, as the own part reuses EMPTY and ERR_UNSET from poll.rs. The
+# poller's start, its slots and its messages are poll.rs's alone (#2112), so no shell copy of
+# E_CLAIM, E_SAY, KEY_CLASH or a slot's name is left to pin.
 pin_rs() { sed -n "s/^\(pub(crate) \)\{0,1\}const $1: &str = \"\(.*\)\";\$/\2/p" "$DIR/tui/src/poll.rs"; }
-is "#2255: lib/hook.sh's E_CLAIM, E_SAY, KEY_CLASH, slots, POLL_ERR_EMPTY and POLL_ERR_UNSET are poll.rs's" \
-   "$(pin_rs E_CLAIM)|$(pin_rs E_SAY)|$(pin_rs KEY_CLASH)|$(pin_rs SLOT)|$(pin_rs SLOT)_7|$(
-       pin_rs EMPTY)|$(pin_rs ERR_UNSET)|yes" \
-   "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|%s|%s|%s|%s|%s|' "$E_CLAIM" "$E_SAY" \
-       "$KEY_CLASH" "$(poll_slot '')" "$(poll_slot 7)" "$POLL_ERR_EMPTY" "$POLL_ERR_UNSET")$(
-       grep -qF "\"$(pin_rs DIR_OPT)_\$key\"" "$DIR/scripts/lib/hook.sh" && echo yes)"
+is "#2255: lib/hook.sh's POLL_ERR_EMPTY and POLL_ERR_UNSET are poll.rs's" \
+   "$(pin_rs EMPTY)|$(pin_rs ERR_UNSET)|" \
+   "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|' "$POLL_ERR_EMPTY" "$POLL_ERR_UNSET")"
 unset -f pin_rs
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
@@ -38576,7 +38556,7 @@ echo "== poller: a pane on another CLAUDE_CONFIG_DIR is polled against that dir 
 av_setup
 if need_tmux "poller config dirs" || [ ! -d /proc/self ]; then :; else
 PD=$(mktmpd); PDS="cockpit-pd-$$"; SOCKS="$SOCKS $PDS"
-PDA="$PD/cfg a #1 'q'"; mkdir -p "$PDA" "$PD/S" "$PD/bin" "$PD/cks"
+PDA="$PD/cfg a #1 'q'"; mkdir -p "$PDA" "$PD/S" "$PD/bin"
 cp "$AVF/blocked.json" "$PDA/agents.json"; cp "$AVF/working.json" "$PD/S/agents.json"
 cp "$AVF/working.json" "$PD/default.json"; PDLOG="$PD/claude.log"; : > "$PDLOG"
 # claude: the agents of the dir it was given, or of the default; it logs which it saw.
@@ -38600,7 +38580,7 @@ PD2=$(pd_tm new-window -d -P -F '#{pane_id}' -c "$PD" 'exec -a claude bash')
 pd_hook() {                   # pd_hook <pane> [env...]: a relayed agent_needs_input from <pane>
     printf '{"notification_type":"agent_needs_input","message":"m"}' \
         | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART "${@:2}" TMUX="$PDT" TMUX_PANE="$1" \
-            PATH="$PD/cks:$AVREC:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
+            PATH="$AVREC:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 pd_key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 pd_live() {                   # pd_live <slot option>: a live poller holds it
@@ -38653,21 +38633,23 @@ env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$PDT" PATH="$AVREC:$PATH" \
 is "a sweep takes back a dead dir slot no pane holds, and signals nothing" "|yes" \
    "$(pd_opt @cockpit_poll_pid_99)|$(pd_yn kill -0 "$PDSLEEP")"
 pid_sig TERM "$PDSLEEP" "$PDSLEEPS" >/dev/null; wait "$PDSLEEP" 2>/dev/null
-# Two dirs on one cksum never share a slot: a stubbed cksum gives both the key 7.
-printf '#!/bin/sh\necho "7 1"\n' > "$PD/cks/cksum"; chmod +x "$PD/cks/cksum"
-pd_tm set -g @cockpit_poll_dir_7 "$PD/first" \; set -gu @cockpit_poll_err
+# Two dirs on one cksum never share a slot. The start takes the key as cockpit-tui's own cksum, so
+# the second dir's key is the first's here by its dir option, which names the first dir.
+PDK2=$(pd_key "$PD/second")
+pd_tm set -g @cockpit_poll_dir_7 "$PD/first" \; set -g "@cockpit_poll_dir_$PDK2" "$PD/first" \; \
+    set -gu @cockpit_poll_err
 : > "$AVLOG"
 pd_hook "$PD2" CLAUDE_CONFIG_DIR="$PD/second"
 is "a second dir on a key another dir holds starts nothing and says why" \
-   "0|$PD/first|config dirs share a poller key: 7" \
-   "$(grep -c '^run-shell -b ' "$AVLOG")|$(pd_opt @cockpit_poll_dir_7)|$(pd_opt @cockpit_poll_err)"
-pd_tm set -gu @cockpit_poll_err
+   "0|$PD/first|config dirs share a poller key: $PDK2" \
+   "$(grep -c '^-u run-shell -b ' "$AVLOG")|$(pd_opt "@cockpit_poll_dir_$PDK2")|$(
+       pd_opt @cockpit_poll_err)"
+pd_tm set -gu @cockpit_poll_err \; set -gu "@cockpit_poll_dir_$PDK2"
 env -u TMUX_PANE TMUX="$PDT" PATH="$PD/bin:$AVBIN:$PATH" COCKPIT_POLL_KEY=7 \
     CLAUDE_CONFIG_DIR="$PD/second" timeout 20 "$COCKPIT_TUI_BIN" poll \
         </dev/null >/dev/null 2>&1
 is "...and a poller for it refuses the slot at its claim" "|config dirs share a poller key: 7" \
    "$(pd_opt @cockpit_poll_pid_7)|$(pd_opt @cockpit_poll_err)"
-rm -f "$PD/cks/cksum"
 # #1908: a dir whose name ends in ;. tmux reads an argument that ends in ; as the end of its
 # command, so @cockpit_poll_dir_<key> lost the ;, and the dir's own poller found another dir in
 # its slot and refused it: "config dirs share a poller key".
@@ -38763,10 +38745,9 @@ pe_hook() {                   # pe_hook [env...]: a failed tool, so its own sess
         COCKPIT_NO_AUTOSTART=1 "$DIR/scripts/agent-state" error >/dev/null 2>&1
 }
 pe_cfg() { "$TMUX_REAL" -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg; }
-pe_mark() {                   # pe_mark [env...]: mark_agentview for the pane, its start a no-op
-    env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" bash -c \
-        '. "$1/scripts/lib/hook.sh"; start_poller() { :; }; mark_agentview "$2"' \
-            _ "$DIR" "$PEP" \
+pe_mark() {                   # pe_mark [env...]: mark_agentview for the pane, which starts no poller
+    env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" TMUX_PANE="$PEP" COCKPIT_NO_AUTOSTART=1 \
+        bash -c '. "$1/scripts/lib/hook.sh"; mark_agentview "$2"' _ "$DIR" "$PEP" \
         </dev/null >/dev/null 2>&1
 }
 pe_hook CLAUDE_CONFIG_DIR="$PE/b c"
@@ -38896,7 +38877,7 @@ mkdir -p "$PF/rec"; PFLOG="$PF/rec/calls"
 cat > "$PF/rec/tmux" <<PFEOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$PFLOG"
-[ "\$1" = run-shell ] && exit 0
+[ "\$1 \$2" = "-u run-shell" ] && exit 0
 exec "$TMUX_REAL" "\$@"
 PFEOF
 chmod +x "$PF/rec/tmux"
@@ -38908,12 +38889,12 @@ pf_sweep() {
 }
 pf_sweep
 is "no dir recorded: the sweep lists no pane's dir, and starts the default poller" "0 1" \
-   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^run-shell -b unset CLAUDE_CONFIG_DIR; exec ' \
+   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' \
       "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
 is "...a dir recorded: it lists them once" "1" "$(grep -c 'cockpit_cfg}' "$PFLOG")"
-# #2112: start_poller reads cfg_unrecordable's class too, the C locale's. Under C.UTF-8, whose
+# #2112: the poller's start reads the C locale's class too (Own::from_env's). Under C.UTF-8, whose
 # class holds C1, a recorded dir holding U+0085 still gets its own poller.
 if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     "$TMUX_REAL" -L "$PFS" set-option -p -t t @cockpit_cfg "$PF/c"$'\xc2\x85'"x"
@@ -38921,10 +38902,85 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE LC_ALL=C.UTF-8 TMUX="$SOCKDIR/$PFS,0,0" \
         PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
     is "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112)" "1" \
-       "$(grep -c '^run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
+       "$(grep -c '^-u run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
 else
     skip_ "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112): no C.UTF-8 locale"
 fi
+# #2112: the start spawns the board by the plugin's path, COCKPIT_TUI_BIN, and not by the running
+# file. A make tui moves a new board over the old one while a board runs, and the running one's
+# /proc/self/exe then reads "<path> (deleted)". The tmux here moves a fresh copy over the board at
+# its first call, the slot read, so the start comes after the move. No poller runs: the recorder
+# runs no run-shell.
+PFB="$PF/b d/cockpit-tui"; mkdir -p "$PF/b d" "$PF/mv"; cp "$COCKPIT_TUI_BIN" "$PFB"
+cat > "$PF/mv/tmux" <<PFMEOF
+#!/bin/sh
+[ -e "$PF/moved" ] || { cp "$PFB" "$PFB.new" && mv "$PFB.new" "$PFB" && : > "$PF/moved"; }
+exec "$PF/rec/tmux" "\$@"
+PFMEOF
+chmod +x "$PF/mv/tmux"
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_cfg_any \; set -gu @cockpit_poll_pid
+PFP=$("$TMUX_REAL" -L "$PFS" list-panes -t t -F '#{pane_id}')
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" COCKPIT_TUI_BIN="$PFB" \
+    PATH="$PF/mv:$PATH" "$PFB" poll --ensure </dev/null >/dev/null 2>&1
+is "#2112: a start after a new board moved over the running one spawns the plugin's path" "yes|1" \
+   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFB' poll" \
+       "$PFLOG")"
+# ...and with COCKPIT_TUI_BIN empty the start has no board to run: it says so and starts nothing.
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" COCKPIT_TUI_BIN= \
+    PATH="$PF/rec:$PATH" "$PFB" poll --ensure </dev/null >/dev/null 2>"$PF/nobin.err"
+is "#2112: ...and with COCKPIT_TUI_BIN empty the start says so and starts nothing" "0|1" \
+   "$(grep -c 'run-shell' "$PFLOG")|$(grep -cxF \
+       'cockpit-tui poll: cannot start a poller: COCKPIT_TUI_BIN names no board' "$PF/nobin.err")"
+# #2112: a read of the start's that tmux fails is said on stderr, and the start stops there: no
+# empty value takes its place (check 3). This tmux fails each call that PF_FAIL, a glob, matches.
+mkdir -p "$PF/fail"
+cat > "$PF/fail/tmux" <<PFFEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$PFLOG"
+case "\$*" in \$PF_FAIL) echo "pf refused" >&2; exit 1 ;; esac
+[ "\$1 \$2" = "-u run-shell" ] && exit 0
+exec "$TMUX_REAL" "\$@"
+PFFEOF
+chmod +x "$PF/fail/tmux"
+pf_fail() {                   # <glob> <cockpit-tui args...>: <run-shells>|<what stderr says>
+    local g=$1; shift
+    : > "$PFLOG"
+    env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" PF_FAIL="$g" \
+        PATH="$PF/fail:$PATH" "$COCKPIT_TUI_BIN" "$@" </dev/null >/dev/null 2>"$PF/fail.err"
+    printf '%s|%s' "$(grep -c 'run-shell' "$PFLOG")" "$(sed -n \
+        's/^\(cockpit-tui poll: [^:]*\):.*/\1/p' "$PF/fail.err" | paste -sd'/')"
+}
+pf99() { "$TMUX_REAL" -L "$PFS" show-option -gqv @cockpit_poll_pid_99; }
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid \; set -gu @cockpit_cfg_any \; \
+    set-option -pu -t t @cockpit_cfg
+is "#2112: a sweep whose start read tmux fails starts nothing and says why" \
+   "0|cockpit-tui poll: cannot read the slot for the start" \
+   "$(pf_fail '*display-message -p *@cockpit_cfg_any*' state sweep)"
+# A dir slot whose dir no pane holds, its pid this shell's, which is no poller.
+"$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1 \; set -g @cockpit_poll_pid_99 "$$" \; \
+    set -g @cockpit_poll_dir_99 "$PF/gone"
+is "#2112: ...a list of the panes' dirs that tmux fails takes back no dir slot, and says why" \
+   "1|cockpit-tui poll: cannot list the panes' config dirs|$$" \
+   "$(pf_fail '*list-panes -a -F #{@cockpit_cfg}' state sweep)|$(pf99)"
+is "#2112: ...and so does a read of the dir slots that tmux fails" \
+   "1|cockpit-tui poll: cannot read the dir slots|$$" "$(pf_fail '*show-options -g' state sweep)|$(pf99)"
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid_99 \; set -gu @cockpit_poll_dir_99 \; \
+    set -gu @cockpit_cfg_any
+is "#2112: poll --ensure with a slot read that tmux fails starts nothing and says why" \
+   "0|cockpit-tui poll: cannot read @cockpit_poll_pid" \
+   "$(pf_fail '*show-options -gq -F *@cockpit_poll_pid' poll --ensure)"
+PFKE=$(printf '%s' "$PF/e" | cksum | cut -d' ' -f1)
+is "#2112: ...and one whose dir option read tmux fails starts nothing and publishes nothing" \
+   "0|cockpit-tui poll: cannot read @cockpit_poll_dir_$PFKE|" \
+   "$(pf_fail '*show-options -gq -F *@cockpit_poll_dir_*' poll --ensure "$PF/e")|$(
+       "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
+# A dir with a control character is not polled (Own::from_env's class): poll --ensure takes one
+# from its argument, though no hook records such a dir.
+is "#2112: poll --ensure with a dir that holds a control character starts nothing" "0|" \
+   "$(pf_fail none poll --ensure "$PF/c"$'\001'"x")"
+unset -f pf_fail pf99; unset PFB PFP PFKE
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi
@@ -39905,7 +39961,7 @@ na_hook() {                   # na_hook <type> [env args...]: a relayed notifica
         | env -u CLAUDE_CONFIG_DIR "${@:2}" TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
-na_runs() { grep -c '^run-shell -b ' "$AVLOG"; }
+na_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
 na_end() {                    # the server goes, and any poller it ran with it; counts those left
     av_tm kill-server >/dev/null 2>&1
     av_wait '[ "$(polls_on "$AV" /proc/[0-9]*)" = 0 ]'

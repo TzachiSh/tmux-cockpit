@@ -514,6 +514,12 @@ pub const SCRUB_MSG: &str =
 /// lib/hook.sh's CFG_BAD: a config dir with a control character is not recorded (#685). A copy under
 /// Q10, pinned as [`SCRUB_MSG`] is: the shell's goes in S3h.
 pub const CFG_BAD: &str = "a config dir with a control character is not used: its pane is polled on the default dir";
+/// lib/hook.sh's CFG_BAD_MARK: the pane's @cockpit_cfg_unseen for a dir not recorded (#1996).
+/// [`crate::poll::ensure`] takes [`CFG_BAD`] back once no pane holds it.
+pub const CFG_BAD_MARK: &str = "bad";
+/// lib/hook.sh's SCRUB_MARK: the pane's @cockpit_cfg_unseen when the scrub hid its dir (#1996).
+/// [`crate::poll::ensure`] takes [`SCRUB_MSG`] back once no pane holds it.
+pub const SCRUB_MARK: &str = "1";
 
 /// The config dir a hook's own environment names in `CLAUDE_CONFIG_DIR`, as agent-state reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -614,8 +620,8 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, fg: &[String; 2]) -> 
     };
     c.extend(w(&["if-shell", "-F", "-t", pane, &test, &write]));
     let unseen = match (hid, config) {
-        (true, _) => "1",
-        (false, Config::Bad) => "bad",
+        (true, _) => SCRUB_MARK,
+        (false, Config::Bad) => CFG_BAD_MARK,
         _ => "",
     };
     c.extend(if unseen.is_empty() {
@@ -957,10 +963,11 @@ pub fn sweep(seq: Option<&str>) -> Swept {
 /// `cockpit-tui state recount %N | state sweep [SEQ] | state <verb> %N`, scripts/agent-state's
 /// recount, sweep and request. recount exits 0 when tmux took its call and 1 when not, its words
 /// on stderr. sweep exits 0 when it walked and tmux took every batch, 1 when it walked and a call
-/// failed, each on stderr, and 3 when it walked nothing, so agent-state checks the poller only
-/// after a walk. A request exits 0 when tmux took its call, 4 when the launch gate found a nested
-/// claude and nothing was written, and 1 with why on stderr when the gate could not read a process
-/// or tmux refused the call or gave no answer.
+/// failed, each on stderr, and 3 when it walked nothing. Only a sweep that walked makes sure the
+/// pollers run ([`crate::poll::ensure`]), so a burst of events starts one. A request exits 0
+/// when tmux took its call, 4 when the launch gate found a nested claude and nothing was written,
+/// and 1 with why on stderr when the gate could not read a process or tmux refused the call or gave
+/// no answer.
 pub fn main(args: &[String]) -> i32 {
     if let [v, pane] = args
         && is_pane_id(pane)
@@ -981,11 +988,15 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         [v, seq @ ..] if v == "sweep" && seq.len() <= 1 => match sweep(seq.first().map(String::as_str)) {
-            Swept::Walked => 0,
+            Swept::Walked => {
+                crate::poll::ensure();
+                0
+            }
             Swept::Refused(said) => {
                 for e in said {
                     out::err_line(format_args!("cockpit-tui state sweep: tmux refused a call: {e}"));
                 }
+                crate::poll::ensure();
                 1
             }
             Swept::Nothing => 3,
