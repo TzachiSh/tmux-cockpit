@@ -2137,6 +2137,13 @@ is "#2112: an unknown type's permission text decides nothing" "running" \
 # The type wins over the text: English words in a typed payload decide nothing.
 is "a typed payload ignores the old text" "running" \
    "$(nt agent_completed 'Claude needs your permission' running)"
+# #2112: the type is the payload's own member, so a nested object's notification_type decides
+# nothing. agent-state's json_str read the first such key anywhere, and took this one for the
+# agent view's agent_completed: it marked the pane and left it running.
+tmux set -p -t "$PANE" @panestate running \; set -pu -t "$PANE" @cockpit_agentview >/dev/null 2>&1
+printf '%s\n' '{"x":{"notification_type":"agent_completed"},"notification_type":"permission_prompt","message":"m"}' | stn
+is "#2112: a nested object's notification_type decides nothing: the top-level one does" "needs-input|" \
+   "$(sv)|$(tmux show-option -pqv -t "$PANE" @cockpit_agentview)"
 is "the typed ask is stored beside the alert" "Claude a besoin de votre permission" \
    "$(nt permission_prompt 'Claude a besoin de votre permission' running >/dev/null
       tmux show-option -pqv -t "$PANE" @panestate_msg)"
@@ -2250,7 +2257,7 @@ if [ "$bg_iso" != ok ]; then skip_ "background subagents: the rest, not isolated
 BGP=$("$TMUX_REAL" -L "$BG" list-panes -t t -F '#{pane_id}')
 bgst() {                      # <verb> <payload>: one hook, its payload on stdin
     printf '%s\n' "$2" | HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
-        TMUX_PANE="$BGP" "$DIR/scripts/agent-state" "$1" "$BGP" >/dev/null 2>&1; }
+        TMUX_PANE="$BGP" "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
 bgo() { "$TMUX_REAL" -L "$BG" display-message -p -t "$BGP" "#{$1}"; }
 bgis() {                      # <name> <pane> <window> <session needs-input count>
     is "$1: pane" "$2" "$(bgo @panestate)"
@@ -2807,9 +2814,8 @@ echo "== agent-state: a hook that cannot load a lib says which file (#2053) =="
 # Each copy of scripts/ lacks one lib, made with cp -R under mktmpd: the checkout's stays whole.
 # A tmux on PATH logs each display-message that is no -p read, then runs the shim. A stub board
 # answers hook launch with 0, a sweep with 1 when lq_no is 1, as a board whose batch tmux refused,
-# as a board older than the plugin when lq_no is stale, as a board from before poll --ensure
-# when lq_no is ensure, as one with no poll verb at all when lq_no is nopoll, and as one with no
-# hook notify verb when lq_no is nonotify. With lq_no gone
+# as a board older than the plugin when lq_no is stale, and as one with no hook notify verb when
+# lq_no is nonotify. With lq_no gone
 # no board runs at the path, and with old the board is below TUI_MIN. Each call's stdout
 # goes to $LQD/out. Only a lib that
 # hook_fault cannot live without, lib/fmt.sh, stays unsaid, and the scrub note's hook.sh load
@@ -2831,14 +2837,9 @@ case "$LQNO $1" in
     "1 state") exit 1 ;;
     "stale --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
     "stale state") echo "cockpit-tui: unknown screen state" >&2; exit 2 ;;
-    "gone --version"|"gone state"|"gone poll") exit 127 ;;
+    "gone --version"|"gone state") exit 127 ;;
     "old --version") echo "cockpit-tui 0.0.1"; exit 0 ;;
     "old state") echo "cockpit-tui: unknown screen state" >&2; exit 2 ;;
-    "old poll") echo "usage: cockpit-tui poll [--once]" >&2; exit 2 ;;
-    "ensure --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
-    "ensure poll") echo "usage: cockpit-tui poll [--once]" >&2; exit 2 ;;
-    "nopoll --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
-    "nopoll poll") echo "cockpit-tui: unknown screen poll" >&2; exit 2 ;;
     "nonotify --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
     "nonotify hook") [ "$4" != notify ] || { echo "cockpit-tui: hook: no verb notify in this binary" >&2; exit 3; } ;;
 esac
@@ -2908,13 +2909,14 @@ is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "$LQP" notify
 is "#2053: notify without lib/hook.sh says so" \
-    "$LQM notify could not load scripts/lib/hook.sh, so it wrote no state" "$(cat "$LQLOG")"
-# #2112: notify hands a Notification to cockpit-tui's hook, so it needs lib/tui.sh, and a board
-# with no notify verb is said with the ABI's fix. The pane keeps its state.
+    "$LQM notify could not load scripts/lib/hook.sh, so the pane's state is unchanged" "$(cat "$LQLOG")"
+# #2112: notify hands every Notification to cockpit-tui's hook, the agent view's relayed ones too,
+# so it needs lib/tui.sh, and a board with no notify verb is said with the ABI's fix. The pane
+# keeps its state.
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate running
 lqs notui '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "$LQP" notify
 is "#2112: notify without lib/tui.sh says so, and writes nothing" \
-    "$LQM notify could not load scripts/lib/tui.sh, so it wrote no state|running" \
+    "$LQM notify could not load scripts/lib/tui.sh, so the pane's state is unchanged|running" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lq_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
 ln -s "$DIR" "$LQD/whole"
@@ -2924,36 +2926,6 @@ is "#2112: notify whose board has no notify verb says the hook ABI's fix, and wr
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook notify exited 3; $lq_abi|running" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lq_no=""; unset lq_abi
-# #2112: a relayed agent-view notification stays in the shell, whose launch gate loads lib/tui.sh
-# before the poller's start, so without it the gate says so, and nothing is marked or started.
-lqs notui '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "$LQP" notify
-is "#2112: an agent-view notify without lib/tui.sh says so at the launch gate" \
-    "$LQM notify could not load scripts/lib/tui.sh, so it wrote no state" "$(cat "$LQLOG")"
-# #2112: a board from before poll --ensure answers it with its usage line and exit 2, and starts
-# nothing. mark_agentview reads that exit through tui_failed, as the sweep reads state's, and says
-# on the client that the board is older than the plugin. No poller starts, and @cockpit_poll_err
-# stays empty, where lib/hook.sh's start wrote that it could not claim the slot. The whole
-# checkout's scripts run here, through a link. The three rows after it are the ones lib/hook.sh's
-# start had for a board that cannot poll, on the path where the shell runs the board itself: one
-# with no poll verb, no board at the path, and one below TUI_MIN, which tui_state refuses. Each
-# starts nothing, and each is said in tui_failed's words for its case. Each runs as the pane's own
-# hook, and the stand-in answers the launch gate's hook call with 0, so each reaches mark_agentview.
-lq_view() {                   # <lq_no>: a relayed agent_completed, then rc|calls|poller pid|poller error
-    lq_no=$1
-    lqs whole '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "$LQP" notify
-    printf '%s|%s|%s|%s' "$?" "$(cat "$LQLOG")" "$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_pid)" \
-        "$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_err)"
-}
-is "#2112: an agent-view notify whose board has no poll --ensure says it is older, and starts no poller" \
-    "0|$LQM notify: cockpit-tui is older than the plugin: run make tui||" "$(lq_view ensure)"
-is "#2112: ...and so does one whose board has no poll verb, in the same words" \
-    "0|$LQM notify: cockpit-tui is older than the plugin: run make tui||" "$(lq_view nopoll)"
-lq_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
-is "#2112: ...and one with no board at its path says none runs there, and starts no poller" \
-    "0|$LQM notify: no cockpit-tui runs at $LQD/board: $lq_fix||" "$(lq_view gone)"
-is "#2112: ...and one whose board is below TUI_MIN gets tui_refusal's fix, and starts no poller" \
-    "0|$LQM notify: cockpit-tui is older than the plugin: $lq_fix||" "$(lq_view old)"
-unset -f lq_view; unset lq_fix
 lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2053: session for a pane not its own without lib/tui.sh says so" \
     "$LQM session could not load scripts/lib/tui.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
@@ -2962,7 +2934,7 @@ is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
     "$LQM session could not load scripts/lib/hook.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
 # #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
 # whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
-# but notify, which needs that lib to run at all, builds the own part.
+# builds the own part.
 lqs nohook '{"session_id":"s1","hook_event_name":"SessionEnd","reason":"clear"}' "" sub-end
 is "#2112: sub-end without lib/hook.sh says the pane's state is unchanged too" \
     "$LQM sub-end could not load scripts/lib/hook.sh, so the subagent log and the pane's state are unchanged" \
@@ -3200,7 +3172,7 @@ until_out claude "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_curr
     >/dev/null
 sxh() {                       # <verb> <fixture>: one hook, its recorded payload on stdin, from its pane
     HOME="$SXH" CLAUDE_CONFIG_DIR="$SXH/claude" XDG_STATE_HOME="$SXH/state" \
-        TMUX="$SOCKDIR/$SX,0,0" TMUX_PANE="$SXP" "$DIR/scripts/agent-state" "$1" "$SXP" \
+        TMUX="$SOCKDIR/$SX,0,0" TMUX_PANE="$SXP" "$DIR/scripts/agent-state" "$1" \
         < "$SXF/$2.json" >/dev/null 2>&1; }
 sxs() {                       # the pane's state, idle when it has none
     local s; s=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}')
@@ -27314,9 +27286,9 @@ av_hook agent_needs_input
 is "agent_needs_input keeps today's write: needs-input and its text" "needs-input m1" \
    "$(avo @panestate) $(avo @panestate_msg)"
 is "a second notification with a live poller starts none" "0" "$(av_runs)"
-# #2112: the start's read of the slot is cockpit-tui poll --ensure's own, one more call, counted by
-# the \036 as its read holds a newline.
-is "...the hook cost two tmux reads over the plain notify (msg + batch + its read + the slot's)" "4" \
+# #2112: the hook's one read, its one call of the text, the mark and needs-input, then the start's
+# read of the slot, counted by the \036 as the hook's read holds a newline.
+is "...the hook costs three tmux calls (its read + its call + the slot's read)" "3" \
    "$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 is "...and exactly one poller is running" "1" "$(av_polls)"
 AVPOLLPID=$(av_tm show-option -gqv @cockpit_poll_pid)
@@ -28081,16 +28053,17 @@ env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel \
 wkrc=$?
 is "#2255: poke in tmux with no state folder exits 1 and says so on the client" "1|1" \
    "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
-# W11: the sweeps start the poller through run-shell -b (tui/src/poll.rs's start), and tmux
-# shows a -b job that exits non-zero as "'<cmd>' returned N" on a pane in view mode (#493). A
+# W11: the sweeps start the poller through run-shell -b (tui/src/poll.rs's start), here a
+# sweep's, and tmux shows a -b job that exits non-zero as "'<cmd>' returned N" on a pane in view
+# mode (#493). A
 # poller with no state folder exits 0 and says why in @cockpit_poll_err, so no pane goes into a
 # mode, and no pane shows "returned". The job's HOME and XDG_STATE_HOME are the server's.
 # shellcheck disable=SC2034  # WKSRV is read by av_wait's eval
 WKSRV=$(av_tm display-message -p '#{pid}')
 av_tm set-option -gu @cockpit_poll_err \; set-environment -g HOME rel \; \
     set-environment -gu XDG_STATE_HOME \; set-environment -g AV_JSON "$AVF/bind.json"
-env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" \
-    "$COCKPIT_TUI_BIN" poll --ensure </dev/null >/dev/null 2>&1
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$AVT" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>&1
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$WKE" ] &&
     ! pgrep -P "$WKSRV" -f " poll$" >/dev/null'
 # Three round trips after the job is gone: tmux has handled its exit by then (#493).
@@ -28170,30 +28143,16 @@ is "#2255: ...but a step message a poller before #2255 left stays" "yes|$WKST" \
 av_tm set-option -gu @cockpit_poll_err
 av_tm set-option -gu @cockpit_poll_dir_7
 # #2112: no row here starts a poller from a board with no poll verb, none at its path, or one
-# below TUI_MIN, as lib/hook.sh's start did. The start is cockpit-tui's own now: it runs inside
-# "$COCKPIT_TUI_BIN" state sweep or poll --ensure, and tui/src/poll.rs's start spawns that same
-# path's poll, so the board it starts is the one that has just run the start, poll verb and all.
-# mark_agentview runs the board itself, so these three cases come back on its path, in the lib
-# that fails to load block: a board with no poll verb, none at its path, and one below TUI_MIN,
-# each said on the client in tui_failed's words, and a board from before --ensure beside them.
+# below TUI_MIN, as lib/hook.sh's start did. The start is cockpit-tui's own: it runs inside
+# "$COCKPIT_TUI_BIN" state sweep or the hook that took the agent view's relay, and
+# tui/src/poll.rs's start spawns that same path's poll, so the board it starts is the one that has
+# just run the start, poll verb and all.
 av_tm set-option -gu @cockpit_poll_err
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop wk_unmode wk_panes
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC WKSRV
 fi
-
-echo "== poller: lib/hook.sh's copies of the poller's take-back texts are poll.rs's (#2255) =="
-# The empty option's test and the take-back have one shell copy in lib/hook.sh, which the scrub's
-# note writes beside the poller, pinned here to tui/src/poll.rs as the hook ABI is pinned. A const
-# is read with its pub(crate) too, as the own part reuses EMPTY and ERR_UNSET from poll.rs. The
-# poller's start, its slots and its messages are poll.rs's alone (#2112), so no shell copy of
-# E_CLAIM, E_SAY, KEY_CLASH or a slot's name is left to pin.
-pin_rs() { sed -n "s/^\(pub(crate) \)\{0,1\}const $1: &str = \"\(.*\)\";\$/\2/p" "$DIR/tui/src/poll.rs"; }
-is "#2255: lib/hook.sh's POLL_ERR_EMPTY and POLL_ERR_UNSET are poll.rs's" \
-   "$(pin_rs EMPTY)|$(pin_rs ERR_UNSET)|" \
-   "$(. "$DIR/scripts/lib/hook.sh" && printf '%s|%s|' "$POLL_ERR_EMPTY" "$POLL_ERR_UNSET")"
-unset -f pin_rs
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
 # An agent-view worker's turn ends with Stop, whose agent-state sub-reconcile runs the wake plugin.
@@ -33061,7 +33020,7 @@ is "a TeammateIdle wake writes no own part: the agent view mark and a stale @coc
 # marks the pane unseen. With it off, the next prompt takes that message back and unsets the mark.
 ssperr=$(tmux show-option -gqv @cockpit_poll_err)
 tmux set-option -gu @cockpit_poll_err \; set-option -pu -t "$SSP" @cockpit_cfg_unseen
-ssmsg=$(. "$DIR/scripts/lib/hook.sh" && printf '%s' "$SCRUB_MSG")
+ssmsg=$(sed -n '/^pub const SCRUB_MSG/{n;s/^ *"\(.*\)";$/\1/p;}' "$DIR/tui/src/panestate.rs")
 printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}\n' $SSU1 |
     env -u CLAUDE_CONFIG_DIR HOME="$SSH" TMUX="$SSTM" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
     "$DIR/scripts/agent-state" session "$SSP" >/dev/null 2>&1
@@ -33842,12 +33801,10 @@ SBP=$("$TMUX_REAL" -L "$SB" list-panes -t t -F '#{pane_id}')
 SBQ=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec -a claude sleep 300')
 SBX=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec sleep 300')
 sbst() {                      # <verb> <payload> [pane]: one hook, its payload on stdin
-    # A Stop's sub-reconcile and a SessionEnd's sub-end are the pane's own hooks, which read the
-    # pane from TMUX_PANE (#2112). So is notify, whose argument names nothing: it is always SBP's.
-    local e=(env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0")
-    case $1 in sub-reconcile|sub-end) e+=(TMUX_PANE="${3:-$SBP}") ;; notify) e+=(TMUX_PANE="$SBP") ;; esac
+    # Each hook reads its pane from TMUX_PANE (#2112), and a second argument names nothing.
     printf '%s\n' "$2" 2> "${SBCFG%/*}/writer.err" |
-        "${e[@]}" "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
+        env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0" TMUX_PANE="${3:-$SBP}" \
+        "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
 sbn() { "$TMUX_REAL" -L "$SB" show-option -pqv -t "${1:-$SBP}" @cockpit_subs; }
 sbo() { "$TMUX_REAL" -L "$SB" display-message -p -t "$SBP" "#{$1}"; }
 sbstop() {                    # <tasks json> [assistant text]: a Stop payload
@@ -33898,7 +33855,9 @@ is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
 # #2112: notify takes its pane from TMUX_PANE alone, as the sub verbs do, and an argument that
 # names another pane names nothing: SBP's relayed ask writes needs-input there, and SBQ keeps running.
 sbst session "$SBU"; "$TMUX_REAL" -L "$SB" set -p -t "$SBQ" @panestate running
-sbst notify '{"hook_event_name":"Notification","notification_type":"agent_needs_input"}' "$SBQ"
+printf '%s\n' '{"hook_event_name":"Notification","notification_type":"agent_needs_input"}' |
+    env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0" TMUX_PANE="$SBP" \
+    "$DIR/scripts/agent-state" notify "$SBQ" >/dev/null 2>&1
 is "#2112: notify writes on TMUX_PANE's pane, and an argument naming another pane names nothing" \
     "needs-input|running" \
     "$(sbo @panestate)|$("$TMUX_REAL" -L "$SB" display-message -p -t "$SBQ" '#{@panestate}')"
@@ -35692,7 +35651,7 @@ cqhook() {
     local e=(env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX)
     [ -z "${4:-}" ] || e+=("CLAUDE_CONFIG_DIR=$4")
     [ -z "${5:-}" ] || e+=("TMUX=$5")
-    "${e[@]}" TMUX_PANE="$2" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" "$1" "$2" \
+    "${e[@]}" TMUX_PANE="$2" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" "$1" \
         < "$3" >/dev/null 2>&1
 }
 cqA() { cqhook error "$CQP" "$CQD/fail.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
@@ -38789,16 +38748,19 @@ pd_polls() { polls_on "$PDS" /proc/[0-9]*; }   # live poller processes on this b
 av_wait '[ "$(pd_polls)" = 0 ]'
 is "the pollers leave with their server" "0" "$(pd_polls)"
 rm -rf "$PD"
-# A cut option name in mark_agentview's list (#1450): tmux ends the list at it, and the next
-# hook runs the list again only while the pane's @cockpit_cfg differs from its dir, so
-# @cockpit_cfg goes last. The clock (#736) is armed at each call J of that one tmux call, from a
-# shim that knows its argv. No poller starts (COCKPIT_NO_AUTOSTART).
+# A cut option name in the agent view's relay (#1450, #2112): the hook's one call carries -q on
+# each set of the view part, so a cut name drops that set alone, and the next relay writes the dir
+# and the flag again, as the view part writes them every time. The clock (#736) is armed at each
+# call J of that one tmux call, from a shim that knows its argv. The relay is agent_needs_input,
+# whose one call holds the view part, needs-input's guard, the formats and the sums, so the walk
+# cuts the whole relayed needs-input call, about 1200 points, each run twice. No poller starts
+# (COCKPIT_NO_AUTOSTART).
 KCS="cockpit-pdcut-$$"; SOCKS="$SOCKS $KCS"; KCD=$(mktmpd); mkdir -p "$KCD/bin" "$KCD/w"
 kc_tm() { "$TMUX_REAL" -L "$KCS" "$@"; }
 cut_server "$KCD" "$KCS" -d -s t -x 80 -y 24 -c "$KCD/w" 'exec -a claude sleep 300'; kcr=$?
-if [ "$kcr" = 2 ]; then skip_ "mark_agentview under a format cut ($CUT_WHY)"
+if [ "$kcr" = 2 ]; then skip_ "the agent view's relay under a format cut ($CUT_WHY)"
 elif [ "$kcr" != 0 ]; then
-    bad "mark_agentview's cut server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+    bad "the relay's cut server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
 else
 KCP=$(kc_tm display -p -t t: '#{pane_id}')
 kc_tm set -g @cockpit_agents_glob '|claude|'
@@ -38810,7 +38772,7 @@ kc_tm set -g @cockpit_agents_glob '|claude|'
   printf '%s "$@"; rc=$?\n%s 0\nexit $rc\n' "$(tq "$TMUX_REAL")" "$(tq "$KCD/cutarm")"
 } > "$KCD/bin/tmux"
 chmod +x "$KCD/bin/tmux"
-kc_hook() {                   # [J]: a relayed agent_needs_input, mark_agentview's list armed at J
+kc_hook() {                   # [J]: a relayed agent_needs_input, the hook's call armed at J
     [ -z "${1:-}" ] || printf '%s\n' "$1" > "$KCD/cutj"
     printf '{"notification_type":"agent_needs_input","message":"m"}' \
         | env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB COCKPIT_NO_AUTOSTART=1 \
@@ -38829,11 +38791,11 @@ for j in $(seq 1 $((KCN + 1))); do
     kc_hook
     g=$(kc_cfg); [ "$g" = "$KCD/cfg|1" ] || { kcm=$((kcm + 1)); [ -n "$kc1" ] || kc1="J=$j [$g]"; }
 done
-is "a mark_agentview cut at any call of its list leaves the dir and the flag after the next hook" \
+is "a relay cut at any call of its list leaves the dir and the flag after the next hook" \
     "0" "$kcm${kc1:+, first $kc1 of $KCN calls}"
 case $kck in
-    " J="*) ok "the clock cuts mark_agentview's list: some J leaves one unset till the next hook" ;;
-    *) bad "the clock cuts mark_agentview's list: some J leaves one unset till the next hook" \
+    " J="*) ok "the clock cuts the relay's list: some J leaves one unset till the next hook" ;;
+    *) bad "the clock cuts the relay's list: some J leaves one unset till the next hook" \
            "kept at one J or more" "kept at none of $KCN calls" ;;
 esac
 fi
@@ -38851,10 +38813,11 @@ pe_hook() {                   # pe_hook [env...]: a failed tool, so its own sess
         COCKPIT_NO_AUTOSTART=1 "$DIR/scripts/agent-state" error >/dev/null 2>&1
 }
 pe_cfg() { "$TMUX_REAL" -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg; }
-pe_mark() {                   # pe_mark [env...]: mark_agentview for the pane, which starts no poller
-    env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" TMUX_PANE="$PEP" COCKPIT_NO_AUTOSTART=1 \
-        bash -c '. "$1/scripts/lib/hook.sh"; mark_agentview "$2"' _ "$DIR" "$PEP" \
-        </dev/null >/dev/null 2>&1
+pe_view() {                   # pe_view [env...]: the agent view's relayed agent_completed, which
+    # writes the view part and starts no poller (#174, #2112)
+    printf '%s\n' '{"session_id":"s1","notification_type":"agent_completed"}' |
+        env -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PES,0,0" TMUX_PANE="$PEP" \
+        COCKPIT_NO_AUTOSTART=1 "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 pe_hook CLAUDE_CONFIG_DIR="$PE/b c"
 is "a foreground hook with a dir records it, and the server notes a dir is in use" "$PE/b c|1" \
@@ -38876,7 +38839,7 @@ pe_slot() {                   # pe_slot <cfg> <poll_err>: each empty is unset
     if [ -n "$2" ]; then "$TMUX_REAL" -L "$PES" set-option -g @cockpit_poll_err "$2"
     else "$TMUX_REAL" -L "$PES" set-option -gu @cockpit_poll_err; fi
 }
-for pesite in pe_hook pe_mark; do
+for pesite in pe_hook pe_view; do
     "$TMUX_REAL" -L "$PES" set-option -pu -t "$PEP" @cockpit_cfg
     $pesite CLAUDE_CONFIG_DIR="$PE/c;"
     is "$pesite: a dir ending in ; is recorded whole" "$PE/c;" "$(pe_cfg)"
@@ -38935,19 +38898,19 @@ for pesite in pe_hook pe_mark; do
     $pesite CLAUDE_CONFIG_DIR="$PE/d" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
     is "$pesite: ...and so does one that sees a dir (#1601)" "$PE/d|" "$(pe_cfg)|$(pe_unseen)"
 done
-# #1996: mark_agentview writes the mark again when its value names the other cause, though the
+# #1996: the view part writes the mark again when its value names the other cause, though the
 # pane's dir did not change: a pane marked bad, its dir unset, that the scrub then hides is 1.
 "$TMUX_REAL" -L "$PES" set-option -p -t "$PEP" @cockpit_cfg_unseen bad \; \
     set-option -pu -t "$PEP" @cockpit_cfg \; set-option -gu @cockpit_poll_err
-pe_mark CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
-is "#1996: pe_mark: a pane marked bad that the scrub then hides is marked 1" "|1" \
+pe_view CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
+is "#1996: pe_view: a pane marked bad that the scrub then hides is marked 1" "|1" \
    "$(pe_cfg)|$(pe_unseen)"
-# #2112: the control class is the C locale's whatever the hook's locale (cfg_unrecordable). Under
+# #2112: the control class is the C locale's whatever the hook's locale (Own::from_env). Under
 # C.UTF-8, whose class holds C1, a dir holding U+0085 is recorded and the pane not marked. The
 # reads take -u, so tmux prints the dir's bytes rather than a stand-in for them.
 if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     PEC1="$PE/c"$'\xc2\x85'"x"
-    for pesite in pe_hook pe_mark; do
+    for pesite in pe_hook pe_view; do
         "$TMUX_REAL" -L "$PES" set-option -pu -t "$PEP" @cockpit_cfg \; \
             set-option -pu -t "$PEP" @cockpit_cfg_unseen \; set-option -gu @cockpit_poll_err
         $pesite LC_ALL=C.UTF-8 CLAUDE_CONFIG_DIR="$PEC1"
@@ -38955,21 +38918,12 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
            "$PEC1||" "$("$TMUX_REAL" -u -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg)|$(pe_unseen)|$(pe_err)"
     done
 else
-    for pesite in pe_hook pe_mark; do
+    for pesite in pe_hook pe_view; do
         skip_ "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112): no C.UTF-8 locale"
     done
 fi
 "$TMUX_REAL" -L "$PES" kill-server
 rm -rf "$PE"
-fi
-# #2404: cfg_unrecordable sets LC_ALL=C as a local, so the caller's locale is back once it returns:
-# under C.UTF-8 a two-byte é still matches one ?. It needs no tmux, so it runs without one too.
-if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
-    is "#2404: after cfg_unrecordable the caller's C.UTF-8 is back: a two-byte é still matches as one character" "1|one" \
-       "$(export LC_ALL=C.UTF-8; . "$DIR/scripts/lib/hook.sh" && { cfg_unrecordable "/d/"$'\xc3\xa9'; r=$?
-          s=$'\xc3\xa9'; case $s in ?) w='one' ;; *) w='more' ;; esac; printf '%s|%s' "$r" "$w"; })"
-else
-    skip_ "#2404: after cfg_unrecordable the caller's C.UTF-8 is back: a two-byte é still matches as one character: no C.UTF-8 locale"
 fi
 
 echo "== poller: with no config dir anywhere, a sweep reads no pane's dir (#194) =="
@@ -39015,8 +38969,9 @@ fi
 # #2112: the start spawns the board by the plugin's path, COCKPIT_TUI_BIN, and not by the running
 # file. A make tui moves a new board over the old one while a board runs, and the running one's
 # /proc/self/exe then reads "<path> (deleted)". The tmux here moves a fresh copy over the board at
-# its first call, the slot read, so the start comes after the move. No poller runs: the recorder
-# runs no run-shell.
+# its first call, the hook's read, so the start comes after the move. The start is the hook's,
+# after the agent view's relayed agent_completed (#174). No poller runs: the recorder runs no
+# run-shell.
 PFB="$PF/b d/cockpit-tui"; mkdir -p "$PF/b d" "$PF/mv"; cp "$COCKPIT_TUI_BIN" "$PFB"
 cat > "$PF/mv/tmux" <<PFMEOF
 #!/bin/sh
@@ -39026,19 +38981,34 @@ PFMEOF
 chmod +x "$PF/mv/tmux"
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_cfg_any \; set -gu @cockpit_poll_pid
 PFP=$("$TMUX_REAL" -L "$PFS" list-panes -t t -F '#{pane_id}')
+PFREL='{"session_id":"s1","notification_type":"agent_completed"}' PFABI=$("$COCKPIT_TUI_BIN" hook --abi)
+pf_relay() {                  # <board> [env...]: a relayed agent_completed through that board's hook
+    local b=$1; shift
+    printf '%s\n' "$PFREL" | env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PFS,0,0" \
+        TMUX_PANE="$PFP" "$@" "$b" hook --abi "$PFABI" notify >/dev/null
+}
 : > "$PFLOG"
-env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" COCKPIT_TUI_BIN="$PFB" \
-    PATH="$PF/mv:$PATH" "$PFB" poll --ensure </dev/null >/dev/null 2>&1
+pf_relay "$PFB" COCKPIT_TUI_BIN="$PFB" PATH="$PF/mv:$PATH" 2>/dev/null
 is "#2112: a start after a new board moved over the running one spawns the plugin's path" "yes|1" \
    "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFB' poll" \
        "$PFLOG")"
-# ...and with COCKPIT_TUI_BIN empty the start has no board to run: it says so and starts nothing.
+# ...and with COCKPIT_TUI_BIN empty the start has no board to run: the hook verb fails with why,
+# which hook_run says on the client, and starts nothing.
 : > "$PFLOG"
-env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" COCKPIT_TUI_BIN= \
-    PATH="$PF/rec:$PATH" "$PFB" poll --ensure </dev/null >/dev/null 2>"$PF/nobin.err"
-is "#2112: ...and with COCKPIT_TUI_BIN empty the start says so and starts nothing" "0|1" \
-   "$(grep -c 'run-shell' "$PFLOG")|$(grep -cxF \
-       'cockpit-tui poll: cannot start a poller: COCKPIT_TUI_BIN names no board' "$PF/nobin.err")"
+pf_relay "$PFB" COCKPIT_TUI_BIN= PATH="$PF/rec:$PATH" 2>"$PF/nobin.err"; pfrc=$?
+is "#2112: ...and with COCKPIT_TUI_BIN empty the hook verb fails, says why and starts nothing" "1|0|1" \
+   "$pfrc|$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
+       "cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: COCKPIT_TUI_BIN names no board" \
+       "$PF/nobin.err")"
+# The sweep shares the start and keeps its own words: with COCKPIT_TUI_BIN empty it starts nothing
+# and says so on stderr, as #2423 made it, and goes on.
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" COCKPIT_TUI_BIN= PATH="$PF/rec:$PATH" \
+    "$PFB" state sweep </dev/null >/dev/null 2>"$PF/nobin-sweep.err"
+is "#2112: a sweep with COCKPIT_TUI_BIN empty starts nothing and says so on stderr in its own words" "0|1" \
+   "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
+       'cockpit-tui poll: cannot start a poller: COCKPIT_TUI_BIN names no board' "$PF/nobin-sweep.err")"
 # #2112: a read of the start's that tmux fails is said on stderr, and the start stops there: no
 # empty value takes its place (check 3). This tmux fails each call that PF_FAIL, a glob, matches.
 mkdir -p "$PF/fail"
@@ -39074,19 +39044,54 @@ is "#2112: ...and so does a read of the dir slots that tmux fails" \
    "1|cockpit-tui poll: cannot read the dir slots|$$" "$(pf_fail '*show-options -g' state sweep)|$(pf99)"
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid_99 \; set -gu @cockpit_poll_dir_99 \; \
     set -gu @cockpit_cfg_any
-is "#2112: poll --ensure with a slot read that tmux fails starts nothing and says why" \
-   "0|cockpit-tui poll: cannot read @cockpit_poll_pid" \
-   "$(pf_fail '*show-options -gq -F *@cockpit_poll_pid' poll --ensure)"
+# #2112, C2 of S3h-2: the relay's start reads the slot after the state call, and for a config dir
+# that dir's option. Each read tmux fails is the hook verb's error, said on the client through
+# hook_run with the hook's words, and the pane keeps the state the call wrote. poll --ensure
+# exited 0 there and said it on stderr alone. No poller start (run-shell -b) is made.
+# The four fields: the poller starts (run-shell -b), the client lines that say the hook exited 1
+# on that read, the pane's state, and agent-state's own exit, 0 as for every fault of a hook verb
+# (lib/tui.sh's hook_run).
+pf_said() {                   # <glob> <option> [env...]: <poller starts>|<client lines>|<state>|<exit>
+    local rc g=$1 o=$2
+    shift 2
+    "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
+    : > "$PFLOG"
+    printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
+        env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
+        PF_FAIL="$g" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
+    rc=${PIPESTATUS[1]}
+    printf '%s|%s|%s|%s' "$(grep -c '^-u run-shell -b ' "$PFLOG")" "$(grep -cF \
+        "tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot read $o" \
+        "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" "$rc"
+}
+is "#2112: a relay whose slot read tmux fails starts nothing, writes its state and says why on the client" \
+   "0|1|needs-input|0" "$(pf_said '*show-options -gq -F *@cockpit_poll_pid' @cockpit_poll_pid)"
 PFKE=$(printf '%s' "$PF/e" | cksum | cut -d' ' -f1)
-is "#2112: ...and one whose dir option read tmux fails starts nothing and publishes nothing" \
-   "0|cockpit-tui poll: cannot read @cockpit_poll_dir_$PFKE|" \
-   "$(pf_fail '*show-options -gq -F *@cockpit_poll_dir_*' poll --ensure "$PF/e")|$(
+is "#2112: ...and one whose dir option read tmux fails the same way, and publishes no dir" \
+   "0|1|needs-input|0|" \
+   "$(pf_said '*show-options -gq -F *@cockpit_poll_dir_*' "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
-# A dir with a control character is not polled (Own::from_env's class): poll --ensure takes one
-# from its argument, though no hook records such a dir.
-is "#2112: poll --ensure with a dir that holds a control character starts nothing" "0|" \
-   "$(pf_fail none poll --ensure "$PF/c"$'\001'"x")"
-unset -f pf_fail pf99; unset PFB PFP PFKE
+# A dir with a control character is not recorded, so the pane is the default dir's and the relay
+# starts the default dir's poller, as mark_agentview did (#685).
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
+: > "$PFLOG"
+pf_relay "$COCKPIT_TUI_BIN" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" CLAUDE_CONFIG_DIR="$PF/c"$'\001'"x" \
+    PATH="$PF/rec:$PATH" 2>/dev/null
+is "#2112: a relay from a dir that holds a control character starts the default dir's poller" "1|0" \
+   "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
+# agent-state hands the hook the board's path, which lib/tui.sh resolves from the plugin's own
+# folder and does not export: its hook arm exports it, so the relay's start runs that board. The
+# suite exports COCKPIT_TUI_BIN for every row, so this one runs with it unset, and only
+# agent-state's export can name the board to the start.
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
+: > "$PFLOG"
+printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR \
+    TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" notify \
+    >/dev/null 2>&1
+PFD=$(cd -P "$DIR" && pwd)
+is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
+   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
+unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI PFD pfrc
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi
@@ -39185,7 +39190,7 @@ for rdbad in "newline:"$'\n' "ESC:"$'\e'; do
         set-environment -g PATH "$RD/bin:$AVBIN:$PATH" \; \
         set-environment -g CLAUDE_CONFIG_DIR "$RD/S"
     RDP=$(rd_tm list-panes -t t -F '#{pane_id}'); : > "$RDLOG"
-    # A relayed agent_completed: mark_agentview, and no state of its own on the pane.
+    # A relayed agent_completed: the view part, and no state of its own on the pane.
     printf '{"notification_type":"agent_completed"}' \
         | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART CLAUDE_CONFIG_DIR="$RD/a${rdbad#*:}b" \
             TMUX="$SOCKDIR/$RDS,0,0" TMUX_PANE="$RDP" PATH="$AVREC:$PATH" \
@@ -39589,7 +39594,7 @@ gs_clauses() {                # <file> -> each agent-glob clause's value on the 
     local c
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/agent-state scripts/lib/review-deliver.sh scripts/tmux-jump cockpit.tmux \
+for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump cockpit.tmux \
             examples/full.tmux.conf tui/src/data/sessions.rs tui/src/poll/tick.rs; do
     gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" | wc -l)
     is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
@@ -39631,14 +39636,14 @@ gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
     for f in tui/src/poll/tick.rs scripts/lib/statusbar.conf \
-             scripts/agent-state scripts/lib/review-deliver.sh \
+             scripts/lib/review-deliver.sh \
              scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
         while IFS= read -r c; do
             gs display -p -t "$GS_RC" "#{?${c//pane_current_command/@gs_empty},1,0}"
         done < <(grep -oE "$GS_RE" "$DIR/$f")
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
-is "an empty name is no agent at any site: every clause, 10 of them, says 0" "0:10 " "$(gs_empty)"
+is "an empty name is no agent at any site: every clause, 9 of them, says 0" "0:9 " "$(gs_empty)"
 gs kill-server >/dev/null 2>&1
 unset -f gs gs_typed gs_each gs_clauses gs_agree gs_empty
 unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
@@ -40517,7 +40522,7 @@ ieend() {                     # the mod's line at a main turn's answer
 }
 iehook() {                    # <request> <payload>: one settings hook of the pane, its payload on stdin
     printf '%s\n' "$2" | TMUX="$SOCKDIR/$IE,0,0" TMUX_PANE="$IEP" "$DIR/scripts/agent-state" "$1" \
-        "$IEP" >/dev/null 2>&1
+        >/dev/null 2>&1
 }
 ieclear() {                   # a running pane with no ask and no mark
     local o

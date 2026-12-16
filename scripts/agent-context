@@ -144,7 +144,7 @@ if [ -n "$pct" ]; then
     # change, so no redraw walks the windows; written only when the sum moves.
     # Each test reads 1 only for an equal compare read whole (#713): tmux 3.7+ cuts a
     # format past 100 ms to "", which must write, not skip. The cells are tested again
-    # after a write, as agent-state's put does; the gauge is a literal, never cut.
+    # after a write, as put in tui/src/panestate.rs does; the gauge is a literal, never cut.
     # The allowance has its own test, last in the call, so a minute's new stamp
     # rewrites only it.
     cells='#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}'

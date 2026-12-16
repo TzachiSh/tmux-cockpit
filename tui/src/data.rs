@@ -1995,7 +1995,7 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
 
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (FIELDS' 23), says they saw no config dir, so
 /// the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a control
-/// character (lib/hook.sh's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
+/// character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
 /// [`session_cfg`]'s.
 fn cfg_unseen(mark: &str) -> bool {
     matches!(mark, "1" | "bad")

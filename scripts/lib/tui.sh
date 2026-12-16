@@ -207,10 +207,9 @@ stale_fix() {
 # the verb a caller gives it is new (tui/src/fleet.rs, #2087), or "cockpit-tui: workdir [--source]
 # needs one pane id like %3", the whole line, when workdir has no --set (#2118), or layout's usage
 # when layout has no every (#2255), or state's usage, the whole line, when state has no request
-# (#2112), or poll's usage, the whole line, when poll has no --ensure (#2112). Exit 2 alone is
-# not enough: pick also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it,
-# then ask here; hook_run, agent-state's account arms and dir, and tui_failed hand what they read
-# in on /dev/stdin, by a here-string.
+# (#2112). Exit 2 alone is not enough: pick also exits 2 when stdout is gone. Wrappers capture
+# stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir, and
+# tui_failed hand what they read in on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
 # a current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set,
@@ -219,9 +218,8 @@ stale_fix() {
 # with usage. So does state's: its caller, agent-state's request, gives state <verb> %N for a
 # verb a current board takes, which it never answers with usage, and the current board's usage line
 # names each verb, so the two lines match only an older board: one with recount and sweep alone, and
-# one with running alone. So does poll's: its caller, mark_agentview, gives poll
-# --ensure, which a current board never answers with usage, and the current board's usage line
-# names --ensure. A board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
+# one with running alone. A board below TUI_MIN runs no verb to answer: tui_check refuses it first
+# (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
@@ -233,7 +231,6 @@ tui_stale() {
             "usage: cockpit-tui layout save "*) return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ]") return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running %N") return 0 ;;
-            "usage: cockpit-tui poll [--once]") return 0 ;;
         esac
     done < "$2"
     return 1
@@ -242,7 +239,7 @@ tui_stale() {
 # with ERR on its stderr, in REPLY, for hook_fault. stale_fix's line for an answer tui_stale reads
 # as a board older than the plugin, and for a board tui_state refuses. Otherwise "cockpit-tui VERB
 # exited RC", with ERR's first line after it when there is one (err_line). agent-state's state
-# verbs and mark_agentview say it (#2112).
+# verbs say it (#2112).
 tui_failed() {
     if ! tui_stale "$1" /dev/stdin <<< "$3" && tui_state; then
         err_line "$3"

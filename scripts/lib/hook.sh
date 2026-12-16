@@ -89,36 +89,6 @@ json_str() {                  # <key>
 # so a run with a pane is a pane session's whatever CLAUDE_JOB_DIR says.
 job_worker() { [ -n "${CLAUDE_JOB_DIR-}" ] && [ -z "${TMUX_PANE-}" ]; }
 
-# <dir> holds a control character, so it is neither recorded on a pane (cfg_arg) nor polled
-# (tui/src/poll.rs's start).
-# The class is the C locale's, bytes 0x00-0x1F and 0x7F, whatever the user's
-# locale: a UTF-8 one adds C1 and U+2028/9. cockpit-tui's own part reads the same bytes
-# (panestate's Own::from_env, #2112).
-cfg_unrecordable() {          # <dir>
-    local LC_ALL=C
-    case $1 in *[[:cntrl:]]*) return 0 ;; esac
-    return 1
-}
-
-# The config dir as a tmux argument to record on a pane, or 1 when it cannot be one. A control
-# character would split the sweep's list-panes rows and PANE_FMT's tab-separated ones, so such
-# a dir is not recorded (the poller's start refuses it too): its pane is left on none, the default
-# dir's, which the default poller serves (#685). tmux reads an argument that ends in ; as a
-# separator: a trailing ; goes as \;, which tmux reads back as ; (#194), by lib/fmt.sh's
-# cockpit_key_arg (#1795). fmt.sh is loaded only when the caller has not: agent-state has, so a
-# hook pays one builtin test and no second load, and hook.sh loaded alone still has it.
-cfg_arg() {                   # <dir>
-    ! cfg_unrecordable "$1" || return 1
-    # shellcheck source=fmt.sh
-    declare -F cockpit_key_arg >/dev/null || . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1
-    cockpit_key_arg "$1"
-}
-CFG_BAD="a config dir with a control character is not used: its pane is polled on the default dir"
-# The pane mark @cockpit_cfg_unseen names why the hooks could not record a pane's dir: CFG_BAD_MARK
-# for such a dir, SCRUB_MARK when the scrub hid it (#1996). The board reads either as not known
-# (#1601), and the sweep takes back each cause's message only once no pane holds its value.
-CFG_BAD_MARK=bad
-
 # Claude Code's subprocess env scrub takes CLAUDE_CONFIG_DIR and XDG_STATE_HOME out of its hooks'
 # env (#1429, #1438), so the hook then reads its pane as the default dir's, and scrub_state below
 # takes the state folder from the tmux server. On is what Claude Code 2.1.331 reads as on: 1,
@@ -130,9 +100,6 @@ scrub_on() {
     case $v in 1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;; esac
     return 1
 }
-SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
-SCRUB_MSG="$SCRUB_MSG panes are polled on the default dir"
-SCRUB_MARK=1
 
 # The state folder under the scrub (#1622): the hook's own XDG_STATE_HOME is gone, so it takes
 # the tmux server's global one, the folder a board started there reads (#1619's E4a). Only the
@@ -156,97 +123,3 @@ EOF
 # shellcheck disable=SC2034  # read by review-gate
 SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
 SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"
-
-# @cockpit_poll_err's one take-back (#1978). poll_err_is sets REPLY to a format that reads 1 while
-# the option holds exactly <message>, and the take-back, POLL_ERR_UNSET under if-shell -F, unsets
-# the option only then: a writer takes back its own message and never another's. The server
-# compares, so a message written since the caller looked stays. Each message is one of ours, with
-# no , # or }, which a format would read.
-POLL_ERR_UNSET='set-option -gu @cockpit_poll_err'
-poll_err_is() { REPLY="#{==:#{@cockpit_poll_err},$1}"; }    # <message>
-# The empty slot: a format that reads 1 while @cockpit_poll_err holds nothing, so a write under it
-# replaces no other writer's message. The scrub writes under it, and so does the poller's put-back
-# of a read error (#1997). poll_err_write sets REPLY to that write, the tmux command that sets
-# <message>, one of ours with no ' in it.
-POLL_ERR_EMPTY='#{?#{@cockpit_poll_err},0,1}'
-poll_err_write() { REPLY="set-option -g @cockpit_poll_err '$1'"; }    # <message>
-
-# What this hook does to @cockpit_poll_err for the scrub: SCRUB_IF, a format that reads 1 when
-# the write is due, and SCRUB_DO, the write, for if-shell -F. The scrub on and no dir seen: the
-# message, only into an empty slot, so it replaces no other. Else that message is taken back, and
-# only that one. The slot is global, so a hook in any pane may take it back. SCRUB_UNSEEN,
-# SCRUB_MARK when the scrub hid this hook's dir and empty otherwise, is the pane's
-# @cockpit_cfg_unseen, as CFG_BAD_MARK is for a dir cfg_arg refuses: the board then names no
-# account for the pane, its dir not known to be the default (#1601).
-scrub_note() {
-    if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && scrub_on; then
-        SCRUB_UNSEEN=$SCRUB_MARK
-        SCRUB_IF=$POLL_ERR_EMPTY
-        poll_err_write "$SCRUB_MSG"; SCRUB_DO=$REPLY
-    else
-        SCRUB_UNSEEN=""
-        poll_err_is "$SCRUB_MSG"; SCRUB_IF=$REPLY
-        SCRUB_DO=$POLL_ERR_UNSET
-    fi
-}
-
-# <pane> shows an agent view (#174): its turn runs in a background worker that reports no
-# state of its own, so the poller owns the pane's @panestate from here on. Marks the
-# pane and makes sure one poller runs on this server for its dir, by cockpit-tui poll --ensure
-# (tui/src/poll.rs), whose start is detached (run-shell -b), so the hook never waits for the poller.
-# A board that cannot start it is said on the hook's client, as agent-state's sweep says its
-# board (tui_failed), and returns 1. agent-state goes on with the notification either way.
-mark_agentview() {            # <pane>
-    local info view fg every scrub unseen cfg err rc arg="" bad="" dir=${CLAUDE_CONFIG_DIR:-}
-    # A dir cfg_arg refuses is not used: the pane is the default dir's, and that poller starts.
-    [ -z "$dir" ] || arg=$(cfg_arg "$dir") || { bad=1; dir=""; }
-    scrub_note
-    info="#{@cockpit_agentview}|#{@cockpit_fg}|#{@cockpit_bg_poll}"
-    info="$info|$SCRUB_IF|#{@cockpit_cfg_unseen}|#{@cockpit_cfg}"
-    info=$(tmux display-message -p -t "$1" "$info" 2>/dev/null) || return 0
-    view=${info%%|*}; info=${info#*|}; fg=${info%%|*}; info=${info#*|}
-    every=${info%%|*}; info=${info#*|}
-    scrub=${info%%|*}; info=${info#*|}; unseen=${info%%|*}; cfg=${info#*|}
-    [ "$every" = off ] && return 0
-    [ "$view" = 1 ] || tmux set-option -p -t "$1" @cockpit_agentview 1 2>/dev/null
-    # The agent view relays for this pane: it shows jobs now, whatever session ran in it before.
-    [ -z "$fg" ] || tmux set-option -pu -t "$1" @cockpit_fg 2>/dev/null
-    # The config dir this pane's claude uses, and the mark that it is not known (#1601), written
-    # only when either changed (#194). One that cannot be recorded leaves the pane on none, marks
-    # it, and says so. The pane's dir goes last: a cut option name ends the list there (#1450),
-    # and the next hook runs it again only while the pane's dir or mark differs.
-    if [ -n "$bad" ]; then
-        tmux set-option -p -t "$1" @cockpit_cfg_unseen "$CFG_BAD_MARK" \; \
-            set-option -pu -t "$1" @cockpit_cfg \; \
-            set-option -g @cockpit_poll_err "$CFG_BAD" 2>/dev/null
-    elif [ "$cfg" != "$dir" ] || [ "$unseen" != "$SCRUB_UNSEEN" ]; then
-        if [ -n "$SCRUB_UNSEEN" ]; then
-            tmux set-option -p -t "$1" @cockpit_cfg_unseen "$SCRUB_UNSEEN" \; \
-                set-option -pqu -t "$1" @cockpit_cfg 2>/dev/null
-        elif [ -z "$dir" ]; then
-            tmux set-option -pqu -t "$1" @cockpit_cfg_unseen \; \
-                set-option -pqu -t "$1" @cockpit_cfg 2>/dev/null
-        else
-            tmux set-option -g @cockpit_cfg_any 1 \; \
-                set-option -pqu -t "$1" @cockpit_cfg_unseen \; \
-                set-option -p -t "$1" @cockpit_cfg "$arg" 2>/dev/null
-        fi
-    fi
-    # The scrub's message (#1429): a call only when the read said the write is due, and the
-    # server tests it again.
-    [ "$scrub" != 1 ] || tmux if-shell -F -t "$1" "$SCRUB_IF" "$SCRUB_DO" 2>/dev/null
-    # The start reads the dir's slot, and COCKPIT_NO_AUTOSTART in this hook's env stops it (#1111).
-    # It runs the board by COCKPIT_TUI_BIN, lib/tui.sh's path, which lib/tui.sh does not export.
-    # agent-state's launch gate has loaded lib/tui.sh before its one call of this.
-    export COCKPIT_TUI_BIN
-    # A current board's --ensure exits 0, a fault too, which it says on stderr. Any other exit is a
-    # board's that started nothing, such as one from before --ensure, which answers with its usage
-    # and 2 (tui_stale). Its stderr goes on to the hook's either way, as before.
-    err=$("$COCKPIT_TUI_BIN" poll --ensure "$dir" 2>&1 >/dev/null)
-    rc=$?
-    [ -z "$err" ] || printf '%s\n' "$err" >&2
-    [ "$rc" = 0 ] && return 0
-    tui_failed "$rc" "poll --ensure" "$err"
-    hook_fault "agent-state notify: $REPLY"
-    return 1
-}

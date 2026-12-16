@@ -73,7 +73,7 @@ timer.
 | `Stop` | `sub-reconcile` — in a tmux pane its pane-state plugin writes `done`, with the pane's own part and auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow: then no state changes (see [Background work](#background-work)). Either way `@cockpit_subs` takes the subagent count and `@cockpit_bg` the count of all four (see [Subagent count](#subagent-count), #2112). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log; an agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
 | `Stop` (2nd) | `review-gate` — flags `◆` when the finished diff is unreviewed, and leaves it as it is on a `Stop` paused on background work (see [Background work](#background-work)); hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once); caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
 | `StopFailure` | `error` — a turn killed by an API error fires this, **not** `Stop`; unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and in the same tmux call auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
-| `Notification` | `notify` — cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561); with no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` stay in agent-state (#174) |
+| `Notification` | `notify` — cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561); with no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
 | `SessionEnd` | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
@@ -757,8 +757,7 @@ cannot be: its pane is left on the default dir, and the default poller polls it,
 `@cockpit_poll_err` says. The hook also marks that pane `@cockpit_cfg_unseen bad`, so the board
 names no account for it (#1601). A dir that is not UTF-8 cannot be recorded either: cockpit-tui's
 hook refuses it as it refuses a control character, and the pane is marked the same way
-(`tui/src/panestate.rs`, `Own::from_env`). agent-state still records its bytes for the verbs it
-writes itself, a difference tracked in #2401. A UTF-8 locale's wider control class, which adds
+(`tui/src/panestate.rs`, `Own::from_env`, #2401). A UTF-8 locale's wider control class, which adds
 C1 and U+2028/U+2029, does not count: since #2404 a dir holding one of them is recorded and polled
 in any locale, where under a UTF-8 locale it was not. A relayed agent notification starts that
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
@@ -971,78 +970,83 @@ mode with the same function, `switch_mode`.
     or its session's end clears the counts (`ended_unset()`).
   - `own_part()` in `tui/src/panestate.rs`, the unmark guards: a cut leaves the agent view
     mark, or `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd it keeps
-    `@cockpit_fg`, which the poller reads only as set or unset (`tui/src/poll/tick.rs:35`).
-    The poller drops it once the pane runs no agent (`tui/src/poll/tick.rs:207`), and the
-    next session's start writes a new one.
-  - `tui/src/poll.rs:416` and `:620`, the poller slot's claim and release: a
+    `@cockpit_fg`, which the poller reads only as set or unset (`pane_fmt` in
+    `tui/src/poll/tick.rs`). The poller drops it once the pane runs no agent (`Tick::scan`), and
+    the next session's start writes a new one.
+  - `claim` and `Poller::release` in `tui/src/poll.rs`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
-    poller's slot. That poller exits at its next tick (`tui/src/poll/tick.rs:131`), and the next
-    hook starts one if none runs.
-  - `scripts/lib/hook.sh:344`, the stale poller sweep, and `:212` and `:202`, `POLL_ERR_EMPTY`
-    and `poll_err_is`, the empty slot's test and the compare of every take-back of
+    poller's slot. That poller exits at its next tick (`Tick::run`), and the next hook starts one
+    if none runs.
+  - `tui/src/poll.rs`'s `ensure_dirs`, the stale poller sweep, and `EMPTY` and `equals`, the
+    empty slot's test and the compare of every take-back of
     `@cockpit_poll_err`: a cut skips an unset that the next sweep makes, or a scrub message that
     the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
     sets again. A read error taken back so comes back at its poller's next failing tick, through
-    its put-back (`tui/src/poll.rs:383`), which a cut skips until the tick after.
-  - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
-    queued, as its notice says, and lands when the agent stops.
-  - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
-    takes the wrong branch of one press. A cut in the fullscreen key's walk over the
-    session's windows (`:518` and `:522`) leaves some of their borders as they were for that
-    press.
-  - `cockpit.tmux:116`, the sweep sequence: a cut in the bump's value writes an empty value
-    or 0, or leaves the number as it was. That event's sweep still walks
-    (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts on from
-    there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5 at
-    each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
-    option name, or in the `run-shell` command's own expansion, can lose that event's sweep
-    instead, and the counts wait for the next event. The per window test of a sweep
-    (`window_format()` in `tui/src/panestate.rs`) can drop one window from the newest walk, until the next
-    event.
+    its put-back (`err` in `tui/src/poll.rs`), which a cut skips until the tick after.
+  - The paste's `if-shell -F` in `deliver` (`scripts/lib/review-deliver.sh`), paste or queue: a
+    cut reads false, so the review is queued, as its notice says, and lands when the agent stops.
+  - In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar clicks
+    (`MouseUp1Status` and `MouseUp3Status`): a cut takes the wrong branch of one press. A cut in
+    the fullscreen key's walk over the session's windows (its two `#{W:...}` run-shells) leaves
+    some of their borders as they were for that press.
+  - The sweep hooks' `@cockpit_sweep_seq` bump in `cockpit.tmux`, the sweep sequence: a cut in
+    the bump's value writes an empty value or 0, or leaves the number as it was. That event's sweep
+    still walks (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts
+    on from there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5
+    at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
+    option name, or in the `run-shell` command's own expansion, can lose that event's sweep instead,
+    and the counts wait for the next event. The per window test of a sweep (`window_format()` in
+    `tui/src/panestate.rs`) can drop one window from the newest walk, until the next event.
 - The same cut can land on an option's name. tmux expands every `set-option` and
   `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so
   a cut reads it as "" and the command fails (#1450). The error says "ambiguous option" or
   "invalid option" at random, since tmux reads an int it never set (`cmd-set-option.c:237`).
   A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tmux a \; b`
   call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
-  line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So agent-state's
-  last call carries `-q` on each set at the top of its lists, the poller's unbind unsets
-  `@cockpit_job` last, and mark_agentview (`scripts/lib/hook.sh`) sets the pane's `@cockpit_cfg`
-  last. These stay as they are:
-  - `scripts/agent-state:574` and `:554`, the state itself: a cut on `@panestate`'s own name
-    keeps the old state until the pane's next event. The rest of the list still runs.
-  - `scripts/agent-state:159`, put's set, and its copies at `cockpit.tmux:123` and
-    `scripts/agent-context:71`: a cut name drops that put's retest, so a session's or the
+  line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call
+  (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
+  unbind unsets `@cockpit_job` last. These stay as they are:
+  - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
+    `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
+    event. The rest of the list still runs.
+  - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
+    the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
+    `scripts/agent-context`: a cut name drops that put's retest, so a session's or the
     fleet's sum waits for the next event. A window's set sits in an `if` body of its own, so
     its retest still runs.
-  - `scripts/agent-state:141-145`, the stored formats: the stamp is set last, so after a cut
+  - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
     the next call sets them all again. With `-q` a cut would leave one of them missing.
   - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
     after it until the pane's next Stop.
-  - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
-    job bind. A foreground session's screen shows no job marker, so the poller's next tick
-    takes the bind off.
-  - `tui/src/poll.rs:620` and `tui/src/poll/tick.rs:316`, the slot's release and a job's bind:
-    the next claim clears a dead pid, and the next tick compares the bind and sets it again.
-  - `scripts/lib/hook.sh:344` and `:369`: the next sweep or hook runs them again.
-  - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
-  - `scripts/lib/review-deliver.sh:178-180`, the paste: a cut on the spool's name queues the
+  - `own_part_with` in `tui/src/panestate.rs`, the own part's and the view part's list: a cut
+    after the mark keeps the pane's job bind. A foreground session's screen shows no job marker,
+    so the poller's next tick takes the bind off.
+  - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the
+    slot's release and a job's bind: the next claim clears a dead pid, and the next tick compares
+    the bind and sets it again.
+  - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
+    again.
+  - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
+  - `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the spool's name queues the
     review for the agent's next stop, and one on the `sent` mark's name delivers nothing.
     Either way `--deliver` returns 1 with no notice, and the store keeps the comments
-    (`scripts/lib/review-fleet.sh:25` runs `--done` only on 0).
-  - `cockpit.tmux:463-465`, the move key: its block runs each line alone, so a cut set keeps
-    the last move's `@cockpit_move_src`, the menu still opens, and a pick moves that older
-    window. A fix would need a client in its test, and the cut is rare.
-  - `cockpit.tmux:99`, `NO_COLOR` at load: a cut leaves the later slots in colour until the
-    next load.
-  - `cockpit.tmux:355`, `:404`, `:497`, `:517`, `:570-578`, `:620` and `:701`, the keys, the
-    prompts and the load hint: a cut loses one press or prompt, or shows the hint once more.
-  - `tui/src/push.rs:124-129` and `:266-271`, a board's wake listing: a cut leaves that board
-    on its 1 s tick, or a gone board listed until the next board starts.
-  - `tui/src/theme.rs:84`: a cut fails the board's one theme read, and it reads the roles
-    again without the client's theme, so that board draws dark.
-  - `scripts/lib/pane.sh:18` and `tui/src/data.rs:905` read with `-q`, so a cut name reads
-    as empty for that one call.
+    (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
+  - The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src`: it runs each line
+    alone, so a cut set keeps the last move's `@cockpit_move_src`, the menu still opens, and a
+    pick moves that older window. A fix would need a client in its test, and the cut is rare.
+  - The `NO_COLOR` block in `cockpit.tmux`, at load: a cut leaves the later slots in colour until
+    the next load.
+  - In `cockpit.tmux`, the keys, the prompts and the load hint: `prefix b`'s
+    `@cockpit_branch_client`, the board key's `@cockpit_board_client`, the move menu, the full
+    screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
+    `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or shows
+    the hint once more.
+  - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
+    board on its 1 s tick, or a gone board listed until the next board starts.
+  - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
+    roles again without the client's theme, so that board draws dark.
+  - `take_pane_opt` in `scripts/lib/pane.sh` and `panes_named` in `tui/src/data.rs` read with
+    `-q`, so a cut name reads as empty for that one call.
 - `prefix e` sets each window's border at the press. A window made, or moved into the
   session, while full screen is on keeps its border until `prefix e` is pressed twice. A
   window moved out of it keeps its border off, in a session that is not in full screen,
