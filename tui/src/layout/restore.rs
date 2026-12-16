@@ -131,23 +131,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
     let mut started: Vec<(String, String)> = Vec::new();
     for win in &mut windows {
         match win.fate {
-            WindowFate::There { index } => {
-                // the sessions the window's claudes run (`LayoutPane::claude_session`, #2048)
-                let held: Vec<&str> = live
-                    .iter()
-                    .filter(|p| p.session == win.session && p.window == index)
-                    .filter_map(|p| p.claude_session.as_deref())
-                    .collect();
-                for p in &mut win.panes {
-                    if let Run::Claude { id: Some(id), .. } = &p.run
-                        && !held.contains(&id.as_str())
-                    {
-                        p.fate = PaneFate::There {
-                            missing: Some(short(id).to_string()),
-                        };
-                    }
-                }
-            }
+            WindowFate::There { index } => there_fates(win, index, &live),
             WindowFate::Add { .. } => {
                 for p in &mut win.panes {
                     let target = place(&win.session, win.saved_index, p.saved_index);
@@ -157,6 +141,26 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
         }
     }
     Ok(Plan { save: name, windows })
+}
+
+/// The panes of `win`, a window that is there at `index`: one whose Claude Code no live pane of
+/// it runs is `missing`.
+fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
+    // the sessions the window's claudes run (`LayoutPane::claude_session`, #2048)
+    let held: Vec<&str> = live
+        .iter()
+        .filter(|p| p.session == win.session && p.window == index)
+        .filter_map(|p| p.claude_session.as_deref())
+        .collect();
+    for p in &mut win.panes {
+        if let Run::Claude { id: Some(id), .. } = &p.run
+            && !held.contains(&id.as_str())
+        {
+            p.fate = PaneFate::There {
+                missing: Some(short(id).to_string()),
+            };
+        }
+    }
 }
 
 /// Save `save` from `dir`: `latest`, the newest, or a name the folder holds. A name is matched
