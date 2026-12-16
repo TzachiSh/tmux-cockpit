@@ -39033,35 +39033,32 @@ is "#2112: ...and so does a read of the dir slots that tmux fails" \
    "1|cockpit-tui poll: cannot read the dir slots|$$" "$(pf_fail '*show-options -g' state sweep)|$(pf99)"
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid_99 \; set -gu @cockpit_poll_dir_99 \; \
     set -gu @cockpit_cfg_any
-# #2112, C2 of S3h-2: the relay's start reads the slot after the state call. A slot read tmux
-# fails is the hook verb's error, said on the client through hook_run with the hook's words, and
-# the pane keeps the state the call wrote. poll --ensure exited 0 there and said it on stderr
-# alone. No poller start (run-shell -b) is made.
-# The four fields: the poller starts (run-shell -b), the client lines that say the hook exited 1,
-# the pane's state, and agent-state's own exit, 0 as for every fault of a hook verb (lib/tui.sh's
-# hook_run).
-pf_said() {                   # <glob>: <poller starts>|<client lines that say it>|<state>|<exit>
-    local rc
+# #2112, C2 of S3h-2: the relay's start reads the slot after the state call, and for a config dir
+# that dir's option. Each read tmux fails is the hook verb's error, said on the client through
+# hook_run with the hook's words, and the pane keeps the state the call wrote. poll --ensure
+# exited 0 there and said it on stderr alone. No poller start (run-shell -b) is made.
+# The four fields: the poller starts (run-shell -b), the client lines that say the hook exited 1
+# on that read, the pane's state, and agent-state's own exit, 0 as for every fault of a hook verb
+# (lib/tui.sh's hook_run).
+pf_said() {                   # <glob> <option> [env...]: <poller starts>|<client lines>|<state>|<exit>
+    local rc g=$1 o=$2
+    shift 2
     "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
     : > "$PFLOG"
     printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
-        env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
-        PF_FAIL="$1" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
+        env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
+        PF_FAIL="$g" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
     rc=${PIPESTATUS[1]}
     printf '%s|%s|%s|%s' "$(grep -c '^-u run-shell -b ' "$PFLOG")" "$(grep -cF \
-        "tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid" \
+        "tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot read $o" \
         "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" "$rc"
 }
 is "#2112: a relay whose slot read tmux fails starts nothing, writes its state and says why on the client" \
-   "0|1|needs-input|0" "$(pf_said '*show-options -gq -F *@cockpit_poll_pid')"
-# The start's read of a dir's option that tmux fails is said on stderr, and the start stops there.
+   "0|1|needs-input|0" "$(pf_said '*show-options -gq -F *@cockpit_poll_pid' @cockpit_poll_pid)"
 PFKE=$(printf '%s' "$PF/e" | cksum | cut -d' ' -f1)
-: > "$PFLOG"
-pf_relay "$COCKPIT_TUI_BIN" PF_FAIL='*show-options -gq -F *@cockpit_poll_dir_*' CLAUDE_CONFIG_DIR="$PF/e" \
-    PATH="$PF/fail:$PATH" 2>"$PF/fail.err"
-is "#2112: ...and one whose dir option read tmux fails starts nothing and publishes nothing" \
-   "0|cockpit-tui poll: cannot read @cockpit_poll_dir_$PFKE|" \
-   "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(sed -n 's/^\(cockpit-tui poll: [^:]*\):.*/\1/p' "$PF/fail.err")|$(
+is "#2112: ...and one whose dir option read tmux fails the same way, and publishes no dir" \
+   "0|1|needs-input|0|" \
+   "$(pf_said '*show-options -gq -F *@cockpit_poll_dir_*' "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).

@@ -3419,8 +3419,8 @@ note.
   view part is written and no poller starts, and `agent_needs_input` still writes needs-input.
 - After the call the dispatcher starts the poller for the hook's config dir, or the default dir's
   for none and for one that cannot be recorded, through `poll::ensure_one` in its own process. A
-  slot read that tmux fails is the verb's error, exit 1, said through `hook_run`, with the state
-  already written. `poll --ensure` exited 0 on that failure and said it on stderr alone.
+  slot read or dir option read that tmux fails is the verb's error, exit 1, said through
+  `hook_run`, with the state already written. `poll --ensure` exited 0 on that failure and said it on stderr alone.
 - The type is the payload's top-level `notification_type`, the one reader. agent-state's
   `json_str` took the first such key anywhere, so a nested object's type no longer routes the
   Notification.

@@ -533,8 +533,10 @@ pub fn ensure() {
     if every == "off" {
         return;
     }
-    if !alive(pid) {
-        start(None);
+    if !alive(pid)
+        && let Err(e) = start(None)
+    {
+        said(e);
     }
     if !any.is_empty() {
         ensure_dirs();
@@ -583,8 +585,9 @@ fn ensure_dirs() {
 
 /// The poller of `dir`, the default dir's for None, started unless its slot holds a live one
 /// ([`alive`]): for each dir a sweep finds ([`ensure_dirs`]), and for the hook's dispatcher after
-/// the agent view's relay (#174, #2112). A slot tmux does not give is Err with why, and nothing
-/// starts: the sweep says it on stderr, and the hook fails its verb with it.
+/// the agent view's relay (#174, #2112). A slot tmux does not give, or a read of the start's that
+/// fails ([`start`]), is Err with why, and nothing starts: the sweep says it on stderr and goes on
+/// to the next dir, and the hook fails its verb with it.
 pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
     if no_autostart() {
         return Ok(());
@@ -592,10 +595,7 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
     let slot = slot_of(&dir.map(key_of).unwrap_or_default());
     match global_option(&slot) {
         Ok(pid) if alive(&pid) => Ok(()),
-        Ok(_) => {
-            start(dir);
-            Ok(())
-        }
+        Ok(_) => start(dir),
         Err(e) => Err(format!("cannot read {slot}: {e}")),
     }
 }
@@ -611,31 +611,27 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
 /// a board started before it reads /proc/self/exe as `<path> (deleted)` (std::env::current_exe's
-/// docs). One unset, empty or not UTF-8 is said on stderr, and nothing starts.
-fn start(dir: Option<&str>) {
+/// docs). One unset, empty or not UTF-8 is said on stderr, and nothing starts. A read of the dir
+/// option that tmux fails is Err with why, and nothing starts: the one read the start makes, which
+/// its callers say ([`ensure_one`], #2112).
+fn start(dir: Option<&str>) -> Result<(), String> {
     let Some(exe) = std::env::var("COCKPIT_TUI_BIN").ok().filter(|b| !b.is_empty()) else {
         said("cannot start a poller: COCKPIT_TUI_BIN names no board");
-        return;
+        return Ok(());
     };
     let exe = exe.as_str();
     let cmd = match dir {
         None => start_cmd(exe, None),
         Some(d) => {
             if Own::from_env(Some(std::ffi::OsStr::new(d)), None).config == Config::Bad {
-                return;
+                return Ok(());
             }
             let key = key_of(d);
             let opt = dir_opt_of(&key);
-            let have = match global_option(&opt) {
-                Ok(h) => h,
-                Err(e) => {
-                    said(format_args!("cannot read {opt}: {e}"));
-                    return;
-                }
-            };
+            let have = global_option(&opt).map_err(|e| format!("cannot read {opt}: {e}"))?;
             if !have.is_empty() && have != d {
                 tmux_set(&["set-option", "-g", "@cockpit_poll_err", &format!("{KEY_CLASH} {key}")]);
-                return;
+                return Ok(());
             }
             if have.is_empty() {
                 tmux_set(&["set-option", "-g", &opt, &semi_esc(d.to_string())]);
@@ -644,6 +640,7 @@ fn start(dir: Option<&str>) {
         }
     };
     tmux_set(&["run-shell", "-b", &cmd]);
+    Ok(())
 }
 
 /// The command [`start`] hands to `run-shell -b`, for a dir and its key or for none. /bin/sh sets
