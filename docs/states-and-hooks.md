@@ -621,8 +621,15 @@ installed before it has none. That skill tells the agent when to concede. The
 goal itself stays set either way, since only Claude Code can clear it: your
 next prompt resumes it, `/goal clear` ends it.
 
-Neither needs cockpit-tui. `review-gate` asks cockpit-tui's `launch` first (#1992), and a
-nested `claude -p`'s Stop runs neither. When the board cannot answer (missing, too old or on
+`review-gate --concede` hands the line to `cockpit-tui concede`, which names the file by the
+same key as the Stop (#2112). So it needs the board: a board that is missing, too old or has no
+`concede` gets the fix on stderr and records nothing, as does a call out of a tmux pane, one with
+no line, no state folder, or a `review/` that is a link, another user's or open to others (the
+store's private-folder rule, `store::own_leaf`). Each says why on stderr and exits 1. The line
+is cut to its first 400 characters.
+
+The count and the read of a concession do not need cockpit-tui. `review-gate` asks
+cockpit-tui's `launch` first (#1992), and a nested `claude -p`'s Stop runs neither. When the board cannot answer (missing, too old or on
 another hook ABI), or its walk cannot read a process, `hook_run` shows that on each such Stop in
 tmux, and the count and the concession still run. Only the drain, the ◆ and the session id wait for
 a Stop whose launch answers. A nested `claude -p` whose walk faults is then taken for the pane's
@@ -778,7 +785,8 @@ server's global environment instead (#1622), so they keep their state where a bo
 popup started in that server keep theirs. With none there they use `~/.local/state`, as that
 board does: the scrub leaves `HOME`, and the hooks and the server run as one user. A session's
 own `XDG_STATE_HOME` (`set-environment` without `-g`) is not read, since a board may start in
-any session. When no server answers they keep none, and `review-gate --concede` says so.
+any session. When no server answers they keep none, and `review-gate --concede` says so and
+records nothing.
 `tmux-review` takes the folder the same way, so a review an agent asks for with `--request`
 keeps its base where the Stop's ◆ check reads it, and with no server answering it exits 4.
 A hook that sees the scrub on and no dir says so in `@cockpit_poll_err`, but only when that

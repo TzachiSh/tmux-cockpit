@@ -1540,12 +1540,13 @@ space, and control, bidi, line separator and paragraph separator characters are
 dropped, #1887). A note that fails those rules is logged and not shown.
 
 A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`,
-`accounts/` and `trace/` (#2119) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
+`accounts/`, `trace/` (#2119) and `review/` (#2112) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
 `trace/` that is a link, another user's or open to others gets no hook write, and nothing reads it:
 not the board, `cockpit-tui accounts` or the doctor (#1921, #1946).
-`writes/` holds that rule only once #1936 moves its shell writer into the hook. Until then
-scripts/lib/writes.sh refuses only a linked `writes/` when it writes, and reads it as it finds it.
-The board puts the first of the four that the store refuses on its footer as `✕ hooks:` and the
+`writes/` holds that rule for the hook's write since #1936 moved its writer into the hook, and
+scripts/lib/writes.sh still reads it as it finds it. A `review/` that is a link, another user's or
+open to others gets no concession: `cockpit-tui concede` says why and records nothing (#2112).
+The board puts the first of the five that the store refuses on its footer as `✕ hooks:` and the
 store's line, with what to do, once per run and never over another note (`hook::refused_dir`):
 
 ```
@@ -3404,6 +3405,29 @@ note.
   name it while it is installed. Until then the old line runs and does nothing.
 - The hook ABI stays 8. `--json` and `--rows` are unchanged.
 
+### Contract changes for review-gate --concede (#2112)
+
+- `cockpit-tui concede LINE` is a new top-level verb, the concession's write. It checks
+  review-gate's order: the pane, by cockpit-msg's rule (`msg::in_pane`, TMUX set and TMUX_PANE a
+  pane id), then the line, then the state folder (`msg::state_root`). It keeps the line's first
+  400 characters in `review/concede-KEY`, KEY the pane's key (`hook::review::key`), replaced
+  whole through a temp file, prints what it did and exits 0. A refusal is one line on stderr,
+  `cockpit-tui concede: WHY; nothing recorded`, and exit 1. It reads no payload, so the hook ABI
+  is unchanged.
+- `review/` is a hook folder (`hook::plan::Dir::Review`), held to the store's private-folder rule:
+  made 0700 when missing, and one that is a link, another user's or open to others is refused
+  with what to do, where review-gate wrote it with `mkdir -p`. `hook::refused_dir` checks it after
+  `trace/`, so the board's footer names a refused `review/` too, and the trace line's folder names
+  (contracts/trace-line.schema.json) take `review`, which no plugin writes yet.
+- `review-gate --concede` is a thin shim. It loads lib/tui.sh and lib/hook.sh, takes the tmux
+  server's state folder under the env scrub when TMUX is set (`scrub_state`, #1622), checks the
+  board (`tui_state`, and `tui_stale` for a board with no concede), then hands its stdout, stderr
+  and exit on. Its refusals keep the words `review-gate --concede: WHY; nothing recorded`. It no
+  longer loads lib/xdg.sh, and now needs a board, which it did not before.
+- review-gate's Stop still names the files by its own copy of the key until S4 of #2112 moves the
+  Stop into the hook. A run.sh row holds the two copies equal.
+- The usage line names `concede`. `--json` and `--rows` are unchanged.
+
 ### Contract changes for the agent view's relayed Notification (#2112)
 
 - `agent-state notify` is a hook verb, as the sub verbs are, and hands every Notification to
@@ -3475,12 +3499,13 @@ note.
   retired under SessionStart: `install.sh --hooks` strips it, whatever its matcher, so the rule
   that replaced an off line of another matcher goes, and `--check` and the load hint name it while
   it is installed. SessionEnd's `off` stayed until S3g-2 moved it into the hook.
-- `agent-state off` serves SessionEnd alone. By the rule of a verb that serves one event (#320,
-  #2119), a payload that names no event is a SessionEnd's, and one that names another event is
-  said through `hook_fault`, writes nothing and exits 1. Before, a payload that named no
-  SessionEnd was SessionStart's off. So a settings.json that still holds the retired SessionStart
-  line gets a hook error that blocks nothing on each session start, until `install.sh --hooks`
-  strips the line. S3g-2 retires `off` whole, and the line is then silent, as each retired word is.
+- `agent-state off` then served SessionEnd alone. By the rule of a verb that serves one event
+  (#320, #2119), a payload that named no event was a SessionEnd's, and one that named another
+  event was said through `hook_fault`, wrote nothing and exited 1, where before a payload that
+  named no SessionEnd was SessionStart's off. So a settings.json that still held the retired
+  SessionStart line got a hook error that blocked nothing on each session start. S3g-2 retired
+  `off` whole, so that line now exits 0 and says and writes nothing, as each retired word does,
+  until `install.sh --hooks` strips it.
 - The pin row in tui/tests/panestate.rs held the own part against agent-state notify's idle call,
   the last shell verb that wrote it, until S3h-1 moved notify's idle into the hook.
 - The hook ABI stays 8. `--json` and `--rows` are unchanged.
@@ -4367,7 +4392,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | trace [%N|<session-id>] [--json|--otlp] | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -4566,7 +4591,7 @@ workspace, no crate split.
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, which also removes the scans' scratch folders (#2387), and whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make (#2255) |
 | `poll` | `cockpit-tui poll [--once]`, the poller (#2255): it names itself `cockpit-poll`, claims its slot with a compare-and-set (`alive`, the one check of a published pid), makes and holds its wake FIFO, and waits on it with a `ppoll(2)` that HUP, INT and TERM cut short. Each tick (`tick.rs`) scans the panes, binds the job markers, reads `claude agents --json --all` under a 5 s deadline and writes the states in process through `panestate::poll` (#2112). The rest: the interval read as it starts and after each tick (`read_interval`), which ends it at `off`, the messages for a claim or a wake that failed (`E_CLAIM`, `E_WAKE`, and `E_PID` for the wake's read of the server pid, #2364), for a start whose read of `@cockpit_poll_err` failed (`E_HELD`) and for a tick whose `list-panes` failed or listed no pane (`E_PANES`, #2356), which ends it, and for one whose `list-panes` gave no answer in `TMUX_WAIT`, which ends that tick only (`E_LATE`, a read error, #2372), and for a pane's ask whose read failed, which the tick does not write (`E_ASK`, a read error, #2112), their take-backs, the release, and the timed layout save, which it runs as `layout save --auto timer`. A signal ends it by that signal, after release (#2255). The start is here too (#2112): `ensure`, which `state sweep` runs after a walk ([The state verb](#the-state-verb)), and `ensure_one`, which the hook's dispatcher runs after the agent view's relay: it starts a dir's poller, or the default dir's for none, unless its slot holds a live one, and returns a slot read that fails as the hook verb's error. `start` skips a dir with a control character, writes the key clash message when the key's dir option names another dir (#194), publishes the dir option when it is empty, and runs the board's `poll` by `COCKPIT_TUI_BIN` through `run-shell -b` |
 | `panestate` | a pane's agent state and the bar's sums in one guarded tmux call (#2112): `State`, the closed set the poller writes, `poll()`, its write with the ask's read and write for needs-input, and `poll_call()` and `tail()`, the call it makes, with `guard()`, its wrapper, and `off_unset()`, `since_clear()` and `ask_unset()`, its clauses, and `ask_text()`, the one rule for an ask's text, the poller's and a Notification's. The tail is the formats' write under their `stamp()`, the window, session and fleet sums and the boards' wake. `recount()`, its call `recount_call()`, and `sweep()`, which sends its clauses in `batches()` under 12000 bytes, are agent-state's recount and sweep, run as `cockpit-tui state` (`main`). `request()` is agent-state's request: `Req`, a request for each of the eight verbs and the ones only the pane-state plugin sends, its call `request_call()` with `ended_unset()` and `subs_clear()`, and the launch gate, which `data::acts` decides for it and for the hook's verbs alike. `send()` sends `request_call()` under `TMUX_WAIT` with tmux's words on a refusal, for a request, and `send_with()` the hook's pane writes and its pane-state plugin's state in that one call: TeammateIdle's wake, `Req::Wake`, a prompt's running, `Req::Prompt`, with `bg_clear()` first, a subagent's start, `Req::SubagentStart`, a tool call's start and end, `Req::PreTool` and `Req::PostTool` with their `Caller`, a PermissionRequest's ask, `Req::Asked`, a failed turn's error, `Req::Failed`, a Stop's done or its counts, `Req::Stopped` and `Req::Held` (`counts()`), a session's start, `Req::Off`, and its end, `Req::Ended` with what its `End` does with the folder (`end_part()`), and a Notification's needs-input, `Req::Notice` with what its `Msg` does with the ask's text (`msg_writes()`), and idle, `Req::Idle`, the plugin's alone but Off, with auto mode's clause, `auto_part()`, the one copy of it, and the agent view's relay, `Req::Relayed`, with its text and needs-input's call when it carries a `Msg` and its view part, `view_part()`, from `own_part_with()`, which also builds the own part. No shell path writes a pane's state (#2112) |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's `pre-tool`, `post-tool`, `needs-input`, `error` and `notify` (#2112) and its five `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and `sub-idle`'s TeammateIdle, `session`'s UserPromptSubmit, `sub-start`'s SubagentStart, `pre-tool`'s PreToolUse, `post-tool`'s PostToolUse, `needs-input`'s PermissionRequest, `error`'s PostToolUseFailure and StopFailure, `sub-reconcile`'s Stop, `session`'s SessionStart, `sub-end`'s SessionEnd and `notify`'s Notification to the pane-state plugin, PostToolUse also to the writes plugin, which keeps a file tool's file in `writes/` (#1658), and to subagent-log on TaskStop, whose state the dispatcher sends after the pane writes in one tmux call through `panestate::send_with`, as it reads the switches and the plugins' pane reads in one through `data::options_and_reads` (#2112, #2398), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's `pre-tool`, `post-tool`, `needs-input`, `error` and `notify` (#2112) and its five `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a dispatched verb in a tmux pane, a sub verb or `session`, reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119, #2112), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and, for `Stop`'s id alone, `sub-reconcile`, which the dispatcher hands to the session plugin, keeping its pane writes under its grant (#1624, #2112), and `session` to the wake plugin too, for the board's wake at a start or a prompt (#2112), and `sub-idle`'s TeammateIdle, `session`'s UserPromptSubmit, `sub-start`'s SubagentStart, `pre-tool`'s PreToolUse, `post-tool`'s PostToolUse, `needs-input`'s PermissionRequest, `error`'s PostToolUseFailure and StopFailure, `sub-reconcile`'s Stop, `session`'s SessionStart, `sub-end`'s SessionEnd and `notify`'s Notification to the pane-state plugin, PostToolUse also to the writes plugin, which keeps a file tool's file in `writes/` (#1658), and to subagent-log on TaskStop, whose state the dispatcher sends after the pane writes in one tmux call through `panestate::send_with`, as it reads the switches and the plugins' pane reads in one through `data::options_and_reads` (#2112, #2398), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119); and `cockpit-tui concede`, review-gate --concede's write of a concession in `review/` (`hook::review`, #2112) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

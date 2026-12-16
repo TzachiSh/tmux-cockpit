@@ -47,6 +47,7 @@ mod input;
 mod plan;
 mod plugin;
 mod plugins;
+mod review;
 mod session;
 pub mod subs;
 mod trace;
@@ -199,6 +200,13 @@ pub fn refused_dir(root: &std::path::Path) -> Option<String> {
 /// unchanged.
 pub fn trace_main(args: &[String]) -> i32 {
     trace::main(args)
+}
+
+/// `cockpit-tui concede LINE`, the concession `review-gate --concede` records for the pane it runs
+/// in ([`review::main`], #52, #2112). A top-level verb, not a hook verb: it reads no payload, so the
+/// [`ABI`] is unchanged.
+pub fn concede_main(args: &[String]) -> i32 {
+    review::main(args)
 }
 
 /// `cockpit-tui hook <args>`, writing to stdout.

@@ -3001,9 +3001,9 @@ lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
     "0|$LGM/tui.sh, so this Stop handed over no queued review and left the ◆ as it was|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
-lgr "$LGD/noxdg/scripts" review-gate "" --concede why; lgrc=$?
-is "#2055: --concede without lib/xdg.sh says it on stderr only, with no client message" \
-    "1|review-gate --concede: lib/xdg.sh cannot load; nothing recorded|" \
+lgr "$LGD/notui/scripts" review-gate "" --concede why; lgrc=$?
+is "#2055: --concede without lib/tui.sh says it on stderr only, with no client message" \
+    "1|review-gate --concede: lib/tui.sh cannot load; nothing recorded|" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")"
 lgr "$LGD/nohook/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/hook.sh says it on stderr only, with no client message" \
@@ -4605,6 +4605,36 @@ for rg_sock in '/tmp/a_/b' '/tmp/a/_b'; do
 done
 is "two socket paths differing only in _ and / get two keys, not one" "2" \
    "$(ls "$RGENC"/tmux-cockpit/review/ 2>/dev/null | wc -l)"
+# #2112: cockpit-tui concede writes the concession, and review-gate's Stop reads it, each by its own
+# copy of the key until S4 of #2112 moves the Stop into the hook. Both are gate_key's rule: _
+# doubled, then / as _., then the pane's number.
+is "#2112: cockpit-tui concede names each file by the key review-gate's Stop reads" \
+   "concede-_.tmp_.a_.__b-${RGAP#%} concede-_.tmp_.a___.b-${RGAP#%}" \
+   "$(ls "$RGENC"/tmux-cockpit/review/ 2>/dev/null | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+# #2112: the shim asks the board first. One tui_state refuses gets tui_refusal's line, and one
+# that answers as older than the plugin, with no concede, gets stale_fix's. Neither records.
+RGOLD=$(mktmpd)
+rg_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+printf '#!/bin/sh
+case "$1" in
+--version) echo "cockpit-tui %s" ;;
+*) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;;
+esac
+' \
+    "$rg_min" > "$RGOLD/old"
+chmod +x "$RGOLD/old"
+for rg_b in "$RGOLD/none" "$RGOLD/old"; do
+    rg_e=$(COCKPIT_TUI_BIN=$rg_b TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGOLD" \
+        "$DIR/scripts/review-gate" --concede 'z' 2>&1 >/dev/null); rg_c=$?
+    case $rg_b:$rg_e in
+        */none:"review-gate --concede: no cockpit-tui runs at $rg_b: "*"; nothing recorded") rg_e=none ;;
+        */old:"review-gate --concede: cockpit-tui is older than the plugin: run make tui; nothing recorded") rg_e=old ;;
+    esac
+    is "#2112: --concede with the board ${rg_b##*/} says why, exits 1 and records nothing" \
+        "1|${rg_b##*/}|absent" \
+        "$rg_c|$rg_e|$([ -e "$RGOLD/tmux-cockpit" ] && echo present || echo absent)"
+done
+unset RGOLD rg_min rg_b rg_e rg_c
 # No $TMUX, no server to key on: the file would land under a name no Stop hook
 # reads, and a concession that silently never fires is the worse failure.
 TMUX='' TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede 'y' \
@@ -21170,7 +21200,7 @@ xs_new
 XSC=$(cd "$XD/cwd" && env -u XDG_STATE_HOME HOME=h TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
     "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
 is "no state folder: --concede refuses with 1 and records nothing" \
-    "review-gate --concede: $XSMSG; nothing recorded
+    "cockpit-tui concede: $XSMSG; nothing recorded
 rc=1|" "$XSC|$(xs_cwd)"
 # A Stop stays fail-open: it keeps no rewake count and reads no concession, and still runs.
 xs_new
