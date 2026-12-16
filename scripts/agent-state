@@ -342,7 +342,6 @@ recount|sweep|request)
 esac
 
 state="${1:-}"
-view=""
 pane="${2:-${TMUX_PANE:-}}"
 # Window, session and fleet summaries are precomputed here so status redraws walk no
 # panes (tmux#2774/#3352). They refresh only on a transition in that window or session.
@@ -441,8 +440,8 @@ if [ "$state" = notify ]; then
     json_str notification_type
     case $REPLY in
         # The front end relays these for an agent view (#174): the pane is then the poller's.
-        agent_needs_input) state=needs-input view=1 ;;
-        agent_completed) view=1 ;;
+        agent_needs_input) state=needs-input ;;
+        agent_completed) ;;
         *)  # shellcheck source=lib/tui.sh
             . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
             # shellcheck disable=SC2154 # read_payload (lib/hook.sh) sets payload
