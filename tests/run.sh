@@ -21217,12 +21217,13 @@ xs_new
 (cd "$XD/cwd" && printf '{"session_id":"s1","agent_id":"a1"}\n' |
     env -u XDG_STATE_HOME HOME=h "$DIR/scripts/agent-state" sub-start) >/dev/null 2>&1
 is "no state folder: the subagent log is not written" "" "$(xs_cwd)"
-# --concede is the agent's own call: a lib/xdg.sh that cannot load is said, not passed over.
+# --concede is the agent's own call: a lib/tui.sh that cannot load is said, not passed over. The
+# shim loads lib/tui.sh first, and no lib/xdg.sh at all (#2112).
 xs_new; mkdir -p "$XD/nolib"; cp "$DIR/scripts/review-gate" "$XD/nolib/"
 XSC=$(cd "$XD/cwd" && HOME="$XD/home" TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
     "$XD/nolib/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-is "--concede with no lib/xdg.sh says so and records nothing" \
-    "review-gate --concede: lib/xdg.sh cannot load; nothing recorded
+is "--concede with no lib/tui.sh says so and records nothing" \
+    "review-gate --concede: lib/tui.sh cannot load; nothing recorded
 rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
 "$TMUX_REAL" -L "$XS" kill-server >/dev/null 2>&1
 unset -f xs_new xs_cwd xs_ran xs_win
@@ -21367,7 +21368,7 @@ ss_new
 SSRC=$(ss_hook log 1 env TMUX_PANE= "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null
     echo "rc=$?")
 is "the scrub on: --concede from no pane refuses and asks tmux nothing" \
-    "review-gate --concede: not in a tmux pane; nothing recorded
+    "cockpit-tui concede: not in a tmux pane: TMUX must be set and TMUX_PANE must be %N; nothing recorded
 rc=1|0" "$SSRC|$(cat "$SSD/calls" 2>/dev/null | wc -l | tr -d ' ')"
 # tmux-review takes the server's folder too: the agent's own --request, from its Bash tool, which
 # the scrub reaches, keeps the review where the Stop's --delta reads its base. A repo one commit
@@ -21391,9 +21392,9 @@ is "the scrub on and no server answering: tmux-review --delta says so and exits 
     "cockpit: $SSNO server answered
 rc=4" "$SSRC"
 # --concede is the agent's own call: a lib/hook.sh that cannot load is said, not passed over.
-ss_new; mkdir -p "$SSD/nohook/lib"
-cp "$DIR/scripts/review-gate" "$SSD/nohook/"; cp "$DIR/scripts/lib/xdg.sh" "$SSD/nohook/lib/"
-SSRC=$(ss_hook srv 0 "$SSD/nohook/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+ss_new; mkdir -p "$SSD/nohook"
+cp -R "$DIR/scripts" "$SSD/nohook/"; rm "$SSD/nohook/scripts/lib/hook.sh"
+SSRC=$(ss_hook srv 0 "$SSD/nohook/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
 is "--concede with no lib/hook.sh says so and records nothing" \
     "review-gate --concede: lib/hook.sh cannot load; nothing recorded
 rc=1|" "$SSRC|$(ss_all)"

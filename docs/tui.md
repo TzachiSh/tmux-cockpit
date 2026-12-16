@@ -3420,10 +3420,12 @@ note.
   `trace/`, so the board's footer names a refused `review/` too, and the trace line's folder names
   (contracts/trace-line.schema.json) take `review`, which no plugin writes yet.
 - `review-gate --concede` is a thin shim. It loads lib/tui.sh and lib/hook.sh, takes the tmux
-  server's state folder under the env scrub when TMUX is set (`scrub_state`, #1622), checks the
+  server's state folder under the env scrub when called from a pane, TMUX and TMUX_PANE set
+  (`scrub_state`, #1622), so a call from no pane asks tmux nothing, then checks the
   board (`tui_state`, and `tui_stale` for a board with no concede), then hands its stdout, stderr
-  and exit on. Its refusals keep the words `review-gate --concede: WHY; nothing recorded`. It no
-  longer loads lib/xdg.sh, and now needs a board, which it did not before.
+  and exit on. Its own refusals, a lib, the scrub or the board, keep the words
+  `review-gate --concede: WHY; nothing recorded`, and the verb's say `cockpit-tui concede:` in
+  their place. It no longer loads lib/xdg.sh, and now needs a board, which it did not before.
 - review-gate's Stop still names the files by its own copy of the key until S4 of #2112 moves the
   Stop into the hook. A run.sh row holds the two copies equal. The Stop makes `review/` for its
   rewake count 0700 whatever the umask, so a concession can be written there. A `review/` an

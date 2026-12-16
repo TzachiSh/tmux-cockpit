@@ -14,8 +14,9 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 # --- --concede: /goal rewakes on every unmet Stop with no cap or way out ---------
 # A foreground call, so it reports what it did: a silent no-op would leave the loop. cockpit-tui
 # concede writes the concession under the pane's key (tui/src/hook/review.rs, #2112), in the tmux
-# server's state folder under Claude Code's env scrub (lib/hook.sh's scrub_state, #1622). With no
-# TMUX there is no server to ask, and concede refuses the call as made out of a pane. The board is
+# server's state folder under Claude Code's env scrub (lib/hook.sh's scrub_state, #1622). It asks
+# the server only from a pane, TMUX and TMUX_PANE set, as a call from no pane asks nothing, and
+# concede then refuses the call as made out of a pane, by cockpit-msg's rule. The board is
 # checked first, as #1899 asks of a script that runs a verb: one tui_state refuses runs none, and
 # an answer tui_stale reads as a board older than the plugin, one with no concede, gets stale_fix's
 # line. Each refusal is one stderr line and exit 1. Else concede's stdout, stderr and exit go on.
@@ -25,7 +26,7 @@ if [ "${1:-}" = --concede ]; then
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { echo "$cz: lib/tui.sh cannot load; nothing recorded" >&2; exit 1; }
     # shellcheck source=lib/hook.sh
     . "${d%/*}/lib/hook.sh" 2>/dev/null || { echo "$cz: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
-    [ -z "${TMUX:-}" ] || scrub_state || { echo "$cz: $SCRUB_NO_STATE; nothing recorded" >&2; exit 1; }
+    [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ] || scrub_state || { echo "$cz: $SCRUB_NO_STATE; nothing recorded" >&2; exit 1; }
     if ! tui_state; then
         stale_fix; echo "$cz: $REPLY; nothing recorded" >&2; exit 1
     fi
