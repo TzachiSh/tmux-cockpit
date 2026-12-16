@@ -39,8 +39,10 @@
 //!   with no type, the permission text, with the ask's text ([`Req::Notice`]), and off at idle for
 //!   an idle prompt or, with no type, the idle text ([`Req::Idle`]), by agent-state's rule
 //!   ([`notice`], #157, #1330, #1561). A permission_prompt keeps the text a PermissionRequest left
-//!   on a pane that already waits, by the read [`NOTICE`]. The agent view's relayed types stay in
-//!   agent-state, which hands none of them here.
+//!   on a pane that already waits, by the read [`NOTICE`]. The agent view's relayed types mark the
+//!   pane as the view's, unless `@cockpit_bg_poll` is off, and agent_needs_input writes needs-input
+//!   with its text, with no own part ([`Req::Relayed`], #174). The dispatcher then starts the
+//!   poller for the pane's config dir.
 use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
@@ -71,9 +73,10 @@ static GRANTS: &[Grant] = &[
 const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}\u{1f}1";
 
 /// A Notification's pane read: the pane's id, then 1 when the pane waits on needs-input with a
-/// text, as agent-state's one read for a permission_prompt asked it (#1330). A read a #707 cut
-/// ends early reads no 1, and the text is written, as agent-state wrote it.
-const NOTICE: &str = "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}";
+/// text, as agent-state's one read for a permission_prompt asked it (#1330), then
+/// `@cockpit_bg_poll`, whose off marks no agent view (#174). A read a #707 cut ends early reads no
+/// 1, and the text is written, and no off, and the view is marked, as agent-state did.
+const NOTICE: &str = "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}\u{1f}#{@cockpit_bg_poll}";
 
 /// The plugin, with no state of its own.
 pub struct PaneState;
@@ -145,18 +148,29 @@ fn end(reason: Option<&str>, rest: &str) -> Result<End, ()> {
 }
 
 /// What a Notification plans, by agent-state's rule (#157, #1330, #1561, #2112). Its type decides:
-/// needs-input for permission_prompt and elicitation_dialog, idle for idle_prompt, and nothing for
-/// any other. With no type, or an empty one, the payload's whole text decides, as Claude versions
-/// that send no type are matched: "waiting for your input" first, idle, then "needs your
+/// needs-input for permission_prompt and elicitation_dialog, idle for idle_prompt, the agent view's
+/// relay for agent_needs_input and agent_completed, and nothing for any other. With no type, or an
+/// empty one, the payload's whole text decides, as Claude versions that send no type are matched: "waiting for your input" first, idle, then "needs your
 /// permission", needs-input, and nothing with neither. A needs-input's text is the message's raw
 /// JSON text up to its first quote, as agent-state's json_str read it, by [`ask_text`], and an
-/// empty one unsets the old text. A permission_prompt keeps the text when `keep`, the rest of the
-/// [`NOTICE`] read, is 1.
-fn notice(e: &Notification, keep: &str) -> Option<Req> {
+/// empty one unsets the old text. A permission_prompt keeps the text when the keep field of
+/// `rest`, the [`NOTICE`] read after the id, is 1. The relayed types plan [`Req::Relayed`], which
+/// marks the pane unless the read's last field is off: agent_needs_input with its text, and
+/// agent_completed with none, which plans nothing when it marks nothing.
+fn notice(e: &Notification, rest: &str) -> Option<Req> {
+    let (keep, every) = rest.split_once('\u{1f}').unwrap_or((rest, ""));
     let has = |t: &[u8]| e.text.windows(t.len()).any(|w| w == t);
+    let view = every != "off";
     let asks = match e.notification_type.filter(|t| !t.is_empty()) {
         Some("permission_prompt" | "elicitation_dialog") => true,
         Some("idle_prompt") => false,
+        Some("agent_needs_input") => {
+            return Some(Req::Relayed {
+                msg: Some(msg_of(e)),
+                view,
+            });
+        }
+        Some("agent_completed") => return view.then_some(Req::Relayed { msg: None, view }),
         Some(_) => return None,
         None if has(b"waiting for your input") => false,
         None if has(b"needs your permission") => true,
@@ -168,9 +182,15 @@ fn notice(e: &Notification, keep: &str) -> Option<Req> {
     if e.notification_type == Some("permission_prompt") && keep == "1" {
         return Some(Req::Notice(Msg::Kept));
     }
+    Some(Req::Notice(msg_of(e)))
+}
+
+/// A Notification's text for `@panestate_msg`: the message's raw JSON text up to its first quote,
+/// by [`ask_text`], set, or unset when empty.
+fn msg_of(e: &Notification) -> Msg {
     let raw = e.message.and_then(|m| m.get().strip_prefix('"')).unwrap_or("");
     let text = ask_text(raw.split('"').next().unwrap_or(""));
-    Some(Req::Notice(if text.is_empty() { Msg::Unset } else { Msg::Set(text) }))
+    if text.is_empty() { Msg::Unset } else { Msg::Set(text) }
 }
 
 /// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends a
@@ -441,8 +461,10 @@ mod tests {
     /// needs-input with the message's raw text up to its first quote, unset for an empty one, kept
     /// for a permission_prompt alone on a pane that waits with a text, which a cut read does not
     /// say, and idle. Any other type plans nothing, whatever its text, and so does a text with
-    /// neither. The message is the payload's own member, never one inside another value. Out of a
-    /// pane it plans nothing.
+    /// neither. The message is the payload's own member, never one inside another value, and so is
+    /// the type (#2112's S3h-2). The agent view's relayed types mark the pane unless polling is off,
+    /// agent_needs_input with needs-input and its text, and agent_completed with no state, which
+    /// plans nothing with polling off. Out of a pane it plans nothing.
     #[test]
     fn a_notification_plans_by_its_type_or_with_none_its_whole_text() {
         let plan = |p: &str, said: &'static str| {
@@ -456,8 +478,20 @@ mod tests {
         };
         let typed = |t: &str, m: &str| format!(r#"{{"hook_event_name":"Notification","notification_type":"{t}","message":"{m}"}}"#);
         let set = |t: &str| Some(Req::Notice(Msg::Set(t.into())));
-        let (waits, free, cut) = ("%1\u{1f}1\n", "%1\u{1f}0\n", "%1\u{1f}\n");
+        let (waits, free, cut) = ("%1\u{1f}1\u{1f}5\n", "%1\u{1f}0\u{1f}\n", "%1\u{1f}\n");
+        let off = "%1\u{1f}0\u{1f}off\n";
+        let relayed = |msg, view| Some(Req::Relayed { msg, view });
         for (p, said, want) in [
+            (typed("agent_needs_input", "m"), free, relayed(Some(Msg::Set("m".into())), true)),
+            (typed("agent_needs_input", "m"), cut, relayed(Some(Msg::Set("m".into())), true)),
+            (typed("agent_needs_input", ""), off, relayed(Some(Msg::Unset), false)),
+            (typed("agent_completed", "m"), waits, relayed(None, true)),
+            (typed("agent_completed", "m"), off, None),
+            (
+                r#"{"x":{"notification_type":"agent_completed"},"notification_type":"permission_prompt","message":"m"}"#.into(),
+                free,
+                set("m"),
+            ),
             (
                 typed("permission_prompt", "Claude needs your permission to use Bash"),
                 free,

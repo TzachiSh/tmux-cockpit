@@ -3503,6 +3503,87 @@ fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
     }
 }
 
+/// The agent view's relay through `notify` from %5 (#174, #2112), by a stub tmux that answers the
+/// one read with `read`, logs every other call on a line, and answers the poller slot's read with
+/// nothing, or fails it with `fail`. The board's path is /zz/board. Its exit, stderr and calls.
+fn relayed(name: &str, payload: &str, read: &str, fail: bool) -> (Option<i32>, String, String) {
+    let f = fixture(name);
+    let d = f.0.display();
+    let body = format!(
+        "case $* in\n\
+         *@cockpit_poll_pid*)\n\
+         echo slot-read >> '{d}/calls'\n\
+         [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }} ;;\n\
+         show-options*)\n\
+         echo show-options >> '{d}/calls'\n\
+         {READS} ;;\n\
+         *)\n\
+         printf '%s\\n' \"$*\" >> '{d}/calls' ;;\n\
+         esac\n"
+    );
+    let stub = f.0.join("stub-tmux");
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("STUB_READ", read),
+        ("STUB_PANE", "%5"),
+        ("STUB_FAIL", if fail { "1" } else { "" }),
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%5"),
+        ("COCKPIT_TUI_BIN", "/zz/board"),
+    ];
+    let state = f.0.join("state");
+    let (code, _, err) = verb_said(&state, "notify", payload, &env);
+    (code, err, std::fs::read_to_string(f.0.join("calls")).unwrap_or_default())
+}
+
+/// #174, #2112: the agent view's relayed types through `notify` in a tmux pane. agent_needs_input
+/// writes its text, the view part and needs-input's call, with no own part, in the one call after
+/// the one read, then reads the poller's slot and starts one for the default dir by the board's
+/// path, as mark_agentview did. agent_completed writes the view part alone, then the start. With
+/// `@cockpit_bg_poll` off agent_needs_input writes its text and needs-input alone, with no slot
+/// read. A slot read tmux fails is the verb's error, said, after the state is written, where
+/// poll --ensure exited 0.
+#[test]
+fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller() {
+    use cockpit_tui::panestate::{Msg, Own, Req, own_call};
+    let ask = format!(r#"{{"session_id":"{ROUTED}","notification_type":"agent_needs_input","message":"m1"}}"#);
+    let done = format!(r#"{{"session_id":"{ROUTED}","notification_type":"agent_completed"}}"#);
+    let since = |calls: &str| -> u64 {
+        calls
+            .split_once("@panestate_since ")
+            .and_then(|(_, r)| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+            .unwrap_or_else(|| panic!("no stamp: {calls}"))
+    };
+    let call = |msg, view, n| own_call("%5", Req::Relayed { msg, view }, n, &Own::default()).join(" ");
+    let start = |l: &str| l.starts_with("run-shell -b ") && l.contains("/zz/board") && l.contains("unset CLAUDE_CONFIG_DIR");
+    let (code, err, calls) = relayed("relay-ask", &ask, "%5\u{1f}0\u{1f}", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    let lines: Vec<&str> = calls.lines().collect();
+    let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
+    assert_eq!(lines[..3], ["show-options", want.as_str(), "slot-read"], "{calls}");
+    assert!(lines.len() == 4 && start(lines[3]), "{calls}");
+    assert!(!want.contains("@cockpit_job") && want.contains("@cockpit_agentview 1"), "{want}");
+    let (code, err, calls) = relayed("relay-done", &done, "%5\u{1f}0\u{1f}5", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    let lines: Vec<&str> = calls.lines().collect();
+    let want = call(None, true, 0);
+    assert_eq!(lines[..3], ["show-options", want.as_str(), "slot-read"], "{calls}");
+    assert!(lines.len() == 4 && start(lines[3]) && !want.contains("@panestate "), "{calls}");
+    let (code, err, calls) = relayed("relay-off", &ask, "%5\u{1f}0\u{1f}off", false);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    let want = call(Some(Msg::Set("m1".into())), false, since(&calls));
+    assert_eq!(calls.lines().collect::<Vec<_>>(), ["show-options", want.as_str()], "{calls}");
+    let (code, err, calls) = relayed("relay-off-done", &done, "%5\u{1f}0\u{1f}off", false);
+    assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"));
+    let (code, err, calls) = relayed("relay-fail", &ask, "%5\u{1f}0\u{1f}", true);
+    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid";
+    assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
+    let lines: Vec<&str> = calls.lines().collect();
+    let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
+    assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
+}
+
 /// #2112, #157, #1561: an idle_prompt through `notify` in a tmux pane, and a payload with no type
 /// whose text is the idle one, write the idle call with the pane's own part, in the one call after
 /// the one read, where agent-state wrote off in a call of its own.
@@ -3520,8 +3601,7 @@ fn an_idle_through_notify_writes_idle_with_the_own_part_in_one_call() {
     }
 }
 
-/// #157, #2112: a Notification of a type the plugin does not name, an agent view's relayed one
-/// among them, which agent-state keeps, and one with no type whose text says neither, write
+/// #157, #2112: a Notification of a type the plugin does not name, and one with no type whose text says neither, write
 /// nothing after the one read and exit 0. A payload of another event fails with why before any
 /// call, and a refused state call fails with tmux's words, where agent-state dropped it unsaid.
 #[test]
@@ -3531,7 +3611,6 @@ fn notify_writes_nothing_for_another_type_and_says_another_event_or_a_refusal() 
             "notify-other",
             r#"{"notification_type":"auth_success","message":"Claude needs your permission"}"#,
         ),
-        ("notify-relayed", r#"{"notification_type":"agent_needs_input","message":"m"}"#),
         ("notify-neither", r#"{"message":"unrelated"}"#),
     ] {
         let (code, err, calls, _, _, _) = stated(name, "notify", p, Some("%5"), "", "", "%5\u{1f}0", false);

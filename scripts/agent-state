@@ -1,6 +1,10 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state notify
+#   usage: agent-state notify   a Notification's state: needs-input with the ask's text for a
+#                                          permission prompt or an elicitation dialog, off at idle,
+#                                          and for the agent view's relayed types its mark, the
+#                                          poller's start and agent_needs_input's needs-input:
+#                                          cockpit-tui's hook does it (#157, #174, #2112)
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361); sub-idle also lifts a finished
 #                                          lead to running, TeammateIdle's wake, sub-start
@@ -62,8 +66,8 @@
 #          agent-state token-kept <file>   cockpit-tui's accounts kept, for the account mod's
 #                                          token file: its sig, or why it is refused (#2334)
 # The pane defaults to $TMUX_PANE; tmux hooks have no TMUX_PANE, so they pass it.
-# Every @panestate write goes through here or through cockpit-tui's tui/src/panestate.rs, the
-# poller's (#2112), or the window and fleet counters go stale. A pin row holds the two equal.
+# Every @panestate write goes through cockpit-tui's tui/src/panestate.rs (#2112), the hook's, a
+# request's or the poller's, so the window and fleet counters follow it.
 set -u
 
 # $d: the script's own path, links followed. lib/fmt.sh is loaded here, once, for every verb.
@@ -108,6 +112,12 @@ lib_fault() {
 # #1403). error: PostToolUseFailure runs the pane-state plugin for PostToolUse's running, and
 # StopFailure for the turn's error with auto mode's account-auto, nothing for a subagent's or a
 # tool the person stopped (#1331, #1604, #1704). A payload of another event is the verb's error.
+# notify: a Notification runs the pane-state plugin, which writes needs-input with the ask's text
+# for a permission prompt or an elicitation dialog, and off at idle (#157, #1330, #1561). The agent
+# view's relayed agent_needs_input and agent_completed mark the pane as the view's, unless
+# @cockpit_bg_poll is off, and agent_needs_input writes needs-input with its text and no own part.
+# The dispatcher then starts the poller for the hook's config dir, and a slot it cannot read is the
+# verb's error (#174, #2112).
 # Their lost words name the state, needs-input's the ask too, and post-tool's the log and the file
 # list too.
 # session [pane]: SessionStart and UserPromptSubmit carry the session's identity (#302): the
@@ -118,18 +128,18 @@ lib_fault() {
 # pane's turn: the pane-state plugin writes running, after the held count is unset (#1561), and
 # a SessionStart of startup, resume or clear ends the last session's state with off (#157), so
 # session's lost words name the state too. Stop's sub-reconcile saves
-# the id alone by the same rule. It shares the sub verbs' path, before the pane checks below, so an
+# the id alone by the same rule. It shares the sub verbs' path, so an
 # agent-view worker, which has no pane, reaches the dispatcher too: its start and its prompt wake
 # the board's poller through the wake plugin (#2112, #2255). The hook asks the launch gate itself
 # (#1992). Its pane argument, session's alone, is refused on stderr before any hook runs when it
 # is no %N id: -t prefix-matches session names, and the hook would take it for a call out of a pane
-# (#2112). A sub verb, pre-tool, post-tool, needs-input and error ignore a second argument and
-# keep the hook's own TMUX_PANE. Always exit 0.
+# (#2112). A sub verb, pre-tool, post-tool, needs-input, error and notify ignore a second argument
+# and keep the hook's own TMUX_PANE. Always exit 0.
 case "${1:-}" in
-sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error)
+sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error|notify)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
     case $1 in sub-idle|sub-start|sub-reconcile|sub-end) lost="the subagent log and the pane's state are unchanged" ;; esac
-    case $1 in pre-tool|error) lost="the pane's state is unchanged" ;; esac
+    case $1 in pre-tool|error|notify) lost="the pane's state is unchanged" ;; esac
     [ "$1" != needs-input ] || lost="the pane's state and its ask are unchanged"
     [ "$1" != post-tool ] || lost="the pane's state, the subagent log and the session's file list are unchanged"
     if [ "$1" = session ]; then
@@ -144,6 +154,9 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "$lost"; exit 0; }
     # shellcheck source=lib/hook.sh
     . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh "$lost"; exit 0; }
+    # notify's poller start, after the agent view's relay, runs the board by this path
+    # (tui/src/poll.rs's start).
+    export COCKPIT_TUI_BIN
     scrub_state && TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;
@@ -340,189 +353,7 @@ recount|sweep|request)
     exit "$rc"
     ;;
 esac
-
-state="${1:-}"
-# notify, the one verb left here, takes the hook's own TMUX_PANE alone, as the sub verbs do, and
-# a second argument names nothing (#2112).
-pane=${TMUX_PANE:-}
-# Window, session and fleet summaries are precomputed here so status redraws walk no
-# panes (tmux#2774/#3352). They refresh only on a transition in that window or session.
-# Cockpit's own popup is no agent (#1248): on tmux next-3.9 it is a pane the #{P:} walks reach.
-agent="#{?$COCKPIT_NOT_POPUP,#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},0}"
-
-# Worst state in the window: needs-input > error > running > done > idle ("A" = agent with no state).
-fmt_state="#{?#{m:*needs-input*,#{P:#{?$agent,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:#{?$agent,#{@panestate},} }},error,#{?#{m:*running*,#{P:#{?$agent,#{@panestate},} }},running,#{?#{m:*done*,#{P:#{?$agent,#{@panestate},} }},done,#{?#{m:*A*,#{P:#{?$agent,A,}}},idle,}}}}}"
-# An agent in the window holds an unread review: the tab's ◆. 1 or empty, as stored.
-fmt_review="#{?#{m:*pending*,#{P:#{?$agent,#{@cockpit_review},} }},1,}"
-
-# Counts of agents waiting (nb) and failed (ne) in this session and in every session.
-# The bar's "elsewhere" mark is fleet minus session, so no redraw walks the sessions.
-fmt_snb="#{n:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?$agent,x,},}}}}"
-fmt_sne="#{n:#{W:#{P:#{?#{==:#{@panestate},error},#{?$agent,x,},}}}}"
-fmt_nb="#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?$agent,x,},}}}}}"
-fmt_ne="#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},error},#{?$agent,x,},}}}}}"
-fmt_nr="#{n:#{S:#{W:#{P:#{?#{==:#{@cockpit_review},pending},#{?$agent,x,},}}}}}"
-
-# Theme slots, not hex: the colours follow each client's light or dark theme. Spaces,
-# not commas, inside #[]: a comma would end the #{?} branch.
-# ▲ and ✕ read the counts fleet_sums writes just before the fleet: they walk no pane, where
-# each walked every pane twice.
-fnb='#{@cockpit_fleet_nb}' fne='#{@cockpit_fleet_ne}'
-fmt_fleet="#{?#{e|>:$fnb,0},#[fg=themered bold]▲$fnb#[default] ,}"
-fmt_fleet="$fmt_fleet#{?#{e|>:$fne,0},#[fg=themecyan]✕$fne#[default] ,}"
-fmt_fleet="$fmt_fleet#{?#{e|>:$fmt_nr,0},#[fg=thememagenta]◆$fmt_nr#[default] ,}"
-# ✦N, last: background subagents running, the sum of every agent pane's @cockpit_subs (#R
-# repeats a mark N times, #n counts them). Touch mode is a client's, so its test is stored
-# escaped (##{ #, #}) and runs when the bar draws #{E:@cockpit_fleet}.
-fmt_ns="#{n:#{S:#{W:#{P:#{?$agent,#{R:x,#{@cockpit_subs}},}}}}}"
-fmt_fleet="$fmt_fleet#{?#{e|>:$fmt_ns,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦$fmt_ns#[default] #},}"
-
-# The gauge cells the bar's tab budget takes off (see agent-context).
-fmt_cells='#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}'
-
-# The formats live in global options, written once per version of them: inlined in
-# every clause, a sweep of a few windows passed tmux's 16 KB command limit.
-fmts=(state "$fmt_state" review "$fmt_review" snb "$fmt_snb" sne "$fmt_sne"
-      nb "$fmt_nb" ne "$fmt_ne" fleet "$fmt_fleet" cells "$fmt_cells")
-stamp=$(printf '%s' "${fmts[*]}" | cksum); stamp=${stamp%% *}
-# A test whose cut (see put) must not skip the work reads 1 only when nothing is to do, and
-# the work is its else branch.
-defs="if -F '#{?#{==:#{@cockpit_fmt_v},$stamp},1,0}' {} {"
-for ((k = 0; k < ${#fmts[@]}; k += 2)); do
-    defs="$defs set-option -g @cockpit_fmt_${fmts[k]} '${fmts[k + 1]}' ;"
-done
-defs="$defs set-option -g @cockpit_fmt_v $stamp }"
-
-# put <scope> <option> <fmt name> [e]: <option> on target $T becomes the expansion of
-# @cockpit_fmt_<fmt name>, or is unset when that is empty in window scope; e compares as
-# numbers (unset reads 0). Written only when it differs: even an identical set redraws.
-# tmux 3.7+ cuts a format that runs past 100 ms of wall time from that point on (#707): each
-# later expansion reads "". A server descheduled mid-compare on a loaded box read two empty
-# strings as equal and kept a stale count, or wrote a cut value. So the test reads 1 only
-# when the compare is equal and whole: a cut before the 1 is expanded leaves it empty, and
-# the cut never lifts. Anything but 1 writes, in the else branch. A write is tested again
-# and made once more if that fails, so a cut costs one more write; only two in a hook stay.
-put() {
-    local test set
-    test="#{?#{${4:+e|}==:#{E:@cockpit_fmt_$3},#{$2}},1,0}"
-    set="set $1F -t $T $2 '#{E:@cockpit_fmt_$3}'"
-    [ "$1" = -w ] && set="if -F -t $T '#{E:@cockpit_fmt_$3}' { $set } { set -wu -t $T $2 }"
-    body="$body ; if -F -t $T '$test' {} { $set ; if -F -t $T '$test' {} { $set } }"
-}
-# Only closed-set values reach these strings.
-win_sums() { put -w @cockpit_win_state state; put -w @cockpit_win_review review; }
-sess_sums() {
-    put - @cockpit_sess_nb snb; put - @cockpit_sess_ne sne
-    # e: an unset sum reads 0, so a session with no gauge is never written.
-    put - @cockpit_ctx_all cells e
-}
-fleet_sums() {
-    put -g @cockpit_fleet_nb nb; put -g @cockpit_fleet_ne ne; put -gq @cockpit_fleet fleet
-}
-
-# An agent-view background worker has no pane: its front end relays what matters. Already
-# true of the empty-pane exit below; stated first so it does not depend on that guard.
-[ -z "$pane" ] && [ "${CLAUDE_CODE_SESSION_KIND:-}" = bg ] && exit 0
-# -t prefix-matches session names too, so anything but a %N id could hit another pane.
-case "$pane" in
-    %[0-9]*) ;;
-    *) exit 0 ;;
-esac
-# notify: a Notification. Its needs-input and its idle, the only way out of running, as ESC-cancel
-# fires no hook, run in cockpit-tui's hook: the pane-state plugin under the dispatcher plans them by
-# the payload's type or, with none, its text, and writes them with the pane's own part in one call
-# (#157, #1330, #2112). The hook reads the same TMUX_PANE and asks the launch gate itself (#1992),
-# so this script asks none for them. Only the agent
-# view's relayed types, agent_needs_input and agent_completed (#174), stay here, until #2112's S3h-2
-# moves them too: the payload is read once here, and any other is handed on whole.
-if [ "$state" = notify ]; then
-    # shellcheck source=lib/hook.sh
-    . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh; exit 0; }
-    read_payload false
-    json_str notification_type
-    case $REPLY in
-        # The front end relays these for an agent view (#174): the pane is then the poller's.
-        agent_needs_input) state=needs-input ;;
-        agent_completed) ;;
-        *)  # shellcheck source=lib/tui.sh
-            . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
-            # shellcheck disable=SC2154 # read_payload (lib/hook.sh) sets payload
-            scrub_state && hook_run notify <<< "$payload"
-            exit 0 ;;
-    esac
-fi
-# A claude -p that the pane's claude runs fires its hooks on this pane too (#1992). cockpit-tui's
-# hook asks how the claude above this hook was started (lib/tui.sh's hook_run, launch): a nested
-# claude's hook (4) writes nothing here, and neither does a fault (1), such as a walk that cannot
-# read a process, which hook_run shows.
-# shellcheck source=lib/tui.sh
-. "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
-hook_run launch < /dev/null || exit 0
-
-case "$state" in
-notify|needs-input)
-    mark_agentview "$pane"
-    # No state of its own: the poller reads the sessions and writes the pane.
-    [ "$state" = notify ] && exit 0
-    # Written here, not after the sticky guard below: a pane already on needs-input
-    # can be asked something new, and that newer text must still land.
-    json_str message
-    # Untrusted text bound for a tmux format: strip control chars and cap it.
-    msg=${REPLY//[$'\001'-$'\037']/}
-    msg=${msg:0:120}
-    # A call of its own, never in the batch: tmux splits a command list on a bare `;`. A
-    # text that ends in ; (the cut at 120 can end it on one) goes through cockpit_key_arg, or
-    # tmux reads that ; as the end of its command and drops it (#1908).
-    if [ -n "$msg" ]; then
-        tmux set-option -p -t "$pane" @panestate_msg "$(cockpit_key_arg "$msg")" 2>/dev/null
-    else
-        tmux set-option -pu -t "$pane" @panestate_msg 2>/dev/null
-    fi
-    ;;
 # Any other word is no verb of this script, as a retired hook line's is (lib/claudedir.sh's
 # retired): done's since Stop's turn end moved into cockpit-tui's hook under sub-reconcile, and
-# off's since SessionEnd's moved there under sub-end. No word at all is none either. Past the
-# launch gate it exits 0, says nothing, calls no tmux and writes nothing (#2112).
-*) exit 0 ;;
-esac
-
-# The relayed needs-input's guarded call. `when` refuses a pane already on needs-input, as a set
-# redraws. The set carries -q (#1450): tmux expands an option's name as a format, and a #707 cut
-# reads it as "", so without -q that failure drops the rest of the list, the sums and the boards'
-# wake with it. A cut on @panestate's own name keeps the old state, until the pane's next event.
-cur='#{@panestate}'
-when="#{!=:$cur,needs-input}"
-body="set-option -pq -t $pane @panestate needs-input"
-
-# @panestate_since (#225): the epoch second the pane entered needs-input, for tm's "waiting
-# Nm" and its longest-waiting-first order. Written here only, inside `when`: needs-input's
-# guard refuses an unchanged state, so a pane that stays waiting keeps its first stamp. Wall
-# clock, the one clock a reader in another process shares (tmux's own activity times are epochs
-# too); the reader counts a stamp from the future as 0. A builtin first, so bash 4.2+ forks
-# nothing; a bash before 4.2 pays one `date`.
-now=${EPOCHSECONDS:-}
-[ -n "$now" ] || printf -v now '%(%s)T' -1 2>/dev/null
-case "$now" in ''|*[!0-9]*) now=$(date +%s 2>/dev/null) ;; esac
-case "$now" in ''|*[!0-9]*) ;; *) body="$body ; set-option -pq -t $pane @panestate_since $now" ;; esac
-
-T=$pane
-body="$body ; $defs"
-win_sums; sess_sums; fleet_sums
-# Wake every running board: each lists `wait-for -S <its channel> ; ` in @cockpit_board_wake
-# (tui/src/push.rs), and run-shell -C runs that list inside this call. No board, an empty list.
-body="$body ; run-shell -C '#{@cockpit_board_wake}'"
-# Fail-open: a hook must never block the agent that fired it.
-# The guard must not skip the transition on a cut either (see put). So it reads 1 only for a
-# refusal read whole, which runs nothing and parses no body. Anything else tests it again, in the
-# else branch, and runs the body unless that reads a whole refusal. The body rides there as a
-# quoted string, parsed once when it runs (in braces tmux parsed it twice). The cost: when both
-# reads are cut, a pane already waiting is set again and its stamp moves; master skipped on one
-# cut, which is far likelier than two.
-skip="#{?#{==:$when,1},0,1}"
-# Escaped for tmux's double quotes; no body has any of the three today, so no pass is made.
-q=${body# ; } bs=\\ dq='"' dl='$'
-case $q in *[\\\"\$]*)
-    q=${q//"$bs"/"$bs$bs"}; q=${q//"$dq"/"$bs$dq"}; q=${q//"$dl"/"$bs$dl"} ;;
-esac
-tmux if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" \
-    >/dev/null 2>&1 || true
+# off's since SessionEnd's moved there under sub-end. No word at all is none either. Each exits 0,
+# says nothing, calls no tmux and writes nothing (#2112).

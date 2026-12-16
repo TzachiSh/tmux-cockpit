@@ -137,8 +137,8 @@ pub enum Verb {
     Error,
     /// Notification: needs-input for a permission prompt, an elicitation dialog or, with no type,
     /// the permission text, and off at idle for an idle prompt or the idle text, each with the
-    /// pane's own part in one call (#157, #1330, #1908, #2112). agent-state keeps the agent view's
-    /// relayed types and hands every other Notification here.
+    /// pane's own part in one call (#157, #1330, #1908, #2112), and the agent view's relayed types,
+    /// its mark and for agent_needs_input needs-input, then its poller's start (#174).
     Notify,
 }
 

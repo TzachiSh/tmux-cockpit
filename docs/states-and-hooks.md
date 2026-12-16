@@ -73,7 +73,7 @@ timer.
 | `Stop` | `sub-reconcile` — in a tmux pane its pane-state plugin writes `done`, with the pane's own part and auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow: then no state changes (see [Background work](#background-work)). Either way `@cockpit_subs` takes the subagent count and `@cockpit_bg` the count of all four (see [Subagent count](#subagent-count), #2112). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log; an agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
 | `Stop` (2nd) | `review-gate` — flags `◆` when the finished diff is unreviewed, and leaves it as it is on a `Stop` paused on background work (see [Background work](#background-work)); hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once); caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
 | `StopFailure` | `error` — a turn killed by an API error fires this, **not** `Stop`; unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and in the same tmux call auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
-| `Notification` | `notify` — cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561); with no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` stay in agent-state (#174) |
+| `Notification` | `notify` — cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561); with no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
 | `SessionEnd` | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
@@ -757,8 +757,7 @@ cannot be: its pane is left on the default dir, and the default poller polls it,
 `@cockpit_poll_err` says. The hook also marks that pane `@cockpit_cfg_unseen bad`, so the board
 names no account for it (#1601). A dir that is not UTF-8 cannot be recorded either: cockpit-tui's
 hook refuses it as it refuses a control character, and the pane is marked the same way
-(`tui/src/panestate.rs`, `Own::from_env`). agent-state still records its bytes for the verbs it
-writes itself, a difference tracked in #2401. A UTF-8 locale's wider control class, which adds
+(`tui/src/panestate.rs`, `Own::from_env`, #2401). A UTF-8 locale's wider control class, which adds
 C1 and U+2028/U+2029, does not count: since #2404 a dir holding one of them is recorded and polled
 in any locale, where under a UTF-8 locale it was not. A relayed agent notification starts that
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
@@ -978,8 +977,8 @@ mode with the same function, `switch_mode`.
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
     poller's slot. That poller exits at its next tick (`tui/src/poll/tick.rs:131`), and the next
     hook starts one if none runs.
-  - `scripts/lib/hook.sh:344`, the stale poller sweep, and `:212` and `:202`, `POLL_ERR_EMPTY`
-    and `poll_err_is`, the empty slot's test and the compare of every take-back of
+  - `tui/src/poll.rs`'s `ensure_dirs`, the stale poller sweep, and `EMPTY` and `equals`, the
+    empty slot's test and the compare of every take-back of
     `@cockpit_poll_err`: a cut skips an unset that the next sweep makes, or a scrub message that
     the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
     sets again. A read error taken back so comes back at its poller's next failing tick, through
@@ -1005,10 +1004,9 @@ mode with the same function, `switch_mode`.
   "invalid option" at random, since tmux reads an int it never set (`cmd-set-option.c:237`).
   A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tmux a \; b`
   call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
-  line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So agent-state's
-  last call carries `-q` on each set at the top of its lists, the poller's unbind unsets
-  `@cockpit_job` last, and mark_agentview (`scripts/lib/hook.sh`) sets the pane's `@cockpit_cfg`
-  last. These stay as they are:
+  line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call
+  (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
+  unbind unsets `@cockpit_job` last. These stay as they are:
   - `scripts/agent-state:574` and `:554`, the state itself: a cut on `@panestate`'s own name
     keeps the old state until the pane's next event. The rest of the list still runs.
   - `scripts/agent-state:159`, put's set, and its copies at `cockpit.tmux:123` and

@@ -9,11 +9,9 @@
 //! the same send ([`send`], #2112).
 //!
 //! Every request, each of the eight verbs whether cockpit-event or review-gate sends it, comes from
-//! here, and so does the poller's call. scripts/agent-state builds the same call for the agent
-//! view's relayed needs-input alone, until #2112's S3h-2 moves it here. Until then the formats,
-//! put's clause, the sums and the wake are in both languages, and so is the guard ([`guard`]). tui/tests/panestate.rs pins each verb's call to
-//! these byte for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10
-//! of the S3 plan).
+//! here, and so does the poller's call and every hook's state, the agent view's relayed ones too
+//! (#2112). No script builds a state call, so the formats, put's clause, the sums, the wake and
+//! the guard ([`guard`]) live here alone.
 //!
 //! Every set redraws, so each write is a compare in the server: a state already held writes
 //! nothing. tmux 3.7+ cuts a format that runs past 100 ms to "" from that point on (#707), so
@@ -302,8 +300,8 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice and
-/// Idle are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
+/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice,
+/// Idle and Relayed are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
 /// PostToolUse or PostToolUseFailure, PermissionRequest, StopFailure, Stop, SessionEnd and
 /// Notification (#2112), and no word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,6 +349,15 @@ pub enum Req {
     /// a prompt, failed, or a task that holds it runs (`@cockpit_bg`), and with the ask and its key
     /// dropped. The review marks and the counts stay, as the lead idles while its subagents work.
     Idle,
+    /// A Notification the agent view's front end relays for a background session (#174):
+    /// agent_needs_input, whose `msg` is Some, writes the text and needs-input with no own part and
+    /// no `@cockpit_fg` refresh, and agent_completed, with none, writes no state. With `view` the
+    /// pane's view part comes first ([`view_part`]), as the poller owns its state from then on.
+    /// `view` is false while `@cockpit_bg_poll` is off, which marks nothing.
+    Relayed {
+        msg: Option<Msg>,
+        view: bool,
+    },
 }
 
 /// What a [`Req::Notice`] does with `@panestate_msg`, ahead of the pane's own part (#1330, #1908):
@@ -545,22 +552,20 @@ pub fn subs_clear(pane: &str) -> Vec<String> {
     counts(pane, 0, 0)
 }
 
-/// lib/hook.sh's SCRUB_MSG: with the env scrub on a hook sees no config dir, so its pane is polled on
-/// the default dir's agents (#1429). A copy under Q10 of #2112's S3 plan, which
-/// tui/tests/panestate.rs pins byte for byte: the shell's goes in S3h.
+/// With the env scrub on a hook sees no config dir, so its pane is polled on the default dir's
+/// agents (#1429).
 pub const SCRUB_MSG: &str =
     "with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their panes are polled on the default dir";
-/// lib/hook.sh's CFG_BAD: a config dir with a control character is not recorded (#685). A copy under
-/// Q10, pinned as [`SCRUB_MSG`] is: the shell's goes in S3h.
+/// A config dir with a control character is not recorded (#685).
 pub const CFG_BAD: &str = "a config dir with a control character is not used: its pane is polled on the default dir";
-/// lib/hook.sh's CFG_BAD_MARK: the pane's @cockpit_cfg_unseen for a dir not recorded (#1996).
+/// The pane's @cockpit_cfg_unseen for a dir not recorded (#1996).
 /// [`crate::poll::ensure`] takes [`CFG_BAD`] back once no pane holds it.
 pub const CFG_BAD_MARK: &str = "bad";
-/// lib/hook.sh's SCRUB_MARK: the pane's @cockpit_cfg_unseen when the scrub hid its dir (#1996).
+/// The pane's @cockpit_cfg_unseen when the scrub hid its dir (#1996).
 /// [`crate::poll::ensure`] takes [`SCRUB_MSG`] back once no pane holds it.
 pub const SCRUB_MARK: &str = "1";
 
-/// The config dir a hook's own environment names in `CLAUDE_CONFIG_DIR`, as agent-state reads it.
+/// The config dir a hook's own environment names in `CLAUDE_CONFIG_DIR`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Config {
     /// Unset or empty.
@@ -568,11 +573,9 @@ pub enum Config {
     None,
     /// A dir that can be recorded.
     Dir(String),
-    /// A dir with a control character, a byte 0x00-0x1F or 0x7F as lib/hook.sh's cfg_unrecordable
-    /// reads it under the C locale and as [`u8::is_ascii_control`] reads a byte, which would split
-    /// the sweep's rows, or one that is not UTF-8, which no tmux argument here can carry.
-    /// Not recorded, and CFG_BAD is said. agent-state records a dir that is not UTF-8 as its bytes: a known
-    /// difference, tracked in #2401.
+    /// A dir with a control character, a byte 0x00-0x1F or 0x7F as [`u8::is_ascii_control`] reads
+    /// a byte, which would split the sweep's rows, or one that is not UTF-8, which no tmux argument
+    /// here can carry (#2401). Not recorded, and CFG_BAD is said.
     Bad,
 }
 
@@ -620,22 +623,41 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
         "#{?#{@cockpit_fg},0,1}".to_string(),
         format!("set-option -p -t {pane} @cockpit_fg {now}{jobs}"),
     ];
-    own_part_with(pane, config, scrub, &fg)
+    own_part_with(pane, config, scrub, &unview(pane), &fg)
 }
 
-/// [`own_part`] with `fg`, the test and the command of its `@cockpit_fg` clause: the session's set
-/// for a hook of a live session, and for a SessionEnd its unset, when set, so the pane may show a
-/// job next (#448).
-fn own_part_with(pane: &str, config: &Config, scrub: bool, fg: &[String; 2]) -> Vec<String> {
+/// The agent view's mark unset, when set: the own part's first clause.
+fn unview(pane: &str) -> [String; 2] {
+    [
+        "#{@cockpit_agentview}".to_string(),
+        format!("set-option -pu -t {pane} @cockpit_agentview"),
+    ]
+}
+
+/// `@cockpit_fg` unset, when set, so the pane may show a job next (#448): a SessionEnd's and the
+/// agent view's.
+fn unfg(pane: &str) -> [String; 2] {
+    ["#{@cockpit_fg}".to_string(), format!("set-option -pu -t {pane} @cockpit_fg")]
+}
+
+/// The pane's view part (#174, #194, #1429, #1601), for a notification the agent view relays: the
+/// agent view's mark set when unset, and `@cockpit_fg` unset when set, as the view shows jobs now
+/// whatever session ran in the pane before. Then the config dir's clauses and the scrub's note,
+/// the own part's ([`own_part_with`]). Each clause ends with tmux's `;`.
+fn view_part(pane: &str, own: &Own) -> Vec<String> {
+    let view = [
+        "#{!=:#{@cockpit_agentview},1}".to_string(),
+        format!("set-option -p -t {pane} @cockpit_agentview 1"),
+    ];
+    own_part_with(pane, &own.config, own.scrub, &view, &unfg(pane))
+}
+
+/// [`own_part`] with `view` and `fg`, the test and the command of its agent-view clause and of its
+/// `@cockpit_fg` clause: [`unview`] and the session's set for a hook of a live session,
+/// [`unview`] and [`unfg`] for a SessionEnd, and the agent view's for a relay ([`view_part`]).
+fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], fg: &[String; 2]) -> Vec<String> {
     let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
-    let mut c = w(&[
-        "if-shell",
-        "-F",
-        "-t",
-        pane,
-        "#{@cockpit_agentview}",
-        &format!("set-option -pu -t {pane} @cockpit_agentview"),
-    ]);
+    let mut c = w(&["if-shell", "-F", "-t", pane, &view[0], &view[1]]);
     c.extend(w(&["if-shell", "-F", "-t", pane, &fg[0], &fg[1]]));
     match config {
         Config::Dir(d) => {
@@ -675,7 +697,8 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, fg: &[String; 2]) -> 
 /// tool call's, a failed tool's, a PermissionRequest's, a failed turn's, a Stop's done, a
 /// SessionStart's off, a SessionEnd's and a Notification's needs-input and idle, whose agent-state
 /// lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
-/// whose line wrote the counts alone. A request writes none whatever it is ([`send`]).
+/// whose line wrote the counts alone, nor the agent view's relay, which writes the view part
+/// instead ([`own_call`]). A request writes none whatever it is ([`send`]).
 fn owns(r: &Req) -> bool {
     matches!(
         r,
@@ -699,15 +722,29 @@ fn owns(r: &Req) -> bool {
 /// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
 /// already made the verb's error (crate::hook::dispatch's now_of), so there is no second to stand
 /// in for it. A SessionEnd's [`Req::Ended`] is its own part with `@cockpit_fg` unset when set, then
-/// its folder clauses ([`end_part`]), then off's call, with no refresh: the session is over.
+/// its folder clauses ([`end_part`]), then off's call, with no refresh: the session is over. A
+/// relay's [`Req::Relayed`] is its text, then the view part when it marks ([`view_part`]), then
+/// needs-input's call for agent_needs_input, with no own part and no refresh, as the poller owns
+/// the pane from then on (#174).
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
     if let Req::Ended(e) = &r {
-        let fg = ["#{@cockpit_fg}".to_string(), format!("set-option -pu -t {pane} @cockpit_fg")];
-        return own_part_with(pane, &own.config, own.scrub, &fg)
+        return own_part_with(pane, &own.config, own.scrub, &unview(pane), &unfg(pane))
             .into_iter()
             .chain(end_part(pane, e))
             .chain(call_with(pane, &r, Some(now), ""))
             .collect();
+    }
+    if let Req::Relayed { msg, view } = &r {
+        let mut c = msg.as_ref().map(|m| msg_writes(pane, m)).unwrap_or_default();
+        if *view {
+            c.extend(view_part(pane, own));
+        }
+        if msg.is_some() {
+            c.extend(needs_call(pane, Some(now), ""));
+        } else if c.last().is_some_and(|l| l == ";") {
+            c.pop();
+        }
+        return c;
     }
     let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
     let ask = match &r {
@@ -780,7 +817,10 @@ fn ask_test(c: &Caller, tool: Option<&str>) -> String {
 fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
     let (when, mut body): (String, String) = match r {
-        Req::NeedsInput | Req::Asked(_) | Req::Notice(_) => return needs_call(pane, now, more),
+        Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => {
+            return needs_call(pane, now, more);
+        }
+        Req::Relayed { msg: None, .. } => return Vec::new(),
         Req::Held(subs, held) => {
             let mut c = counts(pane, *subs, *held);
             c.pop();
@@ -896,7 +936,7 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option
         if !argv.is_empty() {
             argv.push(";".into());
         }
-        argv.extend(match own.filter(|_| owns(&r)) {
+        argv.extend(match own.filter(|_| owns(&r) || matches!(r, Req::Relayed { .. })) {
             Some((o, at)) => own_call(pane, r, at, o),
             None => request_call(pane, r, now),
         });
@@ -1210,6 +1250,40 @@ mod tests {
         assert_eq!(ask_text(&long), format!("ab{}", "x".repeat(118)));
     }
 
+    /// #174, #2112: the agent view's relay. agent_needs_input's call is its text, the view part, then
+    /// needs-input's call with its stamp and no `@cockpit_fg` refresh. agent_completed's is the view
+    /// part alone, with no trailing `;`. With polling off no view part is written, so
+    /// agent_needs_input is its text and needs-input's call. The view part sets the mark when unset
+    /// and unsets `@cockpit_fg` when set, then the own part's dir and scrub clauses.
+    #[test]
+    fn a_relays_call_is_its_text_the_view_part_and_needs_inputs_call() {
+        let own = Own::from_env(Some(std::ffi::OsStr::new("/c")), None);
+        let text: Vec<String> = ["set-option", "-pq", "-t", "%3", "@panestate_msg", "m", ";"]
+            .map(String::from)
+            .into();
+        let view = view_part("%3", &own);
+        let needs = needs_call("%3", Some(7), "");
+        let relay = |msg, view| own_call("%3", Req::Relayed { msg, view }, 7, &own);
+        assert_eq!(
+            relay(Some(Msg::Set("m".into())), true),
+            [text.clone(), view.clone(), needs.clone()].concat()
+        );
+        assert_eq!(relay(Some(Msg::Set("m".into())), false), [text, needs.clone()].concat());
+        assert_eq!(relay(None, true), view[..view.len() - 1]);
+        assert_eq!(relay(None, false), Vec::<String>::new());
+        assert_eq!(needs, request_call("%3", Req::NeedsInput, Some(7)));
+        let j = view.join(" ");
+        assert!(
+            j.starts_with(
+                "if-shell -F -t %3 #{!=:#{@cockpit_agentview},1} set-option -p -t %3 @cockpit_agentview 1 ; \
+                 if-shell -F -t %3 #{@cockpit_fg} set-option -pu -t %3 @cockpit_fg ; \
+                 set-option -pq -t %3 @cockpit_cfg /c ;"
+            ),
+            "{j}"
+        );
+        assert!(!j.contains("@cockpit_job"), "{j}");
+    }
+
     /// A recount is the guarded call with a test that always reads 1 and the tail alone as its body,
     /// as agent-state sent it: no write of the pane's own state, ask, stamp or marks.
     #[test]
@@ -1316,7 +1390,16 @@ mod tests {
         ] {
             assert!(owns(&r), "{r:?}");
         }
-        for r in [Req::Wake, Req::Running, Req::NeedsInput, Req::Error, Req::Done, Req::Held(1, 2)] {
+        let relayed = Req::Relayed { msg: None, view: true };
+        for r in [
+            Req::Wake,
+            Req::Running,
+            Req::NeedsInput,
+            Req::Error,
+            Req::Done,
+            Req::Held(1, 2),
+            relayed,
+        ] {
             assert!(!owns(&r), "{r:?}");
         }
         let off = request_call("%3", Req::Off, Some(7)).join(" ");

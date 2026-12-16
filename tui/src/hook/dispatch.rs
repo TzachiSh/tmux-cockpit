@@ -164,8 +164,10 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes and the
 /// state a grant kept, with the pane's own part, as the pane is the hook's own, go in one tmux call
 /// ([`crate::panestate::send_with`], #2398, #2112), then at SessionEnd the folder the session
-/// found comes back ([`put_back`]), and a call tmux refuses or does not answer is the verb's
-/// error, after the files and the line are written. A plugin's fault is in the trace line alone,
+/// found comes back ([`put_back`]), and after the agent view's relay that marks the pane the
+/// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174), and a call tmux
+/// refuses or does not answer, or a slot read for the start that fails, is the verb's error, after
+/// the files and the line are written. A plugin's fault is in the trace line alone,
 /// and the verb is done (ruling 5 on #2119): with `off`, or a line that cannot be written, the
 /// fault leaves no sign. A read that
 /// fails, or names no mode or no switch, is the verb's error before any plugin runs, and nothing is
@@ -176,7 +178,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
 /// state's. `start` is when the call began, before its payload read, and `cut` is whether that read
 /// stopped at its bound. The line's `tmux_calls` counts the read, the one call of the pane writes
-/// and the state, and a put back's read and write, which it is written before.
+/// and the state, a put back's read and write, and the start's read of its slot, which it is
+/// written before. The calls of a start that runs a poller are not counted.
 #[allow(clippy::type_complexity)]
 pub fn sub(
     env: &Env,
@@ -216,6 +219,8 @@ pub fn sub(
         (Some(crate::panestate::Req::Ended(crate::panestate::End::Back(d))), Some(_)) => Some(d.clone()),
         _ => None,
     };
+    let relay =
+        cx.pane.is_some() && matches!(r.state, Some(crate::panestate::Req::Relayed { view: true, .. })) && !crate::poll::no_autostart();
     let mut wake = None;
     if let Some(root) = env.root() {
         let call = Call {
@@ -226,7 +231,8 @@ pub fn sub(
             us: trace::micros(start.elapsed()),
             tmux_calls: tmux_calls
                 .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.is_some())))
-                .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable))),
+                .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable)))
+                .saturating_add(u32::from(relay)),
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
@@ -236,9 +242,22 @@ pub fn sub(
     let sent = cx.pane.map_or(Ok(()), |pane| {
         crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now)))
             .and_then(|()| back.as_deref().map_or(Ok(()), |d| put_back(pane, d)))
+            .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
     });
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
     sent.and(poked)
+}
+
+/// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
+/// default dir's for none and for one the own part cannot record, as that pane is polled on the
+/// default dir (#685). A slot read that fails is the verb's error, and the state written before
+/// it stays.
+fn start_poller(config: &crate::panestate::Config) -> Result<(), String> {
+    let dir = match config {
+        crate::panestate::Config::Dir(d) => Some(d.as_str()),
+        _ => None,
+    };
+    crate::poll::ensure_one(dir).map_err(|e| format!("the agent view's poller did not start: {e}"))
 }
 
 /// A SessionEnd's folder put back (#323, #2118), after the call that dropped the session's: `dir`,
