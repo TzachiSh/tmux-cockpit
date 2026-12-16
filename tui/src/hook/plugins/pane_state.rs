@@ -258,6 +258,7 @@ mod tests {
             pane,
             config: None,
             said: pane.map(|_| "%1\n"),
+            tmux_review: None,
         }
     }
 

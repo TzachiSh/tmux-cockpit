@@ -68,6 +68,7 @@ mod tests {
             pane,
             config: None,
             said: None,
+            tmux_review: None,
         }
     }
 

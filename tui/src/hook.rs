@@ -186,8 +186,9 @@ impl Call {
 /// The first of the hook's folders in `root`, the state folder's `tmux-cockpit/`, that
 /// [`crate::store::present_dir`] refuses, as it words the refusal. The hook writes nothing in a
 /// refused `subs/`, `accounts/` or `trace/`, and the readers of the first two take nothing from
-/// it. `writes/` holds it too, as its writer is the hook's writes plugin (#1936). The board
-/// puts the line on its footer (#1921). None while each one is private or missing.
+/// it. `writes/` holds it too, as its writer is the hook's writes plugin (#1936), and so does
+/// `review/`, where `cockpit-tui concede` writes no concession (#2112). The board puts the line on
+/// its footer (#1921). None while each one is private or missing.
 pub fn refused_dir(root: &std::path::Path) -> Option<String> {
     let me = crate::store::euid();
     plan::Dir::ALL

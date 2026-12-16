@@ -70,8 +70,8 @@ timer.
 | `SubagentStop` | `sub-stop` — the same log; no pane state (see [Deliberately unwired](#deliberately-unwired)) |
 | `TeammateIdle` | `sub-idle` — the subagent log, and the pane-state plugin's wake: a teammate idling wakes its lead with no hook of its own; `done` → `running`, sticky states and a pending `◆` kept (#2112) |
 | `PreToolUse` | `pre-tool` — cockpit-tui's hook marks the pane busy as a tool begins, with the pane's own part; over an ask with a key, only from the agent that asked (#1403, #2112). `install.sh --hooks` strips the retired `running` line under this event |
-| `Stop` | `sub-reconcile` — in a tmux pane its pane-state plugin writes `done`, with the pane's own part and auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow: then no state changes (see [Background work](#background-work)). Either way `@cockpit_subs` takes the subagent count and `@cockpit_bg` the count of all four (see [Subagent count](#subagent-count), #2112). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log; an agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
-| `Stop` (2nd) | `review-gate` — flags `◆` when the finished diff is unreviewed, and leaves it as it is on a `Stop` paused on background work (see [Background work](#background-work)); hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once); caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
+| `Stop` | `sub-reconcile` — in a tmux pane its pane-state plugin writes `done`, with the pane's own part and auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow: then no state changes (see [Background work](#background-work)). Either way `@cockpit_subs` takes the subagent count and `@cockpit_bg` the count of all four (see [Subagent count](#subagent-count), #2112). Unless such a task runs or a review is queued, its review-gate plugin runs `tmux-review --delta` and flags `◆` when the finished diff is unreviewed, in the same tmux call as `done`, with the recount after it (see [review.md](review.md#review-the-agents-changes), #2112). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log; an agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
+| `Stop` (2nd) | `review-gate` — hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once); caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
 | `StopFailure` | `error` — a turn killed by an API error fires this, **not** `Stop`; unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and in the same tmux call auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
 | `Notification` | `notify` — cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561); with no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
@@ -89,7 +89,7 @@ to `done` on it (#320), is said since `sub-reconcile` took that state over (#211
 calls' loads, unsaid while agent-state's running wrote their state (#2051), are said since
 `pre-tool` and `post-tool` took it over (#2112). The scrub note's `lib/hook.sh` runs on each
 state agent-state writes on its own pane, such as `off`, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
-end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
+end. `sub-reconcile` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
 In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the
 same way (#2055). A `Stop` with no pane says it on stderr instead, as below, while
@@ -306,10 +306,9 @@ prints an event, each with a `UserPromptSubmit` that carries a
 it is while any entry has type `subagent`, `shell`, `monitor` or `workflow`
 (#1561). A `workflow` holds by the same rule, though no payload of one is
 recorded yet. `needs-input` and `error` stay sticky, since nothing is written.
-`review-gate` reads the same list by the same types (`subs_count` in
-`scripts/lib/hook.sh`) and leaves the `◆` as it is on that `Stop`: the `Stop`
-that ends the last report-back turn sets or clears it (#315). With no `timeout` on PATH
-`review-gate` reads no payload and leaves the `◆` with that reason (#2154). The hook needs none.
+Its review-gate plugin reads the same count and leaves the `◆` as it is on that `Stop`: the
+`Stop` that ends the last report-back turn sets or clears it (#315, #2112). The hook needs no
+`timeout` on PATH.
 
 The hook reads every entry, each by its own `type`, with no cap on their number (Q3 of #2112's
 S3f). It reads a `Stop`'s whole payload, with no byte bound, within 10 s (#743), as the shell read
@@ -324,8 +323,7 @@ pane "working" that nothing will wake. A `cloud session` or `MCP task` does
 not hold it either, nor does a type the list does not name: no recorded payload
 shows them waking the session, and their type strings are not recorded. They
 stay out until the owner rules on them (D2 on #1560). The list is
-`TYPES` in `tui/src/hook/subs.rs`, and review-gate's copy is `subs_count` in `scripts/lib/hook.sh`,
-until #2112's S4. A row holds the two equal on every recorded `Stop`.
+`TYPES` in `tui/src/hook/subs.rs`, the one copy since #2112's S4 moved the `◆` into the hook.
 
 The cost of holding: a task that never ends, such as a dev server, holds the
 pane `running` until the session ends, and `SessionEnd` clears it. A task
