@@ -970,34 +970,33 @@ mode with the same function, `switch_mode`.
     or its session's end clears the counts (`ended_unset()`).
   - `own_part()` in `tui/src/panestate.rs`, the unmark guards: a cut leaves the agent view
     mark, or `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd it keeps
-    `@cockpit_fg`, which the poller reads only as set or unset (`tui/src/poll/tick.rs:35`).
-    The poller drops it once the pane runs no agent (`tui/src/poll/tick.rs:207`), and the
-    next session's start writes a new one.
-  - `tui/src/poll.rs:416` and `:620`, the poller slot's claim and release: a
+    `@cockpit_fg`, which the poller reads only as set or unset (`pane_fmt` in
+    `tui/src/poll/tick.rs`). The poller drops it once the pane runs no agent (`Tick::scan`), and
+    the next session's start writes a new one.
+  - `claim` and `Poller::release` in `tui/src/poll.rs`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
-    poller's slot. That poller exits at its next tick (`tui/src/poll/tick.rs:131`), and the next
-    hook starts one if none runs.
+    poller's slot. That poller exits at its next tick (`Tick::run`), and the next hook starts one
+    if none runs.
   - `tui/src/poll.rs`'s `ensure_dirs`, the stale poller sweep, and `EMPTY` and `equals`, the
     empty slot's test and the compare of every take-back of
     `@cockpit_poll_err`: a cut skips an unset that the next sweep makes, or a scrub message that
     the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
     sets again. A read error taken back so comes back at its poller's next failing tick, through
-    its put-back (`tui/src/poll.rs:383`), which a cut skips until the tick after.
-  - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
-    queued, as its notice says, and lands when the agent stops.
-  - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
-    takes the wrong branch of one press. A cut in the fullscreen key's walk over the
-    session's windows (`:518` and `:522`) leaves some of their borders as they were for that
-    press.
-  - `cockpit.tmux:116`, the sweep sequence: a cut in the bump's value writes an empty value
-    or 0, or leaves the number as it was. That event's sweep still walks
-    (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts on from
-    there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5 at
-    each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
-    option name, or in the `run-shell` command's own expansion, can lose that event's sweep
-    instead, and the counts wait for the next event. The per window test of a sweep
-    (`window_format()` in `tui/src/panestate.rs`) can drop one window from the newest walk, until the next
-    event.
+    its put-back (`err` in `tui/src/poll.rs`), which a cut skips until the tick after.
+  - The paste's `if-shell -F` in `deliver` (`scripts/lib/review-deliver.sh`), paste or queue: a
+    cut reads false, so the review is queued, as its notice says, and lands when the agent stops.
+  - In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar clicks
+    (`MouseUp1Status` and `MouseUp3Status`): a cut takes the wrong branch of one press. A cut in
+    the fullscreen key's walk over the session's windows (its two `#{W:...}` run-shells) leaves
+    some of their borders as they were for that press.
+  - The sweep hooks' `@cockpit_sweep_seq` bump in `cockpit.tmux`, the sweep sequence: a cut in
+    the bump's value writes an empty value or 0, or leaves the number as it was. That event's sweep
+    still walks (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts
+    on from there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5
+    at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
+    option name, or in the `run-shell` command's own expansion, can lose that event's sweep instead,
+    and the counts wait for the next event. The per window test of a sweep (`window_format()` in
+    `tui/src/panestate.rs`) can drop one window from the newest walk, until the next event.
 - The same cut can land on an option's name. tmux expands every `set-option` and
   `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so
   a cut reads it as "" and the command fails (#1450). The error says "ambiguous option" or
@@ -1022,28 +1021,32 @@ mode with the same function, `switch_mode`.
   - `own_part_with` in `tui/src/panestate.rs`, the own part's and the view part's list: a cut
     after the mark keeps the pane's job bind. A foreground session's screen shows no job marker,
     so the poller's next tick takes the bind off.
-  - `tui/src/poll.rs:620` and `tui/src/poll/tick.rs:316`, the slot's release and a job's bind:
-    the next claim clears a dead pid, and the next tick compares the bind and sets it again.
+  - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the
+    slot's release and a job's bind: the next claim clears a dead pid, and the next tick compares
+    the bind and sets it again.
   - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
     again.
-  - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
-  - `scripts/lib/review-deliver.sh:178-180`, the paste: a cut on the spool's name queues the
+  - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
+  - `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the spool's name queues the
     review for the agent's next stop, and one on the `sent` mark's name delivers nothing.
     Either way `--deliver` returns 1 with no notice, and the store keeps the comments
-    (`scripts/lib/review-fleet.sh:25` runs `--done` only on 0).
-  - `cockpit.tmux:463-465`, the move key: its block runs each line alone, so a cut set keeps
-    the last move's `@cockpit_move_src`, the menu still opens, and a pick moves that older
-    window. A fix would need a client in its test, and the cut is rare.
-  - `cockpit.tmux:99`, `NO_COLOR` at load: a cut leaves the later slots in colour until the
-    next load.
-  - `cockpit.tmux:355`, `:404`, `:497`, `:517`, `:570-578`, `:620` and `:701`, the keys, the
-    prompts and the load hint: a cut loses one press or prompt, or shows the hint once more.
-  - `tui/src/push.rs:124-129` and `:266-271`, a board's wake listing: a cut leaves that board
-    on its 1 s tick, or a gone board listed until the next board starts.
-  - `tui/src/theme.rs:84`: a cut fails the board's one theme read, and it reads the roles
-    again without the client's theme, so that board draws dark.
-  - `scripts/lib/pane.sh:18` and `tui/src/data.rs:905` read with `-q`, so a cut name reads
-    as empty for that one call.
+    (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
+  - The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src`: it runs each line
+    alone, so a cut set keeps the last move's `@cockpit_move_src`, the menu still opens, and a
+    pick moves that older window. A fix would need a client in its test, and the cut is rare.
+  - The `NO_COLOR` block in `cockpit.tmux`, at load: a cut leaves the later slots in colour until
+    the next load.
+  - In `cockpit.tmux`, the keys, the prompts and the load hint: `prefix b`'s
+    `@cockpit_branch_client`, the board key's `@cockpit_board_client`, the move menu, the full
+    screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
+    `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or shows
+    the hint once more.
+  - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
+    board on its 1 s tick, or a gone board listed until the next board starts.
+  - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
+    roles again without the client's theme, so that board draws dark.
+  - `take_pane_opt` in `scripts/lib/pane.sh` and `panes_named` in `tui/src/data.rs` read with
+    `-q`, so a cut name reads as empty for that one call.
 - `prefix e` sets each window's border at the press. A window made, or moved into the
   session, while full screen is on keeps its border until `prefix e` is pressed twice. A
   window moved out of it keeps its border off, in a session that is not in full screen,
