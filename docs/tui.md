@@ -3474,7 +3474,7 @@ note.
 - `examples/claude-hooks.json` drops SessionStart's `agent-state off` line, and that line is
   retired under SessionStart: `install.sh --hooks` strips it, whatever its matcher, so the rule
   that replaced an off line of another matcher goes, and `--check` and the load hint name it while
-  it is installed. SessionEnd's `off` stays until S3g-2.
+  it is installed. SessionEnd's `off` stayed until S3g-2 moved it into the hook.
 - `agent-state off` serves SessionEnd alone. By the rule of a verb that serves one event (#320,
   #2119), a payload that names no event is a SessionEnd's, and one that names another event is
   said through `hook_fault`, writes nothing and exits 1. Before, a payload that named no
