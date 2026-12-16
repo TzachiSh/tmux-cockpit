@@ -39035,13 +39035,13 @@ is "#2112: ...and so does a read of the dir slots that tmux fails" \
 # fails is the hook verb's error, said on the client through hook_run with the hook's words, and
 # the pane keeps the state the call wrote. poll --ensure exited 0 there and said it on stderr
 # alone. No run-shell is made.
-pf_said() {                   # <glob>: <run-shells>|<client lines that say it>|<state>
+pf_said() {                   # <glob>: <poller starts>|<client lines that say it>|<state>
     "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
     : > "$PFLOG"
     printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
         env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
         PF_FAIL="$1" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
-    printf '%s|%s|%s' "$(grep -c 'run-shell' "$PFLOG")" "$(grep -cF \
+    printf '%s|%s|%s' "$(grep -c '^-u run-shell -b ' "$PFLOG")" "$(grep -cF \
         "tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid" \
         "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)"
 }
@@ -39054,7 +39054,7 @@ pf_relay "$COCKPIT_TUI_BIN" PF_FAIL='*show-options -gq -F *@cockpit_poll_dir_*' 
     PATH="$PF/fail:$PATH" 2>"$PF/fail.err"
 is "#2112: ...and one whose dir option read tmux fails starts nothing and publishes nothing" \
    "0|cockpit-tui poll: cannot read @cockpit_poll_dir_$PFKE|" \
-   "$(grep -c 'run-shell' "$PFLOG")|$(sed -n 's/^\(cockpit-tui poll: [^:]*\):.*/\1/p' "$PF/fail.err")|$(
+   "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(sed -n 's/^\(cockpit-tui poll: [^:]*\):.*/\1/p' "$PF/fail.err")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).
