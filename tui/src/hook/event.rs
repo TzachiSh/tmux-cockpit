@@ -1,7 +1,8 @@
-//! The payload a `sub-*` verb, `pre-tool`, `post-tool`, `needs-input`, `session` or `error` reads,
+//! The payload a `sub-*` verb, `pre-tool`, `post-tool`, `needs-input`, `notify`, `session` or
+//! `error` reads,
 //! typed (#2119, #2112): the head every event carries, the session, the event's name and the prompt
 //! so far, and one struct per event with the fields its verb reads. A sub verb, `pre-tool`,
-//! `post-tool` or `needs-input` picks the struct, and a payload that names another event is a fault
+//! `post-tool`, `needs-input` or `notify` picks the struct, and a payload that names another event is a fault
 //! ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events and `error` two, and
 //! the payload's own name picks the struct ([`named`]): one that names none of them is a fault.
 //!
@@ -57,6 +58,7 @@ pub enum Body<'a> {
     SessionStart(SessionStart<'a>),
     UserPromptSubmit(UserPromptSubmit<'a>),
     CwdChanged(CwdChanged<'a>),
+    Notification(Notification<'a>),
 }
 
 /// The hook event a payload is for, as Claude Code names it: one for each [`Body`], with no
@@ -76,6 +78,7 @@ pub enum Event {
     SessionStart,
     UserPromptSubmit,
     CwdChanged,
+    Notification,
 }
 
 impl Event {
@@ -95,6 +98,7 @@ impl Event {
             Event::SessionStart => "SessionStart",
             Event::UserPromptSubmit => "UserPromptSubmit",
             Event::CwdChanged => "CwdChanged",
+            Event::Notification => "Notification",
         }
     }
 }
@@ -116,6 +120,7 @@ impl Body<'_> {
             Body::SessionStart(_) => Event::SessionStart,
             Body::UserPromptSubmit(_) => Event::UserPromptSubmit,
             Body::CwdChanged(_) => Event::CwdChanged,
+            Body::Notification(_) => Event::Notification,
         }
     }
 }
@@ -317,6 +322,22 @@ pub struct CwdChanged<'a> {
     pub transcript_path: Option<&'a str>,
 }
 
+/// Notification, as `notify` reads it (#157, #2112): its `notification_type`, as a whole JSON
+/// string, its `message` as its raw JSON value, whose text up to its first quote the pane-state
+/// plugin takes, as agent-state's json_str took it, and the payload's whole text, which the
+/// plugin's match for a payload with no type reads, as agent-state matched it. `text` is no
+/// member: [`read`] sets it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Notification<'a> {
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub notification_type: Option<&'a str>,
+    #[serde(borrow)]
+    pub message: Option<&'a RawValue>,
+    #[serde(skip)]
+    pub text: &'a [u8],
+}
+
 /// The member list as serde reads it for one struct: the fields the struct names, each the first
 /// member of that name ([`Members::get`]). So derive never meets a duplicate, and no member the
 /// struct does not name is parsed again.
@@ -394,6 +415,10 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
         Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
         Verb::PostTool => post(&m)?,
         Verb::NeedsInput => ask(&m)?,
+        Verb::Notify => Body::Notification(Notification {
+            text: payload,
+            ..typed(&m).map_err(fault)?
+        }),
     };
     Ok(HookEvent { head, body })
 }
@@ -596,6 +621,25 @@ mod tests {
             panic!("not a PermissionRequest")
         };
         assert_eq!(a.caller, Caller::Main);
+    }
+
+    /// #2112: `notify` types a Notification alone, and a payload that names no event is one, by
+    /// ruling 4 on #2119. Its type is a whole string, its message its raw JSON value, and its text
+    /// the payload as read. A payload of another event is the verb's error.
+    #[test]
+    fn notify_types_a_notification_alone_with_its_raw_message_and_text() {
+        let p = r#"{"notification_type":"permission_prompt","message":"a \"b\""}"#;
+        let e = ev(Verb::Notify, p);
+        assert_eq!(e.agrees(), Ok(()));
+        let Body::Notification(n) = e.body else {
+            panic!("not a Notification")
+        };
+        assert_eq!(
+            (n.notification_type, n.message.map(RawValue::get), n.text),
+            (Some("permission_prompt"), Some(r#""a \"b\"""#), p.as_bytes())
+        );
+        let e = ev(Verb::Notify, r#"{"hook_event_name":"Stop","notification_type":"idle_prompt"}"#);
+        assert_eq!(e.agrees(), Err("the payload's hook_event_name is Stop, not Notification".into()));
     }
 
     /// #2112: `error` types PostToolUseFailure or StopFailure by the payload's own name, each with

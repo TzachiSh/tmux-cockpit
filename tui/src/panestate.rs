@@ -9,10 +9,9 @@
 //! the same send ([`send`], #2112).
 //!
 //! Every request, each of the eight verbs whether cockpit-event or review-gate sends it, comes from
-//! here, and so does the poller's call. scripts/agent-state builds the same call for the hook verbs
-//! alone, until #2112's S3 moves each of them here. Until then the formats, put's clause, the sums
-//! and the wake are in both languages, and so are the guard ([`guard`]) and the clauses both write
-//! ([`off_unset`], [`since_clear`], [`ask_unset`]). tui/tests/panestate.rs pins each verb's call to
+//! here, and so does the poller's call. scripts/agent-state builds the same call for the agent
+//! view's relayed needs-input alone, until #2112's S3h-2 moves it here. Until then the formats,
+//! put's clause, the sums and the wake are in both languages, and so is the guard ([`guard`]). tui/tests/panestate.rs pins each verb's call to
 //! these byte for byte, the tail and its stamp with it: the one second copy the owner allowed (Q10
 //! of the S3 plan).
 //!
@@ -252,12 +251,18 @@ fn needs_call(pane: &str, now: Option<u64>, more: &str) -> Vec<String> {
     guard(pane, "#{!=:#{@panestate},needs-input}", &format!("{}{}", quoted(&body), tail(pane)))
 }
 
+/// An ask's text as `@panestate_msg` keeps it, the poller's and a Notification's alike: untrusted
+/// text, its control bytes 1 to 31 dropped, then cut to [`ASK_MAX`] characters, as agent-state's
+/// notify kept it.
+pub fn ask_text(ask: &str) -> String {
+    ask.chars().filter(|c| !('\u{1}'..='\u{1f}').contains(c)).take(ASK_MAX).collect()
+}
+
 /// The write of the poller's ask `ask` on `pane` for NeedsInput, when `have`, what
-/// `@panestate_msg` holds, differs: untrusted text, its control bytes dropped, cut to
-/// [`ASK_MAX`] characters, and a trailing `;` kept with a backslash (#1908). None when there is
-/// nothing to write.
+/// `@panestate_msg` holds, differs: the text by [`ask_text`], and a trailing `;` kept with a
+/// backslash (#1908). None when there is nothing to write.
 pub fn ask_call(pane: &str, have: &str, ask: &str) -> Option<Vec<String>> {
-    let msg: String = ask.chars().filter(|c| !('\u{1}'..='\u{1f}').contains(c)).take(ASK_MAX).collect();
+    let msg = ask_text(ask);
     if msg.is_empty() || msg == have {
         return None;
     }
@@ -297,10 +302,10 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held and Ended are the
-/// pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse, PostToolUse or
-/// PostToolUseFailure, PermissionRequest, StopFailure, Stop and SessionEnd (#2112), and no word
-/// names them.
+/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice and
+/// Idle are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
+/// PostToolUse or PostToolUseFailure, PermissionRequest, StopFailure, Stop, SessionEnd and
+/// Notification (#2112), and no word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -339,6 +344,40 @@ pub enum Req {
     /// Stop while tasks that hold the pane run (#310, #313, #1561): no state, as the turn ends and
     /// not the work, only the subagent count and the held count, in that order ([`counts`]).
     Held(u32, u32),
+    /// A Notification that asks (#157, #1330): needs-input, as [`Req::NeedsInput`], after what
+    /// [`Msg`] does with the ask's text. The ask's key stays as it is.
+    Notice(Msg),
+    /// A Notification at idle (#157, #1561): off's unset, refused while the pane is done, waits on
+    /// a prompt, failed, or a task that holds it runs (`@cockpit_bg`), and with the ask and its key
+    /// dropped. The review marks and the counts stay, as the lead idles while its subagents work.
+    Idle,
+}
+
+/// What a [`Req::Notice`] does with `@panestate_msg`, ahead of the pane's own part (#1330, #1908):
+/// sets the notification's text, by [`ask_text`] with a trailing `;` kept by [`semi_esc`],
+/// unsets it for an empty one, or keeps it, for a permission_prompt on a pane that already waits
+/// with a text, which its PermissionRequest left about 6 s before and which names the tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Msg {
+    Set(String),
+    Unset,
+    Kept,
+}
+
+/// [`Msg`]'s write on `pane`, a tmux command that ends with tmux's `;`, or none. Its set carries
+/// -q, so a cut option name loses that set alone and not the state after it (#1450).
+fn msg_writes(pane: &str, m: &Msg) -> Vec<String> {
+    let mut w: Vec<String> = match m {
+        Msg::Set(t) => ["set-option", "-pq", "-t", pane, "@panestate_msg"]
+            .map(String::from)
+            .into_iter()
+            .chain([semi_esc(t.clone())])
+            .collect(),
+        Msg::Unset => ["set-option", "-pqu", "-t", pane, "@panestate_msg"].map(String::from).into(),
+        Msg::Kept => return Vec::new(),
+    };
+    w.push(";".into());
+    w
 }
 
 /// The ask a PermissionRequest leaves (#1330, #1403, #1489): who asked, the tool by
@@ -634,8 +673,8 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, fg: &[String; 2]) -> 
 
 /// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
 /// tool call's, a failed tool's, a PermissionRequest's, a failed turn's, a Stop's done, a
-/// SessionStart's off and a SessionEnd's, whose agent-state lines wrote it before #2112 moved them into this hook
-/// (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
+/// SessionStart's off, a SessionEnd's and a Notification's needs-input and idle, whose agent-state
+/// lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
 /// whose line wrote the counts alone. A request writes none whatever it is ([`send`]).
 fn owns(r: &Req) -> bool {
     matches!(
@@ -649,10 +688,13 @@ fn owns(r: &Req) -> bool {
             | Req::Stopped
             | Req::Off
             | Req::Ended(_)
+            | Req::Notice(_)
+            | Req::Idle
     )
 }
 
-/// The hook's state call for its own pane (#2112): a PermissionRequest's ask ([`ask_writes`]), then
+/// The hook's state call for its own pane (#2112): a PermissionRequest's ask ([`ask_writes`]) or a
+/// Notification's text ([`msg_writes`]), then
 /// [`own_part`], then [`request_call`] for `r` with `@cockpit_fg` set to `now` inside the guard, as
 /// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
 /// already made the verb's error (crate::hook::dispatch's now_of), so there is no second to stand
@@ -670,6 +712,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
     let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
     let ask = match &r {
         Req::Asked(a) => ask_writes(pane, a),
+        Req::Notice(m) => msg_writes(pane, m),
         _ => Vec::new(),
     };
     ask.into_iter()
@@ -687,7 +730,9 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
 ///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403). PreTool and
 ///   PostTool are running that ends such an ask only on its key ([`keyed`], [`ask_test`]).
 /// - needs-input is the poller's call ([`needs_call`]): refused when already waiting, with the
-///   stamp.
+///   stamp. A Notification's Notice is that call too.
+/// - A Notification's Idle is off's unset, refused on done, needs-input and error, and while a task
+///   that holds the pane runs, `@cockpit_bg` (#1561).
 /// - error is refused on error and needs-input, and done on done, needs-input and error (#1331).
 ///   done first clears the counts ([`subs_clear`]). A Stop's done, Stopped, is done's call, then
 ///   auto mode's ([`auto_part`]), and a held Stop, Held, is its counts alone, with no guard.
@@ -696,7 +741,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
 ///   (#1330). input-ended is interrupted's, only over needs-input whose ask's key is the main
 ///   thread's, `/<tool>` (#1332, #1403).
 /// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
-///   (running, wake, off, interrupted, input-ended) drops the ask and its key.
+///   (running, wake, off, interrupted, input-ended, idle) drops the ask and its key.
 pub fn request_call(pane: &str, r: Req, now: Option<u64>) -> Vec<String> {
     call_with(pane, &r, now, "")
 }
@@ -730,12 +775,12 @@ fn ask_test(c: &Caller, tool: Option<&str>) -> String {
 
 /// [`request_call`] with `more`, clauses that each start with tmux's ` ; `, at the end of its
 /// guarded body, before the tail: [`own_call`]'s `@cockpit_fg` refresh, written only with a state
-/// change, as agent-state writes it. NeedsInput and a PermissionRequest's Asked are needs-input's
-/// call ([`needs_call`]), with `more` in it.
+/// change, as agent-state wrote it. NeedsInput, a PermissionRequest's Asked and a Notification's
+/// Notice are needs-input's call ([`needs_call`]), with `more` in it.
 fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}");
     let (when, mut body): (String, String) = match r {
-        Req::NeedsInput | Req::Asked(_) => return needs_call(pane, now, more),
+        Req::NeedsInput | Req::Asked(_) | Req::Notice(_) => return needs_call(pane, now, more),
         Req::Held(subs, held) => {
             let mut c = counts(pane, *subs, *held);
             c.pop();
@@ -749,6 +794,10 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
         Req::Off | Req::Ended(_) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
+        Req::Idle => (
+            "#{?#{||:#{m/r:^(done|needs-input|error)$,#{@panestate}},#{@cockpit_bg}},0,1}".into(),
+            off_unset(pane),
+        ),
         Req::Interrupted => ("1".into(), off_unset(pane)),
         Req::InputEnded => (
             "#{&&:#{==:#{@panestate},needs-input},#{m:/*,#{@panestate_ask}}}".into(),
@@ -1130,6 +1179,37 @@ mod tests {
         assert_eq!(c[5], "abc");
     }
 
+    /// #157, #1561, #2112: a Notification's idle is off's unset, refused on done, needs-input and
+    /// error and while a task holds the pane, and it drops the stamp and the ask with its key, as
+    /// agent-state's notify wrote it. Its notice is needs-input's call, and the text it sets, unsets
+    /// or keeps goes ahead of the own part, a trailing `;` kept with a backslash (#1908). The text
+    /// loses its control bytes and is cut at 120 characters, the poller's rule.
+    #[test]
+    fn a_notifications_idle_is_a_sticky_off_and_its_notice_needs_inputs_call_after_its_text() {
+        let when = "#{?#{||:#{m/r:^(done|needs-input|error)$,#{@panestate}},#{@cockpit_bg}},0,1}";
+        let body = format!("{}{}{}", off_unset("%3"), since_clear("%3"), ask_unset("%3"));
+        assert_eq!(
+            request_call("%3", Req::Idle, None),
+            guard("%3", when, &format!("{body}{}", tail("%3")))
+        );
+        assert_eq!(
+            request_call("%3", Req::Notice(Msg::Kept), Some(7)),
+            request_call("%3", Req::NeedsInput, Some(7))
+        );
+        let own = Own::default();
+        let part = own_part("%3", &own.config, own.scrub, 7);
+        let set: &[&str] = &["set-option", "-pq", "-t", "%3", "@panestate_msg", "make\\;", ";"];
+        let unset: &[&str] = &["set-option", "-pqu", "-t", "%3", "@panestate_msg", ";"];
+        let none: &[&str] = &[];
+        for (m, head) in [(Msg::Set("make;".into()), set), (Msg::Unset, unset), (Msg::Kept, none)] {
+            let c = own_call("%3", Req::Notice(m.clone()), 7, &own);
+            assert_eq!(c[..head.len()], head[..], "{m:?}");
+            assert_eq!(c[head.len()..head.len() + part.len()], part[..], "{m:?}");
+        }
+        let long = format!("a\tb\u{1}{}", "x".repeat(130));
+        assert_eq!(ask_text(&long), format!("ab{}", "x".repeat(118)));
+    }
+
     /// A recount is the guarded call with a test that always reads 1 and the tail alone as its body,
     /// as agent-state sent it: no write of the pane's own state, ask, stamp or marks.
     #[test]
@@ -1231,6 +1311,8 @@ mod tests {
             Req::Stopped,
             Req::Off,
             Req::Ended(End::Keep),
+            Req::Notice(Msg::Kept),
+            Req::Idle,
         ] {
             assert!(owns(&r), "{r:?}");
         }

@@ -237,9 +237,7 @@ mark_agentview() {            # <pane>
     [ "$scrub" != 1 ] || tmux if-shell -F -t "$1" "$SCRUB_IF" "$SCRUB_DO" 2>/dev/null
     # The start reads the dir's slot, and COCKPIT_NO_AUTOSTART in this hook's env stops it (#1111).
     # It runs the board by COCKPIT_TUI_BIN, lib/tui.sh's path, which lib/tui.sh does not export.
-    # shellcheck source=tui.sh
-    declare -F tui_state >/dev/null || . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null ||
-        { lib_fault tui.sh "the poller was not checked"; return 0; }
+    # agent-state's launch gate has loaded lib/tui.sh before its one call of this.
     export COCKPIT_TUI_BIN
     # A current board's --ensure exits 0, a fault too, which it says on stderr. Any other exit is a
     # board's that started nothing, such as one from before --ensure, which answers with its usage

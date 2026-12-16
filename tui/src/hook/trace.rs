@@ -686,6 +686,10 @@ pub(in crate::hook) mod tests {
                 ),
             ),
             (
+                include_str!("../../../contracts/examples/trace-line/valid-notification.json"),
+                built(Verb::Notify, &said, Some("%5"), (false, 1520, 2), std::slice::from_ref(&state)),
+            ),
+            (
                 include_str!("../../../contracts/examples/trace-line/valid-tool-failure.json"),
                 built(
                     Verb::Error,
@@ -794,7 +798,7 @@ pub(in crate::hook) mod tests {
     #[test]
     fn no_prompt_or_tool_content_reaches_a_line() {
         let p = format!(
-            r#"{{"session_id":"{SESSION}","prompt_id":"zzmark","prompt":"zzmark","cwd":"/zzmark","transcript_path":"/zzmark.jsonl","agent_id":"zzmark","agent_type":"zzmark","last_assistant_message":"zzmark","tool_name":"zzmark","tool_input":{{"command":"zzmark","task_id":"zzmark"}},"tool_response":{{"task_id":"zzmark","task_type":"zzmark","command":"zzmark","stdout":"zzmark"}},"background_tasks":[{{"id":"zzmark","description":"zzmark"}}]}}"#
+            r#"{{"session_id":"{SESSION}","prompt_id":"zzmark","prompt":"zzmark","cwd":"/zzmark","transcript_path":"/zzmark.jsonl","agent_id":"zzmark","agent_type":"zzmark","last_assistant_message":"zzmark","tool_name":"zzmark","tool_input":{{"command":"zzmark","task_id":"zzmark"}},"tool_response":{{"task_id":"zzmark","task_type":"zzmark","command":"zzmark","stdout":"zzmark"}},"background_tasks":[{{"id":"zzmark","description":"zzmark"}}],"message":"zzmark","notification_type":"zzmark"}}"#
         );
         let faults = [
             ran("fails", 1, &[], &[], Some(Fault::Error)),
@@ -808,6 +812,7 @@ pub(in crate::hook) mod tests {
             Verb::SubEnd,
             Verb::PostTool,
             Verb::SubReconcile,
+            Verb::Notify,
         ] {
             let l = built(verb, &p, Some("%5"), (false, 1, 0), &faults).expect("a line");
             assert!(!l.contains("zzmark") && l.contains(&session), "{verb:?}: {l}");

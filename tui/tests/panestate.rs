@@ -1,19 +1,13 @@
 //! The one second copy of the state call (#2112, Q10 of the S3 plan): scripts/agent-state builds
-//! the guarded call for the hook verbs alone, and every request (each of the eight verbs, whether
-//! cockpit-event or review-gate sends it) and the poller's come from [`cockpit_tui::panestate`].
-//! Until S3 moves the last verb, these rows hold the two equal for each verb, byte for byte: the
-//! guard's wrapper, the clauses both write, the formats, their stamp, the sums and the board wake.
-//! The hook verbs keep rules of their own, which the poller does not share: error and done are
-//! sticky (#1331), a failed tool's running, error's on PostToolUseFailure, drops the review mark,
-//! a session's end drops the review marks and the counts, and only running and off drop the ask.
-//! needs-input, which notify's permission_prompt writes since PermissionRequest's moved into the
-//! hook (#2112), has none, so its whole call is the poller's. S3h deletes the shell copy and these
-//! rows together.
+//! the guarded call for the agent view's relayed needs-input alone, and every request (each of the
+//! eight verbs, whether cockpit-event or review-gate sends it), the hook's states and the poller's
+//! come from [`cockpit_tui::panestate`]. Until S3h-2 moves that last one, these rows hold the two
+//! equal, byte for byte: the guard's wrapper, the formats, their stamp, the sums and the board
+//! wake. The relayed needs-input has no rule of its own, so its whole call is the poller's. S3h-2
+//! deletes the shell copy and these rows together.
 mod fake;
 
-use cockpit_tui::panestate::{
-    CFG_BAD, Caller, Own, Req, State, ask_unset, guard, off_unset, own_call, own_part, poll_call, request_call, since_clear, stamp, tail,
-};
+use cockpit_tui::panestate::{CFG_BAD, Caller, Own, Req, State, guard, own_call, own_part, poll_call, request_call, stamp, tail};
 use std::ffi::OsStr;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -26,8 +20,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// test threads never share a scratch folder: one's fresh folder would clear the other's mid-run.
 static RUN: AtomicUsize = AtomicUsize::new(0);
 
-/// agent-state `verb` on pane %1 fed `payload` and no TMUX_PANE, so no gate runs and no own pane
-/// part is built, through a stand-in tmux that logs each argument on a line and ends each call with
+/// agent-state `verb` on pane %1, its TMUX_PANE, so the launch gate runs as for every notify, fed
+/// `payload`, through this
+/// build's cockpit-tui with no poller start (#1111), and a stand-in tmux that logs each argument on a line and ends each call with
 /// a line of its own: every word it sent, each call ended by END. Its scratch folder is its own,
 /// named by the pid and the run's number ([`RUN`]).
 fn shell_words(verb: &str, payload: &str) -> Vec<String> {
@@ -40,10 +35,12 @@ fn shell_words(verb: &str, payload: &str) -> Vec<String> {
     );
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
     let mut child = Command::new(&script)
-        .args([verb, "%1"])
+        .arg(verb)
         .env("PATH", format!("{d}:{}", std::env::var("PATH").unwrap_or_default()))
+        .env("COCKPIT_TUI_BIN", env!("CARGO_BIN_EXE_cockpit-tui"))
+        .env("COCKPIT_NO_AUTOSTART", "1")
+        .env("TMUX_PANE", "%1")
         .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
         .env_remove("TMUX_COCKPIT_DIR")
         .env_remove("CLAUDE_CODE_SESSION_KIND")
         .stdin(Stdio::piped())
@@ -58,8 +55,8 @@ fn shell_words(verb: &str, payload: &str) -> Vec<String> {
     calls.lines().map(String::from).collect()
 }
 
-/// [`shell_words`]'s guarded call: the 7 words from if-shell to the quoted inner command. The hook
-/// path's unmark before it is left out.
+/// [`shell_words`]'s guarded call: the 7 words from if-shell to the quoted inner command. The agent
+/// view's mark before it is left out.
 fn shell_call(verb: &str, payload: &str) -> Vec<String> {
     let words = shell_words(verb, payload);
     let calls = words.join("\n");
@@ -101,92 +98,6 @@ fn body_of(verb: &str, c: &[String]) -> String {
     body.to_string()
 }
 
-/// A Notification's idle_prompt, the payload agent-state notify reads as off at idle.
-const IDLE: &str = r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
-
-/// agent-state notify's idle_prompt on pane %1 from the pane's own session (TMUX_PANE %1, so the
-/// launch gate runs through this build's cockpit-tui and the own part is built), with `config` as
-/// CLAUDE_CONFIG_DIR and `scrub` as CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, each unset when None: its
-/// last tmux call, whole, by [`shell_words`]'s stand-in.
-fn own_shell_call(config: Option<&str>, scrub: Option<&str>) -> Vec<String> {
-    let n = RUN.fetch_add(1, Ordering::Relaxed);
-    let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panestate-own-{}-{n}", std::process::id())));
-    let d = s.display().to_string();
-    fake::stub_tmux(
-        &s.join("tmux"),
-        &format!("for a in \"$@\"; do printf '%s\\n' \"$a\" >> {d}/calls; done\nprintf 'END\\n' >> {d}/calls\n"),
-    );
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
-    let mut c = Command::new(&script);
-    c.args(["notify", "%1"])
-        .env("PATH", format!("{d}:{}", std::env::var("PATH").unwrap_or_default()))
-        .env("TMUX_PANE", "%1")
-        .env("COCKPIT_TUI_BIN", env!("CARGO_BIN_EXE_cockpit-tui"))
-        .env_remove("TMUX")
-        .env_remove("TMUX_COCKPIT_DIR")
-        .env_remove("CLAUDE_CODE_SESSION_KIND")
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
-    if let Some(v) = config {
-        c.env("CLAUDE_CONFIG_DIR", v);
-    }
-    if let Some(v) = scrub {
-        c.env("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", v);
-    }
-    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(IDLE.as_bytes()).unwrap();
-    let st = child.wait().unwrap();
-    assert!(st.success(), "agent-state notify: {st}");
-    let words: Vec<String> = std::fs::read_to_string(s.join("calls"))
-        .unwrap_or_default()
-        .lines()
-        .map(String::from)
-        .collect();
-    let calls: Vec<&[String]> = words.split(|w| w == "END").filter(|c| !c.is_empty()).collect();
-    calls
-        .last()
-        .unwrap_or_else(|| panic!("agent-state notify sent no call: {words:?}"))
-        .to_vec()
-}
-
-/// #2112: the pane's own part ([`own_part`]) is the one agent-state's notify writes from the pane's
-/// own session at idle, byte for byte, ahead of its guarded call. notify is the last shell verb
-/// that writes it, since SessionStart's off moved into the hook, and no request of the core has
-/// its idle guard, so the row holds the own part alone: the agent view's mark, `@cockpit_fg` with
-/// the job marks, the config dir by tmux's `;` rule or its refusal, the scrub's note and
-/// `@cockpit_cfg_unseen`. It runs for no dir, a dir, one that ends in `;`, one with a control
-/// character, one with a C1 character and one with U+2028, which the C locale's control class that
-/// cfg_unrecordable reads leaves out, so both are recorded, and the scrub on with and without a
-/// dir. The second is the one agent-state wrote, within the run. Until S3h moves notify, this row
-/// holds the two copies equal, SCRUB_MSG and CFG_BAD with them (Q10).
-#[test]
-fn the_hooks_own_part_is_agent_state_notifys_from_its_own_pane() {
-    let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    for (config, scrub) in [
-        (None, None),
-        (Some("/c/x"), None),
-        (Some("/c/x;"), None),
-        (Some("/c/\u{1}x"), None),
-        (Some("/c/\u{85}x"), None),
-        (Some("/c/\u{2028}x"), None),
-        (None, Some(" On ")),
-        (Some("/c/x"), Some("1")),
-    ] {
-        let t0 = secs();
-        let c = own_shell_call(config, scrub);
-        let t1 = secs();
-        let n: u64 = c
-            .iter()
-            .find_map(|w| w.split_once("@cockpit_fg ").and_then(|(_, r)| r.split(' ').next()?.parse().ok()))
-            .unwrap_or_else(|| panic!("no @cockpit_fg second for {config:?} {scrub:?}:\n{c:?}"));
-        assert!((t0..=t1).contains(&n), "the second {n} is not within the run, {t0} to {t1}");
-        let own = Own::from_env(config.map(OsStr::new), scrub.map(OsStr::new));
-        let part = own_part("%1", &own.config, own.scrub, n);
-        assert_eq!(c.get(..part.len()), Some(&part[..]), "{config:?} {scrub:?}");
-        assert_eq!(c.get(part.len()).map(String::as_str), Some("if-shell"), "{config:?} {scrub:?}");
-    }
-}
-
 /// #2112: a CLAUDE_CONFIG_DIR that is not UTF-8 is a dir the own part cannot record: its whole call
 /// is a control character's, with CFG_BAD written, `@cockpit_cfg` unset and `@cockpit_cfg_unseen`
 /// `bad`. agent-state records such a dir as its bytes, a known difference tracked in #2401, so this
@@ -205,17 +116,18 @@ fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
     );
 }
 
-/// A Notification's permission_prompt, the payload agent-state notify reads as needs-input.
-const PROMPT: &str = r#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#;
+/// An agent view's relayed agent_needs_input, the payload agent-state notify still writes needs-input
+/// for (#174).
+const RELAYED: &str = r#"{"hook_event_name":"Notification","notification_type":"agent_needs_input","message":"m"}"#;
 
-/// The needs-input request is agent-state notify's last call for a permission_prompt, whole, its
-/// stamp the second agent-state took within the run, as the needs-input row below reads it. The
-/// calls before it read the ask and unset the text a payload with no message leaves.
+/// The needs-input request is agent-state notify's last call for a relayed agent_needs_input,
+/// whole, its stamp the second agent-state took within the run, as the needs-input row below reads
+/// it. The calls before it mark the pane as an agent view and write the ask's text.
 #[test]
-fn the_needs_input_request_is_agent_state_notifys_whole_call_for_a_permission_prompt() {
+fn the_needs_input_request_is_agent_state_notifys_whole_call_for_a_relayed_ask() {
     let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let t0 = secs();
-    let words = shell_words("notify", PROMPT);
+    let words = shell_words("notify", RELAYED);
     let t1 = secs();
     let c = words
         .split(|w| w == "END")
@@ -238,16 +150,17 @@ fn the_needs_input_request_is_agent_state_notifys_whole_call_for_a_permission_pr
     );
 }
 
-/// needs-input, through notify's permission_prompt: the whole call is the poller's for NeedsInput.
+/// needs-input, through notify's relayed agent_needs_input: the whole call is the poller's for
+/// NeedsInput.
 /// agent-state stamps the second from bash's EPOCHSECONDS, which a stand-in date cannot reach and
 /// the test cannot fix, so the row takes that second from the call itself, after a check that it
 /// falls within the run, and builds the core's call with it. No sleep, and no second clock in the
 /// compare.
 #[test]
-fn agent_state_notifys_permission_prompt_sends_the_cores_call() {
+fn agent_state_notifys_relayed_ask_sends_the_cores_call() {
     let secs = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let t0 = secs();
-    let c = shell_call("notify", PROMPT);
+    let c = shell_call("notify", RELAYED);
     let t1 = secs();
     let body = body_of("notify", &c);
     let n: u64 = body
@@ -306,17 +219,4 @@ fn a_permission_requests_call_is_its_ask_the_own_part_and_needs_inputs_call() {
             .collect();
         assert_eq!(own_call("%1", r.clone(), n, &own), want, "{r:?}");
     }
-}
-
-/// notify's idle_prompt, off at idle, the last shell verb that writes off: the body opens with the
-/// core's unset, and the since clear and the ask's unset are the core's. wake, running, error,
-/// done and off have no shell verb since #2112: TeammateIdle's wake, the tool calls' running, a
-/// failed turn's error, a Stop's done and a session's start and end are the pane-state plugin's,
-/// through the same call_with.
-#[test]
-fn agent_state_notifys_idle_sends_the_cores_off_body() {
-    let body = body_of("notify", &shell_call("notify", IDLE));
-    assert!(body.starts_with(&off_unset("%1")), "idle's unset is not the core's:\n{body}");
-    assert!(body.contains(&since_clear("%1")), "idle's since clear is not the core's:\n{body}");
-    assert!(body.contains(&ask_unset("%1")), "idle's ask unset is not the core's:\n{body}");
 }

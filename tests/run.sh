@@ -491,6 +491,9 @@ if "$TMUX_REAL" -V >/dev/null 2>&1; then HAVE_TMUX=1; else HAVE_TMUX=0; fi
 skip_() { skipped=$((skipped+1)); printf '  \033[33mSKIP\033[0m %s\n' "$1"; }
 need_tmux() { [ "$HAVE_TMUX" = 1 ] && return 1; skip_ "$1 (no tmux server)"; return 0; }
 st()    { "$DIR/scripts/agent-state" "$@"; }
+# A Notification on the suite's pane as its own hook: cockpit-tui's hook writes it, in a tmux pane
+# alone (#2069, #2112).
+stn()   { TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" st notify; }
 # Use a dedicated scratch pane, never a live one. It runs a process named
 # "claude" so the stale-state guard in the formats believes its @panestate --
 # a plain shell pane is correctly disbelieved and every colour assertion fails.
@@ -2056,30 +2059,28 @@ fi
 echo "== notify: the cancel fix =="
 if need_tmux "notify"; then :; else
 tmux set -p -t "$PANE" @panestate running >/dev/null 2>&1
-echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
+echo '{"message":"Claude is waiting for your input"}' | stn
 is "idle clears running" "" "$(sv)"
 tmux set -p -t "$PANE" @panestate done >/dev/null 2>&1
-echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
+echo '{"message":"Claude is waiting for your input"}' | stn
 is "idle KEEPS done" "done" "$(sv)"
 # Claude emits "waiting for your input" while blocked on a permission prompt,
 # so clearing there wiped the alert precisely because it was unanswered.
 tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
-echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
+echo '{"message":"Claude is waiting for your input"}' | stn
 is "idle KEEPS needs-input" "needs-input" "$(sv)"
 st request running "$PANE"
 is "resuming work clears needs-input" "running" "$(sv)"
 tmux set -p -t "$PANE" @panestate running >/dev/null 2>&1
-echo '{"message":"Claude needs your permission"}' | st notify "$PANE"
+echo '{"message":"Claude needs your permission"}' | stn
 is "permission -> wait" "needs-input" "$(sv)"
-printf '{"message":"Claude needs your permission to use Bash"}' \
-    | "$DIR/scripts/agent-state" notify "$PANE"
+printf '{"message":"Claude needs your permission to use Bash"}' | stn
 is "the ask text is stored beside the alert" \
    "Claude needs your permission to use Bash" \
    "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
 # #1908: an ask whose text ends in ;. tmux reads an argument that ends in ; as the end of its
 # command, so the stored ask lost its ;.
-printf '{"message":"Claude needs your permission to run: make;"}' \
-    | "$DIR/scripts/agent-state" notify "$PANE"
+printf '{"message":"Claude needs your permission to run: make;"}' | stn
 is "#1908: an ask text that ends in ; is stored whole" \
    "Claude needs your permission to run: make;" \
    "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
@@ -2091,16 +2092,19 @@ is "resuming work clears the stale ask" "" \
 # unrelated-notification arm above, and must CLEAR a stale ask rather than
 # leaving a PREVIOUS pane's question standing beside a brand-new alert.
 tmux set -p -t "$PANE" @panestate_msg "stale ask from a different pane" >/dev/null 2>&1
-printf '{"reason":"Claude needs your permission","message":""}' \
-    | "$DIR/scripts/agent-state" notify "$PANE"
+printf '{"reason":"Claude needs your permission","message":""}' | stn
 is "an empty message clears the stale ask" "" \
    "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
 tmux set -p -t "$PANE" @panestate running >/dev/null 2>&1
-echo '{"message":"unrelated thing"}' | st notify "$PANE"
+echo '{"message":"unrelated thing"}' | stn
 is "unrelated ignored" "running" "$(sv)"
+# #2112: notify serves Notification alone: a payload that names another event is the hook's
+# error, which hook_run says, and nothing is written.
+echo '{"hook_event_name":"SessionStart","message":"Claude is waiting for your input"}' | stn
+is "#2112: a notify payload that names another event writes nothing" "running" "$(sv)"
 # error is sticky too: an agent that failed and then went idle must keep its flag
 tmux set -p -t "$PANE" @panestate error >/dev/null 2>&1
-echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
+echo '{"message":"Claude is waiting for your input"}' | stn
 is "idle KEEPS error" "error" "$(sv)"
 
 # tmux -t prefix-matches SESSION names, so a non-pane argument could resolve to
@@ -2117,7 +2121,7 @@ echo "== notify: notification_type picks the state, the text only without it (#1
 if need_tmux "notify notification_type"; then :; else
 # <type> <message> <state before> -> the state after
 nt() { tmux set -p -t "$PANE" @panestate "$3" >/dev/null 2>&1
-    printf '{"message":"%s","notification_type":"%s"}' "$2" "$1" | st notify "$PANE"; sv; }
+    printf '{"message":"%s","notification_type":"%s"}' "$2" "$1" | stn; sv; }
 is "permission_prompt -> needs-input"    "needs-input" \
     "$(nt permission_prompt 'Claude a besoin de votre permission' running)"
 is "agent_needs_input -> needs-input"    "needs-input" "$(nt agent_needs_input 'x' running)"
@@ -2128,6 +2132,8 @@ is "idle_prompt keeps done"              "done"        "$(nt idle_prompt 'x' don
 is "idle_prompt keeps needs-input"       "needs-input" "$(nt idle_prompt 'x' needs-input)"
 is "idle_prompt keeps error"             "error"       "$(nt idle_prompt 'x' error)"
 is "an unknown type is ignored"          "running"     "$(nt auth_success 'x' running)"
+is "#2112: an unknown type's permission text decides nothing" "running" \
+    "$(nt auth_success 'Claude needs your permission' running)"
 # The type wins over the text: English words in a typed payload decide nothing.
 is "a typed payload ignores the old text" "running" \
    "$(nt agent_completed 'Claude needs your permission' running)"
@@ -2136,10 +2142,10 @@ is "the typed ask is stored beside the alert" "Claude a besoin de votre permissi
       tmux show-option -pqv -t "$PANE" @panestate_msg)"
 # Older Claude Code sends no notification_type: the text still classifies.
 tmux set -p -t "$PANE" @panestate running >/dev/null 2>&1
-echo '{"message":"Claude needs your permission"}' | st notify "$PANE"
+echo '{"message":"Claude needs your permission"}' | stn
 is "no type: the permission text still raises needs-input" "needs-input" "$(sv)"
 tmux set -p -t "$PANE" @panestate running >/dev/null 2>&1
-echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
+echo '{"message":"Claude is waiting for your input"}' | stn
 is "no type: the idle text still clears running" "" "$(sv)"
 # A review queued (spool) or sent into an ESC-cancelled pane outlives the idle
 # notification about 60 s later; only a session that ends takes it along.
@@ -2802,7 +2808,8 @@ echo "== agent-state: a hook that cannot load a lib says which file (#2053) =="
 # A tmux on PATH logs each display-message that is no -p read, then runs the shim. A stub board
 # answers hook launch with 0, a sweep with 1 when lq_no is 1, as a board whose batch tmux refused,
 # as a board older than the plugin when lq_no is stale, as a board from before poll --ensure
-# when lq_no is ensure, and as one with no poll verb at all when lq_no is nopoll. With lq_no gone
+# when lq_no is ensure, as one with no poll verb at all when lq_no is nopoll, and as one with no
+# hook notify verb when lq_no is nonotify. With lq_no gone
 # no board runs at the path, and with old the board is below TUI_MIN. Each call's stdout
 # goes to $LQD/out. Only a lib that
 # hook_fault cannot live without, lib/fmt.sh, stays unsaid, and the scrub note's hook.sh load
@@ -2832,6 +2839,8 @@ case "$LQNO $1" in
     "ensure poll") echo "usage: cockpit-tui poll [--once]" >&2; exit 2 ;;
     "nopoll --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
     "nopoll poll") echo "cockpit-tui: unknown screen poll" >&2; exit 2 ;;
+    "nonotify --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
+    "nonotify hook") [ "$4" != notify ] || { echo "cockpit-tui: hook: no verb notify in this binary" >&2; exit 3; } ;;
 esac
 exit 0
 LQBEOF
@@ -2897,14 +2906,29 @@ lqs notui '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' "$LQP" post-too
 is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing" \
     "$LQM post-tool could not load scripts/lib/tui.sh, so the pane's state, the subagent log and the session's file list are unchanged|done" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
-lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "" notify "$LQP"
+lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "$LQP" notify
 is "#2053: notify without lib/hook.sh says so" \
     "$LQM notify could not load scripts/lib/hook.sh, so it wrote no state" "$(cat "$LQLOG")"
-# #2112: a relayed agent-view notification starts the poller through cockpit-tui poll --ensure, so
-# one for a pane not the hook's own, whose launch gate loads no lib/tui.sh, loads it to find the board.
-lqs notui '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "" notify "$LQP"
-is "#2112: an agent-view notify without lib/tui.sh says the poller was not checked" \
-    "$LQM notify could not load scripts/lib/tui.sh, so the poller was not checked" "$(cat "$LQLOG")"
+# #2112: notify hands a Notification to cockpit-tui's hook, so it needs lib/tui.sh, and a board
+# with no notify verb is said with the ABI's fix. The pane keeps its state.
+"$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate running
+lqs notui '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "$LQP" notify
+is "#2112: notify without lib/tui.sh says so, and writes nothing" \
+    "$LQM notify could not load scripts/lib/tui.sh, so it wrote no state|running" \
+    "$(cat "$LQLOG")|$(lqo @panestate)"
+lq_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
+ln -s "$DIR" "$LQD/whole"
+lq_no=nonotify
+lqs whole '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "$LQP" notify
+is "#2112: notify whose board has no notify verb says the hook ABI's fix, and writes nothing" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook notify exited 3; $lq_abi|running" \
+    "$(cat "$LQLOG")|$(lqo @panestate)"
+lq_no=""; unset lq_abi
+# #2112: a relayed agent-view notification stays in the shell, whose launch gate loads lib/tui.sh
+# before the poller's start, so without it the gate says so, and nothing is marked or started.
+lqs notui '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "$LQP" notify
+is "#2112: an agent-view notify without lib/tui.sh says so at the launch gate" \
+    "$LQM notify could not load scripts/lib/tui.sh, so it wrote no state" "$(cat "$LQLOG")"
 # #2112: a board from before poll --ensure answers it with its usage line and exit 2, and starts
 # nothing. mark_agentview reads that exit through tui_failed, as the sweep reads state's, and says
 # on the client that the board is older than the plugin. No poller starts, and @cockpit_poll_err
@@ -2912,11 +2936,11 @@ is "#2112: an agent-view notify without lib/tui.sh says the poller was not check
 # checkout's scripts run here, through a link. The three rows after it are the ones lib/hook.sh's
 # start had for a board that cannot poll, on the path where the shell runs the board itself: one
 # with no poll verb, no board at the path, and one below TUI_MIN, which tui_state refuses. Each
-# starts nothing, and each is said in tui_failed's words for its case.
-ln -s "$DIR" "$LQD/whole"
+# starts nothing, and each is said in tui_failed's words for its case. Each runs as the pane's own
+# hook, and the stand-in answers the launch gate's hook call with 0, so each reaches mark_agentview.
 lq_view() {                   # <lq_no>: a relayed agent_completed, then rc|calls|poller pid|poller error
     lq_no=$1
-    lqs whole '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "" notify "$LQP"
+    lqs whole '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "$LQP" notify
     printf '%s|%s|%s|%s' "$?" "$(cat "$LQLOG")" "$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_pid)" \
         "$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_err)"
 }
@@ -3312,7 +3336,7 @@ if need_tmux "done survives scanning"; then :; else
 tmux set -p -t "$PANE" @panestate done >/dev/null 2>&1
 st request running "$PANE";  is "a new prompt clears done"      "running" "$(sv)"
 tmux set -p -t "$PANE" @panestate done >/dev/null 2>&1
-echo '{"message":"Claude is waiting for your input"}' | st notify "$PANE"
+echo '{"message":"Claude is waiting for your input"}' | stn
 is "idle notification does not clear done" "done" "$(sv)"
 is "and done is still intact"  "done" "$(sv)"
 
@@ -6134,7 +6158,7 @@ echo "== agent-state: notify must not hang on a silent stdin =="
 # blocks the agent that fired it.
 FIFO="$STATE/notify.fifo"; mkfifo "$FIFO"
 ( exec 9>"$FIFO"; sleep 8 ) & holder=$!; holder_s=$(pid_start "$holder")
-timeout 6 "$DIR/scripts/agent-state" notify %999999 >/dev/null 2>&1 < "$FIFO"
+TMUX_PANE=%999999 timeout 6 "$DIR/scripts/agent-state" notify >/dev/null 2>&1 < "$FIFO"
 rc=$?
 pid_sig TERM "$holder" "$holder_s" >/dev/null; wait "$holder" 2>/dev/null
 is "notify gives up rather than wedging the hook" "0" "$rc"
@@ -6145,7 +6169,7 @@ rm -f "$FIFO"
 # the classifier looks for arrives on its own line, several lines in -- exactly
 # the case a line-at-a-time reader can get wrong.
 if need_tmux "multi-line notify payload"; then :; else
-st notify "$PANE" <<'JSON'
+stn <<'JSON'
 {
   "session_id": "abc123",
   "transcript_path": "/tmp/t.jsonl",
@@ -6155,7 +6179,7 @@ st notify "$PANE" <<'JSON'
 JSON
 is "a pretty-printed payload is still classified" "needs-input" "$(sv)"
 st request running "$PANE"
-st notify "$PANE" <<'JSON'
+stn <<'JSON'
 {
   "message": "Claude is waiting for your input"
 }
@@ -6163,7 +6187,7 @@ JSON
 is "and so is a pretty-printed idle payload" "" "$(sv)"
 # No trailing newline: the last line only survives because the loop appends
 # whatever read left in $chunk after it failed.
-printf '%s' '{"message":"Claude needs your permission"}' | st notify "$PANE"
+printf '%s' '{"message":"Claude needs your permission"}' | stn
 is "a payload with no trailing newline is not lost" "needs-input" "$(sv)"
 st request off "$PANE"
 fi
@@ -7334,19 +7358,21 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 24 sites
+# Every site, listed by file: a new one means a line here, never only a new total. 23 sites
 # in 21 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
 # #1330 added cockpit-event, #1583 cockpit-msg and #2107 cockpit-info. #315 moved agent-state's
 # Stop read, and its site, into lib/hook.sh, which finds bound.sh from its own path. #2053
 # dropped the sub-* verbs' own site in agent-state: the one at its top, with lib/fmt.sh's load,
 # serves every verb. #2112 dropped the session verb's own site there too, as its arm moved up
 # beside the sub-* verbs, where the top's is still fresh. #2255 took agent-poll's with the script.
-# #2112 dropped the sweep's own site in agent-state, as its arm moved up with recount's.
+# #2112 dropped the sweep's own site in agent-state, as its arm moved up with recount's, and
+# notify's, as its routing to cockpit-tui's hook reads lib/hook.sh from the top's site, which no
+# arm before it changes.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
 scripts/agent-context:1
-scripts/agent-state:2
+scripts/agent-state:1
 scripts/cockpit-board:1
 scripts/cockpit-event:1
 scripts/cockpit-info:1
@@ -7363,7 +7389,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 23 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -11015,7 +11041,7 @@ DL=$(mktmpf)
 ( for i in 1 2 3 4 5 6 7 8; do printf 'drip %s\n' "$i" 2>/dev/null || break
     echo "$i" >> "$DL"; sleep 1
 done ) \
-    | "$DIR/scripts/agent-state" notify %999999 >/dev/null 2>&1
+    | TMUX_PANE=%999999 "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 rc=${PIPESTATUS[1]}; n=$(wc -l < "$DL")
 if [ "$rc" = 0 ] && [ "$n" -lt 8 ]; then ok "a slow drip does not hold the hook open"
 else
@@ -11370,10 +11396,10 @@ echo "== the fixes review found =="
 # the reverse -- a wrapped message failing to match -- is not a real case.)
 if need_tmux "notify line fusion"; then :; else
 st request running "$PANE"
-printf '{\n  "a": "Claude needs your ",\n  "b": "permission to use Bash"\n}\n' | st notify "$PANE"
+printf '{\n  "a": "Claude needs your ",\n  "b": "permission to use Bash"\n}\n' | stn
 is "adjacent lines do not fuse into a false match" "running" "$(sv)"
 st request running "$PANE"
-printf '{"message":"Claude needs your permission to use Bash"}\n' | st notify "$PANE"
+printf '{"message":"Claude needs your permission to use Bash"}\n' | stn
 is "and the real single-line payload still matches" "needs-input" "$(sv)"
 st request off "$PANE"
 fi
@@ -27538,8 +27564,9 @@ is "the visit marks the pane" "1 needs-input" "$(avo @cockpit_agentview) $(avo @
 av_plain notify
 is "a plain permission prompt takes the mark away" "|needs-input" \
    "$(avo @cockpit_agentview)|$(avo @panestate)"
-is "...with no tmux call beyond the two a permission prompt always made" "2" \
-   "$(wc -l < "$AVLOG" | tr -d ' ')"
+# #2112: the hook's joined read holds a newline per option record, so its calls count by the \036.
+is "...with no tmux call beyond its read and its write" "2" \
+   "$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 is "a poll tick then leaves the plain session's needs-input alone" "needs-input" \
    "$(av_once done.json >/dev/null; avo @panestate)"
 # Outside `when`: the pane is already in the state the hook would write, and loses the mark.
@@ -33557,7 +33584,8 @@ sc_clear; sc_hand "$SCD/w"; sc_end
 is "no record and no hook value: a hand-set dir stays" "$SCD/w::" "$(sc_all)"
 sc_clear; sc "$SCD/a"
 printf '{"hook_event_name":"Notification","notification_type":"idle_prompt"}\n' |
-    "$DIR/scripts/agent-state" notify "$SCP" >/dev/null 2>&1
+    env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SCTM" \
+    "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 # SessionStart's off rides session's hook (#2112).
 printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup"}\n' "$SCU1" |
     sc_raw >/dev/null 2>&1
@@ -33815,9 +33843,9 @@ SBQ=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec -a cla
 SBX=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec sleep 300')
 sbst() {                      # <verb> <payload> [pane]: one hook, its payload on stdin
     # A Stop's sub-reconcile and a SessionEnd's sub-end are the pane's own hooks, which read the
-    # pane from TMUX_PANE (#2112).
+    # pane from TMUX_PANE (#2112). So is notify, whose argument names nothing: it is always SBP's.
     local e=(env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0")
-    case $1 in sub-reconcile|sub-end) e+=(TMUX_PANE="${3:-$SBP}") ;; esac
+    case $1 in sub-reconcile|sub-end) e+=(TMUX_PANE="${3:-$SBP}") ;; notify) e+=(TMUX_PANE="$SBP") ;; esac
     printf '%s\n' "$2" 2> "${SBCFG%/*}/writer.err" |
         "${e[@]}" "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
 sbn() { "$TMUX_REAL" -L "$SB" show-option -pqv -t "${1:-$SBP}" @cockpit_subs; }
@@ -33867,6 +33895,14 @@ is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(
 sbst session '{"hook_event_name":"SessionStart","source":"startup"}'
 is "SessionStart (session's off) clears it: a new process runs no subagent" "" "$(sbn)"
 is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
+# #2112: notify takes its pane from TMUX_PANE alone, as the sub verbs do, and an argument that
+# names another pane names nothing: SBP's relayed ask writes needs-input there, and SBQ keeps running.
+sbst session "$SBU"; "$TMUX_REAL" -L "$SB" set -p -t "$SBQ" @panestate running
+sbst notify '{"hook_event_name":"Notification","notification_type":"agent_needs_input"}' "$SBQ"
+is "#2112: notify writes on TMUX_PANE's pane, and an argument naming another pane names nothing" \
+    "needs-input|running" \
+    "$(sbo @panestate)|$("$TMUX_REAL" -L "$SB" display-message -p -t "$SBQ" '#{@panestate}')"
+"$TMUX_REAL" -L "$SB" set -pu -t "$SBQ" @panestate
 sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; sbst sub-end '{"hook_event_name":"SessionEnd","reason":"exit"}'
 is "SessionEnd clears it" "" "$(sbn)"
 # The bar: ✦N, the sum over agent panes, last in @cockpit_fleet; a non-agent pane is not one.
@@ -35643,6 +35679,11 @@ printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_ta
     > "$CQD/stop.json"
 cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
 printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
+# A Notification's idle and its permission prompt: notify's hook writes idle or needs-input with
+# the pane's own part, needs-input after the text, by the read of whether the pane waits (#2112).
+printf '%s\n' '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' > "$CQD/idle.json"
+printf '%s\n' '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"m"}' \
+    > "$CQD/notice.json"
 # <state> <pane> <stdin> [config dir] [TMUX]: agent-state as that pane's own hook, on the cut
 # server. needs-input and error are cockpit-tui's hook since #2112, which plans nothing out of a
 # tmux pane, so their runs give TMUX. The hook reaches tmux through PATH, so the shim still names
@@ -35659,6 +35700,8 @@ cqB() { cqhook sub-end "$CQP" "$CQD/end.json" "$CQD/cfg"$'\001' "$SOCKDIR/$CQ,0,
 cqC() { cqhook sub-end "$CQP" "$CQD/end.json" "" "$SOCKDIR/$CQ,0,0"; }
 cqD() { cqhook needs-input "$CQP" "$CQD/ask.json" "" "$SOCKDIR/$CQ,0,0"; }
 cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
+cqF() { cqhook notify "$CQP" "$CQD/idle.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
+cqG() { cqhook notify "$CQP" "$CQD/notice.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
 # swapped formats.
 cqreset() {
@@ -35780,6 +35823,18 @@ cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
+    "$cqrw|gone pane, nothing said, bad=0" \
+    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2112: a Notification's idle in the hook's write: the same" \
+    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+is "#2112: and a cut in the idle's read writes nothing, the same way" \
+    "$cqrw|gone pane, nothing said, bad=0" \
+    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+cqwalk_hook cqG notify running "" needs-input since
+is "#2112: a Notification's needs-input in the hook's write: the same" \
+    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+is "#2112: and a cut in its read writes nothing, or the whole needs-input when it cuts the wait test" \
     "$cqrw|gone pane, nothing said, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's

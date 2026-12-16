@@ -3462,6 +3462,91 @@ fn a_refused_permission_request_fails_with_tmuxs_words() {
     assert!(write.starts_with("set-option -pq -t %5 @panestate_ask /Edit ; "), "{calls}");
 }
 
+/// #2112, #157, #1330, #1908: a Notification that asks, through `notify` in a tmux pane, writes its
+/// text, the pane's own part and needs-input with its stamp and `@cockpit_fg`'s refresh, in the one
+/// call after the one read, where agent-state read, wrote the text and wrote the state in three
+/// calls. A permission_prompt on a pane that already waits with a text keeps it, and an
+/// elicitation_dialog writes its own there. A text cut at 120 characters keeps a trailing `;` with
+/// a backslash. The line names the Notification, pane-state's three scopes and two tmux calls.
+#[test]
+fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
+    use cockpit_tui::panestate::{Msg, Req};
+    let p = |t: &str, m: &str| {
+        format!(r#"{{"hook_event_name":"Notification","session_id":"{ROUTED}","notification_type":"{t}","message":"{m}"}}"#)
+    };
+    let long = format!("{};{}", "x".repeat(119), "y".repeat(10));
+    let cut = format!("{};", "x".repeat(119));
+    let asks = "Claude needs your permission to use Bash";
+    let pane_state = serde_json::json!({"name": "pane-state", "effects": ["pane", "fleet", "board"], "dropped": []});
+    for (name, t, m, read, msg) in [
+        ("notice-set", "permission_prompt", asks, "%5\u{1f}0", Msg::Set(asks.into())),
+        ("notice-kept", "permission_prompt", "x", "%5\u{1f}1", Msg::Kept),
+        ("notice-dialog", "elicitation_dialog", "y", "%5\u{1f}1", Msg::Set("y".into())),
+        ("notice-empty", "permission_prompt", "", "%5\u{1f}0", Msg::Unset),
+        ("notice-cut", "permission_prompt", long.as_str(), "%5\u{1f}0", Msg::Set(cut.clone())),
+    ] {
+        let (code, err, calls, line, _, _) = stated(name, "notify", &p(t, m), Some("%5"), "on", "", read, false);
+        assert_eq!((code, err.as_str()), (Some(0), ""), "{name}");
+        let want = own_state(&calls, Req::Notice(msg));
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(lines, ["show-options", want.as_str()], "{name}: {calls}");
+        let line = line.expect("a trace line");
+        assert_eq!(line["event"], "Notification", "{name}: {line}");
+        assert_eq!(
+            (pane_state_entry(&line), &line["tmux_calls"]),
+            (pane_state.clone(), &serde_json::json!(2)),
+            "{name}"
+        );
+        if name == "notice-cut" {
+            assert!(calls.contains(&format!(" @panestate_msg {}\\; ; ", "x".repeat(119))), "{calls}");
+        }
+    }
+}
+
+/// #2112, #157, #1561: an idle_prompt through `notify` in a tmux pane, and a payload with no type
+/// whose text is the idle one, write the idle call with the pane's own part, in the one call after
+/// the one read, where agent-state wrote off in a call of its own.
+#[test]
+fn an_idle_through_notify_writes_idle_with_the_own_part_in_one_call() {
+    use cockpit_tui::panestate::Req;
+    let typed = format!(r#"{{"hook_event_name":"Notification","session_id":"{ROUTED}","notification_type":"idle_prompt"}}"#);
+    let bare = format!(r#"{{"session_id":"{ROUTED}","message":"Claude is waiting for your input"}}"#);
+    for (name, p) in [("idle-typed", typed), ("idle-text", bare)] {
+        let (code, err, calls, _, _, _) = stated(name, "notify", &p, Some("%5"), "", "", "%5\u{1f}0", false);
+        assert_eq!((code, err.as_str()), (Some(0), ""), "{name}");
+        let want = own_state(&calls, Req::Idle);
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(lines, ["show-options", want.as_str()], "{name}: {calls}");
+    }
+}
+
+/// #157, #2112: a Notification of a type the plugin does not name, an agent view's relayed one
+/// among them, which agent-state keeps, and one with no type whose text says neither, write
+/// nothing after the one read and exit 0. A payload of another event fails with why before any
+/// call, and a refused state call fails with tmux's words, where agent-state dropped it unsaid.
+#[test]
+fn notify_writes_nothing_for_another_type_and_says_another_event_or_a_refusal() {
+    for (name, p) in [
+        (
+            "notify-other",
+            r#"{"notification_type":"auth_success","message":"Claude needs your permission"}"#,
+        ),
+        ("notify-relayed", r#"{"notification_type":"agent_needs_input","message":"m"}"#),
+        ("notify-neither", r#"{"message":"unrelated"}"#),
+    ] {
+        let (code, err, calls, _, _, _) = stated(name, "notify", p, Some("%5"), "", "", "%5\u{1f}0", false);
+        assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"), "{name}");
+    }
+    let p = r#"{"hook_event_name":"Stop","notification_type":"idle_prompt"}"#;
+    let (code, err, calls, _, _, _) = stated("notify-stop", "notify", p, Some("%5"), "", "", "%5\u{1f}0", false);
+    let why = "cockpit-tui: hook: the payload's hook_event_name is Stop, not Notification\n";
+    assert_eq!((code, err.as_str(), calls.as_str()), (Some(1), why, ""));
+    let p = r#"{"notification_type":"idle_prompt"}"#;
+    let (code, err, _, _, _, _) = stated("notify-refused", "notify", p, Some("%5"), "", "", "%5\u{1f}0", true);
+    let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
+    assert_eq!((code, err.as_str()), (Some(1), want));
+}
+
 /// #2112, #1331, #1604, #1704: a failed tool and a failed turn through `error` in a tmux pane. A
 /// PostToolUseFailure writes PostToolUse's running with the own part, and the main thread's
 /// StopFailure on its rate limit writes error with the own part and auto mode's account-auto with

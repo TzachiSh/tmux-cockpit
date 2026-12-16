@@ -3,7 +3,8 @@
 //! are agent-state's five `sub-*`, the subagent log's writers (#1621, [`subs`]), its `pre-tool`
 //! and `post-tool`, PreToolUse's and PostToolUse's running (#2112), its `needs-input`,
 //! PermissionRequest's ask and state (#2112), its `error`, PostToolUseFailure's running and
-//! StopFailure's error (#2112), agent-context's `acct-note`,
+//! StopFailure's error (#2112), its `notify`, a Notification's needs-input or idle (#2112),
+//! agent-context's `acct-note`,
 //! which keeps each account's newest reading (#1603), the session's id, folder and transcript as
 //! pane options: agent-state's `session` and, for Stop's id, `sub-reconcile` ([`session`], #1624),
 //! and `launch`, which agent-state, review-gate and agent-context run before they write on the pane
@@ -21,11 +22,11 @@
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds, [`mod@env`] reads the
 //! environment once, the writes are planned with no IO, and [`apply`] makes them, the only file
-//! writes. A `sub-*` verb's payload, `pre-tool`'s, `post-tool`'s and `needs-input`'s is typed for
+//! writes. A `sub-*` verb's payload, `pre-tool`'s, `post-tool`'s, `needs-input`'s and `notify`'s is typed for
 //! its verb first ([`event`], #2119), and one that names another event fails there, before any
 //! write. `session`'s and `error`'s payload is typed by the event it names, and one that names none
 //! of its events fails the same way (#2112). The dispatcher ([`dispatch`]) then hands a sub verb's,
-//! `pre-tool`'s, `post-tool`'s, `needs-input`'s, `session`'s and `error`'s to each plugin that
+//! `pre-tool`'s, `post-tool`'s, `needs-input`'s, `notify`'s, `session`'s and `error`'s to each plugin that
 //! holds a grant for its event ([`plugins`]) and keeps the writes and pane writes each grant
 //! allows, unless a plugin's `@cockpit_plugin_<name>` turns it off or has it observe
 //! ([`plugin::Switch`]). `sub-idle`'s TeammateIdle also runs the pane-state plugin, whose state the
@@ -134,6 +135,11 @@ pub enum Verb {
     /// account-auto, unless a subagent's call failed, each with the pane's own part in one call
     /// (#1331, #1604, #1704, #2112).
     Error,
+    /// Notification: needs-input for a permission prompt, an elicitation dialog or, with no type,
+    /// the permission text, and off at idle for an idle prompt or the idle text, each with the
+    /// pane's own part in one call (#157, #1330, #1908, #2112). agent-state keeps the agent view's
+    /// relayed types and hands every other Notification here.
+    Notify,
 }
 
 impl Verb {
@@ -149,6 +155,7 @@ impl Verb {
             "post-tool" => Verb::PostTool,
             "needs-input" => Verb::NeedsInput,
             "error" => Verb::Error,
+            "notify" => Verb::Notify,
             _ => return None,
         })
     }
@@ -363,7 +370,12 @@ mod tests {
     #[test]
     fn a_nested_claudes_hook_exits_4_and_acct_note_never_asks() {
         let why = "cannot read the environment of claude 8";
-        for c in [Call::Launch, Call::Sub(Verb::Session), Call::Sub(Verb::SubStart)] {
+        for c in [
+            Call::Launch,
+            Call::Sub(Verb::Session),
+            Call::Sub(Verb::SubStart),
+            Call::Sub(Verb::Notify),
+        ] {
             assert_eq!(gate(c, || Launch::Nested), Some(Exit::Nested), "{c:?}");
             assert_eq!(gate(c, || Launch::Unread(why.into())), Some(Exit::Failed), "{c:?}");
             assert_eq!(gate(c, || Launch::Top), None, "{c:?}");
