@@ -55,7 +55,7 @@ tui_check() {
 # before a verb, and the two libs that hold workdir_ask and label_ask as they load, so both and
 # every subshell after them read the kept answer and fork nothing. Those libs are not named by
 # file here: tests/changed.sh reads a lib's name in another lib as a dependency (#748).
-# agent-state's account arms, its dir and its SessionEnd ask it before their verb, and hook_run
+# agent-state's account arms and its dir ask it before their verb, and hook_run
 # and stale_fix after a refusal, so a run asks the board's --version once (#2155).
 tui_state() {
     # shellcheck disable=SC2034  # TUI_VER: its callers pass it to tui_refusal
@@ -194,7 +194,7 @@ tui_refusal() {
 # refused, in REPLY: TUI_BUILD_MSG for one that meets TUI_MIN, and tui_refusal's line for any
 # other, so a board that has gone missing is not told it is older (#2099). It reads the answer
 # tui_state keeps for the run, so after a check it forks nothing (#2155). tm, tmux-branch,
-# tmux-open-path, hook_run, and agent-state's account arms, its dir and its SessionEnd print it.
+# tmux-open-path, hook_run, and agent-state's account arms and its dir print it.
 stale_fix() {
     local c
     tui_state
@@ -209,12 +209,12 @@ stale_fix() {
 # when layout has no every (#2255), or state's usage, the whole line, when state has no request
 # (#2112). Exit 2 alone is not enough: pick also exits 2 when stdout is
 # gone. Wrappers capture stderr to a file, replay it,
-# then ask here; hook_run and agent-state's account arms, dir and SessionEnd hand what they read in
-# on /dev/stdin, by a here-string.
+# then ask here; hook_run and agent-state's account arms and dir hand what they read in on
+# /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
-# a current board takes. So does workdir's: its callers, agent-state's dir and SessionEnd, give
-# workdir --set, and a current board's usage line reads otherwise. So does layout's: its caller,
+# a current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set,
+# and a current board's usage line reads otherwise. So does layout's: its caller,
 # install.sh's layout-save row, gives layout every one value, which a current board never answers
 # with usage. So does state's: its caller, agent-state's request, gives state <verb> %N for a
 # verb a current board takes, which it never answers with usage, and the current board's usage line

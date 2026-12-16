@@ -84,7 +84,7 @@ dmsg() {                      # [display-message flags...] <text>
 # A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
 # for a cockpit-tui hook that fails, load_fault's for a lib that cannot load, review-gate's for a
 # ◆ it cannot update (#2053), agent-state account-auto's for a missing state folder (#1604) or
-# a board it cannot use (#2087), and SessionEnd's for a recorded dir it cannot put back (#2118).
+# a board it cannot use (#2087).
 # Its output is dropped, so nothing reaches Claude Code.
 # A hook with no TMUX runs outside tmux, and says nothing (#2069): a fault matters only to a pane
 # cockpit tracks, and there is none, nor a client, while a bare tmux would show it on the default
@@ -103,8 +103,8 @@ load_fault() {                # <who> <file> <what was not done>
 }
 
 # err_line <text>: its first line, each control character a space, in REPLY: one line for a tmux
-# message, as hook_run, agent-state's account arms and its SessionEnd show a cockpit-tui's stderr
-# (#1986, #2087, #2118, #2123). Two parameter expansions, so no fork.
+# message, as hook_run and agent-state's account arms show a cockpit-tui's stderr (#1986, #2087,
+# #2123). Two parameter expansions, so no fork.
 err_line() {                  # <text>
   REPLY=${1%%$'\n'*}
   REPLY=${REPLY//[[:cntrl:]]/ }

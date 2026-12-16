@@ -163,10 +163,11 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// mode asks for ([`trace::op`]) are made in the hook's folders ([`super::apply`]), and at
 /// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes and the
 /// state a grant kept, with the pane's own part, as the pane is the hook's own, go in one tmux call
-/// ([`crate::panestate::send_with`], #2398, #2112), and a call tmux
-/// refuses or does not answer is the verb's error, after the files and the line are written. A
-/// plugin's fault is in the trace line alone, and the verb is done (ruling 5 on
-/// #2119): with `off`, or a line that cannot be written, the fault leaves no sign. A read that
+/// ([`crate::panestate::send_with`], #2398, #2112), then at SessionEnd the folder the session
+/// found comes back ([`put_back`]), and a call tmux refuses or does not answer is the verb's
+/// error, after the files and the line are written. A plugin's fault is in the trace line alone,
+/// and the verb is done (ruling 5 on #2119): with `off`, or a line that cannot be written, the
+/// fault leaves no sign. A read that
 /// fails, or names no mode or no switch, is the verb's error before any plugin runs, and nothing is
 /// written (ruling 7 on #2119). With no state folder the plugins still run and the pane writes are
 /// made, as they need no folder, and no file and no line is written (Q11 of #2112's S2 plan). A
@@ -174,8 +175,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
 /// state's. `start` is when the call began, before its payload read, and `cut` is whether that read
-/// stopped at its bound. The line's `tmux_calls` counts the read and the one call of the pane
-/// writes and the state, which it is written before.
+/// stopped at its bound. The line's `tmux_calls` counts the read, the one call of the pane writes
+/// and the state, and a put back's read and write, which it is written before.
 #[allow(clippy::type_complexity)]
 pub fn sub(
     env: &Env,
@@ -211,6 +212,10 @@ pub fn sub(
     };
     let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
+    let back = match (&r.state, cx.pane) {
+        (Some(crate::panestate::Req::Ended(crate::panestate::End::Back(d))), Some(_)) => Some(d.clone()),
+        _ => None,
+    };
     let mut wake = None;
     if let Some(root) = env.root() {
         let call = Call {
@@ -219,7 +224,9 @@ pub fn sub(
             now,
             cut,
             us: trace::micros(start.elapsed()),
-            tmux_calls: tmux_calls.saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.is_some()))),
+            tmux_calls: tmux_calls
+                .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.is_some())))
+                .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable))),
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
@@ -228,9 +235,24 @@ pub fn sub(
     }
     let sent = cx.pane.map_or(Ok(()), |pane| {
         crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now)))
+            .and_then(|()| back.as_deref().map_or(Ok(()), |d| put_back(pane, d)))
     });
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
     sent.and(poked)
+}
+
+/// A SessionEnd's folder put back (#323, #2118), after the call that dropped the session's: `dir`,
+/// the record's, taken by the writers' folder rule ([`crate::data::workdir::settable`]), through
+/// [`crate::data::set_workdir`], its read and its write. A folder the rule refuses, or a read or a
+/// write that fails, is the verb's error, and the folder stays unset.
+fn put_back(pane: &str, dir: &str) -> Result<(), String> {
+    let not = "so the folder set before the session is not back";
+    if !crate::data::workdir::settable(dir) {
+        return Err(format!(
+            "{dir:?} is not an absolute path to a folder, or holds a control character, {not}"
+        ));
+    }
+    crate::data::set_workdir(pane, dir).map_err(|e| format!("{e}, {not}"))
 }
 
 /// The call's time since the unix epoch from `clock` ([`super::clock`]), or the verb's error for a
@@ -480,11 +502,15 @@ mod tests {
     }
 
     /// Ruling 8 on #2119: SessionEnd's grant holds writes/ as well as subs/, so the session's list
-    /// goes with its log, and no fault.
+    /// goes with its log, and no fault. pane-state holds SessionEnd's grant too (#2112), and out of a
+    /// tmux pane plans nothing.
     #[test]
     fn subagent_log_drops_a_sessions_files_and_list_at_session_end() {
         let (got, ran) = ops(Verb::SubEnd, S1, crate::hook::plugins::ALL);
-        assert_eq!(ran, vec![clean("subagent-log", &[Dir::Subs, Dir::Writes])]);
+        assert_eq!(
+            ran,
+            vec![clean("subagent-log", &[Dir::Subs, Dir::Writes]), clean("pane-state", &[])]
+        );
         let list = Op::Remove {
             dir: Dir::Writes,
             names: vec!["s1".into()],

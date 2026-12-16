@@ -2050,7 +2050,7 @@ st request running "$PANE";      is "hook: running"  "running"     "$(sv)"
 st request needs-input "$PANE";  is "hook: wait"     "needs-input" "$(sv)"
 # from needs-input, done is refused by design -- see the sticky rule below
 st request done "$PANE";         is "hook: done blocked while blocked" "needs-input" "$(sv)"
-st off "$PANE";          is "hook: off"      ""            "$(sv)"
+st request off "$PANE";          is "hook: off"      ""            "$(sv)"
 
 fi
 echo "== notify: the cancel fix =="
@@ -2149,7 +2149,7 @@ is "idle_prompt on a cancelled pane clears it" "" \
     "$(nt idle_prompt 'Claude is waiting for your input' running)"
 is "but keeps a sent review" "sent" "$(tmux show-option -pqv -t "$PANE" @cockpit_review)"
 is "and a queued one" "/nonexistent" "$(tmux show-option -pqv -t "$PANE" @cockpit_review_spool)"
-st off "$PANE"
+st request off "$PANE"
 is "while a session end still clears them" "" \
    "$(tmux show-option -pqv -t "$PANE" \
        @cockpit_review)$(tmux show-option -pqv -t "$PANE" @cockpit_review_spool)"
@@ -2791,7 +2791,7 @@ bgis "8 concurrent Stops with nothing in flight" done done 0
 
 # A subagent that never stops is listed by every Stop until claude ends; SessionEnd clears.
 bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGT")"
-bgst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
+bgst sub-end '{"hook_event_name":"SessionEnd","reason":"exit"}'
 bgis "SessionEnd with a subagent still listed" "" idle 0
 "$TMUX_REAL" -L "$BG" kill-server >/dev/null 2>&1
 fi
@@ -2898,12 +2898,13 @@ is "#2053: session for a pane not its own without lib/tui.sh says so" \
 lqs nohook '{"session_id":"s1","hook_event_name":"SessionStart"}' "$LQP" session
 is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
     "$LQM session could not load scripts/lib/hook.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
-"$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate running
-# off serves SessionEnd alone (#2112), and a clear reads no folder record, so the call reaches the
-# lib's load and nothing else.
-lqs nohook '{"hook_event_name":"SessionEnd","reason":"clear"}' "$LQP" off
-is "#2053: the scrub note without lib/hook.sh stays unsaid, as the running path does (#2051)" \
-    "|" "$(lqo @panestate)|$(cat "$LQLOG")"
+# #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
+# whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
+# but notify, which needs that lib to run at all, builds the own part.
+lqs nohook '{"session_id":"s1","hook_event_name":"SessionEnd","reason":"clear"}' "" sub-end
+is "#2112: sub-end without lib/hook.sh says the pane's state is unchanged too" \
+    "$LQM sub-end could not load scripts/lib/hook.sh, so the subagent log and the pane's state are unchanged" \
+    "$(cat "$LQLOG")"
 lqs nofmt '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' "" sub-start
 lqrc=$?
 is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, and exits 0" \
@@ -3175,7 +3176,7 @@ stop-subagent-running        sub-reconcile idle        running     needs-input e
 stop-failure                 error       error       error       needs-input error       error
 wake-shell-finished          session     running     running     running     running     running
 wake-monitor-event           session     running     running     running     running     running
-session-end                  off         idle        idle        idle        idle        idle
+session-end                  sub-end     idle        idle        idle        idle        idle
 EOT
 sxm=""
 for sxf in "$SXF"/*.json; do
@@ -3245,7 +3246,7 @@ fi
 echo "== state ranking: needs-input > error > running > done =="
 if need_tmux "state ranking"; then :; else
 rk() { tmux set -p -t "$PANE" @panestate "$1" >/dev/null 2>&1
-    case $2 in error|done) st request "$2" "$PANE" ;; *) st "$2" "$PANE" ;; esac 2>/dev/null; sv; }
+    case $2 in error|done|off) st request "$2" "$PANE" ;; *) st "$2" "$PANE" ;; esac 2>/dev/null; sv; }
 is "error cannot demote a block"      "needs-input" "$(rk needs-input error)"
 is "done cannot demote an error"      "error"       "$(rk error done)"
 is "error does replace running"       "error"       "$(rk running error)"
@@ -3263,7 +3264,7 @@ tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
 st request done "$PANE";     is "Stop cannot demote a blocked pane"  "needs-input" "$(sv)"
 st request running "$PANE";  is "approving it does clear the block"  "running"     "$(sv)"
 tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
-st off "$PANE";      is "session end still clears it"        ""            "$(sv)"
+st request off "$PANE";      is "session end still clears it"        ""            "$(sv)"
 
 fi
 echo "== done survives scanning =="
@@ -3587,7 +3588,7 @@ ptall request running
 ptall request error
 is "20 panes erroring at once after a resume count ✕20" '#[fg=themecyan]✕20#[default] ' \
    "$("$TMUX_REAL" -L "$PT" show-option -gqv @cockpit_fleet)"
-ptall off
+ptall request off
 is "and 20 ending at once clear it" "" "$("$TMUX_REAL" -L "$PT" show-option -gqv @cockpit_fleet)"
 "$TMUX_REAL" -L "$PT" kill-server >/dev/null 2>&1
 fi
@@ -3625,9 +3626,9 @@ case "$SGN" in
     tmux*) trap 'trap "" HUP INT TERM; pid_sig CONT "$SGP" "$SGS" >/dev/null; cleanup' EXIT ;;
     *) SGP="" ;;
 esac
-sg_hook() {                   # <state>: its write, needs-input's and error's as a request, as no hook
-    local sgw=("$1")          # sends either bare: both are cockpit-tui's hook with a payload (#2112)
-    case $1 in needs-input|error) sgw=(request "$1") ;; esac
+sg_hook() {                   # <state>: its write as a request, as no hook sends needs-input,
+    local sgw=("$1")          # error or off bare: each is cockpit-tui's hook with a payload (#2112)
+    case $1 in needs-input|error|off) sgw=(request "$1") ;; esac
     TMUX="$SOCKDIR/$SG,0,0" "$DIR/scripts/agent-state" "${sgw[@]}" "$SGA" </dev/null >/dev/null 2>&1
 }
 sg_stall() {                  # <state>: the hook, with one stop at a random point of its CPU
@@ -3985,7 +3986,7 @@ case "$(tmux show-option -gqv @cockpit_fleet)" in
     *) bad "recount runs under a sticky needs-input too, ▲ before ◆" "▲N … ◆1" \
             "$(tmux show-option -gqv @cockpit_fleet)" ;;
 esac
-st off "$PANE"
+st request off "$PANE"
 is "off clears the review state" "" "$(tmux show-option -pqv -t "$PANE" @cockpit_review)"
 is "off clears a queued spool" "" "$(tmux show-option -pqv -t "$PANE" @cockpit_review_spool)"
 case "$(tmux show-option -gqv @cockpit_fleet)" in
@@ -6126,7 +6127,7 @@ is "and so is a pretty-printed idle payload" "" "$(sv)"
 # whatever read left in $chunk after it failed.
 printf '%s' '{"message":"Claude needs your permission"}' | st notify "$PANE"
 is "a payload with no trailing newline is not lost" "needs-input" "$(sv)"
-st off "$PANE"
+st request off "$PANE"
 fi
 
 echo "== tmux-branch: the popup resolves the pane it was opened from, not the busiest client =="
@@ -11336,7 +11337,7 @@ is "adjacent lines do not fuse into a false match" "running" "$(sv)"
 st request running "$PANE"
 printf '{"message":"Claude needs your permission to use Bash"}\n' | st notify "$PANE"
 is "and the real single-line payload still matches" "needs-input" "$(sv)"
-st off "$PANE"
+st request off "$PANE"
 fi
 
 # `read` strips spaces and tabs but never \r, so a repo checked out on Windows
@@ -12913,7 +12914,7 @@ done
 asWD() { TMUX="$SOCKDIR/$WD,0,0" "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1; }
 p1() { "$TMUX_REAL" -L "$WD" list-panes -t "s:$1" -F '#{pane_id}' | sed -n "${2:-1}p"; }
 # idlewin: a bare agent whose state off cleared, as its session's start does, must still dot ○.
-asWD off "$(p1 idlewin)"
+asWD request off "$(p1 idlewin)"
 asWD request running "$(p1 blkwin 1)"; asWD request needs-input "$(p1 blkwin 2)"   # needs-input > running
 asWD request done "$(p1 errwin 1)";    asWD request error "$(p1 errwin 2)"   # error > done
 asWD request running "$(p1 runwin)"
@@ -13189,9 +13190,9 @@ is "--hooks strips PostToolUse's running and sub-taskstop, adds post-tool once, 
              ([.hooks.Notification[].hooks[].command | select(test("/scripts/agent-state sub-taskstop$"))] | length) ] | join(" ")' \
        "$HKQ/.claude/settings.json")"
 rm -rf "$HKQ"
-# The pre-#166 SessionStart `agent-state off` had an empty matcher, so it also ran on compact. Any
-# SessionStart agent-state off is retired since session's pane-state plugin writes off (#2112):
-# an upgrade strips it, whatever its matcher.
+# The pre-#166 SessionStart `agent-state off` had an empty matcher, so it also ran on compact.
+# agent-state off is retired under every event since the pane-state plugin writes off at
+# SessionStart and SessionEnd (#2112): an upgrade strips it, whatever its matcher.
 HKS=$(mktmpd); mkdir -p "$HKS/.claude"
 cat > "$HKS/.claude/settings.json" <<'EOF'
 { "hooks": {
@@ -13520,7 +13521,8 @@ case "$out" in
     *"no cockpit hooks"*"nothing to remove"*) ok "no cockpit hooks is a no-op that says so" ;;
     *) bad "no cockpit hooks is a no-op that says so" "nothing to remove" "$out" ;; esac
 
-# --hooks replaces only cockpit's own review-gate / agent-state off, never a foreign one.
+# --hooks replaces review-gate and strips a retired line only when it is cockpit's own, never a
+# foreign one.
 UF=$(mktmpd); mkdir -p "$UF/.claude"
 cat > "$UF/.claude/settings.json" <<'EOF'
 { "hooks": {
@@ -13904,8 +13906,8 @@ is "the repo's marketplace: tmux-cockpit, owned by tmux-cockpit, one entry, cock
 mod_run "$MNONE" --hooks
 is "--hooks with no tmux-cockpit marketplace: adds this checkout, then installs cockpit-events, both at user scope" \
     "0|$ML0|$MADD|$MINS" "$MDRC|$MDARGV"
-# A `claude plugin` call can fire the SessionEnd hooks, whose agent-state off would clear the
-# pane install.sh runs in: each call goes without TMUX_PANE, and agent-state finds no pane.
+# A `claude plugin` call can fire the SessionEnd hooks, whose agent-state sub-end would end the
+# pane install.sh runs in: each call goes without TMUX_PANE, and the hook finds no pane.
 is "and every claude call runs with no TMUX_PANE, so a hook one fires names no pane" "unset" \
     "$(sort -u "$MDS/env" | paste -sd'|')"
 mod_run "$MOURS" --hooks
@@ -25219,12 +25221,12 @@ amso="$amso;$(ams_fail bill);$(ams_bill)"
 is "a switch whose bill or its drop tmux does not take moves nothing, and says so (#1817)" \
     "cockpit-tui: accounts: tmux did not bill $amsp to 2;||loaded|;cockpit-tui: accounts: tmux did not bill $amsp to main;2|$amsd/cfg/t|loaded|on 2" \
     "$amso"
-# <reason>: agent-state off at the pane's SessionEnd for that reason, as its claude's hook runs it
+# <reason>: agent-state sub-end at the pane's SessionEnd for that reason, as its claude's hook runs it
 ams_end() {
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' \
         3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$1" |
         env -u CLAUDE_CONFIG_DIR HOME="$amsh" TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" \
-            "$DIR/scripts/agent-state" off >/dev/null 2>&1
+            "$DIR/scripts/agent-state" sub-end >/dev/null 2>&1
 }
 ams_done loaded
 "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 \; \
@@ -26617,8 +26619,8 @@ is "agent-state pre-tool in a bg worker: exit 0, no tmux call" "0 0" \
    "$(printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}' | av_bg "$DIR/scripts/agent-state" pre-tool)"
 is "agent-state notify in a bg worker: exit 0, no tmux call" "0 0" \
    "$(printf '%s' "$AVPAY" | av_bg "$DIR/scripts/agent-state" notify)"
-is "agent-state off in a bg worker: exit 0, no tmux call" "0 0" \
-   "$(av_bg "$DIR/scripts/agent-state" off </dev/null)"
+is "agent-state sub-end in a bg worker: exit 0, no tmux call" "0 0" \
+   "$(printf '%s\n' '{"session_id":"s1","hook_event_name":"SessionEnd","reason":"other"}' | av_bg "$DIR/scripts/agent-state" sub-end)"
 is "review-gate Stop in a bg worker: exit 0, no tmux call" "0 0" \
    "$(printf '%s' "$AVPAY" | av_bg "$DIR/scripts/review-gate")"
 is "agent-context in a bg worker: exit 0, no tmux call" "0 0" \
@@ -26936,8 +26938,8 @@ is "...turned foreground session (its hook unmarked it) is no longer the poller'
 av_tm select-pane -t "$AVF2" -T "something else"; av_bind
 is "...and a title change then does not wipe its state" "||needs-input|perm fg" "$(avj "$AVF2")"
 av_fgoff() {                  # av_fgoff <pane> <event>: that session's off, session's hook at
-    # SessionStart (#2112), `off` at SessionEnd
-    local v=off; [ "$2" != SessionStart ] || v=session
+    # SessionStart and sub-end's at SessionEnd (#2112)
+    local v=sub-end; [ "$2" != SessionStart ] || v=session
     printf '{"session_id":"s","cwd":"/x","hook_event_name":"%s","source":"startup"}' "$2" \
         | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
             "$DIR/scripts/agent-state" "$v" >/dev/null 2>&1
@@ -27515,10 +27517,11 @@ printf '{"hook_event_name":"Stop","stop_hook_active":false}\n' \
 is "a Stop's sub-reconcile unmarks the pane, in its two tmux invocations" "|2" \
    "$(avo @cockpit_agentview)|$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
-# A SessionEnd for clear: off serves SessionEnd alone (#2112), and clear reads no folder record.
-AVPAY_PLAIN='{"hook_event_name":"SessionEnd","reason":"clear"}' av_plain off
-is "a plain off hook unmarks, in its one tmux invocation" "|1" \
-   "$(avo @cockpit_agentview)|$(wc -l < "$AVLOG" | tr -d ' ')"
+# A SessionEnd is sub-end's hook since #2112, and a clear keeps the folder: the joined read and
+# the one write.
+AVPAY_PLAIN='{"hook_event_name":"SessionEnd","reason":"clear"}' av_plain sub-end
+is "a SessionEnd's sub-end unmarks the pane, in its two tmux invocations" "|2" \
+   "$(avo @cockpit_agentview)|$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 # What is not the pane's own session keeps the mark.
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 env -u TMUX_PANE TMUX="$AVT" "$DIR/scripts/agent-state" request done "$AVP" </dev/null >/dev/null 2>&1
@@ -30253,8 +30256,8 @@ case "$(rs_run "resume $R" "$SID")" in
             "✕ cockpit: ${SID:0:8} is already running in lbl${R#%}" "$(cat "$RSD/bargv")" ;;
     esac
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R"
-# an agent holding the id with no @panestate still blocks: SessionStart and idle
-# run `agent-state off`, so the copy `o` just opened has none
+# an agent holding the id with no @panestate still blocks: SessionStart's hook and idle write
+# off, so the copy `o` just opened has none
 RL=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -t t: 'exec -a claude sleep 3600')
 "$TMUX_REAL" -L "$RS" set -p -t "$RL" @cockpit_session "$SID"
 R=$(rs_agent "$SID")
@@ -33486,16 +33489,18 @@ is "and the prompt that saves the tree writes running, pane-state's (#2112)" "ru
     "$(tmux show-option -pqv -t "$SCP" @panestate)"
 is "tmux-review --dir follows the saved tree" "$SCD/a" \
     "$("$DIR/scripts/tmux-review" --dir "$SCP" 2>/dev/null)"
-# #323: SessionEnd's `off` puts @cockpit_dir back to what the session found at its start,
-# and drops @cockpit_cwd and that record. The idle path clears nothing. Rows: dir:cwd:record.
+# #323: SessionEnd's `sub-end` puts @cockpit_dir back to what the session found at its start,
+# and drops @cockpit_cwd and that record (#2112). The idle path clears nothing. Rows:
+# dir:cwd:record.
 sc_cwd() { tmux show-option -pqv -t "$SCP" @cockpit_cwd; }
 sc_rec() { tmux show-option -pqv -t "$SCP" @cockpit_dir_before; }
 sc_all() { echo "$(sc_dir):$(sc_cwd):$(sc_rec)"; }
 sc_hand() { tmux set-option -p -t "$SCP" @cockpit_dir "$1"; }
-sc_end() {                    # [reason]  SessionEnd, as wired: off, its pane its own
+sc_end() {                    # [reason]  SessionEnd, as wired: sub-end, its pane its own
+    # TMUX too: the hook writes only in a tmux pane (#2069)
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' "$SCU1" \
-        "${1:-other}" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
-        "$DIR/scripts/agent-state" off; }
+        "${1:-other}" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SCTM" \
+        "$DIR/scripts/agent-state" sub-end; }
 sc_clear; sc "$SCD/a"
 is "the first hook records the dir it found, an empty one as =" "$SCD/a:$SCD/a:=" "$(sc_all)"
 sc_end
@@ -33565,12 +33570,14 @@ sc_no="is not an absolute path to a folder, or holds a control character"
 sc_o=$("$DIR/scripts/agent-state" dir zz-rel "$SCP" 2>&1)
 is "#2118: agent-state dir hands on the verb's refusal: its line on stderr, and exit 2" \
     "2|cockpit-tui: workdir --set: \"zz-rel\" $sc_no" "$?|$sc_o"
-# #2118: SessionEnd puts a recorded dir back through cockpit-tui's workdir --set. One that is gone
-# is not put back: no dir and no name, and the hook's client is told why. A board older than the
-# plugin runs no verb, at SessionEnd or for agent-state dir, which each say so. This tmux logs
-# each message the hook shows, and this board answers --version as 0.8.1 and logs each call.
-# A board that meets TUI_MIN but has no workdir --set answers it with its old usage line and exit
-# 2, which tui_stale reads: both say run make tui. $SCF/old is that board, and logs each call too.
+# #2118: SessionEnd's sub-end puts a recorded dir back by workdir --set's rule and write, in
+# cockpit-tui's hook (#2112). One that is gone is not put back: no dir and no name, and the hook's
+# client is told why. A board older than the plugin runs no verb, at SessionEnd or for agent-state
+# dir, which each say so. This tmux logs each message the hook shows, and this board answers
+# --version as 0.8.1, refuses the hook, and logs each call. A board that meets TUI_MIN but has no
+# workdir --set answers it with its old usage line and exit 2, which tui_stale reads, so agent-state
+# dir says run make tui. At SessionEnd that board's older hook ABI refuses the hook, and
+# TUI_ABI_MSG says run make tui. $SCF/old is that board, and logs each call too.
 SCF=$(mktmpd)
 cat > "$SCF/tmux" <<SCFEOF
 #!/bin/sh
@@ -33582,6 +33589,7 @@ SCFEOF
 cat > "$SCF/tui" <<SCFEOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$SCF/calls"
+[ "\$1" != hook ] || exit 3
 [ "\$1" != --version ] || echo 'cockpit-tui 0.8.1'
 SCFEOF
 sc_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
@@ -33590,6 +33598,7 @@ cat > "$SCF/old" <<SCFEOF
 printf '%s\n' "\$*" >> "$SCF/calls"
 case \$1 in
     --version) echo 'cockpit-tui $sc_min' ;;
+    hook) exit 3 ;;
     workdir) echo 'cockpit-tui: workdir [--source] needs one pane id like %3' >&2; exit 2 ;;
 esac
 SCFEOF
@@ -33598,57 +33607,85 @@ sc_endf() {                   # [board]: sc_end through $SCF's tmux, with TMUX s
     : > "$SCF/shown"; : > "$SCF/calls"
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"other"}\n' "$SCU1" |
         env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" \
-            PATH="$SCF:$PATH" COCKPIT_TUI_BIN="${1:-$COCKPIT_TUI_BIN}" \
-            "$DIR/scripts/agent-state" off
+            PATH="$SCF:$PATH" COCKPIT_TUI_BIN="${1:-$COCKPIT_TUI_BIN}" "$DIR/scripts/agent-state" sub-end
 }
 sc_board() {                  # the board's calls: how many --version, then how many workdir
     printf '%s,%s' "$(grep -cx -e --version "$SCF/calls")" "$(grep -c '^workdir ' "$SCF/calls")"
 }
-sc_say="display-message -d 0 -l tmux-cockpit: agent-state off:"
+sc_say="display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-end exited 1: cockpit-tui: hook:"
 sc_back=", so the folder set before the session is not back"
 sc_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 sc_mk=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 mkdir "$SCD/rm"; sc_clear; sc_hand "$SCD/rm"; sc "$SCD/a"; rmdir "$SCD/rm"; sc_endf
-sc_why="cockpit-tui workdir --set exited 2: cockpit-tui: workdir --set: \"$SCD/rm\""
 is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the client is told" \
-    "::||$sc_say $sc_why $sc_no" \
+    "::||$sc_say \"$SCD/rm\" $sc_no$sc_back" \
     "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")"
-# #2155: each run asks the board's version once, and stale_fix reads that answer: one --version
-# where a second ask made two.
+# A board older than the plugin, or one on an older hook ABI, puts no dir back at SessionEnd: the
+# sub verb's hook asks the launch gate itself, so hook_run says why under sub-end's name, and the
+# folder, the cwd and the record stay as they were (#2112). Each run asks the board's version once
+# (#2155).
+sc_say_e="display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-end exited 3;"
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/tui"
 is "#2118: SessionEnd with a board older than the plugin puts no dir back, and says so" \
-    "::||$sc_say $sc_stale$sc_back|1,0" \
-    "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")|$(sc_board)"
+    "$SCD/a:$SCD/a:=$SCD/w|$sc_say_e $sc_stale|1,0" "$(sc_all)|$(cat "$SCF/shown")|$(sc_board)"
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/old"
+is "#2118: SessionEnd with a board on an older hook ABI puts no dir back, and says run make tui" \
+    "$SCD/a:$SCD/a:=$SCD/w|$sc_say_e $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")|1,0" \
+    "$(sc_all)|$(cat "$SCF/shown")|$(sc_board)"
+unset sc_say_e
+# #2155: each run asks the board's version once, and stale_fix reads that answer: one --version
+# where a second ask made two.
 : > "$SCF/calls"
 sc_o=$(COCKPIT_TUI_BIN="$SCF/tui" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" 2>&1)
 is "#2118: agent-state dir with a board older than the plugin: its line, exit 1, no verb run" \
     "1|agent-state dir: $sc_stale|1,0" "$?|$sc_o|$(sc_board)"
-sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/old"; sc_end9="$(sc_all)|$(cat "$SCF/shown")"
+: > "$SCF/calls"
 sc_o=$(COCKPIT_TUI_BIN="$SCF/old" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" 2>&1)
-is "#2118: a board that answers workdir --set with its old usage says run make tui, both ways" \
-    "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|2,2" "$sc_end9|$?|$sc_o|$(sc_board)"
-# #320, #2119: off serves SessionEnd alone since SessionStart's moved into cockpit-tui's hook
-# (#2112). A payload that names no event is a SessionEnd's, so the recorded dir comes back. One
-# that names another event, as a retired SessionStart line's does, writes nothing, and the client
-# is told.
-sc_endp() {                   # <payload>: off through $SCF's tmux, with TMUX set
+is "#2118: a board that answers workdir --set with its old usage says run make tui" \
+    "1|agent-state dir: $sc_mk|1,1" "$?|$sc_o|$(sc_board)"
+# #320, #2119: sub-end serves SessionEnd alone, so a payload that names no event is a SessionEnd's,
+# and the recorded dir comes back. off is a retired word since SessionEnd's moved into cockpit-tui's
+# hook, and so is no word at all, which wrote off before: past the launch gate each exits 0, says
+# nothing and writes nothing, as a settings.json that install.sh --hooks has not rewritten runs the
+# old line (#2112).
+sc_endp() {                   # <payload> [word]: agent-state with that word through $SCF's tmux
     : > "$SCF/shown"
     printf '%s\n' "$1" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
-        TMUX="$SOCKDIR/$SUITE_SOCK,0,0" PATH="$SCF:$PATH" "$DIR/scripts/agent-state" off
+        TMUX="$SOCKDIR/$SUITE_SOCK,0,0" PATH="$SCF:$PATH" "$DIR/scripts/agent-state" "${@:2}"
 }
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"
-sc_endp "{\"session_id\":\"$SCU1\",\"reason\":\"other\"}"
-is "#2112: off's payload that names no event is a SessionEnd's: the dir comes back" \
+sc_endp "{\"session_id\":\"$SCU1\",\"reason\":\"other\"}" sub-end
+is "#2112: sub-end's payload that names no event is a SessionEnd's: the dir comes back" \
     "$SCD/w::|" "$(sc_all)|$(cat "$SCF/shown")"
-# The retired SessionStart off line, still in a settings.json that install.sh --hooks has not
-# rewritten, sends off a SessionStart: a hook error on each session start until it does (#2112).
-sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; tmux set-option -p -t "$SCP" @panestate running
-sc_o=$(sc_endp "{\"session_id\":\"$SCU1\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}" 2>&1)
-sc_rc=$?
-is "#2112: the retired SessionStart off line exits 1, prints nothing, writes nothing, and the client is told" \
-    "1||running|$SCD/a:$SCD/a:=$SCD/w|$sc_say the payload names an event other than SessionEnd, so it wrote no state" \
-    "$sc_rc|$sc_o|$(tmux show-option -pqv -t "$SCP" @panestate)|$(sc_all)|$(cat "$SCF/shown")"
-unset sc_o sc_rc; tmux set-option -pu -t "$SCP" @panestate
+sc_endq="{\"session_id\":\"$SCU1\",\"hook_event_name\":\"SessionEnd\",\"reason\":\"other\"}"
+for sc_w in off ''; do
+    sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; tmux set-option -p -t "$SCP" @panestate running
+    # shellcheck disable=SC2086 # no word at all when sc_w is empty
+    sc_o=$(sc_endp "$sc_endq" $sc_w 2>&1)
+    sc_rc=$?
+    is "#2112: agent-state ${sc_w:-with no word} exits 0, prints nothing, writes nothing, and the client is told nothing" \
+        "0||running|$SCD/a:$SCD/a:=$SCD/w|" \
+        "$sc_rc|$sc_o|$(tmux show-option -pqv -t "$SCP" @panestate)|$(sc_all)|$(cat "$SCF/shown")"
+    # review-2419: off read a terminal's stdin as a SessionEnd, put the folder back and dropped the
+    # bill, between #2419 and the off verb's retirement here. At a terminal, script's pty, each word
+    # reads no stdin and writes nothing either.
+    if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
+        sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; tmux set-option -p -t "$SCP" @panestate running \; \
+            set-option -p -t "$SCP" @cockpit_bill 2
+        : > "$SCF/shown"
+        sc_o=$(env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" \
+            PATH="$SCF:$PATH" script -qec "$(printf '%q' "$DIR/scripts/agent-state") $sc_w" /dev/null \
+            </dev/null 2>&1 | tr -d '\r')
+        is "review-2419: agent-state ${sc_w:-with no word} at a terminal prints nothing and writes nothing" \
+            "|running|2|$SCD/a:$SCD/a:=$SCD/w|" \
+            "$sc_o|$(tmux show-option -pqv -t "$SCP" @panestate)|$(tmux show-option -pqv -t "$SCP" \
+                @cockpit_bill)|$(sc_all)|$(cat "$SCF/shown")"
+        tmux set-option -pu -t "$SCP" @cockpit_bill
+    else
+        skip_ "agent-state ${sc_w:-with no word} at a terminal (no util-linux script)"
+    fi
+done
+unset sc_o sc_rc sc_w sc_endq; tmux set-option -pu -t "$SCP" @panestate
 rm -rf "$SCF"; unset -f sc_endf sc_endp sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call. A prompt makes two tmux calls wherever
 # it is: the dispatcher's one read, of the switches and the pane reads, and its one write, of the
@@ -33697,7 +33734,7 @@ unset sc_cut_got
 rm -rf "$SCKD"
 is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
-        TMUX_PANE=%999999 "$DIR/scripts/agent-state" off 2>&1; echo "$?:")"
+        TMUX_PANE=%999999 TMUX="$SCTM" "$DIR/scripts/agent-state" sub-end 2>&1; echo "$?:")"
 # #1691: @cockpit_resume_dir, the folder the session started in, where a restore resumes it.
 # Written with a new id, and by a SessionStart that launched claude (#2077, tui/tests/hook.rs),
 # so a cd later leaves it, and a new id drops the old one first.
@@ -33746,9 +33783,10 @@ SBP=$("$TMUX_REAL" -L "$SB" list-panes -t t -F '#{pane_id}')
 SBQ=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec -a claude sleep 300')
 SBX=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec sleep 300')
 sbst() {                      # <verb> <payload> [pane]: one hook, its payload on stdin
-    # A Stop's sub-reconcile is the pane's own hook, which reads the pane from TMUX_PANE (#2112).
+    # A Stop's sub-reconcile and a SessionEnd's sub-end are the pane's own hooks, which read the
+    # pane from TMUX_PANE (#2112).
     local e=(env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0")
-    [ "$1" != sub-reconcile ] || e+=(TMUX_PANE="${3:-$SBP}")
+    case $1 in sub-reconcile|sub-end) e+=(TMUX_PANE="${3:-$SBP}") ;; esac
     printf '%s\n' "$2" 2> "${SBCFG%/*}/writer.err" |
         "${e[@]}" "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
 sbn() { "$TMUX_REAL" -L "$SB" show-option -pqv -t "${1:-$SBP}" @cockpit_subs; }
@@ -33798,7 +33836,7 @@ is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(
 sbst session '{"hook_event_name":"SessionStart","source":"startup"}'
 is "SessionStart (session's off) clears it: a new process runs no subagent" "" "$(sbn)"
 is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
-sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; sbst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
+sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; sbst sub-end '{"hook_event_name":"SessionEnd","reason":"exit"}'
 is "SessionEnd clears it" "" "$(sbn)"
 # The bar: ✦N, the sum over agent panes, last in @cockpit_fleet; a non-agent pane is not one.
 sbst sub-reconcile "$(sbstop "$SBT,$SBT,$SBT")"; sbst sub-reconcile "$(sbstop "$SBT,$SBT")" "$SBQ"
@@ -35586,8 +35624,8 @@ cqhook() {
         < "$3" >/dev/null 2>&1
 }
 cqA() { cqhook error "$CQP" "$CQD/fail.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
-cqB() { cqhook off "$CQP" "$CQD/end.json" "$CQD/cfg"$'\001'; }
-cqC() { cqhook off "$CQP" "$CQD/end.json"; }
+cqB() { cqhook sub-end "$CQP" "$CQD/end.json" "$CQD/cfg"$'\001' "$SOCKDIR/$CQ,0,0"; }
+cqC() { cqhook sub-end "$CQP" "$CQD/end.json" "" "$SOCKDIR/$CQ,0,0"; }
 cqD() { cqhook needs-input "$CQP" "$CQD/ask.json" "" "$SOCKDIR/$CQ,0,0"; }
 cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
@@ -35616,57 +35654,36 @@ cqcount() {                   # <run>: the clock calls it makes
     wc -l < "$CQD/log" | tr -d ' '
 }
 CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#{@panestate_ask}'
-# <run> <state> <dir record> <message> <ask key> <new state> <new window> <tail: msg|since>: the
-# run once at each J, from 1 to one past its last call, where nothing is cut. A J lands the
-# transition when the state and the window's sum are the new ones. It is the cut on
-# @panestate's own name when both are the old state and the tail, a later set of the same list,
-# still ran: the message went (msg), or the stamp came (since). Sets CQN (the calls), CQBAD,
-# CQOWN, CQ1 (the first other J) and CQKEPT (Js that left the message as it was).
-cqwalk() {
-    local run=$1 s0=$2 rec=$3 m0=$4 k0=$5 s1=$6 w1=$7 tail=$8 j g st win msg since ask tl
-    CQBAD=0 CQOWN=0 CQ1="" CQKEPT=0
-    cqreset "$s0" "$rec" "$m0" "$k0"; CQN=$(cqcount "$run")
-    for j in $(seq 1 $((CQN + 1))); do
-        cqreset "$s0" "$rec" "$m0" "$k0"; cqat "$j" "$run"
-        g=$(cqt display -p -t "$CQP" "$CQF")
-        IFS='|' read -r st win msg since ask <<<"$g"
-        tl=1
-        case $tail in msg) [ -z "$msg" ] || tl="" ;; *) [ -n "$since" ] || tl="" ;; esac
-        if [ "$st" = "$s1" ] && [ "$win" = "$w1" ]; then :
-        elif [ "$st" = "$s0" ] && [ "$win" = "$s0" ] && [ -n "$tl" ]; then
-            CQOWN=$((CQOWN + 1))
-        else
-            CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
-        fi
-        [ -z "$m0" ] || [ "$msg" != "$m0" ] || CQKEPT=$((CQKEPT + 1))
-    done
-}
-# The walk of a hook verb's run (#2112), cqA's and cqD's. The hook reads the pane in one tmux call
-# and writes in the next, so each J is placed in its call by inv, from the count's run: CQW is the
-# write's first clock call, the one after those the server made before the write, which sets
-# @panestate to the new state. A J in the write is cqwalk's: it lands the new state, or it is the
-# cut on @panestate's own name and the tail still ran, and for needs-input only that cut may lose
-# the ask's key a1/Bash (CQLOST). A J before the write lands, or it spoils an answer of the hook's
-# joined read, and the hook writes nothing: the pane keeps its state and message, with no stamp
-# and no key. Then either hook_fault's display-message says why, as a read with no answer does
-# (#2400), and CQREASONS holds its words with the pane's id as %P, or nothing is said, as for a
-# gone pane: an empty #{pane_id} reads as one for every pane-state verb (#1769), and CQREASONS
-# holds "gone pane, nothing said". CQREASONS is the sorted set of those outcomes, with no count,
-# so it does not follow the read's format. Any other J is CQBAD in the write, with the first in
-# CQ1, and CQRB before it, with the first in CQR1. CQCALLS names each call and the clock calls
-# before it.
-cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp>
-    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 j g st win msg since ask tl t0=""
-    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1=""
+# The walk of a hook verb's run (#2112). The hook reads the pane in one tmux call and writes in the
+# next, so each J is placed in its call by inv, from the count's run: CQW is the write's first clock
+# call, the one after those the server made before the write, which sets @panestate to the new
+# state, or unsets it for a session's end. A J in the write lands the transition when the state and
+# the window's sum are the new ones. It is the cut on @panestate's own name when both are the old
+# state and the tail, a later set of the same list, still ran: the message went (msg), the stamp
+# came (since) or went (unstamp). For needs-input only that cut may lose the ask's key a1/Bash
+# (CQLOST). A J before the write lands, or it spoils an answer of the hook's joined read, and the
+# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then either
+# hook_fault's display-message says why, as a read with no answer does (#2400), and CQREASONS holds
+# its words with the pane's id as %P, or nothing is said, as for a gone pane: an empty #{pane_id}
+# reads as one for every pane-state verb (#1769), and so does a SessionEnd's cut record, the
+# plugin's fault in the trace line alone. CQREASONS holds "gone pane, nothing said" for both.
+# CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
+# format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
+# first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
+# the clock calls before it.
+cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
+    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
+    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQKEPT=0
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
     : > "$CQD/reasons"
-    cqreset "$s0" =/b "$m0" "" "$t0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
-    CQW=$(awk -v w="@panestate $s1" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+    cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
+    w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
+    CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
     for j in $(seq 1 $((CQN + 1))); do
-        cqreset "$s0" =/b "$m0" "" "$t0"; : > "$CQD/inv"; cqat "$j" "$run"
+        cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; cqat "$j" "$run"
         g=$(cqt display -p -t "$CQP" "$CQF")
         IFS='|' read -r st win msg since ask <<<"$g"
         tl=1
@@ -35676,7 +35693,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
             *) [ -n "$since" ] || tl="" ;;
         esac
         if [ "$j" -lt "${CQW:-1}" ]; then
-            if [ "$st|$win" = "$s1|$s1" ] && [ -n "$tl" ] &&
+            if [ "$st|$win" = "$s1|$w1" ] && [ -n "$tl" ] &&
                 { [ "$verb" != needs-input ] || [ "$ask" = a1/Bash ]; }; then :
             elif [ "$st|$win|$msg|$since|$ask" = "$s0|$s0|$m0|$t0|" ] &&
                 grep -q "tmux-cockpit: cockpit-tui hook $verb " "$CQD/inv"; then
@@ -35690,27 +35707,32 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
             fi
             continue
         fi
-        if [ "$st" = "$s1" ] && [ "$win" = "$s1" ]; then :
+        if [ "$st" = "$s1" ] && [ "$win" = "$w1" ]; then :
         elif [ "$st" = "$s0" ] && [ "$win" = "$s0" ] && [ -n "$tl" ]; then
             CQOWN=$((CQOWN + 1))
         else
             CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
         fi
+        [ -z "$m0" ] || [ "$msg" != "$m0" ] || CQKEPT=$((CQKEPT + 1))
         [ "$verb" != needs-input ] || [ "$ask" = a1/Bash ] || CQLOST=$((CQLOST + 1))
     done
     CQREASONS=$(sort -u "$CQD/reasons" | paste -sd'|')
 }
 cqsum() { printf 'bad=%s own=%s%s%s' "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"; }
 # The stamp, written with the stock formats by one whole run.
+cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
 cqreset needs-input = ask ""; cqB
-cqwalk cqB needs-input = ask "" "" idle msg
+cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
     "$([ "$CQKEPT" -gt 0 ] && echo yes || echo "none of $CQN calls")"
-is "SessionEnd's off, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
-    "bad=0 own=1" "$(cqsum "")"
-cqwalk cqC needs-input =/b ask "" "" idle msg
-is "SessionEnd's off, with no config dir and a dir record: the same" "bad=0 own=1" "$(cqsum "")"
-cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
+is "#2112: SessionEnd's sub-end, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
+    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+is "and a cut in its read writes nothing: a lost answer says so, a cut record or pane id says nothing" \
+    "$cqrw|gone pane, nothing said, bad=0" \
+    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
+is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
+    "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 cqwalk_hook cqA error needs-input ask running msg
 is "a failed tool's running with a config dir, in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
@@ -35729,14 +35751,13 @@ is "a Stop's done in the hook's write: the same" \
 is "and a cut in its read writes nothing, the same way" \
     "$cqrw|gone pane, nothing said, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
-# A hook of a pane that is gone: its pane sets end normally now, so the rest of its list runs,
-# where it stopped at the first one before. The stock formats come back first (no stamp). off is
-# the shell's, which still runs that list (#2112).
+# A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
+# plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
+# the fleet is not counted (#2112).
 cqgone() { cqt set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
     \; set -g @cockpit_fleet_nb 7 \; set -gu @cockpit_cfg_any; }
-cqgone; cqhook off %999999 "$CQD/end.json" "$CQD/cfg"
-is "a hook of a pane that is gone sets nothing on another pane, and counts the fleet again" \
-    "1|needs-input|1" \
+cqgone; cqhook sub-end %999999 "$CQD/end.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
+is "#2112: a SessionEnd's hook of a pane that is gone writes nothing" "7|needs-input|" \
     "$(cqt display -p -t "$CQP" '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}')"
 # The hook's Stop for a pane that is gone plans nothing: its read of the pane's id is empty (#2336).
 cqgone; cqhook sub-reconcile %999999 "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
@@ -37059,8 +37080,8 @@ slcmds() { jq -r '.hooks | to_entries[] | .key as $k | .value[].hooks[].command
     | select(test("agent-state ")) | "\($k):" + sub(".*agent-state "; "")' "$1" | sort |
         tr '\n' ' ' | sed 's/ $//'
     }
-is "the example wires each new command once, on its event, and keeps the old ones" \
-   "SessionEnd:off SessionEnd:sub-end SubagentStart:sub-start SubagentStop:sub-stop TeammateIdle:sub-idle" \
+is "the example wires each new command once, on its event, and no retired off" \
+   "SessionEnd:sub-end SubagentStart:sub-start SubagentStop:sub-stop TeammateIdle:sub-idle" \
    "$(slcmds "$SLEX" | tr ' ' '\n' |
        grep -E '^(SessionEnd|SubagentStart|SubagentStop|TeammateIdle):' | tr '\n' ' ' |
        sed 's/ $//')"
@@ -37080,8 +37101,8 @@ is "master's hooks as the starting point: running, wake and off as shipped, no s
     "4 1 2 0 0 0 0 0 0" "$(sluall)"
 for i in 1 2; do env HOME="$SLU" XDG_BIN_HOME="$SLU/bin" "$DIR/install.sh" --hooks >/dev/null 2>&1
 done
-is "upgrading, twice: the retired wake, running and SessionStart off lines go, the others hold, each sub-*, pre-tool and post-tool added once (#2112)" \
-    "0 0 1 1 1 1 1 1 1" "$(sluall)"
+is "upgrading, twice: the retired wake, running and off lines go, the others hold, each sub-*, pre-tool and post-tool added once (#2112)" \
+    "0 0 0 1 1 1 1 1 1" "$(sluall)"
 is "no running line is kept under any event: pre-tool and post-tool in their place (#2112)" "" \
     "$(jq -r '[.hooks | to_entries[] | select(any(.value[].hooks[].command; test("/scripts/agent-state running$")))
         | .key] | sort | join(" ")' "$SLU/.claude/settings.json")"
@@ -37570,8 +37591,8 @@ is "the sticky done and error leave the waiting pane's stamp" "1000" "$(wssince)
 is "leaving for running costs one tmux invocation" "1" "$(wscall request running "$WSP")"
 is "and clears the stamp" "" "$(wssince)"
 wscall request needs-input "$WSP" >/dev/null
-# off without idle: the session ended (SessionEnd/SessionStart).
-is "an ended session clears it" "" "$(wscall off "$WSP" >/dev/null; wssince)"
+# off as a request: a session's end, as cockpit-tui's hook writes it at SessionEnd and SessionStart.
+is "an ended session clears it" "" "$(wscall request off "$WSP" >/dev/null; wssince)"
 # #2112: a main StopFailure through error's hook, from the pane's own session, writes error with
 # the pane's own part and auto mode's clause in one call after the hook's one read: two in all.
 "$TMUX_REAL" -L "$WS" set -p -t "$WSP" @panestate running \; set -pu -t "$WSP" @cockpit_fg \

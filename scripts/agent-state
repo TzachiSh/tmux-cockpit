@@ -1,10 +1,13 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state <off|notify> [pane-id]
+#   usage: agent-state notify [pane-id]
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361); sub-idle also lifts a finished
-#                                          lead to running, TeammateIdle's wake, and sub-start
-#                                          writes running (#2112)
+#                                          lead to running, TeammateIdle's wake, sub-start
+#                                          writes running, and sub-end ends the pane's session:
+#                                          off, the marks and counts dropped, and the folder it
+#                                          found put back (#323, #2112). By hand it is
+#                                          agent-state request off <pane-id>
 #          agent-state sub-reconcile   a Stop's in-flight set to its .live file (#423), its
 #                                          session id to the pane, and the turn's end: done with
 #                                          auto mode's account-auto, or only the counts while a
@@ -90,7 +93,10 @@ lib_fault() {
 # @cockpit_trace and the plugin switches (#2119). In a pane sub-reconcile's Stop also runs the
 # session plugin, which reads the pane's options and saves a new session id, and the pane-state
 # plugin, which ends the turn: done with auto mode's account-auto, or only the counts while a task
-# that holds the pane runs (#310, #313, #1561, #1604). sub-idle's TeammateIdle
+# that holds the pane runs (#310, #313, #1561, #1604). sub-end's SessionEnd runs the pane-state
+# plugin, which ends the session: off with the pane's own part, @cockpit_fg taken away, the
+# folder clauses and the account mod's bill, then the folder the session found put back through
+# cockpit-tui's workdir rule, unless the reason is clear or resume (#323, #1817, #2118). sub-idle's TeammateIdle
 # runs the pane-state plugin, which lifts a finished lead to running with one guarded call, as an
 # idle teammate's message wakes its lead with no hook of its own, and sub-start's SubagentStart runs
 # it to write running (#2112). So their lost words name the state too. pre-tool and post-tool:
@@ -122,7 +128,7 @@ lib_fault() {
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
-    case $1 in sub-idle|sub-start|sub-reconcile) lost="the subagent log and the pane's state are unchanged" ;; esac
+    case $1 in sub-idle|sub-start|sub-reconcile|sub-end) lost="the subagent log and the pane's state are unchanged" ;; esac
     case $1 in pre-tool|error) lost="the pane's state is unchanged" ;; esac
     [ "$1" != needs-input ] || lost="the pane's state and its ask are unchanged"
     [ "$1" != post-tool ] || lost="the pane's state, the subagent log and the session's file list are unchanged"
@@ -340,7 +346,7 @@ recount|sweep|request)
     ;;
 esac
 
-state="${1:-off}"
+state="${1:-}"
 view=""
 pane="${2:-${TMUX_PANE:-}}"
 # Window, session and fleet summaries are precomputed here so status redraws walk no
@@ -418,7 +424,6 @@ fleet_sums() {
     put -g @cockpit_fleet_nb nb; put -g @cockpit_fleet_ne ne; put -gq @cockpit_fleet fleet
 }
 
-idle=""
 # An agent-view background worker has no pane: its front end relays what matters. Already
 # true of the empty-pane exit below; stated first so it does not depend on that guard.
 [ -z "$pane" ] && [ "${CLAUDE_CODE_SESSION_KIND:-}" = bg ] && exit 0
@@ -450,14 +455,15 @@ notify)
     read_payload false
     # The English text match covers Claude versions that send no notification_type.
     json_str notification_type; ntype=$REPLY
+    # shellcheck disable=SC2154 # read_payload (lib/hook.sh) sets payload
     case "$REPLY" in
         permission_prompt|elicitation_dialog) state=needs-input ;;
         # The front end relays these for an agent view (#174): the pane is then the poller's.
         agent_needs_input) state=needs-input view=1 ;;
         agent_completed) view=1 ;;
-        idle_prompt) state=off idle=1 ;;
+        idle_prompt) state=off ;;
         '') case "$payload" in
-                *'waiting for your input'*) state=off idle=1 ;;
+                *'waiting for your input'*) state=off ;;
                 *'needs your permission'*) state=needs-input ;;
                 *) exit 0 ;;
             esac ;;
@@ -493,10 +499,10 @@ notify)
         fi
     fi
     ;;
-off) ;;
 # Any other word is no verb of this script, as a retired hook line's is (lib/claudedir.sh's
-# retired), done's since Stop's turn end moved into cockpit-tui's hook under sub-reconcile: past
-# the launch gate it exits 0, says nothing, calls no tmux and writes nothing (#2112).
+# retired): done's since Stop's turn end moved into cockpit-tui's hook under sub-reconcile, and
+# off's since SessionEnd's moved there under sub-end. No word at all is none either. Past the
+# launch gate it exits 0, says nothing, calls no tmux and writes nothing (#2112).
 *) exit 0 ;;
 esac
 
@@ -511,10 +517,8 @@ case "$state" in
     # Claude goes idle while blocked on a prompt too, so idle must not clear an alert. Nor
     # does it end a turn that a background task holds (#1561): the idle prompt comes 60 s after
     # that Stop, and the task's end wakes the session after it. @cockpit_bg is that Stop's count,
-    # until the next prompt.
-    off)         when=1
-                 [ -n "$idle" ] &&
-                     when="#{?#{||:#{m/r:^(done|needs-input|error)\$,$cur},#{@cockpit_bg}},0,1}" ;;
+    # until the next prompt. off is the idle prompt's alone (#2112).
+    off) when="#{?#{||:#{m/r:^(done|needs-input|error)\$,$cur},#{@cockpit_bg}},0,1}" ;;
 esac
 
 # Each set at the top of the body's list, and of unmark's below, carries -q (#1450). tmux expands
@@ -523,25 +527,11 @@ esac
 # With -q only that set is lost. A cut on @panestate's own name keeps the old state, until the
 # pane's next event.
 if [ "$state" = off ]; then
-    # No early exit when already clear: the sums and the wake still run.
+    # No early exit when already clear: the sums and the wake still run. An idle pane keeps its
+    # review marks and both counts: the lead idles while its subagents work, and a report-back's
+    # UserPromptSubmit leaves the others. A session's end drops them in cockpit-tui's hook
+    # (panestate::ended_unset, #2112).
     body="if -F -t $pane '#{?$cur,0,1}' {} { set-option -pu -t $pane @panestate }"
-    # An ended session takes its review marks with it; an idle one keeps them. And its subagent
-    # count (#313) and @cockpit_bg (#1561): the next session is a new process, which runs none.
-    # Not at idle: the lead idles while its subagents work, and a report-back's
-    # UserPromptSubmit leaves the others.
-    # The rest of the record stays (#2073), but for the account mod's bill and marks, which a
-    # SessionEnd that ends claude unsets (below, #1817). After a SessionEnd that ends claude, the
-    # pane has no @panestate and runs no agent, so the board makes no row of it (tui/src/data.rs
-    # row_pane). The next session's hooks write it again: its session hook reads
-    # @cockpit_session to tell a relaunch of that id (#2077) and writes @cockpit_transcript and
-    # @cockpit_resume_dir, unmark
-    # writes @cockpit_cfg (which the poller reads meanwhile, #194) and @cockpit_cfg_unseen, and its
-    # status line writes @panestate_ctx, @panestate_rl and @cockpit_title (#2091). #1312 keeps
-    # @cockpit_review_err. data::CLAUDE_RECORD is the restart's list. A forget
-    # here could race a new session's writes: a SessionEnd for clear or resume has that session
-    # right behind it (below), and "its matching hooks run in parallel"
-    # (https://code.claude.com/docs/en/hooks).
-    [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs ; set-option -pqu -t $pane @cockpit_bg"
 else
     body="set-option -pq -t $pane @panestate $state"
     # Entering running means the human pressed Enter, so a delivered-but-unsent review is gone.
@@ -579,31 +569,15 @@ esac
 # overwrite what these hooks write. The poller binds it only to a job that started after that
 # second: the session itself, sent to the background with the left arrow (no hook says so).
 # Set when the pane has none (with any bind it had), refreshed with each state change, inside
-# `when`. The session's end (SessionEnd runs `off`) takes it away: the pane may show a job
-# next. Without a builtin clock the value is one that no job starts after.
-# off serves SessionEnd alone since SessionStart's moved into cockpit-tui's hook (#2112). By the
-# rule of a verb that serves one event (#320, #2119), a payload that names no event is a
-# SessionEnd, and one that names another event, as a retired SessionStart line's does, is said,
-# writes nothing and exits 1, which Claude Code shows as a hook error that blocks nothing
-# (lib/claudedir.sh's retired names that line, and install.sh --hooks strips it). The event is read from the
-# payload, a builtin read capped at 4 KB.
-fgown="" ended="" payload="" fgnow=""
+# `when`. The session's end takes it away in cockpit-tui's hook (panestate::own_call, #2112): the
+# pane may show a job next. Without a builtin clock the value is one that no job starts after.
+fgown="" fgnow=""
 if [ -z "$view" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
     fgown=1
-    if [ "${1:-off}" = off ]; then
-        [ -t 0 ] || IFS= read -r -t 2 -n 4096 payload 2>/dev/null
-        case "$payload" in
-            *'"hook_event_name":"SessionEnd"'*|*'"hook_event_name": "SessionEnd"'*) ended=1 ;;
-            *'"hook_event_name"'*)
-                hook_fault "agent-state off: the payload names an event other than SessionEnd, so it wrote no state"
-                exit 1 ;;
-            *) ended=1 ;;
-        esac
-    fi
     fgnow=${EPOCHSECONDS:-}
     [ -n "$fgnow" ] || printf -v fgnow '%(%s)T' -1 2>/dev/null
     case "$fgnow" in ''|*[!0-9]*) fgnow=9999999999 ;; esac
-    [ -n "$ended" ] || body="$body ; set-option -pq -t $pane @cockpit_fg $fgnow"
+    body="$body ; set-option -pq -t $pane @cockpit_fg $fgnow"
 fi
 
 T=$pane
@@ -620,7 +594,6 @@ if [ -n "$fgown" ]; then
         fgset="$fgset ; set-option -pu -t $pane @cockpit_$o"
     done
     fgcond='#{?#{@cockpit_fg},0,1}'
-    [ -z "$ended" ] || { fgset="set-option -pu -t $pane @cockpit_fg"; fgcond='#{@cockpit_fg}'; }
     unmark=(if-shell -F -t "$pane" '#{@cockpit_agentview}' \
         "set-option -pu -t $pane @cockpit_agentview" ';'
         if-shell -F -t "$pane" "$fgcond" "$fgset" ';')
@@ -657,48 +630,6 @@ if [ -n "$fgown" ]; then
         fi
     fi
 fi
-# The session's end puts @cockpit_dir back to the value `session` recorded at its start (#323):
-# what the hooks and the agent set goes, a dir set by hand before the agent started stays.
-# @cockpit_cwd, the folder's name the hook published from it (#2116) and the record go with it,
-# in this same call. A recorded dir comes back after it, through cockpit-tui's workdir --set
-# (below, #2118), with its own name. Only at SessionEnd: `off` also runs at idle, through
-# notify. Not when the reason is clear or resume: a new
-# session follows in this pane at once, and nothing makes this hook finish before that
-# session's first hook writes, so a restore could land after it. The reasons are clear, resume,
-# logout, prompt_input_exit and other (https://code.claude.com/docs/en/hooks, SessionEnd).
-# The record stays, and that session's end puts it back. The record is read as a value, not
-# a format, so no #707 cut can write a cut value. With no record (a session begun before
-# #323), the hooks' rule: they write the dir and @cockpit_cwd together, so a dir that differs
-# from the cwd stays, and the name published with it; that test reads 1 only when whole.
-back=""
-if [ -n "$ended" ]; then
-    case "$payload" in
-    *'"reason":"clear"'*|*'"reason": "clear"'*|*'"reason":"resume"'*|*'"reason": "resume"'*) ;;
-    *)
-        before=$(tmux show-option -pqv -t "$pane" @cockpit_dir_before 2>/dev/null)
-        case "$before" in
-            =*) back=${before#=}
-                unmark+=(set-option -pqu -t "$pane" @cockpit_dir ';'
-                    set-option -pqu -t "$pane" @cockpit_folder ';') ;;
-            *)  undo="set-option -pu -t $pane @cockpit_dir"
-                undo="$undo ; set-option -pu -t $pane @cockpit_folder"
-                unmark+=(if-shell -F -t "$pane" '#{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0}'
-                    "$undo" ';') ;;
-        esac
-        unmark+=(set-option -pqu -t "$pane" @cockpit_cwd ';'
-            set-option -pqu -t "$pane" @cockpit_dir_before ';')
-        # The account mod's bill and marks go with the claude that ends (#1817). No hook of the next
-        # claude writes @cockpit_bill, @cockpit_bill_file or @cockpit_bill_said again, and only a
-        # claude with the mod writes @cockpit_bill_mod. A loaded mark left behind would bill a new
-        # claude without the mod, which then sends on its login. A claude that ends with no
-        # SessionEnd, killed or crashed, leaves them: the switch's restart unsets them too.
-        unmark+=(set-option -pqu -t "$pane" @cockpit_bill ';'
-            set-option -pqu -t "$pane" @cockpit_bill_file ';'
-            set-option -pqu -t "$pane" @cockpit_bill_mod ';'
-            set-option -pqu -t "$pane" @cockpit_bill_said ';')
-        ;;
-    esac
-fi
 # The guard must not skip the transition on a cut either (see put). So it reads 1 only for a
 # refusal read whole, which runs nothing and parses no body: the hooks that fire most
 # (PreToolUse, PostToolUse) are refused. Anything else tests it again, in the else branch,
@@ -718,29 +649,3 @@ esac
 tmux ${unmark[@]+"${unmark[@]}"} \
     if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" \
     >/dev/null 2>&1 || true
-# The recorded dir comes back through cockpit-tui's workdir --set (#2118), after the call above
-# dropped the dir the session set and its name: it sets @cockpit_dir and, in one tmux call,
-# @cockpit_folder, the name of the folder the board then picks. The board is checked first, as
-# #1899 asks of a script that runs a verb. One tui_state refuses runs none, and that, or any exit
-# but 0, is said through hook_fault: stale_fix's line for an answer tui_stale reads as a board
-# older than the plugin, one with no --set, and the verb's own line for the rest, as its 2 for a
-# recorded dir that is gone, not absolute or holds a control character. The dir then stays unset.
-if [ -n "$back" ]; then
-    notback=", so the folder set before the session is not back"
-    if ! tui_state; then
-        stale_fix
-        hook_fault "agent-state $verb: $REPLY$notback"
-    else
-        err=$("$COCKPIT_TUI_BIN" workdir --set "$back" "$pane" 2>&1 >/dev/null)
-        rc=$?
-        if [ "$rc" != 0 ]; then
-            if tui_stale "$rc" /dev/stdin <<< "$err"; then
-                stale_fix
-                hook_fault "agent-state $verb: $REPLY$notback"
-            else
-                err_line "$err"
-                hook_fault "agent-state $verb: cockpit-tui workdir --set exited $rc: $REPLY"
-            fi
-        fi
-    fi
-fi

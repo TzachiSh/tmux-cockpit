@@ -109,7 +109,8 @@ pub enum Verb {
     /// TeammateIdle: an `idle` row.
     SubIdle,
     /// SessionEnd: the session's subagent log, set and list of written files dropped, and those
-    /// nobody wrote for 7 days.
+    /// nobody wrote for 7 days, and the session's end on the pane: off with its marks and counts,
+    /// and the folder it found put back (#323, #2112).
     SubEnd,
     /// Stop: the in-flight set to the `.live` file, or a `bail` row, and the turn's end on the
     /// pane: done with auto mode's account-auto, or only the counts while a task holds it (#310,

@@ -2760,11 +2760,11 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 
 /// The stand-in tmux's answer to the pane reads that ride in the dispatcher's one read (#2112):
 /// each `read<N>\x1f<format>` argument gets its key, `\x1f` and a line, as tmux prints it. The
-/// pane-state plugin's `#{pane_id}` gets `STUB_PANE`, empty for a pane that is gone (#2336), and
-/// any other read `STUB_READ`.
+/// pane-state plugin's read of its id, the folder record and a 1 gets `STUB_PANE`, empty for a pane
+/// that is gone (#2336), and any other read `STUB_READ`.
 const READS: &str = "us=$(printf '\\037')\n\
     for a; do case $a in read[0-9]*\"$us\"*) k=${a%%\"$us\"*}; f=${a#*\"$us\"}\n\
-    if [ \"$f\" = '#{pane_id}' ]; then v=$STUB_PANE; else v=$STUB_READ; fi\n\
+    if [ \"$f\" = \"#{pane_id}$us#{@cockpit_dir_before}${us}1\" ]; then v=$STUB_PANE; else v=$STUB_READ; fi\n\
     printf '%s\\037%s\\n' \"$k\" \"$v\" ;; esac; done\n";
 
 /// The session id of the rows below, a UUID.
@@ -3278,6 +3278,87 @@ fn pane_writes_with_no_state_carry_no_own_part() {
     assert!(write.contains(&format!("@cockpit_session {ROUTED}")), "{calls}");
     for o in ["@cockpit_agentview", "@cockpit_fg", "@cockpit_cfg_unseen", "@cockpit_poll_err"] {
         assert!(!calls.contains(o), "{o}: {calls}");
+    }
+}
+
+/// #2112, #323: a SessionEnd of [`ROUTED`] through `sub-end` in pane %5, the pane-state plugin's
+/// read answered `said`, with `@cockpit_trace` on: the exit, stderr, the calls and the trace line.
+fn ended(name: &str, reason: &str, said: &str) -> (Option<i32>, String, String, serde_json::Value) {
+    let p = format!(r#"{{"hook_event_name":"SessionEnd","session_id":"{ROUTED}","reason":"{reason}"}}"#);
+    let (code, err, calls, line, _, _) = stated(name, "sub-end", &p, Some(said), "on", "", "", false);
+    (code, err, calls, line.expect("a trace line"))
+}
+
+/// The pane-state plugin's call for a SessionEnd that `end` says, on %5 with no config dir and the
+/// env scrub off, as [`stated`]'s hook runs: no second rides in it, as `@cockpit_fg` goes.
+fn ended_call(end: cockpit_tui::panestate::End) -> String {
+    use cockpit_tui::panestate::{Own, Req, own_call};
+    own_call("%5", Req::Ended(end), 0, &Own::default()).join(" ")
+}
+
+/// #2112, #323, #1817: a SessionEnd through `sub-end` in a tmux pane writes Ended in the one call
+/// after the one read: clear and resume keep the folder, a record of no folder drops it, and no
+/// record drops it only when it is the hooks' own. Each is two tmux calls.
+#[test]
+fn a_session_end_through_sub_end_writes_ended_in_one_call() {
+    use cockpit_tui::panestate::End;
+    let pane_state = serde_json::json!({"name": "pane-state", "effects": ["pane", "fleet", "board"], "dropped": []});
+    for (reason, said, end) in [
+        ("clear", "%5\u{1f}=/\u{1f}1", End::Keep),
+        ("resume", "%5\u{1f}=/\u{1f}1", End::Keep),
+        ("logout", "%5\u{1f}=\u{1f}1", End::Bare),
+        ("other", "%5\u{1f}\u{1f}1", End::Unrecorded),
+    ] {
+        let (code, err, calls, line) = ended(&format!("end-{reason}"), reason, said);
+        assert_eq!((code, err.as_str()), (Some(0), ""), "{reason}");
+        let want = ended_call(end);
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(lines, ["show-options", want.as_str()], "{reason}: {calls}");
+        assert_eq!(
+            (pane_state_entry(&line), &line["tmux_calls"]),
+            (pane_state.clone(), &serde_json::json!(2)),
+            "{reason}"
+        );
+    }
+}
+
+/// #2112, #323, #2118: a SessionEnd whose record names a folder writes Ended, then puts the folder
+/// back through `workdir --set`'s read and write, four tmux calls in the trace. A pane the read does
+/// not answer for is the verb's error, said, and a recorded folder the writers' rule refuses is too,
+/// with no read: the folder stays unset.
+#[test]
+fn a_session_end_puts_the_recorded_folder_back_or_says_why_not() {
+    use cockpit_tui::panestate::End;
+    let not = "so the folder set before the session is not back";
+    let (code, err, calls, line) = ended("end-back", "other", "%5\u{1f}=/\u{1f}1");
+    assert_eq!(code, Some(1), "{err}");
+    assert_eq!(err, format!("cockpit-tui: hook: tmux has no pane %5, {not}\n"));
+    // the read's format holds a newline, so its line is the third of more
+    let lines: Vec<&str> = calls.lines().collect();
+    assert!(lines.len() > 2, "{calls}");
+    assert_eq!(lines[..2], ["show-options", ended_call(End::Back("/".into())).as_str()], "{calls}");
+    assert!(lines[2].starts_with("display-message -p -t %5 "), "{calls}");
+    assert_eq!(line["tmux_calls"], serde_json::json!(4));
+    let gone = "/no/such/folder/zz";
+    let (code, err, calls, line) = ended("end-refused", "other", &format!("%5\u{1f}={gone}\u{1f}1"));
+    assert_eq!(code, Some(1), "{err}");
+    let why = format!("cockpit-tui: hook: {gone:?} is not an absolute path to a folder, or holds a control character, {not}\n");
+    assert_eq!(err, why);
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines, ["show-options", ended_call(End::Back(gone.into())).as_str()], "{calls}");
+    assert_eq!(line["tmux_calls"], serde_json::json!(2));
+}
+
+/// #2112, #707: a SessionEnd's read of the folder record that a cut ends early, with no 1 after it,
+/// is the pane-state plugin's fault: it writes nothing, prints nothing, the verb is done, and the
+/// line names the fault, as a cut record would read as another folder or as none.
+#[test]
+fn a_session_ends_cut_record_read_is_a_fault_and_writes_nothing() {
+    for (name, said) in [("end-cut", "%5\u{1f}=/w"), ("end-cut-sep", "%5\u{1f}=/w\u{1f}")] {
+        let (code, err, calls, line) = ended(name, "other", said);
+        assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"), "{said:?}");
+        let want = serde_json::json!({"name": "pane-state", "effects": [], "dropped": [], "fault": {"kind": "error"}});
+        assert_eq!(pane_state_entry(&line), want, "{said:?}");
     }
 }
 

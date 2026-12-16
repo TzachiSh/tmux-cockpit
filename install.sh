@@ -662,8 +662,8 @@ settings_one() {              # <settings.json, as named to the user>
 # The cockpit-events mod (docs/mod.md), through claude's own plugin CLI. The marketplace is this
 # checkout, a local folder, so Claude Code loads the mod in place, beside the core it runs. A
 # marketplace of that name is ours only when it is this folder: another one is named and left.
-# No TMUX_PANE: a `claude plugin` call can fire the SessionEnd hooks, and agent-state off would
-# clear the pane this runs in. With none, agent-state finds no pane and writes nothing.
+# No TMUX_PANE: a `claude plugin` call can fire the SessionEnd hooks, and agent-state sub-end would
+# end the pane this runs in. With none, cockpit-tui's hook finds no pane and writes no state.
 mod_call() {                  # <claude args>...: its stdout in mod_out, else FAILED and rc=1
     local r
     mod_out=$(env -u TMUX_PANE claude "$@") && return 0
@@ -831,9 +831,8 @@ if [ "$hooks" -eq 1 ]; then
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "".
     # Cockpit's review-gate entry, which changed shape across versions, is replaced (anchored).
-    # A line a release took out of the example, ours_jq's
-    # retired($e) under its own event, is stripped, and the user's own hooks on that event stay
-    # (#2112).
+    # A line a release took out of the example, ours_jq's retired($e) under its own event, is
+    # stripped, and the user's own hooks on that event stay (#2112).
     # review-gate stays the last shipped Stop entry: --hooks strips and re-appends it, so a new Stop hook goes before it.
     # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
     # Under --wrap-statusline the user's own is wrapped instead: agent-context --pass first, and

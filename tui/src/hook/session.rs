@@ -93,13 +93,20 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
     })
 }
 
+/// The folder a @cockpit_dir_before record names, read by the form [`calls`] writes (#323, #2112):
+/// `Some(Some(d))` for "=" and a folder, `Some(None)` for "=" alone, and `None` for a value
+/// that is no record, as an unset option reads.
+pub fn record(v: &str) -> Option<Option<&str>> {
+    v.strip_prefix('=').map(|d| Some(d).filter(|d| !d.is_empty()))
+}
+
 /// The tmux calls, in order, for `seen` on `pane` after the read `had`. `full` is false for a
 /// Stop: the id alone, with no folder and no record. `folder` names a folder the hook
 /// saw ([`crate::data::folder_name`] at the edge).
 ///
-/// - @cockpit_dir_before (#323), the folder as this session found it, which SessionEnd's `off`
-///   puts back: written once, by the first hook with none. "=" and the value, so an empty
-///   folder is a record too.
+/// - @cockpit_dir_before (#323), the folder as this session found it, which the pane-state plugin
+///   puts back at SessionEnd ([`record`]): written once, by the first hook with none. "=" and the
+///   value, so an empty folder is a record too.
 /// - A new id (#315, #1691): the old transcript and start folder dropped, which are not its own
 ///   (/clear, --resume), then the id, then the folder as @cockpit_resume_dir, so the pane never
 ///   has one session's folder with another's id. Last, @cockpit_layout_bump, so the new session
@@ -188,6 +195,17 @@ mod tests {
     fn stopped(p: &str, config: Option<&Path>) -> Seen {
         let ev = super::super::event::read(super::super::Verb::SubReconcile, p.as_bytes()).expect("the payload types");
         seen(&ev, config)
+    }
+
+    /// #323, #2112: a record is "=" and the folder [`calls`] wrote, "=" alone names no folder, and a
+    /// value with no "=" first is no record, as an unset option reads.
+    #[test]
+    fn a_record_names_its_folder_none_or_is_no_record() {
+        assert_eq!(record("=/w/a b"), Some(Some("/w/a b")));
+        assert_eq!(record("="), Some(None));
+        for v in ["", "/w", " =/w"] {
+            assert_eq!(record(v), None, "{v:?}");
+        }
     }
 
     /// #1624: an id with a control byte inside is no session id, and nothing strips it first.
