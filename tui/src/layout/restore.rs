@@ -943,8 +943,7 @@ pub(super) struct Holder {
 }
 
 /// Each saved window's fate against the live panes, in the save's order. A session matches by
-/// name. A window named by hand matches by its name wherever it is; one tmux names (`auto_name`)
-/// by its index. A live window matches one saved window at most, a name match first.
+/// name, its windows as [`session_fates`] matches them.
 pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPlan>, String> {
     let mut out = Vec::new();
     for s in save["sessions"].as_array().ok_or("the save holds no sessions")? {
@@ -955,39 +954,8 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
             .iter()
             .map(|w| saved_window(session, w))
             .collect::<Result<Vec<_>, _>>()?;
-        // the session's live windows, index to name; the planned ones join them
-        let mut held: BTreeMap<u32, Holder> = BTreeMap::new();
-        for p in live.iter().filter(|p| p.session == session) {
-            held.entry(p.window).or_insert_with(|| Holder {
-                name: p.window_name.clone(),
-                added: false,
-            });
-        }
-        let session_live = !held.is_empty();
-        // an automatic window matches a live index, never one this plan adds
-        let live_index: BTreeSet<u32> = held.keys().copied().collect();
-        // a hand-set name first, each live window once
-        let mut taken: BTreeSet<u32> = BTreeSet::new();
-        let by_name: Vec<Option<u32>> = saved
-            .iter()
-            .map(|w| {
-                let i = held
-                    .iter()
-                    .find(|(i, n)| !w.auto_name && n.name == w.name && !taken.contains(*i))
-                    .map(|(i, _)| *i)?;
-                taken.insert(i);
-                Some(i)
-            })
-            .collect();
-        for (k, w) in saved.into_iter().enumerate() {
-            let fate = match by_name[k] {
-                Some(index) => WindowFate::There { index },
-                None if w.auto_name && live_index.contains(&w.index) && !taken.contains(&w.index) => {
-                    taken.insert(w.index);
-                    WindowFate::There { index: w.index }
-                }
-                None => add(&mut held, &w, !session_live && k == 0)?,
-            };
+        let fates = session_fates(session, &saved, live)?;
+        for (w, fate) in saved.into_iter().zip(fates) {
             out.push(WindowPlan {
                 session: session.to_string(),
                 saved_index: w.index,
@@ -1001,6 +969,49 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
         }
     }
     Ok(out)
+}
+
+/// The fate of each of one session's saved windows against the live panes, in the save's order.
+/// A window named by hand matches by its name wherever it is; one tmux names (`auto_name`) by
+/// its index. A live window matches one saved window at most, a name match first.
+fn session_fates(session: &str, saved: &[SavedWindow], live: &[LayoutPane]) -> Result<Vec<WindowFate>, String> {
+    // the session's live windows, index to name; the planned ones join them
+    let mut held: BTreeMap<u32, Holder> = BTreeMap::new();
+    for p in live.iter().filter(|p| p.session == session) {
+        held.entry(p.window).or_insert_with(|| Holder {
+            name: p.window_name.clone(),
+            added: false,
+        });
+    }
+    let session_live = !held.is_empty();
+    // an automatic window matches a live index, never one this plan adds
+    let live_index: BTreeSet<u32> = held.keys().copied().collect();
+    // a hand-set name first, each live window once
+    let mut taken: BTreeSet<u32> = BTreeSet::new();
+    let by_name: Vec<Option<u32>> = saved
+        .iter()
+        .map(|w| {
+            let i = held
+                .iter()
+                .find(|(i, n)| !w.auto_name && n.name == w.name && !taken.contains(*i))
+                .map(|(i, _)| *i)?;
+            taken.insert(i);
+            Some(i)
+        })
+        .collect();
+    let mut fates = Vec::new();
+    for (k, w) in saved.iter().enumerate() {
+        let fate = match by_name[k] {
+            Some(index) => WindowFate::There { index },
+            None if w.auto_name && live_index.contains(&w.index) && !taken.contains(&w.index) => {
+                taken.insert(w.index);
+                WindowFate::There { index: w.index }
+            }
+            None => add(&mut held, w, !session_live && k == 0)?,
+        };
+        fates.push(fate);
+    }
+    Ok(fates)
 }
 
 struct SavedWindow {
