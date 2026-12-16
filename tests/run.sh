@@ -2801,7 +2801,8 @@ echo "== agent-state: a hook that cannot load a lib says which file (#2053) =="
 # Each copy of scripts/ lacks one lib, made with cp -R under mktmpd: the checkout's stays whole.
 # A tmux on PATH logs each display-message that is no -p read, then runs the shim. A stub board
 # answers hook launch with 0, a sweep with 1 when lq_no is 1, as a board whose batch tmux refused,
-# and as a board older than the plugin when lq_no is stale. Each call's stdout
+# as a board older than the plugin when lq_no is stale, and as a board from before poll --ensure
+# when lq_no is ensure. Each call's stdout
 # goes to $LQD/out. Only a lib that
 # hook_fault cannot live without, lib/fmt.sh, stays unsaid, and the scrub note's hook.sh load
 # (:608 at 52309db6), which runs on every running hook (#2051), says nothing either.
@@ -2825,6 +2826,8 @@ case "$LQNO $1" in
     "gone --version"|"gone state") exit 127 ;;
     "old --version") echo "cockpit-tui 0.0.1"; exit 0 ;;
     "old state") echo "cockpit-tui: unknown screen state" >&2; exit 2 ;;
+    "ensure --version") echo "cockpit-tui 9.9.9"; exit 0 ;;
+    "ensure poll") echo "usage: cockpit-tui poll [--once]" >&2; exit 2 ;;
 esac
 exit 0
 LQBEOF
@@ -2898,6 +2901,19 @@ is "#2053: notify without lib/hook.sh says so" \
 lqs notui '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "" notify "$LQP"
 is "#2112: an agent-view notify without lib/tui.sh says the poller was not checked" \
     "$LQM notify could not load scripts/lib/tui.sh, so the poller was not checked" "$(cat "$LQLOG")"
+# #2112: a board from before poll --ensure answers it with its usage line and exit 2, and starts
+# nothing. mark_agentview reads that exit through tui_failed, as the sweep reads state's, and says
+# on the client that the board is older than the plugin. No poller starts, and @cockpit_poll_err
+# stays empty, where lib/hook.sh's start wrote that it could not claim the slot. The whole
+# checkout's scripts run here, through a link.
+ln -s "$DIR" "$LQD/whole"
+lq_no=ensure
+lqs whole '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "" notify "$LQP"
+lqrc=$?; lq_no=""
+is "#2112: an agent-view notify whose board has no poll --ensure says it is older, and starts no poller" \
+    "0|$LQM notify: cockpit-tui is older than the plugin: run make tui||" \
+    "$lqrc|$(cat "$LQLOG")|$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_pid)|$(
+        "$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_err)"
 lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2053: session for a pane not its own without lib/tui.sh says so" \
     "$LQM session could not load scripts/lib/tui.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
@@ -28114,6 +28130,8 @@ av_tm set-option -gu @cockpit_poll_dir_7
 # below TUI_MIN, as lib/hook.sh's start did. The start is cockpit-tui's own now: it runs inside
 # "$COCKPIT_TUI_BIN" state sweep or poll --ensure, and tui/src/poll.rs's start spawns that same
 # path's poll, so the board it starts is the one that has just run the start, poll verb and all.
+# A board from before poll --ensure, which mark_agentview runs itself, is said on the client: the
+# lib that fails to load block holds that row.
 av_tm set-option -gu @cockpit_poll_err
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1

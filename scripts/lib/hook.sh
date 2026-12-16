@@ -194,8 +194,10 @@ scrub_note() {
 # state of its own, so the poller owns the pane's @panestate from here on. Marks the
 # pane and makes sure one poller runs on this server for its dir, by cockpit-tui poll --ensure
 # (tui/src/poll.rs), whose start is detached (run-shell -b), so the hook never waits for the poller.
+# A board that cannot start it is said on the hook's client, as agent-state's sweep says its
+# board (tui_failed), and returns 1. agent-state goes on with the notification either way.
 mark_agentview() {            # <pane>
-    local info view fg every scrub unseen cfg arg="" bad="" dir=${CLAUDE_CONFIG_DIR:-}
+    local info view fg every scrub unseen cfg err rc arg="" bad="" dir=${CLAUDE_CONFIG_DIR:-}
     # A dir cfg_arg refuses is not used: the pane is the default dir's, and that poller starts.
     [ -z "$dir" ] || arg=$(cfg_arg "$dir") || { bad=1; dir=""; }
     scrub_note
@@ -239,5 +241,14 @@ mark_agentview() {            # <pane>
     declare -F tui_state >/dev/null || . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null ||
         { lib_fault tui.sh "the poller was not checked"; return 0; }
     export COCKPIT_TUI_BIN
-    "$COCKPIT_TUI_BIN" poll --ensure "$dir"
+    # A current board's --ensure exits 0, a fault too, which it says on stderr. Any other exit is a
+    # board's that started nothing, such as one from before --ensure, which answers with its usage
+    # and 2 (tui_stale). Its stderr goes on to the hook's either way, as before.
+    err=$("$COCKPIT_TUI_BIN" poll --ensure "$dir" 2>&1 >/dev/null)
+    rc=$?
+    [ -z "$err" ] || printf '%s\n' "$err" >&2
+    [ "$rc" = 0 ] && return 0
+    tui_failed "$rc" "poll --ensure" "$err"
+    hook_fault "agent-state notify: $REPLY"
+    return 1
 }

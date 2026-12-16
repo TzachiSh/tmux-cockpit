@@ -332,12 +332,8 @@ recount|sweep|request)
                tui_state
                case $? in 1|2) exit 0 ;; esac
            fi
-           if ! tui_stale "$rc" /dev/stdin <<< "$err" && tui_state; then
-               err_line "$err"; msg="cockpit-tui state $1 exited $rc${REPLY:+: $REPLY}"
-           else
-               stale_fix; msg=$REPLY
-           fi
-           hook_fault "agent-state $verb: $msg"
+           tui_failed "$rc" "state $1" "$err"
+           hook_fault "agent-state $verb: $REPLY"
            exit 0 ;;
     esac
     [ -z "$err" ] || printf '%s\n' "$err" >&2
