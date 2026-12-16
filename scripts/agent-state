@@ -44,7 +44,7 @@
 #                                          its review mark changes: cockpit-tui state recount
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448): cockpit-tui
-#                                          state sweep, then the poller check
+#                                          state sweep, which checks the poller after a walk
 #          agent-state request <verb> <pane-id>   the verb's state on the pane, as cockpit-event
 #                                          asks for each agent-event line and review-gate when
 #                                          its Stop hands a queued review over: cockpit-tui
@@ -293,6 +293,8 @@ token-kept)
 # every window's, session's and the fleet's, from the hooks for what moves or ends panes with no
 # transition (cockpit.tmux), and the load. The verb exits 0 when done, 1 when tmux refused a call
 # (its words on stderr), and a sweep 3 when it walked nothing: no server, or a newer event's seq.
+# A sweep that walked makes sure the pollers run too (#448, tui/src/poll.rs's ensure), so a burst
+# starts one.
 # The board is not checked first, as hook_run does not: a failed run is read after (tui_stale),
 # and said through hook_fault, as is a recount tmux refused. A sweep's refusal goes to stderr and
 # exits 1, as tmux shows a failed run-shell's status in the pane.
@@ -316,6 +318,8 @@ recount|sweep|request)
         recount) set -- recount "${2:-${TMUX_PANE:-}}" ;;
         request) set -- "${2:-}" "${3:-}" ;;
     esac
+    # The sweep's poller start runs the board by this path (tui/src/poll.rs's start).
+    export COCKPIT_TUI_BIN
     err=$("$COCKPIT_TUI_BIN" state "$@" 2>&1 >/dev/null)
     rc=$?
     case $verb.$rc in
@@ -328,20 +332,11 @@ recount|sweep|request)
                tui_state
                case $? in 1|2) exit 0 ;; esac
            fi
-           if ! tui_stale "$rc" /dev/stdin <<< "$err" && tui_state; then
-               err_line "$err"; msg="cockpit-tui state $1 exited $rc${REPLY:+: $REPLY}"
-           else
-               stale_fix; msg=$REPLY
-           fi
-           hook_fault "agent-state $verb: $msg"
+           tui_failed "$rc" "state $1" "$err"
+           hook_fault "agent-state $verb: $REPLY"
            exit 0 ;;
     esac
     [ -z "$err" ] || printf '%s\n' "$err" >&2
-    # The one poller per server (#448): the load and every window or pane change make sure it
-    # runs. Only a sweep that walked (one a newer event superseded exits 3), so a burst starts one.
-    # shellcheck source=lib/hook.sh
-    if . "${d%/*}/lib/hook.sh" 2>/dev/null; then ensure_poller
-    else lib_fault hook.sh "the poller was not checked"; fi
     exit "$rc"
     ;;
 esac

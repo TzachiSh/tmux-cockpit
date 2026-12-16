@@ -7,9 +7,12 @@
 
 mod tick;
 
+use crate::branch::{fesc, semi_esc};
 use crate::data::agents::all_digits;
 use crate::data::{global_option, tmux_said, tmux_set};
+use crate::msg::sh_quote;
 use crate::out;
+use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
@@ -146,8 +149,9 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 
 // The poller (#174, #448, #2255): one per tmux server and Claude config dir (#194), its pid in
 // the global @cockpit_poll_pid, or @cockpit_poll_pid_<key> for a dir's (COCKPIT_POLL_KEY, the
-// dir's cksum). lib/hook.sh's start_poller starts it from the load and window-event sweeps and
-// from a relayed agent notification. It stays for the life of the server: nothing a background
+// dir's cksum). [`ensure`] starts it after the load's and the window events' sweeps
+// (`cockpit-tui state sweep`), and `poll --ensure` after a relayed agent notification (lib/hook.sh's
+// mark_agentview). It stays for the life of the server: nothing a background
 // job does may touch tmux (#174), so no hook could start it when a job appears. A tick whose
 // list-panes gets no answer in `TMUX_WAIT` (data.rs) keeps it, and one where tmux answers with no
 // pane ends it (E_PANES), as the server is going (#2372). It ticks every
@@ -158,19 +162,16 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 
 /// The name the poller runs under, the `/proc/<pid>/comm` that prctl(2)'s PR_SET_NAME sets: every
 /// board is a cockpit-tui too, so a pid in the slot is a live poller only under this name.
-/// lib/hook.sh's poll_alive is the same check for the sweeps. AGENTS.md:115-119 asks a reader of
-/// the slot to call poll_alive rather than write a copy, and names [`alive`] as its twin: the
-/// claim runs here, in the binary, which cannot call a shell function. Keep the two in step.
+/// [`alive`] is the one check, for the claim and for the start ([`ensure`]): a reader of the slot
+/// calls it rather than write a copy (AGENTS.md's pid rule).
 const NAME: &std::ffi::CStr = c"cockpit-poll";
 
 /// The slot, and a dir poller's `<SLOT>_<key>` beside `<DIR_OPT>_<key>`, the dir it is for. The
-/// sweeps read them through lib/hook.sh's twins, poll_slot and its dir option, which a run.sh row
-/// pins to these, as it pins the texts below.
+/// start reads and writes them here too ([`ensure`], [`start`]), so no script names them.
 const SLOT: &str = "@cockpit_poll_pid";
 const DIR_OPT: &str = "@cockpit_poll_dir";
 
 /// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/states-and-hooks.md).
-/// lib/hook.sh's E_CLAIM, which start_poller writes, and E_SAY are the shell's one copy.
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
 /// The wake's read of the tmux server's pid failed (#2364): tmux said why, or gave no answer in
 /// `TMUX_WAIT` (data.rs).
@@ -235,11 +236,13 @@ fn said(why: impl std::fmt::Display) {
     out::err_line(format_args!("cockpit-tui poll: {why}"));
 }
 
-/// `cockpit-tui poll [--once]`: the poller. --once runs one tick and its timed
-/// save, with no claim, no wake and no release, for the tests. 0 when it ends by itself, a fault
-/// too, 2 for an argument. One ended by a signal dies by it, after release.
+/// `cockpit-tui poll [--once | --ensure [DIR]]`: the poller. --once runs one tick and its timed
+/// save, with no claim, no wake and no release, for the tests. --ensure is no poller: it starts
+/// DIR's, or the default dir's for none or an empty one, unless its slot holds a live one
+/// ([`ensure_one`]), for lib/hook.sh's mark_agentview. 0 when it ends by itself, a fault too, 2
+/// for an argument. One ended by a signal dies by it, after release.
 ///
-/// A fault exits 0 on purpose. lib/hook.sh's start_poller (hook.sh:292) starts the poller with
+/// A fault exits 0 on purpose. [`start`] starts the poller with
 /// `tmux run-shell -b`, and tmux shows a -b job that exits non-zero as `'<cmd>' returned N` on a
 /// pane, which it puts in view mode (tmux 3.8 cmd-run-shell.c:278-288, #493). Each fault says why
 /// on stderr and, from the read of @cockpit_poll_err, the claim, the wake or a tick, in
@@ -248,8 +251,12 @@ pub fn poll_main(args: &[String]) -> i32 {
     let once = match args {
         [] => false,
         [o] if o == "--once" => true,
+        [o, dir @ ..] if o == "--ensure" && dir.len() <= 1 => {
+            ensure_one(dir.first().map(String::as_str).filter(|d| !d.is_empty()));
+            return 0;
+        }
         _ => {
-            out::err_line("usage: cockpit-tui poll [--once]");
+            out::err_line("usage: cockpit-tui poll [--once | --ensure [DIR]]");
             return 2;
         }
     };
@@ -268,7 +275,7 @@ pub fn poll_main(args: &[String]) -> i32 {
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let slot = format!("{SLOT}{}", if key.is_empty() { "" } else { "_" }) + &key;
+    let slot = slot_of(&key);
     // A message the option holds may be one a poller before this one said: this one takes it on, so
     // it does not say it again, and takes it back once it no longer holds. Its own (OWN_ERRS) go
     // once its slot and wake are made (run). A read error (READ_ERRS) goes to the tick, which
@@ -293,7 +300,7 @@ pub fn poll_main(args: &[String]) -> i32 {
         tick: tick::Tick::new(&slot, dir.clone(), !key.is_empty(), takeon),
         me: std::process::id().to_string(),
         slot,
-        dir: (!key.is_empty()).then(|| (format!("{DIR_OPT}_{key}"), dir, format!("{KEY_CLASH} {key}"))),
+        dir: (!key.is_empty()).then(|| (dir_opt_of(&key), dir, format!("{KEY_CLASH} {key}"))),
         key,
         wake: None,
     };
@@ -381,9 +388,10 @@ fn interval_read() -> String {
 }
 
 /// tmux's equality format: 1 while the option `option` holds `value`. The scripts write it
-/// inline (lib/hook.sh's dir slot guard among them). The claim builds it here, as its
-/// compare-and-set needs the value this process has just read, and so do the take-backs, the
-/// poller's and the pane's own part's for the scrub's note (crate::panestate::own_part).
+/// inline (lib/hook.sh's poll_err_is). The claim builds it here, as its compare-and-set needs the
+/// value this process has just read, and so do the take-backs, the poller's, the start's of a dead
+/// dir slot ([`ensure_dirs`]) and the pane's own part's for the scrub's note
+/// (crate::panestate::own_part).
 pub(crate) fn equals(option: &str, value: &str) -> String {
     format!("#{{==:#{{{option}}},{value}}}")
 }
@@ -420,7 +428,7 @@ fn err(why: &str, held: &str) {
     }
 }
 
-/// @cockpit_poll_err's take-back, lib/hook.sh's poll_err_back: unset only while it holds `msg`,
+/// @cockpit_poll_err's take-back: unset only while it holds `msg`,
 /// and while the format `guard` reads 1 too. The server compares, so a message written since the
 /// poller looked stays (#1978). `msg` is one of ours, with no , # or }, which a format would
 /// read.
@@ -461,6 +469,202 @@ fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool,
     }
     tmux_set(&["if-shell", "-F", &equals(slot, &cur), &format!("set-option -g {slot} {pid}")]);
     Ok(global_option(slot)? == pid)
+}
+
+/// The slot of the poller for `key`, the default poller's for "".
+fn slot_of(key: &str) -> String {
+    if key.is_empty() {
+        SLOT.to_string()
+    } else {
+        format!("{SLOT}_{key}")
+    }
+}
+
+/// The dir option beside a dir poller's slot for `key`, naming the dir that slot is for.
+fn dir_opt_of(key: &str) -> String {
+    format!("{DIR_OPT}_{key}")
+}
+
+/// A dir poller's key: the POSIX cksum of its dir's bytes (#194). The dir as claude got it, never
+/// normalised: two spellings of one dir are two pollers, which is harmless.
+fn key_of(dir: &str) -> String {
+    crate::data::info::cksum(dir.as_bytes()).to_string()
+}
+
+/// COCKPIT_NO_AUTOSTART, set and not empty in the caller's environment: no start runs (#1111), so a
+/// test or a probe starts its pollers itself (docs/testing.md).
+fn no_autostart() -> bool {
+    std::env::var_os("COCKPIT_NO_AUTOSTART").is_some_and(|v| !v.is_empty())
+}
+
+/// The guard of [`ensure`]'s take-back: 1 while no pane holds `mark` in @cockpit_cfg_unseen. It
+/// reads every pane in the server (tmux(1) FORMATS, `S:`, `W:` and `P:`), so a hook that marks
+/// a pane meanwhile keeps its message.
+fn unmarked(mark: &str) -> String {
+    format!("#{{==:#{{S:#{{W:#{{P:#{{?#{{==:#{{@cockpit_cfg_unseen}},{mark}}},x,}}}}}}}},}}")
+}
+
+/// One poller runs on this server for each config dir in use (#448, #194), for `cockpit-tui state
+/// sweep` after a walk: the load and every window or pane change. It binds a pane that shows a
+/// background job to that job, and a background job's hooks never touch tmux (#174), so nothing
+/// from a job can start it later. One tmux read and, with the poller alive, one /proc read. A
+/// server where a hook has seen a config dir (@cockpit_cfg_any) pays a list-panes for the dirs
+/// ([`ensure_dirs`]).
+///
+/// The same read gives @cockpit_poll_err. A hook's message for a pane whose dir is not known, the
+/// control character's ([`CFG_BAD`]) or the scrub's ([`SCRUB_MSG`]), is taken back once no pane
+/// holds its cause's mark (#1996). The pane that caused it has gone, and a sweep runs when a pane
+/// or window goes (#1978). That costs one more call, only while one is set. A read that fails is
+/// said on stderr, and nothing starts.
+pub fn ensure() {
+    if no_autostart() {
+        return;
+    }
+    let read = format!("#{{{SLOT}}}|#{{@cockpit_bg_poll}}|#{{@cockpit_cfg_any}}|#{{@cockpit_poll_err}}");
+    let info = match tmux_said(&["display-message", "-p", &read]) {
+        Ok(i) => i,
+        Err(e) => {
+            said(format_args!("cannot read the slot for the start: {e}"));
+            return;
+        }
+    };
+    let mut f = info.trim_end_matches('\n').splitn(4, '|');
+    let mut next = || f.next().unwrap_or("");
+    let (pid, every, any, held) = (next(), next(), next(), next());
+    if let Some((msg, mark)) = [(CFG_BAD, CFG_BAD_MARK), (SCRUB_MSG, SCRUB_MARK)]
+        .into_iter()
+        .find(|(m, _)| *m == held)
+    {
+        take_back(msg, Some(&unmarked(mark)));
+    }
+    if every == "off" {
+        return;
+    }
+    if !alive(pid) {
+        start(None);
+    }
+    if !any.is_empty() {
+        ensure_dirs();
+    }
+}
+
+/// A poller for each config dir a pane's hook recorded ([`ensure_one`]). Then the slot and the
+/// dir option of a key no pane holds are taken back once its poller is gone: a compare-and-set on
+/// the pid read, never a signal, as the number may name another process by now (AGENTS.md). A
+/// read tmux fails is said on stderr, and the pass stops there.
+fn ensure_dirs() {
+    let listed = match tmux_said(&["list-panes", "-a", "-F", "#{@cockpit_cfg}"]) {
+        Ok(l) => l,
+        Err(e) => {
+            said(format_args!("cannot list the panes' config dirs: {e}"));
+            return;
+        }
+    };
+    let dirs: std::collections::BTreeSet<&str> = listed.split('\n').filter(|d| !d.is_empty()).collect();
+    let keys: std::collections::BTreeSet<String> = dirs.iter().map(|d| key_of(d)).collect();
+    for d in dirs {
+        ensure_one(Some(d));
+    }
+    let all = match tmux_said(&["show-options", "-g"]) {
+        Ok(a) => a,
+        Err(e) => {
+            said(format_args!("cannot read the dir slots: {e}"));
+            return;
+        }
+    };
+    let prefix = format!("{SLOT}_");
+    for line in all.split('\n') {
+        let Some((k, pid)) = line.strip_prefix(prefix.as_str()).and_then(|r| r.split_once(' ')) else {
+            continue;
+        };
+        if keys.contains(k) || alive(pid) {
+            continue;
+        }
+        let slot = slot_of(k);
+        let drop = format!("set-option -gu {slot} ; set-option -gu {}", dir_opt_of(k));
+        tmux_set(&["if-shell", "-F", &equals(&slot, pid), &drop]);
+    }
+}
+
+/// The poller of `dir`, the default dir's for None, started unless its slot holds a live one
+/// ([`alive`]). A slot tmux does not give is said on stderr, and nothing starts.
+fn ensure_one(dir: Option<&str>) {
+    if no_autostart() {
+        return;
+    }
+    let slot = slot_of(&dir.map(key_of).unwrap_or_default());
+    match global_option(&slot) {
+        Ok(pid) if alive(&pid) => {}
+        Ok(_) => start(dir),
+        Err(e) => said(format_args!("cannot read {slot}: {e}")),
+    }
+}
+
+/// Starts a poller, detached (`run-shell -b`), so the caller never waits for it. Two starts at
+/// once are fine: the slot is a compare-and-set in the server ([`claim`]) and the loser exits.
+/// A dir with a control character is not polled, by the class [`Own::from_env`] reads (#685). A
+/// key whose dir option names another dir writes [`KEY_CLASH`] and starts nothing (#194). An empty
+/// one is published with this dir, a trailing `;` kept (#1908). The start writes no pid: the
+/// claim does, and the release takes it back. tmux's answer to the run-shell is not read, so a
+/// run-shell tmux refuses leaves the dir option it published, as lib/hook.sh's start did.
+///
+/// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
+/// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
+/// a board started before it reads /proc/self/exe as `<path> (deleted)` (std::env::current_exe's
+/// docs). One unset, empty or not UTF-8 is said on stderr, and nothing starts.
+fn start(dir: Option<&str>) {
+    let Some(exe) = std::env::var("COCKPIT_TUI_BIN").ok().filter(|b| !b.is_empty()) else {
+        said("cannot start a poller: COCKPIT_TUI_BIN names no board");
+        return;
+    };
+    let exe = exe.as_str();
+    let cmd = match dir {
+        None => start_cmd(exe, None),
+        Some(d) => {
+            if Own::from_env(Some(std::ffi::OsStr::new(d)), None).config == Config::Bad {
+                return;
+            }
+            let key = key_of(d);
+            let opt = dir_opt_of(&key);
+            let have = match global_option(&opt) {
+                Ok(h) => h,
+                Err(e) => {
+                    said(format_args!("cannot read {opt}: {e}"));
+                    return;
+                }
+            };
+            if !have.is_empty() && have != d {
+                tmux_set(&["set-option", "-g", "@cockpit_poll_err", &format!("{KEY_CLASH} {key}")]);
+                return;
+            }
+            if have.is_empty() {
+                tmux_set(&["set-option", "-g", &opt, &semi_esc(d.to_string())]);
+            }
+            start_cmd(exe, Some((d, &key)))
+        }
+    };
+    tmux_set(&["run-shell", "-b", &cmd]);
+}
+
+/// The command [`start`] hands to `run-shell -b`, for a dir and its key or for none. /bin/sh sets
+/// the variables, then execs `exe poll` by the board's path. With a dir, the poller runs with
+/// CLAUDE_CONFIG_DIR set to it and COCKPIT_POLL_KEY to its key. With none, CLAUDE_CONFIG_DIR is
+/// unset, so the server's own value does not choose the dir for panes whose claude used the
+/// default. No env: env reads a word that holds = before its command as a setting, and the install
+/// path may hold one (#1762). The export is written out, as POSIX leaves it unspecified whether an
+/// assignment before exec is exported. run-shell expands formats, so a # in the path or the dir is
+/// doubled ([`fesc`]).
+fn start_cmd(exe: &str, dir: Option<(&str, &str)>) -> String {
+    let poll = format!("{} poll", sh_quote(exe));
+    let cmd = match dir {
+        None => format!("unset CLAUDE_CONFIG_DIR; exec {poll}"),
+        Some((d, key)) => format!(
+            "export CLAUDE_CONFIG_DIR={} COCKPIT_POLL_KEY={}; exec {poll}",
+            sh_quote(d),
+            sh_quote(key)
+        ),
+    };
+    fesc(&cmd)
 }
 
 /// The poller's wake FIFO ([`crate::push::wake_make`]) for this server and `key`, open read and
@@ -644,7 +848,7 @@ impl Poller {
     /// Lets go: takes back this poller's messages and drops its slot, each only while the slot
     /// still holds this pid (a later poller's stays), then the wake FIFO while the name is still
     /// this one's: a poller that took the slot over makes its own under the same name. A dir
-    /// refused for sharing this key (the claim, start_poller) may take the slot now, so that
+    /// refused for sharing this key (the claim, [`start`]) may take the slot now, so that
     /// message goes, but a poller refused at its claim keeps the one it wrote (#1978). The last
     /// tick's read error (READ_ERRS) goes on the same terms (#2009): another poller that fails the
     /// same way puts it back at its next failing tick (#1997). Its E_PANES stays for the next
@@ -681,7 +885,7 @@ impl Poller {
 
 #[cfg(test)]
 mod tests {
-    use super::{File, STOP, Woke, alive, equals, jobs, pause, read_interval};
+    use super::{File, STOP, Woke, alive, equals, jobs, key_of, pause, read_interval, slot_of, start_cmd, unmarked};
     use std::io::Write;
     use std::os::fd::OwnedFd;
     use std::sync::atomic::Ordering;
@@ -783,6 +987,35 @@ mod tests {
             assert_eq!(run(bad, ""), None, "{bad}");
         }
         assert!(run("[null]", "").is_some());
+    }
+
+    /// The key is cksum(1)'s, as the shell's start took it, so the slots keep their names: POSIX
+    /// cksum's own check values, the empty text and 123456789.
+    #[test]
+    fn a_dir_pollers_key_is_the_posix_cksum_of_its_dir() {
+        assert_eq!(key_of(""), "4294967295");
+        assert_eq!(key_of("123456789"), "930766865");
+        assert_eq!(slot_of(""), "@cockpit_poll_pid");
+        assert_eq!(slot_of("7"), "@cockpit_poll_pid_7");
+    }
+
+    /// The path and the dir are one sh word each, a quote reopened, and each # is doubled for
+    /// run-shell's format pass. An = in the path stays, as no env reads it.
+    #[test]
+    fn the_start_quotes_the_path_and_the_dir_for_sh_and_doubles_each_hash() {
+        assert_eq!(
+            start_cmd("/a'b/#c=d/cockpit-tui", None),
+            "unset CLAUDE_CONFIG_DIR; exec '/a'\\''b/##c=d/cockpit-tui' poll"
+        );
+        assert_eq!(
+            start_cmd("/b", Some(("/c #1;", "7"))),
+            "export CLAUDE_CONFIG_DIR='/c ##1;' COCKPIT_POLL_KEY='7'; exec '/b' poll"
+        );
+    }
+
+    #[test]
+    fn the_take_backs_guard_reads_every_panes_mark() {
+        assert_eq!(unmarked("bad"), "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_cfg_unseen},bad},x,}}}},}");
     }
 
     #[test]
