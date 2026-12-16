@@ -38751,10 +38751,10 @@ rm -rf "$PD"
 # A cut option name in the agent view's relay (#1450, #2112): the hook's one call carries -q on
 # each set of the view part, so a cut name drops that set alone, and the next relay writes the dir
 # and the flag again, as the view part writes them every time. The clock (#736) is armed at each
-# call J of that one tmux call, from a shim that knows its argv. The relay is agent_completed,
-# whose call is the view part alone: agent_needs_input's adds needs-input's guard, the formats
-# and the sums, a walk of over a thousand cuts that test none of the view part's sets. No poller
-# starts (COCKPIT_NO_AUTOSTART).
+# call J of that one tmux call, from a shim that knows its argv. The relay is agent_needs_input,
+# whose one call holds the view part, needs-input's guard, the formats and the sums, so the walk
+# cuts the whole relayed needs-input call, about 1200 points, each run twice. No poller starts
+# (COCKPIT_NO_AUTOSTART).
 KCS="cockpit-pdcut-$$"; SOCKS="$SOCKS $KCS"; KCD=$(mktmpd); mkdir -p "$KCD/bin" "$KCD/w"
 kc_tm() { "$TMUX_REAL" -L "$KCS" "$@"; }
 cut_server "$KCD" "$KCS" -d -s t -x 80 -y 24 -c "$KCD/w" 'exec -a claude sleep 300'; kcr=$?
@@ -38772,9 +38772,9 @@ kc_tm set -g @cockpit_agents_glob '|claude|'
   printf '%s "$@"; rc=$?\n%s 0\nexit $rc\n' "$(tq "$TMUX_REAL")" "$(tq "$KCD/cutarm")"
 } > "$KCD/bin/tmux"
 chmod +x "$KCD/bin/tmux"
-kc_hook() {                   # [J]: a relayed agent_completed, the hook's call armed at J
+kc_hook() {                   # [J]: a relayed agent_needs_input, the hook's call armed at J
     [ -z "${1:-}" ] || printf '%s\n' "$1" > "$KCD/cutj"
-    printf '{"notification_type":"agent_completed"}' \
+    printf '{"notification_type":"agent_needs_input","message":"m"}' \
         | env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB COCKPIT_NO_AUTOSTART=1 \
             CLAUDE_CONFIG_DIR="$KCD/cfg" TMUX="$SOCKDIR/$KCS,0,0" TMUX_PANE="$KCP" \
             PATH="$KCD/bin:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
