@@ -3042,7 +3042,7 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
     let f = fixture("refused-none");
     let root = f.0.join("tmux-cockpit");
     assert_eq!(hook::refused_dir(&root), None, "no folder");
-    for n in ["subs", "writes", "accounts", "trace"] {
+    for n in ["subs", "writes", "accounts", "trace", "review"] {
         let d = root.join(n);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -3051,17 +3051,17 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
 }
 
 /// #1921: the first hook folder the store refuses, in the order subs/, writes/, accounts/, trace/
-/// (#2119), as `store::present_dir` words its refusal.
+/// (#2119) and review/ (#2112), as `store::present_dir` words its refusal.
 #[test]
 fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     use cockpit_tui::store::{euid, present_dir};
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("refused-first");
     let root = f.0.join("tmux-cockpit");
-    let [subs, writes, accounts, trace] = ["subs", "writes", "accounts", "trace"].map(|n| root.join(n));
+    let [subs, writes, accounts, trace, review] = ["subs", "writes", "accounts", "trace", "review"].map(|n| root.join(n));
     let mode = |d: &Path, m: u32| std::fs::set_permissions(d, std::fs::Permissions::from_mode(m)).unwrap();
-    // subs/ and trace/ open to others, writes/ a file, accounts/ a link to a private folder
-    for d in [&subs, &trace] {
+    // subs/, trace/ and review/ open to others, writes/ a file, accounts/ a link to a private folder
+    for d in [&subs, &trace, &review] {
         std::fs::create_dir_all(d).unwrap();
         mode(d, 0o755);
     }
@@ -3087,6 +3087,9 @@ fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     let (got, want) = said(&trace);
     assert_eq!(got, want, "then trace/");
     mode(&trace, 0o700);
+    let (got, want) = said(&review);
+    assert_eq!(got, want, "then review/");
+    mode(&review, 0o700);
     assert_eq!(hook::refused_dir(&root), None, "none refused");
 }
 

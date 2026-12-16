@@ -17,11 +17,15 @@ pub enum Dir {
     /// ([`super::trace`], #2119). A file past its [`Dir::cap`] moves to `.1`, and `sub-end` sweeps
     /// both.
     Trace,
+    /// `review/`: review-gate's rewake count and concession for each pane, named by
+    /// [`super::review::key`], and tmux-review's sessions. `cockpit-tui concede` writes the
+    /// concession (#52, #2112). Nothing sweeps it.
+    Review,
 }
 
 impl Dir {
     /// Each folder, in the order the board looks for one the store refuses (#1921).
-    pub const ALL: [Dir; 4] = [Dir::Subs, Dir::Writes, Dir::Accounts, Dir::Trace];
+    pub const ALL: [Dir; 5] = [Dir::Subs, Dir::Writes, Dir::Accounts, Dir::Trace, Dir::Review];
 
     /// The folder's name in `tmux-cockpit/`.
     pub fn name(self) -> &'static str {
@@ -30,6 +34,7 @@ impl Dir {
             Dir::Writes => "writes",
             Dir::Accounts => crate::data::accounts::DIR,
             Dir::Trace => super::trace::DIR,
+            Dir::Review => "review",
         }
     }
 
@@ -39,14 +44,14 @@ impl Dir {
     pub fn cap(self) -> Option<u64> {
         match self {
             Dir::Trace => Some(crate::data::LOG_CAP),
-            Dir::Subs | Dir::Writes | Dir::Accounts => None,
+            Dir::Subs | Dir::Writes | Dir::Accounts | Dir::Review => None,
         }
     }
 
     /// Whether `sub-end`'s sweep takes a file of this name. In `subs/` only the hook's own,
     /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` every one: a list is named
     /// by its session id alone. In `trace/` a session's file and the one its cap moved,
-    /// `*.jsonl` and `*.jsonl.1` (#2119). In `accounts/` none.
+    /// `*.jsonl` and `*.jsonl.1` (#2119). In `accounts/` and `review/` none.
     pub fn swept(self, name: &[u8]) -> bool {
         match self {
             Dir::Subs => {
@@ -56,7 +61,7 @@ impl Dir {
             }
             Dir::Writes => true,
             Dir::Trace => name.ends_with(b".jsonl") || name.ends_with(b".jsonl.1"),
-            Dir::Accounts => false,
+            Dir::Accounts | Dir::Review => false,
         }
     }
 }

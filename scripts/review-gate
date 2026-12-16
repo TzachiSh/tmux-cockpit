@@ -1,7 +1,8 @@
 #!/bin/bash
 # review-gate: the second Stop hook, after agent-state sub-reconcile. Hands over a review
 # queued while the agent was busy, and flags the pane ◆ when its diff is unreviewed.
-#   --concede <line>: end the agent's next turn, giving up the active /goal (#52).
+#   --concede <line>: end the agent's next turn, giving up the active /goal (#52), through
+#   cockpit-tui concede (#2112).
 # Fail-open everywhere: a hook must never block the agent that fired it.
 set -u
 pane=${TMUX_PANE:-}
@@ -9,6 +10,37 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
     while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+
+# --- --concede: /goal rewakes on every unmet Stop with no cap or way out ---------
+# A foreground call, so it reports what it did: a silent no-op would leave the loop. cockpit-tui
+# concede writes the concession under the pane's key (tui/src/hook/review.rs, #2112), in the tmux
+# server's state folder under Claude Code's env scrub (lib/hook.sh's scrub_state, #1622). It asks
+# the server only from a pane, TMUX and TMUX_PANE set, as a call from no pane asks nothing, and
+# concede then refuses the call as made out of a pane, by cockpit-msg's rule. The board is
+# checked first, as #1899 asks of a script that runs a verb: one tui_state refuses runs none, and
+# an answer tui_stale reads as a board older than the plugin, one with no concede, gets stale_fix's
+# line. Each refusal is one stderr line and exit 1. Else concede's stdout, stderr and exit go on.
+if [ "${1:-}" = --concede ]; then
+    cz="review-gate --concede"
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { echo "$cz: lib/tui.sh cannot load; nothing recorded" >&2; exit 1; }
+    # shellcheck source=lib/hook.sh
+    . "${d%/*}/lib/hook.sh" 2>/dev/null || { echo "$cz: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
+    [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ] || scrub_state || { echo "$cz: $SCRUB_NO_STATE; nothing recorded" >&2; exit 1; }
+    if ! tui_state; then
+        stale_fix; echo "$cz: $REPLY; nothing recorded" >&2; exit 1
+    fi
+    # stdout goes straight on through fd 3, and stderr alone is read.
+    exec 3>&1
+    err=$("$COCKPIT_TUI_BIN" concede "${2:-}" 2>&1 >&3)
+    rc=$?
+    exec 3>&-
+    if tui_stale "$rc" /dev/stdin <<< "$err"; then
+        stale_fix; echo "$cz: $REPLY; nothing recorded" >&2; exit 1
+    fi
+    [ -z "$err" ] || printf '%s\n' "$err" >&2
+    exit "$rc"
+fi
 # gate_fault <file> <what was not done>: a lib a Stop cannot load, said through load_fault
 # (#2055). lib/fmt.sh holds it and loads here only for such a fault, as below only on a change: a
 # Stop whose libs load pays nothing for it, and one without fmt.sh says nothing.
@@ -29,42 +61,23 @@ gate_lost() {
     echo "review-gate: lib/$1 cannot load; $gate_skip" >&2; exit 1
 }
 # The state folder (lib/xdg.sh, #1588), the tmux server's under Claude Code's env scrub
-# (lib/hook.sh's scrub_state, #1622). With none, --concede refuses, and a Stop keeps no rewake
-# count and reads no concession; the drain and the mark still run.
+# (lib/hook.sh's scrub_state, #1622). With none, a Stop keeps no rewake count and reads no
+# concession; the drain and the mark still run.
 # shellcheck source=lib/xdg.sh
-. "${d%/*}/lib/xdg.sh" 2>/dev/null || {
-    [ "${1:-}" = --concede ] || gate_lost xdg.sh
-    echo "review-gate --concede: lib/xdg.sh cannot load; nothing recorded" >&2; exit 1; }
+. "${d%/*}/lib/xdg.sh" 2>/dev/null || gate_lost xdg.sh
 # shellcheck source=lib/hook.sh
-. "${d%/*}/lib/hook.sh" 2>/dev/null || {
-    [ "${1:-}" = --concede ] || gate_lost hook.sh
-    echo "review-gate --concede: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
-# The folder in state, or empty with the reason in nostate. Read once the pane is known: under
-# the scrub it asks tmux, and a call from no pane asks nothing.
+. "${d%/*}/lib/hook.sh" 2>/dev/null || gate_lost hook.sh
+# The folder in state, or empty with none. Read once the pane is known: under the scrub it asks
+# tmux, and a call from no pane asks nothing.
 gate_state() {
-    state='' nostate=$NO_STATE_HOME
-    if ! scrub_state; then nostate=$SCRUB_NO_STATE
-    elif state_home; then state=$REPLY/tmux-cockpit/review; fi
+    state=''
+    if scrub_state && state_home; then state=$REPLY/tmux-cockpit/review; fi
 }
-# Pane ids are per-server, so the socket joins the key (#88). Prefix-free encoding,
-# no fork.
+# Pane ids are per-server, so the socket joins the key (#88). Prefix-free encoding, no fork.
+# cockpit-tui concede names the concession by its own copy, review::key, and a run.sh row holds
+# the two equal until S4 of #2112 moves this Stop into cockpit-tui's hook.
 srv=${TMUX:-}; srv=${srv%%,*}; srv=${srv//_/__}; key="${srv//\//_.}-${pane#%}"
 
-# --- --concede: /goal rewakes on every unmet Stop with no cap or way out ---------
-# A foreground call, so it reports what it did: a silent no-op would leave the loop.
-if [ "${1:-}" = --concede ]; then
-    # Without $TMUX the key differs from the one the Stop hook looks under.
-    if ! case "$pane" in %[0-9]*) [ -n "${TMUX:-}" ] ;; *) false ;; esac
-    then echo "review-gate --concede: not in a tmux pane; nothing recorded" >&2; exit 1; fi
-    # Checked first: under set -u the write's own ${2} would abort silently inside 2>/dev/null.
-    [ -n "${2:-}" ] || { echo "review-gate --concede: needs a line saying what blocks the goal; nothing recorded" >&2; exit 1; }
-    gate_state
-    [ -n "$state" ] || { echo "review-gate --concede: $nostate; nothing recorded" >&2; exit 1; }
-    { mkdir -p -- "$state" && printf '%s' "${2:0:400}" > "$state/concede-$key"; } 2>/dev/null \
-        || { echo "review-gate --concede: cannot write $state; nothing recorded" >&2; exit 1; }
-    echo "concession recorded; your next turn ends here, with that line as the reason"
-    exit 0
-fi
 case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
 # A claude -p that the pane's claude runs stops on this pane too (#1992), so cockpit-tui's launch
 # comes first (lib/tui.sh's hook_run). 4 is that nested claude's Stop: it runs nothing here. 1 is a
@@ -196,7 +209,8 @@ fi
 if [ -z "$state" ]; then :      # no state folder: no rewake count (#1588)
 elif [ "$active" = true ]; then
     n=$(cat -- "$loop" 2>/dev/null); case "$n" in ''|*[!0-9]*) n=0 ;; esac
-    n=$((n + 1)); mkdir -p -- "$state" 2>/dev/null; printf '%s' "$n" > "$loop"
+    # Made private, as cockpit-tui concede holds review/ to the store's rule (#1921, #2112).
+    n=$((n + 1)); (umask 077; mkdir -p -- "$state") 2>/dev/null; printf '%s' "$n" > "$loop"
     # 10+ digits fall back too: past intmax `[ -gt ]` errors and would leave the cap off.
     cap=$(tmux show-option -gqv @cockpit_rewake_cap 2>/dev/null); case "$cap" in ''|*[!0-9]*|??????????*) cap=10 ;; esac
     [ "$cap" -gt 0 ] && [ "$n" -ge "$cap" ] && \

@@ -3001,9 +3001,9 @@ lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
     "0|$LGM/tui.sh, so this Stop handed over no queued review and left the ◆ as it was|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
-lgr "$LGD/noxdg/scripts" review-gate "" --concede why; lgrc=$?
-is "#2055: --concede without lib/xdg.sh says it on stderr only, with no client message" \
-    "1|review-gate --concede: lib/xdg.sh cannot load; nothing recorded|" \
+lgr "$LGD/notui/scripts" review-gate "" --concede why; lgrc=$?
+is "#2055: --concede without lib/tui.sh says it on stderr only, with no client message" \
+    "1|review-gate --concede: lib/tui.sh cannot load; nothing recorded|" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")"
 lgr "$LGD/nohook/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/hook.sh says it on stderr only, with no client message" \
@@ -4200,6 +4200,10 @@ rgi_pay 11111111-2222-4333-8444-555555555555 true "$RGIPAD"; rg_run "$RGIF"
 is "a Stop with a 10 KB final message still flags ◆" "pending" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)"
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
+# #2112: that count made review/, which cockpit-tui concede holds to the store's private-folder
+# rule, so the Stop makes it 0700 whatever the umask.
+is "#2112: the rewake count's folder is private, so a concession can be written in it" "700" \
+    "$(stat -c %a "$RGSTATE/tmux-cockpit/review" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 unset RGIF RGIPAD RGILOOP; unset -f rgi_pay
 # #315: a Stop paused on background subagents is no turn's end. Claude Code wakes the session
@@ -4605,6 +4609,36 @@ for rg_sock in '/tmp/a_/b' '/tmp/a/_b'; do
 done
 is "two socket paths differing only in _ and / get two keys, not one" "2" \
    "$(ls "$RGENC"/tmux-cockpit/review/ 2>/dev/null | wc -l)"
+# #2112: cockpit-tui concede writes the concession, and review-gate's Stop reads it, each by its own
+# copy of the key until S4 of #2112 moves the Stop into the hook. Both are gate_key's rule: _
+# doubled, then / as _., then the pane's number.
+is "#2112: cockpit-tui concede names each file by the key review-gate's Stop reads" \
+   "concede-_.tmp_.a_.__b-${RGAP#%} concede-_.tmp_.a___.b-${RGAP#%}" \
+   "$(ls "$RGENC"/tmux-cockpit/review/ 2>/dev/null | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+# #2112: the shim asks the board first. One tui_state refuses gets tui_refusal's line, and one
+# that answers as older than the plugin, with no concede, gets stale_fix's. Neither records.
+RGOLD=$(mktmpd)
+rg_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+printf '#!/bin/sh
+case "$1" in
+--version) echo "cockpit-tui %s" ;;
+*) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;;
+esac
+' \
+    "$rg_min" > "$RGOLD/old"
+chmod +x "$RGOLD/old"
+for rg_b in "$RGOLD/none" "$RGOLD/old"; do
+    rg_e=$(COCKPIT_TUI_BIN=$rg_b TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGOLD" \
+        "$DIR/scripts/review-gate" --concede 'z' 2>&1 >/dev/null); rg_c=$?
+    case $rg_b:$rg_e in
+        */none:"review-gate --concede: no cockpit-tui runs at $rg_b: "*"; nothing recorded") rg_e=none ;;
+        */old:"review-gate --concede: cockpit-tui is older than the plugin: run make tui; nothing recorded") rg_e=old ;;
+    esac
+    is "#2112: --concede with the board ${rg_b##*/} says why, exits 1 and records nothing" \
+        "1|${rg_b##*/}|absent" \
+        "$rg_c|$rg_e|$([ -e "$RGOLD/tmux-cockpit" ] && echo present || echo absent)"
+done
+unset RGOLD rg_min rg_b rg_e rg_c
 # No $TMUX, no server to key on: the file would land under a name no Stop hook
 # reads, and a concession that silently never fires is the worse failure.
 TMUX='' TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede 'y' \
@@ -21170,7 +21204,7 @@ xs_new
 XSC=$(cd "$XD/cwd" && env -u XDG_STATE_HOME HOME=h TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
     "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
 is "no state folder: --concede refuses with 1 and records nothing" \
-    "review-gate --concede: $XSMSG; nothing recorded
+    "cockpit-tui concede: $XSMSG; nothing recorded
 rc=1|" "$XSC|$(xs_cwd)"
 # A Stop stays fail-open: it keeps no rewake count and reads no concession, and still runs.
 xs_new
@@ -21183,12 +21217,13 @@ xs_new
 (cd "$XD/cwd" && printf '{"session_id":"s1","agent_id":"a1"}\n' |
     env -u XDG_STATE_HOME HOME=h "$DIR/scripts/agent-state" sub-start) >/dev/null 2>&1
 is "no state folder: the subagent log is not written" "" "$(xs_cwd)"
-# --concede is the agent's own call: a lib/xdg.sh that cannot load is said, not passed over.
+# --concede is the agent's own call: a lib/tui.sh that cannot load is said, not passed over. The
+# shim loads lib/tui.sh first, and no lib/xdg.sh at all (#2112).
 xs_new; mkdir -p "$XD/nolib"; cp "$DIR/scripts/review-gate" "$XD/nolib/"
 XSC=$(cd "$XD/cwd" && HOME="$XD/home" TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
     "$XD/nolib/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-is "--concede with no lib/xdg.sh says so and records nothing" \
-    "review-gate --concede: lib/xdg.sh cannot load; nothing recorded
+is "--concede with no lib/tui.sh says so and records nothing" \
+    "review-gate --concede: lib/tui.sh cannot load; nothing recorded
 rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
 "$TMUX_REAL" -L "$XS" kill-server >/dev/null 2>&1
 unset -f xs_new xs_cwd xs_ran xs_win
@@ -21333,7 +21368,7 @@ ss_new
 SSRC=$(ss_hook log 1 env TMUX_PANE= "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null
     echo "rc=$?")
 is "the scrub on: --concede from no pane refuses and asks tmux nothing" \
-    "review-gate --concede: not in a tmux pane; nothing recorded
+    "cockpit-tui concede: not in a tmux pane: TMUX must be set and TMUX_PANE must be %N; nothing recorded
 rc=1|0" "$SSRC|$(cat "$SSD/calls" 2>/dev/null | wc -l | tr -d ' ')"
 # tmux-review takes the server's folder too: the agent's own --request, from its Bash tool, which
 # the scrub reaches, keeps the review where the Stop's --delta reads its base. A repo one commit
@@ -21357,9 +21392,9 @@ is "the scrub on and no server answering: tmux-review --delta says so and exits 
     "cockpit: $SSNO server answered
 rc=4" "$SSRC"
 # --concede is the agent's own call: a lib/hook.sh that cannot load is said, not passed over.
-ss_new; mkdir -p "$SSD/nohook/lib"
-cp "$DIR/scripts/review-gate" "$SSD/nohook/"; cp "$DIR/scripts/lib/xdg.sh" "$SSD/nohook/lib/"
-SSRC=$(ss_hook srv 0 "$SSD/nohook/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+ss_new; mkdir -p "$SSD/nohook"
+cp -R "$DIR/scripts" "$SSD/nohook/"; rm "$SSD/nohook/scripts/lib/hook.sh"
+SSRC=$(ss_hook srv 0 "$SSD/nohook/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
 is "--concede with no lib/hook.sh says so and records nothing" \
     "review-gate --concede: lib/hook.sh cannot load; nothing recorded
 rc=1|" "$SSRC|$(ss_all)"
