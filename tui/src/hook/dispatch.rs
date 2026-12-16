@@ -1037,7 +1037,7 @@ mod tests {
         })
     }
 
-    fn says() -> Result<Effects, ()> {
+    fn sets_and_says() -> Result<Effects, ()> {
         Ok(Effects {
             say: Some("why".into()),
             ..sets()?
@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn what_a_plugin_says_is_kept_with_its_pane_writes() {
         let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
-        let said = |g: &'static [Grant], s: Switch| run(&ev, &at(), &[&P("says", g, says)], &[s], &mut unasked).said;
+        let said = |g: &'static [Grant], s: Switch| run(&ev, &at(), &[&P("says", g, sets_and_says)], &[s], &mut unasked).said;
         assert_eq!(said(PANE, Switch::On), ["why"]);
         assert!(said(START, Switch::On).is_empty());
         assert!(said(PANE, Switch::Observe).is_empty());
