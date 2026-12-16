@@ -38751,8 +38751,10 @@ rm -rf "$PD"
 # A cut option name in the agent view's relay (#1450, #2112): the hook's one call carries -q on
 # each set of the view part, so a cut name drops that set alone, and the next relay writes the dir
 # and the flag again, as the view part writes them every time. The clock (#736) is armed at each
-# call J of that one tmux call, from a shim that knows its argv. No poller starts
-# (COCKPIT_NO_AUTOSTART).
+# call J of that one tmux call, from a shim that knows its argv. The relay is agent_completed,
+# whose call is the view part alone: agent_needs_input's adds needs-input's guard, the formats
+# and the sums, a walk of over a thousand cuts that test none of the view part's sets. No poller
+# starts (COCKPIT_NO_AUTOSTART).
 KCS="cockpit-pdcut-$$"; SOCKS="$SOCKS $KCS"; KCD=$(mktmpd); mkdir -p "$KCD/bin" "$KCD/w"
 kc_tm() { "$TMUX_REAL" -L "$KCS" "$@"; }
 cut_server "$KCD" "$KCS" -d -s t -x 80 -y 24 -c "$KCD/w" 'exec -a claude sleep 300'; kcr=$?
@@ -38770,9 +38772,9 @@ kc_tm set -g @cockpit_agents_glob '|claude|'
   printf '%s "$@"; rc=$?\n%s 0\nexit $rc\n' "$(tq "$TMUX_REAL")" "$(tq "$KCD/cutarm")"
 } > "$KCD/bin/tmux"
 chmod +x "$KCD/bin/tmux"
-kc_hook() {                   # [J]: a relayed agent_needs_input, the hook's call armed at J
+kc_hook() {                   # [J]: a relayed agent_completed, the hook's call armed at J
     [ -z "${1:-}" ] || printf '%s\n' "$1" > "$KCD/cutj"
-    printf '{"notification_type":"agent_needs_input","message":"m"}' \
+    printf '{"notification_type":"agent_completed"}' \
         | env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB COCKPIT_NO_AUTOSTART=1 \
             CLAUDE_CONFIG_DIR="$KCD/cfg" TMUX="$SOCKDIR/$KCS,0,0" TMUX_PANE="$KCP" \
             PATH="$KCD/bin:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
@@ -39035,18 +39037,23 @@ is "#2112: ...and so does a read of the dir slots that tmux fails" \
 # fails is the hook verb's error, said on the client through hook_run with the hook's words, and
 # the pane keeps the state the call wrote. poll --ensure exited 0 there and said it on stderr
 # alone. No run-shell is made.
-pf_said() {                   # <glob>: <poller starts>|<client lines that say it>|<state>
+# The four fields: the poller starts (run-shell -b), the client lines that say the hook exited 1,
+# the pane's state, and agent-state's own exit, 0 as for every fault of a hook verb (lib/tui.sh's
+# hook_run).
+pf_said() {                   # <glob>: <poller starts>|<client lines that say it>|<state>|<exit>
+    local rc
     "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
     : > "$PFLOG"
     printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
         env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
         PF_FAIL="$1" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
-    printf '%s|%s|%s' "$(grep -c '^-u run-shell -b ' "$PFLOG")" "$(grep -cF \
+    rc=${PIPESTATUS[1]}
+    printf '%s|%s|%s|%s' "$(grep -c '^-u run-shell -b ' "$PFLOG")" "$(grep -cF \
         "tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid" \
-        "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)"
+        "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" "$rc"
 }
 is "#2112: a relay whose slot read tmux fails starts nothing, writes its state and says why on the client" \
-   "0|1|needs-input" "$(pf_said '*show-options -gq -F *@cockpit_poll_pid')"
+   "0|1|needs-input|0" "$(pf_said '*show-options -gq -F *@cockpit_poll_pid')"
 # The start's read of a dir's option that tmux fails is said on stderr, and the start stops there.
 PFKE=$(printf '%s' "$PF/e" | cksum | cut -d' ' -f1)
 : > "$PFLOG"
@@ -39567,7 +39574,7 @@ gs_clauses() {                # <file> -> each agent-glob clause's value on the 
     local c
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/agent-state scripts/lib/review-deliver.sh scripts/tmux-jump cockpit.tmux \
+for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump cockpit.tmux \
             examples/full.tmux.conf tui/src/data/sessions.rs tui/src/poll/tick.rs; do
     gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" | wc -l)
     is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
@@ -39609,14 +39616,14 @@ gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
     for f in tui/src/poll/tick.rs scripts/lib/statusbar.conf \
-             scripts/agent-state scripts/lib/review-deliver.sh \
+             scripts/lib/review-deliver.sh \
              scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
         while IFS= read -r c; do
             gs display -p -t "$GS_RC" "#{?${c//pane_current_command/@gs_empty},1,0}"
         done < <(grep -oE "$GS_RE" "$DIR/$f")
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
-is "an empty name is no agent at any site: every clause, 10 of them, says 0" "0:10 " "$(gs_empty)"
+is "an empty name is no agent at any site: every clause, 9 of them, says 0" "0:9 " "$(gs_empty)"
 gs kill-server >/dev/null 2>&1
 unset -f gs gs_typed gs_each gs_clauses gs_agree gs_empty
 unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
