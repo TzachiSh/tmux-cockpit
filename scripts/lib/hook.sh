@@ -91,6 +91,7 @@ job_worker() { [ -n "${CLAUDE_JOB_DIR-}" ] && [ -z "${TMUX_PANE-}" ]; }
 
 # <dir> holds a control character, so it is neither recorded on a pane (cfg_arg) nor polled
 # (tui/src/poll.rs's start).
+# The class is the C locale's, bytes 0x00-0x1F and 0x7F, whatever the user's
 # locale: a UTF-8 one adds C1 and U+2028/9. cockpit-tui's own part reads the same bytes
 # (panestate's Own::from_env, #2112).
 cfg_unrecordable() {          # <dir>
