@@ -1010,8 +1010,9 @@ mode with the same function, `switch_mode`.
   - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
     `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
     event. The rest of the list still runs.
-  - `put` in `tui/src/panestate.rs`, a sum's set, and its copies at `cockpit.tmux:123` and
-    `scripts/agent-context:71`: a cut name drops that put's retest, so a session's or the
+  - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
+    the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
+    `scripts/agent-context`: a cut name drops that put's retest, so a session's or the
     fleet's sum waits for the next event. A window's set sits in an `if` body of its own, so
     its retest still runs.
   - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
