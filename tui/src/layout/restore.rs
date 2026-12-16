@@ -457,8 +457,10 @@ fn without(run: &Run) -> String {
 /// Restore `save` into the live server: its plan ([`plan_on`]), then its steps one by one, each
 /// failure on its own pane or window. On a server with no session every saved pane is one to
 /// make, and every saved session comes from new-session (#1957). The steps write to the server
-/// `w` names, whatever the plan read. The report, and the exit code: 0 no pane failed, 3 some
-/// did, 4 every pane to restore did.
+/// `w` names, whatever the plan read. A session tmux refuses to make is read again
+/// ([`rematch`], #2429): when it is there then, its windows are matched as a live session's and
+/// added with new-window. The report, and the exit code: 0 no pane failed, 3 some did, 4 every
+/// pane to restore did.
 pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32), String> {
     if w.readonly() {
         return Err("COCKPIT_READONLY is set: nothing restored".into());
@@ -468,7 +470,7 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
     // the whole run: no save is made while the layout is half restored
     let _held = super::lock(&dir, libc::LOCK_EX)?;
     let mut p = plan_on(w, up, &dir, save)?;
-    let to_make: BTreeSet<String> = p
+    let mut to_make: BTreeSet<String> = p
         .windows
         .iter()
         .filter(|win| matches!(win.fate, WindowFate::Add { new_session: true, .. }))
@@ -477,11 +479,29 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
     let mut made_sessions = BTreeSet::new();
     let of = p.windows.iter().flat_map(|win| &win.panes).filter(|pn| starts_claude(pn)).count();
     let mut starts = Starts { n: 0, of };
-    for win in &mut p.windows {
+    // by index, as a window whose session tmux refused runs again
+    let mut k = 0;
+    while k < p.windows.len() {
+        let win = &mut p.windows[k];
         let new_session = to_make.contains(&win.session) && !made_sessions.contains(&win.session);
-        if add_window(w, win, new_session, &mut starts) && new_session {
-            made_sessions.insert(win.session.clone());
+        match add_window(w, win, new_session, &mut starts) {
+            Added::Made if new_session => {
+                made_sessions.insert(win.session.clone());
+            }
+            Added::Made | Added::NotMade => {}
+            Added::Refused { said, made } => {
+                let session = win.session.clone();
+                match rematch(w, &mut p.windows[k..], &session, made[0], &mut starts) {
+                    Ok(true) => {
+                        to_make.remove(&session);
+                        continue;
+                    }
+                    Ok(false) => fail_made(&mut p.windows[k], &made, said, &mut starts),
+                    Err(why) => fail_made(&mut p.windows[k], &made, format!("{said}, and {why}"), &mut starts),
+                }
+            }
         }
+        k += 1;
     }
     let count = |f: fn(&PaneFate) -> bool| p.windows.iter().flat_map(|win| &win.panes).filter(|pn| f(&pn.fate)).count();
     let restored = count(|f| matches!(f, PaneFate::Restore { .. }));
@@ -599,6 +619,59 @@ fn starts_claude(p: &PanePlan) -> bool {
     matches!(p.fate, PaneFate::Restore { .. }) && matches!(p.run, Run::Claude { .. })
 }
 
+/// After tmux refused the `new-session` of `session`, whose first window to make is
+/// `windows[0]` and whose pane `first` was announced: the server read again. When the session is
+/// there now, as when another client (tmux-continuum) made it during the restore, its windows
+/// from here on are matched against the read as a live session's are ([`session_fates`]). A
+/// window there now takes [`there_fates`] and its Claudes come off the progress total. A window
+/// to add keeps its panes' fates. Whether the session is there. A read that fails or leaves rows
+/// out is the error: nothing takes its place.
+fn rematch(w: &dyn super::World, windows: &mut [WindowPlan], session: &str, first: usize, starts: &mut Starts) -> Result<bool, String> {
+    let (live, left_out) = w.panes().map_err(|e| format!("the live read after it failed: {e}"))?;
+    if left_out > 0 {
+        return Err(format!("the live read after it {}", super::left_out_rows(left_out)));
+    }
+    if !live.iter().any(|l| l.session == session) {
+        return Ok(false);
+    }
+    // the fields the match reads
+    let saved: Vec<SavedWindow> = windows
+        .iter()
+        .filter(|win| win.session == session)
+        .map(|win| SavedWindow {
+            index: win.saved_index,
+            name: win.name.clone(),
+            auto_name: win.auto_name,
+            layout: String::new(),
+            panes: Vec::new(),
+        })
+        .collect();
+    let fates = session_fates(session, &saved, &live).map_err(|why| format!("its windows were not matched again: {why}"))?;
+    // the pane announced before the refusal is announced again, or not at all
+    if starts_claude(&windows[0].panes[first]) {
+        starts.n -= 1;
+    }
+    for (win, fate) in windows.iter_mut().filter(|win| win.session == session).zip(fates) {
+        if let WindowFate::There { index } = fate {
+            starts.of -= win.panes.iter().filter(|pn| starts_claude(pn)).count();
+            win.panes.iter_mut().for_each(|pn| pn.fate = PaneFate::There { missing: None });
+            there_fates(win, index, &live);
+        }
+        win.fate = fate;
+    }
+    Ok(true)
+}
+
+/// The panes `made` of `win` fail with `why` before their window is made: the first, whose
+/// progress line was printed, as it is, and the rest off the progress total.
+fn fail_made(win: &mut WindowPlan, made: &[usize], why: String, starts: &mut Starts) {
+    let Some((&first, rest)) = made.split_first() else { return };
+    win.panes[first].fate = PaneFate::Fail(why.clone());
+    for &k in rest {
+        unstarted(win, k, why.clone(), starts);
+    }
+}
+
 /// Pane `k` of `win` fails before it is made: a Claude it would have started comes off the
 /// progress total.
 fn unstarted(win: &mut WindowPlan, k: usize, why: String, starts: &mut Starts) {
@@ -664,10 +737,23 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
     true
 }
 
+/// What [`add_window`] did with a window.
+enum Added {
+    Made,
+    NotMade,
+    /// tmux refused the `new-session` that makes its session, in these words. No pane of `made`,
+    /// the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
+    Refused {
+        said: String,
+        made: Vec<usize>,
+    },
+}
+
 /// The steps of one window the plan adds, each failure on its pane or in the window's notes.
-/// Whether the window was made.
-fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, starts: &mut Starts) -> bool {
-    let WindowFate::Add { index, .. } = win.fate else { return false };
+fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, starts: &mut Starts) -> Added {
+    let WindowFate::Add { index, .. } = win.fate else {
+        return Added::NotMade;
+    };
     // each pane to make and its command; one whose command cannot be built fails alone
     let mut made: Vec<usize> = Vec::new();
     let mut command: Vec<Option<String>> = vec![None; win.panes.len()];
@@ -707,7 +793,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     // the window from its first pane, alone in it while its Claude or ssh is waited for: one that
     // ends closes the window (and a new session) with it, so the next pane makes it again
     let (wid, mut panes) = loop {
-        let Some(&first) = made.first() else { return false };
+        let Some(&first) = made.first() else {
+            return Added::NotMade;
+        };
         let mut args: Vec<String> = if new_session {
             vec!["new-session".into(), "-d".into(), "-s".into(), fesc(&win.session)]
         } else {
@@ -730,12 +818,10 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         announce(w, win, first, starts);
         let made_window = match write(w, &args) {
             Ok(out) => out,
+            Err(said) if new_session => return Added::Refused { said, made },
             Err(said) => {
-                win.panes[first].fate = PaneFate::Fail(said.clone());
-                for &k in &made[1..] {
-                    unstarted(win, k, said.clone(), starts);
-                }
-                return false;
+                fail_made(win, &made, said, starts);
+                return Added::NotMade;
             }
         };
         let ids: Vec<&str> = made_window.split_whitespace().collect();
@@ -747,7 +833,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             win.notes.push(format!(
                 "made, but tmux named no window: {said}, so its layout, place and names are not set"
             ));
-            return true;
+            return Added::Made;
         };
         if let Some(at) = ids.get(2).filter(|i| new_session && **i != index.to_string()) {
             if let Err(said) = write(w, &["move-window", "-s", wid, "-t", &target].map(String::from)) {
@@ -790,7 +876,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             win.notes.push(format!("role {} not set on {id}: {said}", quoted(&p.role)));
         }
     }
-    true
+    Added::Made
 }
 
 /// One tmux write; a failure is tmux's words.
