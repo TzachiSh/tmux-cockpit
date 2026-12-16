@@ -220,9 +220,11 @@ its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
 version no longer ships. It also sets cockpit's `statusLine`, which writes the
 context fill, the usage reading and the session's title, in a `settings.json`
-that has none. One that is there stays, and the run says so (#1813). Then no title or usage
-reaches cockpit, and `install.sh --check` warns on it, with the fix:
-`install.sh --hooks --wrap-statusline` wraps your own instead (#2115). Its command becomes
+that has none. One that is there stays, and the run says so (#1813). Only
+`scripts/agent-context` writes the title and usage, and cockpit reads your `statusLine`'s
+command alone, so `install.sh --check` warns that it cannot tell whether yours runs that
+script (#2430). If it does not, `install.sh --hooks --wrap-statusline` wraps your own
+(#2115). Its command becomes
 `{ "${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context --pass 3>&4 | {`,
 a line break, your command byte for byte, a line break and `}; } 4>&1`.
 `agent-context --pass` reads the payload, hands it on to your command's stdin, and writes the
