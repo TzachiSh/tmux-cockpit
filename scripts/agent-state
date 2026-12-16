@@ -1,6 +1,6 @@
 #!/bin/bash
 # Record a tmux pane's agent state in per-pane tmux options.
-#   usage: agent-state notify [pane-id]
+#   usage: agent-state notify
 #          agent-state <sub-start|sub-stop|sub-idle|sub-end>   append to the session's
 #                                          subagent log (#361); sub-idle also lifts a finished
 #                                          lead to running, TeammateIdle's wake, sub-start
@@ -342,7 +342,9 @@ recount|sweep|request)
 esac
 
 state="${1:-}"
-pane="${2:-${TMUX_PANE:-}}"
+# notify, the one verb left here, takes the hook's own TMUX_PANE alone, as the sub verbs do, and
+# a second argument names nothing (#2112).
+pane=${TMUX_PANE:-}
 # Window, session and fleet summaries are precomputed here so status redraws walk no
 # panes (tmux#2774/#3352). They refresh only on a transition in that window or session.
 # Cockpit's own popup is no agent (#1248): on tmux next-3.9 it is a pane the #{P:} walks reach.
@@ -429,8 +431,8 @@ esac
 # notify: a Notification. Its needs-input and its idle, the only way out of running, as ESC-cancel
 # fires no hook, run in cockpit-tui's hook: the pane-state plugin under the dispatcher plans them by
 # the payload's type or, with none, its text, and writes them with the pane's own part in one call
-# (#157, #1330, #2112). The pane goes as the hook's TMUX_PANE, as session's argument does, and the
-# hook asks the launch gate itself (#1992), so this script asks none for them. Only the agent
+# (#157, #1330, #2112). The hook reads the same TMUX_PANE and asks the launch gate itself (#1992),
+# so this script asks none for them. Only the agent
 # view's relayed types, agent_needs_input and agent_completed (#174), stay here, until #2112's S3h-2
 # moves them too: the payload is read once here, and any other is handed on whole.
 if [ "$state" = notify ]; then
@@ -445,20 +447,17 @@ if [ "$state" = notify ]; then
         *)  # shellcheck source=lib/tui.sh
             . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
             # shellcheck disable=SC2154 # read_payload (lib/hook.sh) sets payload
-            scrub_state && TMUX_PANE=$pane hook_run notify <<< "$payload"
+            scrub_state && hook_run notify <<< "$payload"
             exit 0 ;;
     esac
 fi
 # A claude -p that the pane's claude runs fires its hooks on this pane too (#1992). cockpit-tui's
 # hook asks how the claude above this hook was started (lib/tui.sh's hook_run, launch): a nested
 # claude's hook (4) writes nothing here, and neither does a fault (1), such as a walk that cannot
-# read a process, which hook_run shows. A call for another pane, as tmux's hooks make, asks
-# nothing.
-if [ "$pane" = "${TMUX_PANE:-}" ]; then
-    # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
-    hook_run launch < /dev/null || exit 0
-fi
+# read a process, which hook_run shows.
+# shellcheck source=lib/tui.sh
+. "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
+hook_run launch < /dev/null || exit 0
 
 case "$state" in
 notify|needs-input)

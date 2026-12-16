@@ -493,7 +493,7 @@ need_tmux() { [ "$HAVE_TMUX" = 1 ] && return 1; skip_ "$1 (no tmux server)"; ret
 st()    { "$DIR/scripts/agent-state" "$@"; }
 # A Notification on the suite's pane as its own hook: cockpit-tui's hook writes it, in a tmux pane
 # alone (#2069, #2112).
-stn()   { TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" st notify "$PANE"; }
+stn()   { TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" st notify; }
 # Use a dedicated scratch pane, never a live one. It runs a process named
 # "claude" so the stale-state guard in the formats believes its @panestate --
 # a plain shell pane is correctly disbelieved and every colour assertion fails.
@@ -2906,14 +2906,13 @@ lqs notui '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' "$LQP" post-too
 is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing" \
     "$LQM post-tool could not load scripts/lib/tui.sh, so the pane's state, the subagent log and the session's file list are unchanged|done" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
-lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "" notify "$LQP"
+lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "$LQP" notify
 is "#2053: notify without lib/hook.sh says so" \
     "$LQM notify could not load scripts/lib/hook.sh, so it wrote no state" "$(cat "$LQLOG")"
-# #2112: notify hands a Notification to cockpit-tui's hook, so it needs lib/tui.sh for a pane not
-# the hook's own too, and a board with no notify verb is said with the ABI's fix. The pane keeps
-# its state.
+# #2112: notify hands a Notification to cockpit-tui's hook, so it needs lib/tui.sh, and a board
+# with no notify verb is said with the ABI's fix. The pane keeps its state.
 "$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate running
-lqs notui '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "" notify "$LQP"
+lqs notui '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "$LQP" notify
 is "#2112: notify without lib/tui.sh says so, and writes nothing" \
     "$LQM notify could not load scripts/lib/tui.sh, so it wrote no state|running" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
@@ -2925,11 +2924,11 @@ is "#2112: notify whose board has no notify verb says the hook ABI's fix, and wr
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook notify exited 3; $lq_abi|running" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lq_no=""; unset lq_abi
-# #2112: a relayed agent-view notification starts the poller through cockpit-tui poll --ensure, so
-# one for a pane not the hook's own, whose launch gate loads no lib/tui.sh, loads it to find the board.
-lqs notui '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "" notify "$LQP"
-is "#2112: an agent-view notify without lib/tui.sh says the poller was not checked" \
-    "$LQM notify could not load scripts/lib/tui.sh, so the poller was not checked" "$(cat "$LQLOG")"
+# #2112: a relayed agent-view notification stays in the shell, whose launch gate loads lib/tui.sh
+# before the poller's start, so without it the gate says so, and nothing is marked or started.
+lqs notui '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "$LQP" notify
+is "#2112: an agent-view notify without lib/tui.sh says so at the launch gate" \
+    "$LQM notify could not load scripts/lib/tui.sh, so it wrote no state" "$(cat "$LQLOG")"
 # #2112: a board from before poll --ensure answers it with its usage line and exit 2, and starts
 # nothing. mark_agentview reads that exit through tui_failed, as the sweep reads state's, and says
 # on the client that the board is older than the plugin. No poller starts, and @cockpit_poll_err
@@ -2937,10 +2936,11 @@ is "#2112: an agent-view notify without lib/tui.sh says the poller was not check
 # checkout's scripts run here, through a link. The three rows after it are the ones lib/hook.sh's
 # start had for a board that cannot poll, on the path where the shell runs the board itself: one
 # with no poll verb, no board at the path, and one below TUI_MIN, which tui_state refuses. Each
-# starts nothing, and each is said in tui_failed's words for its case.
+# starts nothing, and each is said in tui_failed's words for its case. Each runs as the pane's own
+# hook, and the stand-in answers the launch gate's hook call with 0, so each reaches mark_agentview.
 lq_view() {                   # <lq_no>: a relayed agent_completed, then rc|calls|poller pid|poller error
     lq_no=$1
-    lqs whole '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "" notify "$LQP"
+    lqs whole '{"hook_event_name":"Notification","notification_type":"agent_completed"}' "$LQP" notify
     printf '%s|%s|%s|%s' "$?" "$(cat "$LQLOG")" "$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_pid)" \
         "$("$TMUX_REAL" -L "$LQ" show-option -gqv @cockpit_poll_err)"
 }
@@ -6158,7 +6158,7 @@ echo "== agent-state: notify must not hang on a silent stdin =="
 # blocks the agent that fired it.
 FIFO="$STATE/notify.fifo"; mkfifo "$FIFO"
 ( exec 9>"$FIFO"; sleep 8 ) & holder=$!; holder_s=$(pid_start "$holder")
-timeout 6 "$DIR/scripts/agent-state" notify %999999 >/dev/null 2>&1 < "$FIFO"
+TMUX_PANE=%999999 timeout 6 "$DIR/scripts/agent-state" notify >/dev/null 2>&1 < "$FIFO"
 rc=$?
 pid_sig TERM "$holder" "$holder_s" >/dev/null; wait "$holder" 2>/dev/null
 is "notify gives up rather than wedging the hook" "0" "$rc"
@@ -11041,7 +11041,7 @@ DL=$(mktmpf)
 ( for i in 1 2 3 4 5 6 7 8; do printf 'drip %s\n' "$i" 2>/dev/null || break
     echo "$i" >> "$DL"; sleep 1
 done ) \
-    | "$DIR/scripts/agent-state" notify %999999 >/dev/null 2>&1
+    | TMUX_PANE=%999999 "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 rc=${PIPESTATUS[1]}; n=$(wc -l < "$DL")
 if [ "$rc" = 0 ] && [ "$n" -lt 8 ]; then ok "a slow drip does not hold the hook open"
 else
@@ -33843,9 +33843,9 @@ SBQ=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec -a cla
 SBX=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec sleep 300')
 sbst() {                      # <verb> <payload> [pane]: one hook, its payload on stdin
     # A Stop's sub-reconcile and a SessionEnd's sub-end are the pane's own hooks, which read the
-    # pane from TMUX_PANE (#2112).
+    # pane from TMUX_PANE (#2112). So is notify, whose argument names nothing: it is always SBP's.
     local e=(env HOME="$HOME" CLAUDE_CONFIG_DIR="$SBCFG" TMUX="$SOCKDIR/$SB,0,0")
-    case $1 in sub-reconcile|sub-end) e+=(TMUX_PANE="${3:-$SBP}") ;; esac
+    case $1 in sub-reconcile|sub-end) e+=(TMUX_PANE="${3:-$SBP}") ;; notify) e+=(TMUX_PANE="$SBP") ;; esac
     printf '%s\n' "$2" 2> "${SBCFG%/*}/writer.err" |
         "${e[@]}" "$DIR/scripts/agent-state" "$1" "${3:-$SBP}" >/dev/null 2>&1; }
 sbn() { "$TMUX_REAL" -L "$SB" show-option -pqv -t "${1:-$SBP}" @cockpit_subs; }
@@ -33895,14 +33895,14 @@ is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(
 sbst session '{"hook_event_name":"SessionStart","source":"startup"}'
 is "SessionStart (session's off) clears it: a new process runs no subagent" "" "$(sbn)"
 is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
-# #2112: sbst names the pane as notify's argument with no TMUX_PANE, as a tmux hook does. The
-# routed call hands that pane to cockpit-tui's hook as its TMUX_PANE, so an idle prompt on a pane
-# no task holds ends its turn there.
-sbst session "$SBU"; sbw=$(sbo @panestate)
-sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt"}'
-is "#2112: a notify that names its pane by the argument alone writes the idle on it" "running|" \
-    "$sbw|$(sbo @panestate)"
-unset sbw
+# #2112: notify takes its pane from TMUX_PANE alone, as the sub verbs do, and an argument that
+# names another pane names nothing: SBP's relayed ask writes needs-input there, and SBQ keeps running.
+sbst session "$SBU"; "$TMUX_REAL" -L "$SB" set -p -t "$SBQ" @panestate running
+sbst notify '{"hook_event_name":"Notification","notification_type":"agent_needs_input"}' "$SBQ"
+is "#2112: notify writes on TMUX_PANE's pane, and an argument naming another pane names nothing" \
+    "needs-input|running" \
+    "$(sbo @panestate)|$("$TMUX_REAL" -L "$SB" display-message -p -t "$SBQ" '#{@panestate}')"
+"$TMUX_REAL" -L "$SB" set -pu -t "$SBQ" @panestate
 sbst sub-reconcile "$(sbstop "$SBT,$SBT")"; sbst sub-end '{"hook_event_name":"SessionEnd","reason":"exit"}'
 is "SessionEnd clears it" "" "$(sbn)"
 # The bar: ✦N, the sum over agent panes, last in @cockpit_fleet; a non-agent pane is not one.

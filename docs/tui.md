@@ -3407,9 +3407,9 @@ note.
 ### Contract changes for the Notification's needs-input and idle (#2112)
 
 - `agent-state notify` reads the payload once and hands every Notification but the agent view's
-  relayed types to `cockpit-tui hook notify`, with the pane as its `TMUX_PANE`, as `session`'s
-  pane argument goes. `agent_needs_input` and `agent_completed` stay in the shell, with
-  `mark_agentview` and its needs-input call, until S3h-2.
+  relayed types to `cockpit-tui hook notify`, which reads the same `TMUX_PANE`. notify takes no
+  pane argument, as the other hook verbs take none. `agent_needs_input` and `agent_completed`
+  stay in the shell, with `mark_agentview` and its needs-input call, until S3h-2.
 - `notify` types the Notification (`hook::event::Notification`): `notification_type` as a whole
   JSON string, `message` as its raw JSON value, and the payload's text. A payload that names no
   event is a Notification's, and one that names another event is the verb's error, said, exit 1
