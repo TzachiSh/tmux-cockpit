@@ -1,43 +1,6 @@
 # Board and panel
 
-## The board (cockpit-tui)
-
-`prefix + w` opens every agent pane in a list grouped by tmux session: the
-state glyph, what the agent is doing and how long it has been doing it. The
-sessions holding a blocked agent sort first, and a folded session still shows
-its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
-`↵` jumps to the agent you are on and closes the board. The popup's title is
-` board `. `/` narrows the list as you type, over the session, window, title,
-state word and last line; `↵` keeps the filter and `esc` clears it.
-
-See [the board screen](tui.md#the-board) for what it looks like.
-
-It is the plugin's required binary, `bin/cockpit-tui`, fetched by `install.sh`
-(or by `scripts/tui-fetch` by hand, or built with `make tui`, Rust >= 1.88).
-Without it the binding prints one message and exits 0.
-The board is the fleet view: every agent pane, in the list or the tiles, and
-the one place to act on them, one agent at a time.
-
-The binary renders and decides; it never acts. It writes one line,
-`<verb> <pane-id>`, and the binding runs the same `tmux-jump` / `tmux-review`
-script the keys already use. After `r` review or `f` panel the board comes
-back on the same pane, with the outcome as a note in its footer; a failure
-(`✕`) stays until a key. `i` never leaves it: the pane's info draws over the
-board. `L` opens the layout saves (`tm -r`) in the board's popup: a save restored ends the
-board on its session, and esc comes back to the board. `@cockpit_board_return off` makes `r`,
-`f` and a cancelled `L` one-way. The last
-selection, the folds and a kept filter are kept in
-`$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
-`prefix + w` opens the same way.
-
-A pane that shows a background job (the agent view, `claude attach`) runs no
-hooks of its own: the poller gives it the job's state, and the board
-draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
-turns the poller off; [docs/states-and-hooks.md](states-and-hooks.md) has the
-bind rule.
-
-Keys, options, the screens, the states and the engineering rules:
-[docs/tui.md](tui.md).
+The board, `prefix + w`, has its own page: [docs/board.md](board.md).
 
 ## The panel (cockpit-tui)
 
@@ -147,7 +110,7 @@ It needs the `cockpit-tui` binary, like the board. The binary never writes to
 the pane: it leaves `paste %N` or `send %N` and the text in the action files,
 and `scripts/cockpit-panel` does the paste and says what it did. Options and
 variables are in [docs/reference.md](reference.md), and the action file in
-[docs/tui.md](tui.md#the-freeze).
+[The action file](reference.md#the-action-file) there.
 
 `x` on a result, a step or an answer copies it to the clipboard with OSC 52
 and says `sent N chars to the clipboard`. Inside tmux that needs

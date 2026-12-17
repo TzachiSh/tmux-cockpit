@@ -1,4 +1,4 @@
-//! tmux and transcript reads. The frozen contract (#61) is "The freeze" in docs/tui.md.
+//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/tui.md.
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;
@@ -1426,9 +1426,13 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
 /// that takes the landing, its `now`, not when the scan lands. Nothing else
 /// is refetched, so no entry is older than [`GIT_TTL_MAX`] plus two ticks plus
 /// the time its refresh scan takes: an entry stays until that scan lands, at
-/// the next read when it is still running at one. That time is at most
-/// gitsafe's `PROBE_WAIT` plus `SCAN_WAIT` (#2367): a git past its limit is
-/// killed, and the dir lands [`fleet::GIT_TIMED_OUT`] in place of its old facts.
+/// the next read when it is still running at one. Each git that scan runs stops
+/// by its own limit, counted from that git's start: gitsafe's `PROBE_WAIT` for
+/// the rev-parse and `SCAN_WAIT` for the count (#2367). A git past it is killed,
+/// and the dir lands [`fleet::GIT_TIMED_OUT`] in place of its old facts. The
+/// limits do not bound when the entry lands: in [`fleet::locate_then_count`] a
+/// count first waits for a free worker, behind every rev-parse and the counts
+/// queued before it.
 ///
 /// #2363: one slow repo holds up no read. The scans run on threads of their
 /// own ([`fleet::locate_then_count`]): rev-parse for every dir first, then one
