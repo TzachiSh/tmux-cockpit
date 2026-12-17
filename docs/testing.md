@@ -477,7 +477,7 @@ before any tmux a helper runs, and `fake::checked_state`, or
 `fake::checked_state_held` where the rig holds the lock (data, agents and
 info_dir), in each rig that sets `HOME`. The product's own tmux calls refuse
 too (#1089): under the test guard
-(`COCKPIT_TEST_TMUX_GUARD`, docs/reference.md) `data::refuses` lets `data::tmux`,
+(`COCKPIT_TEST_TMUX_GUARD`, docs/reference/options.md) `data::refuses` lets `data::tmux`,
 push's start and the board's tile previews run a plain `tmux` only with `TMUX`
 unset and `TMUX_TMPDIR` an existing folder, and each reads anything else
 as no answer, so no test reads your server's agent list or theme, whether or not

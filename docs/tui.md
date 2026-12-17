@@ -135,7 +135,7 @@ mode: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The panel's prompts and its eval rig
 
-The options and environment variables are in [reference.md](reference.md).
+The options and environment variables are in [reference/options.md](reference/options.md).
 
 **The panel's prompts.** A file at
 `${XDG_CONFIG_HOME:-$HOME/.config}/tmux-cockpit/prompts/<name>.txt`, with
@@ -1123,8 +1123,8 @@ popup. `prefix r` opens the same board.
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
   git2.** One input source, one timer, about four forks a tick. `main`
   matches `args[0]` against the verbs and flags of the usage
-  ([reference.md](reference.md#cockpit-tui-verbs)), `--help`, and the `hook`, `git-flags` and
-  `diffstat` verbs it leaves out. Each verb parses its own few arguments by hand.
+  ([reference/cli.md](reference/cli.md#cockpit-tui-verbs)), `--help`, and the `hook`, `git-flags`
+  and `diffstat` verbs it leaves out. Each verb parses its own few arguments by hand.
 - **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
   guard: `panics::install()`, main's first call, ends the process by SIGABRT
   on every panic outside a hook plugin, on any thread, once the cleanups given
@@ -1214,7 +1214,8 @@ popup. `prefix r` opens the same board.
 ## Contracts
 
 The CLI's contract (the verbs, `--json`, `--rows`, the action file, the log and the exit
-codes) and the options and variables are in [reference.md](reference.md). The in-process
+codes) is in [reference/cli.md](reference/cli.md) and the options and variables are in
+[reference/options.md](reference/options.md). The in-process
 contract is below.
 
 ### data::Pane

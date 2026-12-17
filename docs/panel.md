@@ -111,8 +111,8 @@ Any other value is `medium`.
 It needs the `cockpit-tui` binary, like the board. The binary never writes to
 the pane: it leaves `paste %N` or `send %N` and the text in the action files,
 and `scripts/cockpit-panel` does the paste and says what it did. Options and
-variables are in [docs/reference.md](reference.md), and the action file in
-[The action file](reference.md#the-action-file) there.
+variables are in [docs/reference/options.md](reference/options.md), and the action file in
+[docs/reference/cli.md](reference/cli.md#the-action-file).
 
 `x` on a result, a step or an answer copies it to the clipboard with OSC 52
 and says `sent N chars to the clipboard`. Inside tmux that needs
