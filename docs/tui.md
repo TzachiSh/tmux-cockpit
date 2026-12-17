@@ -5545,9 +5545,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   live, sized to the saved layout (`<w>x<h>` of a classic one, `"w"`/`"h"` of a JSON one), and
   `move-window` to the saved index when `base-index` put the window elsewhere; else
   `new-window -d -t =<session>:<index>`. Then `split-window` for each further pane, in the
-  saved order, each followed by `select-layout tiled` (#2406): a split halves the pane made
-  last, so without it a window of many panes runs out of room (tmux's "no space for new
-  pane"). Then `select-layout` with the saved layout, which gives the window its saved shape
+  saved order, each followed by `select-layout tiled` (#2406) unless its program closed first:
+  a split halves the pane made last, so without it many panes run out of room (tmux's "no space
+  for new pane"). Then `select-layout` with the saved layout gives the window its saved shape
   and size; `set -p @cockpit_role` for each pane's name. `-n <name>` only for a name set by
   hand: a window tmux names gets its name from its program again. `-c` is the folder the pane
   starts in, as in the plan. Every session target
