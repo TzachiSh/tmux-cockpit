@@ -86,6 +86,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     match &x.base {
         BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev))),
         BaseRead::Failed => r.push(("base", "git: failed to read HEAD".into())),
+        BaseRead::TimedOut(wait) => r.push(("base", crate::data::gitsafe::timed_out(*wait))),
         BaseRead::Absent => {}
     }
     r.push(("session", if x.sid.is_empty() { dash.into() } else { x.sid.clone() }));

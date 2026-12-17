@@ -1,10 +1,11 @@
 //! What the info screen shows about one pane (#252): the facts, read once. The
 //! git root and the review base are ports of tmux-review's `git_root` and
 //! `review_base`, so the screen and `prefix r` name the same tree and base.
-use super::gitsafe::{Head, git, head, run_raw};
+use super::gitsafe::{Head, PROBE_WAIT, SCAN_WAIT, TimedOut, head, run_by, timed_out};
 use super::workdir::{Candidates, Source, choose};
 use crate::pick::clean;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// One transcript row: `doing`, `said` or `asked`, its text, and its age in seconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,8 +23,8 @@ pub struct Base {
     pub mode: String,
 }
 
-/// The review base as HEAD allows it (#2277): none, git failed to read HEAD, or a
-/// base. A failed read has no base to show.
+/// The review base as HEAD allows it (#2277): none, git failed to read HEAD, git did not
+/// answer in time (#2367), or a base. A failed or timed-out read has no base to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum BaseRead {
     /// no repo, or no commit yet
@@ -31,6 +32,8 @@ pub enum BaseRead {
     Absent,
     /// git failed to read HEAD
     Failed,
+    /// git did not answer HEAD or the base's reads within this wait, and was killed (#2367)
+    TimedOut(Duration),
     Base(Base),
 }
 
@@ -72,11 +75,13 @@ pub struct Facts {
     pub label: Option<crate::data::Label>,
 }
 
-/// tmux-review's `git_root`: the worktree's top, else the dir itself.
-pub fn git_root(dir: &str) -> String {
-    let out = git(dir, &[], None, &["rev-parse", "--show-toplevel"]);
+/// tmux-review's `git_root`: the worktree's top, else the dir itself. `Err` when git does not
+/// answer within [`PROBE_WAIT`] (#2367), never the dir then.
+pub fn git_root(dir: &str) -> Result<String, TimedOut> {
+    let (_, out) = run_by(dir, &[], None, &["rev-parse", "--show-toplevel"], Instant::now() + PROBE_WAIT)?;
+    let out = String::from_utf8_lossy(&out);
     let out = out.trim_end_matches('\n');
-    if out.is_empty() { dir.to_string() } else { out.to_string() }
+    Ok(if out.is_empty() { dir.to_string() } else { out.to_string() })
 }
 
 /// POSIX `cksum`: CRC-32 over the bytes, then the length, complemented.
@@ -120,32 +125,30 @@ const REFS: &str = "--format=%(refname)%09%(objectname)%09%(upstream:short)%09%(
 ///
 /// The upstream, else origin/HEAD's target, else main, else master: the shell
 /// and this agree, so the screen names the base `prefix r` diffs against.
-pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
+///
+/// Every git it runs ends by one deadline, [`SCAN_WAIT`] from its start (#2367). `Err` when
+/// one runs past it, killed with its group.
+pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Result<Base, TimedOut> {
+    let end = Instant::now() + SCAN_WAIT;
+    let git = |args: &[&str]| run_by(dir, &[], None, args, end).map(|(_, out)| String::from_utf8_lossy(&out).into_owned());
     let mode = if mode.is_empty() { "auto" } else { mode };
     let mut br = br.to_string();
     if br.is_empty() {
-        br = git(dir, &[], None, &["rev-parse", "--abbrev-ref", "HEAD"])
-            .trim_end_matches('\n')
-            .to_string();
+        br = git(&["rev-parse", "--abbrev-ref", "HEAD"])?.trim_end_matches('\n').to_string();
     }
     let mut head = head.to_string();
     let rname = format!("refs/cockpit/reviewed/{}", if br.is_empty() { "HEAD" } else { &br });
     let bref = format!("refs/heads/{br}");
-    let rows = git(
-        dir,
-        &[],
-        None,
-        &[
-            "for-each-ref",
-            REFS,
-            "--",
-            &rname,
-            &bref,
-            "refs/remotes/origin/HEAD",
-            "refs/heads/main",
-            "refs/heads/master",
-        ],
-    );
+    let rows = git(&[
+        "for-each-ref",
+        REFS,
+        "--",
+        &rname,
+        &bref,
+        "refs/remotes/origin/HEAD",
+        "refs/heads/main",
+        "refs/heads/master",
+    ])?;
     let (mut ckpt, mut bups, mut btrack) = (String::new(), String::new(), String::new());
     let mut rest = Vec::new();
     for l in rows.lines() {
@@ -171,7 +174,7 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
         mode: mode.into(),
     };
     if matches!(mode, "auto" | "since-review") && !ckpt.is_empty() {
-        return held(&ckpt, "since last review", "since-review");
+        return Ok(held(&ckpt, "since last review", "since-review"));
     }
     if matches!(mode, "auto" | "since-review" | "branch") {
         let (up, upsha) = if !bups.is_empty() && btrack != "[gone]" {
@@ -181,16 +184,16 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
             default_of(ohead, mainsha, mastersha).unwrap_or_default()
         };
         if !up.is_empty() && (head.is_empty() || upsha != head) {
-            let mb = git(dir, &[], None, &["merge-base", &up, "HEAD"]).trim_end_matches('\n').to_string();
+            let mb = git(&["merge-base", &up, "HEAD"])?.trim_end_matches('\n').to_string();
             if head.is_empty() {
-                head = git(dir, &[], None, &["rev-parse", "HEAD"]).trim_end_matches('\n').to_string();
+                head = git(&["rev-parse", "HEAD"])?.trim_end_matches('\n').to_string();
             }
             if !mb.is_empty() && mb != head {
-                return held(&mb, &format!("vs {up}"), "branch");
+                return Ok(held(&mb, &format!("vs {up}"), "branch"));
             }
         }
     }
-    held("HEAD", "uncommitted", "uncommitted")
+    Ok(held("HEAD", "uncommitted", "uncommitted"))
 }
 
 /// The first that is there among the three it is given, with its sha: origin/HEAD's target, else
@@ -342,30 +345,45 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         }),
     };
     (x.work, x.source) = (w.dir, w.source);
-    // #500: root, base and the review dir follow the work dir, as `prefix r` does
-    // once it reads `cockpit-tui workdir` (#499). No dir at all: git_root("") would
-    // describe the caller's repo, not this pane's.
-    let root = if x.work.is_empty() { String::new() } else { git_root(&x.work) };
-    x.root = clean(&root);
     let (doing, ask) = tr.as_deref().map(doing_rows).unwrap_or_default();
     x.doing = doing;
     // #453: the hook's text is generic; an open question says what is owed
     if let Some(q) = ask.filter(|_| x.state == "needs-input") {
         x.msg = q;
     }
+    // #500: root, base and the review dir follow the work dir, as `prefix r` does
+    // once it reads `cockpit-tui workdir` (#499). No dir at all: git_root("") would
+    // describe the caller's repo, not this pane's.
+    let root = match x.work.as_str() {
+        "" => String::new(),
+        w => match git_root(w) {
+            Ok(r) => r,
+            // #2367: no root, so no base and no review dir to read: the row says why
+            Err(TimedOut) => {
+                x.root = timed_out(PROBE_WAIT);
+                return Ok(x);
+            }
+        },
+    };
+    x.root = clean(&root);
     let sess = session_dir(&x.id, &root);
     if !root.is_empty() {
-        x.base = match head(|a| Some(run_raw(&root, &[], None, a))) {
+        x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT).ok()) {
             Some(Head::Commit(_)) => {
                 let chosen = sess
                     .as_ref()
                     .and_then(|s| std::fs::read_to_string(s.join("comments.md.base")).ok())
                     .unwrap_or_default();
-                BaseRead::Base(review_base(&root, chosen.trim_end_matches('\n'), "", ""))
+                match review_base(&root, chosen.trim_end_matches('\n'), "", "") {
+                    Ok(b) => BaseRead::Base(b),
+                    Err(TimedOut) => BaseRead::TimedOut(SCAN_WAIT),
+                }
             }
             Some(Head::Unborn) => BaseRead::Absent,
             // an exit 128, no git, or an answer that is no sha: said, never a base
-            _ => BaseRead::Failed,
+            Some(Head::Failed) => BaseRead::Failed,
+            // #2367: head's None is its run's None, the read past PROBE_WAIT
+            None => BaseRead::TimedOut(PROBE_WAIT),
         };
     }
     if let Some(sess) = sess.filter(|s| s.is_dir()) {

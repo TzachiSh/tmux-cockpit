@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 /// The board runs git in every agent's repo, and the agent owns that repo's
 /// config: nothing it planted there may run as the user. The protocol pin
@@ -134,29 +135,77 @@ pub(crate) fn head(run: impl FnOnce(&[&str]) -> Option<(Option<i32>, Vec<u8>)>) 
 
 /// The git of every read here: the [`REDIRECT`] and [`PATHSPEC`] variables gone, [`SAFE`]
 /// before `extra` and `args`, no stdin and no transport. Its stderr is the caller's choice.
+/// On an `index` copy it also keeps the copy whole.
 fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, args: &[S]) -> Command {
     let mut c = Command::new("git");
     for v in REDIRECT.iter().chain(&PATHSPEC) {
         c.env_remove(v);
     }
-    c.arg("-C")
-        .arg(dir)
-        .args(SAFE)
-        .args(extra)
+    c.arg("-C").arg(dir).args(SAFE);
+    if let Some(i) = index {
+        // A copy git splits gets its shared part written into the repo's git
+        // dir, not beside the copy (#2388). The real index never gets this
+        // flag, so a write leaves a user's split index split.
+        c.env("GIT_INDEX_FILE", i).args(["-c", "core.splitIndex=false"]);
+    }
+    c.args(extra)
         .args(args)
         .stdin(Stdio::null())
         // a partial clone's missing blob would run the repo's remote.*.uploadpack
         .env("GIT_NO_LAZY_FETCH", "1")
         // and on git < 2.44, which ignores that: no transport at all, a remote helper included
         .env("GIT_ALLOW_PROTOCOL", "");
-    if let Some(i) = index {
-        c.env("GIT_INDEX_FILE", i);
-    }
     // a unit test compares with git run on no user or system config: the
     // runner's core.excludesFile must not hide a file from one side only
     #[cfg(test)]
     c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     c
+}
+
+/// #2367: how long one quick read waits for git: the fleet's rev-parse ([`probe`]). The hook
+/// path's rev-parse took about 18 ms on a repo on a Windows drive under WSL2 (#2367). Past 2 s,
+/// as for tmux ([`TMUX_WAIT`]), git is stuck, not slow.
+///
+/// [`probe`]: super::fleet::probe
+/// [`TMUX_WAIT`]: super::TMUX_WAIT
+pub(crate) const PROBE_WAIT: Duration = Duration::from_secs(2);
+
+/// #2367: how long one diff count ([`tree_stat`]) waits for all of its git together. The
+/// same repo's count took about 5.3 s in all (#2363); 20 s is about four times that, and the
+/// fleet's longest life of a dir's facts (`GIT_TTL_MAX`, data.rs).
+pub const SCAN_WAIT: Duration = Duration::from_secs(20);
+
+/// A git that ran past its deadline ([`run_by`]) and was killed with its group.
+#[derive(Debug, PartialEq)]
+pub struct TimedOut;
+
+/// The words every reader says a git past its limit in (#2367): the board's diff count, the
+/// info screen and `msg who`.
+pub(crate) fn timed_out(wait: Duration) -> String {
+    format!("git timed out after {} s", wait.as_secs())
+}
+
+/// [`run_raw`] under a deadline (#2367): started by [`bounded`] in a process group of its
+/// own, and killed with that group past `end` ([`ended`]). Its exit code and stdout as
+/// [`run_raw`] gives them, a git that never started being `(None, [])`.
+///
+/// [`bounded`]: crate::panel::capture::bounded
+/// [`ended`]: crate::panel::capture::ended
+pub(crate) fn run_by<S: AsRef<OsStr>>(
+    dir: &str,
+    extra: &[String],
+    index: Option<&Path>,
+    args: &[S],
+    end: Instant,
+) -> Result<(Option<i32>, Vec<u8>), TimedOut> {
+    use crate::panel::capture::{ErrOut, bounded, ended};
+    let Ok(g) = bounded(command(dir, extra, index, args), ErrOut::Null) else {
+        return Ok((None, vec![]));
+    };
+    match ended(g, end) {
+        Some((st, out, _)) => Ok((st.code(), out)),
+        None => Err(TimedOut),
+    }
 }
 
 /// What a read that says why it failed returns. `Ok` is the stdout of a git that exited 0.
@@ -166,22 +215,28 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
 pub(crate) type Said = Result<String, (Option<i32>, String)>;
 
 /// `args` in `dir` as every read here runs them ([`command`]), with git's own words when it
-/// fails (#1575).
+/// fails (#1575), within [`PROBE_WAIT`] (#2367).
 pub(crate) fn git_said(dir: &str, args: &[&str]) -> Said {
-    said(command(dir, &[], None, args))
+    said(command(dir, &[], None, args), PROBE_WAIT)
 }
 
 /// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
-/// git's words.
-fn said(mut c: Command) -> Said {
-    let o = c.env("LC_ALL", "C").output().map_err(|e| (None, e.to_string()))?;
+/// git's words. It runs as [`run_by`] does, and a git past `wait` is killed with its group
+/// and said in [`timed_out`]'s words (#2367).
+fn said(mut c: Command, wait: Duration) -> Said {
+    use crate::panel::capture::{ErrOut, bounded, ended};
+    c.env("LC_ALL", "C");
+    let g = bounded(c, ErrOut::Piped).map_err(|e| (None, e.to_string()))?;
+    let Some((st, out, err)) = ended(g, Instant::now() + wait) else {
+        return Err((None, timed_out(wait)));
+    };
     let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
-    if o.status.success() {
-        return Ok(text(o.stdout));
+    if st.success() {
+        return Ok(text(out));
     }
-    match o.status.code() {
-        Some(code) => Err((Some(code), text(o.stderr))),
-        None => Err((None, format!("git was killed by signal {}", o.status.signal().unwrap_or_default()))),
+    match st.code() {
+        Some(code) => Err((Some(code), text(err))),
+        None => Err((None, format!("git was killed by signal {}", st.signal().unwrap_or_default()))),
     }
 }
 
@@ -204,7 +259,8 @@ pub const REFUSAL: &str = "cockpit: refusing this repo: a git filter driver name
 /// popup holds. A submodule's own config names drivers [`no_filters`] never reads, and
 /// `submodule.recurse` would have the switch check that submodule out (#1272). Either way
 /// the text is git's own words (stderr, where `switch` says what it did, else
-/// stdout); `Err` may also be [`REFUSAL`].
+/// stdout); `Err` may also be [`REFUSAL`]. It has no time limit (#2367): a git killed in
+/// the middle of a write can leave index.lock or a half-written index in the user's repo.
 pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
     let drv = no_filters(dir).ok_or_else(|| REFUSAL.to_string())?;
     let mut c = Command::new("git");
@@ -350,8 +406,10 @@ const SLOTS: usize = 64;
 /// One slot's bytes: an absolute path and its NUL. PATH_MAX holds any path the
 /// kernel opens.
 const PATH_LEN: usize = libc::PATH_MAX as usize;
-/// What git may leave in a scratch dir, unlinked before its rmdir. git writes a
-/// split index's sharedindex.* into the repo's git dir, never here (git 2.53.0).
+/// What git may leave in a scratch dir, unlinked before its rmdir. No
+/// sharedindex.* lands here: git writes the copy whole ([`command`]), and a copy
+/// it never writes, of a split index, reads its shared index from the repo's git
+/// dir (git 2.53.0, #2388).
 const LEFT: [&[u8]; 3] = [b"index.lock", b"index", b"pathspec"];
 /// The longest name in [`LEFT`].
 const LONGEST: usize = 10;
@@ -538,12 +596,26 @@ fn scratch_name(name: &str) -> bool {
 /// Lines added, deleted, files new against HEAD, and the board's `±` string.
 pub type Stat = (u64, u64, u64, String);
 
+/// Why [`tree_stat`] gave no count.
+#[derive(Debug, PartialEq)]
+pub enum NoStat {
+    /// git failed: not a repo, a HEAD git could not read, a diff that failed.
+    Failed,
+    /// its git ran past [`SCAN_WAIT`] and was killed (#2367).
+    TimedOut,
+}
+
+impl From<TimedOut> for NoStat {
+    fn from(_: TimedOut) -> NoStat {
+        NoStat::TimedOut
+    }
+}
+
 /// tmux-review's `tree_diff`, so `prefix r` and the board agree. The index copy
 /// keeps its mtime, or git's racy check trusts a same-second edit as clean.
-/// The count is against HEAD; None back means git failed (not a repo, a HEAD git
-/// could not read).
-pub fn tree_stat(root: &str, gitdir: &str) -> Option<Stat> {
-    tree_stat_with(root, gitdir, &write_new)
+/// The count is against HEAD, all of its git within [`SCAN_WAIT`].
+pub fn tree_stat(root: &str, gitdir: &str) -> Result<Stat, NoStat> {
+    tree_stat_with(root, gitdir, SCAN_WAIT, &write_new)
 }
 
 /// A file at `p` holding `bytes`, never one that was already there.
@@ -551,11 +623,19 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     File::options().write(true).create_new(true).mode(0o600).open(p)?.write_all(bytes)
 }
 
-/// [`tree_stat`] with the untracked paths' pathspec file written by
-/// `write_pathspec`: a test makes that one write fail, or panic, and nothing else.
+/// [`tree_stat`] with every git it runs within `wait` of its start, one deadline for them all
+/// (#2367), and the untracked paths' pathspec file written by `write_pathspec`: a test makes
+/// that one write fail, or panic, and nothing else.
 #[doc(hidden)]
-pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>) -> Option<Stat> {
-    let filters = no_filters(root)?;
+pub fn tree_stat_with(
+    root: &str,
+    gitdir: &str,
+    wait: Duration,
+    write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<Stat, NoStat> {
+    let end = Instant::now() + wait;
+    let (_, cfg) = run_by(root, &[], None, &FILTER_CONFIG, end)?;
+    let filters = filter_flags(&String::from_utf8_lossy(&cfg)).ok_or(NoStat::Failed)?;
     // One pass lists every path the count can see change: `1` (changed) and `u`
     // (unmerged) records, and `?` for each untracked file. --no-renames keeps one
     // record per path, and the diff's -M below pairs a rename's two ends. A
@@ -579,23 +659,23 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
         "--ignore-submodules=dirty",
         "--no-renames",
     ];
-    let (code, listing) = run_raw(root, &filters, None, &args);
+    let (code, listing) = run_by(root, &filters, None, &args, end)?;
     if code != Some(0) {
-        return None;
+        return Err(NoStat::Failed);
     }
     if listing.is_empty() {
-        return Some((0, 0, 0, "clean".into()));
+        return Ok((0, 0, 0, "clean".into()));
     }
     let (mut tracked, mut touched, mut dropped, mut fresh) = (vec![], vec![], vec![], vec![]);
     for rec in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let (xy, path) = match rec[0] {
-            b'1' => xy_path(rec, 8)?,
-            b'u' => xy_path(rec, 10)?,
+            b'1' => xy_path(rec, 8).ok_or(NoStat::Failed)?,
+            b'u' => xy_path(rec, 10).ok_or(NoStat::Failed)?,
             b'?' => {
-                fresh.push(rec.strip_prefix(b"? ")?);
+                fresh.push(rec.strip_prefix(b"? ").ok_or(NoStat::Failed)?);
                 continue;
             }
-            _ => return None, // a record this parse does not know: no guess
+            _ => return Err(NoStat::Failed), // a record this parse does not know: no guess
         };
         if xy[0] == b'D' {
             dropped.push(path);
@@ -617,12 +697,13 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
         .filter(|p| std::fs::metadata(Path::new(root).join(OsStr::from_bytes(p))).is_ok_and(|m| m.is_file() && m.len() > BIGCAP))
         .collect();
     // a HEAD git failed to read is no unborn tree: no count, as a failed diff (#2277)
-    let unborn = match head(|a| Some(run_raw(root, &[], None, a))) {
+    let unborn = match head(|a| run_by(root, &[], None, a, end).ok()) {
         Some(Head::Commit(_)) => false,
         Some(Head::Unborn) => true,
-        _ => return None,
+        Some(Head::Failed) => return Err(NoStat::Failed),
+        None => return Err(NoStat::TimedOut),
     };
-    let scratch = Scratch::new()?;
+    let scratch = Scratch::new().ok_or(NoStat::Failed)?;
     let idx = scratch.dir.join("index");
     if copy_index(&Path::new(gitdir).join("index"), &idx).is_err() {
         let _ = std::fs::remove_file(&idx); // no index yet: git starts an empty one
@@ -638,14 +719,14 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
         }
         let ps = scratch.dir.join("pathspec");
         if write_pathspec(&ps, &list).is_err() {
-            return None; // never an add without its list
+            return Err(NoStat::Failed); // never an add without its list
         }
         let mut from = OsString::from("--pathspec-from-file=");
         from.push(&ps);
         // --sparse (git 2.34): in a sparse checkout an untracked file outside the
         // cone is added as one inside it is; without it add exits 1 and the count
         // is lost (RelNotes 2.34.0; git-add(1), --sparse)
-        let (code, _) = run_raw(
+        let (code, _) = run_by(
             root,
             &filters,
             Some(&idx),
@@ -656,11 +737,12 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
                 from,
                 "--pathspec-file-nul".into(),
             ],
-        );
+            end,
+        )?;
         // a path gone since status stops the whole add (git exits 128): no count
         // from a copy that holds none of them
         if code != Some(0) {
-            return None;
+            return Err(NoStat::Failed);
         }
     }
     let specs: Vec<OsString> = tracked
@@ -683,7 +765,7 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
     };
     // -z: paths raw, as status gives them, so a name with a tab, a quote or a
     // non-UTF-8 byte compares as itself (#657 review)
-    let diff = |rev: &[&str]| {
+    let diff = |rev: &[&str]| -> Result<Vec<u8>, NoStat> {
         let mut args: Vec<OsString> = [
             "-c",
             "core.quotePath=false",
@@ -704,20 +786,19 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
         args.extend(rev.iter().map(OsString::from));
         args.push("--".into());
         args.extend(limit.iter().cloned());
-        let (code, out) = run_raw(root, &filters, Some(&idx), &args);
-        (code == Some(0), out)
+        match run_by(root, &filters, Some(&idx), &args, end)? {
+            (Some(0), out) => Ok(out),
+            _ => Err(NoStat::Failed),
+        }
     };
     // An unborn tree has no commit to diff: the staged lines (the index against
     // nothing) and the worktree's change to them, both, every time (#657 review).
     // With every listed path past BIGCAP there is nothing left to diff.
-    let outs: Vec<(bool, Vec<u8>)> = match (some, unborn) {
+    let outs: Vec<Vec<u8>> = match (some, unborn) {
         (false, _) => vec![],
-        (true, true) => vec![diff(&[]), diff(&["--cached"])],
-        (true, false) => vec![diff(&["HEAD"])],
+        (true, true) => vec![diff(&[])?, diff(&["--cached"])?],
+        (true, false) => vec![diff(&["HEAD"])?],
     };
-    if outs.iter().any(|(ok, _)| !ok) {
-        return None;
-    }
     let num = |x: &[u8]| std::str::from_utf8(x).ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
     let (mut add, mut del, mut rows) = (0u64, 0u64, false);
     // a tracked file whose lines left the tree for an untracked one: a plain `mv`
@@ -725,7 +806,7 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
     // `git rm --cached`, deleted from the real index and in the tree still,
     // untracked (the copy re-adds it unchanged, so no row shows at all)
     let mut gone: Vec<&[u8]> = dropped.into_iter().filter(|p| untracked.contains(p)).collect();
-    for (_, out) in &outs {
+    for out in &outs {
         let mut t = out.split(|b| *b == 0);
         while let Some(rec) = t.next() {
             let mut f = rec.splitn(3, |b| *b == b'\t');
@@ -747,17 +828,17 @@ pub fn tree_stat_with(root: &str, gitdir: &str, write_pathspec: &dyn Fn(&Path, &
             del += num(d);
         }
     }
-    del += base_lines(root, &filters, unborn, &gone)?;
+    del += base_lines(root, &filters, unborn, &gone, end)?;
     drop(scratch);
     let new = untracked.len() as u64;
     if !rows && new == 0 && del == 0 && big.is_empty() {
-        return Some((0, 0, 0, "clean".into()));
+        return Ok((0, 0, 0, "clean".into()));
     }
     let mut pm = format!("+{add} -{del}");
     if new > 0 {
         pm.push_str(&format!("  ?{new} new"));
     }
-    Some((add, del, new, pm))
+    Ok((add, del, new, pm))
 }
 
 /// The XY field and the path of a `git status --porcelain=v2 -z` record with `n`
@@ -780,15 +861,16 @@ fn spec(magic: &str, p: &[u8]) -> OsString {
 /// The lines `paths` held at HEAD, the diff's base: the empty tree diffed
 /// against it, so each path's lines are its additions. 0 in an unborn tree or
 /// with no paths, which is the usual case: these are only the files a plain `mv`
-/// or `git rm --cached` took out of the tracked tree.
-fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]]) -> Option<u64> {
+/// or `git rm --cached` took out of the tracked tree. Its git runs by `end`, the count's.
+fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]], end: Instant) -> Result<u64, NoStat> {
     if unborn || paths.is_empty() {
-        return Some(0);
+        return Ok(0);
     }
-    let (ok, empty) = run(root, &[], None, &["hash-object", "-t", "tree", "/dev/null"]);
+    let (code, empty) = run_by(root, &[], None, &["hash-object", "-t", "tree", "/dev/null"], end)?;
+    let empty = String::from_utf8_lossy(&empty);
     let empty = empty.trim();
-    if !ok || empty.is_empty() {
-        return None;
+    if code != Some(0) || empty.is_empty() {
+        return Err(NoStat::Failed);
     }
     let mut args: Vec<OsString> = [
         "diff",
@@ -810,9 +892,9 @@ fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]]) -> 
     let num = |x: &[u8]| std::str::from_utf8(x).ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
     let mut lines = 0;
     for batch in batches(&specs, ARGS_BUDGET) {
-        let (code, out) = run_raw(root, filters, None, &[&args[..], batch].concat());
+        let (code, out) = run_by(root, filters, None, &[&args[..], batch].concat(), end)?;
         if code != Some(0) {
-            return None;
+            return Err(NoStat::Failed);
         }
         lines += out
             .split(|b| *b == 0)
@@ -820,7 +902,7 @@ fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]]) -> 
             .map(num)
             .sum::<u64>();
     }
-    Some(lines)
+    Ok(lines)
 }
 
 /// Pathspec bytes on one diff, [`tree_stat_with`]'s or one of [`base_lines`]'s
@@ -883,6 +965,7 @@ pub fn git_flags(args: &[String]) -> i32 {
 
 /// `cockpit-tui diffstat <root>`: `<add>\t<del>\t<new>\t<pm>`, against HEAD.
 /// The git dir comes off `<root>/.git` itself (a dir, or a `gitdir:` file): no fork.
+/// Exit 1 when git fails, 3 with one line on stderr when its git ran past [`SCAN_WAIT`].
 pub fn diffstat(args: &[String]) -> i32 {
     let root = match args {
         [r] => r,
@@ -904,11 +987,15 @@ pub fn diffstat(args: &[String]) -> i32 {
         Path::new(root).join(gd) // an absolute gitdir replaces root
     };
     match tree_stat(root, &gitdir.to_string_lossy()) {
-        Some((a, d, n, pm)) => {
+        Ok((a, d, n, pm)) => {
             crate::out::line(format_args!("{a}\t{d}\t{n}\t{pm}"));
             0
         }
-        None => 1,
+        Err(NoStat::Failed) => 1,
+        Err(NoStat::TimedOut) => {
+            crate::out::err_line(format_args!("cockpit-tui: diffstat: {}", timed_out(SCAN_WAIT)));
+            3
+        }
     }
 }
 
@@ -969,6 +1056,47 @@ mod tests {
                 drop_in_flight(Caller::Thread);
                 std::mem::forget(s);
             }
+            // #2367: a count whose status and diff each take 0.6 of its wait runs past it, as
+            // one deadline covers all of its git
+            "scan" => {
+                let root = std::env::var("GITSAFE_REPO").unwrap();
+                let t = Instant::now();
+                let got = tree_stat_with(&root, &format!("{root}/.git"), Duration::from_secs(2), &write_new);
+                let took = t.elapsed();
+                assert_eq!(got, Err(NoStat::TimedOut), "after {took:?}");
+                assert!(took < Duration::from_millis(2800), "it ended after {took:?}");
+            }
+            // #2367: a count whose one slow git outlives its 1 s wait times out, not fails. One
+            // mode per row, so each row's run_slow has a folder of its own.
+            "scanhead" | "scancfg" | "scanadd" | "scanhash" | "scanbase" => {
+                let root = std::env::var("GITSAFE_REPO").unwrap();
+                let got = tree_stat_with(&root, &format!("{root}/.git"), Duration::from_secs(1), &write_new);
+                assert_eq!(got, Err(NoStat::TimedOut));
+            }
+            // #2367: a rev-parse that does not answer in PROBE_WAIT, 2 s, is a timeout
+            "probe" => {
+                let root = std::env::var("GITSAFE_REPO").unwrap();
+                let t = Instant::now();
+                let got = super::super::fleet::probe(&root);
+                let took = t.elapsed();
+                assert!(
+                    matches!(got, super::super::fleet::Located::TimedOut),
+                    "not a timeout after {took:?}"
+                );
+                assert!(
+                    took >= Duration::from_secs(2) && took < Duration::from_millis(2900),
+                    "it ended after {took:?}"
+                );
+            }
+            // #2367: a branch read whose git does not answer in PROBE_WAIT, 2 s, says it timed out
+            "said" => {
+                let root = std::env::var("GITSAFE_REPO").unwrap();
+                let t = Instant::now();
+                let got = git_said(&root, &BRANCH);
+                let took = t.elapsed();
+                assert_eq!(got, Err((None, "git timed out after 2 s".into())), "after {took:?}");
+                assert!(took < Duration::from_millis(2900), "it ended after {took:?}");
+            }
             "closing" => {
                 drop_in_flight(Caller::Thread);
                 assert!(Scratch::new().is_none(), "a scratch dir after the sweep");
@@ -1027,6 +1155,123 @@ mod tests {
         let log = std::fs::read_to_string(d.join("tui.log")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&d);
         (o.status, String::from_utf8_lossy(&o.stderr).into_owned(), left, log)
+    }
+
+    /// #2367: the test `child` in mode `how`, on a one-commit repo with a change, under a
+    /// stand-in git first on PATH that sleeps `secs` before each call naming one of `words`,
+    /// then runs the real git: its exit, and what it printed. With `rm_cached` the changed file
+    /// also leaves the index (`git rm --cached`): untracked, so the count runs `add -N`, and
+    /// gone from HEAD's tracked files, so it runs base_lines.
+    fn run_slow(how: &str, words: &str, secs: &str, rm_cached: bool) -> (std::process::ExitStatus, String) {
+        let d = std::env::temp_dir().join(format!("cockpit-gitsafe-slow-{how}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (repo, bin) = (d.join("repo"), d.join("bin"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let git = |args: &[&str]| {
+            let o = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "first"]);
+        std::fs::write(repo.join("a.txt"), "b\n").unwrap();
+        if rm_cached {
+            git(&["rm", "-q", "--cached", "a.txt"]);
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let real = std::env::split_paths(&path).map(|p| p.join("git")).find(|g| g.is_file());
+        let real = real.expect("a git on PATH");
+        let shim = bin.join("git");
+        let body = format!(
+            "#!/bin/sh\nfor a; do for w in {words}; do [ \"$a\" = \"$w\" ] && sleep {secs}; done; done\nexec '{}' \"$@\"\n",
+            real.display()
+        );
+        std::fs::write(&shim, body).unwrap();
+        std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let first = std::iter::once(bin).chain(std::env::split_paths(&path));
+        let o = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "data::gitsafe::tests::child", "--test-threads=1"])
+            .env("GITSAFE_CHILD", how)
+            .env("GITSAFE_REPO", &repo)
+            .env("PATH", std::env::join_paths(first).unwrap())
+            .env("TMPDIR", &d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        (o.status, said)
+    }
+
+    /// #2367: one deadline covers every git a count runs: a status and a diff that each take
+    /// 0.6 of the wait run past it together.
+    #[test]
+    fn a_count_whose_git_steps_together_outrun_its_wait_times_out() {
+        let (st, said) = run_slow("scan", "status diff", "1.2", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose `rev-parse --verify HEAD` outlives its wait times out: the read
+    /// of HEAD that gave no answer is no failed one.
+    #[test]
+    fn a_count_whose_head_read_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scanhead", "rev-parse", "3", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose filter-config read outlives its wait times out, not fails.
+    #[test]
+    fn a_count_whose_config_read_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scancfg", "config", "3", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose `add -N` of the untracked files outlives its wait times out.
+    #[test]
+    fn a_count_whose_intent_to_add_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scanadd", "add", "3", true);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose base lines' `hash-object` of the empty tree outlives its wait
+    /// times out.
+    #[test]
+    fn a_count_whose_empty_tree_read_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scanhash", "hash-object", "3", true);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose base lines' diff from the empty tree outlives its wait times out.
+    /// Only that diff names the empty tree, SHA-1's, as the test repo is.
+    #[test]
+    fn a_count_whose_base_lines_diff_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scanbase", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "3", true);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: the fleet's rev-parse that does not answer in PROBE_WAIT is a timeout, at 2 s.
+    #[test]
+    fn a_rev_parse_past_the_probe_wait_is_a_timeout() {
+        let (st, said) = run_slow("probe", "rev-parse", "5", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: `msg who`'s branch read (git_said) that does not answer in PROBE_WAIT says it
+    /// timed out, in the words branch_of prints after "cannot read the branch of <dir>: ".
+    #[test]
+    fn a_branch_read_past_the_probe_wait_says_git_timed_out() {
+        let (st, said) = run_slow("said", "symbolic-ref", "5", false);
+        assert!(st.success(), "{st:?} {said}");
     }
 
     #[test]
@@ -1174,7 +1419,7 @@ mod tests {
 
         fn stat(&self) -> Option<Stat> {
             let root = self.0.display().to_string();
-            tree_stat(&root, &self.0.join(".git").display().to_string())
+            tree_stat(&root, &self.0.join(".git").display().to_string()).ok()
         }
 
         /// What plain git says: deleted lines off `diff HEAD`, files off `ls-files -o`.
@@ -1235,7 +1480,7 @@ mod tests {
         let paths: Vec<&[u8]> = names.iter().map(|s| s.as_bytes()).collect();
         let root = r.0.display().to_string();
         let want = (FILES * (FILES + 1) / 2) as u64;
-        assert_eq!(base_lines(&root, &[], false, &paths), Some(want));
+        assert_eq!(base_lines(&root, &[], false, &paths, Instant::now() + SCAN_WAIT), Ok(want));
     }
 
     #[test]
@@ -1259,7 +1504,7 @@ mod tests {
         // a trace variable writes on stderr, and the exit code still says detached
         let mut c = command(&dir, &[], None, &BRANCH);
         c.env("GIT_TRACE", "1");
-        let (code, err) = said(c).unwrap_err();
+        let (code, err) = said(c, PROBE_WAIT).unwrap_err();
         assert!(code == Some(1) && !err.is_empty(), "{code:?} {err}");
         r.git(&["symbolic-ref", "HEAD", "refs/heads/who-x"]);
         assert_eq!(git_said(&dir, &BRANCH), Ok("who-x\n".into()));
@@ -1278,13 +1523,13 @@ mod tests {
         // every other test (#1206)
         let r = Repo::new("saidc");
         let lc = ["-c", r#"alias.lc=!printf %s "$LC_ALL""#, "lc"];
-        assert_eq!(said(german(&r.0, &lc)), Ok("C".into()));
+        assert_eq!(said(german(&r.0, &lc), PROBE_WAIT), Ok("C".into()));
         // a folder in no repository, in git's words: the ceiling keeps the search to the folder
         let plain = r.0.join("plain");
         std::fs::create_dir(&plain).unwrap();
         let mut c = german(&plain, &BRANCH);
         c.env("GIT_CEILING_DIRECTORIES", &r.0);
-        let (code, err) = said(c).unwrap_err();
+        let (code, err) = said(c, PROBE_WAIT).unwrap_err();
         assert_eq!(code, Some(128));
         assert!(err.starts_with("fatal: not a git repository"), "{err}");
     }
@@ -1293,8 +1538,8 @@ mod tests {
     fn said_names_the_signal_that_ended_git_and_the_error_of_one_that_cannot_start() {
         let mut killed = Command::new("sh");
         killed.args(["-c", "kill -KILL $$"]);
-        assert_eq!(said(killed), Err((None, "git was killed by signal 9".into())));
+        assert_eq!(said(killed, PROBE_WAIT), Err((None, "git was killed by signal 9".into())));
         let gone = std::io::Error::from_raw_os_error(libc::ENOENT).to_string();
-        assert_eq!(said(Command::new("/nonexistent/git")), Err((None, gone)));
+        assert_eq!(said(Command::new("/nonexistent/git"), PROBE_WAIT), Err((None, gone)));
     }
 }

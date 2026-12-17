@@ -49,7 +49,12 @@ the left when it is long, and browsing above the repo root is allowed.
 
 `↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
 browser's popup), on a touch client too; `@cockpit_md_view off` sends it to the editor
-routing below. With no board that runs, or one below `TUI_MIN`, no click opens anything: tmux-open-path says
+routing below. When no client is attached to the pane's session, `tmux-open-path` opens
+the editor instead, decided before it opens the popup, since the popup's status is then
+the viewer's. The viewer's popup comes back through
+`tmux-open-path --view <pane> <file> <line>`, titled with the file name, control and bidi
+characters dropped. With no board that runs, or one below `TUI_MIN`, no click opens
+anything: tmux-open-path says
 `tui_refusal`'s line before it reads the pane's folder (#2146). `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
 on a touch client (`@cockpit_is_touch`, see [status-bar.md](status-bar.md)): VS
 Code would open on the PC's screen and show a phone nothing, so the file opens in
@@ -80,7 +85,7 @@ the top row it showed; a clicked `README.md:40` opens the viewer at line 40.
 the file browser's `↵` stops viewing too: every file goes to the editor. On a touch client the
 viewer's `e` opens the terminal editor (see above), at the line when the editor takes `+N`
 (see the editor list below), instead of VS Code on the PC.
-The viewer's keys are in [docs/tui.md](tui.md#the-markdown-viewer-283).
+The viewer's keys are in [docs/panel.md](panel.md#the-markdown-viewer).
 
 Rows keep their line numbers — a clicked `src/app.ts:31` reads as
 `src/app.ts:31` in the list, not a bare filename.

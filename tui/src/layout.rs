@@ -929,10 +929,7 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
         Ok((outcome, _)) => outcome.clone(),
         Err(why) => format!("failed: {why}"),
     };
-    let kept = now_ms(w).and_then(|ms| {
-        let record = format!("{}\t{}\t{outcome}", ms / 1000, trigger.word());
-        w.write(&["set-option", "-g", LAST, &record])
-    });
+    let kept = record(w, trigger, &outcome);
     drop(held);
     if let Err(why) = kept
         && trigger == Trigger::Manual
@@ -945,14 +942,42 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     said.map(|(_, line)| line)
 }
 
+/// A save's record in [`LAST`]: the time [`World::now`] gives in seconds, `trigger` and
+/// `outcome`, split by tabs. Err holds tmux's words when it did not take it.
+fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, String> {
+    now_ms(w).and_then(|ms| w.write(&["set-option", "-g", LAST, &format!("{}\t{}\t{outcome}", ms / 1000, trigger.word())]))
+}
+
+/// The record of a timed save the poller could not run (#2422): `failed: cannot run the timed
+/// layout save: <why>`, so the doctor's row and `layout last` show it, and the next timed save
+/// is a whole interval later. It holds the saves folder's lock ([`lock`]) for the record, as a
+/// save does, so of a save's record and this one the later stays. When the folder cannot be made
+/// or its lock not taken, as another layout command held it past [`LOCK_WAIT`], the record is
+/// still written, by the one writer [`record`] as [`save_recorded`] writes a save's then, and
+/// names that fault after `; ` (#2455). Err holds tmux's words when it did not take the record.
+pub fn timer_failed(why: &str) -> Result<(), String> {
+    let held = saves_dir(&Os).and_then(|dir| lock(&dir, libc::LOCK_EX).map_err(String::from));
+    let outcome = match &held {
+        Ok(_) => format!("failed: cannot run the timed layout save: {why}"),
+        Err(fault) => format!("failed: cannot run the timed layout save: {why}; {fault}"),
+    };
+    record(&Os, Trigger::Timer, &outcome).map(drop)
+}
+
+/// The saves folder, made a private folder if it is not there, as a save and a record write it.
+fn saves_dir(w: &dyn World) -> Result<PathBuf, String> {
+    let dir = dir(w)?;
+    own_leaf(&dir, euid())?;
+    Ok(dir)
+}
+
 /// One save of the live layout, unless it is the newest save's: what came of it, which its record
 /// keeps, `saved <name>` or `same as <name>`, and its line. An automatic save skips before the
 /// restore is decided, as a save of a server still empty must not become the newest one, and
 /// when another layout command held the folder past the wait, as a restore does from its plan to
 /// its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
 fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
-    let dir = dir(w)?;
-    own_leaf(&dir, euid())?;
+    let dir = saves_dir(w)?;
     *held = match lock(&dir, libc::LOCK_EX) {
         Ok(h) => Some(h),
         Err(Unlocked::Waited(why)) if trigger != Trigger::Manual => {
@@ -1208,6 +1233,9 @@ mod tests {
         /// how many times the panes were read
         reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         pub(super) panes: RefCell<Option<Vec<LayoutPane>>>,
+        /// in order, a write whose words start so, and the panes each read after it gives: what
+        /// another client made during a restore (#2431)
+        pub(super) panes_after: RefCell<Vec<(String, Vec<LayoutPane>)>>,
         /// the rows the read left out
         pub(super) left_out: std::cell::Cell<usize>,
         server: RefCell<Option<String>>,
@@ -1261,6 +1289,7 @@ mod tests {
                 homeless: std::cell::Cell::new(false),
                 reads: Default::default(),
                 panes: RefCell::new(Some(vec![shell("s", 0, 0, "/a"), claude("s", 1, 0, "/b"), ssh("t", 0, 0, "/c")])),
+                panes_after: RefCell::new(Vec::new()),
                 left_out: std::cell::Cell::new(0),
                 server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
@@ -1364,6 +1393,11 @@ mod tests {
             }
             self.writes.borrow_mut().push(args.iter().map(|a| a.to_string()).collect());
             let line = args.join(" ");
+            let mut after = self.panes_after.borrow_mut();
+            if after.first().is_some_and(|(p, _)| line.starts_with(p.as_str())) {
+                *self.panes.borrow_mut() = Some(after.remove(0).1);
+            }
+            drop(after);
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Err(said.clone());
             }

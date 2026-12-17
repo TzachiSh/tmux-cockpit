@@ -1,6 +1,6 @@
 //! #1860: `cockpit-tui` refuses an argument that is not UTF-8 by its place, before any subcommand
-//! runs: one line that names the place and shows the argument with its bad bytes escaped, then
-//! the usage `-h` prints, and exit 2. `std::env::args` panicked on one, with exit 101.
+//! runs: one line that names the place and shows the argument with its bad bytes escaped, and exit
+//! 2, with no usage after it (#2428). `std::env::args` panicked on one, with exit 101.
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
@@ -16,16 +16,14 @@ fn run(args: &[&OsStr]) -> (Option<i32>, String, String) {
     (o.status.code(), text(&o.stdout), text(&o.stderr))
 }
 
-/// Refused with exit 2: `line` on stderr, then the usage as `-h` prints it, nothing on stdout, and
-/// no panic.
+/// Refused with exit 2: `line` alone on stderr, with no usage after it, nothing on stdout, and no
+/// panic.
 fn refused(args: &[&OsStr], line: &str) {
     let (code, out, err) = run(args);
     assert!(!err.contains("panicked"), "{err}");
     assert_eq!(code, Some(2), "{err}");
     assert!(out.is_empty(), "{out}");
-    let (_, usage, _) = run(&[OsStr::new("-h")]);
-    assert!(usage.starts_with("cockpit-tui board "), "{usage}");
-    assert_eq!(err, format!("{line}\n{usage}"));
+    assert_eq!(err, format!("{line}\n"));
 }
 
 #[test]

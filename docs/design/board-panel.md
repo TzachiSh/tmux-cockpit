@@ -173,8 +173,8 @@ Assumptions:
 
 - Design only. No code, test or doc outside `docs/design/` changes with this
   document.
-- The frozen contracts in `docs/tui.md` ("Rules") still hold unless section 8
-  names the change. Each change there needs a comment on #61.
+- The contracts in `docs/reference.md` and `docs/tui.md` ("Contracts") still hold
+  unless section 8 names the change. A change to the module list needs a comment on #61.
 - The hard rules hold: actions are printed and a shell wrapper runs them, no
   terminal queries, tests on private `-L` sockets, no clock in a sort key.
 - Glyphs are today's (`▲ ✕ ● ✓ ○ ◆`), plus `▾`/`▸` for open and folded groups.
@@ -2143,8 +2143,8 @@ The panel's tap map is unchanged apart from the buttons in 7.2.
 
 ## 8. Contract changes for #61
 
-Each line changes something `docs/tui.md` freezes, so each needs a comment on
-#61 before its step lands.
+Each line changes a contract `docs/reference.md` or `docs/tui.md` ("Contracts")
+states. A line that changes the module list needs a comment on #61 before its step lands.
 
 **Rules.**
 - "No mouse on the board" becomes "no mouse on the board or the panel except in

@@ -5117,6 +5117,17 @@ mkdir -p "$HBD/s;/b" "$HBD/s/b"
 reload_on "$HB" "HOME='$HBD/s;' '$DIR/cockpit.tmux'"
 hbr="#1908: a HOME that ends in ;: its subfolder shows ~, and the sibling without the ; does not"
 loaded_on "$HB" "$hbr" && is "$hbr" "~/b|$HBD/s/b" "$(hb_path semi)|$(hb_path plain)"
+# #2349: a HOME that holds %. display -p and the bar run strftime over the pattern after
+# @cockpit_home_re goes in, so a % kept single was read as a time code and the whole path showed.
+mkdir -p "$HBD/%ghl/sub" "$HBD/p%%q/sub"
+"$TMUX_REAL" -L "$HB" new-window -d -n pct -c "$HBD/%ghl/sub" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HB" new-window -d -n pct2 -c "$HBD/p%%q/sub" >/dev/null 2>&1
+reload_on "$HB" "HOME='$HBD/%ghl' '$DIR/cockpit.tmux'"
+hbr="#2349: a HOME in a folder named %ghl shows its subfolder as ~/sub"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/sub" "$(hb_path pct)"
+reload_on "$HB" "HOME='$HBD/p%%q' '$DIR/cockpit.tmux'"
+hbr="#2349: a HOME that holds %% shows its subfolder as ~/sub"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/sub" "$(hb_path pct2)"
 unset -f hb_path
 "$TMUX_REAL" -L "$HB" kill-server >/dev/null 2>&1
 rm -rf "$HBD"
@@ -6931,6 +6942,53 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
         is "a Claude pane saved with no start folder resumes in the folder its transcript names (#2406)" \
             "0|c:0.0  restored: claude 0b5e7c1a (main) in $TMR/started, folder from its transcript|[$TMR/started][--resume][$tmy_sid]" \
             "$tmy_rc|${out%%$'\n'*}|$(cat "$TMR/resumed" 2>/dev/null)"
+        # #2406: a window of many panes is restored whole. Each split halves the pane made last,
+        # so with no tiled layout after each split a window of 12 panes runs out of room (tmux's
+        # "no space for new pane"). The save is written from a real window: session r, 209x50, whose
+        # second window, 160x45, holds 12 panes. The restore runs on a server started again with
+        # no client, whose one live window x:0 has window-size smallest of its own, under a global
+        # largest. Then that window has its 12 panes and the saved layout's size, and no
+        # window-size option of its own: select-layout of a saved layout sizes the window and pins
+        # nothing. x:0's option and the global one are as they were.
+        TMZ="cockpit-tmz-$$" TMW="cockpit-tmw-$$"; SOCKS="$SOCKS $TMZ $TMW"
+        fresh_server -L "$TMZ" -f /dev/null -- -d -s r -x 209 -y 50 -c "$TMR" 'exec sleep 300'
+        "$TMUX_REAL" -L "$TMZ" new-window -d -t r:1 -c "$TMR" 'exec sleep 300' \; \
+            resize-window -t r:1 -x 160 -y 45 >/dev/null 2>&1
+        for _ in 1 2 3 4 5 6 7 8 9 10 11; do
+            "$TMUX_REAL" -L "$TMZ" split-window -d -t r:1 -c "$TMR" 'exec sleep 300' \; \
+                select-layout -t r:1 tiled >/dev/null 2>&1
+        done
+        tmz_n=$("$TMUX_REAL" -L "$TMZ" list-panes -t r:1 -F '#{pane_id}' 2>&1 | grep -c '^%')
+        tmz_size=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:1 '#{window_width}x#{window_height}')
+        tmz_l0=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:0 '#{window_layout}' | sed 's/[\\"]/\\&/g')
+        tmz_l1=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:1 '#{window_layout}' | sed 's/[\\"]/\\&/g')
+        "$TMUX_REAL" -L "$TMZ" kill-server >/dev/null 2>&1
+        tmz_pane() { printf '{"index":%s,"cwd":"%s","role":"","run":null}' "$1" "$TMR"; }
+        tmz_ps=$(tmz_pane 0)
+        for tmz_i in 1 2 3 4 5 6 7 8 9 10 11; do tmz_ps="$tmz_ps,$(tmz_pane "$tmz_i")"; done
+        (umask 077; mkdir -p "$TMR/zstate/tmux-cockpit/layouts" &&
+         printf '{"schema_version":4,"sessions":[{"name":"r","windows":[%s,%s]}]}\n' \
+             "{\"index\":0,\"name\":\"w\",\"auto_name\":true,\"layout\":\"$tmz_l0\",\"panes\":[$(tmz_pane 0)]}" \
+             "{\"index\":1,\"name\":\"w\",\"auto_name\":true,\"layout\":\"$tmz_l1\",\"panes\":[$tmz_ps]}" \
+             > "$TMR/zstate/tmux-cockpit/layouts/1795951170000-manual.json")
+        fresh_server -L "$TMW" -f /dev/null -- -d -s x -x 80 -y 24 -c "$TMR" 'exec sleep 300'
+        "$TMUX_REAL" -L "$TMW" set-option -g default-shell /bin/sh \; set-option -g window-size largest \; \
+            set-option -w -t x:0 window-size smallest \; set-option -g @cockpit_agents_glob '|claude|' \
+            >/dev/null 2>&1
+        out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" XDG_STATE_HOME="$TMR/zstate" \
+            COCKPIT_TMUX="$TMUX_REAL -L $TMW" "$DIR/bin/cockpit-tui" layout restore \
+            1795951170000-manual.json 2>/dev/null); tmz_rc=$?
+        tmz_got=$("$TMUX_REAL" -L "$TMW" list-panes -t =r:1 -F '#{pane_id}' 2>&1 | grep -c '^%')
+        tmz_ws=$("$TMUX_REAL" -L "$TMW" show-options -wv -t =r:1 window-size 2>&1)
+        tmz_wh=$("$TMUX_REAL" -L "$TMW" display-message -p -t =r:1 '#{window_width}x#{window_height}' 2>&1)
+        tmz_xs=$("$TMUX_REAL" -L "$TMW" show-options -wv -t =x:0 window-size 2>&1)
+        tmz_gs=$("$TMUX_REAL" -L "$TMW" show-options -gv window-size 2>&1)
+        is "a window of 12 panes is restored whole, at its saved size, with no window-size of its own (#2406)" \
+            "12|160x45|0|restored 13 of 13 panes, 0 already there or running, 0 failed|12||160x45|smallest|largest" \
+            "$tmz_n|$tmz_size|$tmz_rc|${out##*$'\n'}|$tmz_got|$tmz_ws|$tmz_wh|$tmz_xs|$tmz_gs"
+        "$TMUX_REAL" -L "$TMW" kill-server >/dev/null 2>&1
+        unset -f tmz_pane
+        unset TMZ TMW tmz_n tmz_size tmz_l0 tmz_l1 tmz_i tmz_ps tmz_rc tmz_got tmz_ws tmz_wh tmz_xs tmz_gs
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
         unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done tmy_sid tmy_resume tmy_tx
     fi
@@ -10171,6 +10229,46 @@ lt_tm set -gu @cockpit_layout_interval
 lt_tm set -gu @cockpit_layout_last
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
+# #2422: the save runs by COCKPIT_TUI_BIN. Empty, a due tick runs none and writes the record
+# itself, as the doctor's row and layout last read it: run-shell -b drops the poller's stderr.
+# The record counts as a save's, so the next tick saves nothing.
+lt_tm set -gu @cockpit_layout_last
+lt_n=$(lt_saves); lt_win
+lt_rc=$(lt_once COCKPIT_TUI_BIN=)
+lt_why="failed: cannot run the timed layout save: COCKPIT_TUI_BIN names no board"
+is "#2422: COCKPIT_TUI_BIN empty: no save, and the record and layout last say why" \
+   "0|$lt_n|timer	$lt_why|Ns ago (timer): $lt_why" \
+   "$lt_rc|$(lt_saves)|$(lt_last | cut -f2-)|$("${lt_env[@]}" "$COCKPIT_TUI_BIN" layout last 2>&1 |
+       sed 's/^[0-9]*s ago/Ns ago/')"
+lt_none "...and the next tick, with COCKPIT_TUI_BIN set, saves nothing"
+# ...and it writes that record under the saves folder's lock, as a save writes its record. While
+# another command holds the folder past the 2 s wait, it still writes it, as a save does, and the
+# record names the held folder after the why (#2455). A record time of 0 is due.
+lt_whyb="failed: cannot run the timed layout save: COCKPIT_TUI_BIN names no board"
+if ! command -v flock >/dev/null 2>&1; then
+    skip_ "#2455: ...a failed timed save's record waits on the saves folder's lock, then names it held (no flock)"
+else
+    lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
+    flock "$LTD/state/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 5' sh "$LTD/held" &
+    lt_f=$!
+    until_out '?*' ls "$LTD/held"
+    lt_rc=$(lt_once COCKPIT_TUI_BIN=)
+    is "#2455: ...a failed timed save's record waits on the saves folder's lock, then names it held" \
+       "0|timer	$lt_whyb; another layout command held <dir> for 2 s" \
+       "$lt_rc|$(lt_last | cut -f2- | sed 's/held .* for 2 s$/held <dir> for 2 s/')"
+    wait "$lt_f" 2>/dev/null; rm -f "$LTD/held"
+fi
+# #2455: a saves folder that cannot be made, here under a regular file, still gets the record,
+# which names why. Without one, every tick would fail again, said only on a stderr run-shell -b
+# drops.
+: > "$LTD/file"
+lt_tm set -gu @cockpit_layout_last
+lt_rc=$(lt_once COCKPIT_TUI_BIN= XDG_STATE_HOME="$LTD/file/state")
+is "#2455: ...and with a saves folder that cannot be made, the record names why" \
+   "0|timer	$lt_whyb; cannot make <dir>" \
+   "$lt_rc|$(lt_last | cut -f2- | sed 's/; cannot make .*/; cannot make <dir>/')"
+rm -f "$LTD/file"
+unset lt_n lt_rc lt_f lt_whyb
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
@@ -10185,6 +10283,26 @@ is "...on a record time of 09 its next tick saves again, and it stays" "timer|1"
 lt_tm set -g @cockpit_bg_poll off
 until_out 0 polls_on "$LTS" /proc/[0-9]*
 is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[0-9]*)"
+# #2422: a poller the start runs (state sweep, through run-shell -b) gets COCKPIT_TUI_BIN from
+# the start's command, as the server's environment has none here, and saves by it. A make tui
+# moves a new board over that file while the poller runs, and the poller's own /proc/self/exe
+# then reads "<path> (deleted)": its next due save still runs, by the path.
+mkdir "$LTD/b"; cp "$COCKPIT_TUI_BIN" "$LTD/b/cockpit-tui"
+lt_tm set-environment -gu COCKPIT_TUI_BIN \; set-environment -g HOME "$LTD/h" \; \
+    set-environment -g XDG_STATE_HOME "$LTD/state" \; set -gu @cockpit_layout_last \; \
+    set -g @cockpit_bg_poll 1
+lt_win
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$LTS,0,0" HOME="$LTD/h" \
+    XDG_STATE_HOME="$LTD/state" COCKPIT_TUI_BIN="$LTD/b/cockpit-tui" \
+    "$LTD/b/cockpit-tui" state sweep </dev/null >/dev/null 2>&1
+until_out '*timer*' lt_last
+cp "$COCKPIT_TUI_BIN" "$LTD/b/new"; mv -f "$LTD/b/new" "$LTD/b/cockpit-tui"
+lt_win; lt_tm set -g @cockpit_layout_last $'09\tevent\tx'
+until_out '*timer*' lt_last
+is "#2422: a poller the start ran saves by COCKPIT_TUI_BIN after a new board moved over its file" \
+   "timer	saved $(lt_list | head -1 | cut -f1)|1" "$(lt_last | cut -f2-)|$(polls_on "$LTS" /proc/[0-9]*)"
+lt_tm set -g @cockpit_bg_poll off
+until_out 0 polls_on "$LTS" /proc/[0-9]*
 # The server goes first: a poller that missed the off leaves on its next tick, so the wait ends.
 lt_tm kill-server >/dev/null 2>&1
 wait "$lt_p" 2>/dev/null
@@ -10837,6 +10955,33 @@ is "dmsg puts -- before a text that starts with -, and only there" \
    "$(. "$DIR/scripts/lib/fmt.sh"
       tmux() { printf '[%s]' "$@"; }
       for dm_f in '-x foo' ' -x' 'x'; do dmsg "$dm_f"; printf '|'; done)"
+# #2395: hook_fault's display-message waits at most FAULT_BOUND seconds. A stand-in tmux first on
+# PATH that logs its words and sleeps 10 s stands for a server that does not answer: timeout ends
+# the call by the bound (124), where the unbounded call waited the 10 s. Under 4 s, in whole
+# seconds, pins the bound at 2: a bound of 4 or more reds it. With no timeout on PATH,
+# bound runs nothing and gives 125: hook_fault asks tmux nothing and returns at once, as the load
+# hint names the missing timeout (#2154).
+dm_h=$(mktmpd)
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "${0%/*}/asked"' 'exec sleep 10' > "$dm_h/tmux"
+chmod +x "$dm_h/tmux"
+dm_t0=$(date +%s)
+dm_o=$(timeout 20 env PATH="$dm_h:$PATH" TMUX=/zz/default,1,0 "$BASH" -c \
+    '. "$1/scripts/lib/fmt.sh" && hook_fault stuck; echo "rc=$?"' _ "$DIR")
+dm_t=$(($(date +%s) - dm_t0))
+is "#2395: hook_fault on a server that does not answer ends by its bound, its words whole" \
+   "rc=124|display-message -d 0 -l tmux-cockpit: stuck|yes" \
+   "$dm_o|$(cat "$dm_h/asked" 2>/dev/null)|$(
+        [ "$dm_t" -lt 4 ] && echo yes || echo "no, $dm_t s")"
+rm -f "$dm_h/asked"
+dm_t0=$(date +%s)
+dm_o=$(timeout 20 env PATH="$dm_h" TMUX=/zz/default,1,0 "$BASH" -c \
+    '. "$1/scripts/lib/fmt.sh" && hook_fault stuck; echo "rc=$?"' _ "$DIR")
+dm_t=$(($(date +%s) - dm_t0))
+is "#2395: with no timeout on PATH, hook_fault asks tmux nothing and returns at once" \
+   "rc=125|0|yes" \
+   "$dm_o|$(cat "$dm_h/asked" 2>/dev/null | wc -l | tr -d ' ')|$(
+        [ "$dm_t" -lt 3 ] && echo yes || echo "no, $dm_t s")"
+rm -rf "$dm_h"; unset dm_h dm_o dm_t dm_t0
 # cockpit_noted_key (#1124) puts the name into a tmux format, so it takes [a-z0-9-] only
 # and checks it before tmux is asked. Rows: <arguments>|<rc, what it says, each tmux call>.
 while IFS='|' read -r dm_f dm_w; do
@@ -13823,6 +13968,22 @@ is "--check: a wrapped statusLine is ok, the user's own warns and names its file
    "ok|warn|1|1" "$(wxrow "$WXW" | cut -d' ' -f1)|$(printf '%s' "$wxt" | cut -d' ' -f1)|$(
         printf '%s' "$wxt" | grep -cF "$WXT/settings.json")|$(
         printf '%s' "$wxt" | grep -cF 'install.sh --hooks --wrap-statusline')"
+# A script of the user's own can run agent-context itself, which its command does not show, so
+# the row and plain --hooks say cockpit cannot tell, not that nothing reaches it (#2430).
+printf '#!/bin/sh\np=$(cat)\nprintf %%s "$p" | %s >/dev/null 2>&1\necho mine\n' "$WXCMD" > "$WX/mine.sh"
+WXA="$WX/.claude-a"
+wxseed "$WXA" "$(jq -nc --arg c "$WX/mine.sh" '{type: "command", command: $c}')"
+wxa=$(wxrow "$WXA")
+is "--check: a script of the user's own warns that cockpit cannot tell if it runs agent-context" \
+   "warn|1|1|0" "$(printf '%s' "$wxa" | cut -d' ' -f1)|$(
+        printf '%s' "$wxa" | grep -c 'cockpit cannot tell if it runs agent-context')|$(
+        printf '%s' "$wxa" | grep -cF 'if not: install.sh --hooks --wrap-statusline')|$(
+        printf '%s' "$wxa" | grep -c 'no title or usage')"
+out=$(slx "$WXA" --hooks)
+is "and plain --hooks keeps it and says cockpit cannot tell, naming the wrap for a script that does not" \
+   "1|0" "$(printf '%s\n' "$out" | grep -c \
+        '^status .* cockpit cannot tell if it runs agent-context: if not, install.sh --hooks --wrap-statusline')|$(
+        printf '%s\n' "$out" | grep -c 'no title or usage')"
 out=$(slx "$WXW" --hooks --remove)
 is "--hooks --remove gives the user's own back, byte for byte, and keeps the other keys" \
    '0|["type","command","padding","refreshInterval"]' \
@@ -21877,14 +22038,17 @@ fi
 
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
-# every @cockpit_* / COCKPIT_* name in docs/tui.md is one some code answers to.
-# The freeze (#61 workflow §3) is agreed before the code lands, so its names are
-# allowed early -- each is listed with the lane that introduces it.
+# every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md and
+# docs/reference.md is one some code answers to.
+# TUI_FROZEN lists names a doc may give before the code lands, each with the lane
+# that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 @cockpit_board_window:L6 @cockpit_tui_fetch:L6 COCKPIT_ACTION:L0 COCKPIT_TMUX:L0 COCKPIT_LOG:L0 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
-if [ ! -f "$DIR/docs/tui.md" ]; then
-    bad "docs/tui.md exists" "a file" "missing"
+if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
+    || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/reference.md" ]; then
+    bad "docs/tui.md, docs/board.md, docs/panel.md and docs/reference.md exist" "four files" \
+        "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -21892,13 +22056,15 @@ else
         case " $TUI_FROZEN " in *" $n:"*) continue ;; esac
         grep -rqF -- "$n" "$DIR/cockpit.tmux" "$DIR"/scripts/* "$DIR"/tui/src/* 2>/dev/null \
             || tui_unknown="$tui_unknown $n"
-    done <<< "$(grep -oE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" | sort -u)"
-    is "every option and env name in docs/tui.md is real or frozen" "" "$tui_unknown"
+    done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
+        "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/reference.md" | sort -u)"
+    is "docs/{tui,board,panel,reference}.md: every option and env name is real or frozen" "" \
+       "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
-    case "$(cat "$DIR/docs/tui.md")" in
-        *COCKPIT_ACTION*) ok "docs/tui.md documents the action file" ;;
-        *) bad "docs/tui.md documents the action file" "COCKPIT_ACTION" "absent" ;;
+    case "$(cat "$DIR/docs/reference.md")" in
+        *COCKPIT_ACTION*) ok "docs/reference.md documents the action file" ;;
+        *) bad "docs/reference.md documents the action file" "COCKPIT_ACTION" "absent" ;;
     esac
 fi
 
@@ -39060,9 +39226,10 @@ pf_sweep() {
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" PATH="$PF/rec:$PATH" \
         "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
 }
+# Each start exports COCKPIT_TUI_BIN, the board it runs, to the poller, for its timed save (#2422).
 pf_sweep
 is "no dir recorded: the sweep lists no pane's dir, and starts the default poller" "0 1" \
-   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' \
+   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN=.*; exec ' \
       "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
@@ -39075,7 +39242,7 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE LC_ALL=C.UTF-8 TMUX="$SOCKDIR/$PFS,0,0" \
         PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
     is "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112)" "1" \
-       "$(grep -c '^-u run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
+       "$(grep -c '^-u run-shell -b export COCKPIT_TUI_BIN=.* CLAUDE_CONFIG_DIR=' "$PFLOG")"
 else
     skip_ "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112): no C.UTF-8 locale"
 fi
@@ -39103,7 +39270,7 @@ pf_relay() {                  # <board> [env...]: a relayed agent_completed thro
 : > "$PFLOG"
 pf_relay "$PFB" COCKPIT_TUI_BIN="$PFB" PATH="$PF/mv:$PATH" 2>/dev/null
 is "#2112: a start after a new board moved over the running one spawns the plugin's path" "yes|1" \
-   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFB' poll" \
+   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFB'; exec '$PFB' poll" \
        "$PFLOG")"
 # ...and with COCKPIT_TUI_BIN empty the start has no board to run: the hook verb fails with why,
 # which hook_run says on the client, and starts nothing.
@@ -39184,6 +39351,54 @@ is "#2112: ...and one whose dir option read tmux fails the same way, and publish
    "0|1|needs-input|0|" \
    "$(pf_said '*show-options -gq -F *@cockpit_poll_dir_*' "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
+# #2421: the start reads tmux's answer to its run-shell. One tmux refuses is the start's error, with
+# tmux's words, and the dir option this start published goes back, under an if-shell on the slot
+# holding no pid, so a poller that claimed it meanwhile keeps it. The PF_FAIL tmux refuses each
+# run-shell here, and the claim tmux first sets the slot to PF_PID, then refuses.
+mkdir -p "$PF/claim"
+cat > "$PF/claim/tmux" <<PFCEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$PFLOG"
+case "\$*" in *"run-shell -b "*) "$TMUX_REAL" -L "$PFS" set -g "\$PF_SLOT" "\$PF_PID"; echo "pf refused" >&2; exit 1 ;; esac
+exec "$TMUX_REAL" "\$@"
+PFCEOF
+chmod +x "$PF/claim/tmux"
+PFRS="tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: its run-shell did not run: "
+pf_rs() {                     # <tmux dir> <config dir> [env...]: <said>|<state>|<dir option>|<slot>
+    local t=$1 d=$2 k
+    shift 2
+    k=$(printf '%s' "$d" | cksum | cut -d' ' -f1)
+    "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
+    : > "$PFLOG"
+    printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
+        env -u COCKPIT_NO_AUTOSTART "$@" CLAUDE_CONFIG_DIR="$d" TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
+        PF_FAIL='*run-shell -b *' PATH="$t:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
+    printf '%s|%s|%s|%s' "$(grep -cF "$PFRS" "$PFLOG")" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$k")" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_pid_$k")"
+}
+is "#2421: a relay whose run-shell tmux refuses takes back the dir option it published and says why on the client" \
+   "1|needs-input||" "$(pf_rs "$PF/fail" "$PF/r1")"
+PFK2=$(printf '%s' "$PF/r2" | cksum | cut -d' ' -f1)
+"$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1 \; set-option -p -t t @cockpit_cfg "$PF/r2" \; \
+    set -gu @cockpit_poll_pid
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" PF_FAIL='*run-shell -b *' PATH="$PF/fail:$PATH" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>"$PF/rs.err"
+is "#2421: ...and so does a sweep, the default dir's start and the dir's, on stderr" "2|" \
+   "$(grep -c '^cockpit-tui poll: cannot start a poller: its run-shell did not run: ' "$PF/rs.err")|$(
+       "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFK2")"
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_cfg_any \; set-option -pu -t t @cockpit_cfg
+PFK3=$(printf '%s' "$PF/r3" | cksum | cut -d' ' -f1)
+"$TMUX_REAL" -L "$PFS" set -g "@cockpit_poll_dir_$PFK3" "$PF/r3"
+is "#2421: ...a dir option the start found already naming its dir stays" \
+   "1|needs-input|$PF/r3|" "$(pf_rs "$PF/fail" "$PF/r3")"
+PFK4=$(printf '%s' "$PF/r4" | cksum | cut -d' ' -f1)
+is "#2421: ...and one whose slot a poller took before tmux refused stays" \
+   "1|needs-input|$PF/r4|4242" "$(pf_rs "$PF/claim" "$PF/r4" PF_SLOT="@cockpit_poll_pid_$PFK4" PF_PID=4242)"
+"$TMUX_REAL" -L "$PFS" set -gu "@cockpit_poll_dir_$PFK3" \; set -gu "@cockpit_poll_dir_$PFK4" \; \
+    set -gu "@cockpit_poll_pid_$PFK4"
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
@@ -39191,7 +39406,7 @@ is "#2112: ...and one whose dir option read tmux fails the same way, and publish
 pf_relay "$COCKPIT_TUI_BIN" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" CLAUDE_CONFIG_DIR="$PF/c"$'\001'"x" \
     PATH="$PF/rec:$PATH" 2>/dev/null
 is "#2112: a relay from a dir that holds a control character starts the default dir's poller" "1|0" \
-   "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
+   "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN=.*; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
 # agent-state hands the hook the board's path, which lib/tui.sh resolves from the plugin's own
 # folder and does not export: its hook arm exports it, so the relay's start runs that board. The
 # suite exports COCKPIT_TUI_BIN for every row, so this one runs with it unset, and only
@@ -39203,8 +39418,8 @@ printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUD
     >/dev/null 2>&1
 PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
-   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
-unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI PFD pfrc
+   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
+unset -f pf_fail pf99 pf_relay pf_said pf_rs; unset PFB PFP PFKE PFREL PFABI PFD pfrc PFRS PFK2 PFK3 PFK4
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi

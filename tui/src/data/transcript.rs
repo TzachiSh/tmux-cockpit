@@ -1,5 +1,5 @@
 //! The transcript reader: `file`, `doing` and `tail`. Its output is byte-identical to the jq
-//! reader it replaced (Freeze 1, #54). Every failure is `None`. `open_ask` reads the open
+//! reader it replaced (#54). Every failure is `None`. `open_ask` reads the open
 //! AskUserQuestion whole (#1504).
 use crate::ask::model::{self, Ask};
 use serde_json::Value;

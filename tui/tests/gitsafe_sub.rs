@@ -2,7 +2,7 @@
 //! whose gitlinks carry their own config (#428), and the real index it must
 //! never rewrite. Each test makes its own temp repos.
 use cockpit_tui::data::gitsafe::{Stat, copy_index, sweep_stale, tree_stat, tree_stat_with};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -82,7 +82,7 @@ impl Repo {
     }
 
     fn stat(&self) -> Option<(u64, u64, u64, String)> {
-        tree_stat(&self.dir(), &self.0.join(".git").display().to_string())
+        tree_stat(&self.dir(), &self.0.join(".git").display().to_string()).ok()
     }
 
     /// The marker a planted clean filter touches.
@@ -213,8 +213,14 @@ fn stat_writing(tag: &str, write: impl Fn(&Path, &[u8]) -> io::Result<()>) -> Se
         write(p, b)
     };
     let gd = r.0.join(".git").display().to_string();
-    let got = catch_unwind(AssertUnwindSafe(|| tree_stat_with(&r.dir(), &gd, &rec)));
-    (got.unwrap_or(Some((9, 9, 9, "panicked".into()))), seen.take(), r.marker().exists())
+    let got = catch_unwind(AssertUnwindSafe(|| {
+        tree_stat_with(&r.dir(), &gd, cockpit_tui::data::gitsafe::SCAN_WAIT, &rec)
+    }));
+    (
+        got.map(Result::ok).unwrap_or(Some((9, 9, 9, "panicked".into()))),
+        seen.take(),
+        r.marker().exists(),
+    )
 }
 
 fn real_write(p: &Path, b: &[u8]) -> io::Result<()> {
@@ -603,26 +609,62 @@ fn a_file_over_the_cap_stays_off_the_diff_list() {
     assert_eq!(r.stat(), Some((1, 0, 1, "+1 -0  ?1 new".into())));
 }
 
+/// The sharedindex.* names in the repo's .git, sorted.
+fn shared(r: &Repo) -> Vec<OsString> {
+    let mut n: Vec<_> = std::fs::read_dir(r.0.join(".git"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    n.retain(|n| n.to_string_lossy().starts_with("sharedindex."));
+    n.sort();
+    n
+}
+
 /// core.splitIndex in the repo's config and no untracked file: the count runs no
-/// add, so it writes no shared index file into the real .git. With an untracked
-/// file its add on the copy still writes one there (#2388).
+/// add, so it writes no shared index file into the real .git.
 #[test]
 fn a_split_index_repo_with_no_untracked_file_gets_no_shared_index_file() {
     let r = Repo::new("split");
     r.commit("a.txt", "a\n", "first");
     r.git(&["config", "core.splitIndex", "true"]);
     r.write("a.txt", "b\n");
-    let shared = |r: &Repo| {
-        let mut n: Vec<_> = std::fs::read_dir(r.0.join(".git"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        n.retain(|n| n.to_string_lossy().starts_with("sharedindex."));
-        n
-    };
-    assert_eq!(shared(&r), Vec::<std::ffi::OsString>::new(), "the fixture split the index already");
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the fixture split the index already");
     assert_eq!(r.stat(), Some((1, 1, 0, "+1 -1".into())));
-    assert_eq!(shared(&r), Vec::<std::ffi::OsString>::new(), "the count wrote a shared index");
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the count wrote a shared index");
+}
+
+/// core.splitIndex in the repo's config, an index not yet split, and an
+/// untracked file: the add on the index copy writes no shared index file into
+/// the real .git (#2388).
+#[test]
+fn a_split_index_repo_with_an_untracked_file_gets_no_shared_index_file() {
+    let r = Repo::new("split-new");
+    r.commit("a.txt", "a\n", "first");
+    r.git(&["config", "core.splitIndex", "true"]);
+    r.write("a.txt", "b\n");
+    r.write("n.txt", "n\n");
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the fixture split the index already");
+    assert_eq!(r.stat(), Some((1, 1, 1, "+1 -1  ?1 new".into())));
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the count wrote a shared index");
+}
+
+/// A real index split before the scan, then a tracked change and an untracked
+/// file: the count leaves the same shared index files in .git (#2388). One new
+/// entry in a one-file index is past splitIndex.maxPercentChange, so an add that
+/// kept the copy split would write a new one. Names only: git freshens the
+/// shared index's mtime on every read of a split index.
+#[test]
+fn an_index_split_before_the_scan_gets_no_new_shared_index_file() {
+    let r = Repo::new("split-old");
+    r.commit("a.txt", "a\n", "first");
+    r.git(&["config", "core.splitIndex", "true"]);
+    r.git(&["update-index", "--split-index"]);
+    let before = shared(&r);
+    assert_eq!(before.len(), 1, "the fixture never split the index: {before:?}");
+    r.write("a.txt", "b\n");
+    r.write("n.txt", "n\n");
+    assert_eq!(r.stat(), Some((1, 1, 1, "+1 -1  ?1 new".into())));
+    assert_eq!(shared(&r), before, "the count wrote a shared index");
 }
 
 /// `cockpit-tui diffstat` on a one-commit repo with a change, under a git first
@@ -674,4 +716,185 @@ fn a_head_read_that_exits_1_counts_as_no_commit_yet() {
     let (code, out, hits) = diffstat_under_verify("verify1", 1);
     assert_eq!((code, out.is_empty()), (Some(0), false), "{out}");
     assert!(hits.len() == 1 && hits[0].contains("rev-parse --verify -q HEAD"), "{hits:?}");
+}
+
+/// A sleep only the slow-git rows start (#2367). A pid the stand-in writes is
+/// read as that sleep only while its command line holds this, so no row reads or
+/// signals a pid the kernel gave to another process.
+const NAP: &str = "61.2367";
+
+/// A one-commit repo with a change, and a stand-in git first on PATH whose `status`
+/// runs `line` in `bin`'s folder, where it writes pid files of sleeps of [`NAP`];
+/// every other call is the real git's (#2367).
+struct SlowGit {
+    repo: Repo,
+    bin: Repo,
+    tmp: Repo,
+    path: std::ffi::OsString,
+}
+
+impl SlowGit {
+    fn new(tag: &str, line: &str) -> SlowGit {
+        let repo = Repo::new(tag);
+        repo.commit("a.txt", "a\n", "first");
+        repo.write("a.txt", "b\n");
+        let bin = Repo::plain(&format!("{tag}-bin"));
+        let tmp = Repo::plain(&format!("{tag}-tmp"));
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let real = std::env::split_paths(&path).map(|d| d.join("git")).find(|g| g.is_file());
+        let real = real.expect("a git on PATH");
+        let body = format!(
+            "#!/bin/sh\nfor a; do [ \"$a\" = status ] && {{ cd '{}' || exit 1; {line}; exit 1; }}; done\nexec '{}' \"$@\"\n",
+            bin.0.display(),
+            real.display()
+        );
+        let shim = bin.0.join("git");
+        std::fs::write(&shim, body).unwrap();
+        std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let first = std::iter::once(bin.0.clone()).chain(std::env::split_paths(&path));
+        let path = std::env::join_paths(first).unwrap();
+        SlowGit { repo, bin, tmp, path }
+    }
+
+    /// `cockpit-tui diffstat` on the repo, under the stand-in.
+    fn diffstat(&self) -> std::process::Child {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .args(["diffstat", &self.repo.dir()])
+            .env("PATH", &self.path)
+            .env("TMPDIR", &self.tmp.0)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// The pid the stand-in wrote to `name`, waited for up to 10 s.
+    fn pid(&self, name: &str) -> i32 {
+        let t = std::time::Instant::now();
+        loop {
+            let read = std::fs::read_to_string(self.bin.0.join(name)).ok();
+            if let Some(p) = read.and_then(|s| s.trim().parse().ok()) {
+                return p;
+            }
+            assert!(t.elapsed() < Duration::from_secs(10), "the stand-in wrote no {name}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Whether the sleep `pid` is gone within 3 s: no process, a zombie (no command
+    /// line), or one that is no sleep of [`NAP`].
+    fn gone(pid: i32) -> bool {
+        let t = std::time::Instant::now();
+        while Self::nap(pid) {
+            if t.elapsed() > Duration::from_secs(3) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// Waits up to 10 s for `pid` to be a live sleep of [`NAP`]: the stand-in writes its pid
+    /// before its exec, and until then a pid that is still the shell reads as gone.
+    fn became(pid: i32) {
+        let t = std::time::Instant::now();
+        while !Self::nap(pid) {
+            assert!(t.elapsed() < Duration::from_secs(10), "the stand-in {pid} never became the sleep");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Whether `pid` is a live sleep of [`NAP`].
+    fn nap(pid: i32) -> bool {
+        let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        line.windows(NAP.len()).any(|w| w == NAP.as_bytes())
+    }
+}
+
+/// Every sleep the stand-in wrote a pid for and that is still that sleep is
+/// killed, so no row leaves one behind, red or green.
+impl Drop for SlowGit {
+    fn drop(&mut self) {
+        for name in ["pid", "gpid"] {
+            let read = std::fs::read_to_string(self.bin.0.join(name)).ok();
+            if let Some(p) = read.and_then(|s| s.trim().parse::<i32>().ok())
+                && Self::nap(p)
+            {
+                // SAFETY: kill takes two integers and touches no memory; p was just
+                // checked to be this row's sleep
+                unsafe { libc::kill(p, libc::SIGKILL) };
+            }
+        }
+    }
+}
+
+/// `child`, started at `t`, waited for until `limit` past `t`, then killed: its exit
+/// code, stdout, stderr and how long it ran since `t`. A code of None is a child that
+/// outlived `limit`.
+fn waited(mut child: std::process::Child, t: std::time::Instant, limit: Duration) -> (Option<i32>, String, String, Duration) {
+    let code = loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            break st.code();
+        }
+        if t.elapsed() > limit {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let took = t.elapsed();
+    let read = |r: Option<&mut dyn io::Read>| {
+        let mut s = String::new();
+        if let Some(r) = r {
+            r.read_to_string(&mut s).unwrap();
+        }
+        s
+    };
+    let out = read(child.stdout.as_mut().map(|r| r as &mut dyn io::Read));
+    let err = read(child.stderr.as_mut().map(|r| r as &mut dyn io::Read));
+    (code, out, err, took)
+}
+
+/// #2367: a diff count whose git outlives the scan's 20 s is killed with its
+/// process group, a sleep it forked included, and says so: exit 3 and one line on
+/// stderr, never a count.
+#[test]
+fn a_diff_count_past_its_limit_is_killed_with_its_group_and_says_so() {
+    let line = format!("sleep {NAP} & echo $! > gpid; echo $$ > pid; exec sleep {NAP}");
+    let s = SlowGit::new("limit", &line);
+    let t = std::time::Instant::now();
+    let child = s.diffstat();
+    let (pid, gpid) = (s.pid("pid"), s.pid("gpid"));
+    SlowGit::became(pid);
+    SlowGit::became(gpid);
+    let (code, out, err, took) = waited(child, t, Duration::from_secs(45));
+    assert_eq!(code, Some(3), "exit after {took:?}, stderr {err:?}");
+    assert_eq!(
+        (out.as_str(), err.as_str()),
+        ("", "cockpit-tui: diffstat: git timed out after 20 s\n")
+    );
+    assert!(
+        took >= Duration::from_secs(20) && took < Duration::from_secs(30),
+        "it ended after {took:?}"
+    );
+    assert!(SlowGit::gone(pid), "the stand-in git {pid} outlived the kill");
+    assert!(SlowGit::gone(gpid), "the sleep {gpid} it forked outlived the kill");
+}
+
+/// #2367: a diff count ended mid-scan takes its git with it: a SIGKILL to
+/// `cockpit-tui diffstat` leaves no git of its own running. The stand-in waits 0.5 s
+/// between writing its pid and its exec, so a kill before [`SlowGit::became`] would find
+/// the shell, which reads as gone, and pass even where the git outlives the kill.
+#[test]
+fn a_diff_count_killed_mid_scan_leaves_no_git_behind() {
+    let line = format!("echo $$ > pid; sleep 0.5; exec sleep {NAP}");
+    let s = SlowGit::new("orphan", &line);
+    let mut child = s.diffstat();
+    let pid = s.pid("pid");
+    SlowGit::became(pid);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(SlowGit::gone(pid), "the stand-in git {pid} outlived cockpit-tui diffstat");
 }

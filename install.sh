@@ -354,8 +354,9 @@ set*\ @catppuccin_window_current_text\ *)
         esac
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603) and the
         # session's title (#2091). --hooks sets it only where there is none, so the user's own is
-        # kept (#1813). Then no title or usage reaches cockpit, a warn whose fix is the wrap, which
-        # runs the user's own after agent-context, and a wrapped one is ok (#2115).
+        # kept (#1813). sl_state reads only its command, so the row cannot tell whether the user's
+        # own runs agent-context itself (#2430): a warn whose fix, where it does not, is the wrap,
+        # which runs the user's own after agent-context, and a wrapped one is ok (#2115).
         # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
         slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | sl_state')
         case $?:$slst in
@@ -363,8 +364,9 @@ set*\ @catppuccin_window_current_text\ *)
             6:*) row fail statusline "$ch_set $one" 'keep one JSON object in it' ;;
             0:ours) row ok statusline "cockpit's agent-context" ;;
             0:wrapped) row ok statusline "your own, run after cockpit's agent-context" ;;
-            0:theirs) row warn statusline "your own in $ch_set: no title or usage reaches cockpit" \
-                          'install.sh --hooks --wrap-statusline' ;;
+            0:theirs) row warn statusline \
+                          "your own in $ch_set: cockpit cannot tell if it runs agent-context" \
+                          'if not: install.sh --hooks --wrap-statusline' ;;
             0:none) row warn statusline 'not set' 'install.sh --hooks' ;;
             *) row fail statusline "cannot read $ch_set" "jq . $ch_set says why" ;;
         esac
@@ -948,8 +950,9 @@ if [ "$hooks" -eq 1 ]; then
             "$(settings_name "$settings" "$real")" "$bak_note"
     fi
     [ "$sl" != theirs ] || [ "$wrap" -eq 1 ] ||
-        printf 'status    your own statusLine in %s is kept, and no title or usage reaches %s\n' \
-            "$settings" "cockpit: install.sh --hooks --wrap-statusline runs it after cockpit's"
+        printf 'status    your own statusLine in %s is kept, and cockpit cannot tell if it %s\n' \
+            "$settings" \
+            "runs agent-context: if not, install.sh --hooks --wrap-statusline runs it after cockpit's"
     mod_step install
     # After the mod's would-run lines, so a preview still ends on this line.
     [ "$dry" -eq 0 ] || printf 'dry-run: nothing written\n'
