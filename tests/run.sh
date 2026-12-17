@@ -27595,17 +27595,24 @@ is "marked again, already on needs-input" "1 needs-input" \
 av_plain notify
 is "a plain prompt for a state it already holds still unmarks" "" "$(avo @cockpit_agentview)"
 # A Stop's done is sub-reconcile's hook since #2112. Its own part takes the mark in its write, after
-# the hook's read: two tmux invocations. The logging tmux is the hook's alone, by COCKPIT_TMUX. A
-# queued review's spool keeps the review-gate plugin out (#2112), so the count is pane-state's
-# alone, whatever tmux-review would say of the pane's folder: a changed ◆ adds the recount's call.
-av_tm set-option -p -t "$AVP" @cockpit_agentview 1; av_tm set-option -p -t "$AVP" @cockpit_review_spool q
+# the hook's read: two tmux invocations. The pane's claude works in AVWD, no repo, so the review-gate
+# plugin's tmux-review --delta says 1 and the unset ◆ stays unset (#2112). The logging tmux is
+# COCKPIT_TMUX, which tmux-review's own cockpit-tui inherits, so it logs only a call whose parent is
+# the hook: the hook's cost, and not the calls of the tool it runs.
+mkdir -p "$AVREC/hook"
+cat > "$AVREC/hook/tmux" <<SHIMEOF
+#!/bin/sh
+case \$(tr '\0' ' ' < /proc/\$PPID/cmdline) in *" hook "*) printf '%s\036\n' "\$*" >> "$AVLOG" ;; esac
+exec "$TMUX_REAL" "\$@"
+SHIMEOF
+chmod +x "$AVREC/hook/tmux"
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1; av_tm set-option -pu -t "$AVP" @cockpit_review
 : > "$AVLOG"
 printf '{"hook_event_name":"Stop","stop_hook_active":false}\n' \
-    | env TMUX="$AVT" TMUX_PANE="$AVP" COCKPIT_TMUX="$AVREC/tmux" \
+    | env TMUX="$AVT" TMUX_PANE="$AVP" COCKPIT_TMUX="$AVREC/hook/tmux" \
         "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
-is "a Stop's sub-reconcile unmarks the pane, in its two tmux invocations" "|2" \
-   "$(avo @cockpit_agentview)|$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
-av_tm set-option -pu -t "$AVP" @cockpit_review_spool
+is "a Stop that changes no ◆: sub-reconcile unmarks the pane, in its two tmux invocations" "||2" \
+   "$(avo @cockpit_agentview)|$(avo @cockpit_review)|$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 # A SessionEnd is sub-end's hook since #2112, and a clear keeps the folder: the joined read and
 # the one write.
@@ -37649,7 +37656,10 @@ echo "== agent-state: @panestate_since stamps entering needs-input, in the one t
 # transition), cleared on any way out, and it rides the transition's one round-trip.
 if need_tmux "agent-state @panestate_since"; then :; else
 WS="cockpit-since-$$"; SOCKS="$SOCKS $WS"
-"$TMUX_REAL" -L "$WS" -f /dev/null new-session -d -s t -x 80 -y 24 \
+# The pane's claude works in a folder of its own with no repo, so a Stop's tmux-review --delta says
+# 1 and changes no ◆ (#2112).
+WSWD=$(mktmpd)
+"$TMUX_REAL" -L "$WS" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$WSWD" \
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$WS" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 WSP=$("$TMUX_REAL" -L "$WS" list-panes -t t -F '#{pane_id}')
@@ -37701,19 +37711,27 @@ is "#2112: and writes error, a fresh @cockpit_fg and auto mode's clause" "error|
            "$(command grep -c 'account-auto '"$WSP"' limit' "$WSLOG")")"
 # #2112: a Stop through sub-reconcile's hook, from the pane's own session, is the one read and the
 # one write, where agent-state's done made a call beside it. With nothing in flight it writes done
-# with auto mode's clause and no limit. With a shell in flight it writes the held count alone. A
-# queued review's spool keeps the review-gate plugin out, so the count is pane-state's alone: a
-# Stop that changes the ◆ adds the recount's call of its own.
+# with auto mode's clause and no limit. With a shell in flight it writes the held count alone. The
+# logging tmux is COCKPIT_TMUX, which the cockpit-tui that tmux-review --delta runs inherits, so it
+# logs only a call whose parent is the hook: the hook's cost, and not the calls of the tool it runs.
+mkdir -p "$WSD/hook"
+cat > "$WSD/hook/tmux" <<SHIMEOF
+#!/bin/sh
+case \$(tr '\0' ' ' < /proc/\$PPID/cmdline) in
+    *" hook "*) { printf '%s' "\$*" | tr '\n' ' '; printf '\n'; } >> "$WSLOG" ;;
+esac
+exec "$TMUX_REAL" "\$@"
+SHIMEOF
+chmod +x "$WSD/hook/tmux"
 wsstop() { printf '{"session_id":"s1","hook_event_name":"Stop","background_tasks":[%s]}\n' "$1"; }
 wsstop "" > "$WSD/stop.json"; wsstop '{"id":"b1","type":"shell","status":"running"}' > "$WSD/held.json"
 wsg() { "$TMUX_REAL" -L "$WS" display -p -t "$WSP" "$1"; }
 wsrun() {                     # <stop|held>: its calls, then the pane's state, count and auto runs
     local n
     "$TMUX_REAL" -L "$WS" set -p -t "$WSP" @panestate running \; set -pu -t "$WSP" @cockpit_bg \
-        \; set -p -t "$WSP" @cockpit_review_spool q >/dev/null 2>&1
-    # The logging tmux is the hook's alone, by COCKPIT_TMUX.
+        >/dev/null 2>&1
     : > "$WSLOG"
-    TMUX="$SOCKDIR/$WS,0,0" TMUX_PANE="$WSP" COCKPIT_TMUX="$WSD/tmux" \
+    TMUX="$SOCKDIR/$WS,0,0" TMUX_PANE="$WSP" COCKPIT_TMUX="$WSD/hook/tmux" \
         "$DIR/scripts/agent-state" sub-reconcile < "$WSD/$1.json" >/dev/null 2>&1
     n=$(wc -l < "$WSLOG" | tr -d ' ')
     printf '%s|%s|%s|%s' "$n" "$(wsg '#{@panestate}')" "$(wsg '#{@cockpit_bg}')" \
@@ -37721,11 +37739,26 @@ wsrun() {                     # <stop|held>: its calls, then the pane's state, c
 }
 ws_stop=$(wsrun stop)
 ws_held=$(wsrun held)
-is "#2112: a Stop through sub-reconcile's hook costs two tmux invocations and writes done with auto mode's clause" \
-    "2|done||1" "$ws_stop"
+is "#2112: a Stop that changes no ◆ through sub-reconcile's hook costs two tmux invocations and writes done with auto mode's clause" \
+    "2|done||1|" "$ws_stop|$(wsg '#{@cockpit_review}')"
 is "#2112: a held Stop through sub-reconcile's hook costs two and writes its count alone" \
     "2|running|1|0" "$ws_held"
-unset -f wsstop wsg wsrun; unset ws_stop ws_held wsn
+# #2112: a Stop that changes the ◆ costs three: the read, the ◆ and done in one write, then the
+# recount in a call of its own, as two sums' tails in one command pass the 16384 bytes tmux's
+# client takes. This pane's claude works in a repo with an untracked file, so tmux-review --delta
+# says 0.
+WSR=$(mktmpd)
+(cd "$WSR" && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m i &&
+    printf 'x\n' > new) >/dev/null 2>&1
+WSQ=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -c "$WSR" 'exec -a claude bash')
+"$TMUX_REAL" -L "$WS" set -p -t "$WSQ" @panestate running >/dev/null 2>&1
+: > "$WSLOG"
+TMUX="$SOCKDIR/$WS,0,0" TMUX_PANE="$WSQ" COCKPIT_TMUX="$WSD/hook/tmux" \
+    "$DIR/scripts/agent-state" sub-reconcile < "$WSD/stop.json" >/dev/null 2>&1
+is "#2112: a Stop that changes the ◆ through sub-reconcile's hook costs three tmux invocations, the recount its own" \
+    "3|done|pending" "$(wc -l < "$WSLOG" | tr -d ' ')|$(
+        "$TMUX_REAL" -L "$WS" display -p -t "$WSQ" '#{@panestate}|#{@cockpit_review}')"
+unset -f wsstop wsg wsrun; unset ws_stop ws_held wsn WSWD WSR WSQ
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
