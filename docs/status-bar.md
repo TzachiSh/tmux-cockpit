@@ -120,6 +120,8 @@ With `@cockpit_statusbar off`, the plugin still publishes these options:
 | `#{E:@cockpit_where_branch}` | the pane's branch, blank in an ssh pane |
 | `#{E:@cockpit_fleet}` | `▲N ✕N ◆N ✦N`: agents waiting, failed, and unreviewed, and background subagents running (hidden in touch mode), across every session; empty when none |
 
+A format that tmux expands without time, such as `list-panes -F`, shows a HOME that holds `%` as its full path.
+
 Some ranges you can mark with `#[range=control|N]…#[norange]`:
 
 - `control|2` opens the pane's folder in the editor;
