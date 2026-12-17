@@ -187,7 +187,9 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// writes are made (#2112). `start` is when the call began, before its payload read, and `cut` is whether that read
 /// stopped at its bound. The line's `tmux_calls` counts the read, the one call of the pane writes
 /// and the states, each state sent alone, a put back's read and write, and the start's read of its slot, which it is
-/// written before. The calls of a start that runs a poller are not counted.
+/// written before. The calls of a start that runs a poller are not counted, and neither are a
+/// plugin's own reads, as review-gate's label for a new reason ([`crate::data::label_of`]): a
+/// display-message, and the first time in a process the agent list's show-option.
 #[allow(clippy::type_complexity)]
 pub fn sub(
     env: &Env,

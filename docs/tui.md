@@ -3204,7 +3204,8 @@ note.
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
   crate's `src/`. `tmux_calls` is 1 for a call that read `@cockpit_trace` and the switches, and 0
   for one that did not. Since #2112 it also counts each plugin's pane read and each pane write
-  the call makes after its line, with the recount of a changed ◆, which is a call of its own.
+  the call makes after its line, with the recount of a changed ◆, which is a call of its own. A
+  plugin's own reads are not counted, as review-gate's label read for a new reason.
 - `trace/` is a hook folder like the other three: made 0700, its files 0600, and one that is a
   link, another user's or open to others gets no line. The board's `✕ hooks:` note names it too.
   A file past `LOG_CAP`, 1 MiB, moves to its name with `.1` added, by tui.log's rotation
