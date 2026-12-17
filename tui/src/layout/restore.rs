@@ -631,7 +631,7 @@ fn starts_claude(p: &PanePlan) -> bool {
 /// there at its index, so each claims its own live window first; one with no window made stays
 /// out. The fates of the session's windows from `k` on, and the read; `None` when the session is
 /// not there. A read that fails or leaves rows out is the error: nothing takes its place.
-fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Option<(Vec<WindowFate>, Vec<LayoutPane>)>, String> {
+fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Option<Rematched>, String> {
     let session = &windows[k].session;
     let (live, left_out) = w.panes().map_err(|e| format!("the live read after it failed: {e}"))?;
     if left_out > 0 {
@@ -667,6 +667,9 @@ fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Opt
     let from_k = at.iter().zip(fates).filter(|(i, _)| **i >= k).map(|(_, fate)| fate).collect();
     Ok(Some((from_k, live)))
 }
+
+/// What [`rematch`] gives: the fates of the session's windows from `k` on, and the read.
+type Rematched = (Vec<WindowFate>, Vec<LayoutPane>);
 
 /// Whether `now`, the fate the read after tmux refused a window at fate `was` gives, tells
 /// something new of it (#2431): it is there, or to be added at another index, or into a session
