@@ -1208,6 +1208,9 @@ mod tests {
         /// how many times the panes were read
         reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         pub(super) panes: RefCell<Option<Vec<LayoutPane>>>,
+        /// in order, a write whose words start so, and the panes each read after it gives: what
+        /// another client made during a restore (#2431)
+        pub(super) panes_after: RefCell<Vec<(String, Vec<LayoutPane>)>>,
         /// the rows the read left out
         pub(super) left_out: std::cell::Cell<usize>,
         server: RefCell<Option<String>>,
@@ -1261,6 +1264,7 @@ mod tests {
                 homeless: std::cell::Cell::new(false),
                 reads: Default::default(),
                 panes: RefCell::new(Some(vec![shell("s", 0, 0, "/a"), claude("s", 1, 0, "/b"), ssh("t", 0, 0, "/c")])),
+                panes_after: RefCell::new(Vec::new()),
                 left_out: std::cell::Cell::new(0),
                 server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
@@ -1364,6 +1368,11 @@ mod tests {
             }
             self.writes.borrow_mut().push(args.iter().map(|a| a.to_string()).collect());
             let line = args.join(" ");
+            let mut after = self.panes_after.borrow_mut();
+            if after.first().is_some_and(|(p, _)| line.starts_with(p.as_str())) {
+                *self.panes.borrow_mut() = Some(after.remove(0).1);
+            }
+            drop(after);
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Err(said.clone());
             }

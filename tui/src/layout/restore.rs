@@ -457,10 +457,10 @@ fn without(run: &Run) -> String {
 /// Restore `save` into the live server: its plan ([`plan_on`]), then its steps one by one, each
 /// failure on its own pane or window. On a server with no session every saved pane is one to
 /// make, and every saved session comes from new-session (#1957). The steps write to the server
-/// `w` names, whatever the plan read. A session tmux refuses to make is read again
-/// ([`rematch`], #2429): when it is there then, its windows are matched as a live session's and
-/// added with new-window. The report, and the exit code: 0 no pane failed, 3 some did, 4 every
-/// pane to restore did.
+/// `w` names, whatever the plan read. A session or window tmux refuses to make is read again
+/// ([`rematch`], #2429, #2431): when the session is there then, its windows are matched as a
+/// live session's, and a window whose fate the read changed is tried again, once. The report, and
+/// the exit code: 0 no pane failed, 3 some did, 4 every pane to restore did.
 pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32), String> {
     if w.readonly() {
         return Err("COCKPIT_READONLY is set: nothing restored".into());
@@ -479,7 +479,9 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
     let mut made_sessions = BTreeSet::new();
     let of = p.windows.iter().flat_map(|win| &win.panes).filter(|pn| starts_claude(pn)).count();
     let mut starts = Starts { n: 0, of };
-    // by index, as a window whose session tmux refused runs again
+    // the windows tried again after a refusal, each once
+    let mut retried = BTreeSet::new();
+    // by index, as a window tmux refused runs again
     let mut k = 0;
     while k < p.windows.len() {
         let win = &mut p.windows[k];
@@ -490,13 +492,15 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
             }
             Added::Made | Added::NotMade => {}
             Added::Refused { said, made } => {
-                let session = win.session.clone();
-                match rematch(w, &mut p.windows[k..], &session, made[0], &mut starts) {
-                    Ok(true) => {
-                        to_make.remove(&session);
+                let again = if retried.insert(k) { rematch(w, &p.windows, k) } else { Ok(None) };
+                match again {
+                    // a read that gives the fate tmux refused tells nothing new
+                    Ok(Some((fates, live))) if learned(&p.windows[k].fate, &fates[0]) => {
+                        to_make.remove(&p.windows[k].session);
+                        refate(&mut p.windows, k, made[0], fates, &live, &mut starts);
                         continue;
                     }
-                    Ok(false) => fail_made(&mut p.windows[k], &made, said, &mut starts),
+                    Ok(_) => fail_made(&mut p.windows[k], &made, said, &mut starts),
                     Err(why) => fail_made(&mut p.windows[k], &made, format!("{said}, and {why}"), &mut starts),
                 }
             }
@@ -619,50 +623,87 @@ fn starts_claude(p: &PanePlan) -> bool {
     matches!(p.fate, PaneFate::Restore { .. }) && matches!(p.run, Run::Claude { .. })
 }
 
-/// After tmux refused the `new-session` of `session`, whose first window to make is
-/// `windows[0]` and whose pane `first` was announced: the server read again. When the session is
-/// there now, as when another client (tmux-continuum) made it during the restore, its windows
-/// from here on are matched against the read as a live session's are ([`session_fates`]). A
-/// window there now takes [`there_fates`] and its Claudes come off the progress total. A window
-/// to add keeps its panes' fates, and the first loses the notes the refused new-session left.
-/// Whether the session is there. A read that fails or leaves rows out is the error: nothing takes
-/// its place.
-fn rematch(w: &dyn super::World, windows: &mut [WindowPlan], session: &str, first: usize, starts: &mut Starts) -> Result<bool, String> {
+/// After tmux refused the `new-session` or `new-window` that makes `windows[k]`: the server
+/// read again. When its session is there now, as when another client (tmux-continuum) made it,
+/// or a window at the planned index, during the restore, the session's windows are matched
+/// against the read as a live session's are ([`session_fates`]). A window before `k` that this
+/// restore made enters at the index it was made at, and one that was there at its index, so each
+/// claims its own live window first. That is exact for a window tmux names. A window named by
+/// hand matches by its name at the lowest index that holds it, so when another client made one of
+/// that name below it, that one is claimed instead (#2431, case 2). One with no window made stays
+/// out. The fates of the session's windows from `k` on, and the read; `None` when the session is
+/// not there. A read that fails or leaves rows out is the error: nothing takes its place.
+fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Option<Rematched>, String> {
+    let session = &windows[k].session;
     let (live, left_out) = w.panes().map_err(|e| format!("the live read after it failed: {e}"))?;
     if left_out > 0 {
         return Err(format!("the live read after it {}", super::left_out_rows(left_out)));
     }
-    if !live.iter().any(|l| l.session == session) {
-        return Ok(false);
+    if !live.iter().any(|l| l.session == *session) {
+        return Ok(None);
     }
-    // the fields the match reads
-    let saved: Vec<SavedWindow> = windows
+    // the fields the match reads, each window's plan index first
+    let saved: Vec<(usize, SavedWindow)> = windows
         .iter()
-        .filter(|win| win.session == session)
-        .map(|win| SavedWindow {
-            index: win.saved_index,
-            name: win.name.clone(),
-            auto_name: win.auto_name,
-            layout: String::new(),
-            panes: Vec::new(),
+        .enumerate()
+        .filter(|(_, win)| win.session == *session)
+        .filter_map(|(i, win)| {
+            let index = match win.fate {
+                _ if i >= k => win.saved_index,
+                WindowFate::There { index } => index,
+                WindowFate::Add { index, .. } if win.panes.iter().any(|pn| !matches!(pn.fate, PaneFate::Fail(_))) => index,
+                WindowFate::Add { .. } => return None,
+            };
+            let fields = SavedWindow {
+                index,
+                name: win.name.clone(),
+                auto_name: win.auto_name,
+                layout: String::new(),
+                panes: Vec::new(),
+            };
+            Some((i, fields))
         })
         .collect();
+    let (at, saved): (Vec<usize>, Vec<SavedWindow>) = saved.into_iter().unzip();
     let fates = session_fates(session, &saved, &live).map_err(|why| format!("its windows were not matched again: {why}"))?;
+    let from_k = at.iter().zip(fates).filter(|(i, _)| **i >= k).map(|(_, fate)| fate).collect();
+    Ok(Some((from_k, live)))
+}
+
+/// What [`rematch`] gives: the fates of the session's windows from `k` on, and the read.
+type Rematched = (Vec<WindowFate>, Vec<LayoutPane>);
+
+/// Whether `now`, the fate the read after tmux refused a window at fate `was` gives, tells
+/// something new of it (#2431): it is there, or to be added at another index, or into a session
+/// that is there now.
+fn learned(was: &WindowFate, now: &WindowFate) -> bool {
+    let added = |f: &WindowFate| match *f {
+        WindowFate::Add { index, new_session, .. } => Some((index, new_session)),
+        WindowFate::There { .. } => None,
+    };
+    added(was) != added(now)
+}
+
+/// [`rematch`]'s `fates` for the windows from `k` on of the session of `windows[k]`, whose pane
+/// `first` was announced before the refusal. A window there now takes [`there_fates`] against
+/// the read `live`, and its Claudes come off the progress total. A window to add keeps its
+/// panes' fates, and `windows[k]` loses the notes its refused write left.
+fn refate(windows: &mut [WindowPlan], k: usize, first: usize, fates: Vec<WindowFate>, live: &[LayoutPane], starts: &mut Starts) {
     // the pane announced before the refusal is announced again, or not at all
-    if starts_claude(&windows[0].panes[first]) {
+    if starts_claude(&windows[k].panes[first]) {
         starts.n -= 1;
     }
-    // the refused new-session's notes: no step of it ran (#2429)
-    windows[0].notes.clear();
-    for (win, fate) in windows.iter_mut().filter(|win| win.session == session).zip(fates) {
+    // the refused write's notes: no step of it ran (#2429)
+    windows[k].notes.clear();
+    let session = windows[k].session.clone();
+    for (win, fate) in windows[k..].iter_mut().filter(|win| win.session == session).zip(fates) {
         if let WindowFate::There { index } = fate {
             starts.of -= win.panes.iter().filter(|pn| starts_claude(pn)).count();
             win.panes.iter_mut().for_each(|pn| pn.fate = PaneFate::There { missing: None });
-            there_fates(win, index, &live);
+            there_fates(win, index, live);
         }
         win.fate = fate;
     }
-    Ok(true)
 }
 
 /// The panes `made` of `win` fail with `why` before their window is made: the first, whose
@@ -744,8 +785,8 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
 enum Added {
     Made,
     NotMade,
-    /// tmux refused the `new-session` that makes its session, in these words. No pane of `made`,
-    /// the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
+    /// tmux refused the `new-session` or `new-window` that makes it, in these words. No pane of
+    /// `made`, the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
     Refused {
         said: String,
         made: Vec<usize>,
@@ -821,11 +862,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         announce(w, win, first, starts);
         let made_window = match write(w, &args) {
             Ok(out) => out,
-            Err(said) if new_session => return Added::Refused { said, made },
-            Err(said) => {
-                fail_made(win, &made, said, starts);
-                return Added::NotMade;
-            }
+            Err(said) => return Added::Refused { said, made },
         };
         let ids: Vec<&str> = made_window.split_whitespace().collect();
         let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
@@ -1935,7 +1972,247 @@ mod tests {
             "{:?}",
             writes(&w)
         );
+        // the read after the refusal gives the same index: nothing new, so no second try (#2431)
+        assert_eq!(new_windows(&w), ["=s:1", "=s:2"]);
         assert_eq!(code, 3);
+    }
+
+    /// The targets of a restore's `new-window` writes, in order.
+    fn new_windows(w: &Fake) -> Vec<String> {
+        writes(w)
+            .into_iter()
+            .filter(|a| a[0] == "new-window")
+            .map(|a| a[3].clone())
+            .collect()
+    }
+
+    /// #2431: tmux refuses a `new-window` at the planned index, as another client
+    /// (tmux-continuum) made a window there during the restore. The server is read again, and
+    /// the saved window, which tmux names, matches the window at its index.
+    #[test]
+    fn a_window_made_at_its_index_during_the_restore_is_matched_again() {
+        let (_t, w, r) = rig("newwinthere", &[]);
+        let a = format!("{r}/a");
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "x", true)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:1".into(), "create window failed: index 1 in use".into()));
+        w.panes_after.borrow_mut().push((
+            "new-window -d -t =s:1".into(),
+            vec![live("s", 0, "x", true), live("s", 1, "bash", true)],
+        ));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+            { "index": 1, "name": "w1", "auto_name": true, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.as_str(), code),
+            (
+                "s:1.0  already there\nrestored 0 of 1 panes, 1 already there or running, 0 failed\n",
+                0
+            )
+        );
+        assert_eq!(new_windows(&w), ["=s:1"]);
+    }
+
+    /// #2431: the read after a refused `new-window` is matched with the windows this restore
+    /// made. Two saved windows are named `api` by hand: the first is made at 1, and another
+    /// client makes an `api` at 2 before the second's `new-window`. The first claims the window
+    /// it made, so the second matches the one at 2, where its Claude runs.
+    #[test]
+    fn a_window_this_restore_made_is_not_matched_again() {
+        let (_t, w, r) = rig("newwinours", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "x", true)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:2".into(), "create window failed: index 2 in use".into()));
+        let theirs = LayoutPane {
+            claude_session: Some(ID.into()),
+            ..live("s", 2, "api", false)
+        };
+        w.panes_after.borrow_mut().push((
+            "new-window -d -t =s:2".into(),
+            vec![live("s", 0, "x", true), live("s", 1, "api", false), theirs],
+        ));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 1, "name": "api", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] },
+                { "index": 2, "name": "api", "auto_name": false, "layout": LAY0, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report, code),
+            (
+                format!(
+                    "s:1.0  restored: shell in {a}\n\
+                     s:2.0  already there\n\
+                     restored 1 of 2 panes, 1 already there or running, 0 failed\n"
+                ),
+                0
+            )
+        );
+        assert_eq!(new_windows(&w), ["=s:1", "=s:2"]);
+    }
+
+    /// #2431: a window this restore made enters the match at the index it was made at, not its
+    /// saved one. `api` is made at 2, as `y` holds 1, so the automatic window saved at 2 is made
+    /// at 3, and the one saved at 3 is planned at 4, where another client makes a window first.
+    /// The window at 3 is the restore's own, so the one saved at 3 goes to the first free index.
+    #[test]
+    fn a_made_window_enters_the_match_at_the_index_it_was_made_at() {
+        let (_t, w, r) = rig("newwinmoved", &[]);
+        let a = format!("{r}/a");
+        *w.panes.borrow_mut() = Some(vec![live("s", 1, "y", false)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:4".into(), "create window failed: index 4 in use".into()));
+        w.panes_after.borrow_mut().push((
+            "new-window -d -t =s:4".into(),
+            vec![
+                live("s", 1, "y", false),
+                live("s", 2, "api", false),
+                live("s", 3, "bash", true),
+                live("s", 4, "zsh", true),
+            ],
+        ));
+        let shell_in = |index: u32, name: &str, auto_name: bool| json!({ "index": index, "name": name, "auto_name": auto_name, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] });
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [shell_in(1, "api", false), shell_in(2, "w2", true), shell_in(3, "w3", true)] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report, code),
+            (
+                format!(
+                    "s:1.0  restored: shell in {a}\n\
+                     s:2.0  restored: shell in {a}\n\
+                     s:3.0  restored: shell in {a}\n\
+                     s:1    added at 2: index 1 held by \"y\"\n\
+                     s:2    added at 3: index 2 held by \"api\", a window of this save\n\
+                     s:3    added at 5: index 3 held by \"bash\"\n\
+                     restored 3 of 3 panes, 0 already there or running, 0 failed\n"
+                ),
+                0
+            )
+        );
+        assert_eq!(new_windows(&w), ["=s:2", "=s:3", "=s:4", "=s:5"]);
+    }
+
+    /// #2431: a window is tried again once. Each read after a refusal shows a window at the
+    /// index the restore wanted, as when another client keeps taking indexes as fast as the
+    /// restore reads them: the second refusal fails the window with tmux's words.
+    #[test]
+    fn a_window_refused_twice_fails_with_the_second_refusal() {
+        let (_t, w, r) = rig("newwintwice", &[]);
+        let a = format!("{r}/a");
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "x", true)]);
+        for i in 1..=3 {
+            w.fail_on.borrow_mut().push((
+                format!("new-window -d -t =s:{i}"),
+                format!("create window failed: index {i} in use"),
+            ));
+        }
+        w.panes_after.borrow_mut().extend([
+            (
+                "new-window -d -t =s:1".to_string(),
+                vec![live("s", 0, "x", true), live("s", 1, "bash", true)],
+            ),
+            (
+                "new-window -d -t =s:2".to_string(),
+                vec![live("s", 0, "x", true), live("s", 1, "bash", true), live("s", 2, "zsh", true)],
+            ),
+        ]);
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+            { "index": 1, "name": "api", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.as_str(), code),
+            (
+                "s:1.0  failed: tmux: create window failed: index 2 in use (shell)\n\
+                 s:1    failed: no pane restored\n\
+                 restored 0 of 1 panes, 0 already there or running, 1 failed\n",
+                4
+            )
+        );
+        assert_eq!(new_windows(&w), ["=s:1", "=s:2"]);
+    }
+
+    /// #2431, proof for rematch's arms: a window that was there before the refused one enters
+    /// the match at its live index. `api` is there at 1, so the second `api` is planned at 2,
+    /// where another client makes an `api` that runs its Claude first. The window at 1 keeps its
+    /// own live window, so the second matches the one at 2.
+    #[test]
+    fn a_window_that_was_there_keeps_its_live_window_in_the_match() {
+        let (_t, w, r) = rig("newwinkept", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        *w.panes.borrow_mut() = Some(vec![live("s", 1, "api", false)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:2".into(), "create window failed: index 2 in use".into()));
+        let theirs = LayoutPane {
+            claude_session: Some(ID.into()),
+            ..live("s", 2, "api", false)
+        };
+        w.panes_after
+            .borrow_mut()
+            .push(("new-window -d -t =s:2".into(), vec![live("s", 1, "api", false), theirs]));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 1, "name": "api", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] },
+                { "index": 2, "name": "api", "auto_name": false, "layout": LAY0, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.as_str(), code),
+            (
+                "s:1.0  already there\n\
+                 s:2.0  already there\n\
+                 restored 0 of 2 panes, 2 already there or running, 0 failed\n",
+                0
+            )
+        );
+        assert_eq!(new_windows(&w), ["=s:2"]);
+    }
+
+    /// #2431, proof for rematch's arms: a window before the refused one with no pane made stays
+    /// out of the match. The first `api` fails, as it saved no session id, so no window of it is
+    /// made. The second is planned at 2, where another client makes an `api` first: the second
+    /// matches it.
+    #[test]
+    fn a_window_with_no_pane_made_stays_out_of_the_match() {
+        let (_t, w, r) = rig("newwinout", &[]);
+        let (a, acct) = (format!("{r}/a"), format!("{r}/acct"));
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "x", true)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:2".into(), "create window failed: index 2 in use".into()));
+        w.panes_after.borrow_mut().push((
+            "new-window -d -t =s:2".into(),
+            vec![live("s", 0, "x", true), live("s", 2, "api", false)],
+        ));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 1, "name": "api", "auto_name": false, "layout": LAY0, "panes": [
+                    pane_json(0, Some(&a), "", claude_run(None, Some(&acct), Some(&a))) ] },
+                { "index": 2, "name": "api", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(report.lines().nth(1), Some("s:2.0  already there"), "{report}");
+        assert_eq!(new_windows(&w), ["=s:2"]);
+        // the first window's pane failed, and none was restored
+        assert_eq!(code, 4);
     }
 
     /// tmux reads `-s` and `-n` as formats, as it does `-c`: `#Sales` would come back as `ales`,

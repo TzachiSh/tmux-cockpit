@@ -5551,11 +5551,14 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
   window name and every folder go through `fesc`: a window named `#Sales` would come back as
   `ales`, and a `#(…)` in a name would run. `fesc` also escapes a trailing `;`, which tmux
-  would read as the end of the command (#1795). A `new-session` tmux refuses is followed by a
-  read of the server (#2429): when the session is there then, as when tmux-continuum made it
-  during the restore, its windows are matched as a live session's are and added with
-  `new-window`, and else its panes fail with tmux's words. When that read fails or leaves rows
-  out, a pane's line adds the read's error to tmux's words.
+  would read as the end of the command (#1795). A `new-session` or `new-window` tmux refuses
+  is followed by a read of the server (#2429, #2431): when the session is there then, as when
+  tmux-continuum made it, or a window at the planned index, during the restore, its windows are
+  matched as a live session's are, each window this restore made at the index it was made at.
+  The refused window is tried again once, and only when the read changed its fate: it is there
+  now, or is added at another index or into the session that is there now. Else its panes fail
+  with tmux's words. When that read fails or leaves rows out, a pane's line adds the read's error
+  to tmux's words.
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or
@@ -5673,7 +5676,9 @@ the board's `L` in the board's own popup.
   `tmux-resurrect is loaded · drop it and tmux-continuum from tmux.conf`. That is the short
   form of the advice the doctor and `tm -r` give in full, the script's `RESURRECT_FIX`: the
   header is one row, and each line fits it whole at 80 columns. The rule stays in the script;
-  the launcher passes its answer.
+  the launcher passes its answer. A window named by hand that tmux-continuum makes at another
+  index during a restore is made twice: no write of the restore fails, so it does not read the
+  server again (#2431).
 - **Exit codes.** 0 with the action written, 1 cancelled, 2 a bad argument, no terminal or
   saves that cannot be listed, 3 an action that could not be written.
 
