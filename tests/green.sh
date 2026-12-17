@@ -43,8 +43,8 @@ tracked() {
     local f
     # tui/ too, since the suite runs the binary built from it (#199). And every
     # other file a block reads by path: docs/tui.md, docs/board.md, docs/panel.md,
-    # docs/layouts.md, docs/reference.md, docs/install.md, docs/troubleshooting.md,
-    # docs/how-it-works.md, the Makefile,
+    # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
+    # docs/troubleshooting.md, docs/how-it-works.md, the Makefile,
     # all of tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig: the #1173 block
     # reads gate.sh and its helpers. The #1420 block reads the marketplace and the mod's
     # plugin.json, the #1423 block its tsconfig.json.
@@ -58,7 +58,8 @@ tracked() {
     # examples/full.tmux.conf has the line docs/configuration.md gives (#1814).
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore dist-workspace.toml \
-               docs/tui.md docs/board.md docs/panel.md docs/layouts.md docs/reference.md \
+               docs/tui.md docs/board.md docs/panel.md docs/layouts.md \
+               docs/reference/options.md docs/reference/cli.md \
                docs/install.md docs/troubleshooting.md docs/how-it-works.md \
                docs/configuration.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
