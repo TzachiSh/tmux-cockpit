@@ -795,6 +795,16 @@ impl SlowGit {
         true
     }
 
+    /// Waits up to 10 s for `pid` to be a live sleep of [`NAP`]: the stand-in writes its pid
+    /// before its exec, and until then a pid that is still the shell reads as gone.
+    fn became(pid: i32) {
+        let t = std::time::Instant::now();
+        while !Self::nap(pid) {
+            assert!(t.elapsed() < Duration::from_secs(10), "the stand-in {pid} never became the sleep");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Whether `pid` is a live sleep of [`NAP`].
     fn nap(pid: i32) -> bool {
         let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
@@ -857,6 +867,8 @@ fn a_diff_count_past_its_limit_is_killed_with_its_group_and_says_so() {
     let t = std::time::Instant::now();
     let child = s.diffstat();
     let (pid, gpid) = (s.pid("pid"), s.pid("gpid"));
+    SlowGit::became(pid);
+    SlowGit::became(gpid);
     let (code, out, err, took) = waited(child, t, Duration::from_secs(45));
     assert_eq!(code, Some(3), "exit after {took:?}, stderr {err:?}");
     assert_eq!(
@@ -872,13 +884,16 @@ fn a_diff_count_past_its_limit_is_killed_with_its_group_and_says_so() {
 }
 
 /// #2367: a diff count ended mid-scan takes its git with it: a SIGKILL to
-/// `cockpit-tui diffstat` leaves no git of its own running.
+/// `cockpit-tui diffstat` leaves no git of its own running. The stand-in waits 0.5 s
+/// between writing its pid and its exec, so a kill before [`SlowGit::became`] would find
+/// the shell, which reads as gone, and pass even where the git outlives the kill.
 #[test]
 fn a_diff_count_killed_mid_scan_leaves_no_git_behind() {
-    let line = format!("echo $$ > pid; exec sleep {NAP}");
+    let line = format!("echo $$ > pid; sleep 0.5; exec sleep {NAP}");
     let s = SlowGit::new("orphan", &line);
     let mut child = s.diffstat();
     let pid = s.pid("pid");
+    SlowGit::became(pid);
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(SlowGit::gone(pid), "the stand-in git {pid} outlived cockpit-tui diffstat");
