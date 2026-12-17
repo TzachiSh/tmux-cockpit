@@ -1,4 +1,4 @@
-//! tmux and transcript reads. The frozen contract (#61) is "The freeze" in docs/tui.md.
+//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/tui.md.
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;

@@ -1048,8 +1048,9 @@ reading closes the account and the kept one did not, both read as `cockpit-tui a
 them (`Said::closed`), and `@cockpit_switch` is `auto`, it has tmux run
 `agent-state account-auto-all <account>` through `run-shell -b` under
 `if-shell -F -t %N '#{@cockpit_state_cmd}'`, so a server cockpit.tmux has not loaded, with no
-`@cockpit_state_cmd`, starts nothing. A turn's end runs
-`account-auto` the same way (#1604). `account-auto-all` runs `cockpit-tui accounts auto-all`, which takes each pane the
+`@cockpit_state_cmd`, starts nothing. A turn's end runs `account-auto` under its own test,
+which the turn end's trigger below gives (#1604). `account-auto-all` runs
+`cockpit-tui accounts auto-all`, which takes each pane the
 board names the account for through the per-pane move. A first reading, with nothing kept before
 it, counts as an edge when it closes the account. agent-context runs `acct-note` each time the
 reading moves: its minute stamp, a share or a reset. The edge costs one tmux read of
