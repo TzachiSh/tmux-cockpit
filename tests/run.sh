@@ -27595,14 +27595,17 @@ is "marked again, already on needs-input" "1 needs-input" \
 av_plain notify
 is "a plain prompt for a state it already holds still unmarks" "" "$(avo @cockpit_agentview)"
 # A Stop's done is sub-reconcile's hook since #2112. Its own part takes the mark in its write, after
-# the hook's read: two tmux invocations. The logging tmux is the hook's alone, by COCKPIT_TMUX: the
-# tmux-review --delta its review-gate plugin runs (#2112) makes calls of its own, through PATH.
-av_tm set-option -p -t "$AVP" @cockpit_agentview 1; : > "$AVLOG"
+# the hook's read: two tmux invocations. The logging tmux is the hook's alone, by COCKPIT_TMUX. A
+# queued review's spool keeps the review-gate plugin out (#2112), so the count is pane-state's
+# alone, whatever tmux-review would say of the pane's folder: a changed ◆ adds the recount's call.
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1; av_tm set-option -p -t "$AVP" @cockpit_review_spool q
+: > "$AVLOG"
 printf '{"hook_event_name":"Stop","stop_hook_active":false}\n' \
     | env TMUX="$AVT" TMUX_PANE="$AVP" COCKPIT_TMUX="$AVREC/tmux" \
         "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
 is "a Stop's sub-reconcile unmarks the pane, in its two tmux invocations" "|2" \
    "$(avo @cockpit_agentview)|$(tr -cd '\036' < "$AVLOG" | wc -c | tr -d ' ')"
+av_tm set-option -pu -t "$AVP" @cockpit_review_spool
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 # A SessionEnd is sub-end's hook since #2112, and a clear keeps the folder: the joined read and
 # the one write.
@@ -37698,16 +37701,17 @@ is "#2112: and writes error, a fresh @cockpit_fg and auto mode's clause" "error|
            "$(command grep -c 'account-auto '"$WSP"' limit' "$WSLOG")")"
 # #2112: a Stop through sub-reconcile's hook, from the pane's own session, is the one read and the
 # one write, where agent-state's done made a call beside it. With nothing in flight it writes done
-# with auto mode's clause and no limit. With a shell in flight it writes the held count alone.
+# with auto mode's clause and no limit. With a shell in flight it writes the held count alone. A
+# queued review's spool keeps the review-gate plugin out, so the count is pane-state's alone: a
+# Stop that changes the ◆ adds the recount's call of its own.
 wsstop() { printf '{"session_id":"s1","hook_event_name":"Stop","background_tasks":[%s]}\n' "$1"; }
 wsstop "" > "$WSD/stop.json"; wsstop '{"id":"b1","type":"shell","status":"running"}' > "$WSD/held.json"
 wsg() { "$TMUX_REAL" -L "$WS" display -p -t "$WSP" "$1"; }
 wsrun() {                     # <stop|held>: its calls, then the pane's state, count and auto runs
     local n
     "$TMUX_REAL" -L "$WS" set -p -t "$WSP" @panestate running \; set -pu -t "$WSP" @cockpit_bg \
-        >/dev/null 2>&1
-    # The logging tmux is the hook's alone, by COCKPIT_TMUX: the tmux-review --delta its
-    # review-gate plugin runs on an unheld Stop (#2112) makes calls of its own, through PATH.
+        \; set -p -t "$WSP" @cockpit_review_spool q >/dev/null 2>&1
+    # The logging tmux is the hook's alone, by COCKPIT_TMUX.
     : > "$WSLOG"
     TMUX="$SOCKDIR/$WS,0,0" TMUX_PANE="$WSP" COCKPIT_TMUX="$WSD/tmux" \
         "$DIR/scripts/agent-state" sub-reconcile < "$WSD/$1.json" >/dev/null 2>&1

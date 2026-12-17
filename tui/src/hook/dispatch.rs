@@ -15,6 +15,7 @@ use super::event::HookEvent;
 use super::plan::{Dir, Op};
 use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
+use crate::panestate::alone;
 use std::time::{Duration, Instant};
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
@@ -167,7 +168,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// mode asks for ([`trace::op`]) are made in the hook's folders ([`super::apply`]), and at
 /// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes and the
 /// states the grants kept, in plugin order, the one that owns it with the pane's own part, as the
-/// pane is the hook's own, go in one tmux call ([`crate::panestate::send_with`], #2398, #2112), then
+/// pane is the hook's own, go in one tmux call, and a state sent alone, the recount, in a call of its
+/// own after it ([`crate::panestate::send_with`], #2398, #2112), then
 /// at SessionEnd the folder the session
 /// found comes back ([`put_back`]), and after the agent view's relay that marks the pane the
 /// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174), and a call tmux
@@ -184,7 +186,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// state's. Last, what a plugin whose pane writes were kept says is the verb's error, once those
 /// writes are made (#2112). `start` is when the call began, before its payload read, and `cut` is whether that read
 /// stopped at its bound. The line's `tmux_calls` counts the read, the one call of the pane writes
-/// and the state, a put back's read and write, and the start's read of its slot, which it is
+/// and the states, each state sent alone, a put back's read and write, and the start's read of its slot, which it is
 /// written before. The calls of a start that runs a poller are not counted.
 #[allow(clippy::type_complexity)]
 pub fn sub(
@@ -235,6 +237,8 @@ pub fn sub(
         && !crate::poll::no_autostart();
     let mut wake = None;
     if let Some(root) = env.root() {
+        // the states sent each in a call of its own, after the first (crate::panestate::send_with)
+        let lone = cx.pane.map_or(0, |_| r.state.iter().filter(|s| alone(s)).count());
         let call = Call {
             ev,
             pane: env.pane(),
@@ -242,7 +246,8 @@ pub fn sub(
             cut,
             us: trace::micros(start.elapsed()),
             tmux_calls: tmux_calls
-                .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || !r.state.is_empty())))
+                .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.len() > lone)))
+                .saturating_add(u32::try_from(lone).unwrap_or(u32::MAX))
                 .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable)))
                 .saturating_add(u32::from(relay)),
         };

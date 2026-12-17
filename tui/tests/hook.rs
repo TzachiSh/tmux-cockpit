@@ -2753,7 +2753,8 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
-    assert_eq!(calls.matches("show-options -gq").count(), 6, "the one read: {calls}");
+    // @cockpit_trace, then one switch for each of the 6 plugins in plugins::ALL (tui/src/hook/plugins.rs)
+    assert_eq!(calls.matches("show-options -gq").count(), 7, "the one read: {calls}");
     assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "{calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
@@ -3741,6 +3742,21 @@ fn a_stop_through_sub_reconcile_writes_done_or_its_counts_in_one_call() {
 /// stand-in in COCKPIT_TMUX_REVIEW that runs `delta`, a shell body. With none the variable is
 /// unset. It gives the exit, stderr, the calls logged and whether the stand-in ran.
 fn reviewed(name: &str, tasks: &str, review: &str, delta: Option<&str>) -> (Option<i32>, String, String, bool) {
+    let (code, err, calls, ran, _) = reviewed_with(name, tasks, review, delta, "", false);
+    (code, err, calls, ran)
+}
+
+/// [`reviewed`] with `@cockpit_trace` `trace` and, under `refuse`, each write call refused
+/// ([`stated`]), and the one trace line too.
+#[allow(clippy::type_complexity)]
+fn reviewed_with(
+    name: &str,
+    tasks: &str,
+    review: &str,
+    delta: Option<&str>,
+    trace: &str,
+    refuse: bool,
+) -> (Option<i32>, String, String, bool, Option<serde_json::Value>) {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
@@ -3754,16 +3770,19 @@ fn reviewed(name: &str, tasks: &str, review: &str, delta: Option<&str>) -> (Opti
     if delta.is_some() {
         more.push(("COCKPIT_TMUX_REVIEW", path.as_str()));
     }
-    let (code, err, calls, _, _, _) = stated_with(name, "sub-reconcile", &p, Some("%5"), "", "", "", false, &more);
-    (code, err, calls, ran.exists())
+    let (code, err, calls, line, _, _) = stated_with(name, "sub-reconcile", &p, Some("%5"), trace, "", "", refuse, &more);
+    (code, err, calls, ran.exists(), line)
 }
 
 /// #2112, #315, #944, #960: the review-gate plugin keeps the ◆ at a Stop under `sub-reconcile`,
-/// in its one call after the one read. A dirty tree sets it, then done, then the recount, in plugin
-/// order. A clean tree with the mark unsets it the same way. No change writes done alone. A held
-/// Stop and one with a queued review run no tmux-review and write no mark.
+/// after the one read. A dirty tree sets it, then done, in plugin order in one call, and the
+/// recount follows in a call of its own, as two sums' tails in one command pass the 16384 bytes
+/// tmux's client takes. The trace line counts the three calls. A clean tree with the mark unsets it
+/// the same way. No change writes done alone. A held Stop and one with a queued review run no
+/// tmux-review and write no mark. When tmux refuses the first call, the verb fails with its words
+/// and sends no recount.
 #[test]
-fn a_stop_writes_the_mark_then_done_then_the_recount_in_one_call() {
+fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     use cockpit_tui::panestate::{Req, recount_call, request_call};
     let recount = recount_call("%5").join(" ");
     let one = |calls: &str| -> String {
@@ -3771,17 +3790,30 @@ fn a_stop_writes_the_mark_then_done_then_the_recount_in_one_call() {
         assert_eq!((lines.len(), lines[0]), (2, "show-options"), "{calls}");
         lines[1].to_string()
     };
-    let (code, err, calls, ran) = reviewed("rg-dirty", "", "\u{1f}\u{1f}\u{1f}1", Some("exit 0"));
+    let two = |calls: &str| -> (String, String) {
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!((lines.len(), lines[0]), (3, "show-options"), "{calls}");
+        (lines[1].to_string(), lines[2].to_string())
+    };
+    let (code, err, calls, ran, line) = reviewed_with("rg-dirty", "", "\u{1f}\u{1f}\u{1f}1", Some("exit 0"), "on", false);
     assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
     let done = own_state(&calls, Req::Stopped);
     assert_eq!(
-        one(&calls),
-        format!("set-option -p -t %5 @cockpit_review pending ; {done} ; {recount}")
+        two(&calls),
+        (format!("set-option -p -t %5 @cockpit_review pending ; {done}"), recount.clone())
     );
+    assert_eq!(line.expect("a trace line")["tmux_calls"], serde_json::json!(3));
     let (code, err, calls, _) = reviewed("rg-clean", "", "pending\u{1f}\u{1f}\u{1f}1", Some("exit 1"));
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let done = own_state(&calls, Req::Stopped);
-    assert_eq!(one(&calls), format!("set-option -pu -t %5 @cockpit_review ; {done} ; {recount}"));
+    assert_eq!(two(&calls), (format!("set-option -pu -t %5 @cockpit_review ; {done}"), recount));
+    let (code, err, calls, ran, _) = reviewed_with("rg-refused", "", "\u{1f}\u{1f}\u{1f}1", Some("exit 0"), "", true);
+    assert_eq!(
+        (code, err.as_str(), ran),
+        (Some(1), "cockpit-tui: hook: tmux refused the call: refused here\n", true)
+    );
+    let done = own_state(&calls, Req::Stopped);
+    assert_eq!(one(&calls), format!("set-option -p -t %5 @cockpit_review pending ; {done}"));
     let (code, _, calls, _) = reviewed("rg-same", "", "pending\u{1f}\u{1f}\u{1f}1", Some("exit 0"));
     assert_eq!((code, one(&calls)), (Some(0), own_state(&calls, Req::Stopped)));
     let shell = r#"{"id":"b1","type":"shell","status":"running"}"#;

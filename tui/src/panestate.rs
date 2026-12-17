@@ -925,11 +925,14 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
-/// `pane`, in their order, as one tmux call (#2398, #2112), sent as [`send`] sends a request. With
+/// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
+/// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
 /// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
 /// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there, so a pane gone since
-/// the event is said once and gets no state. Nothing to send makes no call.
+/// the event is said once and gets no state. Nothing to send makes no call. When the first call
+/// fails, its words are the error, and no state sent alone is sent.
 pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<(), String> {
+    let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(alone);
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
         if !argv.is_empty() {
@@ -947,9 +950,22 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
         }
         argv.extend(call);
     }
-    if argv.is_empty() {
-        return Ok(());
+    if !argv.is_empty() {
+        sent(&argv)?;
     }
+    lone.into_iter().try_for_each(|r| sent(&request_call(pane, r, now)))
+}
+
+/// Whether the state `r` goes as a tmux call of its own after the dispatch's first ([`send_with`]):
+/// [`Req::Recount`] (#2112). Its call ends in [`tail`], as every state's call does, and two tails
+/// in one command pass the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`). It only reads what
+/// the first call wrote, so it comes after it.
+pub fn alone(r: &Req) -> bool {
+    matches!(r, Req::Recount)
+}
+
+/// One tmux call of [`send_with`]'s, with tmux's words when it refuses it or does not answer.
+fn sent(argv: &[String]) -> Result<(), String> {
     tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|_| ())
         .map_err(|e| format!("tmux refused the call: {e}"))

@@ -128,7 +128,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// What a plugin hands back for one event: the writes it plans in the hook's folders, the tmux
 /// calls it plans on the pane's options, each an argv, whether it asks the board's wake, the
 /// state it writes on the hook's pane, which the dispatcher sends as one guarded call after the
-/// pane writes, in their one tmux call ([`crate::panestate::send_with`], #2112), and what it says
+/// pane writes, in their one tmux call, or in a call of its own after that one for a state sent
+/// alone ([`crate::panestate::send_with`], [`crate::panestate::alone`], #2112), and what it says
 /// with its pane writes, which the verb fails with once they are made (#2112). What it says rides
 /// with its pane writes: dropped with them, it is not said.
 #[derive(Default)]

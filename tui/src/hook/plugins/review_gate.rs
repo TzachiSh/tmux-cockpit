@@ -7,9 +7,10 @@
 //! pending, 1 a clean tree or one only other live sessions changed, no mark, and any other answer
 //! leaves the mark and names why in `@cockpit_review_err` ([`of_exit`]). A changed mark is a pane
 //! write and [`Req::Recount`], so the window's, the session's and the fleet's sums count it,
-//! whatever the pane-state plugin plans: after its done, the recount repeats done's tail. A changed
-//! reason is written only after a whole read, as a #707 cut empties it, and a new one is said, the
-//! pane named by its label, as the verb's error after the writes (#960, #1312, #1407).
+//! whatever the pane-state plugin plans: after its done, the recount repeats done's tail. The
+//! recount is a tmux call of its own after the dispatch's first ([`crate::panestate::alone`]). A
+//! changed reason is written only after a whole read, as a #707 cut empties it, and a new one is
+//! said, the pane named by its label, as the verb's error after the writes (#960, #1312, #1407).
 use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs;
