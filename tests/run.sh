@@ -22040,8 +22040,8 @@ echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
 # every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md,
 # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
-# docs/troubleshooting.md, docs/how-it-works.md and docs/reference/states.md is one some code
-# answers to.
+# docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md and docs/accounts.md
+# is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
@@ -22051,9 +22051,10 @@ if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
     || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/layouts.md" ] \
     || [ ! -f "$DIR/docs/reference/options.md" ] || [ ! -f "$DIR/docs/reference/cli.md" ] \
     || [ ! -f "$DIR/docs/install.md" ] || [ ! -f "$DIR/docs/reference/states.md" ] \
-    || [ ! -f "$DIR/docs/troubleshooting.md" ] || [ ! -f "$DIR/docs/how-it-works.md" ]; then
-    bad "docs/{tui,board,panel,layouts,reference/{options,cli,states},install,troubleshooting,how-it-works}.md exist" \
-        "ten files" "missing"
+    || [ ! -f "$DIR/docs/troubleshooting.md" ] || [ ! -f "$DIR/docs/how-it-works.md" ] \
+    || [ ! -f "$DIR/docs/accounts.md" ]; then
+    bad "the eleven docs pages exist" \
+        "eleven files" "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -22065,8 +22066,8 @@ else
         "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
         "$DIR/docs/reference/options.md" "$DIR/docs/reference/cli.md" "$DIR/docs/install.md" \
         "$DIR/docs/troubleshooting.md" "$DIR/docs/how-it-works.md" \
-        "$DIR/docs/reference/states.md" | sort -u)"
-    is "the ten docs pages: option and env names real or frozen" \
+        "$DIR/docs/reference/states.md" "$DIR/docs/accounts.md" | sort -u)"
+    is "the eleven docs pages: option and env names real or frozen" \
        "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
@@ -25914,8 +25915,9 @@ printf '%s\n' '#!/bin/sh' '[ "$*" = "auth status" ] || exit 1' \
     'echo "{\"authMethod\":\"claude.ai\"}"' > "$ykd/zzclaude"
 chmod +x "$ykp/tpm/tpm" "$ykp/tmux-yank/yank.tmux" "$ykd/zzclaude"
 ykl=$(sed -n '/^bind-key y /p' "$DIR/examples/full.tmux.conf")
-is "examples/full.tmux.conf has a prefix y line, the one docs/configuration.md gives (#1814)" "1" \
-   "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/configuration.md")"
+is "examples/full.tmux.conf has a prefix y line, the one docs/reference/options.md gives (#1814)" \
+   "1" \
+   "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/reference/options.md")"
 grep -v '^bind-key y ' "$DIR/examples/full.tmux.conf" > "$ykd/noline.conf"
 ykc() { "$TMUX_REAL" -L "$YKO" capture-pane -p -J -t "$1" 2>/dev/null; }   # <outer session>
 HOME="$yh" COCKPIT_CLAUDE="$ykd/zzclaude" fresh_server -L "$YN" -f "$ykd/noline.conf" -- -d -s t \
@@ -39966,7 +39968,7 @@ GS_NO=$(gs display -p -t t:0 '#{pane_id}')
 is "and of a pane that is no agent (a sleep): board 1, shell 0" "agree|0" \
    "$(gs_agree "$GS_NO")|$(gs display -p -t "$GS_NO" '#{E:@cockpit_is_agent}')"
 # A glob token holding a slash no longer matches (#840's one narrowing): the test sees the
-# basename, so |x/claude| meets claude, not x/claude. Stated in docs/configuration.md.
+# basename, so |x/claude| meets claude, not x/claude. Stated in docs/reference/options.md.
 gs set -g @cockpit_agents_glob '|x/claude|' >/dev/null 2>&1
 is "a glob token with a slash: typed x/claude is no longer matched by |x/claude|" "0" \
    "$(gs display -p -t "$GS_SL" '#{E:@cockpit_is_agent}')"
