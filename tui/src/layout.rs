@@ -3,7 +3,7 @@
 //! windows and their layout, and each pane's folder, name and what it runs when that is Claude
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
-//! one, and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
+//! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
 use crate::data::{LayoutPane, Runs, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -69,7 +69,7 @@ impl Trigger {
 /// How long a save or the list waits while another save holds the folder.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// The server's start, whether the restore is decided (cockpit.tmux and tm set
-/// `@cockpit_restore_decided`; docs/tm.md, "The restore decision") and the kept count, in one
+/// `@cockpit_restore_decided`, docs/layouts.md, "The restore decision") and the kept count, in one
 /// display-message. tmux's own `#{?...}` reads the option, as the load hint's one-shot does.
 const SERVER_FMT: &str = "#{start_time}\u{1f}#{?@cockpit_restore_decided,1,0}\u{1f}#{@cockpit_layout_keep}";
 /// The server option that holds the last save's record (#1691 task 6): its time in seconds, its
