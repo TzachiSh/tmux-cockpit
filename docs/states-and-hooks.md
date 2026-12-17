@@ -178,10 +178,12 @@ assistant message. The board reads the option at its next tick. A run on Claude 
 unsets an AI-generated title at once, and a name a hook sets with `sessionTitle` reaches
 `session_name` before the reply. A `/rename` in the middle of a session was not run.
 
-Three limits follow. A pane whose status line is the user's own gets no title from cockpit, and a
-title written there before the upgrade stays until the pane closes or an accounts switch restarts
-it. `install.sh --hooks --wrap-statusline` runs cockpit's status line before the user's own, and
-such a pane then gets its title (#2115). A Claude Code that sends no `session_name` shows no title.
+Three limits follow. A pane whose status line is the user's own gets a title from cockpit only if
+that status line runs `scripts/agent-context`, which `install.sh --check` cannot tell from its
+command (#2430). One that does not keeps a title written there before the upgrade until the pane
+closes or an accounts switch restarts it. `install.sh --hooks --wrap-statusline` runs cockpit's
+status line before the user's own, and such a pane then gets its title (#2115). A Claude Code
+that sends no `session_name` shows no title.
 The page gives no version for the field, and the earliest line of the changelog
 (https://code.claude.com/docs/en/changelog) that names it is 2.1.111's. A `claude -p` runs its hooks
 and no status line, so a pane that runs only `claude -p` gets no title. #2091's run saw this with
