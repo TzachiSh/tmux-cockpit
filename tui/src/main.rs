@@ -147,19 +147,16 @@ fn panel(args: &[String]) {
 }
 
 /// The arguments after the program, each one UTF-8 (#1860), where `env::args` panics on one that
-/// is not. Such an argument is refused here, before any subcommand runs, as a wrong one is: a line
-/// with its place (1 for the first) and its bytes, which `{:?}` escapes, then the usage and exit 2.
+/// is not. Such an argument is refused here, before any subcommand runs, with exit 2 as a wrong one
+/// is, but in one line with no usage (#2428): its place (1 for the first) and its bytes, which
+/// `{:?}` escapes.
 fn utf8_args() -> Vec<String> {
     std::env::args_os()
         .skip(1)
         .enumerate()
         .map(|(i, a)| {
             a.into_string().unwrap_or_else(|a| {
-                out::err_line(format_args!(
-                    "cockpit-tui: argument {} is not UTF-8: {:?}\n{USAGE}",
-                    i + 1,
-                    a.as_os_str()
-                ));
+                out::err_line(format_args!("cockpit-tui: argument {} is not UTF-8: {:?}", i + 1, a.as_os_str()));
                 std::process::exit(2);
             })
         })
