@@ -4097,7 +4097,11 @@ their ref rows split on the US byte, so an empty upstream field keeps its
 place and `origin/HEAD` serves as the base when the branch has no upstream,
 ahead of a local `main` or `master`. A repo with no commit yet has no `base`
 row. When git fails to read HEAD (any answer but a sha or `rev-parse`'s exit 1),
-the row reads `git: failed to read HEAD` (#2277).
+the row reads `git: failed to read HEAD` (#2277). Each read has a limit (#2367): the
+root's and HEAD's `rev-parse` 2 s each, and the base's reads 20 s together. A git
+past it is killed with its process group, and the row reads `git timed out after
+<N> s`. A root that timed out leaves no base and no review dir, since both follow
+the root.
 
 Text from outside (a transcript, a title, a path) is cleaned by `pick::clean`
 before it is drawn (a tab is a space, and control, bidi, line separator and

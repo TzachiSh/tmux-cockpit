@@ -118,8 +118,8 @@ fn the_work_dir_follows_the_board_order_and_root_follows_it() {
     let x = facts(&g, &t, &cwd, "", &wt);
     assert_eq!((x.work.as_str(), x.source), (wt.as_str(), Source::Session));
     // #500: root follows the work dir, as `prefix r` does once it reads `workdir`
-    assert_eq!(x.root, git_root(&wt), "root follows the work dir");
-    assert_ne!(x.root, git_root(&cwd));
+    assert_eq!(Ok(x.root.clone()), git_root(&wt), "root follows the work dir");
+    assert_ne!(Ok(x.root), git_root(&cwd));
     let x = facts(&g, &t, &cwd, &opt, &wt);
     assert_eq!((x.work.as_str(), x.source), (opt.as_str(), Source::Declared));
     let x = facts(&g, &t, &cwd, "", "/no/such/wt");
@@ -539,7 +539,7 @@ fn a_relative_xdg_state_home_is_ignored_for_the_review_dir() {
     let t = Tmp::new("xdgrel");
     let (wt, cwd) = (t.sub("wt"), t.sub("cwd"));
     let mut env = rig(&t, &cwd, "", &wt);
-    let key = format!("1-{}", cksum(git_root(&wt).as_bytes()));
+    let key = format!("1-{}", cksum(git_root(&wt).unwrap().as_bytes()));
     let sess = t.0.join("home/.local/state/tmux-cockpit/review").join(key);
     std::fs::create_dir_all(&sess).unwrap();
     env.push(("XDG_STATE_HOME", "rel".into()));

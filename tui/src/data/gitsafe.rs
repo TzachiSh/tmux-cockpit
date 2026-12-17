@@ -179,6 +179,12 @@ pub const SCAN_WAIT: Duration = Duration::from_secs(20);
 #[derive(Debug, PartialEq)]
 pub struct TimedOut;
 
+/// The words every reader says a git past its limit in (#2367): the board's diff count, the
+/// info screen and `msg who`.
+pub(crate) fn timed_out(wait: Duration) -> String {
+    format!("git timed out after {} s", wait.as_secs())
+}
+
 /// [`run_raw`] under a deadline (#2367): started by [`bounded`] in a process group of its
 /// own, and killed with that group past `end` ([`ended`]). Its exit code and stdout as
 /// [`run_raw`] gives them, a git that never started being `(None, [])`.
@@ -209,22 +215,28 @@ pub(crate) fn run_by<S: AsRef<OsStr>>(
 pub(crate) type Said = Result<String, (Option<i32>, String)>;
 
 /// `args` in `dir` as every read here runs them ([`command`]), with git's own words when it
-/// fails (#1575).
+/// fails (#1575), within [`PROBE_WAIT`] (#2367).
 pub(crate) fn git_said(dir: &str, args: &[&str]) -> Said {
-    said(command(dir, &[], None, args))
+    said(command(dir, &[], None, args), PROBE_WAIT)
 }
 
 /// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
-/// git's words.
-fn said(mut c: Command) -> Said {
-    let o = c.env("LC_ALL", "C").output().map_err(|e| (None, e.to_string()))?;
+/// git's words. It runs as [`run_by`] does, and a git past `wait` is killed with its group
+/// and said in [`timed_out`]'s words (#2367).
+fn said(mut c: Command, wait: Duration) -> Said {
+    use crate::panel::capture::{ErrOut, bounded, ended};
+    c.env("LC_ALL", "C");
+    let g = bounded(c, ErrOut::Piped).map_err(|e| (None, e.to_string()))?;
+    let Some((st, out, err)) = ended(g, Instant::now() + wait) else {
+        return Err((None, timed_out(wait)));
+    };
     let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
-    if o.status.success() {
-        return Ok(text(o.stdout));
+    if st.success() {
+        return Ok(text(out));
     }
-    match o.status.code() {
-        Some(code) => Err((Some(code), text(o.stderr))),
-        None => Err((None, format!("git was killed by signal {}", o.status.signal().unwrap_or_default()))),
+    match st.code() {
+        Some(code) => Err((Some(code), text(err))),
+        None => Err((None, format!("git was killed by signal {}", st.signal().unwrap_or_default()))),
     }
 }
 
@@ -981,7 +993,7 @@ pub fn diffstat(args: &[String]) -> i32 {
         }
         Err(NoStat::Failed) => 1,
         Err(NoStat::TimedOut) => {
-            crate::out::err_line(format_args!("cockpit-tui: diffstat: git timed out after {} s", SCAN_WAIT.as_secs()));
+            crate::out::err_line(format_args!("cockpit-tui: diffstat: {}", timed_out(SCAN_WAIT)));
             3
         }
     }
@@ -1492,7 +1504,7 @@ mod tests {
         // a trace variable writes on stderr, and the exit code still says detached
         let mut c = command(&dir, &[], None, &BRANCH);
         c.env("GIT_TRACE", "1");
-        let (code, err) = said(c).unwrap_err();
+        let (code, err) = said(c, PROBE_WAIT).unwrap_err();
         assert!(code == Some(1) && !err.is_empty(), "{code:?} {err}");
         r.git(&["symbolic-ref", "HEAD", "refs/heads/who-x"]);
         assert_eq!(git_said(&dir, &BRANCH), Ok("who-x\n".into()));
@@ -1511,13 +1523,13 @@ mod tests {
         // every other test (#1206)
         let r = Repo::new("saidc");
         let lc = ["-c", r#"alias.lc=!printf %s "$LC_ALL""#, "lc"];
-        assert_eq!(said(german(&r.0, &lc)), Ok("C".into()));
+        assert_eq!(said(german(&r.0, &lc), PROBE_WAIT), Ok("C".into()));
         // a folder in no repository, in git's words: the ceiling keeps the search to the folder
         let plain = r.0.join("plain");
         std::fs::create_dir(&plain).unwrap();
         let mut c = german(&plain, &BRANCH);
         c.env("GIT_CEILING_DIRECTORIES", &r.0);
-        let (code, err) = said(c).unwrap_err();
+        let (code, err) = said(c, PROBE_WAIT).unwrap_err();
         assert_eq!(code, Some(128));
         assert!(err.starts_with("fatal: not a git repository"), "{err}");
     }
@@ -1526,8 +1538,8 @@ mod tests {
     fn said_names_the_signal_that_ended_git_and_the_error_of_one_that_cannot_start() {
         let mut killed = Command::new("sh");
         killed.args(["-c", "kill -KILL $$"]);
-        assert_eq!(said(killed), Err((None, "git was killed by signal 9".into())));
+        assert_eq!(said(killed, PROBE_WAIT), Err((None, "git was killed by signal 9".into())));
         let gone = std::io::Error::from_raw_os_error(libc::ENOENT).to_string();
-        assert_eq!(said(Command::new("/nonexistent/git")), Err((None, gone)));
+        assert_eq!(said(Command::new("/nonexistent/git"), PROBE_WAIT), Err((None, gone)));
     }
 }
