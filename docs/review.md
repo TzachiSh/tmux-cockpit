@@ -98,7 +98,8 @@ In a checkout two agents share, a pane's `◆` leaves out a file that only the o
 agent wrote (#1658). On `PostToolUse` of `Edit`, `MultiEdit`, `Write` and `NotebookEdit`,
 cockpit-tui's hook, the writes plugin under `agent-state post-tool`, appends the file to its
 session's list,
-`$XDG_STATE_HOME/tmux-cockpit/writes/<session_id>` (`~/.local/state` if not absolute). A
+`$XDG_STATE_HOME/tmux-cockpit/writes/<session_id>` (`~/.local/state` if not absolute), each line
+the call's microsecond, a tab and the absolute path the tool was given. A
 file is left out of a pane's mark only when the pane's own session has no line for it, and
 another session has a line newer than the file. That other session must also be live: a pane of
 the server holds it in `@cockpit_session` and runs an agent: its command in the agent glob,

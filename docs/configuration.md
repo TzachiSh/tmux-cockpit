@@ -113,8 +113,11 @@ allowance; with one there is none to tell apart.
   a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
-  window 99.01% used reads 100%. A file it cannot read, or that holds no reading, says so on its
-  line. So does an `accounts/` folder that is a link, another user's or open to others: no
+  window 99.01% used reads 100%. A line says `no reading` when no pane on the account has
+  passed a reading yet, `reset since its reading` when each window of its reading has reset
+  since, `cannot read its reading: <why>` for a file it cannot read, and
+  `not a reading: "<text>"` for one that holds no reading.
+  So does an `accounts/` folder that is a link, another user's or open to others: no
   reading is kept there, and each account's line gives the folder's refusal with what to do
   (#1921).
 
@@ -128,16 +131,24 @@ opens the accounts picker, a row per account: its name, the email of its login, 
 5-hour and the weekly window a bar of what is left, the share left and the time to the window's
 reset. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and nothing
-else of the file, and only draws it. A long email is cut in the middle, and on a narrow client it
-moves to the line above the rows, for the selected account. A window takes `@thm_done` above its
+else of the file, and only draws it. A long email is cut in the middle.
+The email column is at least 20 cells wide, or the longest email's width when that is less.
+Narrower than that, the header shows the selected account and its email, or `no email`, in place
+of the column titles. With no email on any account there is no email column. An account with no
+email, or none left once its control and bidi characters are
+dropped, shows a dash. A window takes `@thm_done` above its
 warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at or under it, and
 `@thm_needs` while it is the full window that keeps its account closed. A reading 5 minutes old or
 more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
 asks each account's `claude auth status` whether that folder is logged in: a name is faint until its
 answer comes, a folder that is not logged in says `not logged in` in place of its windows, and one
-whose claude gives no answer says `login unknown`. The reason is logged in `tmux-cockpit/tui.log`
-under the state folder, or in the file `COCKPIT_LOG` names: a line with the account's name and what
-its `claude auth status` did. On a narrow client the bars shrink, then go, then the reset times go
+whose claude gives no answer says `login unknown`. Each check runs for at most 10 s, and one still
+running when the picker exits dies with it. The reason is logged in `tmux-cockpit/tui.log`
+under the state folder, or in the file `COCKPIT_LOG` names, as `accounts pick: <name>: login
+unknown: <reason>`. The reason is, for example, `<claude> auth status gave no answer in 10s`
+for a check that ran out of time, or `the check ended with no answer` when a check ended
+without answering.
+On a narrow client the bars shrink, then go, then the reset times go
 too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
 board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
 is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude
@@ -364,7 +375,11 @@ set -g @cockpit_trace on
 ```
 
 A line holds ids, names, counts and times: never a prompt, a tool's input or response, or an
-error's text. A call with no state folder, or whose session id is no UUID, writes no line in any
+error's text. The session and the prompt are written as 32 hex, every MCP tool as `mcp`, and a
+panic's place only when it is under the crate's `src/`. `tmux_calls` counts the read of
+`@cockpit_trace` and the switches with the plugins' pane reads, the one call for pane writes
+and state, a SessionEnd put-back's read and write, and a poller start's slot read. A call with no
+state folder, or whose session id is no UUID, writes no line in any
 mode, and its fault is lost. So is the fault of a call whose `trace/` the store refuses, which
 the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin
 switches below at each call, with one tmux call, so a change counts from the next call. A hook outside tmux does not read the option and keeps the default. A value
@@ -381,7 +396,8 @@ its time, switch, folders and fault. `--json` prints the lines as the file holds
 session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
 in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
 server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
-of this version is skipped and counted on stderr. A session with no trace file prints nothing and
+of this version (`schema_version` 3) is skipped and counted on stderr.
+A session with no trace file prints nothing and
 says so on stderr. It writes nothing.
 
 `--otlp` prints the same lines as one line of OTLP JSON `TracesData`, the file exporter's format,
