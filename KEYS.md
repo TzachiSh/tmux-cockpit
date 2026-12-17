@@ -93,8 +93,8 @@ or the whole file, to the pane's prompt basket, and `y` copies its reference
 (`src/x.rs:40-72`). The panel's Compose shows the basket; `^T` sends the draft
 with its refs after a confirm, and `^B` lists them. `esc` clears the selection,
 then the matches, and `h` or `F1` lists the rest. See
-[docs/tui.md](docs/tui.md#the-markdown-viewer-283) and [a code
-file](docs/tui.md#a-code-file-365).
+[docs/panel.md](docs/panel.md#the-markdown-viewer) and [a code
+file](docs/panel.md#a-code-file).
 
 Wheel and drag are never touched, and neither is a single `Ctrl`+click: tmux
 3.8 binds nothing to it. A plain click's release on a pane or a border selects

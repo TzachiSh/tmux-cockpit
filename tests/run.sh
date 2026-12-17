@@ -22005,16 +22005,17 @@ fi
 
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
-# every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md and docs/reference.md is one
-# some code answers to.
+# every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md and
+# docs/reference.md is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 @cockpit_board_window:L6 @cockpit_tui_fetch:L6 COCKPIT_ACTION:L0 COCKPIT_TMUX:L0 COCKPIT_LOG:L0 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
 if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
-    || [ ! -f "$DIR/docs/reference.md" ]; then
-    bad "docs/tui.md, docs/board.md and docs/reference.md exist" "three files" "missing"
+    || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/reference.md" ]; then
+    bad "docs/tui.md, docs/board.md, docs/panel.md and docs/reference.md exist" "four files" \
+        "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -22023,8 +22024,8 @@ else
         grep -rqF -- "$n" "$DIR/cockpit.tmux" "$DIR"/scripts/* "$DIR"/tui/src/* 2>/dev/null \
             || tui_unknown="$tui_unknown $n"
     done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
-        "$DIR/docs/board.md" "$DIR/docs/reference.md" | sort -u)"
-    is "every option and env name in docs/tui.md, board.md and reference.md is real or frozen" "" \
+        "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/reference.md" | sort -u)"
+    is "docs/{tui,board,panel,reference}.md: every option and env name is real or frozen" "" \
        "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
