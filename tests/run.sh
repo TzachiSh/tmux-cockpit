@@ -2251,7 +2251,9 @@ case "$BGCFG/" in "$bg_real/.claude/"*) bg_iso="CLAUDE_CONFIG_DIR=$BGCFG" ;; esa
 [ -n "$bg_real" ] && [ -n "$HOME" ] || bg_iso="no home to compare"
 is "the block runs away from the owner's home and ~/.claude" ok "$bg_iso"
 if [ "$bg_iso" != ok ]; then skip_ "background subagents: the rest, not isolated"; else
-"$TMUX_REAL" -L "$BG" -f /dev/null new-session -d -s t -x 80 -y 24 \
+# The pane works in a folder with no repo, so a Stop's tmux-review --delta says 1 and the
+# review-gate plugin sets no ◆ (#2112).
+"$TMUX_REAL" -L "$BG" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$(mktmpd)" \
     'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$BG" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 BGP=$("$TMUX_REAL" -L "$BG" list-panes -t t -F '#{pane_id}')
@@ -33851,12 +33853,15 @@ case "$SBCFG/" in "$sb_real/.claude/"*) sb_iso="CLAUDE_CONFIG_DIR=$SBCFG" ;; esa
 [ -n "$sb_real" ] && [ -n "$HOME" ] || sb_iso="no home to compare"
 is "the block runs away from the owner's home and ~/.claude" ok "$sb_iso"
 if [ "$sb_iso" != ok ]; then skip_ "subagent count: the rest, not isolated"; else
-"$TMUX_REAL" -L "$SB" -f /dev/null new-session -d -s t -x 80 -y 24 \
+# The panes work in a folder with no repo, so a Stop's tmux-review --delta says 1 and the
+# review-gate plugin sets no ◆ in the bar these rows read (#2112).
+SBWD=$(mktmpd)
+"$TMUX_REAL" -L "$SB" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$SBWD" \
     'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$SB" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 SBP=$("$TMUX_REAL" -L "$SB" list-panes -t t -F '#{pane_id}')
-SBQ=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec -a claude sleep 300')
-SBX=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t 'exec sleep 300')
+SBQ=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t -c "$SBWD" 'exec -a claude sleep 300')
+SBX=$("$TMUX_REAL" -L "$SB" split-window -d -P -F '#{pane_id}' -t t -c "$SBWD" 'exec sleep 300')
 sbst() {                      # <verb> <payload> [pane]: one hook, its payload on stdin
     # Each hook reads its pane from TMUX_PANE (#2112), and a second argument names nothing.
     printf '%s\n' "$2" 2> "${SBCFG%/*}/writer.err" |

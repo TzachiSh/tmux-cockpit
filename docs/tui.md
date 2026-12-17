@@ -3438,7 +3438,7 @@ note.
   and no task that holds the pane, it runs `tmux-review --delta` for the pane, bounded at 4 s, as
   review-gate's `flag_pane` did: 0 sets `@cockpit_review` to `pending`, 1 unsets it, and any
   other answer keeps it and names why in `@cockpit_review_err`. A held `Stop` keeps both as
-  they are. `@cockpit_plugin_review-gate` switches it.
+  they are. Its switch is `@cockpit_plugin_<name>` with the name `review-gate`.
 - The tmux-review it runs is `COCKPIT_TMUX_REVIEW`, which agent-state's hook verbs export as the
   one beside the script's real file. Unset or empty, the plugin keeps the mark and its reason
   says so.
