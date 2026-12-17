@@ -187,9 +187,9 @@ or is older than `TUI_MIN`, or when there is no `timeout` on PATH to ask it with
 another binary. Loading the plugin runs one offline `--version` and says when the
 binary is missing, will not run, does not answer or is too old, or when there is no `timeout`
 on PATH, in `tui_refusal`'s words (#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s `--version` 2 s
-to answer, `TUI_BOUND` (#2152). The plugin's scripts name one fix for that,
-`TUI_FIX` in `scripts/lib/tui.sh`, run in the plugin's folder (#1739):
-`run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)`.
+to answer, `TUI_BOUND` (#2152). The plugin's scripts name one fix for that, `TUI_FIX` in
+`scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
+[the reference](reference.md#cockpit-tui-verbs), with the other refusal lines.
 With no `timeout` on PATH `tui_check` asks the board nothing, and
 the line is `no timeout on PATH, so cockpit-tui at <path> was not asked --version`, with its own
 fix, `BOUND_FIX` in `scripts/lib/bound.sh`: install coreutils, or put its `timeout` on PATH

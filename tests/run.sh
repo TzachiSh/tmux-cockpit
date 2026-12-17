@@ -22026,7 +22026,7 @@ else
     done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
         "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
         "$DIR/docs/reference.md" "$DIR/docs/install.md" | sort -u)"
-    is "docs/{tui,board,panel,layouts,reference,install}.md: each option is real or frozen" \
+    is "docs/{tui,board,panel,layouts,reference,install}.md: option and env names real or frozen" \
        "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
