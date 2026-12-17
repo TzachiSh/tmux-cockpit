@@ -35856,6 +35856,8 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 # lone agent pane as the stock one does.
 if need_tmux "agent-state cut name"; then :; else
 CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
+# A queued review, a regular file, so each walked Stop skips the ◆ (review::queued, #2112).
+printf 'x\n' > "$CQD/spool"
 cqt() { "$TMUX_REAL" -L "$CQ" "$@" 2>/dev/null; }
 cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 300'; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
@@ -35914,7 +35916,7 @@ cqreset() {
     local k a=(set -p -t "$CQP" @panestate "$1" \; set -w -t "$CQP" @cockpit_win_state "$1"
         \; set -p -t "$CQP" @cockpit_dir_before "$2" \; set -p -t "$CQP" @cockpit_dir /a
         \; set -p -t "$CQP" @cockpit_cwd /a \; set -p -t "$CQP" @cockpit_review pending
-        \; set -p -t "$CQP" @cockpit_review_spool /s \; set -p -t "$CQP" @cockpit_subs 2
+        \; set -p -t "$CQP" @cockpit_review_spool "$CQD/spool" \; set -p -t "$CQP" @cockpit_subs 2
         \; set -pu -t "$CQP" @panestate_msg \; set -pu -t "$CQP" @panestate_ask
         \; set -pu -t "$CQP" @panestate_since \; set -pu -t "$CQP" @cockpit_fg
         \; set -pu -t "$CQP" @cockpit_cfg \; set -gu @cockpit_cfg_any
