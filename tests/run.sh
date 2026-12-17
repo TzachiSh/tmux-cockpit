@@ -6918,9 +6918,10 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
         # so with no tiled layout after each split a window of 12 panes runs out of room (tmux's
         # "no space for new pane"). The save is written from a real window: session r, 209x50, whose
         # second window, 160x45, holds 12 panes. The restore runs on a server started again with
-        # no session and no client. Then that window has its 12 panes and the saved layout's size,
-        # and no window-size option of its own: select-layout of a saved layout sizes the window
-        # and pins nothing.
+        # no client, whose one live window x:0 has window-size smallest of its own, under a global
+        # largest. Then that window has its 12 panes and the saved layout's size, and no
+        # window-size option of its own: select-layout of a saved layout sizes the window and pins
+        # nothing. x:0's option and the global one are as they were.
         TMZ="cockpit-tmz-$$" TMW="cockpit-tmw-$$"; SOCKS="$SOCKS $TMZ $TMW"
         fresh_server -L "$TMZ" -f /dev/null -- -d -s r -x 209 -y 50 -c "$TMR" 'exec sleep 300'
         "$TMUX_REAL" -L "$TMZ" new-window -d -t r:1 -c "$TMR" 'exec sleep 300' \; \
@@ -6943,20 +6944,23 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
              "{\"index\":1,\"name\":\"w\",\"auto_name\":true,\"layout\":\"$tmz_l1\",\"panes\":[$tmz_ps]}" \
              > "$TMR/zstate/tmux-cockpit/layouts/1795951170000-manual.json")
         fresh_server -L "$TMW" -f /dev/null -- -d -s x -x 80 -y 24 -c "$TMR" 'exec sleep 300'
-        "$TMUX_REAL" -L "$TMW" set-option -s exit-empty off \; set-option -g default-shell /bin/sh \; \
-            kill-session -t x >/dev/null 2>&1
+        "$TMUX_REAL" -L "$TMW" set-option -g default-shell /bin/sh \; set-option -g window-size largest \; \
+            set-option -w -t x:0 window-size smallest \; set-option -g @cockpit_agents_glob '|claude|' \
+            >/dev/null 2>&1
         out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" XDG_STATE_HOME="$TMR/zstate" \
             COCKPIT_TMUX="$TMUX_REAL -L $TMW" "$DIR/bin/cockpit-tui" layout restore \
             1795951170000-manual.json 2>/dev/null); tmz_rc=$?
         tmz_got=$("$TMUX_REAL" -L "$TMW" list-panes -t =r:1 -F '#{pane_id}' 2>&1 | grep -c '^%')
         tmz_ws=$("$TMUX_REAL" -L "$TMW" show-options -wv -t =r:1 window-size 2>&1)
         tmz_wh=$("$TMUX_REAL" -L "$TMW" display-message -p -t =r:1 '#{window_width}x#{window_height}' 2>&1)
+        tmz_xs=$("$TMUX_REAL" -L "$TMW" show-options -wv -t =x:0 window-size 2>&1)
+        tmz_gs=$("$TMUX_REAL" -L "$TMW" show-options -gv window-size 2>&1)
         is "a window of 12 panes is restored whole, at its saved size, with no window-size of its own (#2406)" \
-            "12|160x45|0|restored 13 of 13 panes, 0 already there or running, 0 failed|12||160x45" \
-            "$tmz_n|$tmz_size|$tmz_rc|${out##*$'\n'}|$tmz_got|$tmz_ws|$tmz_wh"
+            "12|160x45|0|restored 13 of 13 panes, 0 already there or running, 0 failed|12||160x45|smallest|largest" \
+            "$tmz_n|$tmz_size|$tmz_rc|${out##*$'\n'}|$tmz_got|$tmz_ws|$tmz_wh|$tmz_xs|$tmz_gs"
         "$TMUX_REAL" -L "$TMW" kill-server >/dev/null 2>&1
         unset -f tmz_pane
-        unset TMZ TMW tmz_n tmz_size tmz_l0 tmz_l1 tmz_i tmz_ps tmz_rc tmz_got tmz_ws tmz_wh
+        unset TMZ TMW tmz_n tmz_size tmz_l0 tmz_l1 tmz_i tmz_ps tmz_rc tmz_got tmz_ws tmz_wh tmz_xs tmz_gs
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
         unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done tmy_sid tmy_resume tmy_tx
     fi
