@@ -41224,7 +41224,7 @@ cat > "$PGD/tui" <<PGSTUB
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 case \$1 in
 workdir) [ -e "$PGD/wd" ] || exit 1; cat "$PGD/wd"; exit 0 ;;
-panel) ;;
+panel) printf '%s\n' "\$*" >> "$PGD/bargv" ;;
 *) exit 2 ;;
 esac
 cat "$PGD/cmd" > "\$COCKPIT_ACTION.cmd"
@@ -41328,6 +41328,14 @@ pg_env=$PGENV; PGENV="$PGENV $(tq "PATH=$PGD/bin:$SHIM:/usr/bin:/bin")"
 is "a pane gone before the paste: nothing sent, and the note says it is gone" \
    "✕ cockpit: the pane $pgk is gone; nothing sent" "$(pg_run "$pgk")"
 PGENV=$pg_env
+# The open asks pane_workdir too, so a well-formed id that names no pane is refused before the
+# binary runs. With a hide pending, a binary that ran would keep a state and a .wd for it.
+: > "$PGD/bargv"; touch "$PGD/hide"
+is "a pane id tmux does not know: the panel says it is gone and does not open" \
+   "✕ cockpit: the pane %99999 is gone|0|" \
+   "$(pg_run %99999)|$(grep -c . "$PGD/bargv")|$(ls "$PGD/state/tmux-cockpit/panel" 2>/dev/null |
+       grep -F -- '-99999.')"
+rm -f "$PGD/hide"
 "$TMUX_REAL" -L "$PG" kill-server >/dev/null 2>&1
 unset -f pg_run pg_pane
 fi
