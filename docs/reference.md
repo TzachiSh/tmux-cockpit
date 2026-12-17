@@ -83,3 +83,46 @@ in tm.md says which and why). tm's sessions and saves pickers and its
 accounts start and add start none and leave them as they find them.
 
 Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
+
+## cockpit-tui verbs
+
+The usage line leaves out `hook`, `git-flags` and `diffstat`, which only the
+plugin's scripts call.
+
+| verb | arguments | exit |
+|------|-----------|------|
+| `board` | `--select %N` and `--note <file>`, each at most once | 2 with the error and the usage line for any other argument |
+| `view` | `[--line N] [--] <file>` | 0, with `edit <line>` on stdout after `e` and nothing after a close. 2 for a bad argument or no terminal. A file it cannot show is a note on screen, not an exit |
+| `hook --abi` | none | 0, after it prints the hook ABI number |
+
+`HOOK_ABI` in `scripts/lib/tui.sh` holds the hook ABI the plugin expects. When the
+plugin loads a binary that meets `TUI_MIN`, it asks `hook --abi` (`hook_abi_ok`).
+On any other answer it shows `TUI_ABI_MSG`, "cockpit-tui is not on the plugin's
+hook ABI N: run make tui", and `install.sh --check` fails its cockpit-tui row with
+that message as the fix. Unpinned, tui-fetch keeps such a binary, so the fix is a
+build from the tree.
+
+`tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin
+refuses, the reason and then the fix. The fix is `TUI_FIX`, "run make tui, or
+scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)", unless the
+line says otherwise:
+
+- older than `TUI_MIN`: `cockpit-tui[ <version>] is older than the plugin[, which needs
+  <TUI_MIN>]`, the bracketed parts only when the caller gives a version. `hook_run`
+  gives none
+- silent on `--version` within `TUI_BOUND`: `cockpit-tui at <path> did not answer
+  --version within <TUI_BOUND> s`
+- not asked, with no bound to ask it with: `<BOUND_MISS>, so cockpit-tui at <path> was
+  not asked --version`, with `BOUND_FIX` as the fix
+- any other: `no cockpit-tui runs at <path>`
+
+## Files
+
+**The store.** `LocalStore` keeps one file per key under
+`$XDG_STATE_HOME/tmux-cockpit/store`, a folder of mode 0700. A file holds the line
+`cockpit-store 1`, then `rev <n>`, then the value as one line of JSON. A put takes
+`<key>~lock` with non-blocking retries for up to a second, checks the revision and
+records the new one in the lock. It then writes `<key>~tmp` (`O_EXCL`,
+`O_NOFOLLOW`, mode 0600), fsyncs it and renames it over the key. A read takes only
+a regular file of at most 64 KiB, opened `O_NOFOLLOW|O_NONBLOCK`. Anything else
+reads as no value.
