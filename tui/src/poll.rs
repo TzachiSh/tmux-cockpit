@@ -616,9 +616,7 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// tmux fails, the one read the start makes: nothing starts, and its callers say it, the sweep on
 /// stderr and the hook as its verb's error ([`ensure_one`], #2112).
 fn start(dir: Option<&str>) -> Result<(), String> {
-    let Some(exe) = std::env::var("COCKPIT_TUI_BIN").ok().filter(|b| !b.is_empty()) else {
-        return Err("cannot start a poller: COCKPIT_TUI_BIN names no board".into());
-    };
+    let exe = board().map_err(|e| format!("cannot start a poller: {e}"))?;
     let exe = exe.as_str();
     let cmd = match dir {
         None => start_cmd(exe, None),
@@ -641,6 +639,16 @@ fn start(dir: Option<&str>) -> Result<(), String> {
     };
     tmux_set(&["run-shell", "-b", &cmd]);
     Ok(())
+}
+
+/// The board the start and the timed save run: COCKPIT_TUI_BIN, the path lib/tui.sh resolves, which
+/// agent-state passes to cockpit-tui and [`start_cmd`] to the poller. Unset, empty or not UTF-8 is
+/// Err with why.
+fn board() -> Result<String, String> {
+    std::env::var("COCKPIT_TUI_BIN")
+        .ok()
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| "COCKPIT_TUI_BIN names no board".to_string())
 }
 
 /// The command [`start`] hands to `run-shell -b`, for a dir and its key or for none. /bin/sh sets
@@ -810,29 +818,25 @@ impl Poller {
 
     /// The timed layout save (#1691 task 6), when the [`INTERVAL`] read after the tick found it
     /// `due`. The board that saves records what came of it, a skip or a failure too, so the next
-    /// one is a whole interval later. It runs by COCKPIT_TUI_BIN, which [`start_cmd`] exports,
-    /// never by this process's own file: a make tui moves a new board over that file, and a poller
-    /// started before it reads /proc/self/exe as `<path> (deleted)` (#2422). One unset, empty or
-    /// not UTF-8, or a run that fails, is said, and recorded here as a failed timed save
+    /// one is a whole interval later. It runs by COCKPIT_TUI_BIN ([`board`]), which [`start_cmd`]
+    /// exports, never by this process's own file: a make tui moves a new board over that file, and
+    /// a poller started before it reads /proc/self/exe as `<path> (deleted)` (#2422). No board, or
+    /// one that cannot be started, is said, and recorded here as a failed timed save
     /// ([`crate::layout::timer_failed`]): run-shell -b drops the stderr, and the doctor's row and
     /// `layout last` read the record.
     fn timed_save(&self, due: bool) {
         if !due {
             return;
         }
-        let run = std::env::var("COCKPIT_TUI_BIN")
-            .ok()
-            .filter(|b| !b.is_empty())
-            .ok_or_else(|| "COCKPIT_TUI_BIN names no board".to_string())
-            .and_then(|exe| {
-                Command::new(&exe)
-                    .args(["layout", "save", "--auto", "timer"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map_err(|e| format!("{exe}: {e}"))
-            });
+        let run = board().and_then(|exe| {
+            Command::new(&exe)
+                .args(["layout", "save", "--auto", "timer"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| format!("{exe}: {e}"))
+        });
         if let Err(why) = run {
             said(format_args!("cannot run the timed layout save: {why}"));
             if let Err(e) = crate::layout::timer_failed(&why) {

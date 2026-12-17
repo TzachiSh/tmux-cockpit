@@ -5578,8 +5578,9 @@ on top.
   the next one comes a whole interval later. The poller runs it by `COCKPIT_TUI_BIN`, which
   its start exports to it, never by its own file: a `make tui` moves a new board over that
   file, and a poller started before it then reads its own path as `<path> (deleted)`. When
-  `COCKPIT_TUI_BIN` is unset or empty, or the run fails, the poller writes the record itself,
-  `failed: cannot run the timed layout save: <why>` (#2422).
+  `COCKPIT_TUI_BIN` is unset or empty, or the board cannot be started, the poller writes the
+  record itself, `failed: cannot run the timed layout save: <why>`, under the saves folder's
+  lock, as a save writes its record (#2422).
   `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
   `layout-save` row warns, even before any save exists, with

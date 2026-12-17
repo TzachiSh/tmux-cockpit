@@ -10150,7 +10150,22 @@ is "#2422: COCKPIT_TUI_BIN empty: no save, and the record and layout last say wh
    "$lt_rc|$(lt_saves)|$(lt_last | cut -f2-)|$("${lt_env[@]}" "$COCKPIT_TUI_BIN" layout last 2>&1 |
        sed 's/^[0-9]*s ago/Ns ago/')"
 lt_none "...and the next tick, with COCKPIT_TUI_BIN set, saves nothing"
-unset lt_n lt_rc
+# ...and it writes that record under the saves folder's lock, as a save writes its record: while
+# another command holds the folder past the 2 s wait, the record stays as it was. A record time
+# of 0 is due.
+if ! command -v flock >/dev/null 2>&1; then
+    skip_ "#2422: ...a failed timed save's record waits on the saves folder's lock (no flock)"
+else
+    lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
+    flock "$LTD/state/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 5' sh "$LTD/held" &
+    lt_f=$!
+    until_out '?*' ls "$LTD/held"
+    lt_rc=$(lt_once COCKPIT_TUI_BIN=)
+    is "#2422: ...a failed timed save's record waits on the saves folder's lock" "0|0	event	x" \
+       "$lt_rc|$(lt_last)"
+    wait "$lt_f" 2>/dev/null; rm -f "$LTD/held"
+fi
+unset lt_n lt_rc lt_f
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
