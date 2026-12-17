@@ -10149,6 +10149,34 @@ lt_tm set -gu @cockpit_layout_interval
 lt_tm set -gu @cockpit_layout_last
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
+# #2422: the save runs by COCKPIT_TUI_BIN. Empty, a due tick runs none and writes the record
+# itself, as the doctor's row and layout last read it: run-shell -b drops the poller's stderr.
+# The record counts as a save's, so the next tick saves nothing.
+lt_tm set -gu @cockpit_layout_last
+lt_n=$(lt_saves); lt_win
+lt_rc=$(lt_once COCKPIT_TUI_BIN=)
+lt_why="failed: cannot run the timed layout save: COCKPIT_TUI_BIN names no board"
+is "#2422: COCKPIT_TUI_BIN empty: no save, and the record and layout last say why" \
+   "0|$lt_n|timer	$lt_why|Ns ago (timer): $lt_why" \
+   "$lt_rc|$(lt_saves)|$(lt_last | cut -f2-)|$("${lt_env[@]}" "$COCKPIT_TUI_BIN" layout last 2>&1 |
+       sed 's/^[0-9]*s ago/Ns ago/')"
+lt_none "...and the next tick, with COCKPIT_TUI_BIN set, saves nothing"
+# ...and it writes that record under the saves folder's lock, as a save writes its record: while
+# another command holds the folder past the 2 s wait, the record stays as it was. A record time
+# of 0 is due.
+if ! command -v flock >/dev/null 2>&1; then
+    skip_ "#2422: ...a failed timed save's record waits on the saves folder's lock (no flock)"
+else
+    lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
+    flock "$LTD/state/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 5' sh "$LTD/held" &
+    lt_f=$!
+    until_out '?*' ls "$LTD/held"
+    lt_rc=$(lt_once COCKPIT_TUI_BIN=)
+    is "#2422: ...a failed timed save's record waits on the saves folder's lock" "0|0	event	x" \
+       "$lt_rc|$(lt_last)"
+    wait "$lt_f" 2>/dev/null; rm -f "$LTD/held"
+fi
+unset lt_n lt_rc lt_f
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
@@ -10163,6 +10191,26 @@ is "...on a record time of 09 its next tick saves again, and it stays" "timer|1"
 lt_tm set -g @cockpit_bg_poll off
 until_out 0 polls_on "$LTS" /proc/[0-9]*
 is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[0-9]*)"
+# #2422: a poller the start runs (state sweep, through run-shell -b) gets COCKPIT_TUI_BIN from
+# the start's command, as the server's environment has none here, and saves by it. A make tui
+# moves a new board over that file while the poller runs, and the poller's own /proc/self/exe
+# then reads "<path> (deleted)": its next due save still runs, by the path.
+mkdir "$LTD/b"; cp "$COCKPIT_TUI_BIN" "$LTD/b/cockpit-tui"
+lt_tm set-environment -gu COCKPIT_TUI_BIN \; set-environment -g HOME "$LTD/h" \; \
+    set-environment -g XDG_STATE_HOME "$LTD/state" \; set -gu @cockpit_layout_last \; \
+    set -g @cockpit_bg_poll 1
+lt_win
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$LTS,0,0" HOME="$LTD/h" \
+    XDG_STATE_HOME="$LTD/state" COCKPIT_TUI_BIN="$LTD/b/cockpit-tui" \
+    "$LTD/b/cockpit-tui" state sweep </dev/null >/dev/null 2>&1
+until_out '*timer*' lt_last
+cp "$COCKPIT_TUI_BIN" "$LTD/b/new"; mv -f "$LTD/b/new" "$LTD/b/cockpit-tui"
+lt_win; lt_tm set -g @cockpit_layout_last $'09\tevent\tx'
+until_out '*timer*' lt_last
+is "#2422: a poller the start ran saves by COCKPIT_TUI_BIN after a new board moved over its file" \
+   "timer	saved $(lt_list | head -1 | cut -f1)|1" "$(lt_last | cut -f2-)|$(polls_on "$LTS" /proc/[0-9]*)"
+lt_tm set -g @cockpit_bg_poll off
+until_out 0 polls_on "$LTS" /proc/[0-9]*
 # The server goes first: a poller that missed the off leaves on its next tick, so the wait ends.
 lt_tm kill-server >/dev/null 2>&1
 wait "$lt_p" 2>/dev/null
@@ -39039,9 +39087,10 @@ pf_sweep() {
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" PATH="$PF/rec:$PATH" \
         "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
 }
+# Each start exports COCKPIT_TUI_BIN, the board it runs, to the poller, for its timed save (#2422).
 pf_sweep
 is "no dir recorded: the sweep lists no pane's dir, and starts the default poller" "0 1" \
-   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' \
+   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN=.*; exec ' \
       "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
@@ -39054,7 +39103,7 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE LC_ALL=C.UTF-8 TMUX="$SOCKDIR/$PFS,0,0" \
         PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
     is "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112)" "1" \
-       "$(grep -c '^-u run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
+       "$(grep -c '^-u run-shell -b export COCKPIT_TUI_BIN=.* CLAUDE_CONFIG_DIR=' "$PFLOG")"
 else
     skip_ "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112): no C.UTF-8 locale"
 fi
@@ -39082,7 +39131,7 @@ pf_relay() {                  # <board> [env...]: a relayed agent_completed thro
 : > "$PFLOG"
 pf_relay "$PFB" COCKPIT_TUI_BIN="$PFB" PATH="$PF/mv:$PATH" 2>/dev/null
 is "#2112: a start after a new board moved over the running one spawns the plugin's path" "yes|1" \
-   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFB' poll" \
+   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFB'; exec '$PFB' poll" \
        "$PFLOG")"
 # ...and with COCKPIT_TUI_BIN empty the start has no board to run: the hook verb fails with why,
 # which hook_run says on the client, and starts nothing.
@@ -39170,7 +39219,7 @@ is "#2112: ...and one whose dir option read tmux fails the same way, and publish
 pf_relay "$COCKPIT_TUI_BIN" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" CLAUDE_CONFIG_DIR="$PF/c"$'\001'"x" \
     PATH="$PF/rec:$PATH" 2>/dev/null
 is "#2112: a relay from a dir that holds a control character starts the default dir's poller" "1|0" \
-   "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
+   "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN=.*; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
 # agent-state hands the hook the board's path, which lib/tui.sh resolves from the plugin's own
 # folder and does not export: its hook arm exports it, so the relay's start runs that board. The
 # suite exports COCKPIT_TUI_BIN for every row, so this one runs with it unset, and only
@@ -39182,7 +39231,7 @@ printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUD
     >/dev/null 2>&1
 PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
-   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
+   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
 unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI PFD pfrc
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
