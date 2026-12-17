@@ -5089,6 +5089,17 @@ mkdir -p "$HBD/s;/b" "$HBD/s/b"
 reload_on "$HB" "HOME='$HBD/s;' '$DIR/cockpit.tmux'"
 hbr="#1908: a HOME that ends in ;: its subfolder shows ~, and the sibling without the ; does not"
 loaded_on "$HB" "$hbr" && is "$hbr" "~/b|$HBD/s/b" "$(hb_path semi)|$(hb_path plain)"
+# #2349: a HOME that holds %. display -p and the bar run strftime over the pattern after
+# @cockpit_home_re goes in, so a % kept single was read as a time code and the whole path showed.
+mkdir -p "$HBD/%ghl/sub" "$HBD/p%%q/sub"
+"$TMUX_REAL" -L "$HB" new-window -d -n pct -c "$HBD/%ghl/sub" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HB" new-window -d -n pct2 -c "$HBD/p%%q/sub" >/dev/null 2>&1
+reload_on "$HB" "HOME='$HBD/%ghl' '$DIR/cockpit.tmux'"
+hbr="#2349: a HOME in a folder named %ghl shows its subfolder as ~/sub"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/sub" "$(hb_path pct)"
+reload_on "$HB" "HOME='$HBD/p%%q' '$DIR/cockpit.tmux'"
+hbr="#2349: a HOME that holds %% shows its subfolder as ~/sub"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/sub" "$(hb_path pct2)"
 unset -f hb_path
 "$TMUX_REAL" -L "$HB" kill-server >/dev/null 2>&1
 rm -rf "$HBD"
