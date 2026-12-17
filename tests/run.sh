@@ -10208,22 +10208,34 @@ is "#2422: COCKPIT_TUI_BIN empty: no save, and the record and layout last say wh
    "$lt_rc|$(lt_saves)|$(lt_last | cut -f2-)|$("${lt_env[@]}" "$COCKPIT_TUI_BIN" layout last 2>&1 |
        sed 's/^[0-9]*s ago/Ns ago/')"
 lt_none "...and the next tick, with COCKPIT_TUI_BIN set, saves nothing"
-# ...and it writes that record under the saves folder's lock, as a save writes its record: while
-# another command holds the folder past the 2 s wait, the record stays as it was. A record time
-# of 0 is due.
+# ...and it writes that record under the saves folder's lock, as a save writes its record. While
+# another command holds the folder past the 2 s wait, it still writes it, as a save does, and the
+# record names the held folder after the why (#2455). A record time of 0 is due.
+lt_whyb="failed: cannot run the timed layout save: COCKPIT_TUI_BIN names no board"
 if ! command -v flock >/dev/null 2>&1; then
-    skip_ "#2422: ...a failed timed save's record waits on the saves folder's lock (no flock)"
+    skip_ "#2455: ...a failed timed save's record waits on the saves folder's lock, then names it held (no flock)"
 else
     lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
     flock "$LTD/state/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 5' sh "$LTD/held" &
     lt_f=$!
     until_out '?*' ls "$LTD/held"
     lt_rc=$(lt_once COCKPIT_TUI_BIN=)
-    is "#2422: ...a failed timed save's record waits on the saves folder's lock" "0|0	event	x" \
-       "$lt_rc|$(lt_last)"
+    is "#2455: ...a failed timed save's record waits on the saves folder's lock, then names it held" \
+       "0|timer	$lt_whyb; another layout command held <dir> for 2 s" \
+       "$lt_rc|$(lt_last | cut -f2- | sed 's/held .* for 2 s$/held <dir> for 2 s/')"
     wait "$lt_f" 2>/dev/null; rm -f "$LTD/held"
 fi
-unset lt_n lt_rc lt_f
+# #2455: a saves folder that cannot be made, here under a regular file, still gets the record,
+# which names why. Without one, every tick would fail again, said only on a stderr run-shell -b
+# drops.
+: > "$LTD/file"
+lt_tm set -gu @cockpit_layout_last
+lt_rc=$(lt_once COCKPIT_TUI_BIN= XDG_STATE_HOME="$LTD/file/state")
+is "#2455: ...and with a saves folder that cannot be made, the record names why" \
+   "0|timer	$lt_whyb; cannot make <dir>" \
+   "$lt_rc|$(lt_last | cut -f2- | sed 's/; cannot make .*/; cannot make <dir>/')"
+rm -f "$LTD/file"
+unset lt_n lt_rc lt_f lt_whyb
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &

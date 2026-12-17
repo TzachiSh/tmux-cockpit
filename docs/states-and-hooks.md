@@ -841,10 +841,11 @@ in any locale, where under a UTF-8 locale it was not. A relayed agent notificati
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
 a sweep takes back the slot of one that is gone. A start whose run-shell tmux refuses takes
 back the dir option it published, unless a poller claimed the slot meanwhile (#2421). Two dirs
-on one cksum never share a slot: the second starts none, and says so in `@cockpit_poll_err`. With no `CLAUDE_CONFIG_DIR` anywhere
-nothing changes: one poller, `@cockpit_poll_pid`, the same number of tmux calls. One thing
-does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled against the default dir, never the
-tmux server's own value, which is what that pane's `claude` reads (#194).
+on one cksum never share a slot: the second starts none, and says so in `@cockpit_poll_err`.
+With no `CLAUDE_CONFIG_DIR` anywhere nothing changes: one poller, `@cockpit_poll_pid`, the same
+number of tmux calls. One thing does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled
+against the default dir, never the tmux server's own value, which is what that pane's `claude`
+reads (#194).
 
 **Claude Code's env scrub hides the dirs.** With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on (`1`,
 `true`, `yes` or `on`, in any case), Claude Code removes `CLAUDE_CONFIG_DIR` and the XDG
