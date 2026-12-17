@@ -395,8 +395,9 @@ const SLOTS: usize = 64;
 /// kernel opens.
 const PATH_LEN: usize = libc::PATH_MAX as usize;
 /// What git may leave in a scratch dir, unlinked before its rmdir. No
-/// sharedindex.* lands here: git writes the copy whole ([`command`]), and a
-/// split copy's shared index stays in the repo's git dir (git 2.53.0, #2388).
+/// sharedindex.* lands here: git writes the copy whole ([`command`]), and a copy
+/// it never writes, of a split index, reads its shared index from the repo's git
+/// dir (git 2.53.0, #2388).
 const LEFT: [&[u8]; 3] = [b"index.lock", b"index", b"pathspec"];
 /// The longest name in [`LEFT`].
 const LONGEST: usize = 10;
