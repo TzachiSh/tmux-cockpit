@@ -89,7 +89,7 @@ folders in your home, with nothing to set (#1814):
 - `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude` or `~/.claude-…` it
   skipped and why: a bad name, one named `main`, not a folder, one it cannot resolve such as a
   broken link, or the same folder as an account listed. When it cannot read your home folder it
-  lists none and says why.
+  lists none and says why. The board then names no account and logs why at each refresh.
 - They are listed `main` first, then all-digit names by number, then the rest.
 - `cockpit-tui accounts dirs` prints each account's name and folder, a tab apart, a line each,
   for a script (#2062).
@@ -175,12 +175,20 @@ outside tmux, or one in a pane whose cockpit hooks have not run on the folder, s
 started on it before its hooks were installed. The window waits for Enter, so you can read what it
 did.
 
+The window's copy writes nothing, and says so, when `~/.claude.json` is not there or trusts no
+folder, or when the account's folder has no `.claude.json`, which the copy never makes, or already
+trusts every folder `main` trusts. It writes the new text to a temp file beside that file, renames
+it over the file and puts the file's mode back.
+
 Each start from the picker on an account other than `main` copies the same way, before claude
 starts, so a folder you trust under `main` later does not ask again under the others. While the
 board sees a claude on that account, or cannot tell, the start copies nothing. Nor does it when
 `~/.claude.json` or the account's `.claude.json` cannot be read or parsed, the account's is not a
 file, or the write fails. The popup shows why until you press a key. claude starts either way.
-`main`'s own files are never written.
+`main`'s own files are never written. The new window enters its folder itself before claude starts.
+When that folder is gone by then, or can't be entered, claude does not start, the window closes,
+and tmux shows `cockpit: claude for <name> did not start: <dir> is gone or can't be entered` until
+a key is pressed.
 
 With no account at all the key lists none, so start `claude` once to make `~/.claude` first.
 
@@ -209,13 +217,29 @@ Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not throu
 guard keeps the pane's model requests from the mod, that the mod would refuse the account's
 setup-token file (`<b>'s setup-token file at <path> is refused: <why>`, as the mod would refuse the
 bill at the next prompt: missing, empty, a symbolic link, not mode 600 in a folder of mode 700, or
-not yours), or that the mod refused the account's token, with the mod's own reason. It restarts
+not yours), or that the mod refused the account's token, with the mod's own reason. In its words:
+`its claude has not loaded the account mod`,
+`Claude Code's built-in guard keeps the account mod off this pane's model requests`, or
+`the account mod refused <b>'s token: <why>`. A claude that has sent no model request yet has no
+mark, as the mod writes `loaded` at its first one, so it restarts too. It restarts
 claude under that account, in the same pane and folder, as a new session. Onto an account other than
 `main`, it first copies main's trust the same way a start from the picker does, and restarts the
 pane either way. The old conversation stays in the old account's folder, and the new claude does not
 resume it. The pane then runs claude directly, as a window from the picker does, so a shell you had
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
+
+In the tmux call that restarts the pane, right after `respawn-pane`, the switch unsets each pane
+option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@panestate_ask`,
+`@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,
+`@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
+`@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err`,
+`@cockpit_title`, `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and
+`@cockpit_bill_said`. tmux stops a command list at a command that fails, so a respawn it refuses
+unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
+`@cockpit_dir_before`, stay, and the new claude starts in that folder. Until the new claude's hooks
+run, the tile shows no state and names no account, and a layout save records no config dir for
+the pane.
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
 hits its limit ends, and none of whose background subagents still runs, since a restart would
@@ -227,7 +251,18 @@ read, runs no claude or has no account (`?`), and a folder tmux could not enter.
 
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only
 on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
-transcript, and a refusal stays on the footer until a key.
+transcript, and a refusal stays on the footer until a key. The pane keeps its id, and the board
+comes back with it selected. The board's note is the last line the switch wrote on stderr, with
+the pane's label in place of its id:
+
+- `✓ cockpit: <label> is billed to <b> through the account mod` after a bill.
+- `✓ cockpit: <label> is billed to its login account <b> again` for a pick that is the pane's
+  login account.
+- `✓ cockpit: <label> restarts under the next open account: <why>` after a restart.
+- `✕ cockpit: not switched: <reason>` for a refusal.
+
+After a switch that went through, the board's log gets `switched %N (<label>): <lines>`, with each
+line the switch wrote on stderr.
 
 ### An account's setup-token (#1817)
 

@@ -250,9 +250,10 @@ one started from a shell.
 A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
 The account is the one the board names for the pane, from `@cockpit_cfg` and the config
-folders the accounts are (docs/configuration.md, "Accounts"). A pane on no account keeps
-nothing there. Nor does any pane while `accounts/` is a link, another user's folder or one open
-to others (`store::own_leaf`, #1921).
+folders the accounts are (docs/configuration.md, "Accounts"). With a single account the tile names
+none, but the reading is still kept under it, so the accounts picker shows it. A pane on no account
+keeps nothing there. Nor does any pane while `accounts/` is a link, another user's folder or one
+open to others (`store::own_leaf`, #1921).
 
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
 `statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
@@ -838,8 +839,9 @@ hook refuses it as it refuses a control character, and the pane is marked the sa
 C1 and U+2028/U+2029, does not count: since #2404 a dir holding one of them is recorded and polled
 in any locale, where under a UTF-8 locale it was not. A relayed agent notification starts that
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
-a sweep takes back the slot of one that is gone. Two dirs on one cksum never share a slot: the
-second starts none, and says so in `@cockpit_poll_err`. With no `CLAUDE_CONFIG_DIR` anywhere
+a sweep takes back the slot of one that is gone. A start whose run-shell tmux refuses takes
+back the dir option it published, unless a poller claimed the slot meanwhile (#2421). Two dirs
+on one cksum never share a slot: the second starts none, and says so in `@cockpit_poll_err`. With no `CLAUDE_CONFIG_DIR` anywhere
 nothing changes: one poller, `@cockpit_poll_pid`, the same number of tmux calls. One thing
 does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled against the default dir, never the
 tmux server's own value, which is what that pane's `claude` reads (#194).
@@ -998,6 +1000,40 @@ A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure w
 (#1704), and a Stop that holds the pane for background work (a subagent, shell, monitor or
 workflow task, #1561) writes no state, so none of them runs it.
 
+`agent-state account-auto %N [limit]` exits 0 whatever happens, as `run-shell` would show a
+command's output or a failed exit in a pane. A second argument that does not start with `%` and
+a digit runs nothing. It runs the board only after `tui_state` accepts it and `tui_log` names a
+log: `COCKPIT_LOG` when it is set, else `tmux-cockpit/tui.log` under the state folder. It runs the
+verb with `COCKPIT_LOG` set to that log and its output dropped. Otherwise it says
+`tmux-cockpit: agent-state account-auto: <reason>, so auto mode moved nothing` through
+`hook_fault`, the reason being the stale line or the missing state folder. A lib that does not
+load says `tmux-cockpit: agent-state account-auto could not load scripts/lib/<file>,` followed by
+`so auto mode moved nothing`. An answer `tui_stale`
+reads as a board older than the plugin says the stale line the same way. Any exit but 0 and 1 puts
+`cockpit-tui accounts <words> exited <rc>: <first stderr line>` in that fault. Exit 1 is the
+verb's own refusal, in the log alone. `agent-state account-auto-all <name>` runs
+`accounts auto-all` the same way and passes any word on as one argument. Its faults start
+`tmux-cockpit: agent-state account-auto-all:` in place of `agent-state account-auto:`.
+
+`cockpit-tui accounts auto` writes these lines to the log:
+
+- `accounts auto %N: cockpit: <label> moved from <a> to <b>: <a> closed <time>` for a move, with
+  `, restarted: <why>` after it when the move took the restart. The part from `cockpit:` is also
+  shown on the pane's client with `display-message -l`, each `#` doubled, so a label holding `#[`
+  is drawn as written.
+- `accounts auto %N: <reason>` before it, when the move copied no trust.
+- `accounts auto %N: stays, <a> closed <time>: <reason>` when the switch refuses the move.
+- `accounts auto %N: account <a>: <why>, so it cannot tell whether <a> is closed, and it stays` for
+  a kept reading it cannot read, or one that is no reading.
+- `accounts auto %N: the turn failed on rate_limit,` and then
+  `but the kept reading does not close <a> (<what>), so it stays`, on one line, with `limit` when
+  the reading keeps the account open. `<what>` is `no reading`, `reset since its reading` or
+  `a window open`. Without `limit` that case logs nothing.
+
+Auto mode does not log the switch's own line, `%N restarts under <b>, ...` or
+`%N is billed to <b> ...`, which a switch by hand says on stderr. So its log names a restart's
+why once.
+
 A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
 "When an event fires, its matching hooks run in parallel"). With no subagent files to read, the
 switch's subagent count is `@cockpit_subs`, which `done` writes in that same tmux call, so it is
@@ -1011,13 +1047,22 @@ A pane that is idle when its account closes ends no turn. The status line's `acc
 each account's newest reading, and reads the kept one before it writes (#1603). When the new
 reading closes the account and the kept one did not, both read as `cockpit-tui accounts` reads
 them (`Said::closed`), and `@cockpit_switch` is `auto`, it has tmux run
-`agent-state account-auto-all <account>` through `run-shell -b`, as a turn's end runs
-`account-auto` (#1604). That runs `cockpit-tui accounts auto-all`, which takes each pane the
+`agent-state account-auto-all <account>` through `run-shell -b` under
+`if-shell -F -t %N '#{@cockpit_state_cmd}'`, so a server cockpit.tmux has not loaded, with no
+`@cockpit_state_cmd`, starts nothing. A turn's end runs `account-auto` under its own test,
+which the turn end's trigger below gives (#1604). `account-auto-all` runs
+`cockpit-tui accounts auto-all`, which takes each pane the
 board names the account for through the per-pane move. A first reading, with nothing kept before
 it, counts as an edge when it closes the account. agent-context runs `acct-note` each time the
 reading moves: its minute stamp, a share or a reset. The edge costs one tmux read of
 `@cockpit_switch` when an account closes, and nothing otherwise. Its limits are in
 docs/configuration.md, "Auto mode".
+
+`acct-note` reads `@cockpit_switch` only at a closing edge, after the reading is kept. A value
+other than unset, `key` or `auto`, a read of it that tmux does not answer
+(`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
+(`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
+which `hook_run` shows on the client.
 
 The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
 has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process

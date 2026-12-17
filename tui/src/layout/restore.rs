@@ -896,6 +896,12 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             Ok(id) if id.trim().starts_with('%') => {
                 if await_start(w, win, k, id.trim()) {
                     panes.push((k, id.trim().to_string()));
+                    // each split halves the pane made last: tiled gives the next one room (#2406),
+                    // and the saved layout below still gives the window its shape and size
+                    if let Err(said) = write(w, &["select-layout", "-t", &wid, "tiled"].map(String::from)) {
+                        let at = place(&win.session, win.saved_index, win.panes[k].saved_index);
+                        win.notes.push(format!("not rebalanced after pane {at}: {said}"));
+                    }
                 }
             }
             Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {}", quoted(&id))),
@@ -1581,6 +1587,7 @@ mod tests {
         let want = vec![
             argv(&first),
             argv(&["split-window", "-d", "-t", "%1", "-c", &a, "-P", "-F", "#{pane_id}"]),
+            argv(&["select-layout", "-t", "@1", "tiled"]),
             argv(&["select-layout", "-t", "@1", LAY0]),
             argv(&["set", "-p", "-t", "%1", "@cockpit_role", "api"]),
             argv(&[
@@ -1595,7 +1602,7 @@ mod tests {
                 "#{window_id} #{pane_id}",
                 &entered(&a, "'ssh' '-p' '2222' 'u@h'"),
             ]),
-            argv(&["select-layout", "-t", "@5", LAY2]),
+            argv(&["select-layout", "-t", "@6", LAY2]),
         ];
         let (report, code) = restore(&w, "latest").unwrap();
         assert_eq!(writes(&w), want);
@@ -2307,6 +2314,59 @@ mod tests {
         assert_eq!(code, 3);
     }
 
+    /// #2406: each split halves the pane made last, so a window of many panes runs out of room.
+    /// After each pane a split makes, `select-layout tiled` gives the next split room; the saved
+    /// layout is still the last step, and gives the window its saved shape and size.
+    #[test]
+    fn each_split_is_followed_by_a_tiled_layout_and_the_saved_one_last() {
+        let (_t, w, r) = rig("tiled", &[]);
+        let a = format!("{r}/a");
+        put(&w, one_window((0..3).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (_, code) = restore(&w, "latest").unwrap();
+        let split = |from: &str| argv(&["split-window", "-d", "-t", from, "-c", &a, "-P", "-F", "#{pane_id}"]);
+        let tiled = argv(&["select-layout", "-t", "@1", "tiled"]);
+        let ws = writes(&w);
+        assert_eq!(ws[0][0], "new-session", "{ws:?}");
+        assert_eq!(
+            ws[1..],
+            [
+                split("%1"),
+                tiled.clone(),
+                split("%2"),
+                tiled,
+                argv(&["select-layout", "-t", "@1", LAY2])
+            ]
+        );
+        assert_eq!(code, 0);
+    }
+
+    /// #2406: a `select-layout tiled` that tmux refuses is a note of the window, with tmux's
+    /// words, and the splits go on: every pane is made.
+    #[test]
+    fn a_refused_tiled_layout_is_a_note_and_every_pane_is_made() {
+        let (_t, w, r) = rig("tiledrefused", &[]);
+        let a = format!("{r}/a");
+        w.fail_on
+            .borrow_mut()
+            .push(("select-layout -t @1 tiled".into(), "no space for new pane".into()));
+        put(&w, one_window((0..3).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report, code),
+            (
+                format!(
+                    "s:0.0  restored: shell in {a}\n\
+                     s:0.1  restored: shell in {a}\n\
+                     s:0.2  restored: shell in {a}\n\
+                     s:0    not rebalanced after pane s:0.1: tmux: no space for new pane\n\
+                     s:0    not rebalanced after pane s:0.2: tmux: no space for new pane\n\
+                     restored 3 of 3 panes, 0 already there or running, 0 failed\n"
+                ),
+                0
+            )
+        );
+    }
+
     /// A conversation of Claude Code's default account (`""`) resumes with `CLAUDE_CONFIG_DIR`
     /// unset, as `accounts start` starts that account: set, even empty, Claude Code would look
     /// for its config there.
@@ -2378,9 +2438,10 @@ mod tests {
                 "starting Claude 3 of 3: s:1.0"
             ]
         );
-        // %1 after its new-session alone, %3 after its split, %5 after its new-window
+        // %1 after its new-session alone, %4 after its split, %7 after its new-window: each split
+        // is followed by a tiled layout, which counts as a write
         let polls: Vec<(String, usize)> = w.polls.borrow().clone();
-        assert_eq!(polls, [("%1".into(), 1), ("%3".into(), 3), ("%5".into(), 5)]);
+        assert_eq!(polls, [("%1".into(), 1), ("%4".into(), 4), ("%7".into(), 7)]);
         assert_eq!(code, 0);
     }
 
@@ -2464,7 +2525,10 @@ mod tests {
         );
         let ws = writes(&w);
         let made: Vec<&str> = ws.iter().map(|a| a[0].as_str()).collect();
-        assert_eq!(made, ["new-session", "new-session", "split-window", "select-layout"]);
+        assert_eq!(
+            made,
+            ["new-session", "new-session", "split-window", "select-layout", "select-layout"]
+        );
         assert_eq!(ws[2][3], "%2", "the split goes from the window made again");
         assert_eq!(code, 3);
     }
@@ -3681,7 +3745,8 @@ mod tests {
             )
         };
         assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail", "")));
-        let note = format!("{s}:0    layout not applied: tmux: bad\\nlay\\u{{2028}}o\\u{{2029}}ut\n");
+        let said = "tmux: bad\\nlay\\u{2028}o\\u{2029}ut";
+        let note = format!("{s}:0    not rebalanced after pane {s}:0.1: {said}\n{s}:0    layout not applied: {said}\n");
         assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed", &note));
         assert_eq!(*w.progress.borrow(), [format!("starting Claude 1 of 1: {s}:0.0")]);
     }
