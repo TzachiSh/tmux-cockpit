@@ -5,7 +5,7 @@
 //! `COCKPIT_FLEET_PARALLEL=8`). The board runs [`locate_then_count`] instead,
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
-use super::gitsafe::{git, tree_stat};
+use super::gitsafe::{git, is_sha, tree_stat};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -15,15 +15,17 @@ use std::time::{Duration, Instant};
 pub const PARALLEL: usize = 8;
 
 /// `loc_of`'s `repo⑂branch[ · wt name]`, the `±` string and the repo root;
-/// all empty outside a repo. A folder whose git dirs do not resolve has an empty
-/// loc and root, and [`UNRESOLVED`] for its `±` string (#2094).
+/// all empty outside a repo. A folder whose git dirs do not resolve (#2094), or
+/// whose rev-parse answer [`parse`] refuses (#2328), has an empty loc and root,
+/// and [`UNRESOLVED`] for its `±` string.
 pub type Facts = (String, String, String);
 
 /// The `±` string, and the stat the row shows, of a folder in a repo whose git
 /// dir or common dir, as rev-parse printed them, does not resolve (#2094): one
-/// removed after rev-parse answered, say. Which repo the folder is in, and
-/// whether it is a linked worktree, then are not known, so the row names no
-/// repo and no branch, and no diff scan runs for it.
+/// removed after rev-parse answered, say. Or whose rev-parse answer has a shape
+/// [`parse`] refuses, as a newline in a printed path gives (#2328). Which repo
+/// the folder is in, and whether it is a linked worktree, then are not known, so
+/// the row names no repo and no branch, and no diff scan runs for it.
 pub const UNRESOLVED: &str = "unresolved";
 
 /// The `±` string, and the stat the row shows, of a folder with no counts yet
@@ -43,7 +45,8 @@ pub const GIT_PENDING: &str = "git pending";
 pub enum Located {
     /// a relative path, or one outside a repo
     NoRepo,
-    /// in a repo whose git dir or common dir does not resolve ([`UNRESOLVED`])
+    /// in a repo whose git dir or common dir does not resolve, or whose
+    /// rev-parse answer [`parse`] refuses ([`UNRESOLVED`])
     Unresolved,
     /// in a repo: its root, its git dir as rev-parse printed it, and the row's
     /// `loc` ([`loc_of`])
@@ -191,8 +194,10 @@ where
 /// Where one absolute path is, from one rev-parse fork: its root, the git dir
 /// as rev-parse printed it, and the row's `loc` ([`loc_of`]).
 /// [`Located::Unresolved`] when the git dir or the common dir does not resolve
-/// ([`real`]), as the repo and the worktree are not known then (#2094).
-/// [`Located::NoRepo`] for a relative path or outside a repo.
+/// ([`real`]), as the repo and the worktree are not known then (#2094), and when
+/// rev-parse answered but [`parse`] refused the answer's shape: the fields are
+/// not known then either (#2328). [`Located::NoRepo`] for a relative path, or
+/// outside a repo, where rev-parse prints nothing.
 pub(crate) fn probe(p: &str) -> Located {
     // #452: a relative path, or none, would describe the board's own tree
     if !Path::new(p).is_absolute() {
@@ -213,7 +218,7 @@ pub(crate) fn probe(p: &str) -> Located {
         ],
     );
     let Some([root, gd, common, head, sha]) = parse(&out) else {
-        return Located::NoRepo;
+        return if out.is_empty() { Located::NoRepo } else { Located::Unresolved };
     };
     match real(p, &gd).zip(real(p, &common)) {
         Some((git_dir, common)) => Located::Repo {
@@ -255,13 +260,17 @@ pub fn stat_text(loc: &str, pm: &str) -> String {
 /// What a linked worktree's `loc` carries after the branch.
 const WT: &str = " · wt ";
 
-/// The rev-parse lines as `[root, git dir, common dir, branch, sha]`. An unborn
-/// HEAD stops rev-parse after it echoes the word: four lines, the last `HEAD`,
-/// and no sha. Any other four (git < 2.25 can skip the toplevel) are no facts.
+/// The rev-parse lines as `[root, git dir, common dir, branch, sha]`, from one
+/// of two shapes only (#2328): a newline inside a printed path adds a line and
+/// shifts every field after it, and no rev-parse flag quotes the paths. A born
+/// HEAD gives exactly five lines, the fourth a full sha ([`is_sha`]). An unborn
+/// HEAD stops rev-parse after it echoes the word: exactly four lines, the last
+/// `HEAD`, and no sha. Any other answer is None, four lines with another last
+/// line too (git < 2.25 can skip the toplevel).
 fn parse(out: &str) -> Option<[String; 5]> {
     let l: Vec<&str> = out.lines().collect();
     let (head, sha) = match l.len() {
-        5.. => (l[4], l[3]),
+        5 if is_sha(l[3]) => (l[4], l[3]),
         4 if l[3] == "HEAD" => (l[3], ""),
         _ => return None,
     };
@@ -421,11 +430,8 @@ mod tests {
 
     #[test]
     fn rev_parse_output_reads_born_unborn_and_broken() {
-        let born = "/x/m\n/x/m/.git\n.git\n1b94824\nmain\n";
-        assert_eq!(
-            parse(born),
-            Some(["/x/m", "/x/m/.git", ".git", "main", "1b94824"].map(String::from))
-        );
+        let born = format!("/x/m\n/x/m/.git\n.git\n{SHA}\nmain\n");
+        assert_eq!(parse(&born), Some(["/x/m", "/x/m/.git", ".git", "main", SHA].map(String::from)));
         // rev-parse dies at an unborn HEAD after echoing the word: four lines
         let unborn = "/x/e\n/x/e/.git\n.git\nHEAD\n";
         let want = ["/x/e", "/x/e/.git", ".git", "HEAD", ""];
@@ -437,7 +443,48 @@ mod tests {
     #[test]
     fn four_lines_are_unborn_only_when_the_last_is_head() {
         // git < 2.25 in a bare repo prints no toplevel line and carries on
-        assert_eq!(parse("/x/b.git\n.\n1b94824\nmain\n"), None);
+        assert_eq!(parse(&format!("/x/b.git\n.\n{SHA}\nmain\n")), None);
+    }
+
+    #[test]
+    fn a_born_answer_with_a_newline_in_a_path_is_no_facts() {
+        // #2328: the common dir "/c\n<40 hex digits>" takes two lines, so the fourth
+        // line looks like a sha and only the count of six refuses the answer
+        assert_eq!(parse(&format!("/x/w\n/x/w/.git\n/c\n{SHA}\n{SHA}\nmain\n")), None);
+    }
+
+    #[test]
+    fn an_unborn_answer_with_a_newline_in_a_path_is_no_facts() {
+        // #2328: the toplevel "/x/a\nb" takes two lines, which gives an unborn
+        // HEAD's answer the five lines of a born one; its fourth is no sha
+        assert_eq!(parse("/x/a\nb\n/g/s.git\n/g/s.git\nHEAD\n"), None);
+    }
+
+    /// #2328: in a repo whose folder is named "a\nb", rev-parse's fields shift,
+    /// and the shifted git dir `b` (a subfolder) and common dir (the sibling `a`)
+    /// both resolve, so only the answer's shape shows it is not the repo's facts.
+    #[test]
+    fn a_newline_in_the_toplevel_reads_unresolved_not_a_shifted_repo() {
+        let d = std::env::temp_dir().join(format!("cockpit-2328-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let top = d.join("a\nb");
+        std::fs::create_dir_all(d.join("a")).unwrap();
+        std::fs::create_dir_all(top.join("b")).unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&top)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let made = git(&["init", "-q", "-b", "main"]) && git(&["commit", "-q", "--allow-empty", "-m", "i"]);
+        let got = made.then(|| probe(&top.display().to_string()).facts("clean"));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got, Some((String::new(), UNRESOLVED.into(), String::new())));
     }
 
     #[test]
