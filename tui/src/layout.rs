@@ -929,10 +929,7 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
         Ok((outcome, _)) => outcome.clone(),
         Err(why) => format!("failed: {why}"),
     };
-    let kept = now_ms(w).and_then(|ms| {
-        let record = format!("{}\t{}\t{outcome}", ms / 1000, trigger.word());
-        w.write(&["set-option", "-g", LAST, &record])
-    });
+    let kept = record(w, trigger, &outcome);
     drop(held);
     if let Err(why) = kept
         && trigger == Trigger::Manual
@@ -943,6 +940,19 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
         ));
     }
     said.map(|(_, line)| line)
+}
+
+/// A save's record in [`LAST`]: the time [`World::now`] gives in seconds, `trigger` and
+/// `outcome`, split by tabs. Err holds tmux's words when it did not take it.
+fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, String> {
+    now_ms(w).and_then(|ms| w.write(&["set-option", "-g", LAST, &format!("{}\t{}\t{outcome}", ms / 1000, trigger.word())]))
+}
+
+/// The record of a timed save the poller could not run (#2422): `failed: cannot run the timed
+/// layout save: <why>`, so the doctor's row and `layout last` show it, and the next timed save
+/// is a whole interval later. Err holds tmux's words when it did not take it.
+pub fn timer_failed(why: &str) -> Result<(), String> {
+    record(&Os, Trigger::Timer, &format!("failed: cannot run the timed layout save: {why}")).map(drop)
 }
 
 /// One save of the live layout, unless it is the newest save's: what came of it, which its record

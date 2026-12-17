@@ -10138,6 +10138,19 @@ lt_tm set -gu @cockpit_layout_interval
 lt_tm set -gu @cockpit_layout_last
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
+# #2422: the save runs by COCKPIT_TUI_BIN. Empty, a due tick runs none and writes the record
+# itself, as the doctor's row and layout last read it: run-shell -b drops the poller's stderr.
+# The record counts as a save's, so the next tick saves nothing.
+lt_tm set -gu @cockpit_layout_last
+lt_n=$(lt_saves); lt_win
+lt_rc=$(lt_once COCKPIT_TUI_BIN=)
+lt_why="failed: cannot run the timed layout save: COCKPIT_TUI_BIN names no board"
+is "#2422: COCKPIT_TUI_BIN empty: no save, and the record and layout last say why" \
+   "0|$lt_n|timer	$lt_why|Ns ago (timer): $lt_why" \
+   "$lt_rc|$(lt_saves)|$(lt_last | cut -f2-)|$("${lt_env[@]}" "$COCKPIT_TUI_BIN" layout last 2>&1 |
+       sed 's/^[0-9]*s ago/Ns ago/')"
+lt_none "...and the next tick, with COCKPIT_TUI_BIN set, saves nothing"
+unset lt_n lt_rc
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
@@ -10152,6 +10165,26 @@ is "...on a record time of 09 its next tick saves again, and it stays" "timer|1"
 lt_tm set -g @cockpit_bg_poll off
 until_out 0 polls_on "$LTS" /proc/[0-9]*
 is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[0-9]*)"
+# #2422: a poller the start runs (state sweep, through run-shell -b) gets COCKPIT_TUI_BIN from
+# the start's command, as the server's environment has none here, and saves by it. A make tui
+# moves a new board over that file while the poller runs, and the poller's own /proc/self/exe
+# then reads "<path> (deleted)": its next due save still runs, by the path.
+mkdir "$LTD/b"; cp "$COCKPIT_TUI_BIN" "$LTD/b/cockpit-tui"
+lt_tm set-environment -gu COCKPIT_TUI_BIN \; set-environment -g HOME "$LTD/h" \; \
+    set-environment -g XDG_STATE_HOME "$LTD/state" \; set -gu @cockpit_layout_last \; \
+    set -g @cockpit_bg_poll 1
+lt_win
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$LTS,0,0" HOME="$LTD/h" \
+    XDG_STATE_HOME="$LTD/state" COCKPIT_TUI_BIN="$LTD/b/cockpit-tui" \
+    "$LTD/b/cockpit-tui" state sweep </dev/null >/dev/null 2>&1
+until_out '*timer*' lt_last
+cp "$COCKPIT_TUI_BIN" "$LTD/b/new"; mv -f "$LTD/b/new" "$LTD/b/cockpit-tui"
+lt_win; lt_tm set -g @cockpit_layout_last $'09\tevent\tx'
+until_out '*timer*' lt_last
+is "#2422: a poller the start ran saves by COCKPIT_TUI_BIN after a new board moved over its file" \
+   "timer	saved $(lt_list | head -1 | cut -f1)|1" "$(lt_last | cut -f2-)|$(polls_on "$LTS" /proc/[0-9]*)"
+lt_tm set -g @cockpit_bg_poll off
+until_out 0 polls_on "$LTS" /proc/[0-9]*
 # The server goes first: a poller that missed the off leaves on its next tick, so the wait ends.
 lt_tm kill-server >/dev/null 2>&1
 wait "$lt_p" 2>/dev/null
