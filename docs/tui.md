@@ -285,7 +285,6 @@ mode: see [The panel in tablet mode](#the-panel-in-tablet-mode).
 
 The options and environment variables are in [reference.md](reference.md).
 
-
 **The panel's prompts.** A file at
 `${XDG_CONFIG_HOME:-$HOME/.config}/tmux-cockpit/prompts/<name>.txt`, with
 `<name>` one of `write`, `write.examples`, `explain`, `fix` or `ask-code` (#365), replaces the
@@ -4495,8 +4494,8 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
 ## Contracts
 
 The data contract (`Pane`, `--json`, `--rows`, the action file, exit codes) is
-[the freeze](#the-freeze) above; the options and variables are in
-[Options](#options) and [Environment](#environment).
+[the freeze](#the-freeze) above. The options and variables are in
+[reference.md](reference.md).
 
 ### Modules
 

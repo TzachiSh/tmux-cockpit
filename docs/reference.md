@@ -82,5 +82,4 @@ panel, prefix i's info popup and tm's accounts picker ([Layout saves](tm.md#layo
 in tm.md says which and why). tm's sessions and saves pickers and its
 accounts start and add start none and leave them as they find them.
 
-Use `COCKPIT_READONLY=1` for screenshots, benchmarks and probes, so nothing
-they run writes to the server.
+Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
