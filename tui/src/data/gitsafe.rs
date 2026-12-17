@@ -134,24 +134,26 @@ pub(crate) fn head(run: impl FnOnce(&[&str]) -> Option<(Option<i32>, Vec<u8>)>) 
 
 /// The git of every read here: the [`REDIRECT`] and [`PATHSPEC`] variables gone, [`SAFE`]
 /// before `extra` and `args`, no stdin and no transport. Its stderr is the caller's choice.
+/// On an `index` copy it also keeps the copy whole.
 fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, args: &[S]) -> Command {
     let mut c = Command::new("git");
     for v in REDIRECT.iter().chain(&PATHSPEC) {
         c.env_remove(v);
     }
-    c.arg("-C")
-        .arg(dir)
-        .args(SAFE)
-        .args(extra)
+    c.arg("-C").arg(dir).args(SAFE);
+    if let Some(i) = index {
+        // A copy git splits gets its shared part written into the repo's git
+        // dir, not beside the copy (#2388). The real index never gets this
+        // flag, so a write leaves a user's split index split.
+        c.env("GIT_INDEX_FILE", i).args(["-c", "core.splitIndex=false"]);
+    }
+    c.args(extra)
         .args(args)
         .stdin(Stdio::null())
         // a partial clone's missing blob would run the repo's remote.*.uploadpack
         .env("GIT_NO_LAZY_FETCH", "1")
         // and on git < 2.44, which ignores that: no transport at all, a remote helper included
         .env("GIT_ALLOW_PROTOCOL", "");
-    if let Some(i) = index {
-        c.env("GIT_INDEX_FILE", i);
-    }
     // a unit test compares with git run on no user or system config: the
     // runner's core.excludesFile must not hide a file from one side only
     #[cfg(test)]
@@ -350,8 +352,9 @@ const SLOTS: usize = 64;
 /// One slot's bytes: an absolute path and its NUL. PATH_MAX holds any path the
 /// kernel opens.
 const PATH_LEN: usize = libc::PATH_MAX as usize;
-/// What git may leave in a scratch dir, unlinked before its rmdir. git writes a
-/// split index's sharedindex.* into the repo's git dir, never here (git 2.53.0).
+/// What git may leave in a scratch dir, unlinked before its rmdir. No
+/// sharedindex.* lands here: git writes the copy whole ([`command`]), and a
+/// split copy's shared index stays in the repo's git dir (git 2.53.0, #2388).
 const LEFT: [&[u8]; 3] = [b"index.lock", b"index", b"pathspec"];
 /// The longest name in [`LEFT`].
 const LONGEST: usize = 10;
