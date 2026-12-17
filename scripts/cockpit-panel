@@ -41,16 +41,6 @@ STATE='' LOG=''
 . "$DIR/scripts/lib/claudeenv.sh" || exit 1
 BIN=$COCKPIT_TUI_BIN
 
-# The folder the pane works in (#1344): the binary's answer (workdir_ask, bounded). When the
-# board runs and has no answer for the pane, the pane's cwd. A board tui_state refuses never
-# gets here, so no cwd stands in for it: the panel's own check below ends the run first
-# (#2146). A new session or a move to another repo changes it, the command stays.
-pane_wd() {                   # <pane> -> a folder, or nothing
-    local w; w=$(workdir_ask "$1")
-    [ -n "$w" ] || w=$(tmux display -p -t "$1" '#{pane_current_path}' 2>/dev/null)
-    printf '%s' "$w"
-}
-
 # $EPOCHREALTIME needs bash 5, and no portable `date` flag gives microseconds.
 log() {
     local ts=${EPOCHREALTIME:-}; ts=${ts/./}; [ -n "$ts" ] || ts="$(date +%s)000000"
@@ -154,7 +144,7 @@ buf="cockpit-panel-$$"
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {
     # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so.
-    local verb='' target='' rest='' bad='' want='' now='' nwd='' before='' err n i
+    local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' err n i rc
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
     [ -z "$rest" ] || bad=1
@@ -186,8 +176,17 @@ act() {
         last="failed:the pane now runs ${now:-nothing}, not ${want:-?}"
         return 0
     fi
-    # The same command in another folder is another session or repo (#1344).
-    nwd=$(pane_wd "$target")
+    # The same command in another folder is another session or repo (#1344). The folder is the
+    # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
+    # has none, and is named as gone.
+    nwd=$(pane_workdir "$target"); rc=$?
+    if [ "$rc" -ne 0 ]; then
+        why=$(pane_no_dir "$rc" "$target")
+        said fail "cockpit: $why; nothing sent" -t "$target"
+        log "$target: $why; nothing sent"
+        last="failed:$why"
+        return 0
+    fi
     if [ "$nwd" != "$wd" ]; then
         said fail "cockpit: the pane's folder is now ${nwd:-?}, not ${wd:-?}; nothing sent" \
             -t "$target"
@@ -247,13 +246,16 @@ if [ "${#ask[@]}" -eq 0 ] && [ -n "$kept" ] && mv -f "$saved" "$d/resume" 2>/dev
     resume=(--resume "$d/resume" --last hidden)
 fi
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
-# beside its state. A hide from before #1344 has none, and takes the folder of now.
+# beside its state. A hide from before #1344 has none, and takes the folder of now: the pane's
+# work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
+# board tui_state refuses could give status 3 here.
 wd='' wdf=${saved:+${saved%.state}.wd}
 if [ "${#resume[@]}" -gt 0 ] && [ -f "$wdf" ] && mv -f "$wdf" "$d/resume.wd" 2>/dev/null; then
     IFS= read -r -d '' wd < "$d/resume.wd"
 else
     [ "${#resume[@]}" -eq 0 ] || log "no folder kept with the hidden panel of $PANE; taking now's"
-    wd=$(pane_wd "$PANE")
+    wd=$(pane_workdir "$PANE"); rc=$?
+    [ "$rc" -eq 0 ] || { tell "cockpit: $(pane_no_dir "$rc" "$PANE")"; exit 0; }
 fi
 # the pane keeps one hidden panel: an ask opened beside it is told, so its ^Z refuses
 taken=''; [ "${#ask[@]}" -gt 0 ] && [ -n "$kept" ] && taken=1
