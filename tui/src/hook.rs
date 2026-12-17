@@ -116,7 +116,8 @@ pub enum Verb {
     SubEnd,
     /// Stop: the in-flight set to the `.live` file, or a `bail` row, and the turn's end on the
     /// pane: done with auto mode's account-auto, or only the counts while a task holds it (#310,
-    /// #1561, #2112). Its payload is read whole, within [`input::STOP_WAIT`] ([`input::bounds`], #743).
+    /// #1561, #2112), and the pane's ◆ through the review-gate plugin, with the recount when it
+    /// changes (#2112). Its payload is read whole, within [`input::STOP_WAIT`] ([`input::bounds`], #743).
     SubReconcile,
     /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
     /// folder and transcript as the pane's options (#1624, #2112), and in a pane a SessionStart's

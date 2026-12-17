@@ -6,6 +6,7 @@
 #[cfg(feature = "hook-canary")]
 mod canary;
 mod pane_state;
+mod review_gate;
 mod session;
 mod subagent_log;
 mod wake;
@@ -19,5 +20,6 @@ pub static ALL: &[&dyn super::plugin::Plugin] = &[
     &session::Session,
     &wake::Wake,
     &pane_state::PaneState,
+    &review_gate::ReviewGate,
     &writes::Writes,
 ];

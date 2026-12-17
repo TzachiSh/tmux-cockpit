@@ -1,8 +1,17 @@
 //! review-gate's files in the state folder's `tmux-cockpit/review/` ([`Dir::Review`]): the key a
 //! pane's rewake count and concession are named by, and `cockpit-tui concede`, the write behind
 //! `review-gate --concede` (#52, #2112). review-gate's Stop reads the concession by its own copy of
-//! the key until S4 of #2112 moves that Stop here, and a run.sh row holds the two equal.
+//! the key until S4 of #2112 moves that Stop here, and a run.sh row holds the two equal. So it is
+//! with the queued review's file ([`queued`]), which review-gate's drain tests by its own copy.
 use super::plan::Dir;
+
+/// Whether `spool`, the file `@cockpit_review_spool` names, is a queued review: a regular file and
+/// not a link, as review-gate's drain takes it (`[ -f ] && [ ! -L ]`, #2112). The drain keeps its
+/// own copy of the test until S4 of #2112 moves the drain here, and a run.sh row holds the two
+/// equal. A path that names no such file, as one whose file is gone, is no queued review.
+pub fn queued(spool: &str) -> bool {
+    std::fs::symlink_metadata(spool).is_ok_and(|m| m.file_type().is_file())
+}
 
 /// The most of a concession's line kept, in characters, as review-gate kept it (#52).
 const MOST: usize = 400;
@@ -80,6 +89,20 @@ mod tests {
         assert_eq!(key("/a/b,1,0", "%1"), "_.a_.b-1");
         assert_ne!(key("/x_./y,1,0", "%1"), key("/x/_y,1,0", "%1"));
         assert_eq!(key("", "%3"), "-3");
+    }
+
+    /// #2112: a regular file is a queued review, and a missing path, a link to a regular file, a
+    /// folder and no path are not, as review-gate's drain takes them.
+    #[test]
+    fn a_queued_review_is_a_regular_file_and_not_a_link() {
+        let f = fixture("queued");
+        let (file, link, dir) = (f.0.join("spool.md"), f.0.join("link.md"), f.0.join("dir"));
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        let at = |p: &std::path::Path| queued(&p.display().to_string());
+        assert!(at(&file));
+        assert!(!at(&f.0.join("gone.md")) && !at(&link) && !at(&dir) && !queued(""));
     }
 
     /// #52: the line's first 400 characters land under the pane's key in a private review/.

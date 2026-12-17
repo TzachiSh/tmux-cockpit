@@ -1,6 +1,7 @@
 //! The environment a verb reads, once: the state folder's two variables, by the rule of
 //! lib/xdg.sh's `state_home` (#1588), the pane, and for the session plugin Claude Code's config dir
-//! (#1624), and for the pane's own part the raw config dir and the env scrub (#2112). TMUX with the
+//! (#1624), and for the pane's own part the raw config dir and the env scrub (#2112), and for the
+//! review-gate plugin the tmux-review its Stop runs (#2112). TMUX with the
 //! pane says a dispatched verb runs in a tmux pane (#2119). Under Claude Code's env scrub
 //! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own. The sub-* verbs'
 //! entry, scripts/agent-state, sets it from the tmux server's global environment first
@@ -15,6 +16,7 @@ pub struct Env {
     pane: Option<String>,
     config: Option<PathBuf>,
     own: crate::panestate::Own,
+    tmux_review: Option<PathBuf>,
 }
 
 pub fn read() -> Env {
@@ -29,6 +31,7 @@ pub fn read() -> Env {
             var("CLAUDE_CONFIG_DIR").as_deref(),
             var("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
         ),
+        tmux_review: var("COCKPIT_TMUX_REVIEW").filter(|v| !v.is_empty()).map(PathBuf::from),
     }
 }
 
@@ -43,6 +46,7 @@ impl Env {
             pane: None,
             config: None,
             own: crate::panestate::Own::default(),
+            tmux_review: None,
         }
     }
 
@@ -96,5 +100,12 @@ impl Env {
     /// state call for the hook's own pane writes from ([`crate::panestate::own_call`]).
     pub fn own(&self) -> &crate::panestate::Own {
         &self.own
+    }
+
+    /// The tmux-review the review-gate plugin runs for a Stop's ◆ (#2112): COCKPIT_TMUX_REVIEW,
+    /// which agent-state exports as the one beside its own real file (#1283). None when it is unset
+    /// or empty, which the plugin says as the ◆'s reason.
+    pub fn tmux_review(&self) -> Option<&Path> {
+        self.tmux_review.as_deref()
     }
 }
