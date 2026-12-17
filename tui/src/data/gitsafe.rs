@@ -1054,8 +1054,9 @@ mod tests {
                 assert_eq!(got, Err(NoStat::TimedOut), "after {took:?}");
                 assert!(took < Duration::from_millis(2800), "it ended after {took:?}");
             }
-            // #2367: a count whose HEAD read outlives its wait times out, not fails
-            "scanhead" => {
+            // #2367: a count whose one slow git outlives its 1 s wait times out, not fails. One
+            // mode per row, so each row's run_slow has a folder of its own.
+            "scanhead" | "scancfg" | "scanadd" | "scanhash" | "scanbase" => {
                 let root = std::env::var("GITSAFE_REPO").unwrap();
                 let got = tree_stat_with(&root, &format!("{root}/.git"), Duration::from_secs(1), &write_new);
                 assert_eq!(got, Err(NoStat::TimedOut));
@@ -1137,8 +1138,10 @@ mod tests {
 
     /// #2367: the test `child` in mode `how`, on a one-commit repo with a change, under a
     /// stand-in git first on PATH that sleeps `secs` before each call naming one of `words`,
-    /// then runs the real git: its exit, and what it printed.
-    fn run_slow(how: &str, words: &str, secs: &str) -> (std::process::ExitStatus, String) {
+    /// then runs the real git: its exit, and what it printed. With `rm_cached` the changed file
+    /// also leaves the index (`git rm --cached`): untracked, so the count runs `add -N`, and
+    /// gone from HEAD's tracked files, so it runs base_lines.
+    fn run_slow(how: &str, words: &str, secs: &str, rm_cached: bool) -> (std::process::ExitStatus, String) {
         let d = std::env::temp_dir().join(format!("cockpit-gitsafe-slow-{how}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (repo, bin) = (d.join("repo"), d.join("bin"));
@@ -1161,6 +1164,9 @@ mod tests {
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "first"]);
         std::fs::write(repo.join("a.txt"), "b\n").unwrap();
+        if rm_cached {
+            git(&["rm", "-q", "--cached", "a.txt"]);
+        }
         let path = std::env::var_os("PATH").unwrap_or_default();
         let real = std::env::split_paths(&path).map(|p| p.join("git")).find(|g| g.is_file());
         let real = real.expect("a git on PATH");
@@ -1190,7 +1196,7 @@ mod tests {
     /// 0.6 of the wait run past it together.
     #[test]
     fn a_count_whose_git_steps_together_outrun_its_wait_times_out() {
-        let (st, said) = run_slow("scan", "status diff", "1.2");
+        let (st, said) = run_slow("scan", "status diff", "1.2", false);
         assert!(st.success(), "{st:?} {said}");
     }
 
@@ -1198,14 +1204,44 @@ mod tests {
     /// of HEAD that gave no answer is no failed one.
     #[test]
     fn a_count_whose_head_read_outruns_its_wait_times_out() {
-        let (st, said) = run_slow("scanhead", "rev-parse", "3");
+        let (st, said) = run_slow("scanhead", "rev-parse", "3", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose filter-config read outlives its wait times out, not fails.
+    #[test]
+    fn a_count_whose_config_read_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scancfg", "config", "3", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose `add -N` of the untracked files outlives its wait times out.
+    #[test]
+    fn a_count_whose_intent_to_add_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scanadd", "add", "3", true);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose base lines' `hash-object` of the empty tree outlives its wait
+    /// times out.
+    #[test]
+    fn a_count_whose_empty_tree_read_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scanhash", "hash-object", "3", true);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: a count whose base lines' diff from the empty tree outlives its wait times out.
+    /// Only that diff names the empty tree, SHA-1's, as the test repo is.
+    #[test]
+    fn a_count_whose_base_lines_diff_outruns_its_wait_times_out() {
+        let (st, said) = run_slow("scanbase", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "3", true);
         assert!(st.success(), "{st:?} {said}");
     }
 
     /// #2367: the fleet's rev-parse that does not answer in PROBE_WAIT is a timeout, at 2 s.
     #[test]
     fn a_rev_parse_past_the_probe_wait_is_a_timeout() {
-        let (st, said) = run_slow("probe", "rev-parse", "5");
+        let (st, said) = run_slow("probe", "rev-parse", "5", false);
         assert!(st.success(), "{st:?} {said}");
     }
 
