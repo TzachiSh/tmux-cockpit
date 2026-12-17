@@ -279,8 +279,8 @@ In `tui/` the refusal's own command runs them:
 ### The tui tests' claude guard
 
 `cargo test` in `tui/` starts every test binary behind a guard against your own
-`claude` (#973). `docs/tui.md`, under Install, says what the guard is and what a
-failure prints. This section has its switch and its limits.
+`claude` (#973). `docs/install.md`, under "Debug builds and the tests", says what the guard
+is and what a failure prints. This section has its switch and its limits.
 
 The same guard refuses your own `gh` (#1346), which the panel starts by `PATH`
 to read PRs, issues and CI (#1000): a test that reached it would call GitHub
