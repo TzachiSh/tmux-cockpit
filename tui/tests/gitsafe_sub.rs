@@ -82,7 +82,7 @@ impl Repo {
     }
 
     fn stat(&self) -> Option<(u64, u64, u64, String)> {
-        tree_stat(&self.dir(), &self.0.join(".git").display().to_string())
+        tree_stat(&self.dir(), &self.0.join(".git").display().to_string()).ok()
     }
 
     /// The marker a planted clean filter touches.
@@ -213,8 +213,14 @@ fn stat_writing(tag: &str, write: impl Fn(&Path, &[u8]) -> io::Result<()>) -> Se
         write(p, b)
     };
     let gd = r.0.join(".git").display().to_string();
-    let got = catch_unwind(AssertUnwindSafe(|| tree_stat_with(&r.dir(), &gd, &rec)));
-    (got.unwrap_or(Some((9, 9, 9, "panicked".into()))), seen.take(), r.marker().exists())
+    let got = catch_unwind(AssertUnwindSafe(|| {
+        tree_stat_with(&r.dir(), &gd, cockpit_tui::data::gitsafe::SCAN_WAIT, &rec)
+    }));
+    (
+        got.map(Result::ok).unwrap_or(Some((9, 9, 9, "panicked".into()))),
+        seen.take(),
+        r.marker().exists(),
+    )
 }
 
 fn real_write(p: &Path, b: &[u8]) -> io::Result<()> {
