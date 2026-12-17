@@ -22039,8 +22039,8 @@ fi
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
 # every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md,
-# docs/layouts.md, docs/reference.md, docs/install.md and docs/troubleshooting.md is one some
-# code answers to.
+# docs/layouts.md, docs/reference.md, docs/install.md, docs/troubleshooting.md and
+# docs/how-it-works.md is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
@@ -22049,9 +22049,9 @@ COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
 if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
     || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/layouts.md" ] \
     || [ ! -f "$DIR/docs/reference.md" ] || [ ! -f "$DIR/docs/install.md" ] \
-    || [ ! -f "$DIR/docs/troubleshooting.md" ]; then
-    bad "docs/{tui,board,panel,layouts,reference,install,troubleshooting}.md exist" "seven files" \
-        "missing"
+    || [ ! -f "$DIR/docs/troubleshooting.md" ] || [ ! -f "$DIR/docs/how-it-works.md" ]; then
+    bad "docs/{tui,board,panel,layouts,reference,install,troubleshooting,how-it-works}.md exist" \
+        "eight files" "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -22061,8 +22061,9 @@ else
             || tui_unknown="$tui_unknown $n"
     done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
         "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
-        "$DIR/docs/reference.md" "$DIR/docs/install.md" "$DIR/docs/troubleshooting.md" | sort -u)"
-    is "the seven docs pages: option and env names real or frozen" \
+        "$DIR/docs/reference.md" "$DIR/docs/install.md" "$DIR/docs/troubleshooting.md" \
+        "$DIR/docs/how-it-works.md" | sort -u)"
+    is "the eight docs pages: option and env names real or frozen" \
        "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.

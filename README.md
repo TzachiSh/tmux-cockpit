@@ -82,13 +82,14 @@ run-shell '~/.tmux/plugins/tmux-cockpit/cockpit.tmux'
 
 `prefix + a` opens a menu of every action. [KEYS.md](KEYS.md) lists every
 key, [docs/configuration.md](docs/configuration.md) every option (none is
-required), and [docs/states-and-hooks.md](docs/states-and-hooks.md) how the
-states reach the bar. When something looks wrong, run `install.sh --check`.
+required), and [docs/how-it-works.md](docs/how-it-works.md) how the states
+reach the bar. When something looks wrong, run `install.sh --check`.
 
 - [KEYS.md](KEYS.md): every key
 - [docs/install.md](docs/install.md): install, bootstrap, tpm, requirements
 - [docs/configuration.md](docs/configuration.md): keys, options, popup size, accounts
 - [docs/reference.md](docs/reference.md): the cockpit tmux options and the environment variables cockpit-tui reads
+- [docs/how-it-works.md](docs/how-it-works.md): how the hooks, tmux and the binary fit together
 - [docs/states-and-hooks.md](docs/states-and-hooks.md): the states, the hooks, `/goal`
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, their causes and fixes, and the open limits
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
