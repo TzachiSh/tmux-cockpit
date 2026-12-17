@@ -81,14 +81,16 @@ run-shell '~/.tmux/plugins/tmux-cockpit/cockpit.tmux'
 ## Documentation
 
 `prefix + a` opens a menu of every action. [KEYS.md](KEYS.md) lists every
-key, [docs/configuration.md](docs/configuration.md) every option (none is
-required), and [docs/how-it-works.md](docs/how-it-works.md) how the states
+key, [docs/reference/options.md](docs/reference/options.md) every option (none
+is required), and [docs/how-it-works.md](docs/how-it-works.md) how the states
 reach the bar. When something looks wrong, run `install.sh --check`.
 
 - [KEYS.md](KEYS.md): every key
 - [docs/install.md](docs/install.md): install, bootstrap, tpm, requirements
-- [docs/configuration.md](docs/configuration.md): keys, options, popup size, accounts
-- [docs/reference/options.md](docs/reference/options.md): the cockpit tmux options and the environment variables cockpit-tui reads
+- [docs/accounts.md](docs/accounts.md): accounts, the account switch, allowance warnings
+- [docs/reference/options.md](docs/reference/options.md): the cockpit tmux options and the
+  environment variables cockpit-tui reads, the keys and the options that rebind them, review
+  options, popup size, agent names, the hook trace and plugin switches
 - [docs/reference/cli.md](docs/reference/cli.md): cockpit-tui's verbs, what it prints for scripts, its action file, its exit codes and its files
 - [docs/how-it-works.md](docs/how-it-works.md): how the hooks, tmux and the binary fit together
 - [docs/reference/states.md](docs/reference/states.md): the states, the hooks, `/goal`

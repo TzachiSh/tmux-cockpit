@@ -14,7 +14,7 @@ cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <
 as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the board's dir for one
 pane, and `label %N` how a message names it. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
-`--json` as the lines themselves, or with `--otlp` ([Hook trace](../configuration.md#hook-trace)).
+`--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).
 There is no `fleet` or `ask` verb: an unknown word, or none, exits 2 with
 `cockpit-tui: unknown screen <word>` and the usage, and the board reaches those through the action
 file and the shell scripts. An argument that is not UTF-8 is refused before any verb runs, with exit

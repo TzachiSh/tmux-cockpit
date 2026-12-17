@@ -198,7 +198,7 @@ one started from a shell.
 A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
 The account is the one the board names for the pane, from `@cockpit_cfg` and the config
-folders the accounts are (docs/configuration.md, "Accounts"). With a single account the tile names
+folders the accounts are (docs/accounts.md, "Accounts"). With a single account the tile names
 none, but the reading is still kept under it, so the accounts picker shows it. A pane on no account
 keeps nothing there. Nor does any pane while `accounts/` is a link, another user's folder or one
 open to others (`store::own_leaf`, #1921).
@@ -398,13 +398,13 @@ A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant exit
 nothing: its trace line is the fault's one record. A call appends one JSON line to
 `$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl`, by `contracts/trace-line.schema.json`,
 as `@cockpit_trace` asks: by default for a call with such a fault, with `on` for every call, with
-`off` never, so with `off` a fault leaves no sign (docs/configuration.md, Hook trace). The line
+`off` never, so with `off` a fault leaves no sign (docs/reference/options.md, Hook trace). The line
 holds the event, the session, each plugin
 with its time, folders and switch, and the fault's kind, never its text (#2119). In a tmux pane, a
 `sub-*` verb whose server does not answer that read writes nothing, with the scrub off too. A
 trace file past 1 MiB moves to its name with `.1` added, and `sub-end` deletes the trace files
 unwritten for 7 days. With `@cockpit_plugin_subagent-log` `off` or `observe` the log is not
-written (docs/configuration.md, Plugin switches).
+written (docs/reference/options.md, Plugin switches).
 
 Two more rows say how an agent ended (#403), from `PostToolUse` on `TaskStop` (`post-tool`'s
 subagent-log plugin, #2112), and a file beside the log from `Stop` (`sub-reconcile`):
@@ -876,7 +876,7 @@ its pane at the next one.
 
 ## Auto mode at a turn's end
 
-With `@cockpit_switch auto` (docs/configuration.md, "Auto mode"), a `done` or `error` from the
+With `@cockpit_switch auto` (docs/accounts.md, "Auto mode"), a `done` or `error` from the
 pane's own claude ends its one tmux call by having tmux run `agent-state account-auto <pane>`
 through `run-shell -b` (#1604). That runs outside claude's process tree, so the restart it may
 make cannot end the hook that asked for it, and the hook returns at once. It comes last in the
@@ -944,7 +944,7 @@ board names the account for through the per-pane move. A first reading, with not
 it, counts as an edge when it closes the account. agent-context runs `acct-note` each time the
 reading moves: its minute stamp, a share or a reset. The edge costs one tmux read of
 `@cockpit_switch` when an account closes, and nothing otherwise. Its limits are in
-docs/configuration.md, "Auto mode".
+docs/accounts.md, "Auto mode".
 
 `acct-note` reads `@cockpit_switch` only at a closing edge, after the reading is kept. A value
 other than unset, `key` or `auto`, a read of it that tmux does not answer
@@ -971,8 +971,9 @@ The hook types the payload by its
 `hook_event_name`. One that names no event, or an event other than these three, is the verb's
 error: it writes nothing, and `hook_run` shows the fault on the client (#2112). The dispatcher
 then runs the `session` plugin (`tui/src/hook/plugins/session.rs`, #2112), as it runs the sub
-verbs' plugins, so `@cockpit_trace` and `@cockpit_plugin_<name>` (for `session`) hold for it (docs/configuration.md,
-"Hook trace" and "Plugin switches"). Its grant is the pane's options on these three events, and on
+verbs' plugins, so `@cockpit_trace` and `@cockpit_plugin_<name>` (for `session`) hold for it
+(docs/reference/options.md, "Hook trace" and "Plugin switches"). Its grant is the pane's options
+on these three events, and on
 `Stop`, which `agent-state sub-reconcile` hands it: a `Stop` saves `session_id` alone, by the same
 rules, and no folder or transcript (#2112). It
 writes on the pane only when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches
