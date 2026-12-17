@@ -4830,10 +4830,12 @@ the branch when HEAD is detached.
 
 A folder in a repo whose git dir or common dir, as `rev-parse` printed them, does
 not resolve reads `unresolved` (#2094), as after a worktree removed between the
-two reads. Which repo it is in, and whether it is a linked worktree, are then not
-known, so the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and
-no diff scan runs for it. The next read of the folder, within 10 s, or later for
-a slow repo (below), looks again.
+two reads. So does a folder whose `rev-parse` answer is not one of the two
+shapes the board can read, as when a printed path holds a newline (#2328).
+Which repo it is in, and whether it is a linked worktree, are then not known, so
+the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
+diff scan runs for it. The next read of the folder, within 10 s, or later for a
+slow repo (below), looks again.
 
 One slow repo holds up no read (#2363). A folder's scan has two steps: one
 `git rev-parse`, which finds its repo and branch, then the diff scan, which
