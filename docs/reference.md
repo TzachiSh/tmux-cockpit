@@ -239,7 +239,7 @@ After running the action the wrapper moves it aside and runs the binary again in
 cockpit-tui panel %N --resume <state> --last ok|failed:<why>
 ```
 
-(`--last hidden` is the other resume: [Hiding the panel](tui.md#hiding-the-panel-278).)
+(`--last hidden` is the other resume: [Hiding the panel](panel.md#hiding-the-panel).)
 
 `ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the
 state file keeps no verb per step), and selects the next one with a command. `failed:<why>`

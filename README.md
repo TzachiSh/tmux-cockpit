@@ -92,7 +92,7 @@ states reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/states-and-hooks.md](docs/states-and-hooks.md): the states, the hooks, `/goal`, known limits
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
 - [docs/board.md](docs/board.md): using the board, its tiles and its info screen
-- [docs/board-and-panel.md](docs/board-and-panel.md): the panel
+- [docs/panel.md](docs/panel.md): using the panel and the file viewer
 - [docs/tui.md](docs/tui.md): cockpit-tui's keys, its other screens, states and contracts
 - [docs/review.md](docs/review.md): the review `r` opens from the board
 - [docs/path-picker.md](docs/path-picker.md): Ctrl+double-click a path

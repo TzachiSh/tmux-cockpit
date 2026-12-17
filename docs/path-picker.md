@@ -85,7 +85,7 @@ the top row it showed; a clicked `README.md:40` opens the viewer at line 40.
 the file browser's `↵` stops viewing too: every file goes to the editor. On a touch client the
 viewer's `e` opens the terminal editor (see above), at the line when the editor takes `+N`
 (see the editor list below), instead of VS Code on the PC.
-The viewer's keys are in [docs/tui.md](tui.md#the-markdown-viewer-283).
+The viewer's keys are in [docs/panel.md](panel.md#the-markdown-viewer).
 
 Rows keep their line numbers — a clicked `src/app.ts:31` reads as
 `src/app.ts:31` in the list, not a bare filename.

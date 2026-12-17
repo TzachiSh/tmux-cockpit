@@ -42,9 +42,9 @@ tracked() {
     # tests/.par.* or tests/.cache, which only exist mid-run.
     local f
     # tui/ too, since the suite runs the binary built from it (#199). And every
-    # other file a block reads by path: docs/tui.md, docs/board.md, docs/reference.md, the
-    # Makefile, all of tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig: the
-    # #1173 block reads gate.sh and its helpers. The #1420 block reads the
+    # other file a block reads by path: docs/tui.md, docs/board.md, docs/panel.md,
+    # docs/reference.md, the Makefile, all of tests/fixtures, skills/ (install.sh links it),
+    # and tests/freeze-rig: the #1173 block reads gate.sh and its helpers. The #1420 block reads the
     # marketplace and the mod's plugin.json, the #1423 block its tsconfig.json.
     # The msg unit tests read the agent-message schema (#1575), and the hook trace rows read the
     # trace-line schema and its examples (#2119). The release-notes
@@ -56,7 +56,7 @@ tracked() {
     # examples/full.tmux.conf has the line docs/configuration.md gives (#1814).
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore dist-workspace.toml \
-               docs/tui.md docs/board.md docs/reference.md docs/configuration.md \
+               docs/tui.md docs/board.md docs/panel.md docs/reference.md docs/configuration.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
                contracts/trace-line.schema.json contracts/examples/trace-line/* \
