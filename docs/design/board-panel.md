@@ -2143,8 +2143,8 @@ The panel's tap map is unchanged apart from the buttons in 7.2.
 
 ## 8. Contract changes for #61
 
-Each line changes something `docs/tui.md` freezes, so each needs a comment on
-#61 before its step lands.
+Each line changes a contract `docs/reference.md` or `docs/tui.md` ("Contracts")
+states. A line that changes the module list needs a comment on #61 before its step lands.
 
 **Rules.**
 - "No mouse on the board" becomes "no mouse on the board or the panel except in
