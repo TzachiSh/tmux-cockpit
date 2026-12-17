@@ -85,7 +85,7 @@ still exits with its own status. The sweep runs on each window or pane change, a
 on every hook, so the message comes back each time until the install is fixed, as
 `hook_run`'s does. `hook_fault`'s tmux call waits at most 2 s, cockpit-tui's `TMUX_WAIT`, so a server
 that does not answer holds the hook no longer for its fault than for its own calls. With no
-`timeout` on PATH it shows nothing, as the load hint names that (#2395). Some loads stay unsaid.
+`timeout` on PATH it shows nothing, as the load hint names that (#2154, #2395). Some loads stay unsaid.
 `lib/fmt.sh` holds `hook_fault`, with `lib/bound.sh`, which it loads for that bound, and
 `cockpit.tmux`'s own load stops on it. A `Stop`'s, unsaid while agent-state's `done` failed open
 to `done` on it (#320), is said since `sub-reconcile` took that state over (#2112). The tool

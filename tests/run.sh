@@ -10806,7 +10806,8 @@ is "dmsg puts -- before a text that starts with -, and only there" \
       for dm_f in '-x foo' ' -x' 'x'; do dmsg "$dm_f"; printf '|'; done)"
 # #2395: hook_fault's display-message waits at most FAULT_BOUND seconds. A stand-in tmux first on
 # PATH that logs its words and sleeps 10 s stands for a server that does not answer: timeout ends
-# the call by the bound (124), where the unbounded call waited the 10 s. With no timeout on PATH,
+# the call by the bound (124), where the unbounded call waited the 10 s. Under 4 s, in whole
+# seconds, pins the bound at 2: a bound of 4 or more reds it. With no timeout on PATH,
 # bound runs nothing and gives 125: hook_fault asks tmux nothing and returns at once, as the load
 # hint names the missing timeout (#2154).
 dm_h=$(mktmpd)
@@ -10819,7 +10820,7 @@ dm_t=$(($(date +%s) - dm_t0))
 is "#2395: hook_fault on a server that does not answer ends by its bound, its words whole" \
    "rc=124|display-message -d 0 -l tmux-cockpit: stuck|yes" \
    "$dm_o|$(cat "$dm_h/asked" 2>/dev/null)|$(
-        [ "$dm_t" -lt 6 ] && echo yes || echo "no, $dm_t s")"
+        [ "$dm_t" -lt 4 ] && echo yes || echo "no, $dm_t s")"
 rm -f "$dm_h/asked"
 dm_t0=$(date +%s)
 dm_o=$(timeout 20 env PATH="$dm_h" TMUX=/zz/default,1,0 "$BASH" -c \
