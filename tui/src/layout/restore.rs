@@ -457,10 +457,10 @@ fn without(run: &Run) -> String {
 /// Restore `save` into the live server: its plan ([`plan_on`]), then its steps one by one, each
 /// failure on its own pane or window. On a server with no session every saved pane is one to
 /// make, and every saved session comes from new-session (#1957). The steps write to the server
-/// `w` names, whatever the plan read. A session tmux refuses to make is read again
-/// ([`rematch`], #2429): when it is there then, its windows are matched as a live session's and
-/// added with new-window. The report, and the exit code: 0 no pane failed, 3 some did, 4 every
-/// pane to restore did.
+/// `w` names, whatever the plan read. A session or window tmux refuses to make is read again
+/// ([`rematch`], #2429, #2431): when the session is there then, its windows are matched as a
+/// live session's, and a window whose fate the read changed is tried again, once. The report, and
+/// the exit code: 0 no pane failed, 3 some did, 4 every pane to restore did.
 pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32), String> {
     if w.readonly() {
         return Err("COCKPIT_READONLY is set: nothing restored".into());
@@ -479,7 +479,9 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
     let mut made_sessions = BTreeSet::new();
     let of = p.windows.iter().flat_map(|win| &win.panes).filter(|pn| starts_claude(pn)).count();
     let mut starts = Starts { n: 0, of };
-    // by index, as a window whose session tmux refused runs again
+    // the windows tried again after a refusal, each once
+    let mut retried = BTreeSet::new();
+    // by index, as a window tmux refused runs again
     let mut k = 0;
     while k < p.windows.len() {
         let win = &mut p.windows[k];
@@ -490,13 +492,15 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
             }
             Added::Made | Added::NotMade => {}
             Added::Refused { said, made } => {
-                let session = win.session.clone();
-                match rematch(w, &mut p.windows[k..], &session, made[0], &mut starts) {
-                    Ok(true) => {
-                        to_make.remove(&session);
+                let again = if retried.insert(k) { rematch(w, &p.windows, k) } else { Ok(None) };
+                match again {
+                    // a read that gives the fate tmux refused tells nothing new
+                    Ok(Some((fates, live))) if learned(&p.windows[k].fate, &fates[0]) => {
+                        to_make.remove(&p.windows[k].session);
+                        refate(&mut p.windows, k, made[0], fates, &live, &mut starts);
                         continue;
                     }
-                    Ok(false) => fail_made(&mut p.windows[k], &made, said, &mut starts),
+                    Ok(_) => fail_made(&mut p.windows[k], &made, said, &mut starts),
                     Err(why) => fail_made(&mut p.windows[k], &made, format!("{said}, and {why}"), &mut starts),
                 }
             }
@@ -619,50 +623,82 @@ fn starts_claude(p: &PanePlan) -> bool {
     matches!(p.fate, PaneFate::Restore { .. }) && matches!(p.run, Run::Claude { .. })
 }
 
-/// After tmux refused the `new-session` of `session`, whose first window to make is
-/// `windows[0]` and whose pane `first` was announced: the server read again. When the session is
-/// there now, as when another client (tmux-continuum) made it during the restore, its windows
-/// from here on are matched against the read as a live session's are ([`session_fates`]). A
-/// window there now takes [`there_fates`] and its Claudes come off the progress total. A window
-/// to add keeps its panes' fates, and the first loses the notes the refused new-session left.
-/// Whether the session is there. A read that fails or leaves rows out is the error: nothing takes
-/// its place.
-fn rematch(w: &dyn super::World, windows: &mut [WindowPlan], session: &str, first: usize, starts: &mut Starts) -> Result<bool, String> {
+/// After tmux refused the `new-session` or `new-window` that makes `windows[k]`: the server
+/// read again. When its session is there now, as when another client (tmux-continuum) made it,
+/// or a window at the planned index, during the restore, the session's windows are matched
+/// against the read as a live session's are ([`session_fates`]). A window before `k` that this
+/// restore made enters as the window it is now, at the index it was made at, and one that was
+/// there at its index, so each claims its own live window first; one with no window made stays
+/// out. The fates of the session's windows from `k` on, and the read; `None` when the session is
+/// not there. A read that fails or leaves rows out is the error: nothing takes its place.
+fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Option<(Vec<WindowFate>, Vec<LayoutPane>)>, String> {
+    let session = &windows[k].session;
     let (live, left_out) = w.panes().map_err(|e| format!("the live read after it failed: {e}"))?;
     if left_out > 0 {
         return Err(format!("the live read after it {}", super::left_out_rows(left_out)));
     }
-    if !live.iter().any(|l| l.session == session) {
-        return Ok(false);
+    if !live.iter().any(|l| l.session == *session) {
+        return Ok(None);
     }
-    // the fields the match reads
-    let saved: Vec<SavedWindow> = windows
+    // the fields the match reads, each window's plan index first
+    let saved: Vec<(usize, SavedWindow)> = windows
         .iter()
-        .filter(|win| win.session == session)
-        .map(|win| SavedWindow {
-            index: win.saved_index,
-            name: win.name.clone(),
-            auto_name: win.auto_name,
-            layout: String::new(),
-            panes: Vec::new(),
+        .enumerate()
+        .filter(|(_, win)| win.session == *session)
+        .filter_map(|(i, win)| {
+            let index = match win.fate {
+                _ if i >= k => win.saved_index,
+                WindowFate::There { index } => index,
+                WindowFate::Add { index, .. } if win.panes.iter().any(|pn| !matches!(pn.fate, PaneFate::Fail(_))) => index,
+                WindowFate::Add { .. } => return None,
+            };
+            let fields = SavedWindow {
+                index,
+                name: win.name.clone(),
+                auto_name: win.auto_name,
+                layout: String::new(),
+                panes: Vec::new(),
+            };
+            Some((i, fields))
         })
         .collect();
+    let (at, saved): (Vec<usize>, Vec<SavedWindow>) = saved.into_iter().unzip();
     let fates = session_fates(session, &saved, &live).map_err(|why| format!("its windows were not matched again: {why}"))?;
+    let from_k = at.iter().zip(fates).filter(|(i, _)| **i >= k).map(|(_, fate)| fate).collect();
+    Ok(Some((from_k, live)))
+}
+
+/// Whether `now`, the fate the read after tmux refused a window at fate `was` gives, tells
+/// something new of it (#2431): it is there, or to be added at another index, or into a session
+/// that is there now.
+fn learned(was: &WindowFate, now: &WindowFate) -> bool {
+    let added = |f: &WindowFate| match *f {
+        WindowFate::Add { index, new_session, .. } => Some((index, new_session)),
+        WindowFate::There { .. } => None,
+    };
+    added(was) != added(now)
+}
+
+/// [`rematch`]'s `fates` for the windows from `k` on of the session of `windows[k]`, whose pane
+/// `first` was announced before the refusal. A window there now takes [`there_fates`] against
+/// the read `live`, and its Claudes come off the progress total. A window to add keeps its
+/// panes' fates, and `windows[k]` loses the notes its refused write left.
+fn refate(windows: &mut [WindowPlan], k: usize, first: usize, fates: Vec<WindowFate>, live: &[LayoutPane], starts: &mut Starts) {
     // the pane announced before the refusal is announced again, or not at all
-    if starts_claude(&windows[0].panes[first]) {
+    if starts_claude(&windows[k].panes[first]) {
         starts.n -= 1;
     }
-    // the refused new-session's notes: no step of it ran (#2429)
-    windows[0].notes.clear();
-    for (win, fate) in windows.iter_mut().filter(|win| win.session == session).zip(fates) {
+    // the refused write's notes: no step of it ran (#2429)
+    windows[k].notes.clear();
+    let session = windows[k].session.clone();
+    for (win, fate) in windows[k..].iter_mut().filter(|win| win.session == session).zip(fates) {
         if let WindowFate::There { index } = fate {
             starts.of -= win.panes.iter().filter(|pn| starts_claude(pn)).count();
             win.panes.iter_mut().for_each(|pn| pn.fate = PaneFate::There { missing: None });
-            there_fates(win, index, &live);
+            there_fates(win, index, live);
         }
         win.fate = fate;
     }
-    Ok(true)
 }
 
 /// The panes `made` of `win` fail with `why` before their window is made: the first, whose
@@ -744,8 +780,8 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
 enum Added {
     Made,
     NotMade,
-    /// tmux refused the `new-session` that makes its session, in these words. No pane of `made`,
-    /// the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
+    /// tmux refused the `new-session` or `new-window` that makes it, in these words. No pane of
+    /// `made`, the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
     Refused {
         said: String,
         made: Vec<usize>,
@@ -821,11 +857,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         announce(w, win, first, starts);
         let made_window = match write(w, &args) {
             Ok(out) => out,
-            Err(said) if new_session => return Added::Refused { said, made },
-            Err(said) => {
-                fail_made(win, &made, said, starts);
-                return Added::NotMade;
-            }
+            Err(said) => return Added::Refused { said, made },
         };
         let ids: Vec<&str> = made_window.split_whitespace().collect();
         let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
