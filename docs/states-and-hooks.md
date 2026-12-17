@@ -1011,7 +1011,8 @@ load says `tmux-cockpit: agent-state account-auto could not load scripts/lib/<fi
 reads as a board older than the plugin says the stale line the same way. Any exit but 0 and 1 puts
 `cockpit-tui accounts <words> exited <rc>: <first stderr line>` in that fault. Exit 1 is the
 verb's own refusal, in the log alone. `agent-state account-auto-all <name>` runs
-`accounts auto-all` the same way and passes any word on as one argument.
+`accounts auto-all` the same way and passes any word on as one argument. Its faults start
+`tmux-cockpit: agent-state account-auto-all:` in place of `agent-state account-auto:`.
 
 `cockpit-tui accounts auto` writes these lines to the log:
 
@@ -1025,7 +1026,8 @@ verb's own refusal, in the log alone. `agent-state account-auto-all <name>` runs
   a kept reading it cannot read, or one that is no reading.
 - `accounts auto %N: the turn failed on rate_limit,` and then
   `but the kept reading does not close <a> (<what>), so it stays`, on one line, with `limit` when
-  the reading keeps the account open. Without `limit` that case logs nothing.
+  the reading keeps the account open. `<what>` is `no reading`, `reset since its reading` or
+  `a window open`. Without `limit` that case logs nothing.
 
 Auto mode does not log the switch's own line, `%N restarts under <b>, ...` or
 `%N is billed to <b> ...`, which a switch by hand says on stderr. So its log names a restart's
@@ -1044,8 +1046,10 @@ A pane that is idle when its account closes ends no turn. The status line's `acc
 each account's newest reading, and reads the kept one before it writes (#1603). When the new
 reading closes the account and the kept one did not, both read as `cockpit-tui accounts` reads
 them (`Said::closed`), and `@cockpit_switch` is `auto`, it has tmux run
-`agent-state account-auto-all <account>` through `run-shell -b`, as a turn's end runs
-`account-auto` (#1604). That runs `cockpit-tui accounts auto-all`, which takes each pane the
+`agent-state account-auto-all <account>` through `run-shell -b` under
+`if-shell -F -t %N '#{@cockpit_state_cmd}'`, so a server cockpit.tmux has not loaded, with no
+`@cockpit_state_cmd`, starts nothing. A turn's end runs
+`account-auto` the same way (#1604). `account-auto-all` runs `cockpit-tui accounts auto-all`, which takes each pane the
 board names the account for through the per-pane move. A first reading, with nothing kept before
 it, counts as an edge when it closes the account. agent-context runs `acct-note` each time the
 reading moves: its minute stamp, a share or a reset. The edge costs one tmux read of
