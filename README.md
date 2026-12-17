@@ -99,8 +99,8 @@ states reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/branch-picker.md](docs/branch-picker.md): the branch popup and the folder browser
 - [docs/menus.md](docs/menus.md): the menu and moving windows
 - [docs/layouts.md](docs/layouts.md): the `tm` session launcher, layout saves and resume
-- [docs/phone-and-touch.md](docs/phone-and-touch.md): using it from a phone
-- [docs/vscode-remote.md](docs/vscode-remote.md): VS Code over Remote-SSH and Coder
+- [docs/remote.md](docs/remote.md): using it from a phone or a touch screen, and from VS Code
+  over Remote-SSH and Coder
 - [docs/testing.md](docs/testing.md): running the tests
 - [docs/ask.md](docs/ask.md): answering an agent's question from the board
 - [docs/mod.md](docs/mod.md): the Claude mod that reports a turn ended by Esc
