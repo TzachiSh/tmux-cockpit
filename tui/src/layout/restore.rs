@@ -2520,6 +2520,56 @@ mod tests {
         );
     }
 
+    /// #2429: a read after a refused `new-session` that leaves rows out is said with tmux's
+    /// words, and what it read is not matched.
+    #[test]
+    fn a_refused_session_whose_reread_leaves_rows_out_says_both() {
+        let (_t, w, r) = rig("rereadleft", &[]);
+        let a = format!("{r}/a");
+        put(&w, one_window(vec![pane_json(0, Some(&a), "", Value::Null)]));
+        *w.up.borrow_mut() = Ok(false);
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "w0", true)]);
+        w.left_out.set(1);
+        w.fail_on.borrow_mut().push(("new-session".into(), "duplicate session: s".into()));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.lines().next(), code),
+            (
+                Some(
+                    "s:0.0  failed: tmux: duplicate session: s, and the live read after it left out 1 pane whose row did not parse (shell)"
+                ),
+                4
+            )
+        );
+    }
+
+    /// #2429: a session there after a refused `new-session` whose windows cannot be matched
+    /// again, as no window index is free, fails with tmux's words and why.
+    #[test]
+    fn a_refused_session_whose_windows_cannot_be_matched_again_says_both() {
+        let (_t, w, r) = rig("rematchfails", &[]);
+        let a = format!("{r}/a");
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": u32::MAX, "name": "x", "auto_name": false, "layout": LAY2, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        *w.up.borrow_mut() = Ok(false);
+        // the last index, held by a window of another name
+        *w.panes.borrow_mut() = Some(vec![live("s", u32::MAX, "y", false)]);
+        w.fail_on.borrow_mut().push(("new-session".into(), "duplicate session: s".into()));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.lines().next(), code),
+            (
+                Some(
+                    "s:4294967295.0  failed: tmux: duplicate session: s, and its windows were not matched again: no window index is free (shell)"
+                ),
+                4
+            )
+        );
+    }
+
     #[test]
     fn readonly_refuses_before_any_step() {
         let (_t, w, r) = rig("ro", &[]);

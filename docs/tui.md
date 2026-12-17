@@ -6012,7 +6012,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   would read as the end of the command (#1795). A `new-session` tmux refuses is followed by a
   read of the server (#2429): when the session is there then, as when tmux-continuum made it
   during the restore, its windows are matched as a live session's are and added with
-  `new-window`, and else its panes fail with tmux's words.
+  `new-window`, and else its panes fail with tmux's words. When that read fails or leaves rows
+  out, a pane's line adds the read's error to tmux's words.
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or
