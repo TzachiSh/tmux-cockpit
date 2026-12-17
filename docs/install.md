@@ -302,6 +302,8 @@ The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.
   yacc and no `-dev` package (#189). The temp folder's path must hold no blank:
   `configure` splits its flags there, so `--no-sudo` refuses one and names
   `TMPDIR`.
+- **bash >= 4** as the `bash` on your `PATH`, whatever your login shell is. The review
+  popup and the branch, path and session pickers stop with a message on an older bash.
 - **`cockpit-tui`**, the plugin's own binary. `install.sh` fetches the
   release through your `gh` login when it can reach it, and otherwise builds
   it, which needs **Rust >= 1.88**; the fetched binary needs neither Rust nor
