@@ -25,7 +25,7 @@ set -as terminal-overrides ",xterm-256color:am@"
 tmux writes the bottom-right cell of the last row unless the terminal's
 terminfo lacks `am`. A phone terminal wraps at that cell instead of holding the
 wrap pending, so every full-width status repaint scrolls the screen one row and
-leaves the old status behind (#97). `am@` costs one blank cell at the end of
+leaves the old status behind. `am@` costs one blank cell at the end of
 the status line. It is keyed to `xterm-256color`, the TERM phone apps send, so
 a desktop client still uses its last column. It also stops tmux letting the
 terminal wrap long lines by itself, measured at +2.5% bytes on 260-column lines
