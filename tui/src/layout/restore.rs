@@ -627,8 +627,10 @@ fn starts_claude(p: &PanePlan) -> bool {
 /// read again. When its session is there now, as when another client (tmux-continuum) made it,
 /// or a window at the planned index, during the restore, the session's windows are matched
 /// against the read as a live session's are ([`session_fates`]). A window before `k` that this
-/// restore made enters as the window it is now, at the index it was made at, and one that was
-/// there at its index, so each claims its own live window first; one with no window made stays
+/// restore made enters at the index it was made at, and one that was there at its index, so each
+/// claims its own live window first. That is exact for a window tmux names. A window named by
+/// hand matches by its name at the lowest index that holds it, so when another client made one of
+/// that name below it, that one is claimed instead (#2431, case 2). One with no window made stays
 /// out. The fates of the session's windows from `k` on, and the read; `None` when the session is
 /// not there. A read that fails or leaves rows out is the error: nothing takes its place.
 fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Option<Rematched>, String> {
