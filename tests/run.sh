@@ -39031,9 +39031,10 @@ pf_sweep() {
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" PATH="$PF/rec:$PATH" \
         "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
 }
+# Each start exports COCKPIT_TUI_BIN, the board it runs, to the poller, for its timed save (#2422).
 pf_sweep
 is "no dir recorded: the sweep lists no pane's dir, and starts the default poller" "0 1" \
-   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' \
+   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN=.*; exec ' \
       "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
@@ -39046,7 +39047,7 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE LC_ALL=C.UTF-8 TMUX="$SOCKDIR/$PFS,0,0" \
         PATH="$PF/rec:$PATH" "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
     is "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112)" "1" \
-       "$(grep -c '^-u run-shell -b export CLAUDE_CONFIG_DIR=' "$PFLOG")"
+       "$(grep -c '^-u run-shell -b export COCKPIT_TUI_BIN=.* CLAUDE_CONFIG_DIR=' "$PFLOG")"
 else
     skip_ "...under C.UTF-8 a recorded dir holding a C1 character starts its own poller (#2112): no C.UTF-8 locale"
 fi
@@ -39074,7 +39075,7 @@ pf_relay() {                  # <board> [env...]: a relayed agent_completed thro
 : > "$PFLOG"
 pf_relay "$PFB" COCKPIT_TUI_BIN="$PFB" PATH="$PF/mv:$PATH" 2>/dev/null
 is "#2112: a start after a new board moved over the running one spawns the plugin's path" "yes|1" \
-   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFB' poll" \
+   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFB'; exec '$PFB' poll" \
        "$PFLOG")"
 # ...and with COCKPIT_TUI_BIN empty the start has no board to run: the hook verb fails with why,
 # which hook_run says on the client, and starts nothing.
@@ -39162,7 +39163,7 @@ is "#2112: ...and one whose dir option read tmux fails the same way, and publish
 pf_relay "$COCKPIT_TUI_BIN" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" CLAUDE_CONFIG_DIR="$PF/c"$'\001'"x" \
     PATH="$PF/rec:$PATH" 2>/dev/null
 is "#2112: a relay from a dir that holds a control character starts the default dir's poller" "1|0" \
-   "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
+   "$(grep -c '^-u run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN=.*; exec ' "$PFLOG")|$(grep -c 'run-shell -b export' "$PFLOG")"
 # agent-state hands the hook the board's path, which lib/tui.sh resolves from the plugin's own
 # folder and does not export: its hook arm exports it, so the relay's start runs that board. The
 # suite exports COCKPIT_TUI_BIN for every row, so this one runs with it unset, and only
@@ -39174,7 +39175,7 @@ printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUD
     >/dev/null 2>&1
 PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
-   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
+   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
 unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI PFD pfrc
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
