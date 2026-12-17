@@ -4241,13 +4241,14 @@ is "#315, #2112: a Stop whose first line review-gate cannot read still flags ◆
 rgb_pay '{"id":"c1","type":"teammate","m":{"type":"subagent"}}'; rg_run "$RGB"
 is "#2112: a subagent's type nested in another entry holds nothing: ◆ on the dirty tree" \
     "pending|" "$(rgb_get)"
-# #2112: a queued review is handed over at this Stop, which starts another turn, so the plugin
-# leaves the ◆ to that turn's Stop: the dirty tree flags nothing here, and review-gate drains it.
+# #2112: a queued review is handed over at this Stop, which starts another turn, and the drain's
+# running drops the ◆. So the row sees the end, the review handed over and no ◆, and not the
+# plugin's skip itself, which h1's rg-spool leg and the plugin's unit test hold.
 "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review
 printf 'Code review from the human\n\nRGQ\n' > "$RGSTATE/rgq.md"
 "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_spool "$RGSTATE/rgq.md"
 rgb_pay ""; rg_run "$RGB"
-is "#2112: a Stop with a queued review flags no ◆ on the dirty tree, and hands the review over" \
+is "#2112: a Stop with a queued review hands it over, and the ◆ ends unset" \
     "|||RGQ" "$(rgb_get)|$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)|$(
         grep -o RGQ "$RGSTATE/out")"
 # #2112: the plugin takes a queued review by review::queued, and the drain by its own test, a

@@ -3841,7 +3841,7 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
 /// after a whole read, and the verb says a new one with the pane's label, "the pane" for one tmux
 /// names none, and exits 1 once the writes are made. The same reason is neither written nor said
 /// again, and a cut read writes none. A tmux-review past its bound, one that refuses with a line
-/// and an unset COCKPIT_TMUX_REVIEW each name why.
+/// and an unset or empty COCKPIT_TMUX_REVIEW each name why.
 #[test]
 fn a_tmux_review_that_cannot_tell_writes_its_reason_and_says_a_new_one() {
     use cockpit_tui::panestate::Req;
@@ -3870,6 +3870,14 @@ fn a_tmux_review_that_cannot_tell_writes_its_reason_and_says_a_new_one() {
     assert_eq!(
         (code, err),
         (Some(1), said("tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set"))
+    );
+    let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
+    let env = [("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}\u{1f}1"), ("COCKPIT_TMUX_REVIEW", "")];
+    let (code, err, ..) = stated_with("rg-empty", "sub-reconcile", &p, Some("%5"), "", "", "", false, &env);
+    assert_eq!(
+        (code, err),
+        (Some(1), said("tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set")),
+        "an empty COCKPIT_TMUX_REVIEW is none"
     );
 }
 

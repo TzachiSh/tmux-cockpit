@@ -1230,7 +1230,8 @@ mod tests {
     }
 
     /// #2112: two states in one dispatch are both kept, each its plugin's, in plugin order, and the
-    /// dispatch sends them in that order in its one call.
+    /// dispatch sends them in that order, a state sent alone, the recount, in a call of its own after
+    /// the first.
     #[test]
     fn two_states_in_one_dispatch_are_both_kept_in_plugin_order() {
         use crate::panestate::Req;
