@@ -2,7 +2,7 @@
 //! whose gitlinks carry their own config (#428), and the real index it must
 //! never rewrite. Each test makes its own temp repos.
 use cockpit_tui::data::gitsafe::{Stat, copy_index, sweep_stale, tree_stat, tree_stat_with};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -603,26 +603,62 @@ fn a_file_over_the_cap_stays_off_the_diff_list() {
     assert_eq!(r.stat(), Some((1, 0, 1, "+1 -0  ?1 new".into())));
 }
 
+/// The sharedindex.* names in the repo's .git, sorted.
+fn shared(r: &Repo) -> Vec<OsString> {
+    let mut n: Vec<_> = std::fs::read_dir(r.0.join(".git"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    n.retain(|n| n.to_string_lossy().starts_with("sharedindex."));
+    n.sort();
+    n
+}
+
 /// core.splitIndex in the repo's config and no untracked file: the count runs no
-/// add, so it writes no shared index file into the real .git. With an untracked
-/// file its add on the copy still writes one there (#2388).
+/// add, so it writes no shared index file into the real .git.
 #[test]
 fn a_split_index_repo_with_no_untracked_file_gets_no_shared_index_file() {
     let r = Repo::new("split");
     r.commit("a.txt", "a\n", "first");
     r.git(&["config", "core.splitIndex", "true"]);
     r.write("a.txt", "b\n");
-    let shared = |r: &Repo| {
-        let mut n: Vec<_> = std::fs::read_dir(r.0.join(".git"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        n.retain(|n| n.to_string_lossy().starts_with("sharedindex."));
-        n
-    };
-    assert_eq!(shared(&r), Vec::<std::ffi::OsString>::new(), "the fixture split the index already");
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the fixture split the index already");
     assert_eq!(r.stat(), Some((1, 1, 0, "+1 -1".into())));
-    assert_eq!(shared(&r), Vec::<std::ffi::OsString>::new(), "the count wrote a shared index");
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the count wrote a shared index");
+}
+
+/// core.splitIndex in the repo's config, an index not yet split, and an
+/// untracked file: the add on the index copy writes no shared index file into
+/// the real .git (#2388).
+#[test]
+fn a_split_index_repo_with_an_untracked_file_gets_no_shared_index_file() {
+    let r = Repo::new("split-new");
+    r.commit("a.txt", "a\n", "first");
+    r.git(&["config", "core.splitIndex", "true"]);
+    r.write("a.txt", "b\n");
+    r.write("n.txt", "n\n");
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the fixture split the index already");
+    assert_eq!(r.stat(), Some((1, 1, 1, "+1 -1  ?1 new".into())));
+    assert_eq!(shared(&r), Vec::<OsString>::new(), "the count wrote a shared index");
+}
+
+/// A real index split before the scan, then a tracked change and an untracked
+/// file: the count leaves the same shared index files in .git (#2388). One new
+/// entry in a one-file index is past splitIndex.maxPercentChange, so an add that
+/// kept the copy split would write a new one. Names only: git freshens the
+/// shared index's mtime on every read of a split index.
+#[test]
+fn an_index_split_before_the_scan_gets_no_new_shared_index_file() {
+    let r = Repo::new("split-old");
+    r.commit("a.txt", "a\n", "first");
+    r.git(&["config", "core.splitIndex", "true"]);
+    r.git(&["update-index", "--split-index"]);
+    let before = shared(&r);
+    assert_eq!(before.len(), 1, "the fixture never split the index: {before:?}");
+    r.write("a.txt", "b\n");
+    r.write("n.txt", "n\n");
+    assert_eq!(r.stat(), Some((1, 1, 1, "+1 -1  ?1 new".into())));
+    assert_eq!(shared(&r), before, "the count wrote a shared index");
 }
 
 /// `cockpit-tui diffstat` on a one-commit repo with a change, under a git first
