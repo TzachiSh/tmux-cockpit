@@ -21995,8 +21995,8 @@ echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
 # every @cockpit_* / COCKPIT_* name in docs/tui.md and docs/reference.md is one some
 # code answers to.
-# The freeze (#61 workflow §3) is agreed before the code lands, so its names are
-# allowed early -- each is listed with the lane that introduces it.
+# TUI_FROZEN lists names a doc may give before the code lands, each with the lane
+# that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 @cockpit_board_window:L6 @cockpit_tui_fetch:L6 COCKPIT_ACTION:L0 COCKPIT_TMUX:L0 COCKPIT_LOG:L0 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"

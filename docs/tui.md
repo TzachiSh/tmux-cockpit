@@ -2700,23 +2700,130 @@ popup. `prefix r` opens the same board.
 
 ## Rules
 
-Every lane of the board reads this section before its first commit. The freeze
-is agreed; changing any of it takes a comment on
-[#61](https://github.com/TzachiSh/tmux-cockpit/issues/61), not a commit.
+### The hard rules
 
-### The freeze
+- **Never enable `Wrap`** on a preview. ratatui #2679 (open) panics on
+  double-width graphemes in a wrapped `Paragraph`, and wrapping folds
+  200-column pane lines into `↳` fragments. A `Paragraph` with no `Wrap` clips
+  at the widget edge for free.
+- **Send no terminal queries**, and pin `crossterm = "=0.29.0"` exactly, never a
+  caret range. crossterm #1104 (open): an unrecognised `CSI ? … $y` report
+  wedges the parser and swallows all later input, and tmux emits exactly that
+  family around a popup. Keep `q` as an exit that does not route through Escape
+  parsing.
+- **No mouse on the board, and on the panel only in tablet mode,** which turns it
+  off on every exit path. Capture takes the terminal's text selection away.
+- **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
+  git2.** One input source, one timer, about four forks a tick. `main`
+  matches `args[0]` against the verbs and flags of the usage
+  ([reference.md](reference.md#cockpit-tui-verbs)), `--help`, and the `hook`, `git-flags` and
+  `diffstat` verbs it leaves out. Each verb parses its own few arguments by hand.
+- **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
+  guard: `panics::install()`, main's first call, ends the process by SIGABRT
+  on every panic outside a hook plugin, on any thread, once the cleanups given
+  to it have run.
+  `backend::init()`, `pick::open_screen()` and `Push::start()` give theirs
+  through `panics::on_panic()`, and the newest runs first, so the terminal is
+  restored before the board's channel cleanup. None sets a hook of its own:
+  between a `take_hook` and a `set_hook` std's default hook is in, and a panic
+  on another thread there would end that thread alone (#2125). Outside a
+  plugin's own frames no unwind reaches a Drop. The release profile unwinds so
+  that the hook dispatcher catches a plugin's panic: `panics::in_plugin()`
+  sets a per-thread flag around one plugin's call, and the hook returns for a
+  panic under it. A panic that cannot unwind, such as a Drop that panics while
+  a plugin unwinds, still aborts (#2119). `tests/tui-hook-canary.sh` checks
+  the catch on a release binary.
+- **Emit truecolor unconditionally** from `@thm_*`. Measured on 3.7c: tmux
+  downgrades per attached client, to nearest-256 without RGB and to 16 on a
+  16-colour client, and the inner `TERM` has no effect. There is no 16-colour
+  tier to write, and `#{client_termfeatures}` is at most a shortcut.
+- **Honour `NO_COLOR` in-app**, every role set to `Reset`, and leave crossterm's
+  own `NO_COLOR` handling off: it emits an empty SGR, which also drops bold, dim
+  and reverse, the three attributes the colourless fallback is built on.
+- **Actions are printed, never executed.** The panel's `claude -p` fork is a
+  read only because of its `request::Profile`: the panel's calls run with
+  `--tools ""` (an explore-first write, #416, and a local Explain at `medium`
+  effort or above, #1647, #1666, with the read-only profile), and a
+  read-only profile (#365) has only Read, Grep and Glob (and,
+  for research, WebSearch, WebFetch and skills), each pre-approved, with Bash,
+  Edit, Write, NotebookEdit and Agent denied by rule as well and every permission
+  prompt refused. A tool that writes or runs a command breaks this rule, and so
+  does a read-only fork that runs with a pane's folder as its cwd or setting
+  source: the repo's settings, hooks and env would load (a hook runs a command,
+  `env` can send the request and the key elsewhere, `apiKeyHelper` runs). The
+  folder goes in by `--add-dir`, which loads its skills and nothing else, and
+  the cwd stays the panel's cache dir. A read-only fork also runs no hook of the
+  user's or a plugin's (`disableAllHooks`). Its reads stop at that folder: the
+  permission mode is pinned to `dontAsk`, under which the `--add-dir` folder is
+  readable and every other read is refused, a symlink that leads out included,
+  so a user's `defaultMode` cannot approve the rest. No Read, Grep or Glob allow
+  rule is passed (a bare Grep or Glob one approved outside reads). One check,
+  `request::read_dir_ok`, refuses a read dir that is `/`, home or above it, or
+  whose path is empty, not UTF-8, or holds a control, bidi, line separator,
+  paragraph separator or glob character.
+  Before those, it refuses a path that `request::secret_dir` names: one that
+  `redact::redact_clean`, the envelope's own call, would hide any of (#966).
+  The system prompt and `--add-dir` carry the path whole, and a redacted one
+  names no folder, so such a folder is never read, and the refusal shows it
+  redacted. It reads the whole path as one string, so a parent folder's name
+  counts as the folder's own does (#911), and the glob characters are `*`, `?`, `[`,
+  `]`, `{`, `}` and a backslash. A caller runs it to refuse up front. The
+  secret denies stay as a second wall. They name Claude's credentials and its
+  global config, which holds account ids, MCP servers that can carry tokens and
+  each project's last prompt: `.claude*.json*` (`.claude.json`,
+  `.claude-custom-oauth.json`, or the `.claude.json.backup` an older Claude Code
+  kept beside it), the older `.config.json*` (`.config.json`, which Claude Code
+  still reads in its place, and its `.config.json.<x>` copies), and the copies in
+  `backups/`. Each is denied at its default place
+  (`~/.claude*.json*`, the rest under `~/.claude`) and, when `CLAUDE_CONFIG_DIR` is
+  set, under that dir as well (#1428, #1431). `~/.claude/.claude*.json*` is denied
+  too: it is the global config of a claude run with `CLAUDE_CONFIG_DIR=~/.claude`,
+  which the panel's own environment need not share. A `*` in a rule never crosses
+  a `/`, so the rest of `~/.claude` stays readable. A set value that no rule can
+  name exactly (relative, not UTF-8, or holding a control, bidi, line separator,
+  paragraph separator or glob character or a `)`) refuses a read-only call
+  before claude starts, in a line that names the variable. Claude Code 2.1.331
+  kept the rule whole for a dir holding one comma, `(`, `)`, space, tab, newline
+  or U+3000, and split it, so it denied nothing, where a comma or a space came
+  after a `)`
+  ([#1433](https://github.com/TzachiSh/tmux-cockpit/issues/1433#issuecomment-7126564592)).
+  Every panel call loads no setting source (`--setting-sources ""`, #623), so a
+  user's or a repo's `settings.json` adds no allow rule, `additionalDirectories`
+  entry, hook or `env`. Only managed settings, which sit above every source,
+  still apply. Auth set in a settings file (`apiKeyHelper`, an `env` block for
+  Bedrock or a base URL) does not reach the calls either. A `/login` and the
+  environment tmux runs with do.
+  Pasting into a pane stays a printed action that a wrapper runs.
+- **Every tmux write goes through one function** that `COCKPIT_READONLY`
+  disables, the pid publish included.
+- **Tests run on private `-L` sockets**, registered in `SOCKS`, killed after.
+  Never a binding, hook or option on the live server.
+- **Pin a count or poll a condition. Never a clock, never a `sleep`.** Five
+  issues (#18, #32, #36, #44, #47) were wall-clock gates measuring this box
+  under peer load; `tests/run.sh` already has `until_cap` and `until_file`.
+- **Comments are at most 2 lines** of why the code cannot say: a constraint or
+  a trap. History and measurements go in the commit message.
 
-**`data::Pane`**, field for field:
+## Contracts
+
+The CLI's contract (the verbs, `--json`, `--rows`, the action file, the log and the exit
+codes) and the options and variables are in [reference.md](reference.md). The in-process
+contract is below.
+
+### data::Pane
+
+Field for field:
 
 ```
-id, wher, name, cmd, state, title, msg, sess, path, dir, root, spool, pinned,
-delivered, pid, review, doing, said, asked, loc, pm,
+id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
+root, spool, pinned, delivered, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
-subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>
+subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
+role, allow: Option<Allowance>, account: Option<String>
 ```
 
-Derives `Default, Clone, Hash, PartialEq`. The durations are `u64` and not
-`Duration` because of `Hash`.
+Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the three ages
+and the whole allowance, which change every tick and would defeat the redraw gate.
 
 **`ended`:** the hooks marked the pane (`@panestate` is set) but no process in it
 is an agent. It is never ended while the agent list (`@cockpit_agents_glob`) is
@@ -2726,11 +2833,11 @@ pane whose command is not an agent the fleet read asks the process tree, one `ps
 a fetch, and keeps the verdict per pane id, pane pid and command for 10 s. A new
 command or process asks again at once, so an agent that exits under an unchanged
 foreground, such as an editor, reads ended up to 10 s late. When the flag flips,
-tui.log gets one line, `fleet ended-flip pane=%N ended=true|false
-live_by=command|tree|none cmd=... pid=...`. An ended agent sorts after the live
-agents of its group and never counts as needing you: the needs count, `u`, the hot
-band, a fold's kept rows and the error count all skip it. A group header counts it
-under `◌`, last, and find reads its state word as `ended`.
+tui.log gets one line,
+`fleet ended-flip pane=%N ended=true|false live_by=command|tree|none cmd="..." pid=...`. An
+ended agent sorts after the live agents of its group and never counts as needing you: the
+needs count, `u`, the hot band, a fold's kept rows and the error count all skip it. A group
+header counts it under `◌`, last, and find reads its state word as `ended`.
 
 **`model` and `ctx`:** from the newest main-thread assistant row with usage.
 `ctx` is input plus cache_read plus cache_creation tokens, never output. A row
@@ -2754,7 +2861,7 @@ anchor for the whole turn. A one-shot `--json` or `--rows` reads each transcript
 once: a prompt already past the window reads `""` and `null`, as before.
 
 **`dir` (#452, #1343):** the tree the git facts came from, as
-`data::workdir::choose` picks it (the freeze on #1342): `@cockpit_dir` when it
+`data::workdir::choose` picks it: `@cockpit_dir` when it
 differs from `@cockpit_cwd` (set by hand, `declared`), else the newest tree the
 agent's commands reached in the last 10 minutes (`active-in`), else `@cockpit_cwd`
 (else `@cockpit_dir`), else the session transcript's newest main-thread `cwd` (both
@@ -2868,105 +2975,9 @@ do not carry it. A pane billed to another account through the account mod (#1817
 pane no account. The switch and auto mode read a pane's account by the same rule. `acct-note`
 files no reading for a pane whose `@cockpit_bill` is set, so such a pane makes no closing edge.
 
-**`--json`**: an array of objects with exactly these 16 keys, in this order:
+### Signatures and the transcript reader
 
-```
-id, where, state, title, doing, said, asked, msg, since, loc, diff, review,
-session, path, dir, job
-```
-
-`where` is `sess:idx`, and nothing else: the window name is `data::Pane`'s
-`name` field, which `--json` does not carry. `title` is the pane's label: the
-agent's name in the tab's own format, its session name else its folder's (#2116), else
-the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
-string, or `unresolved` with an empty `loc` (#2094, below), or `git slow`, whose
-`loc` is empty only while rev-parse has not answered (#2363, below), or
-`git timed out` (#2367, below). `--json` waits
-for git, so its `diff` is never the board's blank. `state` is one of
-`needs-input | running | done | error | ""`.
-Pretty-printed, one object per agent pane, never a non-agent pane.
-
-**`--rows`**: tab-separated, 8 fields, no header:
-
-```
-glyph \t id \t where \t title \t (msg if needs-input else doing) \t since \t loc \t diff
-```
-
-**The action file.** Exactly one line, `\n`-terminated, written to
-`$COCKPIT_ACTION` on exit. Nothing else is ever written there:
-
-```
-jump %N · review %N · panel %N · deliver %N            (deliver reserved for phase 2)
-kill %N · resume %N · switch %N                         (the board's EXTRAS, #228, #301, #1725)
-paste %N · send %N                                      (the panel)
-```
-
-The verb is `[a-z]+`, the argument is a tmux pane id. The binary executes
-nothing. `paste` and `send` carry text, which goes to `$COCKPIT_ACTION.text`,
-mode 0600, control characters stripped; with `COCKPIT_ACTION` unset the panel
-refuses them and exits 1.
-
-An action whose `EXTRAS` entry has an `expect` also writes
-`$COCKPIT_ACTION.expect` before the action line, under `.text`'s rules: created
-new with `O_NOFOLLOW`, mode 0600, never over a file that is there. It is one
-`\n`-terminated line, every control character dropped (`\t` and `\n` too), at
-most 1 KiB (`EXPECT_MAX`); a longer value is refused, not cut, and the board
-exits 1 with nothing written, as is an empty one. For `kill` it is the target
-pane's id and `#{window_id}` (`%12 @9`) when the confirm opened, not its name:
-agent windows tend to share one (`claude`), and a pane moved into a namesake
-would pass a name check. The wrapper reads the pane's `#{window_id}` again and
-refuses with a `✕` note when it differs. For `resume` it is the session id the
-row showed; the wrapper resumes only a lowercase UUID (`8-4-4-4-12` hex) that
-the pane's `@cockpit_session` still holds. A pane with no `@N` window id is
-not offered the kill: `x` shows `✕ nothing done: <sess:idx> has no window id
-to check, kill not sent` and opens no confirm. Only ASCII control characters
-are dropped (`is_ascii_control`), so the bytes match what a shell `read` sees;
-a C1 character such as U+009B stays. With `COCKPIT_ACTION` unset such an action is refused,
-exit 1. `scripts/cockpit-board` removes `act.expect` before each run of the
-board, so one trip's value never stands in for the next.
-
-Beside it, `$COCKPIT_ACTION.cmd` is one line: the pane's
-`#{pane_current_command}` when the panel captured it. Both files are written
-before the action line, each created new with `O_NOFOLLOW`. `scripts/cockpit-panel`
-reads the pane's current command again just before the paste; when the two
-differ (a Claude Code that exited would take the answer as shell input), it
-pastes nothing, logs it, and says
-`cockpit: the pane now runs <now>, not <then>; nothing sent`.
-
-**Steps stay open.** An action taken from the Steps view also leaves
-`$COCKPIT_ACTION.state`, written before the action line, created new with
-`O_NOFOLLOW`, mode 0600. It holds what the view needs to come back: a
-`cockpit-panel-state 1` head, the pane, the captured command, the label, the
-step the action was for, the verb, then one `step <done 0|1>\t<lang>\t<note>\t<cmd>`
-line per step (`\\`, `\n`, `\r`, `\t` escaped). After running the action the
-wrapper moves it aside and runs the binary again in the same popup:
-
-```
-cockpit-tui panel %N --resume <state> --last ok|failed:<why>
-```
-
-(`--last hidden` is the other resume: [Hiding the panel](#hiding-the-panel-278).)
-
-`ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`:
-the state file keeps no verb per step), and selects the next one with a command;
-`failed:<why>` shows why as an error note and marks nothing. The loop ends when
-the binary exits with no action, or with one taken anywhere but Steps. The
-binary reads the file back strictly: no symlink, a regular file of at most
-64 KiB (checked before the open, which is non-blocking, and again on the open
-file), version 1, at most 64 steps, every line in its place, and the pane must
-be the one it was opened on, or it opens on Home with an error note. The
-command written back is the captured one, so the wrapper's pane guard still
-compares against what the steps were written for. The binary still executes
-nothing: every paste and Enter is the wrapper's.
-
-The wrapper ends every action in one `display-message` on the pane:
-`cockpit: inserted N chars into <label>` for `paste`, `cockpit: sent to <label>` for
-`send`, `cockpit: could not load the paste buffer; nothing sent to <label>` or
-`cockpit: could not paste into <label>; nothing sent` when tmux refuses (tmux's
-error goes to the log). Under `COCKPIT_READONLY` it runs no tmux command at
-all and only logs what it would have sent.
-
-**Signatures.** Frozen; each lane changes bodies only.
+**Signatures.**
 
 ```
 tmux(&[&str])           -> Option<String>   None = unreachable, or a non-zero exit
@@ -2977,28 +2988,10 @@ Neither returns an empty string for a failure. A `None` from `preview` renders
 as one line, `capture failed`, never a blank tile: an empty preview and a dead
 pane are different facts and a blank tile tells you which one it is.
 
-**CLI:** `-h` or `--help` prints the usage:
-
-```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
-```
-
-`info %N` is the info screen, `info --text %N` its rows as text, and
-`info --json %N` the work dir as JSON (see "The info screen (#252)" below);
-`workdir %N` prints the board's dir for one pane, and `label %N` how a message names it.
-`trace` prints one session's hook trace (#2119): by session id, by pane through its
-`@cockpit_session`, or with no argument for the pane it runs in, as text or with `--json` as the
-lines themselves (docs/configuration.md, "Hook trace").
-There is no `fleet` or `ask`
-subcommand (an unknown word exits 2 with the usage): the board reaches those
-through the action file and the shell scripts. An argument that is not UTF-8 is refused before
-any subcommand runs (#1860): one line names its place, 1 for the first after `cockpit-tui`, and
-shows it with its bad bytes escaped, such as `"\xFF"`, and it exits 2 with no usage (#2428).
-
 **The transcript reader (#199):** `data::transcript` (`file`, `doing`, `tail`) is a library
 module the board and the info screen read in-process; there is no `transcript`
-subcommand and no shell shim. It is byte-identical to the jq reader it replaced
-(Freeze 1 on #54) with two #193 changes: a row whose `message` is not an object is
+subcommand and no shell shim. It is byte-identical to the jq reader it replaced,
+with two #193 changes: a row whose `message` is not an object is
 skipped where jq failed the whole read, and
 `<bash-input>`, `<bash-stdout>` and `<bash-stderr>` prompts are dropped like the
 other harness tags. It also departs from jq in three declared places:
@@ -3008,164 +3001,9 @@ other harness tags. It also departs from jq in three declared places:
 
 Every failure is `None`.
 
-**Helper subcommands (#199):** the git helpers keep the exit-code rule below:
-
-- `cockpit-tui git-flags` prints the fixed git safety flags, one word per line,
-  without starting git. `git-flags --filters <dir>` prints the `-c` overrides
-  that blank every filter driver `<dir>`'s config names.
-- `cockpit-tui diffstat <root>` prints `<add>\t<del>\t<new>\t<pm>`, the
-  board's diff count against HEAD (an unborn HEAD counts the tree as new; `+a -d`
-  are tracked lines only, as on the board). Exit 1 when `<root>` is not a repo,
-  git fails to read HEAD or the diff fails; 2 on a usage error, any argument
-  after `<root>` included; 3 when its git runs past 20 s (#2367), with
-  `cockpit-tui: diffstat: git timed out after 20 s` on stderr.
-
-**Log format:** one line per event, `<unix_micros> <text>`, append-only, only
-when `COCKPIT_LOG` is set. The text is escaped as `layout::restore::escaped` escapes it: each
-character `pick::breaks_line` names is written as `escape_debug` writes it (`\n`, `\r`,
-`\u{2028}`), so an event stays one line whatever a path or a reason holds (#2024). Past
-`LOG_CAP`, 1 MiB, the file moves to its name with `.1` added, and one generation is kept (#291).
-
-**Exit codes:** `0` normal (an action was written, or none), `1` runtime failure
-(tmux unreachable, terminal not a tty), `2` usage error (unknown subcommand, bad
-pane id, a bad `COCKPIT_PANEL_MODE`). The binding treats a missing binary and a non-zero exit the same way.
-`3` is new and for `pane <name>` only: more than one pane holds the name (#1408).
-A verb that prints through `out` (every printing verb but those that write stdout themselves:
-pick, files, branch, resume, `accounts dirs`, msg, layout and hook) ends with exit 0 and no line
-when its reader has gone, as in `cockpit-tui --json | head -1`. Any other failed write ends it
-with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic (#2156).
-A line a verb writes on stderr goes through `out::err_line()`, which drops a failed write: the
-line is lost and the verb keeps its exit code, never a panic (#2165). A failed terminal restore
-goes through it too: `backend::restore()` restores every screen, on stdout for the screens that
-`backend::init()` opens and on /dev/tty for the ones `pick::open_screen()` opens, and writes
-`cockpit-tui: cannot restore the terminal: <error>` (#2181). `ratatui::restore()` printed such a
-line with std's eprintln macro, and `tui/clippy.toml` refuses it and the ratatui functions that
-reach it (#2170). The board's SIGHUP and SIGTERM handler does not call `backend::restore()`,
-which is not async-signal-safe: it hands the terminal back with `push`'s `restore_now()`, which
-ignores a failed `write` or `tcsetattr` and writes no line. A failed cursor show at a
-screen's exit goes through `out::err_line()` too. ratatui-core's `Terminal` shows a hidden cursor
-on its drop and prints a failure with that macro. Our backend writes
-`cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the drop's own print never runs
-(#2176).
-
-`--rows` and `--json` exit 1 when the `list-panes` call fails, so a wrapper can
-tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
-"no tmux".
-
-### The hard rules
-
-- **Never enable `Wrap`** on a preview. ratatui #2679 (open) panics on
-  double-width graphemes in a wrapped `Paragraph`, and wrapping folds
-  200-column pane lines into `↳` fragments. A `Paragraph` with no `Wrap` clips
-  at the widget edge for free.
-- **Send no terminal queries**, and pin `crossterm = "=0.29.0"` exactly, never a
-  caret range. crossterm #1104 (open): an unrecognised `CSI ? … $y` report
-  wedges the parser and swallows all later input, and tmux emits exactly that
-  family around a popup. Keep `q` as an exit that does not route through Escape
-  parsing.
-- **No mouse on the board; on the panel only in tablet mode,** which turns it
-  off on every exit path. Capture takes the terminal's text selection away.
-- **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
-  git2.** One input source, one timer, about four forks a tick. `main`
-  matches `args[0]` against ten screens (`board`, `pick`, `files`, `branch`,
-  `info`, `workdir`, `sessions`, `panel`, `view`, `basket`), the `git-flags`
-  and `diffstat` helpers and the `--rows`, `--json`, `--version` and `-h`
-  flags; each screen parses its own few arguments by hand.
-- **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
-  guard: `panics::install()`, main's first call, ends the process by SIGABRT
-  on every panic outside a hook plugin, on any thread, once the cleanups given
-  to it have run.
-  `backend::init()`, `pick::open_screen()` and `Push::start()` give theirs
-  through `panics::on_panic()`, and the newest runs first, so the terminal is
-  restored before the board's channel cleanup. None sets a hook of its own:
-  between a `take_hook` and a `set_hook` std's default hook is in, and a panic
-  on another thread there would end that thread alone (#2125). Outside a
-  plugin's own frames no unwind reaches a Drop. The release profile unwinds so
-  that the hook dispatcher catches a plugin's panic: `panics::in_plugin()`
-  sets a per-thread flag around one plugin's call, and the hook returns for a
-  panic under it. A panic that cannot unwind, such as a Drop that panics while
-  a plugin unwinds, still aborts (#2119). `tests/tui-hook-canary.sh` checks
-  the catch on a release binary.
-- **Emit truecolor unconditionally** from `@thm_*`. Measured on 3.7c: tmux
-  downgrades per attached client, to nearest-256 without RGB and to 16 on a
-  16-colour client, and the inner `TERM` has no effect. There is no 16-colour
-  tier to write, and `#{client_termfeatures}` is at most a shortcut.
-- **Honour `NO_COLOR` in-app**, every role set to `Reset`, and leave crossterm's
-  own `NO_COLOR` handling off: it emits an empty SGR, which also drops bold, dim
-  and reverse, the three attributes the colourless fallback is built on.
-- **Actions are printed, never executed.** The panel's `claude -p` fork is a
-  read only because of its `request::Profile`: the panel's calls run with
-  `--tools ""` (an explore-first write, #416, and a local Explain at `medium`
-  effort or above, #1647, #1666, with the read-only profile), and a
-  read-only profile (#365) has only Read, Grep and Glob (and,
-  for research, WebSearch, WebFetch and skills), each pre-approved, with Bash,
-  Edit, Write, NotebookEdit and Agent denied by rule as well and every permission
-  prompt refused. A tool that writes or runs a command breaks this rule, and so
-  does a read-only fork that runs with a pane's folder as its cwd or setting
-  source: the repo's settings, hooks and env would load (a hook runs a command,
-  `env` can send the request and the key elsewhere, `apiKeyHelper` runs). The
-  folder goes in by `--add-dir`, which loads its skills and nothing else, and
-  the cwd stays the panel's cache dir. A read-only fork also runs no hook of the
-  user's or a plugin's (`disableAllHooks`). Its reads stop at that folder: the
-  permission mode is pinned to `dontAsk`, under which the `--add-dir` folder is
-  readable and every other read is refused, a symlink that leads out included,
-  so a user's `defaultMode` cannot approve the rest. No Read, Grep or Glob allow
-  rule is passed (a bare Grep or Glob one approved outside reads). One check,
-  `request::read_dir_ok`, refuses a read dir that is `/`, home or above it, or
-  whose path is empty, not UTF-8, or holds a control, bidi, line separator,
-  paragraph separator or glob character.
-  Before those, it refuses a path that `request::secret_dir` names: one that
-  `redact::redact_clean`, the envelope's own call, would hide any of (#966).
-  The system prompt and `--add-dir` carry the path whole, and a redacted one
-  names no folder, so such a folder is never read, and the refusal shows it
-  redacted. It reads the whole path as one string, so a parent folder's name
-  counts as the folder's own does (#911), and the glob characters are `*`, `?`, `[`,
-  `]`, `{`, `}` and a backslash. A caller runs it to refuse up front. The
-  secret denies stay as a second wall. They name Claude's credentials and its
-  global config, which holds account ids, MCP servers that can carry tokens and
-  each project's last prompt: `.claude*.json*` (`.claude.json`,
-  `.claude-custom-oauth.json`, or the `.claude.json.backup` an older Claude Code
-  kept beside it), the older `.config.json*` (`.config.json`, which Claude Code
-  still reads in its place, and its `.config.json.<x>` copies), and the copies in
-  `backups/`. Each is denied at its default place
-  (`~/.claude*.json*`, the rest under `~/.claude`) and, when `CLAUDE_CONFIG_DIR` is
-  set, under that dir as well (#1428, #1431). `~/.claude/.claude*.json*` is denied
-  too: it is the global config of a claude run with `CLAUDE_CONFIG_DIR=~/.claude`,
-  which the panel's own environment need not share. A `*` in a rule never crosses
-  a `/`, so the rest of `~/.claude` stays readable. A set value that no rule can
-  name exactly (relative, not UTF-8, or holding a control, bidi, line separator,
-  paragraph separator or glob character or a `)`) refuses a read-only call
-  before claude starts, in a line that names the variable. Claude Code 2.1.331
-  kept the rule whole for a dir holding one comma, `(`, `)`, space, tab, newline
-  or U+3000, and split it, so it denied nothing, where a comma or a space came
-  after a `)`
-  ([#1433](https://github.com/TzachiSh/tmux-cockpit/issues/1433#issuecomment-7126564592)).
-  Every panel call loads no setting source (`--setting-sources ""`, #623), so a
-  user's or a repo's `settings.json` adds no allow rule, `additionalDirectories`
-  entry, hook or `env`; only managed settings, which sit above every source,
-  still apply. Auth set in a settings file (`apiKeyHelper`, an `env` block for
-  Bedrock or a base URL) does not reach the calls either; a `/login` and the
-  environment tmux runs with do.
-  Pasting into a pane stays a printed action that a wrapper runs.
-- **Every tmux write goes through one function** that `COCKPIT_READONLY`
-  disables, the pid publish included.
-- **Tests run on private `-L` sockets**, registered in `SOCKS`, killed after.
-  Never a binding, hook or option on the live server.
-- **Pin a count or poll a condition. Never a clock, never a `sleep`.** Five
-  issues (#18, #32, #36, #44, #47) were wall-clock gates measuring this box
-  under peer load; `tests/run.sh` already has `until_cap` and `until_file`.
-- **Comments are at most 2 lines** of why the code cannot say: a constraint or
-  a trap. History and measurements go in the commit message.
-
-## Contracts
-
-The data contract (`Pane`, `--json`, `--rows`, the action file, exit codes) is
-[the freeze](#the-freeze) above. The options and variables are in
-[reference.md](reference.md).
-
 ### Modules
 
-The module list is frozen with the rest: no lane adds, removes or renames a
+The module list is fixed: no lane adds, removes or renames a
 module without a comment on #61. `lib.rs` re-exports and nothing else; no
 workspace, no crate split.
 
@@ -3952,8 +3790,9 @@ each answers, so while tmux does not answer them each use adds up to 2 s.
 **Where the facts come from.** `data/fleet.rs`, on a thread of its own that the
 fetch starts. One scan per distinct folder however many panes share it, at most
 8 per read and one per folder across reads, and the gitsafe flags. The tree the
-agent works in is the one `data::workdir::choose` picks, in the order the freeze's `dir` paragraph gives
-(#452, #1343); a relative path never counts and gets no facts. The list still makes no pane capture.
+agent works in is the one `data::workdir::choose` picks, in the order
+[data::Pane](#datapane)'s `dir` note gives (#452, #1343). A relative path never counts and gets
+no facts. The list still makes no pane capture.
 
 **Verbs.** `cockpit-board` gains one line, `kill %N` (#288 removed `request %N`).
 `kill %N` kills the pane, not its window (#301). The board writes the pane id
