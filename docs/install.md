@@ -330,7 +330,7 @@ folders, `~/.claude-<name>`. Add account runs `install.sh --hooks` for a
 folder it makes. For one you logged in by hand, run it with
 `CLAUDE_CONFIG_DIR` set to that folder.
 
-The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.md#hooks).
+The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
 ### The mod
 
@@ -398,7 +398,7 @@ The `poller` row shows why the agent view cannot poll, from `@cockpit_poll_err` 
 poller and the hooks keep the reason there, and only the poller's failed reads are also said,
 once, in a message. While it is set the row warns with it, and the fix names the docs that say
 what each one means and what clears it ([Agent view and background
-jobs](states-and-hooks.md#agent-view-and-background-jobs)). With none it is `ok`, and with no
+jobs](reference/states.md#agent-view-and-background-jobs)). With none it is `ok`, and with no
 server `skip`.
 
 The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hooks' subagent

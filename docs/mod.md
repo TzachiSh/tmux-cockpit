@@ -326,7 +326,7 @@ The mod gives Claude one tool, `send`, listed as `mcp__cockpit-events__send`
 (#1583). One call sends a message to another session of the tmux server and
 wakes that session with one line. The board's `cockpit-tui msg send` stores the
 message and checks the sender, the receiver and the summary ([Messages between
-sessions](states-and-hooks.md#messages-between-sessions)). The mod adds the
+sessions](reference/states.md#messages-between-sessions)). The mod adds the
 receiver's wake count, read before the send, and the wake.
 
 Each point names what holds it: a test in `tests/send.test.ts`, a block of
@@ -402,7 +402,7 @@ were read.
   "Exit 0 is done. A refusal exits 1 with one line on stderr", "A usage error
   exits 2", and "A send that cannot print its three lines exits 1 too, and its
   line names the `msg_id` of the message it stored" ([Messages between
-  sessions](states-and-hooks.md#messages-between-sessions)).
+  sessions](reference/states.md#messages-between-sessions)).
   - A non-zero exit gives its code and its first line on stderr, and says the
     message is stored only if that line says so (test "a non-zero exit is the
     tool's error with its code and first line, and no notice goes out").
@@ -445,7 +445,7 @@ were read.
   run of 2026-11-30 measured it, and no CI test does. The board refuses a send
   unless `TMUX` is set and `TMUX_PANE` names the pane that publishes the
   sender's session ([Messages between
-  sessions](states-and-hooks.md#messages-between-sessions)), and that run's
+  sessions](reference/states.md#messages-between-sessions)), and that run's
   first send, with Claude Code 2.1.332, went through.
 - Under Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, cockpit-msg's run gets
   no `XDG_STATE_HOME`, and neither does the Bash tool that runs the receiver's
@@ -456,7 +456,7 @@ were read.
   second run that day, with this change (run script sha256 24b26270), measured
   that it does in the Bash tool: a sender without the scrub and a receiver
   under it kept one store
-  ([Messages between sessions](states-and-hooks.md#messages-between-sessions)).
+  ([Messages between sessions](reference/states.md#messages-between-sessions)).
   Not measured in a real session: a sender under the scrub with a receiver
   without it, and whether the variable reaches the send tool's
   `$.process.run` child. The run.sh rows test both directions with a tmux stub

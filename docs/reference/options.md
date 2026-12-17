@@ -49,7 +49,7 @@ Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` a
 `@cockpit_folder`. The session hook verb (`hook session`) sets both from the payload's folder,
 and `workdir --set` from a folder set by hand, which `agent-state dir` gives it. The hook
 verb `sub-end` unsets them at `SessionEnd` and puts a recorded folder back by the same write
-(`data::set_workdir`), as [states-and-hooks.md](../states-and-hooks.md#working-tree)
+(`data::set_workdir`), as [states.md](states.md#working-tree)
 describes.
 
 ## Environment

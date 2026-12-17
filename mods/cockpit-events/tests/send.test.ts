@@ -19,7 +19,7 @@ const SUM = '/work/summary.txt'
 const BODY = '/work/body.md'
 const MSG_ID = 'c0ffee00c0ffee00c0ffee00c0ffee00'
 // The board's fetch line names cockpit-msg's path as one shell word, and its read (#1751,
-// docs/states-and-hooks.md).
+// docs/reference/states.md).
 const FETCH = `'/opt/cockpit plug/scripts/cockpit-msg' read --session ${TO} ${MSG_ID}`
 const LINE =
   `Message from ${ME_HEX}: the tests pass. To read it, run the shell command \`${FETCH}\`.`
@@ -266,7 +266,7 @@ test("a non-zero exit with nothing on stderr is the tool's error, and the messag
     expect(w.sends).toEqual([])
   })
 
-// "Exit 0 is done" (docs/states-and-hooks.md, "Messages between sessions"): the message is stored.
+// "Exit 0 is done" (docs/reference/states.md, "Messages between sessions"): the message is stored.
 test("an exit 0 without the three lines of a send is the tool's error, and the message is stored",
   async ($, on) => {
     const w = world($, on)

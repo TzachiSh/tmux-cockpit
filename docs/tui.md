@@ -1296,7 +1296,7 @@ stretch with an assistant row in it is not seen until the next one.
 
 **Which transcript (#500):** the board, `workdir %N` and the info screen share one
 lookup, `transcript::locate`: `@cockpit_transcript` when it passes the hook's test
-(docs/states-and-hooks.md "Session identity"), since an agent can set the option: an
+(docs/reference/states.md "Session identity"), since an agent can set the option: an
 absolute path with no `..` component, `#`, control character or backslash, resolving
 to a regular file below the projects dir (`$CLAUDE_CONFIG_DIR/projects`, else
 `~/.claude/projects`, and none with neither it nor HOME set) by a path that passes
@@ -1311,7 +1311,7 @@ session id is found is each one's own: `@cockpit_session`, else a bound viewer's
 and never for `workdir`.
 
 **`job` (#460):** `@cockpit_job_name`, the background job the poller bound this
-viewer pane to by its job marker (docs/states-and-hooks.md), with control and bidi
+viewer pane to by its job marker (docs/reference/states.md), with control and bidi
 characters dropped since a job's name is untrusted; `""` when unbound. The board
 draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
@@ -1337,7 +1337,7 @@ a name, reads each pane's own value with `show-options -p`. `--json` and `--rows
 not carry it.
 
 **`allow` (#1600):** the 5-hour and weekly allowance `scripts/agent-context` read
-from the status line, `@panestate_rl` (FIELDS' field 21, docs/states-and-hooks.md),
+from the status line, `@panestate_rl` (FIELDS' field 21, docs/reference/states.md),
 as the fetch saw it: how old the reading is and, per window, the share used and the
 seconds left to its reset. The fetch reads the clock, so the drawing does not. `-_-`
 is the one spelling of a missing window: a value not of the shim's shape, a bad window
@@ -1437,7 +1437,7 @@ workspace, no crate split.
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason (#1933), with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
-| `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
+| `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](reference/states.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last`, `layout pinned` and `layout every` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](layouts.md#layout-saves)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](layouts.md#the-plan-of-a-restore), [The restore](layouts.md#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](layouts.md#resume-rules)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 | `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault in the trace (#2119) |
@@ -1516,7 +1516,7 @@ opened, and a missing folder makes none. Any other failure, no state folder amon
 and says so on stderr, and in tmux on the client too. tmux runs it from `[11]` hooks on
 `pane-title-changed`, `after-split-window`, `after-new-window`, `pane-exited`,
 `window-layout-changed` and `after-resize-pane`, with its output dropped and `|| :`, as tmux
-shows a failed `run-shell`'s status in the pane. docs/states-and-hooks.md, "The wake", has the
+shows a failed `run-shell`'s status in the pane. docs/reference/states.md, "The wake", has the
 poller's side.
 
 The hook pokes too: the `wake` plugin (`hook/plugins/wake.rs`) holds the board's wake on
@@ -1525,7 +1525,7 @@ each one (#2112). After the call's writes the dispatcher pokes `wake/` in the ho
 folder, as `cockpit-tui poke` does (`push::poke`), so the poller reads a job's start, prompt or
 ended turn without waiting for its tick. A poke that fails is the `session` or `sub-reconcile`
 call's error, exit 1. A wake beyond a plugin's grant, or an
-observed plugin's, is dropped and named `board` in the trace line. docs/states-and-hooks.md,
+observed plugin's, is dropped and named `board` in the trace line. docs/reference/states.md,
 "Agent view and background jobs", has the worker's side.
 
 #### The state verb

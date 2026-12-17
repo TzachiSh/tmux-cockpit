@@ -18,7 +18,7 @@ The cockpit never reads an AskUserQuestion's options anywhere. The board shows o
   - The ask ends only on a later call from the same agent (:236-245, :500-502). Running, off and interrupted clear both options (:579-582).
 - **Notification path:** `permission_prompt` and `elicitation_dialog` mean needs-input (:347). The message loses control characters and is cut to 120 characters (:377-378). A permission_prompt keeps the text PermissionRequest wrote (:369-373).
 - **Background jobs** get only `"<name> needs you"` (`scripts/agent-poll:346`), capped at 120 (`agent-state:532`).
-- **Free-text rule:** `last_assistant_message` is never stored (`agent-state:392`; `docs/states-and-hooks.md:669-670`, the #289 hazard). The event schema refuses answer, prompt and tool-input fields (`docs/events.md:31-35`).
+- **Free-text rule:** `last_assistant_message` is never stored (`agent-state:392`; `docs/reference/states.md:669-670`, the #289 hazard). The event schema refuses answer, prompt and tool-input fields (`docs/events.md:31-35`).
 - **What is shown:**
   - The pane border shows ▲ plus `@panestate_msg`, cut to the free width (`scripts/lib/statusbar.conf:172,187`). *Inferred:* it reads `AskUserQuestion`, assuming PermissionRequest fires for that tool. The docs imply it does (section 4), but I did not run it. Before #1330 it read "Claude needs your permission" (#453 body).
   - The fleet bar shows only the ▲N count (`agent-state:80`).
@@ -80,7 +80,7 @@ Nothing exists. `git grep` for auto-answer, auto-approve, `permissionDecision`, 
 - The border names the tool, not the question (inferred, section 1).
 - The board shows one line of question 1. Questions 2-4 appear only as `(+N)`, and options never appear (`transcript.rs:495-510`).
 - Order is lost: there is a count but no "k of N", and nothing says which question is on screen. *Inferred:* Claude Code shows one question per tab.
-- With two asks waiting, the key is the newer one's. Answering the newer one first clears the ▲ while the older one still waits (`docs/states-and-hooks.md:41-43`).
+- With two asks waiting, the key is the newer one's. Answering the newer one first clears the ▲ while the older one still waits (`docs/reference/states.md:41-43`).
 - Subagent and teammate transcript rows are skipped (`fold.rs:75-77`), so their asks show the tool name only. A forwarded teammate prompt shares the lead's ▲ (`docs/mod.md:52-55`).
 - The ask shows only while it is the newest `tool_use` (`fold.rs:193`; `transcript.rs:640-645`). *Inferred:* a parallel call made after the ask hides it.
 - Over 256 KB written after an open ask, the transcript window no longer reaches it (`data.rs:497-498`).

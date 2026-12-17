@@ -171,7 +171,7 @@ const NAME: &std::ffi::CStr = c"cockpit-poll";
 const SLOT: &str = "@cockpit_poll_pid";
 const DIR_OPT: &str = "@cockpit_poll_dir";
 
-/// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/states-and-hooks.md).
+/// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/reference/states.md).
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
 /// The wake's read of the tmux server's pid failed (#2364): tmux said why, or gave no answer in
 /// `TMUX_WAIT` (data.rs).

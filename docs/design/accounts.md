@@ -167,7 +167,7 @@ email is drawn on screen, and nothing logs it.
 
 ## The transcript gap PR 2 fixes
 
-[Session identity](../states-and-hooks.md#session-identity) holds the rule: the hook checks a
+[Session identity](../reference/states.md#session-identity) holds the rule: the hook checks a
 transcript against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with, and the
 board against its own environment's. What several accounts add, read from the code and not
 yet shown by a test:
@@ -176,7 +176,7 @@ yet shown by a test:
   any other account. That tile loses the doing line, the model, the context and the subagent
   tree.
 - With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `CLAUDE_CONFIG_DIR`
-  ([Agent view and background jobs](../states-and-hooks.md#agent-view-and-background-jobs)).
+  ([Agent view and background jobs](../reference/states.md#agent-view-and-background-jobs)).
   The hook then refuses another account's transcript too, and leaves `@cockpit_cfg`
   unset, which reads as `~/.claude`.
 - PR 2 makes the board accept a transcript under the projects directory of any account. It

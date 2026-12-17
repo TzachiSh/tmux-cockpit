@@ -49,7 +49,7 @@ one line, and nothing set. A board older than the plugin gets `run make tui` and
 Run it as a command of its own, after any `cd`: the `CwdChanged` hook that follows a `cd` sets
 `@cockpit_dir` to the new cwd.
 The value lasts until the session ends: `SessionEnd` puts back the `@cockpit_dir` the
-session started with ([states-and-hooks.md](states-and-hooks.md#working-tree), #323), unless
+session started with ([reference/states.md](reference/states.md#working-tree), #323), unless
 that folder is gone. Then the dir stays unset and the client gets one held message (#2118).
 
 `EnterWorktree` and `claude --worktree` need none of this; they move the
