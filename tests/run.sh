@@ -6915,8 +6915,8 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
             "0|c:0.0  restored: claude 0b5e7c1a (main) in $TMR/started, folder from its transcript|[$TMR/started][--resume][$tmy_sid]" \
             "$tmy_rc|${out%%$'\n'*}|$(cat "$TMR/resumed" 2>/dev/null)"
         # #2406: a window of many panes is restored whole. Each split halves the pane made last,
-        # so with no tiled layout after each split a window of 12 panes runs out of room ("no
-        # space for a new pane"). The save is written from a real window: session r, 209x50, whose
+        # so with no tiled layout after each split a window of 12 panes runs out of room (tmux's
+        # "no space for new pane"). The save is written from a real window: session r, 209x50, whose
         # second window, 160x45, holds 12 panes. The restore runs on a server started again with
         # no session and no client. Then that window has its 12 panes and the saved layout's size,
         # and no window-size option of its own: select-layout of a saved layout sizes the window
