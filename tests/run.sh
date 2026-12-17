@@ -28766,6 +28766,58 @@ for avjo in @cockpit_job @cockpit_job_name @cockpit_job_state @cockpit_job_sessi
     av_tm set-option -pu -t "$AVP" "$avjo"
 done
 unset avjo
+# #2377: each tick reads the interval first, and a read that fails or runs past TMUX_WAIT writes
+# E_IVAL by the tick's one rule, ends that tick, and reads again after a 1 s retry delay: no
+# guessed interval runs. At the start such a read writes E_IVAL and starts no poller. This tmux
+# refuses the interval read (the display-message that names @cockpit_layout_interval) while
+# fail exists.
+AVIV=$(mktmpd)
+printf '#!/bin/sh
+case " $* " in *@cockpit_layout_interval*) [ ! -e %s ] || { echo "iv refused" >&2; exit 1; } ;; esac
+exec %s "$@"
+' "$(tq "$AVIV/fail")" "$(tq "$TMUX_REAL")" > "$AVIV/tmux"
+chmod +x "$AVIV/tmux"
+AVI="tmux did not give the poller its interval"
+av_ival() {                   # a poller on the interval tmux; sets AVCP AVCPS
+    av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
+        set-option -g @cockpit_bg_poll 1
+    env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVIV/tmux" \
+        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
+    AVCP=$!; AVCPS=$(pid_start "$AVCP")
+}
+AVS0=$(av_said "$AVI")
+: > "$AVIV/fail"
+av_ival
+av_wait "av_gone $AVCP" && AVR=gone || AVR=live
+AVR="$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVI") - AVS0))"
+av_gone "$AVCP" || av_lend
+is "#2377: a poller whose first interval read tmux refuses does not start, and writes and says E_IVAL" \
+   "gone||$AVI|1" "$AVR"
+rm -f "$AVIV/fail"
+av_ival
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
+AVS0=$(av_said "$AVI")
+: > "$AVIV/fail"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]' && AVR=yes || AVR=no
+sleep 3
+is "#2377: a running poller whose interval read fails writes E_IVAL, says it once, and stays" \
+   "yes|1|own|live" "$AVR|$(($(av_said "$AVI") - AVS0))|$(av_lives)"
+rm -f "$AVIV/fail"
+AVR=no
+for _ in $(seq 1 40); do
+    [ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] && { AVR=yes; break; }
+    sleep 0.1
+done
+is "#2377: ...and its next good read, within the 1 s retry, takes E_IVAL back" "yes|own|live" \
+   "$AVR|$(av_lives)"
+: > "$AVIV/fail"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]'
+av_lend
+is "#2377: a poller TERMed while it holds E_IVAL takes it back as it leaves" "" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)"
+rm -f "$AVIV/fail"
+unset -f av_ival
+unset AVIV AVI
 av_tm set-option -gu @cockpit_bg_poll
 unset -f av_late av_lives av_lend av_marks
 unset AVSL AVL AVS0 AVH AVRC
