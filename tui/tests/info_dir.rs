@@ -235,7 +235,7 @@ fn case(t: &Tmp, src: &str) -> Vec<(&'static str, String)> {
 }
 
 /// `cockpit-tui workdir --source <pane>` under `env`: the dir and the source, split at the
-/// last tab as docs/tui.md says.
+/// last tab as docs/board.md says.
 fn source(g: &EnvHeld, env: &[(&'static str, String)], pane: &str) -> (String, String) {
     fake::checked_state_held(g);
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))

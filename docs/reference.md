@@ -94,7 +94,7 @@ cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
-as JSON ([The info screen](tui.md#the-info-screen-252)). `workdir %N` prints the board's dir for one
+as JSON ([The info screen](board.md#the-info-screen)). `workdir %N` prints the board's dir for one
 pane, and `label %N` how a message names it. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
 `--json` as the lines themselves, or with `--otlp` ([Hook trace](configuration.md#hook-trace)).
@@ -163,7 +163,7 @@ label: the agent's name in the tab's own format, its session name else its folde
 name, then `(no title)`. `since` is seconds or `null`. `diff` is the board's stat cell (`+a -d`,
 `?N new`, `clean`, `no repo`), or `unresolved` with an empty `loc`, or `git slow`, whose `loc` is
 empty only while rev-parse has not answered, or `git timed out` ([The board as the review
-queue](tui.md#the-board-as-the-review-queue-253) says when each shows). `--json` waits for git, so
+queue](board.md#the-board-as-the-review-queue) says when each shows). `--json` waits for git, so
 its `diff` is never the board's blank. `state` is one of
 `needs-input | running | done | error | ""`.
 
@@ -268,9 +268,9 @@ or the panel with no terminal), `2` usage error (unknown verb, bad pane id, a ba
 `sessions`, `layouts`, `accounts pick`) no terminal to draw on. The board's key never fails
 silently: a missing or unusable binary and a non-zero exit each end in one message. `3` and `4`
 mean what each verb says: `pane <name>`, `accounts pick` and `diffstat` in the table above,
-`label`, `sessions`, `state`, `state sweep` and `layout restore` in [tui.md](tui.md), and `hook`
-in [states-and-hooks.md](states-and-hooks.md). `layouts` exits 3 when its action cannot be
-written.
+`label` in [The info screen](board.md#the-info-screen), `sessions`, `state`, `state sweep` and
+`layout restore` in [tui.md](tui.md), and `hook` in [states-and-hooks.md](states-and-hooks.md).
+`layouts` exits 3 when its action cannot be written.
 
 A verb that prints through `out` (every printing verb but those that write stdout themselves: pick,
 files, branch, resume, `accounts dirs`, `accounts kept`, msg, layout and hook) ends with exit 0 and

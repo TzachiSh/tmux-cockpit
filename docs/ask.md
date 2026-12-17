@@ -311,7 +311,8 @@ R8, in `ask::never` (#1509), outside the rules file. No rule can switch an item 
 ## One question view
 
 AGENTS.md rule 4 wants one way to draw a question. #1516 moved the panel's into `chrome`,
-"what the board and the panel share" (docs/tui.md:2788), so no module is added:
+"what the board and the panel share" (the `chrome` row of docs/tui.md's module table, "Modules"),
+so no module is added:
 
 - `chrome::Row { label: String, note: String, mark: String }`, one option as drawn. The mark
   goes before the label, and a wrapped label pads under it, so it is one glyph: the panel
