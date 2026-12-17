@@ -103,11 +103,13 @@ that message as the fix. Unpinned, tui-fetch keeps such a binary, so the fix is 
 build from the tree.
 
 `tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin
-refuses, the reason and then the fix (`TUI_FIX`, "run make tui, or
-scripts/tui-fetch"):
+refuses, the reason and then the fix. The fix is `TUI_FIX`, "run make tui, or
+scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)", unless the
+line says otherwise:
 
-- older than `TUI_MIN`: `cockpit-tui <version> is older than the plugin, which needs
-  <TUI_MIN>`
+- older than `TUI_MIN`: `cockpit-tui[ <version>] is older than the plugin[, which needs
+  <TUI_MIN>]`, the bracketed parts only when the caller gives a version. `hook_run`
+  gives none
 - silent on `--version` within `TUI_BOUND`: `cockpit-tui at <path> did not answer
   --version within <TUI_BOUND> s`
 - not asked, with no bound to ask it with: `<BOUND_MISS>, so cockpit-tui at <path> was
