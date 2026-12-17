@@ -173,7 +173,7 @@ Assumptions:
 
 - Design only. No code, test or doc outside `docs/design/` changes with this
   document.
-- The contracts in `docs/reference.md` and `docs/tui.md` ("Contracts") still hold
+- The contracts in `docs/reference/cli.md` and `docs/tui.md` ("Contracts") still hold
   unless section 8 names the change. A change to the module list needs a comment on #61.
 - The hard rules hold: actions are printed and a shell wrapper runs them, no
   terminal queries, tests on private `-L` sockets, no clock in a sort key.
@@ -2143,7 +2143,7 @@ The panel's tap map is unchanged apart from the buttons in 7.2.
 
 ## 8. Contract changes for #61
 
-Each line changes a contract `docs/reference.md` or `docs/tui.md` ("Contracts")
+Each line changes a contract `docs/reference/cli.md` or `docs/tui.md` ("Contracts")
 states. A line that changes the module list needs a comment on #61 before its step lands.
 
 **Rules.**
