@@ -4408,7 +4408,7 @@ There is no `fleet` or `ask`
 subcommand (an unknown word exits 2 with the usage): the board reaches those
 through the action file and the shell scripts. An argument that is not UTF-8 is refused before
 any subcommand runs (#1860): one line names its place, 1 for the first after `cockpit-tui`, and
-shows it with its bad bytes escaped, such as `"\xFF"`, then the usage follows and it exits 2.
+shows it with its bad bytes escaped, such as `"\xFF"`, and it exits 2 with no usage (#2428).
 
 **The transcript reader (#199):** `data::transcript` (`file`, `doing`, `tail`) is a library
 module the board and the info screen read in-process; there is no `transcript`
