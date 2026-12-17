@@ -98,7 +98,7 @@ states reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/path-picker.md](docs/path-picker.md): Ctrl+double-click a path
 - [docs/branch-picker.md](docs/branch-picker.md): the branch popup and the folder browser
 - [docs/menus.md](docs/menus.md): the menu and moving windows
-- [docs/tm.md](docs/tm.md): the `tm` session launcher and layout saves
+- [docs/layouts.md](docs/layouts.md): the `tm` session launcher, layout saves and resume
 - [docs/phone-and-touch.md](docs/phone-and-touch.md): using it from a phone
 - [docs/vscode-remote.md](docs/vscode-remote.md): VS Code over Remote-SSH and Coder
 - [docs/testing.md](docs/testing.md): running the tests
