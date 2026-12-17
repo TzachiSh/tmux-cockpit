@@ -3,7 +3,7 @@
 //! windows and their layout, and each pane's folder, name and what it runs when that is Claude
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
-//! one, and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
+//! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
 use crate::data::{LayoutPane, Runs, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -69,7 +69,7 @@ impl Trigger {
 /// How long a save or the list waits while another save holds the folder.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// The server's start, whether the restore is decided (cockpit.tmux and tm set
-/// `@cockpit_restore_decided`; docs/tm.md, "The restore decision") and the kept count, in one
+/// `@cockpit_restore_decided`, docs/layouts.md, "The restore decision") and the kept count, in one
 /// display-message. tmux's own `#{?...}` reads the option, as the load hint's one-shot does.
 const SERVER_FMT: &str = "#{start_time}\u{1f}#{?@cockpit_restore_decided,1,0}\u{1f}#{@cockpit_layout_keep}";
 /// The server option that holds the last save's record (#1691 task 6): its time in seconds, its
@@ -951,13 +951,17 @@ fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, Stri
 /// The record of a timed save the poller could not run (#2422): `failed: cannot run the timed
 /// layout save: <why>`, so the doctor's row and `layout last` show it, and the next timed save
 /// is a whole interval later. It holds the saves folder's lock ([`lock`]) for the record, as a
-/// save does, so of a save's record and this one the later stays. Err holds why there is no
-/// record: the folder or its lock, which another layout command held past [`LOCK_WAIT`], or
-/// tmux's words.
+/// save does, so of a save's record and this one the later stays. When the folder cannot be made
+/// or its lock not taken, as another layout command held it past [`LOCK_WAIT`], the record is
+/// still written, by the one writer [`record`] as [`save_recorded`] writes a save's then, and
+/// names that fault after `; ` (#2455). Err holds tmux's words when it did not take the record.
 pub fn timer_failed(why: &str) -> Result<(), String> {
-    let dir = saves_dir(&Os)?;
-    let _held = lock(&dir, libc::LOCK_EX)?;
-    record(&Os, Trigger::Timer, &format!("failed: cannot run the timed layout save: {why}")).map(drop)
+    let held = saves_dir(&Os).and_then(|dir| lock(&dir, libc::LOCK_EX).map_err(String::from));
+    let outcome = match &held {
+        Ok(_) => format!("failed: cannot run the timed layout save: {why}"),
+        Err(fault) => format!("failed: cannot run the timed layout save: {why}; {fault}"),
+    };
+    record(&Os, Trigger::Timer, &outcome).map(drop)
 }
 
 /// The saves folder, made a private folder if it is not there, as a save and a record write it.

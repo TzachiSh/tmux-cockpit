@@ -92,13 +92,13 @@ states reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/states-and-hooks.md](docs/states-and-hooks.md): the states, the hooks, `/goal`, known limits
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
 - [docs/board.md](docs/board.md): using the board, its tiles and its info screen
-- [docs/board-and-panel.md](docs/board-and-panel.md): the panel
+- [docs/panel.md](docs/panel.md): using the panel and the file viewer
 - [docs/tui.md](docs/tui.md): cockpit-tui's keys, its other screens, states and contracts
 - [docs/review.md](docs/review.md): the review `r` opens from the board
 - [docs/path-picker.md](docs/path-picker.md): Ctrl+double-click a path
 - [docs/branch-picker.md](docs/branch-picker.md): the branch popup and the folder browser
 - [docs/menus.md](docs/menus.md): the menu and moving windows
-- [docs/tm.md](docs/tm.md): the `tm` session launcher and layout saves
+- [docs/layouts.md](docs/layouts.md): the `tm` session launcher, layout saves and resume
 - [docs/phone-and-touch.md](docs/phone-and-touch.md): using it from a phone
 - [docs/vscode-remote.md](docs/vscode-remote.md): VS Code over Remote-SSH and Coder
 - [docs/testing.md](docs/testing.md): running the tests

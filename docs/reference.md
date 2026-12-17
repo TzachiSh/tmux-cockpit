@@ -25,8 +25,8 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts. The window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
-| `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days ([Layout saves](tui.md#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
-| `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves ([Layout saves](tui.md#layout-saves-1691)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
+| `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days ([Layout saves](layouts.md#layout-saves)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
+| `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves ([Layout saves](layouts.md#layout-saves)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab: old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -79,8 +79,9 @@ describes.
 Each wrapper execs the binary by its path, never as `env`'s command: env reads a
 path that holds `=` as a setting. A launch whose verb can start a Claude
 Code process starts it with none of one Claude session's variables: the board, the
-panel, prefix i's info popup and tm's accounts picker ([Layout saves](tm.md#layout-saves)
-in tm.md says which and why). tm's sessions and saves pickers and its
+panel, prefix i's info popup and tm's accounts picker
+([tm and layout saves](layouts.md#tm-and-layout-saves) in layouts.md says which and why). tm's
+sessions and saves pickers and its
 accounts start and add start none and leave them as they find them.
 
 Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
@@ -240,7 +241,7 @@ After running the action the wrapper moves it aside and runs the binary again in
 cockpit-tui panel %N --resume <state> --last ok|failed:<why>
 ```
 
-(`--last hidden` is the other resume: [Hiding the panel](tui.md#hiding-the-panel-278).)
+(`--last hidden` is the other resume: [Hiding the panel](panel.md#hiding-the-panel).)
 
 `ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the
 state file keeps no verb per step), and selects the next one with a command. `failed:<why>`
@@ -269,8 +270,9 @@ or the panel with no terminal), `2` usage error (unknown verb, bad pane id, a ba
 `sessions`, `layouts`, `accounts pick`) no terminal to draw on. The board's key never fails
 silently: a missing or unusable binary and a non-zero exit each end in one message. `3` and `4`
 mean what each verb says: `pane <name>`, `accounts pick` and `diffstat` in the table above,
-`label` in [The info screen](board.md#the-info-screen), `sessions`, `state`, `state sweep` and
-`layout restore` in [tui.md](tui.md), and `hook` in [states-and-hooks.md](states-and-hooks.md).
+`label` in [The info screen](board.md#the-info-screen), `state` and `state sweep` in
+[tui.md](tui.md), `sessions` and `layout restore` in [layouts.md](layouts.md), and `hook` in
+[states-and-hooks.md](states-and-hooks.md).
 `layouts` exits 3 when its action cannot be written.
 
 A verb that prints through `out` (every printing verb but those that write stdout themselves: pick,

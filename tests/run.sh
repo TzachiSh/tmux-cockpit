@@ -10208,22 +10208,34 @@ is "#2422: COCKPIT_TUI_BIN empty: no save, and the record and layout last say wh
    "$lt_rc|$(lt_saves)|$(lt_last | cut -f2-)|$("${lt_env[@]}" "$COCKPIT_TUI_BIN" layout last 2>&1 |
        sed 's/^[0-9]*s ago/Ns ago/')"
 lt_none "...and the next tick, with COCKPIT_TUI_BIN set, saves nothing"
-# ...and it writes that record under the saves folder's lock, as a save writes its record: while
-# another command holds the folder past the 2 s wait, the record stays as it was. A record time
-# of 0 is due.
+# ...and it writes that record under the saves folder's lock, as a save writes its record. While
+# another command holds the folder past the 2 s wait, it still writes it, as a save does, and the
+# record names the held folder after the why (#2455). A record time of 0 is due.
+lt_whyb="failed: cannot run the timed layout save: COCKPIT_TUI_BIN names no board"
 if ! command -v flock >/dev/null 2>&1; then
-    skip_ "#2422: ...a failed timed save's record waits on the saves folder's lock (no flock)"
+    skip_ "#2455: ...a failed timed save's record waits on the saves folder's lock, then names it held (no flock)"
 else
     lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
     flock "$LTD/state/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 5' sh "$LTD/held" &
     lt_f=$!
     until_out '?*' ls "$LTD/held"
     lt_rc=$(lt_once COCKPIT_TUI_BIN=)
-    is "#2422: ...a failed timed save's record waits on the saves folder's lock" "0|0	event	x" \
-       "$lt_rc|$(lt_last)"
+    is "#2455: ...a failed timed save's record waits on the saves folder's lock, then names it held" \
+       "0|timer	$lt_whyb; another layout command held <dir> for 2 s" \
+       "$lt_rc|$(lt_last | cut -f2- | sed 's/held .* for 2 s$/held <dir> for 2 s/')"
     wait "$lt_f" 2>/dev/null; rm -f "$LTD/held"
 fi
-unset lt_n lt_rc lt_f
+# #2455: a saves folder that cannot be made, here under a regular file, still gets the record,
+# which names why. Without one, every tick would fail again, said only on a stderr run-shell -b
+# drops.
+: > "$LTD/file"
+lt_tm set -gu @cockpit_layout_last
+lt_rc=$(lt_once COCKPIT_TUI_BIN= XDG_STATE_HOME="$LTD/file/state")
+is "#2455: ...and with a saves folder that cannot be made, the record names why" \
+   "0|timer	$lt_whyb; cannot make <dir>" \
+   "$lt_rc|$(lt_last | cut -f2- | sed 's/; cannot make .*/; cannot make <dir>/')"
+rm -f "$LTD/file"
+unset lt_n lt_rc lt_f lt_whyb
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
@@ -21993,16 +22005,17 @@ fi
 
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
-# every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md and docs/reference.md is one
-# some code answers to.
+# every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md,
+# docs/layouts.md and docs/reference.md is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 @cockpit_board_window:L6 @cockpit_tui_fetch:L6 COCKPIT_ACTION:L0 COCKPIT_TMUX:L0 COCKPIT_LOG:L0 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
 if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
+    || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/layouts.md" ] \
     || [ ! -f "$DIR/docs/reference.md" ]; then
-    bad "docs/tui.md, docs/board.md and docs/reference.md exist" "three files" "missing"
+    bad "docs/{tui,board,panel,layouts,reference}.md exist" "five files" "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -22011,9 +22024,10 @@ else
         grep -rqF -- "$n" "$DIR/cockpit.tmux" "$DIR"/scripts/* "$DIR"/tui/src/* 2>/dev/null \
             || tui_unknown="$tui_unknown $n"
     done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
-        "$DIR/docs/board.md" "$DIR/docs/reference.md" | sort -u)"
-    is "every option and env name in docs/tui.md, board.md and reference.md is real or frozen" "" \
-       "$tui_unknown"
+        "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
+        "$DIR/docs/reference.md" | sort -u)"
+    is "docs/{tui,board,panel,layouts,reference}.md: every option and env name is real or frozen" \
+       "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
     case "$(cat "$DIR/docs/reference.md")" in

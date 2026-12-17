@@ -823,7 +823,7 @@ never starts it, and neither does a sweep or notification run with `COCKPIT_NO_A
 set, the switch for tests and probes
 (docs/testing.md, #1111). No foreground hook starts it, so a plain `Stop` costs what it did.
 The default poller also runs the timed layout save every `@cockpit_layout_interval` minutes
-(docs/tui.md, "Layout saves"), from the same one tmux read a tick.
+(docs/layouts.md, "Layout saves"), from the same one tmux read a tick.
 
 **One poller per config dir.** A pane's hooks run with the `CLAUDE_CONFIG_DIR` its `claude`
 uses, so each hook records it on the pane as `@cockpit_cfg`, and a pane on another dir is
@@ -841,10 +841,11 @@ in any locale, where under a UTF-8 locale it was not. A relayed agent notificati
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
 a sweep takes back the slot of one that is gone. A start whose run-shell tmux refuses takes
 back the dir option it published, unless a poller claimed the slot meanwhile (#2421). Two dirs
-on one cksum never share a slot: the second starts none, and says so in `@cockpit_poll_err`. With no `CLAUDE_CONFIG_DIR` anywhere
-nothing changes: one poller, `@cockpit_poll_pid`, the same number of tmux calls. One thing
-does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled against the default dir, never the
-tmux server's own value, which is what that pane's `claude` reads (#194).
+on one cksum never share a slot: the second starts none, and says so in `@cockpit_poll_err`.
+With no `CLAUDE_CONFIG_DIR` anywhere nothing changes: one poller, `@cockpit_poll_pid`, the same
+number of tmux calls. One thing does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled
+against the default dir, never the tmux server's own value, which is what that pane's `claude`
+reads (#194).
 
 **Claude Code's env scrub hides the dirs.** With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on (`1`,
 `true`, `yes` or `on`, in any case), Claude Code removes `CLAUDE_CONFIG_DIR` and the XDG
@@ -1222,7 +1223,7 @@ existed, by a `Stop` first (it drops the option and writes none), or with
 a `cwd` the hook refused. `compact`, a prompt and a cd leave the folder, as their `cwd` follows
 the agent. A new `session_id`, and a launch with a valid folder, also run `@cockpit_layout_bump`,
 the event bump the `window-linked` and `after-split-window` hooks run, so the session is in a
-layout save a second later (docs/tui.md "Layout saves"). A prompt, a cd or a `compact` in the
+layout save a second later (docs/layouts.md "Layout saves"). A prompt, a cd or a `compact` in the
 same session runs none. The bump is in cockpit-tui's hook, the one place that decides an id is
 new or claude launched, and is its last write. It comes after `@cockpit_resume_dir`, so the save
 keeps that folder even when the hook stalls past that second. The save at `Stop`

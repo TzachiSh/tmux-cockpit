@@ -1,6 +1,6 @@
 //! `cockpit-tui layout plan|restore <save>` (#1691): what a restore of a save would do on the
 //! live server, per window and per pane, adding only what is missing, and the restore that does
-//! it. docs/tui.md, "Layout saves".
+//! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::LayoutPane;
 use crate::data::accounts::MAIN;
