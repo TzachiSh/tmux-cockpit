@@ -13,26 +13,6 @@ and `git-flags`. Install fetches it with your own `gh` login or builds it from
 source (Rust ≥ 1.88), and stops with a message when it can do neither
 ([install.md](install.md#the-binary)).
 
-## What it is not
-
-- **Not a fuzzy filter.** The fzf fleet queue is gone (#253): `prefix r` opens
-  the board, a grouped list of agents with their diff stat and branch.
-- **Not an actor.** The binary renders and decides. It writes one line,
-  `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
-  runs the existing `tmux-jump` / `tmux-review` script. Every action the user
-  takes stays shell but a few (the rule under "Modules" names them, and says what the binary
-  writes itself).
-  Of those, `cockpit-tui layout restore` (#1691) makes the sessions,
-  windows and panes of a save, step by step through `data::tmux_write_said`, the one write
-  path, so `COCKPIT_READONLY` blocks it too. A restore's report needs each step's own outcome,
-  which a line for a script to act on cannot carry ([The restore](layouts.md#the-restore)).
-  The hooks' state it changes only in `cockpit-tui hook`, the Claude Code hooks' verbs: it
-  writes the subagent log, drops each session's list of written files, which
-  `scripts/lib/writes.sh` appends to, and keeps each account's newest reading in `accounts/`
-  (#1603). agent-state and agent-context call the verbs through `hook_run`, never a key (#1621).
-- **Not a replacement for `prefix i` or `prefix f`.** The board reaches them; it
-  does not reimplement them.
-
 ## Keys
 
 Inside the board, the list (the default layout):
@@ -1787,4 +1767,3 @@ memory only (#1597). The file:
 
 `data::agents::cached(pid)` is the read-only reader (`read_file` takes the path,
 proc root and clock, for a test).
-
