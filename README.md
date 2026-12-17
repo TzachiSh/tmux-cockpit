@@ -97,9 +97,8 @@ reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/panel.md](docs/panel.md): using the panel and the file viewer
 - [docs/tui.md](docs/tui.md): cockpit-tui's keys, its other screens, states and contracts
 - [docs/review.md](docs/review.md): the review `r` opens from the board
-- [docs/path-picker.md](docs/path-picker.md): Ctrl+double-click a path
-- [docs/branch-picker.md](docs/branch-picker.md): the branch popup and the folder browser
-- [docs/menus.md](docs/menus.md): the menu and moving windows
+- [docs/pickers-and-menus.md](docs/pickers-and-menus.md): Ctrl+double-click a path, the branch popup
+  and the folder browser, the menu and moving windows
 - [docs/layouts.md](docs/layouts.md): the `tm` session launcher, layout saves and resume
 - [docs/remote.md](docs/remote.md): using it from a phone or a touch screen, and from VS Code
   over Remote-SSH and Coder

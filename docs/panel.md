@@ -1043,7 +1043,8 @@ note.
 `cockpit-tui view <file>` shows a markdown file rendered and read-only, and
 any other text file as numbered code (#365). The
 path picker opens it for a lone `.md`, `.markdown`, `.mdown` or `.mkd` file
-(see [the path picker](path-picker.md)); `@cockpit_md_view off` turns that off.
+(see [the path picker](pickers-and-menus.md#the-path-picker)); `@cockpit_md_view off` turns
+that off.
 It draws on /dev/tty, as `pick` does, so its one line of output, `edit <line>`
 or `ask <a> <b>` (#365), goes to stdout.
 
