@@ -13790,6 +13790,22 @@ is "--check: a wrapped statusLine is ok, the user's own warns and names its file
    "ok|warn|1|1" "$(wxrow "$WXW" | cut -d' ' -f1)|$(printf '%s' "$wxt" | cut -d' ' -f1)|$(
         printf '%s' "$wxt" | grep -cF "$WXT/settings.json")|$(
         printf '%s' "$wxt" | grep -cF 'install.sh --hooks --wrap-statusline')"
+# A script of the user's own can run agent-context itself, which its command does not show, so
+# the row and plain --hooks say cockpit cannot tell, not that nothing reaches it (#2430).
+printf '#!/bin/sh\np=$(cat)\nprintf %%s "$p" | %s >/dev/null 2>&1\necho mine\n' "$WXCMD" > "$WX/mine.sh"
+WXA="$WX/.claude-a"
+wxseed "$WXA" "$(jq -nc --arg c "$WX/mine.sh" '{type: "command", command: $c}')"
+wxa=$(wxrow "$WXA")
+is "--check: a script of the user's own warns that cockpit cannot tell if it runs agent-context" \
+   "warn|1|1|0" "$(printf '%s' "$wxa" | cut -d' ' -f1)|$(
+        printf '%s' "$wxa" | grep -c 'cockpit cannot tell if it runs agent-context')|$(
+        printf '%s' "$wxa" | grep -cF 'if not: install.sh --hooks --wrap-statusline')|$(
+        printf '%s' "$wxa" | grep -c 'no title or usage')"
+out=$(slx "$WXA" --hooks)
+is "and plain --hooks keeps it and says cockpit cannot tell, naming the wrap for a script that does not" \
+   "1|0" "$(printf '%s\n' "$out" | grep -c \
+        '^status .* cockpit cannot tell if it runs agent-context: if not, install.sh --hooks --wrap-statusline')|$(
+        printf '%s\n' "$out" | grep -c 'no title or usage')"
 out=$(slx "$WXW" --hooks --remove)
 is "--hooks --remove gives the user's own back, byte for byte, and keeps the other keys" \
    '0|["type","command","padding","refreshInterval"]' \
