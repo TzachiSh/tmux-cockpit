@@ -2307,6 +2307,59 @@ mod tests {
         assert_eq!(code, 3);
     }
 
+    /// #2406: each split halves the pane made last, so a window of many panes runs out of room.
+    /// After each pane a split makes, `select-layout tiled` gives the next split room; the saved
+    /// layout is still the last step, and gives the window its saved shape and size.
+    #[test]
+    fn each_split_is_followed_by_a_tiled_layout_and_the_saved_one_last() {
+        let (_t, w, r) = rig("tiled", &[]);
+        let a = format!("{r}/a");
+        put(&w, one_window((0..3).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (_, code) = restore(&w, "latest").unwrap();
+        let split = |from: &str| argv(&["split-window", "-d", "-t", from, "-c", &a, "-P", "-F", "#{pane_id}"]);
+        let tiled = argv(&["select-layout", "-t", "@1", "tiled"]);
+        let ws = writes(&w);
+        assert_eq!(ws[0][0], "new-session", "{ws:?}");
+        assert_eq!(
+            ws[1..],
+            [
+                split("%1"),
+                tiled.clone(),
+                split("%2"),
+                tiled,
+                argv(&["select-layout", "-t", "@1", LAY2])
+            ]
+        );
+        assert_eq!(code, 0);
+    }
+
+    /// #2406: a `select-layout tiled` that tmux refuses is a note of the window, with tmux's
+    /// words, and the splits go on: every pane is made.
+    #[test]
+    fn a_refused_tiled_layout_is_a_note_and_every_pane_is_made() {
+        let (_t, w, r) = rig("tiledrefused", &[]);
+        let a = format!("{r}/a");
+        w.fail_on
+            .borrow_mut()
+            .push(("select-layout -t @1 tiled".into(), "no space for new pane".into()));
+        put(&w, one_window((0..3).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report, code),
+            (
+                format!(
+                    "s:0.0  restored: shell in {a}\n\
+                     s:0.1  restored: shell in {a}\n\
+                     s:0.2  restored: shell in {a}\n\
+                     s:0    not rebalanced after pane s:0.1: tmux: no space for new pane\n\
+                     s:0    not rebalanced after pane s:0.2: tmux: no space for new pane\n\
+                     restored 3 of 3 panes, 0 already there or running, 0 failed\n"
+                ),
+                0
+            )
+        );
+    }
+
     /// A conversation of Claude Code's default account (`""`) resumes with `CLAUDE_CONFIG_DIR`
     /// unset, as `accounts start` starts that account: set, even empty, Claude Code would look
     /// for its config there.

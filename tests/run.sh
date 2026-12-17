@@ -6914,6 +6914,49 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
         is "a Claude pane saved with no start folder resumes in the folder its transcript names (#2406)" \
             "0|c:0.0  restored: claude 0b5e7c1a (main) in $TMR/started, folder from its transcript|[$TMR/started][--resume][$tmy_sid]" \
             "$tmy_rc|${out%%$'\n'*}|$(cat "$TMR/resumed" 2>/dev/null)"
+        # #2406: a window of many panes is restored whole. Each split halves the pane made last,
+        # so with no tiled layout after each split a window of 12 panes runs out of room ("no
+        # space for a new pane"). The save is written from a real window: session r, 209x50, whose
+        # second window, 160x45, holds 12 panes. The restore runs on a server started again with
+        # no session and no client. Then that window has its 12 panes and the saved layout's size,
+        # and no window-size option of its own: select-layout of a saved layout sizes the window
+        # and pins nothing.
+        TMZ="cockpit-tmz-$$" TMW="cockpit-tmw-$$"; SOCKS="$SOCKS $TMZ $TMW"
+        fresh_server -L "$TMZ" -f /dev/null -- -d -s r -x 209 -y 50 -c "$TMR" 'exec sleep 300'
+        "$TMUX_REAL" -L "$TMZ" new-window -d -t r:1 -c "$TMR" 'exec sleep 300' \; \
+            resize-window -t r:1 -x 160 -y 45 >/dev/null 2>&1
+        for _ in 1 2 3 4 5 6 7 8 9 10 11; do
+            "$TMUX_REAL" -L "$TMZ" split-window -d -t r:1 -c "$TMR" 'exec sleep 300' \; \
+                select-layout -t r:1 tiled >/dev/null 2>&1
+        done
+        tmz_n=$("$TMUX_REAL" -L "$TMZ" list-panes -t r:1 -F '#{pane_id}' 2>&1 | grep -c '^%')
+        tmz_size=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:1 '#{window_width}x#{window_height}')
+        tmz_l0=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:0 '#{window_layout}' | sed 's/[\\"]/\\&/g')
+        tmz_l1=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:1 '#{window_layout}' | sed 's/[\\"]/\\&/g')
+        "$TMUX_REAL" -L "$TMZ" kill-server >/dev/null 2>&1
+        tmz_pane() { printf '{"index":%s,"cwd":"%s","role":"","run":null}' "$1" "$TMR"; }
+        tmz_ps=$(tmz_pane 0)
+        for tmz_i in 1 2 3 4 5 6 7 8 9 10 11; do tmz_ps="$tmz_ps,$(tmz_pane "$tmz_i")"; done
+        (umask 077; mkdir -p "$TMR/zstate/tmux-cockpit/layouts" &&
+         printf '{"schema_version":4,"sessions":[{"name":"r","windows":[%s,%s]}]}\n' \
+             "{\"index\":0,\"name\":\"w\",\"auto_name\":true,\"layout\":\"$tmz_l0\",\"panes\":[$(tmz_pane 0)]}" \
+             "{\"index\":1,\"name\":\"w\",\"auto_name\":true,\"layout\":\"$tmz_l1\",\"panes\":[$tmz_ps]}" \
+             > "$TMR/zstate/tmux-cockpit/layouts/1795951170000-manual.json")
+        fresh_server -L "$TMW" -f /dev/null -- -d -s x -x 80 -y 24 -c "$TMR" 'exec sleep 300'
+        "$TMUX_REAL" -L "$TMW" set-option -s exit-empty off \; set-option -g default-shell /bin/sh \; \
+            kill-session -t x >/dev/null 2>&1
+        out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" XDG_STATE_HOME="$TMR/zstate" \
+            COCKPIT_TMUX="$TMUX_REAL -L $TMW" "$DIR/bin/cockpit-tui" layout restore \
+            1795951170000-manual.json 2>/dev/null); tmz_rc=$?
+        tmz_got=$("$TMUX_REAL" -L "$TMW" list-panes -t =r:1 -F '#{pane_id}' 2>&1 | grep -c '^%')
+        tmz_ws=$("$TMUX_REAL" -L "$TMW" show-options -wv -t =r:1 window-size 2>&1)
+        tmz_wh=$("$TMUX_REAL" -L "$TMW" display-message -p -t =r:1 '#{window_width}x#{window_height}' 2>&1)
+        is "a window of 12 panes is restored whole, at its saved size, with no window-size of its own (#2406)" \
+            "12|160x45|0|restored 13 of 13 panes, 0 already there or running, 0 failed|12||160x45" \
+            "$tmz_n|$tmz_size|$tmz_rc|${out##*$'\n'}|$tmz_got|$tmz_ws|$tmz_wh"
+        "$TMUX_REAL" -L "$TMW" kill-server >/dev/null 2>&1
+        unset -f tmz_pane
+        unset TMZ TMW tmz_n tmz_size tmz_l0 tmz_l1 tmz_i tmz_ps tmz_rc tmz_got tmz_ws tmz_wh
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
         unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done tmy_sid tmy_resume tmy_tx
     fi
