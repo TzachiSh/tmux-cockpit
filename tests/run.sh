@@ -41220,7 +41220,7 @@ cat > "$PGD/tui" <<PGSTUB
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 case \$1 in
-workdir) cat "$PGD/wd" 2>/dev/null; exit 0 ;;
+workdir) [ -e "$PGD/wd" ] || exit 1; cat "$PGD/wd"; exit 0 ;;
 panel) ;;
 *) exit 2 ;;
 esac
@@ -41300,6 +41300,31 @@ cp "$PGD/cmd-cat" "$PGD/cmd"
 printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
 is "a gone pane's hidden state and its folder are both swept" "" \
    "$(ls "$PGD/state/tmux-cockpit/panel" | grep '9999')"
+# #2247: the folder is the pane's work folder, the one the board shows (pane_workdir). The board
+# answers none for a shell pane (exit 1), so its @cockpit_dir is the folder, not its cwd.
+rm -f "$PGD/wd"; touch "$PGD/hide"
+pgd=$(pg_pane 'exec cat' "$PGD")
+"$TMUX_REAL" -L "$PG" set-option -p -t "$pgd" @cockpit_dir "$PGD/a" >/dev/null 2>&1
+pg_run "$pgd" >/dev/null
+is "a shell pane's @cockpit_dir is the folder a hide keeps" "$PGD/a" \
+   "$(cat "$PGD/state/tmux-cockpit/panel/$pgs-${pgd#%}.wd" 2>/dev/null)"
+rm -f "$PGD/hide"
+# A pane gone between the command check and the folder read: a tmux first on the panel's PATH
+# kills it once it has answered the command read.
+mkdir -p "$PGD/bin"
+cat > "$PGD/bin/tmux" <<PGTMUX
+#!/bin/sh
+$(tq "$SHIM/tmux") "\$@"; rc=\$?
+case "\$*" in *pane_current_command*) $(tq "$SHIM/tmux") kill-pane -t "\$4" ;; esac
+exit \$rc
+PGTMUX
+chmod +x "$PGD/bin/tmux"
+printf '%s' "$PGD/a" > "$PGD/wd"
+pgk=$(pg_pane 'exec cat' "$PGD")
+pg_env=$PGENV; PGENV="$PGENV $(tq "PATH=$PGD/bin:$SHIM:/usr/bin:/bin")"
+is "a pane gone before the paste: nothing sent, and the note says it is gone" \
+   "✕ cockpit: the pane $pgk is gone; nothing sent" "$(pg_run "$pgk")"
+PGENV=$pg_env
 "$TMUX_REAL" -L "$PG" kill-server >/dev/null 2>&1
 unset -f pg_run pg_pane
 fi
