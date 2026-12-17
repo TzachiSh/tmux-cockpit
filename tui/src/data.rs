@@ -2134,7 +2134,7 @@ pub struct LayoutPane {
     /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
     /// `None` when they recorded none for the pane's session: it holds no session id, or they
     /// marked the dir unseen, as they do for a dir with a control character
-    /// (docs/states-and-hooks.md). [`session_cfg`] decides it (#2003).
+    /// (docs/reference/states.md). [`session_cfg`] decides it (#2003).
     pub cfg: Option<String>,
     /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,

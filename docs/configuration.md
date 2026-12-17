@@ -101,7 +101,7 @@ allowance; with one there is none to tell apart.
 - The name is that of the folder the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
   runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all, so
   the tile shows `?` and never guesses the default
-  ([Agent view and background jobs](states-and-hooks.md#agent-view-and-background-jobs)). So it
+  ([Agent view and background jobs](reference/states.md#agent-view-and-background-jobs)). So it
   does for a dir with a control character in it, a byte 0x00-0x1F or 0x7F in any locale, which the
   hooks cannot record. A dir holding a C1 character or U+2028/U+2029 is recorded since #2404, in a
   UTF-8 locale too.
@@ -123,7 +123,7 @@ allowance; with one there is none to tell apart.
 
 Give each folder a UTF-8 path with no control character: a hook cannot record another on its
 pane, and the board then names no account for that pane
-([states-and-hooks.md](states-and-hooks.md), #1601, #2401).
+([reference/states.md](reference/states.md), #1601, #2401).
 
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
@@ -460,13 +460,13 @@ cockpit-tui trace %3
 ## Plugin switches
 
 `@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are six:
-`subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log"),
+`subagent-log`, which writes the subagent log (docs/reference/states.md, "Subagent event log"),
 `session`, which keeps a pane's session id, folder and transcript as its options (#2112,
-docs/states-and-hooks.md, "Session identity"), `wake`, which wakes the board's poller when a
-session starts, takes a prompt or stops (#2255, #2112, docs/states-and-hooks.md, "Agent view and
+docs/reference/states.md, "Session identity"), `wake`, which wakes the board's poller when a
+session starts, takes a prompt or stops (#2255, #2112, docs/reference/states.md, "Agent view and
 background jobs"), `pane-state`, which lifts a finished lead to running when a teammate idles
 and writes running at a prompt, a subagent's start or a tool call's start or end (#2112,
-docs/states-and-hooks.md, "Deliberately unwired" and "Hooks"), `review-gate`, which flags a
+docs/reference/states.md, "Deliberately unwired" and "Hooks"), `review-gate`, which flags a
 finished turn's unreviewed diff with the ◆ (#2112, docs/review.md, "Review the agent's
 changes"), and
 `writes`, which lists the file a file tool wrote in its session's list (#1658, the same section).

@@ -82,7 +82,7 @@ command -v jq >/dev/null 2>&1 || exit 0
 # window the payload lacks, and empty with neither. It starts with a digit, so tmux never
 # reads it as a flag. A share is clamped to 0 to 100, with "<= 0" since jq's ceil of -0.5 is
 # -0, which prints as "-0". Claude Code sends rate_limits only on some plans or behind a
-# spend-limit gateway, after the session's first answer (docs/states-and-hooks.md). Its
+# spend-limit gateway, after the session's first answer (docs/reference/states.md). Its
 # spend_limit window is not read.
 # The name is the payload's session_name, Claude Code's custom name, else its AI-generated title,
 # absent with neither (#2091). Its one rule is here: each code point below 32 goes, a newline

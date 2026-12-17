@@ -91,7 +91,7 @@ reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/reference/options.md](docs/reference/options.md): the cockpit tmux options and the environment variables cockpit-tui reads
 - [docs/reference/cli.md](docs/reference/cli.md): cockpit-tui's verbs, what it prints for scripts, its action file, its exit codes and its files
 - [docs/how-it-works.md](docs/how-it-works.md): how the hooks, tmux and the binary fit together
-- [docs/states-and-hooks.md](docs/states-and-hooks.md): the states, the hooks, `/goal`
+- [docs/reference/states.md](docs/reference/states.md): the states, the hooks, `/goal`
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, their causes and fixes, and the open limits
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
 - [docs/board.md](docs/board.md): using the board, its tiles and its info screen

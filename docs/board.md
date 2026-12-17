@@ -34,7 +34,7 @@ selection, the folds and a kept filter are kept in
 A pane that shows a background job (the agent view, `claude attach`) runs no
 hooks of its own: the poller gives it the job's state, and the board
 draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
-turns the poller off; [docs/states-and-hooks.md](states-and-hooks.md) has the
+turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
 Keys, options, the other screens, the states and the engineering rules:
@@ -187,7 +187,7 @@ transcript, not the viewer's launch dir (#448). A row's state is the bound job's
 never the transcript's. The info screen's `session` row is the pane's own session, else
 the job's, as `--json`'s is (#1267). The rule, its residual false bind and how the poller
 starts are in
-[states-and-hooks.md](states-and-hooks.md#agent-view-and-background-jobs).
+[reference/states.md](reference/states.md#agent-view-and-background-jobs).
 
 **Subagents (#313).** An agent with subagents running or failed carries a
 badge, the first of its row's extra cells, in two widths by the room the row
@@ -722,7 +722,7 @@ past its bound. A board `tui_state` refuses is not asked, and a caller that says
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the
 sessions that can receive one. A send runs only as `scripts/cockpit-msg send`, which names
 cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
-[Messages between sessions](states-and-hooks.md#messages-between-sessions) holds their rules,
+[Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
 
 ## The board as the review queue

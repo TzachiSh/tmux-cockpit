@@ -188,7 +188,7 @@ silently: a missing or unusable binary and a non-zero exit each end in one messa
 mean what each verb says: `pane <name>`, `accounts pick` and `diffstat` in the table above,
 `label` in [The info screen](../board.md#the-info-screen), `state` and `state sweep` in
 [tui.md](../tui.md), `sessions` and `layout restore` in [layouts.md](../layouts.md), and `hook` in
-[states-and-hooks.md](../states-and-hooks.md).
+[states.md](states.md).
 `layouts` exits 3 when its action cannot be written.
 
 A verb that prints through `out` (every printing verb but those that write stdout themselves: pick,

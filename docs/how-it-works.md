@@ -43,7 +43,7 @@ in place on a pane still waiting, and writes its own on any other pane.
 `PermissionRequest` also keeps the ask's key in `@panestate_ask`:
 `<agent_id>/<tool_name>`, with no agent on the main thread (#1403). The agent
 id is the whole id or none, by the subagent log's rule for a plain id
-([states-and-hooks.md, "Subagent event log"](states-and-hooks.md#subagent-event-log)):
+([reference/states.md, "Subagent event log"](reference/states.md#subagent-event-log)):
 two agents of one long label differ only in the id's last 16 hex digits, so a
 cut id could be both agents' key (#1487). The tool name is whole too, up to
 128 bytes of `[A-Za-z0-9_-]`: Claude Code builds an MCP tool name,
@@ -116,7 +116,7 @@ reset. Counting `SubagentStart` against `SubagentStop` would drift:
 `SubagentStart` also fires on a resumed subagent and on every message an
 in-process teammate handles, and `SubagentStop` also fires for Claude Code's
 internal agents (prompt suggestions, `/btw`), which never fired a start. The count in
-[states-and-hooks.md, "Subagent count"](states-and-hooks.md#subagent-count) is read off each
+[reference/states.md, "Subagent count"](reference/states.md#subagent-count) is read off each
 `Stop`'s list whole, so a wrong one lasts one turn.
 
 ## Background jobs and the poller
@@ -133,7 +133,7 @@ Instead the poller (tui/src/poll/tick.rs) reads `claude agents --json --all`, th
 way to read job state from outside, and writes each pane in process, through
 `tui/src/panestate.rs` (#2112). How a job's state maps to a pane's is in
 "Agent view and background jobs" in
-[states-and-hooks.md](states-and-hooks.md#agent-view-and-background-jobs).
+[reference/states.md](reference/states.md#agent-view-and-background-jobs).
 
 ## What the binary is not
 
