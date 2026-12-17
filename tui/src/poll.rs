@@ -611,13 +611,12 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
 /// a board started before it reads /proc/self/exe as `<path> (deleted)` (std::env::current_exe's
-/// docs). One unset, empty or not UTF-8 is Err with why, and so is a read of the dir option that
+/// docs). The poller gets it too, for its timed save (#2422). One unset, empty or not UTF-8 is
+/// Err with why, and so is a read of the dir option that
 /// tmux fails, the one read the start makes: nothing starts, and its callers say it, the sweep on
 /// stderr and the hook as its verb's error ([`ensure_one`], #2112).
 fn start(dir: Option<&str>) -> Result<(), String> {
-    let Some(exe) = std::env::var("COCKPIT_TUI_BIN").ok().filter(|b| !b.is_empty()) else {
-        return Err("cannot start a poller: COCKPIT_TUI_BIN names no board".into());
-    };
+    let exe = board().map_err(|e| format!("cannot start a poller: {e}"))?;
     let exe = exe.as_str();
     let cmd = match dir {
         None => start_cmd(exe, None),
@@ -642,8 +641,20 @@ fn start(dir: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// The board the start and the timed save run: COCKPIT_TUI_BIN, the path lib/tui.sh resolves, which
+/// agent-state passes to cockpit-tui and [`start_cmd`] to the poller. Unset, empty or not UTF-8 is
+/// Err with why.
+fn board() -> Result<String, String> {
+    std::env::var("COCKPIT_TUI_BIN")
+        .ok()
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| "COCKPIT_TUI_BIN names no board".to_string())
+}
+
 /// The command [`start`] hands to `run-shell -b`, for a dir and its key or for none. /bin/sh sets
-/// the variables, then execs `exe poll` by the board's path. With a dir, the poller runs with
+/// the variables, then execs `exe poll` by the board's path. COCKPIT_TUI_BIN is exported as `exe`,
+/// the board the timed save runs ([`Poller::timed_save`], #2422): the server's environment may
+/// hold none, or another board's. With a dir, the poller runs with
 /// CLAUDE_CONFIG_DIR set to it and COCKPIT_POLL_KEY to its key. With none, CLAUDE_CONFIG_DIR is
 /// unset, so the server's own value does not choose the dir for panes whose claude used the
 /// default. No env: env reads a word that holds = before its command as a setting, and the install
@@ -651,11 +662,12 @@ fn start(dir: Option<&str>) -> Result<(), String> {
 /// assignment before exec is exported. run-shell expands formats, so a # in the path or the dir is
 /// doubled ([`fesc`]).
 fn start_cmd(exe: &str, dir: Option<(&str, &str)>) -> String {
+    let bin = format!("COCKPIT_TUI_BIN={}", sh_quote(exe));
     let poll = format!("{} poll", sh_quote(exe));
     let cmd = match dir {
-        None => format!("unset CLAUDE_CONFIG_DIR; exec {poll}"),
+        None => format!("unset CLAUDE_CONFIG_DIR; export {bin}; exec {poll}"),
         Some((d, key)) => format!(
-            "export CLAUDE_CONFIG_DIR={} COCKPIT_POLL_KEY={}; exec {poll}",
+            "export {bin} CLAUDE_CONFIG_DIR={} COCKPIT_POLL_KEY={}; exec {poll}",
             sh_quote(d),
             sh_quote(key)
         ),
@@ -805,22 +817,31 @@ impl Poller {
     }
 
     /// The timed layout save (#1691 task 6), when the [`INTERVAL`] read after the tick found it
-    /// `due`. This binary records what came of it, a skip or a failure too, so the next one is a
-    /// whole interval later.
+    /// `due`. The board that saves records what came of it, a skip or a failure too, so the next
+    /// one is a whole interval later. It runs by COCKPIT_TUI_BIN ([`board`]), which [`start_cmd`]
+    /// exports, never by this process's own file: a make tui moves a new board over that file, and
+    /// a poller started before it reads /proc/self/exe as `<path> (deleted)` (#2422). No board, or
+    /// one that cannot be started, is said, and recorded here as a failed timed save
+    /// ([`crate::layout::timer_failed`]): run-shell -b drops the stderr, and the doctor's row and
+    /// `layout last` read the record.
     fn timed_save(&self, due: bool) {
         if !due {
             return;
         }
-        let run = std::env::current_exe().and_then(|exe| {
-            Command::new(exe)
+        let run = board().and_then(|exe| {
+            Command::new(&exe)
                 .args(["layout", "save", "--auto", "timer"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
+                .map_err(|e| format!("{exe}: {e}"))
         });
-        if let Err(e) = run {
-            said(format_args!("cannot run the timed layout save: {e}"));
+        if let Err(why) = run {
+            said(format_args!("cannot run the timed layout save: {why}"));
+            if let Err(e) = crate::layout::timer_failed(&why) {
+                said(format_args!("the record of the timed save that did not run was not kept: {e}"));
+            }
         }
     }
 
@@ -996,16 +1017,18 @@ mod tests {
     }
 
     /// The path and the dir are one sh word each, a quote reopened, and each # is doubled for
-    /// run-shell's format pass. An = in the path stays, as no env reads it.
+    /// run-shell's format pass. An = in the path stays, as no env reads it. COCKPIT_TUI_BIN is
+    /// exported as the path, with a dir or none (#2422).
     #[test]
     fn the_start_quotes_the_path_and_the_dir_for_sh_and_doubles_each_hash() {
         assert_eq!(
             start_cmd("/a'b/#c=d/cockpit-tui", None),
-            "unset CLAUDE_CONFIG_DIR; exec '/a'\\''b/##c=d/cockpit-tui' poll"
+            "unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='/a'\\''b/##c=d/cockpit-tui'; \
+             exec '/a'\\''b/##c=d/cockpit-tui' poll"
         );
         assert_eq!(
             start_cmd("/b", Some(("/c #1;", "7"))),
-            "export CLAUDE_CONFIG_DIR='/c ##1;' COCKPIT_POLL_KEY='7'; exec '/b' poll"
+            "export COCKPIT_TUI_BIN='/b' CLAUDE_CONFIG_DIR='/c ##1;' COCKPIT_POLL_KEY='7'; exec '/b' poll"
         );
     }
 

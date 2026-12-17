@@ -929,10 +929,7 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
         Ok((outcome, _)) => outcome.clone(),
         Err(why) => format!("failed: {why}"),
     };
-    let kept = now_ms(w).and_then(|ms| {
-        let record = format!("{}\t{}\t{outcome}", ms / 1000, trigger.word());
-        w.write(&["set-option", "-g", LAST, &record])
-    });
+    let kept = record(w, trigger, &outcome);
     drop(held);
     if let Err(why) = kept
         && trigger == Trigger::Manual
@@ -945,14 +942,38 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     said.map(|(_, line)| line)
 }
 
+/// A save's record in [`LAST`]: the time [`World::now`] gives in seconds, `trigger` and
+/// `outcome`, split by tabs. Err holds tmux's words when it did not take it.
+fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, String> {
+    now_ms(w).and_then(|ms| w.write(&["set-option", "-g", LAST, &format!("{}\t{}\t{outcome}", ms / 1000, trigger.word())]))
+}
+
+/// The record of a timed save the poller could not run (#2422): `failed: cannot run the timed
+/// layout save: <why>`, so the doctor's row and `layout last` show it, and the next timed save
+/// is a whole interval later. It holds the saves folder's lock ([`lock`]) for the record, as a
+/// save does, so of a save's record and this one the later stays. Err holds why there is no
+/// record: the folder or its lock, which another layout command held past [`LOCK_WAIT`], or
+/// tmux's words.
+pub fn timer_failed(why: &str) -> Result<(), String> {
+    let dir = saves_dir(&Os)?;
+    let _held = lock(&dir, libc::LOCK_EX)?;
+    record(&Os, Trigger::Timer, &format!("failed: cannot run the timed layout save: {why}")).map(drop)
+}
+
+/// The saves folder, made a private folder if it is not there, as a save and a record write it.
+fn saves_dir(w: &dyn World) -> Result<PathBuf, String> {
+    let dir = dir(w)?;
+    own_leaf(&dir, euid())?;
+    Ok(dir)
+}
+
 /// One save of the live layout, unless it is the newest save's: what came of it, which its record
 /// keeps, `saved <name>` or `same as <name>`, and its line. An automatic save skips before the
 /// restore is decided, as a save of a server still empty must not become the newest one, and
 /// when another layout command held the folder past the wait, as a restore does from its plan to
 /// its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
 fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
-    let dir = dir(w)?;
-    own_leaf(&dir, euid())?;
+    let dir = saves_dir(w)?;
     *held = match lock(&dir, libc::LOCK_EX) {
         Ok(h) => Some(h),
         Err(Unlocked::Waited(why)) if trigger != Trigger::Manual => {

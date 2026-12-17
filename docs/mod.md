@@ -520,6 +520,21 @@ after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
 agent-state takes no such name and writes nothing.
 
+`account-mod` writes on the named pane alone. For a pane that is not
+`%<digits>`, an account with a character other than letters, digits, `_` and
+`-`, a `refused` with an empty why or one holding a control character, or any
+other word or argument count, it writes nothing, prints its usage on stderr
+and exits 1.
+
+The bill and the marks go with the claude they were written for: a
+`SessionEnd` whose reason is not `clear` or `resume` unsets them, and so does
+a switch's restart. A claude killed or crashed with no `SessionEnd` leaves
+them on the pane until one of those runs. In that gap a new claude in the pane
+that has no mod still reads as `loaded`, so a switch bills it, with
+`%N is billed to <b> through the account mod` or
+`%N is billed to its login account <b> again`, while the pane's requests stay
+on its login.
+
 The `loaded` write starts at the session's first engine request, and no request
 waits for it: the request goes on beside it. The main turn's end awaits it in
 `accountTurn` before anything else, so the mod's own turn end never reads past

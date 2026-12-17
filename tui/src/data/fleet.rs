@@ -5,7 +5,7 @@
 //! `COCKPIT_FLEET_PARALLEL=8`). The board runs [`locate_then_count`] instead,
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
-use super::gitsafe::{git, is_sha, tree_stat};
+use super::gitsafe::{NoStat, PROBE_WAIT, Stat, is_sha, run_by, tree_stat};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -41,6 +41,12 @@ pub const GIT_SLOW: &str = "git slow";
 /// blank: it turns [`GIT_SLOW`] once the scan is that old, or its counts land.
 pub const GIT_PENDING: &str = "git pending";
 
+/// The `±` string, and the stat the row shows, of a folder whose git ran past its limit and
+/// was killed (#2367): its rev-parse past [`PROBE_WAIT`], with no loc, or its diff scan past
+/// `SCAN_WAIT` (gitsafe), with the loc rev-parse found. It replaces the counts the folder had,
+/// and the next scan comes at the folder's next refetch.
+pub const GIT_TIMED_OUT: &str = "git timed out";
+
 /// Where rev-parse ([`probe`]) places a folder.
 pub enum Located {
     /// a relative path, or one outside a repo
@@ -48,6 +54,8 @@ pub enum Located {
     /// in a repo whose git dir or common dir does not resolve, or whose
     /// rev-parse answer [`parse`] refuses ([`UNRESOLVED`])
     Unresolved,
+    /// its rev-parse ran past [`PROBE_WAIT`] ([`GIT_TIMED_OUT`])
+    TimedOut,
     /// in a repo: its root, its git dir as rev-parse printed it, and the row's
     /// `loc` ([`loc_of`])
     Repo { root: String, gitdir: String, loc: String },
@@ -60,6 +68,7 @@ impl Located {
         match self {
             Located::Repo { root, loc, .. } => (loc.clone(), pm.into(), root.clone()),
             Located::Unresolved => (String::new(), UNRESOLVED.into(), String::new()),
+            Located::TimedOut => (String::new(), GIT_TIMED_OUT.into(), String::new()),
             Located::NoRepo => Facts::default(),
         }
     }
@@ -82,10 +91,19 @@ pub enum Landing {
     Done(Facts, Duration),
 }
 
-/// The diff stat of the repo at `root`: the row's `±` string, empty when
-/// git failed.
+/// The diff stat of the repo at `root`: the row's `±` string ([`pm_of`]).
 pub fn stat_of(root: &str, gitdir: &str) -> String {
-    tree_stat(root, gitdir).map(|s| s.3).unwrap_or_default()
+    pm_of(tree_stat(root, gitdir))
+}
+
+/// A diff count's `±` string: empty when git failed, [`GIT_TIMED_OUT`] when it ran past its
+/// limit (#2367).
+fn pm_of(got: Result<Stat, NoStat>) -> String {
+    match got {
+        Ok(s) => s.3,
+        Err(NoStat::Failed) => String::new(),
+        Err(NoStat::TimedOut) => GIT_TIMED_OUT.into(),
+    }
 }
 
 /// What one scan found, and how many diff scans it took to find it.
@@ -197,26 +215,26 @@ where
 /// ([`real`]), as the repo and the worktree are not known then (#2094), and when
 /// rev-parse answered but [`parse`] refused the answer's shape: the fields are
 /// not known then either (#2328). [`Located::NoRepo`] for a relative path, or
-/// outside a repo, where rev-parse prints nothing.
+/// outside a repo, where rev-parse prints nothing. [`Located::TimedOut`] past
+/// [`PROBE_WAIT`] (#2367).
 pub(crate) fn probe(p: &str) -> Located {
     // #452: a relative path, or none, would describe the board's own tree
     if !Path::new(p).is_absolute() {
         return Located::NoRepo;
     }
-    let out = git(
-        p,
-        &[],
-        None,
-        &[
-            "rev-parse",
-            "--show-toplevel",
-            "--absolute-git-dir",
-            "--git-common-dir",
-            "HEAD",
-            "--abbrev-ref",
-            "HEAD",
-        ],
-    );
+    let args = [
+        "rev-parse",
+        "--show-toplevel",
+        "--absolute-git-dir",
+        "--git-common-dir",
+        "HEAD",
+        "--abbrev-ref",
+        "HEAD",
+    ];
+    let Ok((_, out)) = run_by(p, &[], None, &args, Instant::now() + PROBE_WAIT) else {
+        return Located::TimedOut;
+    };
+    let out = String::from_utf8_lossy(&out);
     let Some([root, gd, common, head, sha]) = parse(&out) else {
         return if out.is_empty() { Located::NoRepo } else { Located::Unresolved };
     };
@@ -231,11 +249,14 @@ pub(crate) fn probe(p: &str) -> Located {
 }
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
-/// [`UNRESOLVED`], [`GIT_SLOW`], blank for [`GIT_PENDING`], or `?N new` when
-/// untracked files are all there is. `pm` is `Pane.pm`.
+/// [`UNRESOLVED`], [`GIT_SLOW`], [`GIT_TIMED_OUT`], blank for [`GIT_PENDING`], or `?N new`
+/// when untracked files are all there is. `pm` is `Pane.pm`.
 pub fn stat_text(loc: &str, pm: &str) -> String {
     if pm == UNRESOLVED {
         return UNRESOLVED.into();
+    }
+    if pm == GIT_TIMED_OUT {
+        return GIT_TIMED_OUT.into();
     }
     if pm == GIT_SLOW {
         return GIT_SLOW.into();
@@ -360,6 +381,21 @@ mod tests {
     fn a_folder_whose_scan_outlived_the_wait_reads_git_slow() {
         assert_eq!(stat_text("", GIT_SLOW), "git slow", "#2363: no loc, and not no repo");
         assert_eq!(stat_text("r⑂main", GIT_SLOW), "git slow", "rev-parse answered, the counts did not");
+    }
+
+    /// #2367: a folder whose git ran past its limit says so, with or without a loc, and its
+    /// rev-parse's timeout gives it no loc; a diff count past its limit reads so, one that
+    /// failed reads empty.
+    #[test]
+    fn a_folder_whose_git_timed_out_reads_git_timed_out() {
+        let s = String::from;
+        assert_eq!(stat_text("", GIT_TIMED_OUT), "git timed out", "no loc, and not no repo");
+        assert_eq!(stat_text("r⑂main", GIT_TIMED_OUT), "git timed out");
+        assert_eq!(Located::TimedOut.facts("clean"), (s(""), s(GIT_TIMED_OUT), s("")));
+        assert_eq!(Located::TimedOut.repo(), None);
+        assert_eq!(pm_of(Err(NoStat::TimedOut)), GIT_TIMED_OUT);
+        assert_eq!(pm_of(Err(NoStat::Failed)), "");
+        assert_eq!(pm_of(Ok((1, 0, 0, s("+1 -0")))), "+1 -0");
     }
 
     #[test]
