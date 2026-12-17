@@ -2144,6 +2144,75 @@ mod tests {
         assert_eq!(new_windows(&w), ["=s:1", "=s:2"]);
     }
 
+    /// #2431, proof for rematch's arms: a window that was there before the refused one enters
+    /// the match at its live index. `api` is there at 1, so the second `api` is planned at 2,
+    /// where another client makes an `api` that runs its Claude first. The window at 1 keeps its
+    /// own live window, so the second matches the one at 2.
+    #[test]
+    fn a_window_that_was_there_keeps_its_live_window_in_the_match() {
+        let (_t, w, r) = rig("newwinkept", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        *w.panes.borrow_mut() = Some(vec![live("s", 1, "api", false)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:2".into(), "create window failed: index 2 in use".into()));
+        let theirs = LayoutPane {
+            claude_session: Some(ID.into()),
+            ..live("s", 2, "api", false)
+        };
+        w.panes_after
+            .borrow_mut()
+            .push(("new-window -d -t =s:2".into(), vec![live("s", 1, "api", false), theirs]));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 1, "name": "api", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] },
+                { "index": 2, "name": "api", "auto_name": false, "layout": LAY0, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.as_str(), code),
+            (
+                "s:1.0  already there\n\
+                 s:2.0  already there\n\
+                 restored 0 of 2 panes, 2 already there or running, 0 failed\n",
+                0
+            )
+        );
+        assert_eq!(new_windows(&w), ["=s:2"]);
+    }
+
+    /// #2431, proof for rematch's arms: a window before the refused one with no pane made stays
+    /// out of the match. The first `api` fails, as it saved no session id, so no window of it is
+    /// made. The second is planned at 2, where another client makes an `api` first: the second
+    /// matches it.
+    #[test]
+    fn a_window_with_no_pane_made_stays_out_of_the_match() {
+        let (_t, w, r) = rig("newwinout", &[]);
+        let (a, acct) = (format!("{r}/a"), format!("{r}/acct"));
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "x", true)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:2".into(), "create window failed: index 2 in use".into()));
+        w.panes_after.borrow_mut().push((
+            "new-window -d -t =s:2".into(),
+            vec![live("s", 0, "x", true), live("s", 2, "api", false)],
+        ));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 1, "name": "api", "auto_name": false, "layout": LAY0, "panes": [
+                    pane_json(0, Some(&a), "", claude_run(None, Some(&acct), Some(&a))) ] },
+                { "index": 2, "name": "api", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(report.lines().nth(1), Some("s:2.0  already there"), "{report}");
+        assert_eq!(new_windows(&w), ["=s:2"]);
+        // the first window's pane failed, and none was restored
+        assert_eq!(code, 4);
+    }
+
     /// tmux reads `-s` and `-n` as formats, as it does `-c`: `#Sales` would come back as `ales`,
     /// and `#(…)` would run. A target names the session as it is, `#` and all.
     #[test]
