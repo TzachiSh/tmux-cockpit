@@ -4605,9 +4605,12 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   live, sized to the saved layout (`<w>x<h>` of a classic one, `"w"`/`"h"` of a JSON one), and
   `move-window` to the saved index when `base-index` put the window elsewhere; else
   `new-window -d -t =<session>:<index>`. Then `split-window` for each further pane, in the
-  saved order; `select-layout` with the saved layout; `set -p @cockpit_role` for each pane's
-  name. `-n <name>` only for a name set by hand: a window tmux names gets its name from its
-  program again. `-c` is the folder the pane starts in, as in the plan. Every session target
+  saved order, each followed by `select-layout tiled` (#2406) unless its program closed first:
+  a split halves the pane made last, so without it many panes run out of room (tmux's "no space
+  for new pane"). Then `select-layout` with the saved layout gives the window its saved shape
+  and size; `set -p @cockpit_role` for each pane's name. `-n <name>` only for a name set by
+  hand: a window tmux names gets its name from its program again. `-c` is the folder the pane
+  starts in, as in the plan. Every session target
   is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
   window name and every folder go through `fesc`: a window named `#Sales` would come back as
   `ales`, and a `#(…)` in a name would run. `fesc` also escapes a trailing `;`, which tmux
@@ -4643,8 +4646,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   restore goes on with the next pane and window. A window made with fewer panes says `layout
   from the save, 2 of 3 panes`: tmux master fits a JSON layout to fewer panes, and a classic
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
-  so on the window: `left at <index>: tmux: …`, `role "<name>" not set on %N: tmux: …`, and a
-  new session whose saved layout gives no size is `made at tmux's default size`.
+  so on the window: `left at <index>: tmux: …`, `not rebalanced after pane <place>: tmux: …`
+  (the splits go on), `role "<name>" not set on %N: tmux: …`, and a new session whose saved
+  layout gives no size is `made at tmux's default size`.
 - **One Claude or ssh at a time.** Before each pane that resumes a conversation, a line on
   stderr, `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until
   that pane's SessionStart hook marks it with its session (`@cockpit_session`, cockpit-tui's
