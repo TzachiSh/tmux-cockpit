@@ -6914,6 +6914,53 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
         is "a Claude pane saved with no start folder resumes in the folder its transcript names (#2406)" \
             "0|c:0.0  restored: claude 0b5e7c1a (main) in $TMR/started, folder from its transcript|[$TMR/started][--resume][$tmy_sid]" \
             "$tmy_rc|${out%%$'\n'*}|$(cat "$TMR/resumed" 2>/dev/null)"
+        # #2406: a window of many panes is restored whole. Each split halves the pane made last,
+        # so with no tiled layout after each split a window of 12 panes runs out of room (tmux's
+        # "no space for new pane"). The save is written from a real window: session r, 209x50, whose
+        # second window, 160x45, holds 12 panes. The restore runs on a server started again with
+        # no client, whose one live window x:0 has window-size smallest of its own, under a global
+        # largest. Then that window has its 12 panes and the saved layout's size, and no
+        # window-size option of its own: select-layout of a saved layout sizes the window and pins
+        # nothing. x:0's option and the global one are as they were.
+        TMZ="cockpit-tmz-$$" TMW="cockpit-tmw-$$"; SOCKS="$SOCKS $TMZ $TMW"
+        fresh_server -L "$TMZ" -f /dev/null -- -d -s r -x 209 -y 50 -c "$TMR" 'exec sleep 300'
+        "$TMUX_REAL" -L "$TMZ" new-window -d -t r:1 -c "$TMR" 'exec sleep 300' \; \
+            resize-window -t r:1 -x 160 -y 45 >/dev/null 2>&1
+        for _ in 1 2 3 4 5 6 7 8 9 10 11; do
+            "$TMUX_REAL" -L "$TMZ" split-window -d -t r:1 -c "$TMR" 'exec sleep 300' \; \
+                select-layout -t r:1 tiled >/dev/null 2>&1
+        done
+        tmz_n=$("$TMUX_REAL" -L "$TMZ" list-panes -t r:1 -F '#{pane_id}' 2>&1 | grep -c '^%')
+        tmz_size=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:1 '#{window_width}x#{window_height}')
+        tmz_l0=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:0 '#{window_layout}' | sed 's/[\\"]/\\&/g')
+        tmz_l1=$("$TMUX_REAL" -L "$TMZ" display-message -p -t r:1 '#{window_layout}' | sed 's/[\\"]/\\&/g')
+        "$TMUX_REAL" -L "$TMZ" kill-server >/dev/null 2>&1
+        tmz_pane() { printf '{"index":%s,"cwd":"%s","role":"","run":null}' "$1" "$TMR"; }
+        tmz_ps=$(tmz_pane 0)
+        for tmz_i in 1 2 3 4 5 6 7 8 9 10 11; do tmz_ps="$tmz_ps,$(tmz_pane "$tmz_i")"; done
+        (umask 077; mkdir -p "$TMR/zstate/tmux-cockpit/layouts" &&
+         printf '{"schema_version":4,"sessions":[{"name":"r","windows":[%s,%s]}]}\n' \
+             "{\"index\":0,\"name\":\"w\",\"auto_name\":true,\"layout\":\"$tmz_l0\",\"panes\":[$(tmz_pane 0)]}" \
+             "{\"index\":1,\"name\":\"w\",\"auto_name\":true,\"layout\":\"$tmz_l1\",\"panes\":[$tmz_ps]}" \
+             > "$TMR/zstate/tmux-cockpit/layouts/1795951170000-manual.json")
+        fresh_server -L "$TMW" -f /dev/null -- -d -s x -x 80 -y 24 -c "$TMR" 'exec sleep 300'
+        "$TMUX_REAL" -L "$TMW" set-option -g default-shell /bin/sh \; set-option -g window-size largest \; \
+            set-option -w -t x:0 window-size smallest \; set-option -g @cockpit_agents_glob '|claude|' \
+            >/dev/null 2>&1
+        out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" XDG_STATE_HOME="$TMR/zstate" \
+            COCKPIT_TMUX="$TMUX_REAL -L $TMW" "$DIR/bin/cockpit-tui" layout restore \
+            1795951170000-manual.json 2>/dev/null); tmz_rc=$?
+        tmz_got=$("$TMUX_REAL" -L "$TMW" list-panes -t =r:1 -F '#{pane_id}' 2>&1 | grep -c '^%')
+        tmz_ws=$("$TMUX_REAL" -L "$TMW" show-options -wv -t =r:1 window-size 2>&1)
+        tmz_wh=$("$TMUX_REAL" -L "$TMW" display-message -p -t =r:1 '#{window_width}x#{window_height}' 2>&1)
+        tmz_xs=$("$TMUX_REAL" -L "$TMW" show-options -wv -t =x:0 window-size 2>&1)
+        tmz_gs=$("$TMUX_REAL" -L "$TMW" show-options -gv window-size 2>&1)
+        is "a window of 12 panes is restored whole, at its saved size, with no window-size of its own (#2406)" \
+            "12|160x45|0|restored 13 of 13 panes, 0 already there or running, 0 failed|12||160x45|smallest|largest" \
+            "$tmz_n|$tmz_size|$tmz_rc|${out##*$'\n'}|$tmz_got|$tmz_ws|$tmz_wh|$tmz_xs|$tmz_gs"
+        "$TMUX_REAL" -L "$TMW" kill-server >/dev/null 2>&1
+        unset -f tmz_pane
+        unset TMZ TMW tmz_n tmz_size tmz_l0 tmz_l1 tmz_i tmz_ps tmz_rc tmz_got tmz_ws tmz_wh tmz_xs tmz_gs
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
         unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done tmy_sid tmy_resume tmy_tx
     fi
@@ -39212,6 +39259,54 @@ is "#2112: ...and one whose dir option read tmux fails the same way, and publish
    "0|1|needs-input|0|" \
    "$(pf_said '*show-options -gq -F *@cockpit_poll_dir_*' "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
+# #2421: the start reads tmux's answer to its run-shell. One tmux refuses is the start's error, with
+# tmux's words, and the dir option this start published goes back, under an if-shell on the slot
+# holding no pid, so a poller that claimed it meanwhile keeps it. The PF_FAIL tmux refuses each
+# run-shell here, and the claim tmux first sets the slot to PF_PID, then refuses.
+mkdir -p "$PF/claim"
+cat > "$PF/claim/tmux" <<PFCEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$PFLOG"
+case "\$*" in *"run-shell -b "*) "$TMUX_REAL" -L "$PFS" set -g "\$PF_SLOT" "\$PF_PID"; echo "pf refused" >&2; exit 1 ;; esac
+exec "$TMUX_REAL" "\$@"
+PFCEOF
+chmod +x "$PF/claim/tmux"
+PFRS="tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: its run-shell did not run: "
+pf_rs() {                     # <tmux dir> <config dir> [env...]: <said>|<state>|<dir option>|<slot>
+    local t=$1 d=$2 k
+    shift 2
+    k=$(printf '%s' "$d" | cksum | cut -d' ' -f1)
+    "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
+    : > "$PFLOG"
+    printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
+        env -u COCKPIT_NO_AUTOSTART "$@" CLAUDE_CONFIG_DIR="$d" TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
+        PF_FAIL='*run-shell -b *' PATH="$t:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
+    printf '%s|%s|%s|%s' "$(grep -cF "$PFRS" "$PFLOG")" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$k")" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_pid_$k")"
+}
+is "#2421: a relay whose run-shell tmux refuses takes back the dir option it published and says why on the client" \
+   "1|needs-input||" "$(pf_rs "$PF/fail" "$PF/r1")"
+PFK2=$(printf '%s' "$PF/r2" | cksum | cut -d' ' -f1)
+"$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1 \; set-option -p -t t @cockpit_cfg "$PF/r2" \; \
+    set -gu @cockpit_poll_pid
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" PF_FAIL='*run-shell -b *' PATH="$PF/fail:$PATH" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>"$PF/rs.err"
+is "#2421: ...and so does a sweep, the default dir's start and the dir's, on stderr" "2|" \
+   "$(grep -c '^cockpit-tui poll: cannot start a poller: its run-shell did not run: ' "$PF/rs.err")|$(
+       "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFK2")"
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_cfg_any \; set-option -pu -t t @cockpit_cfg
+PFK3=$(printf '%s' "$PF/r3" | cksum | cut -d' ' -f1)
+"$TMUX_REAL" -L "$PFS" set -g "@cockpit_poll_dir_$PFK3" "$PF/r3"
+is "#2421: ...a dir option the start found already naming its dir stays" \
+   "1|needs-input|$PF/r3|" "$(pf_rs "$PF/fail" "$PF/r3")"
+PFK4=$(printf '%s' "$PF/r4" | cksum | cut -d' ' -f1)
+is "#2421: ...and one whose slot a poller took before tmux refused stays" \
+   "1|needs-input|$PF/r4|4242" "$(pf_rs "$PF/claim" "$PF/r4" PF_SLOT="@cockpit_poll_pid_$PFK4" PF_PID=4242)"
+"$TMUX_REAL" -L "$PFS" set -gu "@cockpit_poll_dir_$PFK3" \; set -gu "@cockpit_poll_dir_$PFK4" \; \
+    set -gu "@cockpit_poll_pid_$PFK4"
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
@@ -39232,7 +39327,7 @@ printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUD
 PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
    "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
-unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI PFD pfrc
+unset -f pf_fail pf99 pf_relay pf_said pf_rs; unset PFB PFP PFKE PFREL PFABI PFD pfrc PFRS PFK2 PFK3 PFK4
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi
