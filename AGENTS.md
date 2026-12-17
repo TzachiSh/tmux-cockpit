@@ -12,9 +12,10 @@ their session.
   `live-tmux-probe` skill (`.claude/skills/live-tmux-probe/SKILL.md`) has the
   recipe and its traps. Read it before your first probe.
 - A tool shell inherits `TMUX`, `TMUX_PANE` and `TMUX_COCKPIT_DIR` from the
-  owner's pane, and keeps no state between calls. Start every command line
-  that can reach tmux with `unset TMUX TMUX_PANE TMUX_COCKPIT_DIR` and export
-  `TMUX_TMPDIR` set to an existing empty folder of your own.
+  owner's pane, and keeps no state between calls. Start every tool-shell
+  command line with `unset TMUX TMUX_PANE TMUX_COCKPIT_DIR` and export
+  `TMUX_TMPDIR` set to an existing empty folder of your own. Every line, since
+  you cannot tell in advance which one reaches tmux.
 - Never `eval`, `source` or `sed`-extract any part of `cockpit.tmux` or
   `scripts/` in a tool shell. Check plugin lines by loading a whole copy on a
   private server.
@@ -38,13 +39,14 @@ whoever made it, and `git worktree list` shows it.
 - Branch work goes in a `~/.cache/cockpit-wt/<branch>` worktree. The main
   checkout stays on `master`.
 - Never `reset`, `merge`, `rebase`, commit or push in another owner's
-  worktree, or push to another owner's branch. Ask the owner instead, by
-  message or PR comment.
+  worktree, or push to another owner's branch. If the branch needs master
+  merged in or a fix made, ask its owner: a message to that session, or a PR
+  comment if it does not answer.
 - Reading is always allowed: fetch a PR's head, check it out detached in a
   worktree you create, build, test and review it there.
 - If the owner is gone (no answer to the message or the PR comment), you may
-  take the branch over. Say so in a PR comment, put your name first in the PR
-  body, and work in a new worktree made from the remote branch.
+  take the branch over. Say so in a PR comment first, put your name first in
+  the PR body, and work in a new worktree made from the remote branch.
 - Every worktree shares one `.git`. Never run `git stash`,
   `git worktree prune`, or a fetch without `--no-write-fetch-head`. Fetch PR
   heads into your own refs or no ref. Add or remove only your own worktrees.
@@ -56,8 +58,9 @@ whoever made it, and `git worktree list` shows it.
 
 A pid published in a tmux option outlives its process, and the kernel hands
 the number to another one. Before you signal such a pid or treat it as alive,
-check that it is still that process. `alive` in `tui/src/poll.rs` does this
-for the poller: call it rather than writing a copy.
+check that it is still that process. The rule holds for any option added
+later. `alive` in `tui/src/poll.rs` does this for the poller: call it rather
+than writing a copy.
 `.claude/rules/signal-pids.md` has the check's shape and the publisher's side.
 
 ## When you are stuck, change direction instead of patching more
@@ -65,13 +68,17 @@ for the poller: call it rather than writing a copy.
 You are stuck when the same bug survives two fix attempts, a fix needs a patch
 on top, a test stays flaky, or the behaviour still differs after those tries.
 
-1. Write down on the issue or PR what you are trying to do, what you tried and
-   why each try failed. Start the next attempt from that note.
-2. Research first. Prefer primary sources (docs, issue trackers, the source of
-   tmux and well-known projects, this repo's history) and cite one per claim.
-3. Come back with the options, a recommendation and the cost of switching.
-   Wait for the owner's OK before a switch that changes the design, a
-   user-facing option or format, or the open PR's purpose.
+1. Stop and write down, on the issue or PR, what you are trying to do, what
+   you tried and why each try failed. Start the next attempt from that note.
+2. Research before the next attempt. Use web search and prefer primary
+   sources: docs, issue trackers, the source of tmux and well-known projects,
+   and this repo's history. Cite a source for each claim. Look at how others
+   solve the same problem, which better ways exist, and which pitfalls they
+   hit and why.
+3. Compare that with your approach. Come back with the options, a
+   recommendation and the cost of switching. Wait for the owner's OK before a
+   switch that changes the design, a user-facing option or format, or the
+   open PR's purpose.
 
 Say plainly what is uncertain. A guess written as a finding sends the next
 attempt the wrong way.

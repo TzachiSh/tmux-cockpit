@@ -5,8 +5,8 @@ description: How to run a tmux experiment on a private server without touching t
 
 # Probing tmux on a private server
 
-AGENTS.md, "Never experiment on the live tmux server", holds the rule. This
-page holds the recipe and the traps behind it.
+AGENTS.md, "Never experiment on the live tmux server", holds the rules. This
+page holds only the recipe and the reason for each part of it.
 
 ## The recipe
 
@@ -45,25 +45,23 @@ env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR TMUX_TMPDIR="$t" \
   the plugin, never exported. With `TMUX_COCKPIT_DIR` unset, the hooks in
   `examples/claude-hooks.json` fall back to `$HOME/.tmux/plugins/tmux-cockpit`,
   which under the real `HOME` is the live plugin.
-- **No `eval`, `source` or `sed` extract** of `cockpit.tmux` or
-  `scripts/`. A piece of either can reach the live server and rebind the
-  owner's keys. Load a whole copy on the private server instead.
+- **A whole copy of the plugin, loaded on the private server.** A piece of
+  `cockpit.tmux` or `scripts/` run on its own can reach the live server and
+  rebind the owner's keys.
 
 ## Reading the live server
 
 With `TMUX` unset and the private `TMUX_TMPDIR`, a bare `tmux` finds no
 server and `-L` names a private socket. `-S /tmp/tmux-<uid>/default` skips
-that folder and reaches the live server, for reads and writes alike. Send it
-only `list-keys`, `show-options`, `capture-pane` and `display -p`.
+that folder and reaches the live server, for reads and writes alike.
 
 ## Undoing a write that reached the live server
 
-Undo only that command, at once:
+How to undo each kind:
 
 - An option or a hook: unset it with the same scope flags plus `-u`
   (`set-option -gu`, `set-hook -gu`).
 - A key: bind it back to what a fresh `-f /dev/null` server shows for it, or
   `unbind-key` if that server has nothing.
 
-Then tell the owner what you sent and how you undid it. Ask whether their own
-config sets it, and to reload it if so.
+Then ask the owner whether their own config sets it, and to reload it if so.
