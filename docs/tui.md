@@ -10,7 +10,8 @@ It is a small Rust binary, `bin/cockpit-tui`. It is **required**: the board and
 the panel run on it, and the follow-up #199 PRs move the shell scripts'
 transcript, diff-count and git-safety readers onto its `transcript`, `diffstat`
 and `git-flags`. Install fetches it with your own `gh` login or builds it from
-source (Rust ≥ 1.88), and stops with a message when it can do neither.
+source (Rust ≥ 1.88), and stops with a message when it can do neither
+([install.md](install.md#the-binary)).
 
 ## What it is not
 
@@ -31,135 +32,6 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
   (#1603). agent-state and agent-context call the verbs through `hook_run`, never a key (#1621).
 - **Not a replacement for `prefix i` or `prefix f`.** The board reaches them; it
   does not reimplement them.
-
-## Install
-
-The binary ships as a release asset. `install.sh` fetches it. With
-`@cockpit_tui_fetch on`, every config load also runs `scripts/tui-fetch` in the
-background: tmux starting, `prefix R`, and tpm's update key `prefix U`, which
-reloads the config after updating. Otherwise run `scripts/tui-fetch` yourself,
-or build it with `make tui`.
-
-Each release, an rc too, lists the PRs merged since the final release before
-it: a job after dist's own (`.github/workflows/release-notes.yml`) writes
-GitHub's generated notes above the download table.
-`.github/release-notes.sh <tag>` does it by hand for an older release.
-
-Releases carry a Linux x86_64 asset only. On Linux aarch64, tui-fetch finds no
-asset for the platform and takes the source path described below, where a build
-needs Rust and a kept binary does not.
-Either way: uname picks the asset, and the release's `sha256.sum` is fetched
-first. The asset is verified against its line there, and only a verified
-file is installed. The verified binary is then asked `--version`, within
-`TUI_BOUND`: another version is refused, and one that is silent or gives no answer in time does
-not run here, so tui-fetch marks the tag tried and takes that source path (#2166).
-A system or CPU with no release target, such as Linux riscv64, takes it too, without
-asking for a release (#2191). A download
-through curl, not gh, tries 3 times at most,
-2 s apart, whatever the error: github.com has answered one with HTTP 618 (#1836).
-A checksum mismatch keeps the binary that is there, installs and builds nothing, and exits 1. It
-leaves no mark, so the next run downloads and checks again. When the checksums cannot be
-fetched, tui-fetch keeps the binary too, and the next run asks again. Under `--required`, with
-no working binary, it builds from source in the same run. Where no release build runs here (no
-asset, no release target, or a release binary that gives no answer), tui-fetch marks the tag
-tried and builds from source, unless the binary in place runs and answers the version
-`tui/Cargo.toml` names, which is the version a source build would install: then it keeps that
-binary and builds nothing (#2212). The check reads the version only, so a tree with new code under
-the same version is not built again: `make tui` builds and installs it. On either path, a source
-build that completes installs over the binary that was there. Only a build that stops before that
-keeps it: no source tree, no cargo or
-too old a Rust, no temp file for the build log, or a failed build. A later run that finds no
-current binary reads the mark, says the tag has no release build that runs here, and takes the
-same path without asking for a release.
-The repository is private, so the fetch rides your own `gh` login when
-`gh auth token` finds one (the plugin never carries a token); without one the
-release URL 404s and the fetch skips. `COCKPIT_TUI_REPO` overrides the
-`owner/repo` gh downloads from.
-
-By default (unless `@cockpit_tui_fetch on`) nothing is fetched when tmux loads its config. The load path stays offline;
-installing and updating stay gestures you make, the way tpm's own are.
-
-To build from source instead, from the plugin directory:
-
-```sh
-make tui
-```
-
-That needs **Rust >= 1.88** (ratatui 0.30's floor; Debian 13 ships 1.85 and
-Ubuntu 24.04 ships 1.75). On an older toolchain the fetch path refuses by name
-rather than dumping a compiler error, and keeps any binary you already have.
-
-A debug build, and anything cargo starts in the checkout (`cargo run` too, since
-`.cargo/config.toml` sets `COCKPIT_TEST_TMUX_GUARD`), refuses the tmux reads and
-writes that would reach your own server, and the board says so once in its
-footer. It is the tests' guard: a test started by hand then reads and writes
-none of your session (#1089). To run a debug board against your own session, run
-`COCKPIT_TEST_TMUX_GUARD=0 cargo run -- board` in `tui/` from a pane inside it;
-`make tui` builds the release binary, which has no guard.
-
-`make check` builds the binary first; the suite needs cargo. `make tui-test`
-runs cargo's tests, clippy, fmt and a rustdoc pass that fails on a doc link
-naming nothing, on the `rust-version` toolchain through rustup (CI's, so the
-lints match); `make tui-test TUI_TOOLCHAIN=` skips that.
-`make tui-test-clean` runs it in a private TMPDIR and TMUX_TMPDIR and fails,
-naming them, on any file, dir or socket a test left there (#400).
-The tests need a `TMPDIR` whose path holds no space, quote, glob character
-(`*`, `?`, `[`, `]`, `{`, `}` or a backslash) or other character a shell reads
-specially, such as `(` (#911). Many point `COCKPIT_TMUX` at a stub under it,
-and that value is split on whitespace. They build their projects under it, and
-the panel refuses a read dir whose path holds a glob character. Some stubs
-write the path into a shell script unquoted. Under a `TMPDIR` with a space, a
-quote or a glob character many unrelated tests fail.
-
-Every test binary runs behind a guard against the developer's own `claude`
-(#973). The repo's `.cargo/config.toml` gives cargo a runner,
-`tui/tests/claude-guard/runner`, so a `cargo test` started anywhere inside the
-checkout, `make tui-test` included, starts each test binary through that script
-with a `claude` that refuses first on its `PATH`. A rig's own stub still comes
-before it. The refusal exits 126, the product reads that as no answer and the
-test may pass all the same, so the runner fails the binary once it has ended,
-with one line that names it and one line for each start:
-
-```
-claude-guard: error: a test started claude, not its rig's own stub (docs/tui.md) binary=<the test binary>
-claude-guard: error: refused to start claude for a test ppid=<pid> cwd=<dir> argv=claude [agents] [--json]
-```
-
-cargo then says how to rerun that binary: `cargo test --test <name>`, from
-`tui/`. Add `-- --exact <test>` to find the test, since a filtered run is
-checked the same way. The fix belongs in the rig: `fake::rig_path` and
-`fake::assert_claude_is_the_rigs` (#972). `cargo run` and
-`cargo run --example panel_eval` go through the same script, which starts them
-with no guard, as cargo alone would but for one thing a shell cannot hand on.
-The guard is absent from a run started outside the checkout with
-`--manifest-path`, from a test binary started by hand or under a debugger
-(`tui/tests/claude-guard/runner <binary>` starts one behind it), from a test
-that builds its `PATH` from nothing, and on a target the config names no
-runner for. There one test of `tui/tests/claude_guard.rs` fails and says which
-lines to add, in a run that includes that binary. A filtered run there, such as
-`cargo test --test agents`, has no guard and says nothing.
-`docs/testing.md` has the targets, the switch that lifts the guard, what a
-cargo runner of your own does to it, and what the script changes for
-`cargo run`.
-
-The binary lives in the plugin's own `bin/` and is gitignored. `install.sh`
-runs `scripts/tui-fetch --required` and exits 1 when no working binary is
-left; `install.sh --check` fails when it is missing, will not run, does not answer `--version`
-or is older than `TUI_MIN`, or when there is no `timeout` on PATH to ask it with
-(`scripts/lib/tui.sh`). `COCKPIT_TUI_BIN` points every script at
-another binary. Loading the plugin runs one offline `--version` and says when the
-binary is missing, will not run, does not answer or is too old, or when there is no `timeout`
-on PATH, in `tui_refusal`'s words (#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s `--version` 2 s
-to answer, `TUI_BOUND` (#2152). The plugin's scripts name one fix for that,
-`TUI_FIX` in `scripts/lib/tui.sh`: run `make tui` or `scripts/tui-fetch` in
-the plugin's folder (#1739). With no `timeout` on PATH `tui_check` asks the board nothing, and
-the line is `no timeout on PATH, so cockpit-tui at <path> was not asked --version`, with its own
-fix, `BOUND_FIX` in `scripts/lib/bound.sh`: install coreutils, or put its `timeout` on PATH
-(#2154). A binary that meets `TUI_MIN` but lacks a screen
-or a flag the plugin uses gets `make tui` alone, since tui-fetch keeps it
-(`stale_fix`, #1987).
-
-`@cockpit_board_window on` parks the board in a window instead of the popup.
 
 ## Keys
 
@@ -1957,17 +1829,4 @@ memory only (#1597). The file:
 
 `data::agents::cached(pid)` is the read-only reader (`read_file` takes the path,
 proc root and clock, for a test).
-
-## tui-fetch: pins, tags and `COCKPIT_TUI_BIN` (#223, #243)
-
-These notes replace older wording above where the two disagree.
-
-- `@cockpit_tui_version` is read as written. No release was ever tagged in the
-  pre-#79 `tui-v` form, so tui-fetch no longer reads `tui-v0.1.0` as 0.1.0: such
-  a pin names a tag that does not exist, and tui-fetch installs nothing.
-- `COCKPIT_TUI_BIN` must be an absolute path for tui-fetch; anything else
-  installs to the plugin's own `bin/cockpit-tui`.
-- The same holds for every script, not only tui-fetch: `scripts/lib/tui.sh`
-  replaces a `COCKPIT_TUI_BIN` that is not absolute with the plugin's own
-  `bin/cockpit-tui` before anything runs it.
 
