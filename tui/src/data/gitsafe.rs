@@ -1076,6 +1076,15 @@ mod tests {
                     "it ended after {took:?}"
                 );
             }
+            // #2367: a branch read whose git does not answer in PROBE_WAIT, 2 s, says it timed out
+            "said" => {
+                let root = std::env::var("GITSAFE_REPO").unwrap();
+                let t = Instant::now();
+                let got = git_said(&root, &BRANCH);
+                let took = t.elapsed();
+                assert_eq!(got, Err((None, "git timed out after 2 s".into())), "after {took:?}");
+                assert!(took < Duration::from_millis(2900), "it ended after {took:?}");
+            }
             "closing" => {
                 drop_in_flight(Caller::Thread);
                 assert!(Scratch::new().is_none(), "a scratch dir after the sweep");
@@ -1242,6 +1251,14 @@ mod tests {
     #[test]
     fn a_rev_parse_past_the_probe_wait_is_a_timeout() {
         let (st, said) = run_slow("probe", "rev-parse", "5", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2367: `msg who`'s branch read (git_said) that does not answer in PROBE_WAIT says it
+    /// timed out, in the words branch_of prints after "cannot read the branch of <dir>: ".
+    #[test]
+    fn a_branch_read_past_the_probe_wait_says_git_timed_out() {
+        let (st, said) = run_slow("said", "symbolic-ref", "5", false);
         assert!(st.success(), "{st:?} {said}");
     }
 
