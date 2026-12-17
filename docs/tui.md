@@ -1074,7 +1074,9 @@ count, then the error and needs counts.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, the title, what the agent asks (`▲`) or is doing, and its
-age; an idle agent says `idle`. `◂` marks tmux's active pane. The selection is
+age. An idle agent says `idle`. An ended agent's state glyph is `◌` (`~` under
+`COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
+tmux's active pane. The selection is
 `▎` plus a band in the `sel` role (`@thm_sel`, `@thm_sel_light` on a light
 theme), its text in the value colour: dim on `sel` is only 3.4:1. Under
 `NO_COLOR` the band is reverse video, so the selection still shows.
@@ -3541,7 +3543,8 @@ whose transcript says nothing draws `○ idle`, with no age: unknown is never
 drawn as done or running.
 
 **An agent Esc stopped (#1330 A3):** `@panestate` says running, since Esc fires
-no hook (#1332), but the transcript's newest turn row is the interrupt marker.
+no hook (#1332), but the transcript's newest turn row is the interrupt marker, a user
+row whose text starts `[Request interrupted by user`.
 The board draws it `○ idle` as well, and `--json` and `--rows` say the same. A
 newer prompt, assistant row, tool_result or `<task-notification>` in the
 transcript makes it running again, and so does a message from another Claude

@@ -6,9 +6,9 @@
 state glyph, what the agent is doing and how long it has been doing it. The
 sessions holding a blocked agent sort first, and a folded session still shows
 its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
-`↵` jumps to the agent you are on and closes the board. The popup's title is ` board `. `/` narrows the list
-as you type, over the session, window, title, state word and last line; `↵`
-keeps the filter and `esc` clears it.
+`↵` jumps to the agent you are on and closes the board. The popup's title is
+` board `. `/` narrows the list as you type, over the session, window, title,
+state word and last line; `↵` keeps the filter and `esc` clears it.
 
 See [the board screen](tui.md#the-board) for what it looks like.
 

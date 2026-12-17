@@ -81,7 +81,7 @@ timer.
 `hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout,
 reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, shown nowhere) and 1
 on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
-client as `cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
+client as `tmux-cockpit: cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
 
 - exit 3 from a binary that meets `TUI_MIN`: `exited 3; <TUI_ABI_MSG>`
 - an exit above 128 that `kill -l` names: `exited <rc>, signal <n> (SIG<NAME>): <first
@@ -89,7 +89,8 @@ client as `cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
 - an exit 2 that `tui_stale` reads as an older board's: `exited 2; <TUI_BUILD_MSG>`
 - any other exit: `exited <rc>: <first stderr line>`, or `exited <rc>` with no stderr, its
   control characters made spaces
-- a binary `tui_state` refuses: `tui_refusal`'s line, with `--version` asked once a run
+- a binary `tui_state` refuses: `exited <rc>; <tui_refusal line>`, with `--version` asked
+  once a run
 
 The verbs say a lib that fails to load through `hook_fault` (#2053). The `sub-*` verbs, `session`,
 `pre-tool`, `post-tool`, `needs-input`, `error` and `notify` say it for `lib/tui.sh` and

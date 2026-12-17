@@ -102,6 +102,18 @@ hook ABI N: run make tui", and `install.sh --check` fails its cockpit-tui row wi
 that message as the fix. Unpinned, tui-fetch keeps such a binary, so the fix is a
 build from the tree.
 
+`tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin
+refuses, the reason and then the fix (`TUI_FIX`, "run make tui, or
+scripts/tui-fetch"):
+
+- older than `TUI_MIN`: `cockpit-tui <version> is older than the plugin, which needs
+  <TUI_MIN>`
+- silent on `--version` within `TUI_BOUND`: `cockpit-tui at <path> did not answer
+  --version within <TUI_BOUND> s`
+- not asked, with no bound to ask it with: `<BOUND_MISS>, so cockpit-tui at <path> was
+  not asked --version`, with `BOUND_FIX` as the fix
+- any other: `no cockpit-tui runs at <path>`
+
 ## Files
 
 **The store.** `LocalStore` keeps one file per key under
