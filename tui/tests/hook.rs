@@ -3779,8 +3779,9 @@ fn reviewed_with(
 /// recount follows in a call of its own, as two sums' tails in one command pass the 16384 bytes
 /// tmux's client takes. The trace line counts the three calls. A clean tree with the mark unsets it
 /// the same way. No change writes done alone. A held Stop and one with a queued review run no
-/// tmux-review and write no mark. When tmux refuses the first call, the verb fails with its words
-/// and sends no recount.
+/// tmux-review and write no mark. A spool option that names a missing file or a link is no queued
+/// review, as review-gate's drain takes neither, so the ◆ is set. When tmux refuses the first call,
+/// the verb fails with its words and sends no recount.
 #[test]
 fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     use cockpit_tui::panestate::{Req, recount_call, request_call};
@@ -3820,9 +3821,20 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     let (code, _, calls, ran) = reviewed("rg-held", shell, "pending\u{1f}x\u{1f}\u{1f}1", Some("exit 1"));
     assert_eq!((code, ran), (Some(0), false));
     assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None).join(" "));
-    let (code, _, calls, ran) = reviewed("rg-spool", "", "\u{1f}\u{1f}/q/spool.md\u{1f}1", Some("exit 0"));
+    let f = fixture("rg-spools");
+    let (spool, link) = (f.0.join("spool.md"), f.0.join("link.md"));
+    std::fs::write(&spool, "x").unwrap();
+    std::os::unix::fs::symlink(&spool, &link).unwrap();
+    let at = |p: &Path| format!("\u{1f}\u{1f}{}\u{1f}1", p.display());
+    let (code, _, calls, ran) = reviewed("rg-spool", "", &at(&spool), Some("exit 0"));
     assert_eq!((code, ran), (Some(0), false));
     assert_eq!(one(&calls), own_state(&calls, Req::Stopped));
+    for (name, p) in [("rg-gone", f.0.join("gone.md")), ("rg-link", link)] {
+        let (code, err, calls, ran) = reviewed(name, "", &at(&p), Some("exit 0"));
+        assert_eq!((code, err.as_str(), ran), (Some(0), "", true), "{name}");
+        let set = format!("set-option -p -t %5 @cockpit_review pending ; {}", own_state(&calls, Req::Stopped));
+        assert_eq!(two(&calls).0, set, "{name}");
+    }
 }
 
 /// #960, #1312, #1407, #2112: a tmux-review that cannot tell keeps the mark and writes its reason

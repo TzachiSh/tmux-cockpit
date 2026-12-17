@@ -4250,8 +4250,26 @@ rgb_pay ""; rg_run "$RGB"
 is "#2112: a Stop with a queued review flags no ◆ on the dirty tree, and hands the review over" \
     "|||RGQ" "$(rgb_get)|$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)|$(
         grep -o RGQ "$RGSTATE/out")"
+# #2112: the plugin takes a queued review by review::queued, and the drain by its own test, a
+# regular file and not a link. This row holds the two equal until S4 of #2112 moves the drain
+# into the hook: a spool option that names a missing file or a link is no queued review to
+# either, so the ◆ is set, nothing is handed over and the option stays.
+rgb_tw() {                    # <spool> -> <mark>|<reason>|<spool option>|<additionalContext lines>
+    "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review
+    "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_spool "$1"
+    rgb_pay ""; rg_run "$RGB"
+    printf '%s|%s|%s' "$(rgb_get)" "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)" \
+        "$(grep -c additionalContext "$RGSTATE/out" || :)"
+}
+printf 'Code review from the human\n\nRGL\n' > "$RGSTATE/rgl-file.md"
+ln -s "$RGSTATE/rgl-file.md" "$RGSTATE/rgl.md"
+is "#2112: a spool option naming a missing file or a link queues no review for the hook or the drain" \
+    "pending||$RGSTATE/rgq-gone.md|0;pending||$RGSTATE/rgl.md|0" \
+    "$(rgb_tw "$RGSTATE/rgq-gone.md");$(rgb_tw "$RGSTATE/rgl.md")"
+"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review_spool
+rm -f -- "$RGSTATE/rgl.md" "$RGSTATE/rgl-file.md"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
-rm -rf -- "$RGBH"; unset RGB RGBH RGBT; unset -f rgb_pay rgb_get
+rm -rf -- "$RGBH"; unset RGB RGBH RGBT; unset -f rgb_pay rgb_get rgb_tw
 # Dirty tree: ◆.
 printf 'a\nb\n' > "$RGDIR/f"
 rg_run "$RGPAY"; is "a finished, unreviewed diff exits 0" "GRC=0" "$(rg_rc)"

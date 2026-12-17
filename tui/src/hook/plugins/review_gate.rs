@@ -1,7 +1,9 @@
 //! review-gate (#2112): the plugin that keeps a pane's ◆, `@cockpit_review`, at a Stop under
 //! `sub-reconcile`, as review-gate's flag_pane did. It reads the mark, its reason and the queued
-//! review's option in the dispatch's one read ([`READ`]). A queued review is the drain's, review-gate's
-//! still, which hands it over and skips the ◆, so with one queued it plans nothing. A Stop paused on
+//! review's option in the dispatch's one read ([`READ`]). A queued review, a file the option names
+//! that the drain takes ([`crate::hook::review::queued`]), is the drain's, review-gate's still, which
+//! hands it over and skips the ◆, so with one queued it plans nothing. An option that names no such
+//! file is no queued review: the drain leaves it, and the plugin runs as with none. A Stop paused on
 //! a task that holds the pane ([`subs::held`]) keeps the mark and its reason. Any other Stop runs
 //! `tmux-review --delta` on the pane, under [`BOUND`] ([`delta`]): 0 is a change to review,
 //! pending, 1 a clean tree or one only other live sessions changed, no mark, and any other answer
@@ -61,7 +63,7 @@ impl Plugin for ReviewGate {
             return Ok(Effects::default());
         };
         let read = Read::of(&rest);
-        if !read.spool.is_empty() {
+        if crate::hook::review::queued(&read.spool) {
             return Ok(Effects::default());
         }
         let (want, err) = if subs::held(e).held > 0 {
@@ -271,13 +273,21 @@ mod tests {
     }
 
     /// #315, #1561, Q7 of #2112's S4 plan: a held Stop and one with a queued review plan nothing, and
-    /// so does a Stop with no pane or a gone pane. No delta runs for them.
+    /// so does a Stop with no pane or a gone pane. No delta runs for them, here a stand-in that finds
+    /// a change. A spool option that names no file the drain takes is no queued review: the delta
+    /// runs and sets the mark.
     #[test]
     fn a_held_stop_a_queued_review_or_no_pane_plans_nothing() {
+        use std::os::unix::fs::PermissionsExt;
         let stop = |tasks: &str| format!(r#"{{"hook_event_name":"Stop","session_id":"s1","background_tasks":[{tasks}]}}"#);
         let held = stop(r#"{"id":"b1","type":"shell"}"#);
         let plain = stop("");
-        let none = |p: &str, said: &'static str, pane: Option<&'static str>| {
+        let f = crate::hook::apply::tests::fixture("rg-spool");
+        let (spool, tool) = (f.0.join("spool.md"), f.0.join("tmux-review"));
+        std::fs::write(&spool, "x").unwrap();
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let on = |p: &str, said: &str, pane: Option<&'static str>| {
             let ev = event::read(Verb::SubReconcile, p.as_bytes()).expect("the payload types");
             let cx = Ctx {
                 now: 0,
@@ -285,15 +295,22 @@ mod tests {
                 pane,
                 config: None,
                 said: Some(said),
-                tmux_review: Some(Path::new("/nonexistent/tmux-review")),
+                tmux_review: Some(tool.as_path()),
             };
-            let fx = ReviewGate.on(&ev, &cx).expect("no fault");
+            ReviewGate.on(&ev, &cx).expect("no fault")
+        };
+        let none = |p: &str, said: &str, pane: Option<&'static str>| {
+            let fx = on(p, said, pane);
             assert!(fx.tmux.is_empty() && fx.state.is_none() && fx.say.is_none(), "{p} {said:?}");
         };
         none(&held, "%5\u{1f}pending\u{1f}x\u{1f}\u{1f}1\n", Some("%5"));
-        none(&plain, "%5\u{1f}\u{1f}\u{1f}/r/spool.md\u{1f}1\n", Some("%5"));
+        none(&plain, &format!("%5\u{1f}\u{1f}\u{1f}{}\u{1f}1\n", spool.display()), Some("%5"));
         none(&plain, "%5\u{1f}\u{1f}\u{1f}\u{1f}1\n", None);
         none(&plain, "\u{1f}\u{1f}\u{1f}\u{1f}1\n", Some("%5"));
+        let gone = format!("%5\u{1f}\u{1f}\u{1f}{}\u{1f}1\n", f.0.join("gone.md").display());
+        let fx = on(&plain, &gone, Some("%5"));
+        let gone = ["set-option -p -t %5 @cockpit_review pending"];
+        assert_eq!(calls(&fx), gone, "a gone spool runs the delta");
     }
 
     /// #959, #2112: a tmux-review that is missing answers 127 and one past the bound is named, with

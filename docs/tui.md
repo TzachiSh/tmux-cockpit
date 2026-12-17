@@ -3434,8 +3434,9 @@ note.
 ### Contract changes for Stop's ◆ (#2112)
 
 - `sub-reconcile` runs a sixth plugin, review-gate, after pane-state, under its own Stop grant on
-  the pane, the sums and the board. In a tmux pane with no queued review (`@cockpit_review_spool`)
-  and no task that holds the pane, it runs `tmux-review --delta` for the pane, bounded at 4 s, as
+  the pane, the sums and the board. In a tmux pane with no queued review (`@cockpit_review_spool`
+  naming a regular file, not a link, as review-gate's drain takes it, `review::queued`) and no
+  task that holds the pane, it runs `tmux-review --delta` for the pane, bounded at 4 s, as
   review-gate's `flag_pane` did: 0 sets `@cockpit_review` to `pending`, 1 unsets it, and any
   other answer keeps it and names why in `@cockpit_review_err`. A held `Stop` keeps both as
   they are. Its switch is `@cockpit_plugin_<name>` with the name `review-gate`.
