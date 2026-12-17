@@ -11,6 +11,7 @@ prompt that follows. revdiff is required: without it `r` says
 
 The board lists every agent pane, on every session, blocked ones first. Each row
 shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `git slow`,
+`git timed out`,
 `?N new`, or blank while a folder's first scan is under 1 s old) and branch, so
 "which of my agents needs my eyes" is answered without visiting each pane.
 

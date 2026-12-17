@@ -1426,9 +1426,9 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
 /// that takes the landing, its `now`, not when the scan lands. Nothing else
 /// is refetched, so no entry is older than [`GIT_TTL_MAX`] plus two ticks plus
 /// the time its refresh scan takes: an entry stays until that scan lands, at
-/// the next read when it is still running at one. gitsafe's git
-/// has no time limit, so a git that hangs keeps the old facts on the row for
-/// as long as it hangs, with nothing to mark them.
+/// the next read when it is still running at one. That time is at most
+/// gitsafe's `PROBE_WAIT` plus `SCAN_WAIT` (#2367): a git past its limit is
+/// killed, and the dir lands [`fleet::GIT_TIMED_OUT`] in place of its old facts.
 ///
 /// #2363: one slow repo holds up no read. The scans run on threads of their
 /// own ([`fleet::locate_then_count`]): rev-parse for every dir first, then one
@@ -1436,8 +1436,8 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
 /// [`GIT_WAIT`] for a one-shot read, none for the board's. A dir whose scan is
 /// still running then keeps the facts it had. One with no counts yet reads
 /// [`no_counts`], with its repo and branch once rev-parse answered and with no
-/// loc while it has not. That scan is never killed: its facts land at a later
-/// read, and no second scan of the dir starts while it runs.
+/// loc while it has not. The read never kills that scan: its facts land at a
+/// later read, and no second scan of the dir starts while it runs.
 fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant, wait: Duration, scan: &GitScan) {
     for (p, d) in ps.iter().zip(dirs) {
         if c.seen.get(&p.id) != Some(&p.state)
