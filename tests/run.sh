@@ -10804,6 +10804,32 @@ is "dmsg puts -- before a text that starts with -, and only there" \
    "$(. "$DIR/scripts/lib/fmt.sh"
       tmux() { printf '[%s]' "$@"; }
       for dm_f in '-x foo' ' -x' 'x'; do dmsg "$dm_f"; printf '|'; done)"
+# #2395: hook_fault's display-message waits at most FAULT_BOUND seconds. A stand-in tmux first on
+# PATH that logs its words and sleeps 10 s stands for a server that does not answer: timeout ends
+# the call by the bound (124), where the unbounded call waited the 10 s. With no timeout on PATH,
+# bound runs nothing and gives 125: hook_fault asks tmux nothing and returns at once, as the load
+# hint names the missing timeout (#2154).
+dm_h=$(mktmpd)
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "${0%/*}/asked"' 'exec sleep 10' > "$dm_h/tmux"
+chmod +x "$dm_h/tmux"
+dm_t0=$(date +%s)
+dm_o=$(timeout 20 env PATH="$dm_h:$PATH" TMUX=/zz/default,1,0 "$BASH" -c \
+    '. "$1/scripts/lib/fmt.sh" && hook_fault stuck; echo "rc=$?"' _ "$DIR")
+dm_t=$(($(date +%s) - dm_t0))
+is "#2395: hook_fault on a server that does not answer ends by its bound, its words whole" \
+   "rc=124|display-message -d 0 -l tmux-cockpit: stuck|yes" \
+   "$dm_o|$(cat "$dm_h/asked" 2>/dev/null)|$(
+        [ "$dm_t" -lt 6 ] && echo yes || echo "no, $dm_t s")"
+rm -f "$dm_h/asked"
+dm_t0=$(date +%s)
+dm_o=$(timeout 20 env PATH="$dm_h" TMUX=/zz/default,1,0 "$BASH" -c \
+    '. "$1/scripts/lib/fmt.sh" && hook_fault stuck; echo "rc=$?"' _ "$DIR")
+dm_t=$(($(date +%s) - dm_t0))
+is "#2395: with no timeout on PATH, hook_fault asks tmux nothing and returns at once" \
+   "rc=125|0|yes" \
+   "$dm_o|$(cat "$dm_h/asked" 2>/dev/null | wc -l | tr -d ' ')|$(
+        [ "$dm_t" -lt 3 ] && echo yes || echo "no, $dm_t s")"
+rm -rf "$dm_h"; unset dm_h dm_o dm_t dm_t0
 # cockpit_noted_key (#1124) puts the name into a tmux format, so it takes [a-z0-9-] only
 # and checks it before tmux is asked. Rows: <arguments>|<rc, what it says, each tmux call>.
 while IFS='|' read -r dm_f dm_w; do
