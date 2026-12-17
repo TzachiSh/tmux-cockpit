@@ -986,7 +986,7 @@ fn an_inherited_git_variable_never_moves_a_boards_row() {
 }
 
 fn stat(r: &Repo) -> Option<(u64, u64, u64, String)> {
-    tree_stat(&r.path(), &r.dir.join(".git").display().to_string())
+    tree_stat(&r.path(), &r.dir.join(".git").display().to_string()).ok()
 }
 
 fn diffstat(args: &[&str]) -> (String, i32) {

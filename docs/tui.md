@@ -2880,7 +2880,8 @@ session, path, dir, job
 agent's name in the tab's own format, its session name else its folder's (#2116), else
 the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
 string, or `unresolved` with an empty `loc` (#2094, below), or `git slow`, whose
-`loc` is empty only while rev-parse has not answered (#2363, below). `--json` waits
+`loc` is empty only while rev-parse has not answered (#2363, below), or
+`git timed out` (#2367, below). `--json` waits
 for git, so its `diff` is never the board's blank. `state` is one of
 `needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
@@ -3016,7 +3017,8 @@ Every failure is `None`.
   board's diff count against HEAD (an unborn HEAD counts the tree as new; `+a -d`
   are tracked lines only, as on the board). Exit 1 when `<root>` is not a repo,
   git fails to read HEAD or the diff fails; 2 on a usage error, any argument
-  after `<root>` included.
+  after `<root>` included; 3 when its git runs past 20 s (#2367), with
+  `cockpit-tui: diffstat: git timed out after 20 s` on stderr.
 
 **Log format:** one line per event, `<unix_micros> <text>`, append-only, only
 when `COCKPIT_LOG` is set. The text is escaped as `layout::restore::escaped` escapes it: each
@@ -3852,7 +3854,8 @@ the store and the exit codes.
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
-`no repo`, `unresolved`, or `git slow`, or blank while a folder's first scan is
+`no repo`, `unresolved`, `git slow`, `git timed out` (#2367), or blank while a
+folder's first scan is
 under 1 s old (#2363, below). The stat of a repo with untracked files needs git
 2.34 or later, for `add --sparse`, which in a sparse checkout adds an untracked
 file outside the cone too. `prefix r`'s review still diffs untracked files in
@@ -3894,8 +3897,16 @@ diff while its scan is under 1 s old, and reads `git slow` past it. Either
 way it shows its repo and branch, `loc` and the branch cell, once its
 rev-parse answered, and an empty `loc` and no branch cell while that has not
 answered either. A one-shot read waits that 1 s, so it never shows the blank.
-The scan is never killed: its facts land at a later read, and no second scan of
-that folder starts while it runs.
+The read does not kill the scan: its facts land at a later read, and no second
+scan of that folder starts while it runs.
+
+Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`
+(`PROBE_WAIT`), and 20 s for all of the diff scan's git together
+(`SCAN_WAIT`). A git past it is killed with its process group, and the folder
+reads `git timed out` in place of its facts, with no `loc` when the `rev-parse`
+timed out, until its next scan. A git that writes, such as the branch picker's
+switch, has no limit: a kill in the middle of a write can leave `index.lock` or
+a half-written index.
 
 A diff scan works on a copy of the repo's index in a private folder under
 `TMPDIR`, `cockpit-tui-idx.<pid>.<hex>`, and removes it when the scan ends. An
@@ -3903,7 +3914,7 @@ exit that leaves a scan running removes that folder too (#2387): the board's `q`
 the board's SIGHUP and SIGTERM, the tty hangup watch, a panic, the end of
 `--json` and `--rows`, and a stdout they cannot write to. Only the board sets a
 SIGHUP and SIGTERM handler, and it does this with async-signal-safe calls only.
-The git still running then finds its folder gone, and that count is lost. Up to
+The git still running ends with the process, and that count is lost. Up to
 64 scans hold a place for this; past that a scan still runs, and tui.log says
 its folder stays on an exit. Whatever stays is removed by a later cockpit-tui's
 first scan once it is an hour old: that, a SIGKILL, a SIGINT, and a SIGHUP or

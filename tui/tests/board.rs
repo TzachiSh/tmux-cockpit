@@ -3033,6 +3033,24 @@ fn a_git_slow_row_says_so_in_meta_with_no_branch_cell() {
     assert_eq!(cells[0].style.fg, Some(th.meta));
 }
 
+/// #2367: a folder whose git ran past its limit reads `git timed out` in the meta color: with
+/// no branch cell when its rev-parse timed out, and with it when only the count did.
+#[test]
+fn a_git_timed_out_row_says_so_in_meta() {
+    let th = Theme::fixed();
+    for (loc, want) in [("", " git timed out"), ("r⑂main", " git timed out r⑂main")] {
+        let p = Pane {
+            loc: loc.into(),
+            pm: "git timed out".into(),
+            ..Pane::default()
+        };
+        let cells = board::row_extra(&p, &th, 40, &Default::default());
+        let text: String = cells.iter().map(|s| s.content.to_string()).collect();
+        assert_eq!(text, want);
+        assert_eq!(cells[0].style.fg, Some(th.meta), "{loc:?}");
+    }
+}
+
 /// A folder whose first scan is under `GIT_WAIT` old has a blank stat: no stat cell, and
 /// its branch cell once rev-parse answered.
 #[test]
