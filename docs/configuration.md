@@ -413,7 +413,9 @@ A line holds ids, names, counts and times: never a prompt, a tool's input or res
 error's text. The session and the prompt are written as 32 hex, every MCP tool as `mcp`, and a
 panic's place only when it is under the crate's `src/`. `tmux_calls` counts the read of
 `@cockpit_trace` and the switches with the plugins' pane reads, the one call for pane writes
-and state, a SessionEnd put-back's read and write, and a poller start's slot read. A call with no
+and states, each state sent alone in a call of its own after it (a changed ◆'s recount), a
+SessionEnd put-back's read and write, and a poller start's slot read. A plugin's own reads, as
+review-gate's label read for a new reason, are not counted. A call with no
 state folder, or whose session id is no UUID, writes no line in any
 mode, and its fault is lost. So is the fault of a call whose `trace/` the store refuses, which
 the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin

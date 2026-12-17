@@ -88,7 +88,9 @@ have already been through.
 sub-reconcile`, the first `Stop` hook (#2112), at the turn boundary where the agent
 finishes: it sets `@cockpit_review = pending` when `tmux-review --delta` finds the
 pane's tree still differs from its review base, in the same tmux call as the turn's
-`done`. A `--delta` that cannot tell, or gives no answer within 4 s, leaves the mark
+`done`, and recounts `◆N` in a tmux call of its own after it, as two sums in one call pass the
+16384 bytes tmux's client takes. A `Stop` that hands a queued review over, one whose
+`@cockpit_review_spool` names a regular file and not a link, flags nothing. A `--delta` that cannot tell, or gives no answer within 4 s, leaves the mark
 and puts why in `@cockpit_review_err`, said once when it changes. A `Stop` paused on background work, a
 subagent, shell, monitor or workflow task still running, is no such boundary: the
 mark stays as it is until the `Stop` of the turn after the last of them wakes the
