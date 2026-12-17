@@ -78,6 +78,20 @@ timer.
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
 | `SessionEnd` | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
+`hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout,
+reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, shown nowhere) and 1
+on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
+client as `tmux-cockpit: cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
+
+- exit 3 from a binary that meets `TUI_MIN`: `exited 3; <TUI_ABI_MSG>`
+- an exit above 128 that `kill -l` names: `exited <rc>, signal <n> (SIG<NAME>): <first
+  stderr line>`
+- an exit 2 that `tui_stale` reads as an older board's: `exited 2; <TUI_BUILD_MSG>`
+- any other exit: `exited <rc>: <first stderr line>`, or `exited <rc>` with no stderr, its
+  control characters made spaces
+- a binary `tui_state` refuses: `exited <rc>; <tui_refusal line>`, with `--version` asked
+  once a run
+
 The verbs say a lib that fails to load through `hook_fault` (#2053). The `sub-*` verbs, `session`,
 `pre-tool`, `post-tool`, `needs-input`, `error` and `notify` say it for `lib/tui.sh` and
 `lib/hook.sh`, and a hook on its own pane for `lib/tui.sh`. The sweep says it for `lib/tui.sh`, and the sweep
