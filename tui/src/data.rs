@@ -3723,7 +3723,7 @@ mod tests {
         assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
-    /// Pins the limit docs/tui.md's COCKPIT_TMUX row states (#757 row 20).
+    /// Pins the limit docs/reference.md's COCKPIT_TMUX row states (#757 row 20).
     /// Delete or flip this test when a quoting syntax lands.
     #[test]
     fn known_limit_a_spaced_path_is_split_delete_when_quoting_lands() {
