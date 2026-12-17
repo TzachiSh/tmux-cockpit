@@ -2,7 +2,7 @@
 # tmux-cockpit. Load with:  run-shell '~/.tmux/plugins/tmux-cockpit/cockpit.tmux'
 # Draws the status line and pane borders (scripts/lib/statusbar.conf; off with
 # @cockpit_statusbar off), defaults the cockpit options, and binds every cockpit key.
-# Keys and options are documented in KEYS.md, docs/status-bar.md and the README.
+# Keys and options are documented in KEYS.md, docs/configuration.md and docs/status-bar.md.
 set -u
 
 # A failed cd must stop here, not bind every key to /scripts/...
@@ -93,10 +93,11 @@ tmux set-environment -gu TMUX_PANESTATE_DIR 2>/dev/null
 # $HOME as a regex, held in an option so no character in it can break the format.
 # Trailing slashes off: statusbar.conf matches it whole or followed by a / (#296). A HOME that
 # ends in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of
-# its command (#1908).
+# its command (#1908). A % is doubled: the bar and display -p run strftime over the pattern
+# after the HOME goes in, and a single % there is read as a time code (#2349).
 home=${HOME:-/nonexistent}
 while [ "$home" != / ] && [ "${home%/}" != "$home" ]; do home=${home%/}; done
-home_re=$(printf '%s' "$home" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
+home_re=$(printf '%s' "$home" | sed -e 's/[][\\.*^$+?(){}|]/\\&/g' -e 's/%/%%/g')
 tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 
 # --- status line and borders -----------------------------------------------------

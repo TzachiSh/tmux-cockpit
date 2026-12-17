@@ -281,89 +281,9 @@ and text selection away from you for as long as the board is open, and the board
 is a screen you hold for seconds. The panel captures the mouse only in tablet
 mode: see [The panel in tablet mode](#the-panel-in-tablet-mode).
 
-## Options
+## The panel's prompts and its eval rig
 
-Set these before the plugin's `run-shell` line, like every other cockpit option.
-
-| option | default | does |
-|--------|---------|------|
-| `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
-| `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
-| `@cockpit_board_return` | `on` | `off` makes `r` and `f` one-way: the board closes and stays closed, as before the return trip. Read by `scripts/cockpit-board` after each action |
-| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once (#1709) |
-| `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
-| `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
-| `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/` (#2119): `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A dispatched verb in a tmux pane, a sub verb or `session`, reads it with the plugin switches in one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119), `session` (#2112), `wake` (#2255) or `pane-state` (#2112): `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
-| `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
-| `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
-| `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`; any other word shows a message and binds `auto` |
-| `@cockpit_panel_effort` | `medium` | the panel's `claude -p --effort`: `low`, `medium`, `high`, `xhigh` or `max` (#623). Read by `scripts/cockpit-panel` at each open, so setting it needs no reload, and handed to the binary as `COCKPIT_PANEL_EFFORT`. It also picks how much a local Explain reads (#1666). Which levels a model takes depends on the model |
-| `@cockpit_md_view` | `on` | `cockpit-tui view` shows markdown rendered, and code and other text files numbered, and highlighted when the language is known (#365). With `off`, a clicked file and the file browser's `↵` go to the editor instead, for every file (the browser's with #408). Read by `scripts/tmux-open-path` at the click |
-| `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
-| `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
-| `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
-| `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
-| `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves (#1691, [Layout saves](#layout-saves-1691)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
-| `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
-
-The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
-on a 120-column terminal is an 84-column board, which is one tile column. The
-height is whatever `@cockpit_popup_height` gives, like every other cockpit
-popup.
-
-`@cockpit_board_wake` is how the state hooks wake the board: after a
-transition `agent-state` runs it with `run-shell -C`, in the tmux call it
-already makes, and each board pulls its next tick forward. See "Push wakeups".
-
-Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
-`@panestate_msg`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_title`,
-`@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
-`@panestate_rl` (the allowance `scripts/agent-context` writes),
-`@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
-could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
-`@cockpit_resume_dir` (the folder the session started in, which a layout save keeps), `@thm_*`.
-
-Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
-`@cockpit_folder`. The session hook verb (`hook session`) sets both from the payload's folder,
-and `workdir --set` from a folder set by hand, which `agent-state dir` gives it (#2118). The hook
-verb `sub-end` unsets them at `SessionEnd` and puts a recorded folder back by the same write
-(`data::set_workdir`, #2112), as [states-and-hooks.md](states-and-hooks.md#working-tree)
-describes.
-
-## Environment
-
-| variable | does |
-|----------|------|
-| `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout, except `layout restore`'s, which then goes nowhere |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037`. Each call waits up to 2 s (`TMUX_WAIT`, #2364): past that the client is killed with its process group and the call fails as for a server that is gone, and `COCKPIT_LOG` gets `tmux <command> did not answer in 2 s, killed`, the command's first word and no more of its argv. A write tmux took before the kill still lands, though its caller sees it fail |
-| `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value (#1089): a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
-| `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel` and `scripts/tm`'s accounts picker set it by `tui_log` (`scripts/lib/xdg.sh`): to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and `tui_log` makes its folder. With neither, each refuses to start the binary |
-| `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`); a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
-| `COCKPIT_READONLY` | any non-empty value: never write to a tmux server, the pid included. The panel wrapper then pastes and sends nothing and logs what it would have done |
-| `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
-| `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b` (#360), the one goto's `switch-client -c` moves. Empty, or holding a control character, is none: a bare `switch-client` |
-| `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier; the panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them (#2107), set it from `@cockpit_glyphs`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it (#293, #1969) |
-| `COCKPIT_CLAUDE` | the panel's `claude` binary. Unset is `claude` on `PATH` |
-| `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120 |
-| `COCKPIT_PANEL_MODEL` | forces the panel's model, over the rules and the model picked on screen |
-| `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
-| `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps (#1666): none at `low`, 0.15 USD and 90 s at `medium`, 0.50 USD and 300 s at `high` and up. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`; unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
-| `COCKPIT_PANEL_NOTE` | set by `scripts/cockpit-board` for `scripts/cockpit-panel`: the file the panel wrapper writes its last line to instead of a `display-message`, a failure starting with `✕`. Unset (`prefix f`), the message goes to the status line as before |
-| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label (#1407); anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log (#2136), as does one whose `label` exits 3, the agent list unread (#2116) |
-| `COCKPIT_PANEL_KEY` | set by `scripts/cockpit-panel` for the binary: the prefix key bound with the note `cockpit: panel`, read as the hidden-panel message reads it (#1121). The `?` list's `^Z` row names it: `hide; prefix <key> on this pane brings it back`. Unset, or a value that is not 1 to 16 bytes of printable ASCII without a space, gives `hide; the panel key on this pane brings it back`. The wrapper drops one from its own environment |
-| `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
-
-Each wrapper execs the binary by its path, never as `env`'s command: env reads a
-path that holds `=` as a setting (#1808). A launch whose verb can start a Claude
-Code process starts it with none of one Claude session's variables: the board, the
-panel, prefix i's info popup and tm's accounts picker ([Layout saves](tm.md#layout-saves)
-in tm.md says which and why, #2096, #2108). tm's sessions and saves pickers and its
-accounts start and add start none and leave them as they find them.
-
-`COCKPIT_READONLY=1` exists because a probe run once left a dead board pid
-(the wakeup before #224) on the owner's live server. Use it for screenshots and
-benchmarks.
+The options and environment variables are in [reference.md](reference.md).
 
 **The panel's prompts.** A file at
 `${XDG_CONFIG_HOME:-$HOME/.config}/tmux-cockpit/prompts/<name>.txt`, with
@@ -1154,7 +1074,9 @@ count, then the error and needs counts.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, the title, what the agent asks (`▲`) or is doing, and its
-age; an idle agent says `idle`. `◂` marks tmux's active pane. The selection is
+age. An idle agent says `idle`. An ended agent's state glyph is `◌` (`~` under
+`COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
+tmux's active pane. The selection is
 `▎` plus a band in the `sel` role (`@thm_sel`, `@thm_sel_light` on a light
 theme), its text in the value colour: dim on `sel` is only 3.4:1. Under
 `NO_COLOR` the band is reverse video, so the selection still shows.
@@ -1403,6 +1325,10 @@ ended agent, and the age, which an idle agent does not have. Then five rows:
   show reads `—`.
 - a blank row, then the rule `── live · N lines ──`.
 
+The pane shows as many screen rows as the board's height less ten: four for the
+top line, the frame and the footer, and six head rows. The worker captures that
+many.
+
 The rest is the pane's screen: its visible screen (`capture-pane -p -e` with
 no `-S`, so the blank rows below the cursor keep their places) and its cursor
 (`#{cursor_flag} #{cursor_y}`), read by one tmux command, so one fork. ANSI is
@@ -1528,7 +1454,10 @@ label, #1407); `review` writes
 none. `i` never leaves the board: it draws the info card in-process. A line that starts with
 `✕` reports a failure or a refusal and stays until the next key, which also
 does its job, except `esc`, which only dismisses it; the note ends with
-`· esc dismiss`. Any other note fades after 5 s.
+`· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
+`✓ cockpit: killed <label>`, the label read before the kill. An extra-action key
+pressed where it is not offered, or `a` on an agent it does not apply to, leaves
+a 2 s note.
 
 ```
  ✕ cockpit: the pane now runs bash, not claude; nothing sent · esc dismiss
@@ -1582,7 +1511,8 @@ whose hook counts none:
 
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
-plain `prefix w` opens on the same pane while it exists. Without one, or when
+plain `prefix w` opens on the same pane while it exists. A `--select %N` wins over
+the file. Without either, or when
 the pane is gone, the board opens on the first `▲`, else the client's pane,
 else the first tile. The file is written on every exit, created new beside it
 with `O_NOFOLLOW`, mode 0600, and renamed over it; `COCKPIT_READONLY` skips the
@@ -2473,6 +2403,9 @@ every view (no box types a control character, and no view binds it), reads as
 `[ hide ]` button like `^S` and `^T`. `^H` was not: many terminals send it for
 Backspace.
 
+Every panel footer shows `^Z hide`, just before the help key (`?` or `F1`), so a
+narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
+
 - **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
   Explain's questions, Answer, Error) with its selection and scroll, the draft
   and its cursor, the output type, the model, the explore toggle (dropped,
@@ -2551,426 +2484,6 @@ only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
 requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
 note.
-
-### Contract changes for tablet mode (for #61)
-
-- New option `@cockpit_panel_mode auto|pc|tablet`, read at load; the binding
-  passes it as `display-popup -e COCKPIT_PANEL_MODE=<mode>`.
-- New variable `COCKPIT_PANEL_MODE`; a value other than `auto`, `pc`, `tablet`
-  or empty is exit 2, a usage error.
-- `view::render()` returns `(total, room, Vec<Hit>)`: the hit map is new.
-- `view::too_small(area, tablet)` takes the mode: tablet mode's floor is
-  `TABLET_MIN_W` x `TABLET_MIN_H` (28x12), pc mode's stays 28x7.
-- `backend::init(paste, mouse)` takes a second flag; `backend::mouse()`,
-  `osc52()` and `copy()` are new. `restore()` turns the mouse off.
-- In tablet mode the panel writes `?1000h ?1006h` and reads mouse events; in
-  both modes `x` writes OSC 52 to the tty. The board is unchanged: no mouse.
-- Home has one more tile, `Tablet mode` / `PC mode`, before `Close`, so Close's
-  digit moves up by one (`4` to `5` on a Claude Code or shell pane).
-- `x` is a new key on Result, Steps and Answer.
-- `App::tap(t, now)` and `App::frame(now)` take the loop's clock in ms; a tap
-  within 300 ms of a new view is dropped. `view::mouse()` takes `now` too.
-
-### Contract changes for the return trip (for #61)
-
-- The CLI line: `cockpit-tui board [--select %N] [--note <file>]`, each at most
-  once; anything else is exit 2.
-- New state file `board.state`, its path, head and read rules (see
-  [The return trip](#the-return-trip)). Steps 3 and 4 append `fold` and
-  `filter` lines to version 1.
-- New option `@cockpit_board_return` (`on`); new variable `COCKPIT_PANEL_NOTE`,
-  between the two wrappers only.
-- The board's popup passes `-e COCKPIT_PANEL_MODE=<mode>` (the parked window
-  too) and its title is ` board `, without `#{session_name}`.
-- `scripts/cockpit-panel` from the board writes its outcome to the note file
-  instead of `display-message`; `prefix f` is unchanged.
-- `info` from the board no longer waits on a bare `read -r _` (a line): it
-  names its key, `any key: back to the board`, and takes one.
-- The board's note: 5 s for success, until a key for a `✕` line (D20); the 2 s
-  note on `a` is unchanged.
-- The board opens on D5's choice: `--select`, else `board.state`, else the
-  first `▲`, else the client's pane, else the first tile (it was always the
-  first tile).
-- `board::run` takes `&Opts`; `panel::xdg` is `pub(crate)` (gone since #1597, for
-  `store::xdg_dir`).
-
-### Contract changes for the list (for #61)
-
-- The default layout is the grouped list; the tiles move behind `v`, which
-  toggles them in both layouts. The tiles keep every other key.
-- In the list, `h` `l` `←` `→` fold and unfold instead of moving a column,
-  `1`-`9` are the agent rows on screen instead of absolute tiles, and `[` `]`
-  scroll without moving the selection a page. New keys: `space`, `-`, `=`,
-  `n`, `p`, `v`; `↵` on a header toggles its fold.
-- `board.state` version 1 holds optional `fold <session>` lines after `sel`.
-- The list's header line adds the session count and the error count; the
-  tiles' header is unchanged.
-- The list captures no pane: the worker skips `capture-pane` until `v`.
-  #284 changes this at 96 columns and over: see its contract below.
-- The `?` help is generated per layout; `board-help-{60,100,180}` are the
-  list's, and the tiles' is `board-help-tiles-100`.
-- Two marked seams for #228 in `board.rs`: `row_extra(&Pane, &Theme) ->
-  Vec<Span>`, extra cells on a list row (none today), and `info(&str) ->
-  Option<String>`, where `i` opens a view (today `info %N`).
-
-### Contract changes for find (for #61)
-
-- New list key `/` (`Act::Find`) opens the find field; it is in the footer as
-  `/ find` after `space fold` on an agent and after `n p sessions` on a header,
-  and in `?`, which gains an "in the find field" section.
-- `^C` closes the board from anywhere (`action` maps it to `Act::Quit`); the
-  `?` row reads `q esc ^C`.
-- `esc` on the list is a ladder (7.1): a `✕` note, the info overlay, the find
-  field, a kept filter, then the board. `board::{esc_step, EscStep}` hold it.
-- In the field every printable key is text, `q`, `?` and the `EXTRAS` keys
-  included; `esc` and `^C` replace `q`, `F1` replaces `?` (D14).
-  `board::{find_key, FindKey}` map the keys.
-- `board.state` version 1 holds an optional last line, `filter <text>`, read
-  strictly; `board::Saved` gains `filter: Option<String>`.
-- `board::Nav` gains `filter`, `field` and the methods `rows`, `fit`,
-  `filtering`, `open_find`, `clear_find`, `find_act`; `board::{find_match,
-  rows_with, state_word, find_hints}` are new. The open field takes two list
-  rows.
-- The tiles take no filter: `/` is list-only.
-- Goldens: new `board-find-{60,100,180}` and `board-find-none-{60,100}`. The
-  footer gains `/ find` in `board-list-{100,180}`, `board-folded-{100,180}`
-  and `board-extra-120`; the help's new `/` row, the find section and
-  `q esc ^C` move `board-help-{60,100,180}`, and `q esc ^C` moves
-  `board-help-tiles-100`.
-- Not built here: the 100/180 mockups' right pane (step 7, built in #284), the tablet chips
-  and `[ keep ]` `[ clear ]` (step 8), and the filter in the top line's right
-  end; the list's frame title carries it.
-
-### Contract changes for the board's extra actions (for #61)
-
-- New board keys `x` (`kill %N`, after a confirm) and `R` (`request %N`), from
-  the `EXTRAS` registry; new verbs `kill` and `request` on the action line.
-- New sidecar `$COCKPIT_ACTION.expect` (rules under [the action
-  file](#the-freeze)); `panel::action::{write_expect, expect_body, EXPECT_MAX}`
-  are new. For `kill` it holds the target's window id (`@N`), never the name.
-- The fleet read appends a 13th `list-panes -F` field, `#{window_id}`, kept in
-  `data::Pane::win`; a row with fewer than 13 fields is skipped (since #1374, one
-  short of any FIELDS field). `--json` and `--rows` do not carry it.
-  `board::{is_window_id, refused}` are new: a pane with no `@N` id gets a `✕`
-  note on `x` instead of a confirm.
-- `board::run` returns `Option<board::Exit>` (`line`, `expect`), not
-  `Option<String>`; `board::View` gains `confirm: Option<&Confirm>`;
-  `Act::Extra(char)` is new.
-- The confirm: `y n esc ? q ^C` only, `↵` off; a refresh holds the rows; a gone
-  target closes it with a `✕` note. The footer while it is open lists those
-  keys; on an agent the footer gains `x kill` and `R request` before `?`.
-- `scripts/cockpit-board` removes `$f.expect` before each run of the board.
-- Goldens: new `board-confirm-{60,100}`; the footer or the help moved in
-  `board-{80,80-scrolled,100,120,160,180}`, `board-ascii`, `board-nocolor`,
-  `board-nocolor-100`, `board-stale-100`, `board-list-{100,180}`,
-  `board-tiles-100` and `board-help-{60,100,180,tiles-100}`.
-
-### Contract changes for hide and resume (for #61)
-
-- New key `^Z` in every panel view: hide (see [Hiding the panel](#hiding-the-panel-278)).
-  Every footer but Busy, Confirm and an armed Answer gains `^Z hide` before
-  the help key, so a narrow footer drops it first; in tablet mode that is a
-  `[ hide ]` button. Every `?` list gains a `^Z` row.
-- `--last hidden` is new on `cockpit-tui panel %N --resume <state>`: it reads
-  a version 2 state file. `--last ok|failed:<why>` and version 1 are unchanged.
-- `panel::action::{Hidden, hide_body, write_hidden, read_hidden, HIDE_MAX,
-  HIDE_AGE}` and `App::{hide, unhide}` are new; `read_state` shares its file
-  checks with `read_hidden`.
-- `scripts/cockpit-panel` treats a `.state` with no action line as a hide,
-  keeps it under `tmux-cockpit/panel/` in the state directory, passes
-  `COCKPIT_PANEL_DROPPED`, and asks tmux for `#{pid}` once per run.
-- Goldens: the footer gained `^Z hide` in `panel-{home,error,error-long,input}-{40,60,80,120}`,
-  `panel-explain-ask-{60,80,120}`, `panel-{answer,question,result,steps,steps-resumed}-{80,120}`,
-  `panel-compose{,-count,-cursor,-empty}-120`, `panel-ascii-{home-40,home-80,answer-80,question-80,steps-80}`;
-  the button in `panel-tablet-{home,compose,steps}-{40,80}`; the key count in
-  `panel-help-{compose,steps}-{40,60,80,120}`. Home's `[ close ]` button moved
-  right by the new one; the suite's tap-close exit taps it at its new column.
-
-### Contract changes for removing request (for #61)
-
-- #288: the board's `R` key and the `request` verb are gone. `EXTRAS` holds `x`
-  (`kill`) alone; the footer on an agent ends `x kill   ? keys   q close`, and
-  `?` loses the `R` row. `prefix R` (reload) and the board's `r` are unchanged.
-- `scripts/cockpit-board` drops its `request)` arm: a `request %N` from an older
-  binary is logged as an unknown verb and ends the board. `tmux-review
-  --request`, the agent's own path (the cockpit-review skill), stays.
-- Goldens: the footer moved in `board-{100,120,160,180}`, `board-extra-120`,
-  `board-list-180`, `board-nocolor`, `board-nocolor-100`, `board-stale-100` and
-  `board-tiles-100`; the help in `board-help-{60,100,180,tiles-100}`.
-
-### Contract changes for ended agents, a pane kill and resume (for #61)
-
-- #301: `data::Pane` gains `ended: bool`, appended last: `@panestate` is set
-  but no process in the pane is an agent (`agentish` on the command and the
-  process tree, the test the fleet read already made). It is never set while
-  `@cockpit_agents_glob` is empty or unread, as a live `claude` cannot be told
-  from a shell then. `data::ended(raw, live, glob_known)` is new. Nothing is
-  written to tmux for it; `--json` and `--rows` do not carry it.
-- An ended row draws dimmed (name and text in the dim role plus `DIM`, off the
-  selection band), `◌` (ascii `~`) for its glyph and `ended` for its text, never
-  `▲`. It is out of "needs you", the hot band, a fold's kept rows, `u`, the
-  open selection and `a answer`; it sorts after the live rows of its group,
-  and a header counts it under `◌`. Find reads `ended` as its state word. The
-  tiles draw it the same way. `tm --needs` already skipped it: the sessions
-  view believes `@panestate` only on a pane whose command is an agent.
-- The fleet read evaluates `agentish` for every row now, not only for rows
-  with no `@panestate`, so the first fetch on a thread also reads
-  `@cockpit_agents_glob` (one `show-option`, once per thread once tmux answers
-  it). A read that fails keeps nothing: the log says so once, and the next row
-  or fetch reads again. A row reads the list once, and while it is unread the
-  row keeps no tree verdict and is not ended.
-- A pane with `@panestate` whose command is no agent is looked up in the
-  process tree, which is one `ps -axww` for the fetch. Every ended row is such a
-  pane, so the verdict is kept per (pane id, `#{pane_pid}`, command) for
-  `GIT_TTL` (10 s): an ended row costs one `ps` per 10 s, not one per tick. A
-  new command or process in the pane asks again at once; an agent that exits
-  under an unchanged foreground (an editor) reads ended up to 10 s late. A pane
-  with no `@panestate` keeps the uncached tree test it had.
-- When a pane's `ended` turns, `tui.log` gets one line,
-  `fleet ended-flip pane=%N ended=true|false live_by=command|tree|none cmd=… pid=…`,
-  naming what found the agent, so a false "ended" can be traced.
-- `x` kills the pane, not the window: the confirm reads `kill pane
-  <sess:idx> · <title>?` (its label, #1407), `.expect` is `%N @W`, and the wrapper runs
-  `kill-pane` inside the `if-shell -F` that checks the window id. Its `✓` note
-  is `killed <sess:idx> · <title>`, the label read before the kill, and its `✕` notes
-  name the pane the same way, the window ids left to the log (#1407). An older binary's
-  bare `@W` is
-  refused, and an older wrapper refuses this binary's `%N @W`, so neither skew
-  kills more or less than its confirm said.
-- New key `o` → verb `resume`, no confirm, `.expect` the session id; offered
-  only on an ended agent whose `@cockpit_session` is a lowercase UUID
-  (`board::{resumable, is_session_id}`). Pressed elsewhere it leaves a 2 s note.
-  `Extra` gains `offered` and `not_here`; `board::hints_on` lists the extras
-  one agent is offered, and `board::hints` is it on a live agent.
-- `scripts/cockpit-board` gains `resume)`: it splits the target's window with the line
-  that `cockpit-tui resume command <id> <folder> <pane>` prints for the target's
-  `@cockpit_resume_dir`, the folder its session started in, and the target (#1691, #1796,
-  [Resume rules](#resume-rules-1691)). The line enters that folder, then execs
-  `claude --resume '<id>'` under the account the session ran under (#1746). It runs `exec`
-  twice, so a default shell that forks, such as dash, does not stay the pane's process (#895).
-  The directory goes through `fesc`, as `-c`
-  expands formats. `fesc` also escapes a trailing `;`, which tmux would read as the end of
-  the command (#1795). Then the new pane is selected and the board ends. It
-  refuses with a `✕` note a pane that is gone, an id that is not
-  a lowercase UUID, an id the pane no longer holds, a pane with no
-  `@cockpit_resume_dir` (`✕ cockpit: not resumed: <label> has no folder its session
-  started in`), a start folder that is gone or can't be entered (#1796), or an account
-  that `command` refuses (`✕ cockpit: not resumed: <label>: account unknown`, #1746); and a
-  second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
-  any pane, the target included, holds the id and runs Claude Code: its command is
-  `claude` while `@cockpit_agents_glob` names it or its hooks mark it (`@panestate`,
-  #2050), or a version-shaped name (#2039). SessionStart and idle clear `@panestate`, so a
-  claude the list names counts without it. The wrapper asks `cockpit-tui resume running` at
-  the key, so a stale board cannot skip it ([Resume rules](#resume-rules-1691)).
-  An ended pane holding it does not block, nor does one where another agent, such as
-  codex, runs now. The binary reads each pane's command and `@panestate`, not the process
-  tree the board reads: a live claude under a foreground editor is not seen there, nor is
-  a claude off the list whose `@panestate` was cleared.
-- The `?` legend gains `◌ ended: its agent is gone`.
-- Goldens: the confirm's question in `board-confirm-{60,100}`; the `x` and `o`
-  rows and the legend in `board-help-{60,100,180,tiles-100}`. No list or tile
-  golden moved: their fixtures hold no ended agent, and a live agent's footer
-  is unchanged.
-
-### Contract changes for the right pane (#284, for #61)
-
-- Design step 7's right pane is built; its docked panel (D10) is not.
-- At 96 columns and over, the list draws [the right pane](#the-right-pane);
-  under 96, nothing changes on screen.
-- The list captures again: the selected agent's pane only, one capture per
-  fetch, `board::pane_rows(area)` rows (the board's height less ten), through
-  `data::preview` and its 64 KB cap. `board::Want` gains `pick: Option<String>`
-  and is public, with `board::captures(&[Pane], ok, &Want)`, the worker's
-  choice of what to capture. A pane that went, a header, or a board under 96
-  columns captures nothing.
-- `board::{SPLIT_W, list_w, pane_rows, captures, pick_of, repick, shown,
-  forget, read_gate}` are new (`read_gate`: the redraw gate knows whether the
-  pick's first capture has come, so a blank one still replaces `reading`): the last four are the key loop's pick, asked for once per
-  new selection, the screens of other agents forgotten on a new pick.
-- `data::preview` drops OSC sequences and starts a capped capture at a line.
-- The pane's capture is `data::screen(id, rows)`: `capture-pane -p -e` with no
-  `-S` and no `-J`, then `display-message` for the cursor, in one tmux call.
-  `data::{view, split_cursor}` are its pure halves. The tiles keep `preview`. `View` is unchanged:
-  a `pvs` with no entry for the selection is "not read yet", as in the tiles.
-- Goldens: new `board-preview-{100,180}`, from the 100/180 mockups. Moved, the
-  right pane now beside the list: `board-list-{100,180}`,
-  `board-folded-{100,180}`, `board-find-{100,180}`, `board-find-none-100`,
-  `board-confirm-100`, `board-extra-120` and `board-subs-100`. No golden under
-  96 columns moved, and no tiles golden.
-- Six tests that read a full-width list row at 100 columns read it at 95: the
-  three that find the ended row through `list_line` in `board.rs`, and in
-  `board_subs.rs` the badge (now `the_badge_on_the_row_at_40_60_and_95`), the
-  narrowing tree line and the token check in `subagent_goldens`.
-
-### Contract changes for the shared highlighter (for #61)
-
-- #283: `panel::highlight` moves to a top-level `highlight` module, unchanged,
-  so the markdown viewer can colour code without reaching into the panel. The
-  module table gains its row; `panel` loses the mention.
-- `highlight::{split, Part, Fence}` are new: lines in, prose ranges and fenced
-  blocks out (tag, opener line, body range, closer line or `None` for a fence
-  left open). `highlight::fenced` is built on it, and so are the reply
-  parser's `unfence` and `code_fence` go through `highlight::wrapper`, on the
-  same opener and closer lines: a reply is wrapped when its first line opens
-  a fence and its last line closes it, every tagged opener between them
-  paired with a bare closer first.
-- That moves three edges of the wrapper rule, which used to want a tag of
-  letters only, exactly three backticks and a reply that merely starts and
-  ends with them: a tag such as `python3`, `text,ignore` or ` text` and a
-  four-backtick fence now wrap a reply, as do an indented, a CRLF and a
-  longer closing fence; and two blocks with prose between them are no longer
-  read as one block around the prose. A wrapper holding a paired inner block
-  of the same length is unwrapped as before, and a fence with nothing inside
-  still wraps nothing.
-- `highlight::block(tag, body)` is new: a block body lexed by its tag, with
-  the bare-fence `$ ` rule. `highlight::tag(info)` is public: the tag in an
-  opener's info string.
-
-### Contract changes for the markdown viewer (for #61)
-
-- #283: a new screen, `cockpit-tui view [--line N] [--] <file>`, and a new
-  module, `mdview` (with `mdview::render`). It exits 0, printing `edit <line>`
-  on stdout after `e` and nothing after a close, and 2 for a bad argument or
-  no terminal. A binary from before it says `unknown screen view`, which
-  `tui_stale` already reads as stale.
-- A new dependency, `pulldown-cmark =0.13.4` with default features off, which
-  brings `unicase` 2.10.0; `bitflags` and `memchr` were in the tree. The
-  release binary grows from 1,727,536 to 2,100,968 bytes, about 320 KB of it
-  the parser.
-- New option `@cockpit_md_view` (`on`). `scripts/tmux-open-path` gains
-  `md_view` and its call at the top of `open_one`, and a `--view <pane>
-  <file> <line>` re-entry for the viewer's popup. The popup's `-T` title is
-  the name with control and bidi characters dropped, then `fesc`. With no
-  client on the pane's session the editor opens instead, decided before the
-  popup: once open, its status is its command's, and a detach is 129.
-- `panel::view::role_style` is `pub(crate)`: the viewer colours code with the
-  panel's roles.
-- Goldens: new `view-{40,80,120}`, `view-ascii-80`, `view-nocolor-80`,
-  `view-find-80`, `view-note-60`, `view-help-60`, `view-empty-60` and
-  `view-floor`. No other golden moved.
-
-### Contract changes for the store (for #61)
-
-- #1020: a new module, `store`, and `pub mod store;` in `lib.rs`. Nothing
-  calls it and no schema is read at run time: it lays the interface for a
-  later storage change (contracts/README.md), and the backend is not chosen.
-- `Store` has three methods: `get(&Key) -> Option<(Value, Revision)>`,
-  `put_if_revision(&Key, &Value, Option<Revision>) -> Result<Revision,
-  PutError>`, where `None` creates only, and `watch(&Key) -> Watch`. Values are
-  `serde_json::Value`, already a dependency: the schemas describe JSON, so no
-  caller parses bytes, and a NATS backend serialises at its edge.
-  `PutError` is `Conflict { current }`, `Busy` (the lock wait ran out),
-  `TooLarge` or `Io { path, error }`, which names the file it failed on. #1712
-  adds `Refused(why)`: the store's folder could not be made, or is a link,
-  another user's or open to others (`store::own_leaf`).
-- `LocalStore` keeps one file per key under `$XDG_STATE_HOME/tmux-cockpit/store`
-  (folder 0700): `cockpit-store 1`, `rev <n>`, the value as one line of JSON.
-  A put takes `<key>~lock` with `LOCK_NB` retries for up to a second, checks
-  the revision, records the new one in the lock (so a key that reads as no
-  value never gets an old revision back), writes `<key>~tmp` (`O_EXCL`,
-  `O_NOFOLLOW`, 0600), fsyncs it and renames it over the key. A read takes a
-  regular file of at most 64 KiB, opened `O_NOFOLLOW | O_NONBLOCK`. Anything
-  else reads as no value.
-- No new dependency, no `Cargo.toml` change.
-
-### Contract changes for an interrupted turn (#1330 A3, for #61)
-
-- `data::Pane` keeps its fields. Only the value of `state` changes, to the
-  unknown state (`""` in `--json`, the idle glyph in `--rows`, `○ idle` on the
-  board), for a pane whose `@panestate` is `running`, that is bound to no job,
-  and whose transcript's newest turn row is the interrupt marker
-  (`[Request interrupted by user`). That pane is not running: Esc fires no hook
-  (#1332), so nothing took `running` away. `""` is a value `--json` already
-  allows. Nothing is written to tmux and `@panestate` is untouched.
-- The fold that reads the transcript tells an interrupt apart from `end_turn`
-  (`fold::Over`), and the facts carry it as `interrupted`. A newer prompt,
-  assistant row or tool_result clears it, and so does a harness row that starts
-  a turn though it is not what the human asked: a `<task-notification>` or a
-  message from another session (`transcript::starts_turn`, #1333). A local
-  command, shell mode, a caveat, or an attachment or system row leaves it.
-  Needs-input, error and done from the hooks are never overridden.
-- Known gap: Enter after an interrupt sets `running` before Claude Code writes
-  the prompt row, so the pane reads idle for that moment, bounded by the
-  transcript's write lag plus the board's 1 s tick. The tui test
-  `a_prompt_not_yet_written_after_an_interrupt_reads_idle_until_its_row_lands`
-  pins it, so the mod's turn start (#1330 T5) shows up there.
-
-### Contract changes for model and context (#1330 A2, for #61)
-
-- `data::Pane` gains `model: String` and `ctx: Option<u64>`, from the newest
-  main-thread assistant row with usage, in the fold pass that already reads the
-  tail. `ctx` is input plus cache_read plus cache_creation tokens, never output.
-  A row whose sum is 0 and a sidechain row are skipped, and a newer prompt
-  leaves both as they were. `model` is the word after `claude-` when it is all
-  a-z (`opus`), else the raw id with control and bidi characters dropped.
-- `--json` and `--rows` are unchanged: both are built key by key and carry
-  neither field. FIELDS is untouched, so `@panestate_ctx` is not read and the
-  card shows no percentage.
-- The tile's bottom border shows ` opus · 84k `, right-aligned: the model cut
-  at 12 columns, the context floored to thousands and raw under 1000. Nothing
-  shows without usage, and a line that does not fit is left out whole.
-
-### Contract changes for hooks (#1620, for #61)
-
-- A new module, `hook`, and a subcommand for scripts, `cockpit-tui hook`. It is not in the
-  usage line, as `git-flags` and `diffstat` are not.
-- `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
-  `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
-- `cockpit-tui hook --abi <N> <verb>` is the call the thin entry in `scripts/` makes for each
-  verb that moved here (epic #1618). Its exits are 0, 1, 3 or 4, never 2: Claude Code reads a
-  hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
-  `--abi`'s number. Another N, or a verb the binary does not have, exits 3, and a nested
-  claude's hook exits 4 (#1992).
-- The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
-  `TUI_ABI_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
-  ABI. It names `make tui` alone (#1949). Unpinned, tui-fetch keeps a binary that meets
-  `TUI_MIN`, whatever ABI it answers, so the fix is a build from this tree.
-- `install.sh --check` asks the same through `hook_abi_ok`, and fails its cockpit-tui row on
-  such a binary, with `TUI_ABI_MSG` as the fix (#1944).
-- `--json` and `--rows` are unchanged.
-
-### Contract changes for the subagent hooks (#1621, for #61)
-
-- The hook ABI is 2. `cockpit-tui hook --abi 2 <verb>` runs one of agent-state's six subagent
-  verbs, `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile`,
-  on the hook's payload, and writes the subagent log and its `.live` file
-  (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each prints
-  nothing on stdout and exits 0 whatever the payload, but for one whose `hook_event_name`
-  names another event. That one writes nothing and exits 1 with both names on stderr (#2119).
-  So does a call in a tmux pane whose read of `@cockpit_trace` and the plugin switches fails, or
-  names no mode or no switch (the hook trace's section below), and since #2112 a call whose clock
-  is before 1970.
-- `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
-  docs/review.md), and every list nobody has written in 7 days, when `writes/` is a private
-  folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
-  reader.
-- The payload is stdin up to the close of its one JSON value, on one line or pretty-printed over
-  several, 256 KB at most, as much of it as arrives within 2 s (#2340), but for a Stop's, which
-  has no byte bound and 10 s (`input::bounds`, #310, #743). Bytes after the value are dropped, and
-  only a value still open at 256 KB is cut. It is read as JSON, member by member, so
-  the members before a cut are read.
-- `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
-  `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
-  row (#1946).
-- `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
-  claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
-  shown on the hook's client on each call in tmux, and nowhere outside tmux.
-  From a binary that meets `TUI_MIN`, exit 3 gets `TUI_ABI_MSG`. An exit above 128 that
-  `kill -l` names is a death by that signal, shown with the signal's number and name and the
-  first line of stderr when there is one, as `exited 134, signal 6 (SIGABRT): <line>` (#2120).
-  An exit 2 that `tui_stale` reads as an older board's gets `TUI_BUILD_MSG`, `make tui`
-  (#1987). Every other exit, exit 1 the verb's own failure among them, is shown with that line
-  and no advice, as `exited 101: <line>`, or as `exited 2` when there is no stderr (#1986,
-  #2124). That line has its control characters made spaces. Every exit from a binary
-  `tui_state` refuses gets `tui_refusal`'s line (#1949, #2099): `cockpit-tui is older than the
-  plugin` below `TUI_MIN`, since tui-fetch replaces that binary,
-  `no cockpit-tui runs at <path>` for one that is missing or will not run,
-  `cockpit-tui at <path> did not answer --version within 2 s` for one that gives no answer
-  (#2152), and `no timeout on PATH, so cockpit-tui at <path> was not asked --version` with no
-  `timeout` on PATH (#2154). Its checks read `tui_state`, the answer kept for the run, so a
-  refusal asks `--version` once (#2155).
-- `--json` and `--rows` are unchanged.
 
 ### Contract changes for `accounts token` (#1817, for #61)
 
@@ -4030,10 +3543,15 @@ whose transcript says nothing draws `○ idle`, with no age: unknown is never
 drawn as done or running.
 
 **An agent Esc stopped (#1330 A3):** `@panestate` says running, since Esc fires
-no hook (#1332), but the transcript's newest turn row is the interrupt marker.
+no hook (#1332), but the transcript's newest turn row is the interrupt marker, a user
+row whose text starts `[Request interrupted by user`.
 The board draws it `○ idle` as well, and `--json` and `--rows` say the same. A
 newer prompt, assistant row, tool_result or `<task-notification>` in the
-transcript makes it running again; a local command or shell mode does not.
+transcript makes it running again, and so does a message from another Claude
+session. A caveat, an attachment, a system row, a local command or shell mode
+does not. Enter after an interrupt sets `running` before Claude Code writes the
+prompt row, so the pane reads idle until that row lands: at most the transcript's
+write lag plus the board's 1 s tick.
 Needs-input, error and done stay the hooks', and so does the state of a pane
 bound to a background job (#448).
 
@@ -4162,6 +3680,28 @@ subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>
 
 Derives `Default, Clone, Hash, PartialEq`. The durations are `u64` and not
 `Duration` because of `Hash`.
+
+**`ended`:** the hooks marked the pane (`@panestate` is set) but no process in it
+is an agent. It is never ended while the agent list (`@cockpit_agents_glob`) is
+empty or unread, since a live claude then cannot be told from a shell. Nothing is
+written to tmux for it, and `--json` and `--rows` do not carry it. For a marked
+pane whose command is not an agent the fleet read asks the process tree, one `ps`
+a fetch, and keeps the verdict per pane id, pane pid and command for 10 s. A new
+command or process asks again at once, so an agent that exits under an unchanged
+foreground, such as an editor, reads ended up to 10 s late. When the flag flips,
+tui.log gets one line, `fleet ended-flip pane=%N ended=true|false
+live_by=command|tree|none cmd=... pid=...`. An ended agent sorts after the live
+agents of its group and never counts as needing you: the needs count, `u`, the hot
+band, a fold's kept rows and the error count all skip it. A group header counts it
+under `◌`, last, and find reads its state word as `ended`.
+
+**`model` and `ctx`:** from the newest main-thread assistant row with usage.
+`ctx` is input plus cache_read plus cache_creation tokens, never output. A row
+whose sum is 0 and a sidechain row are skipped. `model` is the word after
+`claude-` when it is all a-z (`opus`), else the raw id with control and bidi
+characters dropped, cut at 64 characters. The tile's border cuts the model at 12
+columns and floors the context to thousands, raw under 1000. Nothing shows without
+usage, and a line that does not fit is left out whole.
 
 **`asked` and `asked_since` (#337):** the newest human prompt of the session and its
 age. The reader finds it in the last 256 KB of the transcript. A turn that writes
@@ -4574,8 +4114,8 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
 ## Contracts
 
 The data contract (`Pane`, `--json`, `--rows`, the action file, exit codes) is
-[the freeze](#the-freeze) above; the options and variables are in
-[Options](#options) and [Environment](#environment).
+[the freeze](#the-freeze) above. The options and variables are in
+[reference.md](reference.md).
 
 ### Modules
 
@@ -5290,10 +4830,12 @@ the branch when HEAD is detached.
 
 A folder in a repo whose git dir or common dir, as `rev-parse` printed them, does
 not resolve reads `unresolved` (#2094), as after a worktree removed between the
-two reads. Which repo it is in, and whether it is a linked worktree, are then not
-known, so the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and
-no diff scan runs for it. The next read of the folder, within 10 s, or later for
-a slow repo (below), looks again.
+two reads. So does a folder whose `rev-parse` answer is not one of the two
+shapes the board can read, as when a printed path holds a newline (#2328).
+Which repo it is in, and whether it is a linked worktree, are then not known, so
+the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
+diff scan runs for it. The next read of the folder, within 10 s, or later for a
+slow repo (below), looks again.
 
 One slow repo holds up no read (#2363). A folder's scan has two steps: one
 `git rev-parse`, which finds its repo and branch, then the diff scan, which
@@ -6014,11 +5556,14 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
   window name and every folder go through `fesc`: a window named `#Sales` would come back as
   `ales`, and a `#(…)` in a name would run. `fesc` also escapes a trailing `;`, which tmux
-  would read as the end of the command (#1795). A `new-session` tmux refuses is followed by a
-  read of the server (#2429): when the session is there then, as when tmux-continuum made it
-  during the restore, its windows are matched as a live session's are and added with
-  `new-window`, and else its panes fail with tmux's words. When that read fails or leaves rows
-  out, a pane's line adds the read's error to tmux's words.
+  would read as the end of the command (#1795). A `new-session` or `new-window` tmux refuses
+  is followed by a read of the server (#2429, #2431): when the session is there then, as when
+  tmux-continuum made it, or a window at the planned index, during the restore, its windows are
+  matched as a live session's are, each window this restore made at the index it was made at.
+  The refused window is tried again once, and only when the read changed its fate: it is there
+  now, or is added at another index or into the session that is there now. Else its panes fail
+  with tmux's words. When that read fails or leaves rows out, a pane's line adds the read's error
+  to tmux's words.
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or
@@ -6136,7 +5681,9 @@ the board's `L` in the board's own popup.
   `tmux-resurrect is loaded · drop it and tmux-continuum from tmux.conf`. That is the short
   form of the advice the doctor and `tm -r` give in full, the script's `RESURRECT_FIX`: the
   header is one row, and each line fits it whole at 80 columns. The rule stays in the script;
-  the launcher passes its answer.
+  the launcher passes its answer. A window named by hand that tmux-continuum makes at another
+  index during a restore is made twice: no write of the restore fails, so it does not read the
+  server again (#2431).
 - **Exit codes.** 0 with the action written, 1 cancelled, 2 a bad argument, no terminal or
   saves that cannot be listed, 3 an action that could not be written.
 
@@ -6218,7 +5765,8 @@ ends in that turn keeps `key` whatever its status, and closes on a key: tmux 3.8
 that acts on a dead pane when `remain-on-exit` changes.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
-it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
+it. When the session runs in some pane, the note is `✕ cockpit: <first 8 of the id> is
+already running in <label>`. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
 the id> is running, see <log>`. It asks `command <id> <folder> <pane>` for the split. When
 that refuses, the note is its line after the pane's label, such as `✕ cockpit: not resumed:
 <label>: account unknown` (#1746). With no line, or usage from an older cockpit-tui, it

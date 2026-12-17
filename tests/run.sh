@@ -5089,6 +5089,17 @@ mkdir -p "$HBD/s;/b" "$HBD/s/b"
 reload_on "$HB" "HOME='$HBD/s;' '$DIR/cockpit.tmux'"
 hbr="#1908: a HOME that ends in ;: its subfolder shows ~, and the sibling without the ; does not"
 loaded_on "$HB" "$hbr" && is "$hbr" "~/b|$HBD/s/b" "$(hb_path semi)|$(hb_path plain)"
+# #2349: a HOME that holds %. display -p and the bar run strftime over the pattern after
+# @cockpit_home_re goes in, so a % kept single was read as a time code and the whole path showed.
+mkdir -p "$HBD/%ghl/sub" "$HBD/p%%q/sub"
+"$TMUX_REAL" -L "$HB" new-window -d -n pct -c "$HBD/%ghl/sub" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HB" new-window -d -n pct2 -c "$HBD/p%%q/sub" >/dev/null 2>&1
+reload_on "$HB" "HOME='$HBD/%ghl' '$DIR/cockpit.tmux'"
+hbr="#2349: a HOME in a folder named %ghl shows its subfolder as ~/sub"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/sub" "$(hb_path pct)"
+reload_on "$HB" "HOME='$HBD/p%%q' '$DIR/cockpit.tmux'"
+hbr="#2349: a HOME that holds %% shows its subfolder as ~/sub"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/sub" "$(hb_path pct2)"
 unset -f hb_path
 "$TMUX_REAL" -L "$HB" kill-server >/dev/null 2>&1
 rm -rf "$HBD"
@@ -10852,6 +10863,33 @@ is "dmsg puts -- before a text that starts with -, and only there" \
    "$(. "$DIR/scripts/lib/fmt.sh"
       tmux() { printf '[%s]' "$@"; }
       for dm_f in '-x foo' ' -x' 'x'; do dmsg "$dm_f"; printf '|'; done)"
+# #2395: hook_fault's display-message waits at most FAULT_BOUND seconds. A stand-in tmux first on
+# PATH that logs its words and sleeps 10 s stands for a server that does not answer: timeout ends
+# the call by the bound (124), where the unbounded call waited the 10 s. Under 4 s, in whole
+# seconds, pins the bound at 2: a bound of 4 or more reds it. With no timeout on PATH,
+# bound runs nothing and gives 125: hook_fault asks tmux nothing and returns at once, as the load
+# hint names the missing timeout (#2154).
+dm_h=$(mktmpd)
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "${0%/*}/asked"' 'exec sleep 10' > "$dm_h/tmux"
+chmod +x "$dm_h/tmux"
+dm_t0=$(date +%s)
+dm_o=$(timeout 20 env PATH="$dm_h:$PATH" TMUX=/zz/default,1,0 "$BASH" -c \
+    '. "$1/scripts/lib/fmt.sh" && hook_fault stuck; echo "rc=$?"' _ "$DIR")
+dm_t=$(($(date +%s) - dm_t0))
+is "#2395: hook_fault on a server that does not answer ends by its bound, its words whole" \
+   "rc=124|display-message -d 0 -l tmux-cockpit: stuck|yes" \
+   "$dm_o|$(cat "$dm_h/asked" 2>/dev/null)|$(
+        [ "$dm_t" -lt 4 ] && echo yes || echo "no, $dm_t s")"
+rm -f "$dm_h/asked"
+dm_t0=$(date +%s)
+dm_o=$(timeout 20 env PATH="$dm_h" TMUX=/zz/default,1,0 "$BASH" -c \
+    '. "$1/scripts/lib/fmt.sh" && hook_fault stuck; echo "rc=$?"' _ "$DIR")
+dm_t=$(($(date +%s) - dm_t0))
+is "#2395: with no timeout on PATH, hook_fault asks tmux nothing and returns at once" \
+   "rc=125|0|yes" \
+   "$dm_o|$(cat "$dm_h/asked" 2>/dev/null | wc -l | tr -d ' ')|$(
+        [ "$dm_t" -lt 3 ] && echo yes || echo "no, $dm_t s")"
+rm -rf "$dm_h"; unset dm_h dm_o dm_t dm_t0
 # cockpit_noted_key (#1124) puts the name into a tmux format, so it takes [a-z0-9-] only
 # and checks it before tmux is asked. Rows: <arguments>|<rc, what it says, each tmux call>.
 while IFS='|' read -r dm_f dm_w; do
@@ -21908,14 +21946,15 @@ fi
 
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
-# every @cockpit_* / COCKPIT_* name in docs/tui.md is one some code answers to.
+# every @cockpit_* / COCKPIT_* name in docs/tui.md and docs/reference.md is one some
+# code answers to.
 # The freeze (#61 workflow §3) is agreed before the code lands, so its names are
 # allowed early -- each is listed with the lane that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 @cockpit_board_window:L6 @cockpit_tui_fetch:L6 COCKPIT_ACTION:L0 COCKPIT_TMUX:L0 COCKPIT_LOG:L0 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
-if [ ! -f "$DIR/docs/tui.md" ]; then
-    bad "docs/tui.md exists" "a file" "missing"
+if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/reference.md" ]; then
+    bad "docs/tui.md and docs/reference.md exist" "two files" "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -21923,13 +21962,15 @@ else
         case " $TUI_FROZEN " in *" $n:"*) continue ;; esac
         grep -rqF -- "$n" "$DIR/cockpit.tmux" "$DIR"/scripts/* "$DIR"/tui/src/* 2>/dev/null \
             || tui_unknown="$tui_unknown $n"
-    done <<< "$(grep -oE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" | sort -u)"
-    is "every option and env name in docs/tui.md is real or frozen" "" "$tui_unknown"
+    done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
+        "$DIR/docs/reference.md" | sort -u)"
+    is "every option and env name in docs/tui.md and docs/reference.md is real or frozen" "" \
+       "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
-    case "$(cat "$DIR/docs/tui.md")" in
-        *COCKPIT_ACTION*) ok "docs/tui.md documents the action file" ;;
-        *) bad "docs/tui.md documents the action file" "COCKPIT_ACTION" "absent" ;;
+    case "$(cat "$DIR/docs/reference.md")" in
+        *COCKPIT_ACTION*) ok "docs/reference.md documents the action file" ;;
+        *) bad "docs/reference.md documents the action file" "COCKPIT_ACTION" "absent" ;;
     esac
 fi
 

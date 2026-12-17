@@ -6,9 +6,9 @@
 state glyph, what the agent is doing and how long it has been doing it. The
 sessions holding a blocked agent sort first, and a folded session still shows
 its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
-`↵` jumps to the agent you are on and closes the board. `/` narrows the list
-as you type, over the session, window, title, state word and last line; `↵`
-keeps the filter and `esc` clears it.
+`↵` jumps to the agent you are on and closes the board. The popup's title is
+` board `. `/` narrows the list as you type, over the session, window, title,
+state word and last line; `↵` keeps the filter and `esc` clears it.
 
 See [the board screen](tui.md#the-board) for what it looks like.
 
@@ -145,8 +145,9 @@ Any other value is `medium`.
 
 It needs the `cockpit-tui` binary, like the board. The binary never writes to
 the pane: it leaves `paste %N` or `send %N` and the text in the action files,
-and `scripts/cockpit-panel` does the paste and says what it did. Options,
-variables and the action file are in [docs/tui.md](tui.md).
+and `scripts/cockpit-panel` does the paste and says what it did. Options and
+variables are in [docs/reference.md](reference.md), and the action file in
+[docs/tui.md](tui.md#the-freeze).
 
 `x` on a result, a step or an answer copies it to the clipboard with OSC 52
 and says `sent N chars to the clipboard`. Inside tmux that needs

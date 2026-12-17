@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Sourced, never run. Builtins only, bash 3.2 safe: hook.sh loads it too.
+# shellcheck source=bound.sh
+. "${BASH_SOURCE[0]%/*}/bound.sh" || return 1   # hook_fault's bound (#2395)
 
 # tmux expands #{...} and #(...) in a session name, a start directory, a
 # display-message text, a run-shell command and a -T title, and #(cmd) runs
@@ -73,12 +75,15 @@ gesc() {
 # other text gets none, so the command stays as it was. A text that ends in ; goes through
 # cockpit_key_arg: tmux reads an argument that ends in ; as the end of its command, and the
 # text lost that ; (#1908). The text's trailing newlines are dropped, as $(...) drops them.
-dmsg() {                      # [display-message flags...] <text>
+# --bound <secs> first runs the call under lib/bound.sh's bound, as hook_fault does (#2395).
+dmsg() {                      # [--bound <secs>] [display-message flags...] <text>
+  local b='' t
+  case ${1:-} in --bound) b=$2; shift 2 ;; esac
   [ $# -ge 1 ] || { echo 'dmsg: no text to show' >&2; return 2; }
-  local t; t=$(cockpit_key_arg "${!#}")
+  t=$(cockpit_key_arg "${!#}")
   set -- "${@:1:$#-1}" -l
   case $t in -*) set -- "$@" -- ;; esac
-  tmux display-message "$@" "${t//#/##}"
+  ${b:+bound} ${b:+"$b"} tmux display-message "$@" "${t//#/##}"
 }
 
 # A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
@@ -91,10 +96,18 @@ dmsg() {                      # [display-message flags...] <text>
 # server's client. Claude Code shows no stderr of a hook that exits 0 ("Exit code 0" in
 # https://code.claude.com/docs/en/hooks), and a second display would be a second path. Under the
 # env scrub TMUX stays: lib/hook.sh's scrub_state reads the server through it (#1622).
+# The call waits at most FAULT_BOUND seconds (#2395): on a server that does not answer, the
+# hook's fault is one more call to it, after cockpit-tui's own calls gave up there.
 hook_fault() {                # <text>
   [ -n "${TMUX:-}" ] || return 0
-  dmsg -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
+  dmsg --bound "$FAULT_BOUND" -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
 }
+
+# hook_fault's bound in seconds: cockpit-tui's TMUX_WAIT (data::TMUX_WAIT in tui/src/data.rs,
+# #2364), so a stuck server costs a hook's fault no more than it costs the hook's own calls. With
+# no timeout on PATH, bound runs nothing and the fault is not shown: the load hint already names
+# the missing timeout (#2154).
+FAULT_BOUND=2
 
 # A lib that cannot load, through hook_fault: "<who> could not load scripts/lib/<file>, so <what>".
 # agent-state's verbs say it (#2046, #2053), and so do review-gate and agent-context (#2055).
