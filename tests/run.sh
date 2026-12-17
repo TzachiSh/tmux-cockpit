@@ -39224,7 +39224,7 @@ case "\$*" in *"run-shell -b "*) "$TMUX_REAL" -L "$PFS" set -g "\$PF_SLOT" "\$PF
 exec "$TMUX_REAL" "\$@"
 PFCEOF
 chmod +x "$PF/claim/tmux"
-PFRS="tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: tmux refused its run-shell: "
+PFRS="tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: its run-shell did not run: "
 pf_rs() {                     # <tmux dir> <config dir> [env...]: <said>|<state>|<dir option>|<slot>
     local t=$1 d=$2 k
     shift 2
@@ -39248,7 +39248,7 @@ PFK2=$(printf '%s' "$PF/r2" | cksum | cut -d' ' -f1)
 env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" PF_FAIL='*run-shell -b *' PATH="$PF/fail:$PATH" \
     "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>"$PF/rs.err"
 is "#2421: ...and so does a sweep, the default dir's start and the dir's, on stderr" "2|" \
-   "$(grep -c '^cockpit-tui poll: cannot start a poller: tmux refused its run-shell: ' "$PF/rs.err")|$(
+   "$(grep -c '^cockpit-tui poll: cannot start a poller: its run-shell did not run: ' "$PF/rs.err")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFK2")"
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_cfg_any \; set-option -pu -t t @cockpit_cfg
 PFK3=$(printf '%s' "$PF/r3" | cksum | cut -d' ' -f1)

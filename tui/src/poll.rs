@@ -605,9 +605,10 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// A dir with a control character is not polled, by the class [`Own::from_env`] reads (#685). A
 /// key whose dir option names another dir writes [`KEY_CLASH`] and starts nothing (#194). An empty
 /// one is published with this dir, a trailing `;` kept (#1908). The start writes no pid: the
-/// claim does, and the release takes it back. A run-shell tmux refuses is Err with tmux's words,
-/// and the dir option this start published goes back, while the slot holds no pid: a poller that
-/// claimed it meanwhile keeps it (#2421).
+/// claim does, and the release takes it back. A run-shell that does not run, as tmux refused it
+/// or COCKPIT_READONLY is set, is Err with why, tmux's words for a refusal. The dir option this
+/// start published then goes back, while the slot holds no pid: a poller that claimed it meanwhile
+/// keeps it (#2421).
 ///
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
@@ -646,7 +647,7 @@ fn start(dir: Option<&str>) -> Result<(), String> {
             let drop = format!("set-option -gu {}", dir_opt_of(&key));
             tmux_set(&["if-shell", "-F", &equals(&slot_of(&key), ""), &drop]);
         }
-        return Err(format!("cannot start a poller: tmux refused its run-shell: {e}"));
+        return Err(format!("cannot start a poller: its run-shell did not run: {e}"));
     }
     Ok(())
 }
