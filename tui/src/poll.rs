@@ -9,7 +9,7 @@ mod tick;
 
 use crate::branch::{fesc, semi_esc};
 use crate::data::agents::all_digits;
-use crate::data::{global_option, tmux_said, tmux_set};
+use crate::data::{global_option, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
 use crate::out;
 use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
@@ -605,19 +605,22 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// A dir with a control character is not polled, by the class [`Own::from_env`] reads (#685). A
 /// key whose dir option names another dir writes [`KEY_CLASH`] and starts nothing (#194). An empty
 /// one is published with this dir, a trailing `;` kept (#1908). The start writes no pid: the
-/// claim does, and the release takes it back. tmux's answer to the run-shell is not read, so a
-/// run-shell tmux refuses leaves the dir option it published.
+/// claim does, and the release takes it back. A run-shell tmux refuses is Err with tmux's words,
+/// and the dir option this start published goes back, while the slot holds no pid: a poller that
+/// claimed it meanwhile keeps it (#2421).
 ///
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
 /// a board started before it reads /proc/self/exe as `<path> (deleted)` (std::env::current_exe's
 /// docs). The poller gets it too, for its timed save (#2422). One unset, empty or not UTF-8 is
-/// Err with why, and so is a read of the dir option that
-/// tmux fails, the one read the start makes: nothing starts, and its callers say it, the sweep on
-/// stderr and the hook as its verb's error ([`ensure_one`], #2112).
+/// Err with why, and so is a read of the dir option that tmux fails, the one read the start
+/// makes: nothing starts. The callers say each Err, the sweep on stderr and the hook as its
+/// verb's error ([`ensure_one`], #2112).
 fn start(dir: Option<&str>) -> Result<(), String> {
     let exe = board().map_err(|e| format!("cannot start a poller: {e}"))?;
     let exe = exe.as_str();
+    // the key whose dir option this start published, which a refused run-shell takes back
+    let mut published = None;
     let cmd = match dir {
         None => start_cmd(exe, None),
         Some(d) => {
@@ -633,11 +636,18 @@ fn start(dir: Option<&str>) -> Result<(), String> {
             }
             if have.is_empty() {
                 tmux_set(&["set-option", "-g", &opt, &semi_esc(d.to_string())]);
+                published = Some(key.clone());
             }
             start_cmd(exe, Some((d, &key)))
         }
     };
-    tmux_set(&["run-shell", "-b", &cmd]);
+    if let Err(e) = tmux_write_said(&["run-shell", "-b", &cmd]) {
+        if let Some(key) = published {
+            let drop = format!("set-option -gu {}", dir_opt_of(&key));
+            tmux_set(&["if-shell", "-F", &equals(&slot_of(&key), ""), &drop]);
+        }
+        return Err(format!("cannot start a poller: tmux refused its run-shell: {e}"));
+    }
     Ok(())
 }
 

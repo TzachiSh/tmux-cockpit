@@ -789,7 +789,8 @@ hook refuses it as it refuses a control character, and the pane is marked the sa
 C1 and U+2028/U+2029, does not count: since #2404 a dir holding one of them is recorded and polled
 in any locale, where under a UTF-8 locale it was not. A relayed agent notification starts that
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
-a sweep takes back the slot of one that is gone. Two dirs on one cksum never share a slot: the
+a sweep takes back the slot of one that is gone. A start whose run-shell tmux refuses takes
+back the dir option it published, unless a poller claimed the slot meanwhile (#2421). Two dirs on one cksum never share a slot: the
 second starts none, and says so in `@cockpit_poll_err`. With no `CLAUDE_CONFIG_DIR` anywhere
 nothing changes: one poller, `@cockpit_poll_pid`, the same number of tmux calls. One thing
 does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled against the default dir, never the
