@@ -1712,7 +1712,7 @@ newline cannot ride one line: `↵`, `alt-c` and `alt-a` give a `✕` note and p
 Exit 2 is a bad argument, a folder that cannot be read or no terminal.
 
 On a touch client the script opens a file in a terminal editor window instead of
-VS Code; see [path-picker.md](path-picker.md).
+VS Code. See [pickers-and-menus.md](pickers-and-menus.md#the-path-picker).
 
 `cockpit-tui files <dir> --select <name>` starts on the entry `name` of the
 folder: the dotfiles on when it is a dotfile, the ignored entries on when the
