@@ -118,8 +118,8 @@ fn the_work_dir_follows_the_board_order_and_root_follows_it() {
     let x = facts(&g, &t, &cwd, "", &wt);
     assert_eq!((x.work.as_str(), x.source), (wt.as_str(), Source::Session));
     // #500: root follows the work dir, as `prefix r` does once it reads `workdir`
-    assert_eq!(x.root, git_root(&wt), "root follows the work dir");
-    assert_ne!(x.root, git_root(&cwd));
+    assert_eq!(Ok(x.root.clone()), git_root(&wt), "root follows the work dir");
+    assert_ne!(Ok(x.root), git_root(&cwd));
     let x = facts(&g, &t, &cwd, &opt, &wt);
     assert_eq!((x.work.as_str(), x.source), (opt.as_str(), Source::Declared));
     let x = facts(&g, &t, &cwd, "", "/no/such/wt");
@@ -539,7 +539,7 @@ fn a_relative_xdg_state_home_is_ignored_for_the_review_dir() {
     let t = Tmp::new("xdgrel");
     let (wt, cwd) = (t.sub("wt"), t.sub("cwd"));
     let mut env = rig(&t, &cwd, "", &wt);
-    let key = format!("1-{}", cksum(git_root(&wt).as_bytes()));
+    let key = format!("1-{}", cksum(git_root(&wt).unwrap().as_bytes()));
     let sess = t.0.join("home/.local/state/tmux-cockpit/review").join(key);
     std::fs::create_dir_all(&sess).unwrap();
     env.push(("XDG_STATE_HOME", "rel".into()));
@@ -554,18 +554,8 @@ fn a_relative_xdg_state_home_is_ignored_for_the_review_dir() {
     assert!(text.contains(&format!("review dir {}", sess.display())), "{text}");
 }
 
-/// #2277: info's base rows for a pane in a one-commit repo, with a git first on
-/// PATH that exits `code` from rev-parse --verify and logs that call (none: no
-/// stand-in): the screen's base rows and the logged calls.
-fn base_under_verify(g: &EnvHeld, tag: &str, code: Option<u8>) -> (Vec<String>, Vec<String>) {
-    let (base, _, hits) = base_and_text_under_verify(g, tag, code);
-    (base, hits)
-}
-
-/// [`base_under_verify`], and `info --text %1`'s `base` lines from the built binary
-/// under the same rig.
-fn base_and_text_under_verify(g: &EnvHeld, tag: &str, code: Option<u8>) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let t = Tmp::new(tag);
+/// A one-commit repo on main in `t`'s folder `r`: its path.
+fn one_commit_repo(t: &Tmp) -> String {
     let d = t.sub("r");
     let git = |args: &[&str]| {
         let o = std::process::Command::new("git")
@@ -578,21 +568,95 @@ fn base_and_text_under_verify(g: &EnvHeld, tag: &str, code: Option<u8>) -> (Vec<
     };
     git(&["init", "-q", "-b", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    d
+}
+
+/// A git in `t`'s `bin`, first on the rig's PATH, that runs the shell line `on` for each of
+/// its arguments `$a`, then the real git.
+fn stand_in(t: &Tmp, on: &str) {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let real = std::env::split_paths(&path).map(|p| p.join("git")).find(|p| p.is_file());
     let real = real.expect("a git on PATH");
+    let body = format!("#!/bin/sh\nfor a; do {on}; done\nexec '{}' \"$@\"\n", real.display());
+    let bin = t.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("git"), body).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// #2367: info's `root` and `base` rows for a pane in a one-commit repo, under a git that
+/// sleeps `secs` before any call naming `word`, and how long the read took.
+fn rows_under_nap(g: &EnvHeld, tag: &str, word: &str, secs: &str) -> (Vec<(String, String)>, std::time::Duration) {
+    let t = Tmp::new(tag);
+    let d = one_commit_repo(&t);
+    let env = rig(&t, &d, "", &d);
+    stand_in(&t, &format!("[ \"$a\" = {word} ] && sleep {secs}"));
+    set(g, &t, &env);
+    let glyphs = &cockpit_tui::theme::Theme::fixed().g;
+    let start = std::time::Instant::now();
+    let x = gather("%1").unwrap();
+    let took = start.elapsed();
+    let r = cockpit_tui::info::rows(&x, glyphs, 400);
+    fake::checked_state_held(g);
+    (r.into_iter().filter(|(k, _)| k == "root" || k == "base").collect(), took)
+}
+
+/// #2367: a HEAD read that does not answer in 2 s shows in the base row as a timeout, not
+/// as a base and not as a failed read.
+#[test]
+fn a_head_read_past_its_wait_shows_git_timed_out_in_the_base_row() {
+    let g = fake::env_lock();
+    let (rows, took) = rows_under_nap(&g, "naphead", "--verify", "5");
+    let base: Vec<&str> = rows.iter().filter(|(k, _)| *k == "base").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(base, ["git timed out after 2 s"], "after {took:?}");
+    assert!(took < std::time::Duration::from_secs(4), "it took {took:?}");
+}
+
+/// #2367: a root read that does not answer in 2 s shows in the root row as a timeout, never
+/// as the work dir itself, and nothing past it is read: no base row.
+#[test]
+fn a_root_read_past_its_wait_shows_git_timed_out_in_the_root_row() {
+    let g = fake::env_lock();
+    let (rows, took) = rows_under_nap(&g, "naproot", "--show-toplevel", "5");
+    assert_eq!(
+        rows,
+        [("root".to_string(), "git timed out after 2 s".to_string())],
+        "after {took:?}"
+    );
+    assert!(took < std::time::Duration::from_secs(4), "it took {took:?}");
+}
+
+/// #2367: the review base's reads together past 20 s show in the base row as a timeout.
+#[test]
+fn a_base_read_past_its_wait_shows_git_timed_out_in_the_base_row() {
+    let g = fake::env_lock();
+    let (rows, took) = rows_under_nap(&g, "napbase", "for-each-ref", "30");
+    let base: Vec<&str> = rows.iter().filter(|(k, _)| *k == "base").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(base, ["git timed out after 20 s"], "after {took:?}");
+    assert!(took < std::time::Duration::from_secs(25), "it took {took:?}");
+}
+
+/// #2277: info's base rows for a pane in a one-commit repo, with a git first on
+/// PATH that exits `code` from rev-parse --verify and logs that call (none: no
+/// stand-in): the screen's base rows and the logged calls.
+fn base_under_verify(g: &EnvHeld, tag: &str, code: Option<u8>) -> (Vec<String>, Vec<String>) {
+    let (base, _, hits) = base_and_text_under_verify(g, tag, code);
+    (base, hits)
+}
+
+/// [`base_under_verify`], and `info --text %1`'s `base` lines from the built binary
+/// under the same rig.
+fn base_and_text_under_verify(g: &EnvHeld, tag: &str, code: Option<u8>) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let t = Tmp::new(tag);
+    let d = one_commit_repo(&t);
     let hit = t.0.join("hit");
     let env = rig(&t, &d, "", &d);
     if let Some(code) = code {
-        let body = format!(
-            "#!/bin/sh\nfor a; do [ \"$a\" = --verify ] && {{ printf '%s\\n' \"$*\" >> '{}'; exit {code}; }}; done\nexec '{}' \"$@\"\n",
-            hit.display(),
-            real.display()
+        let on = format!(
+            "[ \"$a\" = --verify ] && {{ printf '%s\\n' \"$*\" >> '{}'; exit {code}; }}",
+            hit.display()
         );
-        let bin = t.0.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("git"), body).unwrap();
-        std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        stand_in(&t, &on);
     }
     set(g, &t, &env);
     let glyphs = &cockpit_tui::theme::Theme::fixed().g;
