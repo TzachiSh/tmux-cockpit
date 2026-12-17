@@ -73,6 +73,7 @@ mod tests {
             pane: Some("%1"),
             config: None,
             said: Some("%1\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
+            tmux_review: None,
         };
         let fx = Session.on(&ev, &cx).expect("a whole read");
         let got: Vec<String> = fx.tmux.iter().map(|c| c.join(" ")).collect();

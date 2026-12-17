@@ -303,7 +303,8 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice,
 /// Idle and Relayed are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
 /// PostToolUse or PostToolUseFailure, PermissionRequest, StopFailure, Stop, SessionEnd and
-/// Notification (#2112), and no word names them.
+/// Notification (#2112), and Recount is the review-gate plugin's, for a Stop that changes the ◆.
+/// No word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -358,6 +359,10 @@ pub enum Req {
         msg: Option<Msg>,
         view: bool,
     },
+    /// A Stop that changes the pane's ◆, `@cockpit_review` (#2112): [`recount_call`], so its
+    /// window's, session's and the fleet's sums count the mark. The review-gate plugin's, which
+    /// plans it whatever the pane-state plugin plans: after a done it repeats done's tail.
+    Recount,
 }
 
 /// What a [`Req::Notice`] does with `@panestate_msg`, ahead of the pane's own part (#1330, #1908):
@@ -821,6 +826,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
             return needs_call(pane, now, more);
         }
         Req::Relayed { msg: None, .. } => return Vec::new(),
+        Req::Recount => return recount_call(pane),
         Req::Held(subs, held) => {
             let mut c = counts(pane, *subs, *held);
             c.pop();
@@ -915,16 +921,18 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
 /// when it refuses the call or gives no answer, by [`send_with`]: a request's ([`request()`]). The
 /// hook's dispatcher sends the pane-state plugin's state with the pane writes before it (#2112).
 pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
-    send_with(pane, &[], Some(r), now, None)
+    send_with(pane, &[], vec![r], now, None)
 }
 
-/// The pane writes `writes`, each a tmux command, then [`request_call`] for `r` on `pane` when there
-/// is one, as one tmux call (#2398), sent as [`send`] sends a request. With `own`, the hook's pane
-/// is its own, with the dispatch's second, and a state that [`owns`] the pane's own part is
-/// [`own_call`]'s. A write tmux refuses ends the
-/// list there, so a pane gone since the event is said once and gets no state. Nothing to send makes
-/// no call.
-pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<(), String> {
+/// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
+/// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
+/// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
+/// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
+/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there, so a pane gone since
+/// the event is said once and gets no state. Nothing to send makes no call. When the first call
+/// fails, its words are the error, and no state sent alone is sent.
+pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<(), String> {
+    let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(alone);
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
         if !argv.is_empty() {
@@ -932,18 +940,32 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], r: Option<Req>, now: Option
         }
         argv.extend(w.iter().cloned());
     }
-    if let Some(r) = r {
-        if !argv.is_empty() {
-            argv.push(";".into());
-        }
-        argv.extend(match own.filter(|_| owns(&r) || matches!(r, Req::Relayed { .. })) {
+    for r in rs {
+        let call = match own.filter(|_| owns(&r) || matches!(r, Req::Relayed { .. })) {
             Some((o, at)) => own_call(pane, r, at, o),
             None => request_call(pane, r, now),
-        });
+        };
+        if !argv.is_empty() && !call.is_empty() {
+            argv.push(";".into());
+        }
+        argv.extend(call);
     }
-    if argv.is_empty() {
-        return Ok(());
+    if !argv.is_empty() {
+        sent(&argv)?;
     }
+    lone.into_iter().try_for_each(|r| sent(&request_call(pane, r, now)))
+}
+
+/// Whether the state `r` goes as a tmux call of its own after the dispatch's first ([`send_with`]):
+/// [`Req::Recount`] (#2112). Its call ends in [`tail`], as every state's call does, and two tails
+/// in one command pass the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`). It only reads what
+/// the first call wrote, so it comes after it.
+pub fn alone(r: &Req) -> bool {
+    matches!(r, Req::Recount)
+}
+
+/// One tmux call of [`send_with`]'s, with tmux's words when it refuses it or does not answer.
+fn sent(argv: &[String]) -> Result<(), String> {
     tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|_| ())
         .map_err(|e| format!("tmux refused the call: {e}"))
@@ -1399,6 +1421,7 @@ mod tests {
             Req::Done,
             Req::Held(1, 2),
             relayed,
+            Req::Recount,
         ] {
             assert!(!owns(&r), "{r:?}");
         }
@@ -1491,6 +1514,8 @@ mod tests {
             ["#{@cockpit_subs}".to_string(), format!("set-option -pu -t %3 @cockpit_subs{more}")]
         );
         assert!(!none.iter().any(|w| w.contains("@panestate ")), "a held Stop writes no state");
+        // #2112: a Stop that changes the ◆ recounts the pane's sums, with no state of its own
+        assert_eq!(request_call("%3", Req::Recount, Some(9)), recount_call("%3"));
     }
 
     /// #2112: the own part reads CLAUDE_CONFIG_DIR as agent-state does, empty as unset, a control

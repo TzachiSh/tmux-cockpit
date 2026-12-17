@@ -1,7 +1,7 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]), by
 //! #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run and
 //! keeps none of its writes and no wake. The scopes are what subagent-log, session, wake,
-//! pane-state and writes use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin
+//! pane-state, review-gate and writes use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin
 //! ([`Switch`]): `off` does not run it, and `observe` runs it under [`Cap::Observe`], so none of
 //! its writes is kept and its wake is dropped (#2119, #2255). The trace line names either switch
 //! ([`super::trace`]).
@@ -126,22 +126,27 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 }
 
 /// What a plugin hands back for one event: the writes it plans in the hook's folders, the tmux
-/// calls it plans on the pane's options, each an argv, whether it asks the board's wake, and the
+/// calls it plans on the pane's options, each an argv, whether it asks the board's wake, the
 /// state it writes on the hook's pane, which the dispatcher sends as one guarded call after the
-/// pane writes, in their one tmux call ([`crate::panestate::send_with`], #2112).
+/// pane writes, in their one tmux call, or in a call of its own after that one for a state sent
+/// alone ([`crate::panestate::send_with`], [`crate::panestate::alone`], #2112), and what it says
+/// with its pane writes, which the verb fails with once they are made (#2112). What it says rides
+/// with its pane writes: dropped with them, it is not said.
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
     pub tmux: Vec<Vec<String>>,
     pub wake: bool,
     pub state: Option<crate::panestate::Req>,
+    pub say: Option<String>,
 }
 
 /// What a plugin reads beside the payload: the unix second of the call and its microsecond, from
 /// the one clock read, the pane the hook runs in when it runs in a tmux pane
-/// ([`super::env::Env::tmux_pane`]), Claude Code's config dir, and tmux's answer to the plugin's
-/// pane read ([`Plugin::reads`]). That answer is none when the plugin names no read, there is no
-/// pane, or tmux did not answer.
+/// ([`super::env::Env::tmux_pane`]), Claude Code's config dir, tmux's answer to the plugin's
+/// pane read ([`Plugin::reads`]), and the tmux-review a Stop's ◆ runs
+/// ([`super::env::Env::tmux_review`]). That answer is none when the plugin names no read, there is
+/// no pane, or tmux did not answer.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub now: u64,
@@ -149,6 +154,7 @@ pub struct Ctx<'a> {
     pub pane: Option<&'a str>,
     pub config: Option<&'a Path>,
     pub said: Option<&'a str>,
+    pub tmux_review: Option<&'a Path>,
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans
