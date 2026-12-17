@@ -128,9 +128,10 @@ impl Tick {
     /// @cockpit_bg_poll says off, tmux gave no panes ([`Tick::panes`]), the slot is another's, or a
     /// dir poller saw no pane of its dir three ticks in a row. A list-panes with no answer ends the
     /// tick only. Its first read is the [`super::INTERVAL`] read, so the tick's one rule for
-    /// @cockpit_poll_err covers it ([`Tick::err`]): one that fails writes [`E_IVAL`] and ends the
-    /// tick, with the wait [`IVAL_RETRY`] and no timed save, and a later good tick takes it back,
-    /// as any read error (#2377). The timed save is the default poller's alone, as a dir poller
+    /// @cockpit_poll_err covers it ([`Tick::err`]): one with no answer in TMUX_WAIT writes
+    /// [`E_IVAL`] and ends the tick, with the wait [`IVAL_RETRY`] and no timed save, and a later
+    /// good tick takes it back, as any read error (#2377). One that tmux refuses ends the poller, as
+    /// a refused list-panes does: its server is going, and a start that follows says E_IVAL. The timed save is the default poller's alone, as a dir poller
     /// comes and goes.
     pub(super) fn run(&mut self, me: &str) -> Option<(Duration, bool)> {
         self.ticked = true;
@@ -140,9 +141,14 @@ impl Tick {
                 (None, _) => return None,
             },
             Err(e) => {
-                said(e);
-                self.err(E_IVAL);
-                return Some((IVAL_RETRY, false));
+                said(format_args!("cannot read the interval: {e}"));
+                return match e {
+                    TmuxError::NoAnswer => {
+                        self.err(E_IVAL);
+                        Some((IVAL_RETRY, false))
+                    }
+                    TmuxError::Failed(_) => None,
+                };
             }
         };
         let mut s = match self.panes() {

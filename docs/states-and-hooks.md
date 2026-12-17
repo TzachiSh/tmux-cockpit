@@ -911,11 +911,12 @@ its `poller` row while it is set, and points here (#1738).
   good read takes it back. The poller also says it once in a message, and gives tmux's words on
   stderr.
 - `tmux did not give the poller its interval`: the read of `@cockpit_bg_poll`,
-  `@cockpit_layout_interval` and the last save's record failed or gave no answer in 2 s
-  (`TMUX_WAIT`, #2377). At a poller's start, it does not start. In a tick, which reads it first,
-  the tick ends, runs no timed save, and the poller reads it again after a 1 s retry delay. No
-  guessed interval runs. The next good tick takes it back. The poller also says it once in a
-  message, and gives tmux's words on stderr.
+  `@cockpit_layout_interval` and the last save's record failed at a poller's start, which then
+  does not start, or gave no answer in 2 s (`TMUX_WAIT`) in a tick, which reads it first (#2377).
+  That tick ends, runs no timed save, and the poller reads it again after a 1 s retry delay. No
+  guessed interval runs. The next good tick takes it back. A tick's read that tmux refuses ends
+  the poller, as when its server goes, and the next start says it. The poller also says it once in
+  a message, and gives tmux's words on stderr.
 - `no wake FIFO for the poller in the state folder`: a poller could not make its wake (below):
   no state folder, or the FIFO could not be made or opened. It does not start, and says so once
   in a message (#2255).

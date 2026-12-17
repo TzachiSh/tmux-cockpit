@@ -197,9 +197,10 @@ const E_LATE: &str = "tmux was slow to answer the poller";
 /// The read of a pane's ask before its write failed (#2112): that ask is not written, and the
 /// state is.
 const E_ASK: &str = "tmux did not give the poller a pane's ask";
-/// The [`INTERVAL`] read failed or gave no answer in `TMUX_WAIT` (#2377): the poller does not
-/// start, or its tick ends and the read is tried again after [`IVAL_RETRY`]. No guessed interval
-/// takes the user's place.
+/// The [`INTERVAL`] read failed or gave no answer in `TMUX_WAIT` at the start, or gave no answer
+/// in a tick (#2377): the poller does not start, or its tick ends and the read is tried again
+/// after [`IVAL_RETRY`]. No guessed interval takes the user's place. A tick's read that tmux
+/// refuses ends the poller, as when its server goes, and the next start says it.
 const E_IVAL: &str = "tmux did not give the poller its interval";
 const READ_ERRS: [&str; 7] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE, E_ASK, E_IVAL];
 /// The words before each one in its message.
@@ -269,6 +270,15 @@ pub fn poll_main(args: &[String]) -> i32 {
     }
     // SAFETY: PR_SET_NAME reads a NUL-terminated name, cut at 16 bytes with the NUL.
     unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr() as libc::c_ulong, 0, 0, 0) };
+    // @cockpit_bg_poll off starts no poller, after this one read: no slot and no tick. Each tick
+    // reads it again first, for its wait and the timed save. A read that fails is E_IVAL below,
+    // and the poller does not start (#2377).
+    let first = interval_read();
+    if let Ok(r) = &first
+        && read_interval(r, false).0.is_none()
+    {
+        return 0;
+    }
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -288,17 +298,10 @@ pub fn poll_main(args: &[String]) -> i32 {
             return 0;
         }
     };
-    // @cockpit_bg_poll off starts no poller: no slot and no tick. Each tick reads it again first,
-    // for its wait and the timed save. A read that fails is E_IVAL, and the poller does not start
-    // (#2377).
-    match interval_read() {
-        Ok(r) if read_interval(&r, false).0.is_none() => return 0,
-        Ok(_) => {}
-        Err(e) => {
-            said(e);
-            err(E_IVAL, if held == E_IVAL { E_IVAL } else { "" });
-            return 0;
-        }
+    if let Err(e) = first {
+        said(format_args!("cannot read the interval: {e}"));
+        err(E_IVAL, if held == E_IVAL { E_IVAL } else { "" });
+        return 0;
     }
     let takeon = if READ_ERRS.contains(&held.as_str()) {
         held.clone()
@@ -388,8 +391,8 @@ fn due(now: &str, ival: &str, rec: &str) -> bool {
 }
 
 /// The [`INTERVAL`] read, or why it failed, for the caller to say: no value stands in for it.
-fn interval_read() -> Result<String, String> {
-    tmux_said(&["display-message", "-p", INTERVAL]).map_err(|e| format!("cannot read the interval: {e}"))
+fn interval_read() -> Result<String, crate::data::TmuxError> {
+    tmux_said(&["display-message", "-p", INTERVAL])
 }
 
 /// tmux's equality format: 1 while the option `option` holds `value`. The claim builds it here, as its compare-and-set needs the
