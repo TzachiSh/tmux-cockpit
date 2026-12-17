@@ -39259,6 +39259,54 @@ is "#2112: ...and one whose dir option read tmux fails the same way, and publish
    "0|1|needs-input|0|" \
    "$(pf_said '*show-options -gq -F *@cockpit_poll_dir_*' "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
+# #2421: the start reads tmux's answer to its run-shell. One tmux refuses is the start's error, with
+# tmux's words, and the dir option this start published goes back, under an if-shell on the slot
+# holding no pid, so a poller that claimed it meanwhile keeps it. The PF_FAIL tmux refuses each
+# run-shell here, and the claim tmux first sets the slot to PF_PID, then refuses.
+mkdir -p "$PF/claim"
+cat > "$PF/claim/tmux" <<PFCEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$PFLOG"
+case "\$*" in *"run-shell -b "*) "$TMUX_REAL" -L "$PFS" set -g "\$PF_SLOT" "\$PF_PID"; echo "pf refused" >&2; exit 1 ;; esac
+exec "$TMUX_REAL" "\$@"
+PFCEOF
+chmod +x "$PF/claim/tmux"
+PFRS="tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: its run-shell did not run: "
+pf_rs() {                     # <tmux dir> <config dir> [env...]: <said>|<state>|<dir option>|<slot>
+    local t=$1 d=$2 k
+    shift 2
+    k=$(printf '%s' "$d" | cksum | cut -d' ' -f1)
+    "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
+    : > "$PFLOG"
+    printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
+        env -u COCKPIT_NO_AUTOSTART "$@" CLAUDE_CONFIG_DIR="$d" TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
+        PF_FAIL='*run-shell -b *' PATH="$t:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
+    printf '%s|%s|%s|%s' "$(grep -cF "$PFRS" "$PFLOG")" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$k")" \
+        "$("$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_pid_$k")"
+}
+is "#2421: a relay whose run-shell tmux refuses takes back the dir option it published and says why on the client" \
+   "1|needs-input||" "$(pf_rs "$PF/fail" "$PF/r1")"
+PFK2=$(printf '%s' "$PF/r2" | cksum | cut -d' ' -f1)
+"$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1 \; set-option -p -t t @cockpit_cfg "$PF/r2" \; \
+    set -gu @cockpit_poll_pid
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART TMUX="$SOCKDIR/$PFS,0,0" PF_FAIL='*run-shell -b *' PATH="$PF/fail:$PATH" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>"$PF/rs.err"
+is "#2421: ...and so does a sweep, the default dir's start and the dir's, on stderr" "2|" \
+   "$(grep -c '^cockpit-tui poll: cannot start a poller: its run-shell did not run: ' "$PF/rs.err")|$(
+       "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFK2")"
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_cfg_any \; set-option -pu -t t @cockpit_cfg
+PFK3=$(printf '%s' "$PF/r3" | cksum | cut -d' ' -f1)
+"$TMUX_REAL" -L "$PFS" set -g "@cockpit_poll_dir_$PFK3" "$PF/r3"
+is "#2421: ...a dir option the start found already naming its dir stays" \
+   "1|needs-input|$PF/r3|" "$(pf_rs "$PF/fail" "$PF/r3")"
+PFK4=$(printf '%s' "$PF/r4" | cksum | cut -d' ' -f1)
+is "#2421: ...and one whose slot a poller took before tmux refused stays" \
+   "1|needs-input|$PF/r4|4242" "$(pf_rs "$PF/claim" "$PF/r4" PF_SLOT="@cockpit_poll_pid_$PFK4" PF_PID=4242)"
+"$TMUX_REAL" -L "$PFS" set -gu "@cockpit_poll_dir_$PFK3" \; set -gu "@cockpit_poll_dir_$PFK4" \; \
+    set -gu "@cockpit_poll_pid_$PFK4"
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
@@ -39279,7 +39327,7 @@ printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUD
 PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
    "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
-unset -f pf_fail pf99 pf_relay pf_said; unset PFB PFP PFKE PFREL PFABI PFD pfrc
+unset -f pf_fail pf99 pf_relay pf_said pf_rs; unset PFB PFP PFKE PFREL PFABI PFD pfrc PFRS PFK2 PFK3 PFK4
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi
