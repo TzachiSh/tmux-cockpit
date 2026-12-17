@@ -1615,48 +1615,6 @@ they also own the panel's bracketed paste. Do not add a CJK `suppress_until` bra
 given the diff above, and would silently drop a real cell if it ever were
 reached.
 
-## Troubleshooting
-
-**The popup is blank.** Something captured stdout. ratatui paints on stdout, so
-`act=$(cockpit-tui board)` swallows the entire UI and the popup renders empty.
-The action comes back through `$COCKPIT_ACTION`; never use command
-substitution on the binary.
-
-**The board draws but ignores every key.** It has no controlling terminal.
-crossterm builds its event reader lazily on the first `poll` and caches a
-failure forever, so a daemonized or hook-spawned invocation paints a TUI that
-answers nothing. The binary probes with `event::poll(Duration::ZERO)` before it
-initialises the terminal and prints one line instead. Reproduced with `setsid`,
-with `</dev/null`, and with a non-tty stdin; a real `display-popup -E` has a pty
-and is fine.
-
-**A panel outlives its tmux server.** crossterm 0.29 rereads a hung-up tty
-forever, so a loop blocked in `event::read` never sees its signal flag again.
-The board and the panel each run a thread that `poll`s the tty for `POLLHUP`
-or `POLLERR` and exits when it comes; the action file is left unwritten. A
-`POLLNVAL` (an fd `poll` cannot watch) leaves the process unwatched.
-
-**A crash left nothing behind.** `display-popup -E` closes the popup the moment
-the command exits, so a panic disappears with it. The log is at
-`$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), on by default.
-`scripts/cockpit-board` and `scripts/cockpit-panel` name it to the binary by `tui_log`
-(`scripts/lib/xdg.sh`) and append its stderr to it, and `scripts/tm` names it to the accounts
-picker by `tui_log` too. `tui_log` also makes the log's folder (#2017). Past 1 MiB the binary
-moves it to `tui.log.1` and starts a new one (#291); the board logs a tick only when the fetch
-took over 500 ms or the read started or stopped failing.
-
-**The glyphs shift the columns.** `▲ ● ✓ ◆` are East-Asian Ambiguous: a terminal
-with an emoji-preferring fallback draws them two cells wide. The 2-column gutter
-absorbs that. If it still looks wrong, `COCKPIT_GLYPHS=ascii` swaps the glyphs
-and the borders for a tier that is byte-stable across fonts.
-
-**Screenshots and benchmarks.** `COCKPIT_READONLY=1` makes the binary skip every
-`set-option`, so watching the fleet does not mutate it.
-
-**A stale `@cockpit_board_wake` entry.** A board ended by a signal or a crash
-leaves its entry. It is harmless: the hook only signals a channel, and the next
-board to start drops it.
-
 ## `cockpit-tui branch` (#246)
 
 The branch popup behind `prefix b` and the status-bar branch click, built on the

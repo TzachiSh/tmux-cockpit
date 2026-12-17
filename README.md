@@ -89,7 +89,8 @@ states reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/install.md](docs/install.md): install, bootstrap, tpm, requirements
 - [docs/configuration.md](docs/configuration.md): keys, options, popup size, accounts
 - [docs/reference.md](docs/reference.md): the cockpit tmux options and the environment variables cockpit-tui reads
-- [docs/states-and-hooks.md](docs/states-and-hooks.md): the states, the hooks, `/goal`, known limits
+- [docs/states-and-hooks.md](docs/states-and-hooks.md): the states, the hooks, `/goal`
+- [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, their causes and fixes, and the open limits
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
 - [docs/board.md](docs/board.md): using the board, its tiles and its info screen
 - [docs/panel.md](docs/panel.md): using the panel and the file viewer
