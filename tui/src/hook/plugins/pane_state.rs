@@ -5,7 +5,8 @@
 //! pane is the hook's own ([`crate::panestate::own_call`]). With no pane, as out of a tmux pane, it
 //! plans nothing, and so it does for a pane that is gone: its read of the pane's id ([`READ`]) must
 //! be the pane's own, by the rule the session plugin's read follows ([`crate::data::pane_answer`],
-//! #2336).
+//! #2336). A read that tmux's format time limit cut never gets here: the dispatcher's one read fails
+//! on it ([`crate::data::options_and_reads`], #2414), so an empty id is a pane that is gone.
 //! - TeammateIdle: an idle teammate's message wakes its lead with no hook of its own, so the lead's
 //!   pane goes from done, or no state, to running ([`Req::Wake`]), and a pane that waits on a
 //!   prompt, failed, or holds a review mark keeps it.

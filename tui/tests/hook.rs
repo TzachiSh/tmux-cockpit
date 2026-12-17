@@ -2761,16 +2761,17 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 }
 
 /// The stand-in tmux's answer to the pane reads that ride in the dispatcher's one read (#2112):
-/// each `read<N>\x1f<format>` argument gets its key, `\x1f` and a line, as tmux prints it. The
+/// each `read<N>\x1f<format>\x1f#{pid}` argument gets its key, `\x1f`, a line and the read's end,
+/// `\x1f` and a pid, as tmux prints it (#2414). The format is matched without that end. The
 /// pane-state plugin's read of its id, the folder record and a 1 gets `STUB_PANE`, empty for a pane
 /// that is gone (#2336), the review-gate plugin's read of its id, the ◆, its reason, the queued
 /// review and a 1 gets `STUB_REVIEW`, and any other read `STUB_READ`.
 const READS: &str = "us=$(printf '\\037')\n\
-    for a; do case $a in read[0-9]*\"$us\"*) k=${a%%\"$us\"*}; f=${a#*\"$us\"}\n\
+    for a; do case $a in read[0-9]*\"$us\"*) k=${a%%\"$us\"*}; f=${a#*\"$us\"}; f=${f%\"$us#{pid}\"}\n\
     if [ \"$f\" = \"#{pane_id}$us#{@cockpit_dir_before}${us}1\" ]; then v=$STUB_PANE\n\
     elif [ \"$f\" = \"#{pane_id}$us#{@cockpit_review}$us#{@cockpit_review_err}$us#{@cockpit_review_spool}${us}1\" ]; then v=$STUB_REVIEW\n\
     else v=$STUB_READ; fi\n\
-    printf '%s\\037%s\\n' \"$k\" \"$v\" ;; esac; done\n";
+    printf '%s\\037%s\\0374242\\n' \"$k\" \"$v\" ;; esac; done\n";
 
 /// The session id of the rows below, a UUID.
 const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
