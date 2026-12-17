@@ -28789,15 +28789,17 @@ av_ival() {                   # a poller on the interval tmux; sets AVCP AVCPS
         AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
     AVCP=$!; AVCPS=$(pid_start "$AVCP")
 }
+# The start's read is held, not refused: a poller started anyway would keep its slot, as its
+# tick's held read retries, where a refused one would end it and look the same as no start.
 AVS0=$(av_said "$AVI")
-: > "$AVIV/fail"
+: > "$AVIV/hold"
 av_ival
 av_wait "av_gone $AVCP" && AVR=gone || AVR=live
 AVR="$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVI") - AVS0))"
 av_gone "$AVCP" || av_lend
-is "#2377: a poller whose first interval read tmux refuses does not start, and writes and says E_IVAL" \
+is "#2377: a poller whose first interval read gets no answer does not start, and writes and says E_IVAL" \
    "gone||$AVI|1" "$AVR"
-rm -f "$AVIV/fail"
+rm -f "$AVIV/hold"
 av_ival
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
 AVS0=$(av_said "$AVI")
