@@ -225,9 +225,10 @@ panel captured it. Both files are written before the action line, each created n
 `O_NOFOLLOW`. `scripts/cockpit-panel` reads the pane's current command again just before the
 paste. When the two differ (a Claude Code that exited would take the answer as shell input), it
 pastes nothing, logs it, and says `cockpit: the pane now runs <now>, not <then>; nothing sent`.
-It also compares the pane's folder with the one it read when the panel opened, since the same
-command in another folder is another session or repo. On a change it pastes nothing and says
-`cockpit: the pane's folder is now <now>, not <then>; nothing sent`.
+It also compares the pane's work folder, the one the board shows, with the one it read when the
+panel opened, since the same command in another folder is another session or repo. On a change
+it pastes nothing and says `cockpit: the pane's folder is now <now>, not <then>; nothing sent`.
+A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`.
 
 **Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
 written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
