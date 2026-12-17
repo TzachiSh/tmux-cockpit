@@ -78,6 +78,38 @@ timer.
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
 | `SessionEnd` | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
+Every typed hook verb (`session`, `pre-tool`, `post-tool`, `needs-input`, `error`, `notify`
+and the `sub-*` verbs) takes no argument and reads its pane from `TMUX_PANE`, only when that is
+a pane id (`%N`), since tmux's `-t` also takes a session name. Out of a pane the message is
+`not in a tmux pane: TMUX must be set and TMUX_PANE must be %N`. A verb for one event reads a
+payload that names no event as that event's. A payload that names another event is exit 1, with
+`the payload's hook_event_name is <got>, not <want>` on stderr, and nothing is written.
+`session` (three events) and `error` (two) pick the event by the payload's name, and a name
+that is none of theirs is exit 1. `notify` routes a Notification only by the payload's
+top-level `notification_type`, read as a whole JSON string: a type nested in an object does not
+count.
+
+**The pane's own part.** The hook's state call for its own pane carries the pane's own part: the
+agent view's mark unset, `@cockpit_fg` set when unset (the job marks unset) and refreshed with
+each state change, the config dir from `CLAUDE_CONFIG_DIR` with `@cockpit_cfg_any` (or
+`CFG_BAD` for a dir with a control character or one that is not UTF-8), the scrub's note in
+`@cockpit_poll_err`, and `@cockpit_cfg_unseen`. It goes with UserPromptSubmit, SubagentStart,
+PreToolUse, PostToolUse and its failure, PermissionRequest, StopFailure, a Stop's done,
+SessionStart's off, SessionEnd and a Notification's needs-input or idle. TeammateIdle's wake, a
+held Stop and a request write none of it, and the agent view's relay writes the view part.
+
+The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
+read (`#{pane_id}` first). A pane that is gone gets no write, and the verb exits 0. A call tmux
+refuses, or does not answer within 2 s, fails the verb with exit 1 and `cockpit-tui: hook: tmux
+refused the call: <tmux's words>` on stderr, which `hook_run` shows. The session plugin's
+writes fail the same way, after the files and the trace line are written.
+
+A retired cockpit hook line, one the example no longer ships, does nothing at hook time:
+`agent-state` with no word, or with a retired one such as `done`, `off` or `wake`, exits 0
+before any lib load or launch gate, says nothing, calls no tmux and writes nothing. While such a
+line is installed, `install.sh --check`'s hooks row and the config load's hooks hint name it,
+with the fix `install.sh --hooks`, also for a file that holds only retired lines.
+
 `hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout,
 reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, shown nowhere) and 1
 on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
@@ -630,7 +662,9 @@ can concede:
 
     review-gate --concede "push denied by the permission classifier; needs you"
 
-ends its next turn with that line as the stop reason, whatever the count. Both
+ends its next turn with that line as the stop reason, whatever the count.
+Review-gate's Stop names the concession file with its own copy of cockpit-tui's key, held
+equal by a tests/run.sh row, and makes `review/` 0700 whatever the umask. Both
 the count and the concession are keyed on the pane *and* its tmux server, so a
 private `tmux -L` socket cannot fire either on the live server's same-numbered
 pane; files under the older pane-only names are ignored, and the
@@ -1210,7 +1244,9 @@ board, `prefix + i` and `tmux-review` already read ahead of the pane's cwd. It r
 `@cockpit_cwd` keeps the cwd the hooks saw last, and `@cockpit_folder`, written in the same
 tmux call, the name of the folder the board's work folder rule picks for it, which an agent
 with no session name shows on its tab (#2116). `@cockpit_dir` is written only when the
-payload's cwd differs from it, or when a new `session_id` arrives. An agent that drives a
+payload's cwd differs from it, or when a new `session_id` arrives. The board reads tmux as
+UTF-8, so a hand-set `@cockpit_dir` that is not UTF-8 reads back with U+FFFD for each bad
+byte, and `@cockpit_dir_before` records that value. An agent that drives a
 hand-made worktree with `git -C` sets `@cockpit_dir` itself with `agent-state dir`, which
 publishes its name in the same tmux call (`cockpit-tui workdir --set`, [review.md](review.md),
 #2118), and a prompt in the same cwd leaves that value alone; its next `cd` replaces it.
