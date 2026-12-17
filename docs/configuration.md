@@ -113,8 +113,10 @@ allowance; with one there is none to tell apart.
   a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
-  window 99.01% used reads 100%. A file it cannot read, or that holds no reading, says so on its
-  line: `no reading`, or `reset since its reading` when each of its windows has reset since.
+  window 99.01% used reads 100%. A line says `no reading` when no pane on the account has
+  passed a reading yet, `reset since its reading` when each window of its reading has reset
+  since, `cannot read its reading: <why>` for a file it cannot read, and
+  `not a reading: "<text>"` for one that holds no reading.
   So does an `accounts/` folder that is a link, another user's or open to others: no
   reading is kept there, and each account's line gives the folder's refusal with what to do
   (#1921).
@@ -130,9 +132,10 @@ opens the accounts picker, a row per account: its name, the email of its login, 
 reset. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and nothing
 else of the file, and only draws it. A long email is cut in the middle.
-The email column is at least 20 cells wide.
-Below that the header shows the selected account and its email, or `no email`, in place of the
-column headers. An account with no email, or none left once its control and bidi characters are
+The email column is at least 20 cells wide, or the longest email's width when that is less.
+Narrower than that, the header shows the selected account and its email, or `no email`, in place
+of the column titles. With no email on any account there is no email column. An account with no
+email, or none left once its control and bidi characters are
 dropped, shows a dash. A window takes `@thm_done` above its
 warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at or under it, and
 `@thm_needs` while it is the full window that keeps its account closed. A reading 5 minutes old or
@@ -141,8 +144,10 @@ asks each account's `claude auth status` whether that folder is logged in: a nam
 answer comes, a folder that is not logged in says `not logged in` in place of its windows, and one
 whose claude gives no answer says `login unknown`. Each check runs for at most 10 s, and one still
 running when the picker exits dies with it. The reason is logged in `tmux-cockpit/tui.log`
-under the state folder, or in the file `COCKPIT_LOG` names: a line with the account's name and what
-its `claude auth status` did, `the check ended with no answer` for one the picker gave up on.
+under the state folder, or in the file `COCKPIT_LOG` names, as `accounts pick: <name>: login
+unknown: <reason>`. The reason is, for example, `<claude> auth status gave no answer in 10s`
+for a check that ran out of time, or `the check ended with no answer` when a check ended
+without answering.
 On a narrow client the bars shrink, then go, then the reset times go
 too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
 board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
