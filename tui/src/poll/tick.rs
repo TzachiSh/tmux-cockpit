@@ -2,7 +2,9 @@
 //! config dir, binds a claude pane whose screen shows a job marker to that background job, and
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
-use super::{DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_FAIL, E_JSON, E_LATE, E_PANES, Jobs, jobs, said};
+use super::{
+    DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_FAIL, E_IVAL, E_JSON, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs, read_interval, said,
+};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::claude_agents;
@@ -121,22 +123,45 @@ impl Tick {
         }
     }
 
-    /// One tick for the poller `me`, or "once" for --once, which owns no slot. false when the
-    /// poller is to stop: tmux gave no panes ([`Tick::panes`]), the slot is another's, or a dir
-    /// poller saw no pane of its dir three ticks in a row. A list-panes with no answer ends the
-    /// tick only.
-    pub(super) fn run(&mut self, me: &str) -> bool {
+    /// One tick for the poller `me`, or "once" for --once, which owns no slot: the wait to the
+    /// next tick and whether the timed save is due, or None when the poller is to stop:
+    /// @cockpit_bg_poll says off, tmux gave no panes ([`Tick::panes`]), the slot is another's, or a
+    /// dir poller saw no pane of its dir three ticks in a row. A list-panes with no answer ends the
+    /// tick only. Its first read is the [`super::INTERVAL`] read, so the tick's one rule for
+    /// @cockpit_poll_err covers it ([`Tick::err`]): one with no answer in TMUX_WAIT writes
+    /// [`E_IVAL`] and ends the tick, with the wait [`IVAL_RETRY`] and no timed save, and a later
+    /// good tick takes it back, as any read error (#2377). One that tmux refuses ends the poller, as
+    /// a refused list-panes does: its server is going, and a start that follows says E_IVAL. The
+    /// release takes back an E_IVAL an earlier tick left, as it does every read error. The timed
+    /// save is the default poller's alone, as a dir poller comes and goes.
+    pub(super) fn run(&mut self, me: &str) -> Option<(Duration, bool)> {
         self.ticked = true;
+        let next = match interval_read() {
+            Ok(r) => match read_interval(&r, !self.keyed) {
+                (Some(secs), due) => (Duration::from_secs(secs), due),
+                (None, _) => return None,
+            },
+            Err(e) => {
+                said(format_args!("cannot read the interval: {e}"));
+                return match e {
+                    TmuxError::NoAnswer => {
+                        self.err(E_IVAL);
+                        Some((IVAL_RETRY, false))
+                    }
+                    TmuxError::Failed(_) => None,
+                };
+            }
+        };
         let mut s = match self.panes() {
             Ok(s) => s,
-            Err(goes_on) => return goes_on,
+            Err(goes_on) => return goes_on.then_some(next),
         };
         if me != "once" && s.own != me {
-            return false;
+            return None;
         }
         if self.keyed && !s.mine {
             self.idle += 1;
-            return self.idle < 3;
+            return (self.idle < 3).then_some(next);
         }
         self.idle = 0;
         for ms in RETRY {
@@ -146,7 +171,7 @@ impl Tick {
             std::thread::sleep(Duration::from_millis(ms));
             s = match self.panes() {
                 Ok(again) => again,
-                Err(goes_on) => return goes_on,
+                Err(goes_on) => return goes_on.then_some(next),
             };
         }
         if !s.serious {
@@ -156,7 +181,7 @@ impl Tick {
             if s.serious {
                 self.err(E_CAP);
             }
-            return true;
+            return Some(next);
         }
         self.lt = std::mem::take(&mut s.nt);
         for k in s.pend.iter().filter(|k| !s.bound.contains(*k)) {
@@ -169,7 +194,7 @@ impl Tick {
         if let Some(j) = self.read(&s) {
             self.apply(&s, &j);
         }
-        true
+        Some(next)
     }
 
     /// [`Tick::scan`], or what [`Tick::run`] returns when tmux gave no panes, after it says why on
