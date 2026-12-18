@@ -2768,8 +2768,8 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// review and a 1 gets `STUB_REVIEW`, and any other read `STUB_READ`.
 const READS: &str = "us=$(printf '\\037')\n\
     for a; do case $a in read[0-9]*\"$us\"*) k=${a%%\"$us\"*}; f=${a#*\"$us\"}; f=${f%\"$us#{pid}\"}\n\
-    if [ \"$f\" = \"#{pane_id}$us#{@cockpit_dir_before}${us}1\" ]; then v=$STUB_PANE\n\
-    elif [ \"$f\" = \"#{pane_id}$us#{@cockpit_review}$us#{@cockpit_review_err}$us#{@cockpit_review_spool}${us}1\" ]; then v=$STUB_REVIEW\n\
+    if [ \"$f\" = \"#{pane_id}$us#{@cockpit_dir_before}\" ]; then v=$STUB_PANE\n\
+    elif [ \"$f\" = \"#{pane_id}$us#{@cockpit_review}$us#{@cockpit_review_err}$us#{@cockpit_review_spool}\" ]; then v=$STUB_REVIEW\n\
     else v=$STUB_READ; fi\n\
     printf '%s\\037%s\\0374242\\n' \"$k\" \"$v\" ;; esac; done\n";
 
@@ -2780,8 +2780,8 @@ const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
 /// tui/src/hook/session.rs): the pane's id, no id saved, no folder, and no record of one.
 const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}0";
 
-/// That read cut by #707 before its last field, the record test.
-const CUT: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}";
+/// That read as another pane answers it: the session plugin plans no write for it.
+const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}0";
 
 /// #2112: a UserPromptSubmit of [`ROUTED`] through `session` in pane %5, its tmux a stub
 /// ([`fake::stub_tmux`]) that logs each call after a `\x1e`, as a format holds a newline. The stub
@@ -2885,25 +2885,6 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     assert!(calls.ends_with(&format!("\u{1e}{running}\n")), "{calls}");
     let line = line.expect("a trace line for the drop");
     let want = serde_json::json!({"name": "session", "effects": [], "dropped": ["pane"], "switch": "observe"});
-    assert_eq!(session_entry(&line), want);
-}
-
-/// #2112: a pane read that tmux cuts (#707) is the session plugin's fault. It writes nothing and
-/// prints nothing, the verb is done, and under the default `errors` the line names the fault.
-#[test]
-fn a_cut_pane_read_is_a_fault_in_the_line_and_writes_nothing() {
-    let (code, calls, line, out) = routed("session-cut", "", "", CUT);
-    assert_eq!((code, out.as_str()), (Some(0), ""));
-    assert!(calls.contains("display-message -p -t %5 "), "the read: {calls}");
-    // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
-    assert!(
-        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
-        "{calls}"
-    );
-    let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
-    assert!(calls.ends_with(&format!("\u{1e}{running}\n")), "{calls}");
-    let line = line.expect("a trace line for the fault");
-    let want = serde_json::json!({"name": "session", "effects": [], "dropped": [], "fault": {"kind": "error"}});
     assert_eq!(session_entry(&line), want);
 }
 
@@ -3258,12 +3239,12 @@ fn a_refused_state_call_fails_sub_idle_with_tmuxs_words_after_the_row() {
 
 /// #2112: a UserPromptSubmit through `session` in a tmux pane writes running with the prompt's
 /// request, the pane's own part first and then the held count's unset, in the one call after the
-/// one read. Its pane read cut, the session plugin plans no write, so that call is the state's
-/// alone, and the line counts two calls.
+/// one read. Its pane read answered by another pane, the session plugin plans no write, so that call
+/// is the state's alone, and the line counts two calls.
 #[test]
 fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/"}}"#);
-    let (code, err, calls, line, _, _) = stated("prompt-running", "session", &p, Some("%5"), "on", "", CUT, false);
+    let (code, err, calls, line, _, _) = stated("prompt-running", "session", &p, Some("%5"), "on", "", OTHER, false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let prompt = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     let lines: Vec<&str> = calls.lines().collect();
@@ -3330,10 +3311,10 @@ fn a_session_end_through_sub_end_writes_ended_in_one_call() {
     use cockpit_tui::panestate::End;
     let pane_state = serde_json::json!({"name": "pane-state", "effects": ["pane", "fleet", "board"], "dropped": []});
     for (reason, said, end) in [
-        ("clear", "%5\u{1f}=/\u{1f}1", End::Keep),
-        ("resume", "%5\u{1f}=/\u{1f}1", End::Keep),
-        ("logout", "%5\u{1f}=\u{1f}1", End::Bare),
-        ("other", "%5\u{1f}\u{1f}1", End::Unrecorded),
+        ("clear", "%5\u{1f}=/", End::Keep),
+        ("resume", "%5\u{1f}=/", End::Keep),
+        ("logout", "%5\u{1f}=", End::Bare),
+        ("other", "%5\u{1f}", End::Unrecorded),
     ] {
         let (code, err, calls, line) = ended(&format!("end-{reason}"), reason, said);
         assert_eq!((code, err.as_str()), (Some(0), ""), "{reason}");
@@ -3356,7 +3337,7 @@ fn a_session_end_through_sub_end_writes_ended_in_one_call() {
 fn a_session_end_puts_the_recorded_folder_back_or_says_why_not() {
     use cockpit_tui::panestate::End;
     let not = "so the folder set before the session is not back";
-    let (code, err, calls, line) = ended("end-back", "other", "%5\u{1f}=/\u{1f}1");
+    let (code, err, calls, line) = ended("end-back", "other", "%5\u{1f}=/");
     assert_eq!(code, Some(1), "{err}");
     assert_eq!(err, format!("cockpit-tui: hook: tmux has no pane %5, {not}\n"));
     // the read's format holds a newline, so its line is the third of more
@@ -3366,26 +3347,13 @@ fn a_session_end_puts_the_recorded_folder_back_or_says_why_not() {
     assert!(lines[2].starts_with("display-message -p -t %5 "), "{calls}");
     assert_eq!(line["tmux_calls"], serde_json::json!(4));
     let gone = "/no/such/folder/zz";
-    let (code, err, calls, line) = ended("end-refused", "other", &format!("%5\u{1f}={gone}\u{1f}1"));
+    let (code, err, calls, line) = ended("end-refused", "other", &format!("%5\u{1f}={gone}"));
     assert_eq!(code, Some(1), "{err}");
     let why = format!("cockpit-tui: hook: {gone:?} is not an absolute path to a folder, or holds a control character, {not}\n");
     assert_eq!(err, why);
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", ended_call(End::Back(gone.into())).as_str()], "{calls}");
     assert_eq!(line["tmux_calls"], serde_json::json!(2));
-}
-
-/// #2112, #707: a SessionEnd's read of the folder record that a cut ends early, with no 1 after it,
-/// is the pane-state plugin's fault: it writes nothing, prints nothing, the verb is done, and the
-/// line names the fault, as a cut record would read as another folder or as none.
-#[test]
-fn a_session_ends_cut_record_read_is_a_fault_and_writes_nothing() {
-    for (name, said) in [("end-cut", "%5\u{1f}=/w"), ("end-cut-sep", "%5\u{1f}=/w\u{1f}")] {
-        let (code, err, calls, line) = ended(name, "other", said);
-        assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"), "{said:?}");
-        let want = serde_json::json!({"name": "pane-state", "effects": [], "dropped": [], "fault": {"kind": "error"}});
-        assert_eq!(pane_state_entry(&line), want, "{said:?}");
-    }
 }
 
 /// #2112, #157: a SessionStart through `session` in a tmux pane, for a source of startup, resume or
@@ -3797,7 +3765,7 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
         assert_eq!((lines.len(), lines[0]), (3, "show-options"), "{calls}");
         (lines[1].to_string(), lines[2].to_string())
     };
-    let (code, err, calls, ran, line) = reviewed_with("rg-dirty", "", "\u{1f}\u{1f}\u{1f}1", Some("exit 0"), "on", false);
+    let (code, err, calls, ran, line) = reviewed_with("rg-dirty", "", "\u{1f}\u{1f}", Some("exit 0"), "on", false);
     assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
     let done = own_state(&calls, Req::Stopped);
     assert_eq!(
@@ -3805,28 +3773,28 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
         (format!("set-option -p -t %5 @cockpit_review pending ; {done}"), recount.clone())
     );
     assert_eq!(line.expect("a trace line")["tmux_calls"], serde_json::json!(3));
-    let (code, err, calls, _) = reviewed("rg-clean", "", "pending\u{1f}\u{1f}\u{1f}1", Some("exit 1"));
+    let (code, err, calls, _) = reviewed("rg-clean", "", "pending\u{1f}\u{1f}", Some("exit 1"));
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let done = own_state(&calls, Req::Stopped);
     assert_eq!(two(&calls), (format!("set-option -pu -t %5 @cockpit_review ; {done}"), recount));
-    let (code, err, calls, ran, _) = reviewed_with("rg-refused", "", "\u{1f}\u{1f}\u{1f}1", Some("exit 0"), "", true);
+    let (code, err, calls, ran, _) = reviewed_with("rg-refused", "", "\u{1f}\u{1f}", Some("exit 0"), "", true);
     assert_eq!(
         (code, err.as_str(), ran),
         (Some(1), "cockpit-tui: hook: tmux refused the call: refused here\n", true)
     );
     let done = own_state(&calls, Req::Stopped);
     assert_eq!(one(&calls), format!("set-option -p -t %5 @cockpit_review pending ; {done}"));
-    let (code, _, calls, _) = reviewed("rg-same", "", "pending\u{1f}\u{1f}\u{1f}1", Some("exit 0"));
+    let (code, _, calls, _) = reviewed("rg-same", "", "pending\u{1f}\u{1f}", Some("exit 0"));
     assert_eq!((code, one(&calls)), (Some(0), own_state(&calls, Req::Stopped)));
     let shell = r#"{"id":"b1","type":"shell","status":"running"}"#;
-    let (code, _, calls, ran) = reviewed("rg-held", shell, "pending\u{1f}x\u{1f}\u{1f}1", Some("exit 1"));
+    let (code, _, calls, ran) = reviewed("rg-held", shell, "pending\u{1f}x\u{1f}", Some("exit 1"));
     assert_eq!((code, ran), (Some(0), false));
     assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None).join(" "));
     let f = fixture("rg-spools");
     let (spool, link) = (f.0.join("spool.md"), f.0.join("link.md"));
     std::fs::write(&spool, "x").unwrap();
     std::os::unix::fs::symlink(&spool, &link).unwrap();
-    let at = |p: &Path| format!("\u{1f}\u{1f}{}\u{1f}1", p.display());
+    let at = |p: &Path| format!("\u{1f}\u{1f}{}", p.display());
     let (code, _, calls, ran) = reviewed("rg-spool", "", &at(&spool), Some("exit 0"));
     assert_eq!((code, ran), (Some(0), false));
     assert_eq!(one(&calls), own_state(&calls, Req::Stopped));
@@ -3839,41 +3807,38 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
 }
 
 /// #960, #1312, #1407, #2112: a tmux-review that cannot tell keeps the mark and writes its reason
-/// after a whole read, and the verb says a new one with the pane's label, "the pane" for one tmux
-/// names none, and exits 1 once the writes are made. The same reason is neither written nor said
-/// again, and a cut read writes none. A tmux-review past its bound, one that refuses with a line
+/// and the verb says a new one with the pane's label, "the pane" for one tmux names none, and exits
+/// 1 once the writes are made. The same reason is neither written nor said again. A tmux-review
+/// past its bound, one that refuses with a line
 /// and an unset or empty COCKPIT_TMUX_REVIEW each name why.
 #[test]
 fn a_tmux_review_that_cannot_tell_writes_its_reason_and_says_a_new_one() {
     use cockpit_tui::panestate::Req;
     let last = |calls: &str| calls.lines().last().unwrap_or_default().to_string();
     let said = |why: &str| format!("cockpit-tui: hook: the ◆ of the pane cannot be updated: {why}\n");
-    let (code, err, calls, _) = reviewed("rg-why", "", "pending\u{1f}\u{1f}\u{1f}1", Some("exit 2"));
+    let (code, err, calls, _) = reviewed("rg-why", "", "pending\u{1f}\u{1f}", Some("exit 2"));
     assert_eq!((code, err), (Some(1), said("the diff cannot be read")));
     let done = own_state(&calls, Req::Stopped);
     assert_eq!(
         last(&calls),
         format!("set-option -p -t %5 @cockpit_review_err the diff cannot be read ; {done}")
     );
-    let same = "pending\u{1f}the diff cannot be read\u{1f}\u{1f}1";
+    let same = "pending\u{1f}the diff cannot be read\u{1f}";
     let (code, err, calls, _) = reviewed("rg-same-why", "", same, Some("exit 2"));
     assert_eq!((code, err.as_str(), calls.lines().count()), (Some(0), "", 2));
     assert_eq!(last(&calls), own_state(&calls, Req::Stopped));
-    let (code, err, calls, _) = reviewed("rg-cut", "", "pending\u{1f}\u{1f}\u{1f}", Some("exit 2"));
-    assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(last(&calls), own_state(&calls, Req::Stopped));
-    let (code, err, _, _) = reviewed("rg-slow", "", "pending\u{1f}\u{1f}\u{1f}1", Some("sleep 10"));
+    let (code, err, _, _) = reviewed("rg-slow", "", "pending\u{1f}\u{1f}", Some("sleep 10"));
     assert_eq!((code, err), (Some(1), said("tmux-review gave no answer in 4 s")));
     let refused = "echo 'cockpit: no board' >&2; exit 5";
-    let (code, err, _, _) = reviewed("rg-five", "", "pending\u{1f}\u{1f}\u{1f}1", Some(refused));
+    let (code, err, _, _) = reviewed("rg-five", "", "pending\u{1f}\u{1f}", Some(refused));
     assert_eq!((code, err), (Some(1), said("tmux-review cannot run (exit 5): cockpit: no board")));
-    let (code, err, _, _) = reviewed("rg-unset", "", "pending\u{1f}\u{1f}\u{1f}1", None);
+    let (code, err, _, _) = reviewed("rg-unset", "", "pending\u{1f}\u{1f}", None);
     assert_eq!(
         (code, err),
         (Some(1), said("tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set"))
     );
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
-    let env = [("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}\u{1f}1"), ("COCKPIT_TMUX_REVIEW", "")];
+    let env = [("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}"), ("COCKPIT_TMUX_REVIEW", "")];
     let (code, err, ..) = stated_with("rg-empty", "sub-reconcile", &p, Some("%5"), "", "", "", false, &env);
     assert_eq!(
         (code, err),
