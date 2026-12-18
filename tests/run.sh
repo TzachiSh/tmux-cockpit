@@ -8670,7 +8670,7 @@ cl_said "install.sh --check, no tmux config: the fix column gives the line" \
 printf '# mine\n' > "$CL/h8/.tmux.conf"
 cl_out=$(cl_env 8 "$cl_p2/install.sh")
 cl_said "install.sh, a config that does not load the plugin: the note gives the line" \
-    "Add this to $CL/h8/.tmux.conf, AFTER every option using an #{agent_*} token:
+    "Add this to $CL/h8/.tmux.conf:
   $cl_line
 " "$cl_out
 "
