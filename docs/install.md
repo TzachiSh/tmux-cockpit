@@ -147,9 +147,10 @@ asking for a release (#2191). A download
 through curl, not gh, tries 3 times at most,
 2 s apart, whatever the error: github.com has answered one with HTTP 618 (#1836).
 A checksum mismatch keeps the binary that is there, installs and builds nothing, and exits 1. It
-leaves no mark, so the next run downloads and checks again. When the checksums cannot be
-fetched, tui-fetch keeps the binary too, and the next run asks again. Under `--required`, with
-no working binary, it builds from source in the same run. Where no release build runs here (no
+leaves no mark, so the next run downloads and checks again. When tui-fetch cannot ask for the
+release (no curl, no sha256sum or shasum, no temp dir, or a failed fetch of the checksums or the
+asset), it keeps the binary too, and the next run asks again. Under `--required`, with no
+working binary, it builds from source in the same run. Where no release build runs here (no
 asset, no release target, or a release binary that gives no answer), tui-fetch marks the tag
 tried and builds from source, unless the binary in place runs and answers the version
 `tui/Cargo.toml` names, which is the version a source build would install: then it keeps that
@@ -436,6 +437,8 @@ and the row adds `only event and exit saves run: @cockpit_bg_poll is off` (or
 runs no timed save, and the row warns, naming the value.
 
 ## Requirements
+
+cockpit runs on Linux only.
 
 - **tmux >= 3.8**. Below it the plugin says so and binds nothing. `bootstrap.sh`
   builds 3.8 into `~/.local/bin` when the distro's tmux is older, from the

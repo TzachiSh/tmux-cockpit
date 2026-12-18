@@ -1151,9 +1151,12 @@ writes on the pane only when `TMUX` is set too, as in a tmux pane, so a hook out
 no server (#2069). With no state folder it still writes on the pane, and the hook writes no file
 and no trace line. Its one read of the pane's options carries the pane's own id, and it writes only
 when that id is the pane asked for: tmux answers that read for a pane it cannot find as for no
-pane (#2336). A read that fails, is cut (#707) or is of no pane writes nothing and is the plugin's
-fault, which the trace line names. It reads these fields of the hook payload and writes them with
-`set-option -p`, which does not expand formats:
+pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
+cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
+end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`, where an empty
+id with the pid whole is a pane that is gone, and stays unsaid (#2414). A read that fails or is of
+no pane writes nothing and is the plugin's fault, which the trace line names. It reads these
+fields of the hook payload and writes them with `set-option -p`, which does not expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
@@ -1184,8 +1187,9 @@ keeps that folder even when the hook stalls past that second. The save at `Stop`
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `agent-state sub-reconcile` and the same plugin, with the same UUID
-test and transcript drop (#315, #2112), and saves only when the pane read is whole (#707) and of
-that pane (#2336). An id with a control byte inside is refused there as on `session` (#1624).
+test and transcript drop (#315, #2112), and saves only when the pane read is of that pane
+(#2336), a cut one failing the verb first (#2414). An id with a control byte inside is refused
+there as on `session` (#1624).
 
 A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inherits the pane's
 `TMUX_PANE`, and its hooks run as an interactive session's do: `claude -p` loads them "as an
@@ -1271,14 +1275,15 @@ one write, then puts a recorded dir back by `workdir --set`'s rule and write, wh
 name (#323, #2118, #2112): a dir set by hand before the agent started stays, and one set during
 the session, by the hooks, the agent or by hand, goes. A recorded dir that is gone, not absolute
 or holds a control character is not put back: the hook says so on its client and exits 1. A
-read of the record that tmux cuts short writes nothing, and the trace line names the fault. When the reason is `clear` or `resume`, a new session follows in the same pane
-at once, so nothing is restored and the record stays. That session's end puts it back.
+read of the record that tmux cuts short writes nothing, and the verb says so (#2414). When the
+reason is `clear` or `resume`, a new session follows in the same pane at once, so nothing is
+restored and the record stays. That session's end puts it back.
 A session killed without `SessionEnd` leaves its record, so the next session's end restores the
 value the crashed session found at its start, which also undoes the crashed session's own
 writes. A dir set by hand between the crash and the next session is lost, as one set mid-session
 is. A session begun before this change has no record. Then the dir and its name go only if the
-dir equals `@cockpit_cwd`. A hook whose read of these options was cut short (#707) writes none
-of them, and the next hook does.
+dir equals `@cockpit_cwd`. A hook whose read of these options was cut short writes none of them
+and says so, and the next hook does (#2414).
 
 A value is refused, and the old option kept, when it is not a whole JSON string (a payload cut
 by the 256 KB cap, or by a writer that died), not absolute, holds a control character or a

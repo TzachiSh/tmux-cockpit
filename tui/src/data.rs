@@ -125,8 +125,10 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// may hold a newline. When tmux does not answer, or its answer holds a line before the first key
 /// that is no record of a name asked for or a second record of one, the error is
 /// `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). When a read's key is
-/// missing, it is `tmux gave no answer to the pane read of <pane>`. Nothing to read makes no call:
-/// tmux with no command at all is new-session.
+/// missing, it is `tmux gave no answer to the pane read of <pane>`. Each read's format ends in
+/// [`READ_END`], which the answer gives back without: a read whose end came back empty was cut, and
+/// the error is `tmux cut the pane read of <pane>` (#2414). Nothing to read makes no call: tmux with
+/// no command at all is new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -157,15 +159,38 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
                 "-p".into(),
                 "-t".into(),
                 pane.into(),
-                format!("{key}\u{1f}{format}"),
+                format!("{key}\u{1f}{format}{READ_END}"),
             ]);
         }
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let out = tmux_said(&argv).map_err(|e| gave(&e.to_string()))?;
-    let (head, answers) =
-        split_reads(&out, &keys).ok_or_else(|| format!("tmux gave no answer to the pane read of {}", reads.map_or("", |(p, _)| p)))?;
+    let of = reads.map_or("", |(p, _)| p);
+    let (head, answers) = split_reads(&out, &keys).ok_or_else(|| format!("tmux gave no answer to the pane read of {of}"))?;
+    let answers = answers
+        .iter()
+        .map(String::as_str)
+        .map(read_whole)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| format!("tmux cut the pane read of {of}"))?;
     Ok((records(head, names).map_err(|line| gave(&format!("{line:?}")))?, answers))
+}
+
+/// The end of each pane read's format in [`options_and_reads`] (#2414): `\x1f` and the server's
+/// pid, a global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane
+/// that is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time
+/// limit (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
+/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
+/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty.
+const READ_END: &str = "\u{1f}#{pid}";
+
+/// A pane read's answer from [`split_reads`] without its [`READ_END`]: the line's text up to its
+/// last `\x1f`, and the line's newline. None when what follows that `\x1f` is not a pid, all
+/// digits, as a cut read leaves it empty.
+fn read_whole(answer: &str) -> Option<String> {
+    let line = answer.strip_suffix('\n').unwrap_or(answer);
+    let (body, pid) = line.rsplit_once('\u{1f}')?;
+    (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{body}\n"))
 }
 
 /// The key a pane read's answer starts with in [`options_and_reads`]'s answer, before its place and
@@ -1950,7 +1975,7 @@ fn row_options(f: &[&str]) -> Candidates {
 /// account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
-    let live = session_runs(f[3], f[4], true, &unsentinel(f[7]));
+    let live = session_runs(f[3], f[4], true, false, &unsentinel(f[7]));
     if unsentinel(f[4]).is_empty() && !live {
         None
     } else {
@@ -2003,8 +2028,11 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// the layout read's, for its save and its plan ([`LayoutPane::claude_session`], #2048), with
 /// [`row_pane`]'s verdict (#2159), and `resume::live_rows`', with `tree` false: it walks no
 /// tree, so a claude off the agent list whose @panestate is unset runs no session for it.
-pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, session: &str) -> bool {
-    agentid::is_claude(cmd, marked_or_agentish(panestate, cmd) || tree) && crate::board::is_session_id(session)
+/// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
+/// a wrapper that tmux names the pane by ([`tree_claude`], #2169). Its other callers pass false.
+pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
+    let agent = marked_or_agentish(panestate, cmd) || tree;
+    (agentid::is_claude(cmd, agent) || agent && wrapped) && crate::board::is_session_id(session)
 }
 
 /// The half of a pane's agent test that reads no process tree: its @panestate `panestate` set,
@@ -2104,6 +2132,10 @@ pub struct LayoutPane {
     /// carry whole
     pub cwd: Option<String>,
     pub runs: Runs,
+    /// #2169: the wrapper the pane's claude runs under, when tmux names the pane by another program
+    /// and the claude is the first agent in its tree ([`tree_claude`]). `None` with no wrapper,
+    /// `Err` with why it could not be read.
+    pub wrapper: Option<Result<Wrapper, String>>,
     /// The session the pane's claude runs, its `@cockpit_session`. `None` for a pane that runs no
     /// Claude Code or holds no session id: the option outlives its claude. [`session_runs`] decides
     /// it (#2048).
@@ -2156,14 +2188,17 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     // tmux refuses `:` in a session name, so the last one ends it
     let (session, window) = f[1].rsplit_once(':')?;
     let agent = row_pane(f, procs_t, false).is_some();
-    let runs = match crate::panel::capture::window_kind(f[3], agent) {
-        "claude" => Runs::Claude(claude_argv(f[9])),
-        "ssh" if is_ssh(f[3]) => Runs::Ssh(ssh_argv(f[9])),
-        _ => Runs::Other,
+    // #2169: tmux names a wrapper's pane by the wrapper, so its claude is looked for in the tree
+    let wrapped = (agent && !agentid::claude_cmd(f[3])).then(|| tree_claude(f[9], procs_t)).flatten();
+    let (runs, wrapper) = match (&wrapped, crate::panel::capture::window_kind(f[3], agent)) {
+        (Some(pid), _) => (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[9], pid)),
+        (None, "claude") => (Runs::Claude(claude_argv(f[9])), None),
+        (None, "ssh") if is_ssh(f[3]) => (Runs::Ssh(ssh_argv(f[9])), None),
+        _ => (Runs::Other, None),
     };
     let id = unsentinel(f[7]);
     let cfg = session_cfg(&id, f[23], f[22]).map(String::from);
-    let claude_session = session_runs(f[3], f[4], agent, &id).then_some(id);
+    let claude_session = session_runs(f[3], f[4], agent, wrapped.is_some(), &id).then_some(id);
     Some(LayoutPane {
         session: session.to_string(),
         window: window.parse().ok()?,
@@ -2179,6 +2214,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
         cwd: (f[26] == "0").then(|| f[8].to_string()),
         runs,
+        wrapper,
         claude_session,
         cfg,
         role: role_of(f),
@@ -2232,8 +2268,77 @@ fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
 /// [`claude_argv_by`]). The pane's session id was read from tmux before it, so when a new claude
 /// starts in between, its argv is taken for the old session's.
 fn claude_argv(pane_pid: &str) -> Option<Vec<String>> {
-    let fg = fg_job(pane_pid)?;
-    claude_argv_by(|name, max| proc_file(&fg, name, max))
+    claude_argv_at(&fg_job(pane_pid)?)
+}
+
+/// The argv of process `pid` when it is Claude Code ([`claude_argv_by`]).
+fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
+    claude_argv_by(|name, max| proc_file(pid, name, max))
+}
+
+/// #2169: the pid of the first agent in the pane's process tree ([`lineage`] order, [`agentish`]),
+/// when that one is Claude Code's by name ([`agentid::claude_cmd`]). So a codex that runs a
+/// claude is no Claude pane, and a wrapper named after no agent is passed over.
+fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
+    let first = lineage(pane_pid, procs_t).into_iter().find(|(_, c)| agentish(c))?;
+    agentid::claude_cmd(&first.1).then_some(first.0)
+}
+
+/// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
+/// under, the pane's foreground job, which tmux names the pane by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrapper {
+    /// The job's comm. For a script that is the script's file name, where tmux names the pane by
+    /// its interpreter (`sh`).
+    pub name: String,
+    /// The names of the variables the claude's environment holds and the job's does not, or holds
+    /// with another value, sorted, without [`SHELL_SET`]. Each environment is the one its process
+    /// was started with (`/proc/<pid>/environ`), so a variable that either process changed later
+    /// is not seen. Never a value: one can hold a token.
+    pub env: Vec<String>,
+}
+
+/// The variables a shell sets in each child's environment itself, so every shell wrapper would
+/// name them: bash's `_` and `SHLVL`, and `PWD` and `OLDPWD`, which a `cd` sets (bash(1),
+/// "Shell Variables"). A resume starts in the pane's saved folder, so no folder is lost with them.
+const SHELL_SET: [&str; 4] = ["_", "SHLVL", "PWD", "OLDPWD"];
+
+/// [`Wrapper`] of the claude `claude` in the pane whose process is `pane_pid`: `None` when the
+/// claude is the foreground job itself.
+fn wrapper_of(pane_pid: &str, claude: &str) -> Option<Result<Wrapper, String>> {
+    let Some(job) = fg_job(pane_pid) else {
+        return Some(Err("no foreground job".into()));
+    };
+    (job != claude).then(|| {
+        wrapper_by(
+            proc_file(&job, "comm", 4096),
+            proc_bytes(&job, "environ", CMDLINE_MAX),
+            proc_bytes(claude, "environ", CMDLINE_MAX),
+        )
+    })
+}
+
+/// [`Wrapper`] off the job's comm, the job's environment and the claude's, or why it cannot be
+/// read: a comm that is not there or empty, or an environment that is not there or as long as the
+/// cap, which may be cut.
+fn wrapper_by(comm: Option<String>, job_env: Option<Vec<u8>>, claude_env: Option<Vec<u8>>) -> Result<Wrapper, String> {
+    let name = comm.map(|c| c.trim_end_matches('\n').to_string()).filter(|c| !c.is_empty());
+    let name = name.ok_or("its name could not be read")?;
+    let whole = |e: Option<Vec<u8>>| e.filter(|e| (e.len() as u64) < CMDLINE_MAX);
+    let (Some(job_env), Some(claude_env)) = (whole(job_env), whole(claude_env)) else {
+        return Err("its environment could not be read".into());
+    };
+    let had: std::collections::HashSet<&[u8]> = job_env.split(|b| *b == 0).collect();
+    let mut env: Vec<String> = claude_env
+        .split(|b| *b == 0)
+        .filter(|kv| !kv.is_empty() && !had.contains(kv))
+        .filter_map(|kv| kv.split(|b| *b == b'=').next())
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .filter(|n| !SHELL_SET.contains(&n.as_str()))
+        .collect();
+    env.sort();
+    env.dedup();
+    Ok(Wrapper { name, env })
 }
 
 /// [`claude_argv_of`] a job whose `/proc` files `read` gives, by name and the most to read:
@@ -3962,6 +4067,42 @@ mod tests {
         assert_eq!(limits, want.map(|(name, max)| (name.to_string(), max)));
     }
 
+    /// #2169: a wrapper's note names the variables it gave its claude, new or changed, sorted, and
+    /// never a value, and leaves out what a shell sets for each child itself. A name or an
+    /// environment that cannot be read, or may be cut, is an error, never an empty list.
+    #[test]
+    fn a_wrapper_names_the_env_it_set_and_never_a_value() {
+        let env = |vs: &[&str]| Some(vs.iter().flat_map(|v| [v.as_bytes(), &b"\0"[..]].concat()).collect::<Vec<u8>>());
+        let job = env(&["HOME=/h", "MODEL=a", "PWD=/a", "SHLVL=1"]);
+        let claude = env(&[
+            "HOME=/h",
+            "MODEL=b",
+            "ZZ_KEY=zz2169secret",
+            "BASE=x",
+            "PWD=/b",
+            "SHLVL=2",
+            "_=/bin/claude",
+        ]);
+        let w = wrapper_by(Some("wrap-env\n".into()), job.clone(), claude.clone()).unwrap();
+        let names = ["BASE", "MODEL", "ZZ_KEY"].map(String::from).to_vec();
+        assert_eq!(
+            w,
+            Wrapper {
+                name: "wrap-env".into(),
+                env: names
+            }
+        );
+        assert!(!format!("{w:?}").contains("zz2169secret"));
+        let (no_name, no_env) = (
+            Err("its name could not be read".into()),
+            Err("its environment could not be read".into()),
+        );
+        assert_eq!(wrapper_by(None, job.clone(), claude.clone()), no_name);
+        assert_eq!(wrapper_by(Some("\n".into()), job.clone(), claude.clone()), no_name);
+        assert_eq!(wrapper_by(Some("w".into()), None, claude.clone()), no_env);
+        assert_eq!(wrapper_by(Some("w".into()), job, Some(vec![b'A'; CMDLINE_MAX as usize])), no_env);
+    }
+
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
     /// row, which opens with no pane id, counts for nothing.
     #[test]
@@ -4099,6 +4240,21 @@ mod tests {
         assert_eq!(split_reads("read0\u{1f}%5\n", &keys[..1]), Some(("", vec!["%5\n".to_string()])));
         assert_eq!(split_reads("@a\u{1f}on\n", &keys[..1]), None);
         assert_eq!(split_reads("@a\u{1f}on\n", &[]), Some(("@a\u{1f}on\n", vec![])));
+    }
+
+    /// #2414: a pane read's answer ends in its [`READ_END`], the server's pid, which comes off. A
+    /// gone pane's read still has it, its own fields empty. A cut read's pid is empty, wherever the
+    /// cut fell, and so is one with no `\x1f` at all: each is no answer. A newline inside the
+    /// answer stays.
+    #[test]
+    fn a_pane_read_is_whole_only_with_its_pid_at_the_end() {
+        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}4242\n").as_deref(), Some("%5\u{1f}/a\u{1f}1\n"));
+        assert_eq!(read_whole("\u{1f}\u{1f}1\u{1f}4242\n").as_deref(), Some("\u{1f}\u{1f}1\n"));
+        assert_eq!(read_whole("%5\u{1f}x\ny\u{1f}4242\n").as_deref(), Some("%5\u{1f}x\ny\n"));
+        assert_eq!(read_whole("\u{1f}\u{1f}1\u{1f}\n"), None);
+        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}\n"), None);
+        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}x2\n"), None);
+        assert_eq!(read_whole("4242\n"), None);
     }
 
     /// #2119: [`global_options`]'s answer, one record a name. Out of order each reads its own, a

@@ -1,6 +1,8 @@
 //! Whether a pane runs Claude Code (#1359): one rule over facts its caller already
 //! holds, so the basket, the panel and the board cannot answer differently for the
-//! same pane. It makes no tmux call of its own.
+//! same pane. It makes no tmux call of its own. One exception: the layout save also
+//! calls a pane Claude Code's when tmux names it by a wrapper and the first agent in
+//! its process tree is Claude Code (data::tree_claude, #2169).
 
 use super::{cmd_base, version_shaped};
 

@@ -1,8 +1,9 @@
 # The raw environment writers (#1132), and the ratatui functions that reach ratatui::restore's
 # print, which panics on a failed stderr (#2170). tui/Cargo.toml forbids the lint, so a test writes
 # only through fake::set_var and fake::remove_var, which take the lock's token, and every screen
-# restores through backend::restore (#2181). tests/tui-clippy-canary.sh calls each path in
-# tui/examples/clippy_canary.rs and fails unless clippy refuses every call.
+# restores through backend::restore (#2181), but for the board's SIGHUP and SIGTERM handler,
+# which uses push's async-signal-safe restore_now(). tests/tui-clippy-canary.sh calls each path
+# in tui/examples/clippy_canary.rs and fails unless clippy refuses every call.
 
 [[disallowed-methods]]
 path = "std::env::set_var"
