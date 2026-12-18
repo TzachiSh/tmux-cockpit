@@ -25275,14 +25275,21 @@ echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817)
 # ends by that signal, as a program with no handler of its own would. Ctrl-C in the window reaches
 # its foreground process group: it ends the login and not the window, so the folder the add made
 # goes and the window says so before Enter closes it. Closing the window, a hangup, ends the login
-# too, and the folder goes with no one to read why. `accounts added`, the verb `accounts login`
-# replaced, is a usage error.
+# too, and the folder goes with no one to read why. With ALSOUT.quick there the login ends by itself
+# at once, and the window waits at its Enter prompt, where Ctrl-C closes it. With ALSOUT.slow there
+# too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
+# stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
+# `accounts added`, the verb `accounts login` replaced, is a usage error.
 if need_tmux "Add account's login window"; then :; else
 ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
 alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
 mkdir -p "$alsh/.claude"
 printf '%s\n' '#!/bin/sh' \
+    'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.slow" ]; then' \
+    '    echo asked > "$ALSOUT.asked"; sleep 20; exit 3' \
+    'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
+    'if [ -e "$ALSOUT.quick" ]; then echo up > "$ALSOUT.up"; exit 0; fi' \
     'trap '\''echo int > "$ALSOUT.int"; kill "$t"; trap - INT; kill -INT $$'\'' INT' \
     'timeout 60 tail --pid="$PPID" -f "$SUITE_IDLE" & t=$!' \
     'echo up > "$ALSOUT.up"' \
@@ -25326,13 +25333,69 @@ als_add
 until_out gone als_gone
 is "closing Add account's window before its login ends removes the folder (#1817)" \
     gone "$(als_gone)"
+# A login that ends by itself: the window waits for Enter with SIGINT at its default, so Ctrl-C
+# closes it.
+als_win() {
+    local w
+    w=$("$TMUX_REAL" -L "$ALS" list-windows -t t -F '#{window_index}' 2>/dev/null)
+    [ -n "$w" ] && ! printf '%s\n' "$w" | grep -qx 1 && echo gone
+}
+rm -rf "$alsh/.claude-2"
+: > "$alsd/out.quick"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_out gone als_win
+is "Ctrl-C at the Enter prompt closes Add account's window (#1817)" gone "$(als_win)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# The login ends by itself and claude's auth status takes long, in a process group of its own,
+# which Ctrl-C at the window does not reach. Ctrl-C stops that wait: the folder goes, and the
+# window says so.
+rm -rf "$alsh/.claude-2"
+rm -f "$alsd/out.asked"
+: > "$alsd/out.slow"
+als_add
+until_file "$alsd/out.asked" asked
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsl="$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null)|$(als_gone)"
+case $alsl in
+    *"stopped by Ctrl-C, so no account was added and"*"is removed"*"Enter closes this window"*"|gone")
+        ok "Ctrl-C while claude's auth status is asked removes the folder and says so (#1817)" ;;
+    *) bad "Ctrl-C while claude's auth status is asked removes the folder and says so (#1817)" \
+           "stopped by Ctrl-C, so no account was added and .claude-2 is removed, and it is gone" \
+           "$alsl" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.quick" "$alsd/out.slow"
+# A hangup with a terminal still there to write to and read from: here the board's stdout is a
+# file and its stdin a FIFO this shell holds open, so a read of it would wait. The board ends the
+# login, runs the steps, which remove the folder, and ends with no Enter wait.
+rm -rf "$alsh/.claude-2"
+mkdir -m 700 "$alsh/.claude-2"
+alsm=$(stat -c '%d:%i' "$alsh/.claude-2")
+rm -f "$alsd/out.up"
+mkfifo "$alsd/in"
+exec {alsfd}<>"$alsd/in"
+HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" ALSOUT="$alsd/out" SUITE_IDLE="$SUITE_IDLE" \
+    "$COCKPIT_TUI_BIN" accounts login "$alsh/.claude-2" "$alsm" < "$alsd/in" > "$alsd/hup" 2>&1 &
+alsb=$!; alss=$(pid_start "$alsb")
+until_file "$alsd/out.up" up
+alsk=$(pid_sig HUP "$alsb" "$alss")
+als_ended() { [ "$(pid_start "$alsb")" = "$alss" ] || echo ended; }
+until_out ended als_ended
+is "after a hangup the board removes the folder and ends with no Enter wait (#1817)" \
+    "|ended|gone|0" \
+    "$alsk|$(als_ended)|$(als_gone)|$(grep -c 'Enter closes this window' "$alsd/hup")"
+pid_sig KILL "$alsb" "$alss" >/dev/null
+exec {alsfd}>&-
 is "accounts added, the verb accounts login replaced, is a usage error (#1817)" 2 \
     "$(HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" "$COCKPIT_TUI_BIN" accounts added \
         "$alsh/.claude-3" 1:2 </dev/null >/dev/null 2>&1; echo $?)"
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
-unset -f als_add als_gone
-unset alsd alsh alsp alsl
+unset -f als_add als_gone als_win als_ended
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="

@@ -383,7 +383,10 @@ fn picker() -> i32 {
             let (tx, claude) = (tx.clone(), claude.clone());
             std::thread::spawn(move || {
                 let status = |set: Option<std::path::PathBuf>| accounts::auth_status(set.as_deref(), &claude);
-                let _ = tx.send((i, set.and_then(|set| accounts::auth_said(status(set), accounts::PICK_WAIT))));
+                let _ = tx.send((
+                    i,
+                    set.and_then(|set| accounts::auth_said(status(set), accounts::PICK_WAIT, || true)),
+                ));
             });
         }
         answers
@@ -848,12 +851,38 @@ pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &s
 /// #1817: set by [`on_login_signal`] once a SIGHUP came: the login window is gone.
 static HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// #1817: the login child's pid while it is unreaped, which [`on_login_signal`] kills at a
+/// SIGHUP; 0 before it starts and from just before its reap on ([`login`]).
+static LOGIN_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// #1817: the login is over, its child reaped or never started. The two phases of a Ctrl-C:
+/// before this, it is claude's, and ends the login; from this on, it is the user stopping the add,
+/// and sets [`CTRL_C_AFTER_LOGIN`].
+static LOGIN_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #1817: a Ctrl-C came once the login was over: [`added_steps`] stops its wait for claude's
+/// answer and removes the folder as a login that did not finish.
+static CTRL_C_AFTER_LOGIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// #1817: [`accounts_login`]'s handler for SIGINT and SIGHUP. A handler and not SIG_IGN: exec
 /// puts a caught signal back to its default in claude, where an ignored one would stay ignored and
-/// Ctrl-C would not reach claude's own handling. It only stores an atomic.
+/// Ctrl-C would not reach claude's own handling. A SIGHUP sets [`HUNG_UP`] and kills the login
+/// child with SIGKILL: with no terminal left claude cannot go on, and a SIGTERM it handled slowly
+/// or not at all would keep this process waiting with the folder there, the bug this ends. Its
+/// steps then ask claude itself whether the folder is logged in. A SIGINT once the login is over
+/// sets [`CTRL_C_AFTER_LOGIN`]. It stores atomics and calls kill(2) only, all async-signal-safe.
 extern "C" fn on_login_signal(sig: libc::c_int) {
+    use std::sync::atomic::Ordering::SeqCst;
     if sig == libc::SIGHUP {
-        HUNG_UP.store(true, std::sync::atomic::Ordering::SeqCst);
+        HUNG_UP.store(true, SeqCst);
+        let pid = LOGIN_PID.load(SeqCst);
+        if pid > 0 {
+            // SAFETY: kill takes plain integers and touches no memory. pid is the login child,
+            // unreaped, as login clears it before the reap, so the number is still the child's.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    } else if sig == libc::SIGINT && LOGIN_OVER.load(SeqCst) {
+        CTRL_C_AFTER_LOGIN.store(true, SeqCst);
     }
 }
 
@@ -861,48 +890,46 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 /// `claude auth login` runs under the folder ([`login`]) as this process's child, in its terminal
 /// and its process group, so Ctrl-C reaches claude while this process, which catches SIGINT and
 /// SIGHUP ([`on_login_signal`]), outlives it. Then each step's line ([`added_steps`]), then
-/// `Enter closes this window` and a wait for it, so the window stays to be read. After a SIGHUP,
-/// the window closed, the steps still run and there is no wait. 1 when a step failed.
+/// `Enter closes this window` and a wait for it, so the window stays to be read. SIGINT is back at
+/// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed,
+/// the steps still run and there is no wait. 1 when a step failed.
 fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
-    for s in [libc::SIGINT, libc::SIGHUP] {
-        // SAFETY: on_login_signal only stores an atomic. No SA_RESTART, so login's waitid
-        // returns at a SIGHUP.
-        unsafe {
-            let mut a: libc::sigaction = std::mem::zeroed();
-            a.sa_sigaction = on_login_signal as *const () as libc::sighandler_t;
-            libc::sigemptyset(&mut a.sa_mask);
-            libc::sigaction(s, &a, std::ptr::null_mut());
-        }
-    }
+    // login's waitid returns at a SIGHUP
+    crate::panics::catch_signals(&[libc::SIGINT, libc::SIGHUP], on_login_signal);
     if let Err(e) = login(dir) {
         stderr_note(&e);
     }
+    LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
     let failed = added_steps(dir, mark);
     if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
         return i32::from(failed);
     }
+    // SAFETY: SIG_DFL, no handler. Ctrl-C at the prompt closes the window, as the login is over.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
     crate::out::line("Enter closes this window");
     let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none, closes it
     i32::from(failed)
 }
 
 /// #1817: `claude auth login` under `dir` by [`run_under`](crate::data::accounts::run_under)'s
-/// words, through `/bin/sh`, which execs it, and a wait for it to end. A SIGHUP, the window gone,
-/// ends it with SIGKILL, as no terminal is left to log in on, and the wait goes on until it has
-/// ended. The wait that a signal cuts short is waitid's, which leaves the child unreaped, so the
-/// kill can only reach it; std's wait, which retries after a signal, reaps it once it has ended.
-/// Err when it cannot start.
+/// words, through `/bin/sh`, which execs it, and a wait for it to end. Its pid goes in
+/// [`LOGIN_PID`], so a SIGHUP, the window gone, kills it from the handler. A SIGHUP that came
+/// before the pid was stored is caught by the check just after the store. The wait is waitid's,
+/// which leaves the child unreaped, so the pid stays the child's while the handler can read it;
+/// std's wait reaps it once it has ended and the pid is cleared. Err when it cannot start.
 fn login(dir: &str) -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
     let run = crate::data::accounts::run_under(Some(dir), &crate::panel::request::claude_path())?;
     let mut child = std::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(format!("exec {run} auth login"))
         .spawn()
         .map_err(|e| format!("the login could not start: {e}"))?;
+    LOGIN_PID.store(child.id() as libc::pid_t, SeqCst);
+    if HUNG_UP.load(SeqCst) {
+        let _ = child.kill(); // the hangup came before the store
+    }
     loop {
-        if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
-            let _ = child.kill(); // not reaped yet, so the pid is still the child's
-        }
         // SAFETY: waits on this process's own child, writing only into info. WNOWAIT leaves it
         // unreaped.
         let ended = unsafe {
@@ -913,6 +940,10 @@ fn login(dir: &str) -> Result<(), String> {
             break;
         }
     }
+    // Cleared before the reap, never after: the ended child is a zombie until std's wait reaps it,
+    // so its pid cannot go to another process, and a kill from the handler reaches only it. Once
+    // reaped, the number is free, and a handler that still read it would signal a stranger.
+    LOGIN_PID.store(0, SeqCst);
     child.wait().map(drop).map_err(|e| format!("the login's end cannot be read: {e}"))
 }
 
@@ -922,8 +953,10 @@ fn login(dir: &str) -> Result<(), String> {
 /// answer ([`auth_status`](crate::data::accounts::auth_status)), whatever kind of login it is. Not
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
-/// With no answer it stays and no step runs. Logged in, it gets the plugin's hooks, then main's
-/// trust values ([`trust_from_main`]), with each line that says what that did.
+/// With no answer it stays and no step runs. A Ctrl-C while it waits for that answer
+/// ([`CTRL_C_AFTER_LOGIN`]) stops the wait and removes the folder on the same terms as a login
+/// that did not finish. Logged in, it gets the plugin's hooks, then main's trust values
+/// ([`trust_from_main`]), with each line that says what that did.
 fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     use crate::data::accounts;
     let say = |e: &str| crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
@@ -941,13 +974,20 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     };
     let d = std::path::Path::new(dir);
     let status = accounts::auth_status(Some(d), &crate::panel::request::claude_path());
-    match accounts::auth_said(status, accounts::STATUS_WAIT) {
+    let stopped = || CTRL_C_AFTER_LOGIN.load(std::sync::atomic::Ordering::SeqCst);
+    let made_here = || mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m));
+    let removed = |why: &str| match std::fs::remove_dir_all(d) {
+        Ok(()) => say(&format!("{why}, so no account was added and {shown} is removed")),
+        Err(e) => say(&format!("{why}, and {shown} cannot be removed: {e}")),
+    };
+    match accounts::auth_said(status, accounts::STATUS_WAIT, || !stopped()) {
         Ok(true) => {}
-        Ok(false) if mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m)) => {
-            match std::fs::remove_dir_all(d) {
-                Ok(()) => say(&format!("the login did not finish, so no account was added and {shown} is removed")),
-                Err(e) => say(&format!("the login did not finish, and {shown} cannot be removed: {e}")),
-            }
+        Ok(false) if made_here() => {
+            removed("the login did not finish");
+            return true;
+        }
+        Err(_) if stopped() && made_here() => {
+            removed("stopped by Ctrl-C");
             return true;
         }
         Ok(false) => {

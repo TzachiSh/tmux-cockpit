@@ -7,6 +7,7 @@
 //! between a `take_hook` and a `set_hook` std's default hook is in, and a panic on another thread
 //! there would end that thread alone (#2125). So a panic outside a plugin, on any thread, restores,
 //! prints and dies, in that order, and outside a plugin's own frames no unwind reaches a `Drop`.
+//! [`catch_signals`] is how a process catches a signal that is to end it in its own time.
 use std::cell::Cell;
 use std::panic::UnwindSafe;
 use std::sync::{Mutex, PoisonError};
@@ -76,6 +77,24 @@ pub fn install() {
         message(info);
         std::process::abort();
     }));
+}
+
+/// Sets `handler` for each signal of `sigs` by sigaction, with an empty mask and no flags: the one
+/// way the poller (#2219) and the login window (#1817) catch a signal. With no SA_RESTART, a call
+/// blocked as one comes, such as ppoll or waitid, returns EINTR, so the caller sees it. exec puts a
+/// caught signal back to its default in a child, where SIG_IGN would stay. `handler` runs in signal
+/// context, so it only stores an atomic or makes another async-signal-safe call.
+pub(crate) fn catch_signals(sigs: &[libc::c_int], handler: extern "C" fn(libc::c_int)) {
+    for &s in sigs {
+        // SAFETY: a zeroed sigaction has no flags and no mask; sigemptyset and sigaction write
+        // only into it and the process's table. The handler's own safety is its caller's, above.
+        unsafe {
+            let mut a: libc::sigaction = std::mem::zeroed();
+            a.sa_sigaction = handler as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut a.sa_mask);
+            libc::sigaction(s, &a, std::ptr::null_mut());
+        }
+    }
 }
 
 /// Gives `f` to the hook, which runs it on a panic on any thread, before the message. The newest

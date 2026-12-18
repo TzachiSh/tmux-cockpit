@@ -137,12 +137,17 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Com
 /// whatever it printed, and exit 1 is not, when it printed what [`logged_out`] reads as such. It
 /// waits up to `wait`, then kills it with its group ([`bounded`](crate::panel::capture::bounded)).
 /// Any other end is no answer and says what it was: no program to run, exit 1 with anything else
-/// (a crash of claude exits 1 too, #1862), another exit, a signal, or no exit in time.
-pub(crate) fn auth_said(c: std::process::Command, wait: std::time::Duration) -> Result<bool, String> {
-    use crate::panel::capture::{ErrOut, bounded, ended};
+/// (a crash of claude exits 1 too, #1862), another exit, a signal, or no exit in time. Once
+/// `go` is false it stops waiting, kills it with its group the same way, and says it was stopped
+/// ([`ended_while`](crate::panel::capture::ended_while), #1817).
+pub(crate) fn auth_said(c: std::process::Command, wait: std::time::Duration, go: impl Fn() -> bool) -> Result<bool, String> {
+    use crate::panel::capture::{ErrOut, bounded, ended_while};
     let run = format!("{} auth status", c.get_program().to_string_lossy());
     let g = bounded(c, ErrOut::Null).map_err(|e| format!("{run} could not run, {e}"))?;
-    let Some((st, out, _)) = ended(g, std::time::Instant::now() + wait) else {
+    let Some((st, out, _)) = ended_while(g, std::time::Instant::now() + wait, &go) else {
+        if !go() {
+            return Err(format!("{run} was stopped"));
+        }
         return Err(format!("{run} gave no answer in {wait:?}"));
     };
     match st.code() {
@@ -770,22 +775,50 @@ mod tests {
     fn auth_status_exit_0_is_logged_in_1_is_not_and_any_other_end_says_why() {
         use std::time::Duration;
         let wait = Duration::from_secs(20);
-        assert_eq!(auth_said(sh("echo '{}'; exit 0"), wait), Ok(true));
-        assert_eq!(auth_said(sh(r#"echo '{"authMethod":"none"}'; exit 1"#), wait), Ok(false));
-        assert_eq!(auth_said(sh("exit 1"), wait), Err("sh auth status exited 1 with no output".into()));
-        assert_eq!(auth_said(sh("exit 2"), wait), Err("sh auth status exited 2".into()));
+        assert_eq!(auth_said(sh("echo '{}'; exit 0"), wait, || true), Ok(true));
+        assert_eq!(auth_said(sh(r#"echo '{"authMethod":"none"}'; exit 1"#), wait, || true), Ok(false));
         assert_eq!(
-            auth_said(sh("kill -9 $$"), wait),
+            auth_said(sh("exit 1"), wait, || true),
+            Err("sh auth status exited 1 with no output".into())
+        );
+        assert_eq!(auth_said(sh("exit 2"), wait, || true), Err("sh auth status exited 2".into()));
+        assert_eq!(
+            auth_said(sh("kill -9 $$"), wait, || true),
             Err("sh auth status was ended by a signal".into())
         );
-        let slow = auth_said(sh("sleep 30"), Duration::from_millis(300));
+        let slow = auth_said(sh("sleep 30"), Duration::from_millis(300), || true);
         assert_eq!(slow, Err("sh auth status gave no answer in 300ms".into()));
-        let none = auth_said(std::process::Command::new("/nonexistent/zz-claude"), wait);
+        let none = auth_said(std::process::Command::new("/nonexistent/zz-claude"), wait, || true);
         assert!(
             none.as_ref()
                 .is_err_and(|e| e.starts_with("/nonexistent/zz-claude auth status could not run, ")),
             "{none:?}"
         );
+    }
+
+    /// #1817: once `go` is false the wait stops at once, says so, and kills the command with its
+    /// group: here a sleep the shell started in the background, which wrote down its pid.
+    #[test]
+    fn auth_status_stops_once_go_is_false_and_kills_its_group() {
+        use std::time::{Duration, Instant};
+        let h = home("stop");
+        let f = h.0.join("pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", f.display());
+        let written = || std::fs::read_to_string(&f).is_ok_and(|s| s.ends_with('\n'));
+        let t = Instant::now();
+        let said = auth_said(sh(&script), Duration::from_secs(20), || !written());
+        assert_eq!(said, Err("sh auth status was stopped".into()));
+        assert!(t.elapsed() < Duration::from_secs(10), "stopped at once, not at the wait's end");
+        let pid = std::fs::read_to_string(&f).unwrap().trim().to_string();
+        let gone = (0..200).any(|_| {
+            let comm = std::fs::read(format!("/proc/{pid}/comm"));
+            let gone = !comm.is_ok_and(|c| c.trim_ascii_end() == b"sleep");
+            if !gone {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            gone
+        });
+        assert!(gone, "the shell's sleep {pid} went with its group");
     }
 
     /// #1862: exit 1 with anything but JSON whose `authMethod` is `none` is no answer, and says
@@ -795,7 +828,7 @@ mod tests {
     #[test]
     fn auth_status_exit_1_with_anything_but_auth_method_none_is_no_answer_and_says_what_came_back() {
         let wait = std::time::Duration::from_secs(20);
-        let said = |out: &str| auth_said(sh(&format!("printf '%s' '{out}'; exit 1")), wait);
+        let said = |out: &str| auth_said(sh(&format!("printf '%s' '{out}'; exit 1")), wait, || true);
         let why = |w: &str| -> Result<bool, String> { Err(format!("sh auth status exited 1 {w}")) };
         assert_eq!(
             said(r#"{"authMethod":"claude.ai","email":"zz-secret"}"#),
