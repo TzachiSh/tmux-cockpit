@@ -24,7 +24,7 @@ use std::sync::mpsc::TryRecvError;
 use unicode_width::UnicodeWidthStr;
 
 /// One account as the picker gets it: its name, the email of its login
-/// ([`email`](crate::data::accounts::email)), its kept reading as
+/// ([`login`](crate::data::accounts::login)), its kept reading as
 /// [`reading`](crate::data::accounts::reading) reads it, and whether its folder is logged in as
 /// its claude's `auth status` said ([`auth_said`](crate::data::accounts::auth_said), #1846):
 /// `None` until it answers, then logged in or not, or why there is no answer.

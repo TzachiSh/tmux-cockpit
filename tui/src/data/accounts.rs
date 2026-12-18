@@ -436,22 +436,42 @@ pub(crate) fn account_config(home: &Path, name: &str, dir: &Path) -> PathBuf {
     global_config(home, (name != MAIN).then_some(dir))
 }
 
-/// The email of the login a global config's text `config` names, its `oauthAccount.emailAddress`:
-/// the one value of the file read besides the trust. The other values
-/// stay raw, never parsed: a project can hold MCP servers with their secrets. `None` for a text
-/// that is not a JSON object, or holds no such string. The accounts picker draws it; nothing logs
-/// it.
-pub(crate) fn email_in(config: &str) -> Option<String> {
+/// #1817: the login a global config names: its `oauthAccount`'s `emailAddress`, and its
+/// `organizationUuid` when that is a string.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Login {
+    pub(crate) email: String,
+    pub(crate) org: Option<String>,
+}
+
+impl Login {
+    /// #1817: whether `other` is the same login: the same email in the same organization, both
+    /// given. The same email in another organization, or with an organization missing on either
+    /// side, is not, as one email can hold a login in each organization.
+    pub(crate) fn same(&self, other: &Login) -> bool {
+        self.email == other.email && self.org.is_some() && self.org == other.org
+    }
+}
+
+/// The login a global config's text `config` names ([`Login`]), from one parse of its
+/// `oauthAccount`: the values of the file read besides the trust. The other values stay raw, never
+/// parsed: a project can hold MCP servers with their secrets. `None` for a text that is not a JSON
+/// object, or whose `oauthAccount` is not an object or holds no `emailAddress` string, as an API
+/// key or token login leaves it. The accounts picker draws the email, and Add account's window
+/// prints it; nothing logs it.
+pub(crate) fn login_in(config: &str) -> Option<Login> {
     type Raw<'a> = std::collections::BTreeMap<String, &'a serde_json::value::RawValue>;
     let top: Raw<'_> = serde_json::from_str(config).ok()?;
     let account: Raw<'_> = serde_json::from_str(top.get("oauthAccount")?.get()).ok()?;
-    serde_json::from_str(account.get("emailAddress")?.get()).ok()
+    let email = serde_json::from_str(account.get("emailAddress")?.get()).ok()?;
+    let org = account.get("organizationUuid").and_then(|o| serde_json::from_str(o.get()).ok());
+    Some(Login { email, org })
 }
 
-/// [`email_in`] of the file at `path`, an account's [`global_config`]: `None` when it cannot be
+/// [`login_in`] of the file at `path`, an account's [`global_config`]: `None` when it cannot be
 /// read.
-pub(crate) fn email(path: &Path) -> Option<String> {
-    email_in(&std::fs::read_to_string(path).ok()?)
+pub(crate) fn login(path: &Path) -> Option<Login> {
+    login_in(&std::fs::read_to_string(path).ok()?)
 }
 
 /// What an account's kept reading says at `now`, each window held against `lines`: the line
@@ -511,7 +531,7 @@ impl Said {
 #[cfg(test)]
 mod tests {
     use super::{
-        DIR, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, email_in, find, global_config, made_mark, made_number,
+        DIR, Login, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, find, global_config, made_mark, made_number,
         next_folder, reading, run_under,
     };
 
@@ -528,27 +548,59 @@ mod tests {
         assert_eq!(account_config(home, "2", dir), std::path::Path::new("/h/.claude-2/.claude.json"));
     }
 
-    /// Only `oauthAccount.emailAddress` comes back, from a file whose projects hold MCP servers
-    /// with a secret in their env. Every address here is made up.
+    /// Only `oauthAccount`'s `emailAddress` and `organizationUuid` come back, from a file whose
+    /// projects hold MCP servers with a secret in their env. Every address here is made up.
     #[test]
-    fn the_email_is_oauth_accounts_email_address_and_nothing_else() {
-        let config = r#"{"numStartups":3,"projects":{"/w":{"mcpServers":{"x":{"env":{"TOKEN":"zz-not-a-secret"}}},"hasTrustDialogAccepted":true}},"oauthAccount":{"accountUuid":"u-1","emailAddress":"alex@example.com","organizationName":"Example"}}"#;
-        assert_eq!(email_in(config), Some("alex@example.com".into()));
+    fn the_login_is_oauth_accounts_email_address_and_organization_and_nothing_else() {
+        let login = |email: &str, org: Option<&str>| {
+            Some(Login {
+                email: email.into(),
+                org: org.map(str::to_string),
+            })
+        };
+        let config = r#"{"numStartups":3,"projects":{"/w":{"mcpServers":{"x":{"env":{"TOKEN":"zz-not-a-secret"}}},"hasTrustDialogAccepted":true}},"oauthAccount":{"accountUuid":"u-1","emailAddress":"alex@example.com","organizationUuid":"org-1","organizationName":"Example"}}"#;
+        assert_eq!(login_in(config), login("alex@example.com", Some("org-1")));
         assert_eq!(
-            email_in(r#"{"oauthAccount":{"emailAddress":"a\u0040b.example"}}"#),
-            Some("a@b.example".into()),
-            "JSON's escapes"
+            login_in(r#"{"oauthAccount":{"emailAddress":"a\u0040b.example"}}"#),
+            login("a@b.example", None),
+            "JSON's escapes, and no organization"
         );
-        assert_eq!(email_in(r#"{"projects":{}}"#), None, "no oauthAccount, as an API-key login leaves");
-        assert_eq!(email_in(r#"{"oauthAccount":{"accountUuid":"u-1"}}"#), None, "no emailAddress");
-        assert_eq!(email_in(r#"{"oauthAccount":{"emailAddress":7}}"#), None, "not a string");
         assert_eq!(
-            email_in(r#"{"oauthAccount":"alex@example.com"}"#),
+            login_in(r#"{"oauthAccount":{"emailAddress":"alex@example.com","organizationUuid":7}}"#),
+            login("alex@example.com", None),
+            "an organization that is not a string is none"
+        );
+        assert_eq!(login_in(r#"{"projects":{}}"#), None, "no oauthAccount, as an API-key login leaves");
+        assert_eq!(
+            login_in(r#"{"oauthAccount":{"accountUuid":"u-1","organizationUuid":"org-1"}}"#),
+            None,
+            "no emailAddress"
+        );
+        assert_eq!(login_in(r#"{"oauthAccount":{"emailAddress":7}}"#), None, "not a string");
+        assert_eq!(
+            login_in(r#"{"oauthAccount":"alex@example.com"}"#),
             None,
             "oauthAccount not an object"
         );
-        assert_eq!(email_in("[1]"), None, "not an object");
-        assert_eq!(email_in(""), None, "empty");
+        assert_eq!(login_in("[1]"), None, "not an object");
+        assert_eq!(login_in(""), None, "empty");
+    }
+
+    /// #1817: a login is the same as another only with the same email in the same organization,
+    /// both given.
+    #[test]
+    fn a_login_is_the_same_only_with_its_email_and_both_organizations_equal() {
+        let l = |email: &str, org: Option<&str>| Login {
+            email: email.into(),
+            org: org.map(str::to_string),
+        };
+        let one = l("alex@example.com", Some("org-1"));
+        assert!(one.same(&l("alex@example.com", Some("org-1"))), "the same email and organization");
+        assert!(!one.same(&l("alex@example.com", Some("org-2"))), "another organization");
+        assert!(!one.same(&l("sam@example.com", Some("org-1"))), "another email");
+        assert!(!one.same(&l("alex@example.com", None)), "no organization on the other");
+        assert!(!l("alex@example.com", None).same(&one), "no organization on this one");
+        assert!(!l("alex@example.com", None).same(&l("alex@example.com", None)), "none on either");
     }
 
     /// One rule for running claude under an account (#1724, #1691): each login variable removed

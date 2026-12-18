@@ -57,8 +57,9 @@ pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that f
 opens the accounts picker, a row per account: its name, the email of its login, then for the
 5-hour and the weekly window a bar of what is left, the share left and the time to the window's
 reset. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
-for `main` and `<folder>/.claude.json` for the others. The picker reads that value and nothing
-else of the file, and only draws it. A long email is cut in the middle.
+for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
+`oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
+only draws the email. A long email is cut in the middle.
 The email column is at least 20 cells wide, or the longest email's width when that is less.
 Narrower than that, the header shows the selected account and its email, or `no email`, in place
 of the column titles. With no email on any account there is no email column. An account with no
@@ -90,12 +91,23 @@ Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, a
 a window beside this one that runs `claude auth login` under it. Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it and no API key, token, cloud provider or Console
-profile from your environment. If the login did not finish, or you press Ctrl-C while the window
+profile from your environment. It says `checking the login with claude auth status (up to 30 s;
+Ctrl-C cancels)` while it waits. If the login did not finish, or you press Ctrl-C while the window
 waits for that answer, the window removes the folder it made and says so. When claude gives no
 answer, as when it crashes, the window says what happened and leaves the folder. At the Enter
 prompt, Ctrl-C closes the window too.
 
-Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
+Once logged in, the window says so with the login's email,
+`account <N> is logged in as <email>, its folder <dir>`, or says
+`account <N> is logged in with no account email (an API key or token login), its folder <dir>`
+for a login by API key or token, which leaves no email in the folder's `.claude.json`. When another
+account has the same login, the same email in the same organization (`oauthAccount.organizationUuid`
+in both `.claude.json` files), the window says
+`account <M> has the same login (<email>, same organization); both folders stay. Remove one of them
+if you didn't mean to add it twice.` It removes neither folder. The same email in another
+organization, or with no organization on either side, is a login of its own and gets no warning.
+
+Then the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
 with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts, so
 claude does not ask again there: each `true` trust value in `~/.claude.json` moves under its
 folder's path into the new folder's `.claude.json`, and nothing else of that file is copied. It
