@@ -25,7 +25,7 @@
 "│ i          info for this pane                                                                                                                                                    │"
 "│ x          kill its pane, after a confirm; on an ended agent, close the pane                                                                                                     │"
 "│ o          on an ended agent: claude --resume its session in a new pane                                                                                                          │"
-"│ m          restart its claude under the next open account of @cockpit_pool, a new session                                                                                        │"
+"│ m          move its claude to the next open account, through the account mod or a restart                                                                                        │"
 "│                                                                                                                                                                                  │"
 "│ view                                                                                                                                                                             │"
 "│ ?          this help                                                                                                                                                             │"
