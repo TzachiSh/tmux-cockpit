@@ -21630,11 +21630,21 @@ printf '%s\n' "$SSSUB" |
 is "the scrub on and none in the server: HOME's, over a value the scrub left" \
     "home/.local/state/tmux-cockpit/subs/s1.log " "$(ss_all)"
 "$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
+# #2358: with no server answering, a hook verb runs no hook, says so on stderr with hook.sh's
+# SCRUB_NO_STATE and its own lost words, and exits 0. A sub verb and session, each.
+SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
 ss_new
-SSRC=$(printf '%s\n' "$SSSUB" | ss_hook none 1 "$DIR/scripts/agent-state" sub-start 2>&1
-    echo "rc=$?")
-is "the scrub on and no server answering: exit 0, nothing said, no log anywhere" \
-    "rc=0|" "$SSRC|$(ss_all)"
+SSRC=$(printf '%s\n' "$SSSUB" |
+    ss_hook none 1 "$DIR/scripts/agent-state" sub-start 2>&1 >/dev/null; echo "rc=$?")
+is "the scrub on and no server answering: sub-start says so on stderr, exits 0, no log (#2358)" \
+    "agent-state sub-start: $SSNO server answered, so the subagent log and the pane's state are unchanged
+rc=0|" "$SSRC|$(ss_all)"
+ss_new
+SSRC=$(printf '{"session_id":"s1","hook_event_name":"SessionStart"}\n' |
+    ss_hook none 1 "$DIR/scripts/agent-state" session 2>&1 >/dev/null; echo "rc=$?")
+is "the scrub on and no server answering: session says so on stderr, exits 0, no state (#2358)" \
+    "agent-state session: $SSNO server answered, so it saved no session id and wrote no state
+rc=0|" "$SSRC|$(ss_all)"
 # #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace and each plugin's switch with
 # one tmux call of its own, after scrub_state's under the scrub. With @cockpit_trace on, each
 # call's line is in the folder the scrub picks. A server that does not answer that read gets no
@@ -21712,7 +21722,6 @@ is "the scrub on: a rewake Stop counts in the server's folder" "srv/tmux-cockpit
         sed 's,/loop-.*,/loop-K,' | sort | tr '\n' ' ')"
 ss_new
 SSRC=$(ss_hook none 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
 is "the scrub on and no server answering: --concede says so and records nothing" \
     "review-gate --concede: $SSNO server answered; nothing recorded
 rc=1|" "$SSRC|$(ss_all)"
