@@ -2829,7 +2829,7 @@ LQD=$(mktmpd); LQLOG="$LQD/calls"
     'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$LQ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 LQP=$("$TMUX_REAL" -L "$LQ" list-panes -t t -F '#{pane_id}')
-for lq_f in tui hook fmt; do
+for lq_f in tui hook fmt pane; do
     mkdir "$LQD/no$lq_f"; cp -R "$DIR/scripts" "$LQD/no$lq_f/"
     rm "$LQD/no$lq_f/scripts/lib/$lq_f.sh"
 done
@@ -2934,6 +2934,10 @@ is "#2053: session for a pane not its own without lib/tui.sh says so" \
 lqs nohook '{"session_id":"s1","hook_event_name":"SessionStart"}' "$LQP" session
 is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
     "$LQM session could not load scripts/lib/hook.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
+# #2521: session checks its pane argument with lib/pane.sh's is_pane, so it needs that lib too.
+lqs nopane '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
+is "#2521: session for a pane not its own without lib/pane.sh says so" \
+    "$LQM session could not load scripts/lib/pane.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
 # #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
 # whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
 # builds the own part.
@@ -2962,7 +2966,7 @@ LGD=$(mktmpd); LGLOG="$LGD/calls"
 "$TMUX_REAL" -L "$LG" -f /dev/null new-session -d -s t -c "$LGD" -x 80 -y 24 \
     'exec -a claude sleep 300' >/dev/null 2>&1
 LGP=$("$TMUX_REAL" -L "$LG" list-panes -t t -F '#{pane_id}')
-for lg_c in xdg hook tui xdg.fmt hook.fmt; do
+for lg_c in xdg hook tui xdg.fmt hook.fmt pane; do
     mkdir "$LGD/no$lg_c"; cp -R "$DIR/scripts" "$LGD/no$lg_c/"
     for lg_f in ${lg_c//./ }; do rm "$LGD/no$lg_c/scripts/lib/$lg_f.sh"; done
 done
@@ -3053,6 +3057,9 @@ is "#2055: agent-context without lib/hook.sh and lib/fmt.sh says nothing and pri
 lgr "$LGD/notui/scripts" agent-context "$LGPAY"; lgrc=$?
 is "#2055: agent-context without lib/tui.sh says so, and prints no status line" \
     "0|$LGC/tui.sh, so $LGH|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/nopane/scripts" agent-context "$LGPAY"; lgrc=$?
+is "#2521: agent-context without lib/pane.sh says so, and prints no status line" \
+    "0|$LGC/pane.sh, so $LGH|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 if ! command -v jq >/dev/null 2>&1; then
     skip_ "#2055: agent-context whose acct-note fails says only that (no jq)"
 else
@@ -3061,6 +3068,37 @@ else
     lgr "$DIR/scripts" agent-context "$LGPAY"; lgrc=$?
     is "#2055: agent-context whose acct-note fails says only that, not that lib/tui.sh failed" \
         "0|1|0" "$lgrc|$(lgn 'cockpit-tui hook acct-note')|$(lgn 'could not load')"
+fi
+# #2521: a TMUX_PANE that is no pane id is said once on the client, and the run draws its line and
+# writes nothing on tmux, where -t main would reach session main's active pane. Unset or empty is
+# no pane: no line, no word, no write. The two controls run first, so a mutant that writes on main
+# reds only the rows that name a value.
+if ! command -v jq >/dev/null 2>&1; then
+    skip_ "#2521: agent-context with a TMUX_PANE that is no pane id (no jq)"
+else
+    "$TMUX_REAL" -L "$LG" new-session -d -s main -c "$LGD" -x 80 -y 24 'exec sleep 300' \
+        >/dev/null 2>&1
+    LGMP=$("$TMUX_REAL" -L "$LG" list-panes -t main -F '#{pane_id}')
+    lgtp() {                  # [NAME=value...]: agent-context on the checkout, TMUX_PANE as given
+        : > "$LGLOG"
+        printf '%s\n' "$LGPAY" | env -u TMUX_PANE -u CLAUDE_JOB_DIR PATH="$LGD:$PATH" \
+            TMUX="$SOCKDIR/$LG,0,0" COCKPIT_TUI_BIN="$LGD/board" XDG_STATE_HOME="$LGD/state" \
+            "$@" "$DIR/scripts/agent-context" > "$LGD/out" 2> "$LGD/err"
+    }
+    lgmain() { "$TMUX_REAL" -L "$LG" show -pqv -t "$LGMP" "$1"; }   # <option>: main's pane's
+    lgtp; lgrc=$?
+    is "#2521: agent-context with no TMUX_PANE draws no line, says nothing and writes nothing" \
+        "0|0|||" "$lgrc|$(lgb)|$(cat "$LGLOG")|$(lgmain @panestate_ctx)|$(lgmain @cockpit_title)"
+    lgtp TMUX_PANE=; lgrc=$?
+    is "#2521: agent-context with an empty TMUX_PANE draws no line, says nothing and writes nothing" \
+        "0|0|||" "$lgrc|$(lgb)|$(cat "$LGLOG")|$(lgmain @panestate_ctx)|$(lgmain @cockpit_title)"
+    LGNP="the context gauge, the allowance and the title are not written"
+    for lg_v in main %; do
+        lgtp TMUX_PANE="$lg_v"; lgrc=$?
+        is "#2521: agent-context with TMUX_PANE=$lg_v says so once, draws its line and writes nothing on tmux" \
+            "0|M · ctx 42%|display-message -d 0 -l tmux-cockpit: agent-context: $lg_v is no pane id, so $LGNP|||" \
+            "$lgrc|$(cat "$LGD/out")|$(cat "$LGLOG")|$(lgmain @panestate_ctx)|$(lgmain @cockpit_title)"
+    done
 fi
 # #2091: agent-context asks the board's launch before it writes on the pane, as the hooks do
 # (#1992), after it reads its payload (#2115). A board whose launch fails leaves the pane's
@@ -3073,7 +3111,8 @@ is "#2091: agent-context whose board fails hook launch writes nothing and draws 
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @panestate_ctx)|$(
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @cockpit_title)"
 "$TMUX_REAL" -L "$LG" kill-server >/dev/null 2>&1
-unset -f lgr lgw lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY LGJ lg_c lg_f lgrc
+unset -f lgr lgw lgb lgn lgtp lgmain
+unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY LGJ lg_c lg_f lgrc LGMP LGNP lg_v
 fi
 
 echo "== a hook outside tmux shows its fault on no client of the default server (#2069) =="
@@ -28782,11 +28821,16 @@ for hw_e in SessionStart UserPromptSubmit; do
 done
 is "#2112: a worker's CwdChanged through agent-state session exits 0, makes no tmux call and puts none" \
     "0 0|0" "$(hw_hook session "$HW" CwdChanged)|$(hw_bytes)"
-# #2112: a pane argument that is no %N id is refused on stderr before the hook runs, so the prompt
-# pokes nothing. A pane id is the control: out of tmux the hook runs, writes on no pane and pokes.
+# #2112: a pane argument that is no pane id is refused on stderr before the hook runs, so the
+# prompt pokes nothing. %1x is one too (lib/pane.sh's is_pane, #2521): out of tmux the hook's own
+# refusal of it would show nowhere. A pane id is the control: out of tmux the hook runs, writes on
+# no pane and pokes.
 is "#2112: agent-state session with a pane argument that is no pane id says so on stderr, runs no hook and puts no byte" \
     "0 0|agent-state session: main is no pane id, so it saved no session id and wrote no state|0" \
     "$(hw_hook session "$HW" UserPromptSubmit main)|$(cat "$HWE")|$(hw_bytes)"
+is "#2521: agent-state session with a pane argument of % and a digit then a letter says so on stderr, runs no hook and puts no byte" \
+    "0 0|agent-state session: %1x is no pane id, so it saved no session id and wrote no state|0" \
+    "$(hw_hook session "$HW" UserPromptSubmit %1x)|$(cat "$HWE")|$(hw_bytes)"
 is "#2112: agent-state session with a pane id runs the hook and puts one byte" \
     "0 0||1" "$(hw_hook session "$HW" UserPromptSubmit %9)|$(cat "$HWE")|$(hw_bytes)"
 # The pane argument is session's alone: a sub verb ignores a second argument, so a worker's Stop
