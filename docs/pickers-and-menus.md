@@ -20,8 +20,8 @@ yields nothing, the status line says so and no popup appears.
 It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
 `~/file` and absolute paths, and strips the quotes, brackets and trailing commas
 terminals wrap paths in. It also unwraps the `Name(path)` shape agents print
-their tool calls in: `Write(docs/spec.md)`, `Read(src/app.ts:31)`: where the
-path is real but the token around it is not; `file(12,3)` stays a *location*,
+their tool calls in, such as `Write(docs/spec.md)` and `Read(src/app.ts:31)`,
+where the path is real but the token around it is not. `file(12,3)` stays a *location*,
 not a wrapper. Existence on disk is the filter, so a word that merely looks
 like a path is dropped.
 
@@ -129,8 +129,8 @@ path in old output.
 
 #### When the terminal opens the file itself
 
-Claude Code wraps every path it prints: the one inside `Write(...)`,
-`Read(...)`, `Edit(...)`: in an **OSC 8 hyperlink** pointing at
+Claude Code wraps every path it prints, the one inside `Write(...)`,
+`Read(...)` or `Edit(...)` too, in an **OSC 8 hyperlink** pointing at
 `file:///abs/path`. Ghostty (and any terminal that follows those) treats that
 as a link of its own, and a modified click on it is handed to `xdg-open`: a
 graphical editor or file dialog opens and the picker never runs.

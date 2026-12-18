@@ -194,7 +194,7 @@ line the switch wrote on stderr.
 ### An account's setup-token
 
 `cockpit-tui accounts token <name>` keeps the setup-token of account `<name>`, as
-`cockpit-tui accounts` names it, for the account mod (docs/mod.md, Account switch). Run
+`cockpit-tui accounts` names it, for the account mod (docs/mod.md, Account switch, #1817). Run
 `claude setup-token`, sign in as that account, and copy the token it shows. Then run the command
 and paste the token when it asks:
 
