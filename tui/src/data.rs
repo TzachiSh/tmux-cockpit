@@ -2027,7 +2027,7 @@ fn row_options(f: &[&str]) -> Candidates {
 /// account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
-    let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, &unsentinel(f[Field::Sess.i()]));
+    let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]));
     if unsentinel(f[Field::State.i()]).is_empty() && !live {
         None
     } else {
@@ -2080,8 +2080,11 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// the layout read's, for its save and its plan ([`LayoutPane::claude_session`], #2048), with
 /// [`row_pane`]'s verdict (#2159), and `resume::live_rows`', with `tree` false: it walks no
 /// tree, so a claude off the agent list whose @panestate is unset runs no session for it.
-pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, session: &str) -> bool {
-    agentid::is_claude(cmd, marked_or_agentish(panestate, cmd) || tree) && crate::board::is_session_id(session)
+/// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
+/// a wrapper that tmux names the pane by ([`tree_claude`], #2169). Its other callers pass false.
+pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
+    let agent = marked_or_agentish(panestate, cmd) || tree;
+    (agentid::is_claude(cmd, agent) || agent && wrapped) && crate::board::is_session_id(session)
 }
 
 /// The half of a pane's agent test that reads no process tree: its @panestate `panestate` set,
@@ -2181,6 +2184,10 @@ pub struct LayoutPane {
     /// carry whole
     pub cwd: Option<String>,
     pub runs: Runs,
+    /// #2169: the wrapper the pane's claude runs under, when tmux names the pane by another program
+    /// and the claude is the first agent in its tree ([`tree_claude`]). `None` with no wrapper,
+    /// `Err` with why it could not be read.
+    pub wrapper: Option<Result<Wrapper, String>>,
     /// The session the pane's claude runs, its `@cockpit_session`. `None` for a pane that runs no
     /// Claude Code or holds no session id: the option outlives its claude. [`session_runs`] decides
     /// it (#2048).
@@ -2233,14 +2240,19 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     // tmux refuses `:` in a session name, so the last one ends it
     let (session, window) = f[Field::Wher.i()].rsplit_once(':')?;
     let agent = row_pane(f, procs_t, false).is_some();
-    let runs = match crate::panel::capture::window_kind(f[Field::Cmd.i()], agent) {
-        "claude" => Runs::Claude(claude_argv(f[Field::Pid.i()])),
-        "ssh" if is_ssh(f[Field::Cmd.i()]) => Runs::Ssh(ssh_argv(f[Field::Pid.i()])),
-        _ => Runs::Other,
+    // #2169: tmux names a wrapper's pane by the wrapper, so its claude is looked for in the tree
+    let wrapped = (agent && !agentid::claude_cmd(f[Field::Cmd.i()]))
+        .then(|| tree_claude(f[Field::Pid.i()], procs_t))
+        .flatten();
+    let (runs, wrapper) = match (&wrapped, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
+        (Some(pid), _) => (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid)),
+        (None, "claude") => (Runs::Claude(claude_argv(f[Field::Pid.i()])), None),
+        (None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None),
+        _ => (Runs::Other, None),
     };
     let id = unsentinel(f[Field::Sess.i()]);
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
-    let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, &id).then_some(id);
+    let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped.is_some(), &id).then_some(id);
     Some(LayoutPane {
         session: session.to_string(),
         window: window.parse().ok()?,
@@ -2256,6 +2268,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
         cwd: (f[Field::PathOdd.i()] == "0").then(|| f[Field::Path.i()].to_string()),
         runs,
+        wrapper,
         claude_session,
         cfg,
         role: role_of(f),
@@ -2309,8 +2322,77 @@ fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
 /// [`claude_argv_by`]). The pane's session id was read from tmux before it, so when a new claude
 /// starts in between, its argv is taken for the old session's.
 fn claude_argv(pane_pid: &str) -> Option<Vec<String>> {
-    let fg = fg_job(pane_pid)?;
-    claude_argv_by(|name, max| proc_file(&fg, name, max))
+    claude_argv_at(&fg_job(pane_pid)?)
+}
+
+/// The argv of process `pid` when it is Claude Code ([`claude_argv_by`]).
+fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
+    claude_argv_by(|name, max| proc_file(pid, name, max))
+}
+
+/// #2169: the pid of the first agent in the pane's process tree ([`lineage`] order, [`agentish`]),
+/// when that one is Claude Code's by name ([`agentid::claude_cmd`]). So a codex that runs a
+/// claude is no Claude pane, and a wrapper named after no agent is passed over.
+fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
+    let first = lineage(pane_pid, procs_t).into_iter().find(|(_, c)| agentish(c))?;
+    agentid::claude_cmd(&first.1).then_some(first.0)
+}
+
+/// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
+/// under, the pane's foreground job, which tmux names the pane by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrapper {
+    /// The job's comm. For a script that is the script's file name, where tmux names the pane by
+    /// its interpreter (`sh`).
+    pub name: String,
+    /// The names of the variables the claude's environment holds and the job's does not, or holds
+    /// with another value, sorted, without [`SHELL_SET`]. Each environment is the one its process
+    /// was started with (`/proc/<pid>/environ`), so a variable that either process changed later
+    /// is not seen. Never a value: one can hold a token.
+    pub env: Vec<String>,
+}
+
+/// The variables a shell sets in each child's environment itself, so every shell wrapper would
+/// name them: bash's `_` and `SHLVL`, and `PWD` and `OLDPWD`, which a `cd` sets (bash(1),
+/// "Shell Variables"). A resume starts in the pane's saved folder, so no folder is lost with them.
+const SHELL_SET: [&str; 4] = ["_", "SHLVL", "PWD", "OLDPWD"];
+
+/// [`Wrapper`] of the claude `claude` in the pane whose process is `pane_pid`: `None` when the
+/// claude is the foreground job itself.
+fn wrapper_of(pane_pid: &str, claude: &str) -> Option<Result<Wrapper, String>> {
+    let Some(job) = fg_job(pane_pid) else {
+        return Some(Err("no foreground job".into()));
+    };
+    (job != claude).then(|| {
+        wrapper_by(
+            proc_file(&job, "comm", 4096),
+            proc_bytes(&job, "environ", CMDLINE_MAX),
+            proc_bytes(claude, "environ", CMDLINE_MAX),
+        )
+    })
+}
+
+/// [`Wrapper`] off the job's comm, the job's environment and the claude's, or why it cannot be
+/// read: a comm that is not there or empty, or an environment that is not there or as long as the
+/// cap, which may be cut.
+fn wrapper_by(comm: Option<String>, job_env: Option<Vec<u8>>, claude_env: Option<Vec<u8>>) -> Result<Wrapper, String> {
+    let name = comm.map(|c| c.trim_end_matches('\n').to_string()).filter(|c| !c.is_empty());
+    let name = name.ok_or("its name could not be read")?;
+    let whole = |e: Option<Vec<u8>>| e.filter(|e| (e.len() as u64) < CMDLINE_MAX);
+    let (Some(job_env), Some(claude_env)) = (whole(job_env), whole(claude_env)) else {
+        return Err("its environment could not be read".into());
+    };
+    let had: std::collections::HashSet<&[u8]> = job_env.split(|b| *b == 0).collect();
+    let mut env: Vec<String> = claude_env
+        .split(|b| *b == 0)
+        .filter(|kv| !kv.is_empty() && !had.contains(kv))
+        .filter_map(|kv| kv.split(|b| *b == b'=').next())
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .filter(|n| !SHELL_SET.contains(&n.as_str()))
+        .collect();
+    env.sort();
+    env.dedup();
+    Ok(Wrapper { name, env })
 }
 
 /// [`claude_argv_of`] a job whose `/proc` files `read` gives, by name and the most to read:
@@ -4068,6 +4150,42 @@ mod tests {
         assert_eq!(argv, Some(vec!["claude".to_string()]));
         let want = [("cmdline", CMDLINE_MAX), ("comm", 4096), ("cmdline", CMDLINE_MAX)];
         assert_eq!(limits, want.map(|(name, max)| (name.to_string(), max)));
+    }
+
+    /// #2169: a wrapper's note names the variables it gave its claude, new or changed, sorted, and
+    /// never a value, and leaves out what a shell sets for each child itself. A name or an
+    /// environment that cannot be read, or may be cut, is an error, never an empty list.
+    #[test]
+    fn a_wrapper_names_the_env_it_set_and_never_a_value() {
+        let env = |vs: &[&str]| Some(vs.iter().flat_map(|v| [v.as_bytes(), &b"\0"[..]].concat()).collect::<Vec<u8>>());
+        let job = env(&["HOME=/h", "MODEL=a", "PWD=/a", "SHLVL=1"]);
+        let claude = env(&[
+            "HOME=/h",
+            "MODEL=b",
+            "ZZ_KEY=zz2169secret",
+            "BASE=x",
+            "PWD=/b",
+            "SHLVL=2",
+            "_=/bin/claude",
+        ]);
+        let w = wrapper_by(Some("wrap-env\n".into()), job.clone(), claude.clone()).unwrap();
+        let names = ["BASE", "MODEL", "ZZ_KEY"].map(String::from).to_vec();
+        assert_eq!(
+            w,
+            Wrapper {
+                name: "wrap-env".into(),
+                env: names
+            }
+        );
+        assert!(!format!("{w:?}").contains("zz2169secret"));
+        let (no_name, no_env) = (
+            Err("its name could not be read".into()),
+            Err("its environment could not be read".into()),
+        );
+        assert_eq!(wrapper_by(None, job.clone(), claude.clone()), no_name);
+        assert_eq!(wrapper_by(Some("\n".into()), job.clone(), claude.clone()), no_name);
+        assert_eq!(wrapper_by(Some("w".into()), None, claude.clone()), no_env);
+        assert_eq!(wrapper_by(Some("w".into()), job, Some(vec![b'A'; CMDLINE_MAX as usize])), no_env);
     }
 
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
