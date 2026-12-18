@@ -432,7 +432,7 @@ fn left_out_rows(n: usize) -> String {
 fn server(w: &dyn World) -> Result<(u64, bool, usize), String> {
     let out = w
         .tmux(&["display-message", "-p", SERVER_FMT])
-        .map_err(|_| "tmux is not reachable")?;
+        .map_err(|_| crate::data::UNREACHABLE)?;
     let fields: Vec<&str> = out.trim_end_matches('\n').splitn(3, '\u{1f}').collect();
     let [start, decided, keep] = fields[..] else {
         return Err(format!("tmux answered {} of 3 fields", fields.len()));

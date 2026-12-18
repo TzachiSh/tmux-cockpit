@@ -99,10 +99,16 @@ pub fn tmux(args: &[&str]) -> Option<String> {
 /// COCKPIT_TMUX, a call [`refuses`] turns down); [`TmuxError::NoAnswer`] past [`TMUX_WAIT`].
 pub(crate) fn tmux_said(args: &[&str]) -> Result<String, TmuxError> {
     let argv = tmux_argv();
-    if refuses(&argv) {
+    said_unless(refuses(&argv), &argv, args)
+}
+
+/// [`tmux_on`] on `argv`, or [`TmuxError::Unreachable`] when [`refuses`] turned it down
+/// (`refused`), so no tmux runs.
+fn said_unless(refused: bool, argv: &[String], args: &[&str]) -> Result<String, TmuxError> {
+    if refused {
         return Err(TmuxError::Unreachable);
     }
-    tmux_on(&argv, args)
+    tmux_on(argv, args)
 }
 
 /// The global tmux option `name` as [`global_options`] reads it: its value, empty when unset.
@@ -2163,7 +2169,7 @@ pub struct LayoutPane {
 /// `Err` names the read that failed, or an agent list that is empty ([`agents_named`], #2066):
 /// without the list, a claude with no @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
-    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or("tmux is not reachable")?;
+    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or(UNREACHABLE)?;
     agents_read()?;
     agents_named()?;
     Ok(layout_rows(&out))
@@ -4125,6 +4131,14 @@ mod tests {
         let (panes, left_out) = layout_rows(&[good.as_str(), &split, &shifted].join("\n"));
         assert_eq!((panes.len(), left_out), (1, 2));
         assert_eq!(layout_rows(""), (vec![], 0));
+    }
+
+    /// #2374: a call that [`refuses`] turned down runs no tmux, and says so by its kind.
+    #[test]
+    fn a_refused_call_is_unreachable_and_runs_nothing() {
+        let echo = ["echo".to_string()];
+        assert_eq!(said_unless(true, &echo, &["-V"]), Err(TmuxError::Unreachable));
+        assert_eq!(said_unless(false, &echo, &["-V"]).as_deref(), Ok("-V\n"));
     }
 
     #[test]
