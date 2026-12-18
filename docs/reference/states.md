@@ -26,10 +26,13 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
 cockpit-tui's typed hook verbs (`session`, `pre-tool`, `post-tool`, `needs-input`, `error`,
-`notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE` when it is
-a pane id (`%N`), since tmux's `-t` also takes a session name. `agent-state session` alone takes
-an optional `%N` that replaces it. Out of a tmux pane (`TMUX` unset or `TMUX_PANE` no `%N`), a
-verb reads no option, writes nothing on tmux, and still writes its files. A verb for one event
+`notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE`, a pane id
+(`%N`). Unset or empty, it names no pane. Any other value is exit 1, with
+`cockpit-tui: hook: TMUX_PANE "<value>" is no pane id, so it wrote nothing` on stderr, before any
+tmux call or write, since tmux's `-t` also takes a session name (#2358). `acct-note` fails the
+same way. `agent-state session` alone takes an optional `%N` that replaces it. Out of a tmux pane
+(`TMUX` unset or `TMUX_PANE` unset or empty), a verb reads no option, writes nothing on tmux,
+and still writes its files. A verb for one event
 reads a payload that names no event as that event's. A payload that names another event is exit
 1, with `cockpit-tui: hook: the payload's hook_event_name is <got>, not <want>` on stderr, and
 nothing is written. `session` (three events) and `error` (two) pick the event by the payload's
@@ -1123,7 +1126,10 @@ closes, and nothing otherwise. Its limits are in docs/accounts.md, "Auto mode".
 other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
 (`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
-which `hook_run` shows on the client.
+which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
+reading is kept (#2358). Of those values only one that starts with `%` and a digit, such as
+`%1x`, reaches `acct-note`: agent-context's own check ends the run on the rest. agent-context
+drops the verb's exit and prints its status line as before.
 
 The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
 has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process
