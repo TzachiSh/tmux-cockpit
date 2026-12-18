@@ -350,7 +350,7 @@ Two other ends were weighed and dropped:
 |-------|-------|
 | #1505 | `tui/src/ask/tags.rs`, `skills/cockpit-ask/SKILL.md` |
 | #1509 | `tui/src/ask/facts.rs`, `tui/src/ask/never.rs` |
-| #1506 | `tui/src/ask/popup.rs`, `tui/src/board.rs` (the key), the docs/tui.md row for `a` |
+| #1506 | `tui/src/ask/popup.rs`, `tui/src/board.rs` (the key), the docs/board.md row for `a` |
 | #1507 | `tui/src/ask/answer.rs`, `tui/src/ask/popup.rs` (submit), `tui/src/data/transcript.rs` (`ask_state`), `tui/src/main.rs` (`ask-hook`), `scripts/ask-hook`, `examples/claude-hooks.json` (the entry), `install.sh` (:596), `docs/reference/states.md` (the hook row), the two `contracts/` schemas, `contracts/README.md` |
 | #1510 | `tui/src/ask/shadow.rs`, `tui/src/ask/log.rs`, `tui/src/board.rs` (the list) |
 | #1512 | `tui/src/ask/shadow.rs` (live answers) |
