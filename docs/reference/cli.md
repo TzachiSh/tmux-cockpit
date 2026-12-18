@@ -29,7 +29,7 @@ plugin's scripts call.
 |------|-----------|------|
 | `board` | `--select %N` and `--note <file>`, each at most once | 2 with the error and the usage line for any other argument |
 | `view` | `[--line N] [--] <file>` | 0, with `edit <line>` on stdout after `e` and nothing after a close. 2 for a bad argument or no terminal. A file it cannot show is a note on screen, not an exit |
-| `hook --abi` | none | 0, after it prints the hook ABI number |
+| `hook --abi` | none | 0, after it prints the hook ABI number. 1, with nothing on stderr, when stdout takes no write |
 | `accounts` | none | 0, with a `cockpit-tui: accounts: skipped <path>: <why>` line on stderr for each `.claude` or `.claude-…` entry that is no account, in the entries' path order. The reasons are `bad name, a name is letters, digits, - and _`, `clashes with main, the name of ~/.claude`, `not a folder`, `cannot be resolved, <error>` and `same folder as <name>`. stdout holds the accounts alone, each name and folder padded to the longest. The picker and the board show no skipped entry. 1 with `cockpit-tui: accounts: <why>` on stderr: `no account: no ~/.claude folder, and no ~/.claude-<name> folder`, a HOME that is not absolute or cannot be read (`HOME <dir> cannot be read, <error>`), or no state folder. With no account, the skipped lines come before the reason. 2 for a bad argument |
 | `accounts dirs` | none | 0, with `<name>\t<folder>` a line per account in `accounts`' order, the folder resolved and printed as its bytes, and nothing with no account. 1 with nothing on stdout when HOME cannot be read or a folder holds a newline, and 1 with `cannot print: <why>` when stdout takes no write. It asks claude nothing and reads no state folder |
 | `accounts token <name>` | the token on stdin | 0, with `cockpit-tui: accounts: <name>'s token is in <path>` on stdout. On a terminal it prompts `Paste <name>'s setup-token, then press Enter: ` on stderr. 1 for a refusal, its reason on stderr after `cockpit-tui: accounts: `. Before stdin is read it refuses no config folder, a HOME it cannot read, `"<name>" is not an account` and an account folder that is not UTF-8. Every refusal after that reads `nothing was written: <why>`, where an input's `<why>` is `the input is empty`, `the input is not one setup-token` or `the input is longer than a setup-token can be`, and no refusal holds a byte of the input. A setup-token starts `sk-ant-oat01-` or `sk-ant-oat02-`. 2 for a bad argument |
@@ -329,9 +329,10 @@ std's eprintln macro, which panics on a failed write, so `tui/clippy.toml` refus
 ratatui functions that reach it. The board's SIGHUP and SIGTERM handler does not call
 `backend::restore()`, which is not async-signal-safe: it hands the terminal back with `push`'s
 `restore_now()`, which ignores a failed `write` or `tcsetattr` and writes no line. A failed cursor
-show at a screen's exit goes through `out::err_line()` too. ratatui-core's `Terminal` shows a hidden
-cursor on its drop and prints a failure with that macro. cockpit-tui's backend writes
-`cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the drop's own print never runs.
+show at a screen's exit goes through `out::err_line()`, as a failed `backend::restore()` does.
+ratatui-core's `Terminal` shows a hidden cursor on its drop and prints a failure with that macro.
+cockpit-tui's backend writes `cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the
+drop's own print never runs.
 
 ## Files
 

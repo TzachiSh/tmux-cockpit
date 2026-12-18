@@ -155,7 +155,7 @@ download() {                  # 0 installed · 1 refused · 2 no build runs here
             *)        say "skip: no release $TAG (private repository, or offline); $nxt" ;;
         esac
         return 3; }
-    # cargo-dist lists every asset, so a missing name was never built.
+    # cargo-dist lists each archive it built, so a missing name was never built.
     line=$(grep -E " \*?${asset//./\\.}\$" "$tmp/sums") || {
         say "no binary for this platform in $TAG ($TARGET)"; return 2; }
     fetch "$asset" "$tmp/$asset" || {
