@@ -579,8 +579,8 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   line is the label, who to whom and the time with one space between.
 - **Status.** A `✓` or `done` with a citation draws `✓`, done. One without
   draws `?`, claimed: the agent says the step is done and names nothing to
-  check it by. Only the citation's
-  form is checked, not that the sha or the number exists. Any other status
+  check it by. Only the citation's form is checked, not that the sha or the
+  number exists. Any other status
   takes a citation too, such as a failed step citing its run, and draws as
   it would without one. With no status on any step there is no status column
   and no current step. Otherwise the current step is the first one neither

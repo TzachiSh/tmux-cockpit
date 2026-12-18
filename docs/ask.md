@@ -13,7 +13,7 @@ own PR and says so in the PR body.
    - `agent-state needs-input` sets ▲ and the ask's key `/AskUserQuestion`, in cockpit-tui's
      hook (the pane-state plugin, #2112). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
-3. The pane shows Claude Code's own dialog while the hook waits (spike.md, case C2).
+3. The pane shows Claude Code's own dialog while the hook waits.
 4. On the board, `a` on that ▲ row opens the ask popup (D1). The popup reads the ask from the
    transcript when it opens (R5).
 5. The user answers in one of two places:
@@ -247,13 +247,13 @@ matching rule then lives once, in Rust, and #1510 and #1512 change Rust, not the
 ### The answer channel
 
 The channel is `PermissionRequest`, for the popup and for promoted rules alike. The owner
-picked it, and R4 names it. The four runs in spike.md are the evidence:
+picked it, and R4 names it. Four measured runs are the evidence:
 
-- The dialog stays in the pane while the hook waits (C2). A `PreToolUse` hook that waits hides
-  it (B1), and Code Mode refuses a `PreToolUse` timeout.
+- The dialog stays in the pane while the hook waits. A `PreToolUse` hook that waits hides
+  it, and Code Mode refuses a `PreToolUse` timeout.
 - The cockpit's own `PermissionRequest` hook raises ▲ beside it, so the row D1 needs exists.
-- A `PermissionRequest` answer fires `PostToolUse`, which clears ▲ the usual way (C1, C2).
-- An instant answer shows no dialog (C1), so phase 2's promoted rules use the same channel.
+- A `PermissionRequest` answer fires `PostToolUse`, which clears ▲ the usual way.
+- An instant answer shows no dialog, so phase 2's promoted rules use the same channel.
 
 The hook entry, `scripts/ask-hook`, the `install.sh` change and their rows land in #1507. The
 entry is one `PermissionRequest` group with matcher `AskUserQuestion` and one handler. Its
@@ -266,7 +266,7 @@ leave two ask-hooks on every box that merged the first one. #1507 also adds `ask
 
 #### What the payload holds
 
-The `PermissionRequest` payload has no `tool_use_id`. The spike's perm run recorded `cwd`,
+The `PermissionRequest` payload has no `tool_use_id`. A measured run's payload held `cwd`,
 `effort`, `hook_event_name`, `permission_mode`, `prompt_id`, `scratchpad_dir`, `session_id`,
 `tool_input`, `tool_name` and `transcript_path`, and the hooks docs say "without
 `tool_use_id`". So the hook finds its ask in the transcript. Its ask is the newest open
@@ -301,7 +301,7 @@ indices only, never agent words (R5).
 - `picks` holds one list per question, in order. A single-select question gets one index, and
   a multiSelect one its indices in ascending order.
 - The hook maps `picks` to labels from its own payload's `tool_input`, joins a multiSelect
-  answer with `, ` (spike.md, Q4), and prints:
+  answer with `, `, and prints:
   `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior":
   "allow", "updatedInput": <tool_input with "answers" added>}}}`.
 - A value whose `use_id` is not the hook's, or whose `picks` do not fit the questions, is
@@ -373,8 +373,8 @@ Each child that adds a file under `tui/src/ask/` also adds its `mod` line to `tu
   `needs-input`. It clears at the agent's next main-thread call or prompt. #1507's
   answers come seconds later and do not meet it.
 - **#1510, the evaluator's process.** #1510 says the hook starts the evaluator in the
-  background. Claude Code sends a hook SIGTERM on an Escape and at its timeout (spike.md B2
-  and B3, perm2 C4). Whether a child the hook leaves behind survives that is unmeasured.
+  background. Claude Code sends a hook SIGTERM on an Escape and at its timeout. Whether a child
+  the hook leaves behind survives that is unmeasured.
   #1510 decides between that and the board.
 - **#1507, the key's life.** `ask.<session>` stays after its answer is used, one small file per
   session that answered from the popup. `Store` has no delete. A sweep would add one to
@@ -384,5 +384,4 @@ Each child that adds a file under `tui/src/ask/` also adds its `mod` line to `tu
   executed" has the binary print a verb that a wrapper runs, and a hook has no wrapper. #1513
   settles the shape.
 - **Not measured.** Asks in default and `bypassPermissions` modes, an ask made from inside Code
-  Mode code, two asks at once, and labels holding `, ` or a double quote (spike.md, open
-  points 2, 3, 5 and 6).
+  Mode code, two asks at once, and labels holding `, ` or a double quote.
