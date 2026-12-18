@@ -293,8 +293,8 @@ session. A caveat, an attachment, a system row, a local command or shell mode
 does not. Enter after an interrupt sets `running` before Claude Code writes the
 prompt row, so the pane reads idle until that row lands: at most the transcript's
 write lag plus the board's 1 s tick.
-Needs-input, error and done stay the hooks', and so does the state of a pane
-bound to a background job.
+Needs-input, error and done stay the hooks', and a pane bound to a background job keeps
+the poller's state.
 
 **No agent panes:** the header says ` board · 0 agents`, and under it this card
 sits centred. On a narrow board it wraps, never cuts.
@@ -401,7 +401,6 @@ other key is dropped, since nobody can see what it would do.
 
 **No binary, or a non-zero exit:** one `display-message`, exit 0, never a broken
 popup. `prefix r` opens the same board.
-
 
 ## Deliberately unwired
 
