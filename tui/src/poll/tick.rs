@@ -148,7 +148,7 @@ impl Tick {
                         self.err(E_IVAL);
                         Some((IVAL_RETRY, false))
                     }
-                    TmuxError::Failed(_) => None,
+                    TmuxError::Failed(_) | TmuxError::Unreachable => None,
                 };
             }
         };
@@ -218,7 +218,7 @@ impl Tick {
                         }
                         Err(true)
                     }
-                    TmuxError::Failed(_) => {
+                    TmuxError::Failed(_) | TmuxError::Unreachable => {
                         self.err(E_PANES);
                         Err(false)
                     }

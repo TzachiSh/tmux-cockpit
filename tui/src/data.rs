@@ -95,12 +95,12 @@ pub fn tmux(args: &[&str]) -> Option<String> {
 }
 
 /// [`tmux`] with tmux's own words when it fails: its stderr, trimmed, for a call that ran and
-/// exited non-zero; "tmux is not reachable" when nothing ran (a spawn failure, a blank
+/// exited non-zero; [`TmuxError::Unreachable`] when nothing ran (a spawn failure, a blank
 /// COCKPIT_TMUX, a call [`refuses`] turns down); [`TmuxError::NoAnswer`] past [`TMUX_WAIT`].
 pub(crate) fn tmux_said(args: &[&str]) -> Result<String, TmuxError> {
     let argv = tmux_argv();
     if refuses(&argv) {
-        return Err(TmuxError::Failed(UNREACHABLE.into()));
+        return Err(TmuxError::Unreachable);
     }
     tmux_on(&argv, args)
 }
@@ -255,6 +255,9 @@ pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
 /// Whether tmux's words say no server runs on the socket: `no server running on <socket>`
 /// when its folder is there, `error connecting to <socket> (No such file or directory)` when
 /// it is not, as after a reboot cleared /tmp (tmux next-3.9). Any other failure is not this.
+/// These words are the only sign: tmux's client prints them and exits 1, as it does for a command
+/// that fails (`client_main`, <https://github.com/tmux/tmux/blob/3.5a/client.c#L291-L299>), and
+/// tmux(1) names no exit status that tells the two apart (#2374).
 pub(crate) fn no_server(said: &str) -> bool {
     said.starts_with("no server running on ") || (said.starts_with("error connecting to ") && said.ends_with("(No such file or directory)"))
 }
@@ -313,7 +316,10 @@ pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 pub enum TmuxError {
     /// The call ran past [`TMUX_WAIT`] and was killed.
     NoAnswer,
-    /// Any other failure, in its words: [`UNREACHABLE`], tmux's own words, or how it exited.
+    /// No tmux ran: a spawn failure, a blank COCKPIT_TMUX, or a call [`refuses`] turns down
+    /// (#2374). Its Display is [`UNREACHABLE`].
+    Unreachable,
+    /// A tmux that ran and failed, in its words: tmux's own, or how it exited.
     Failed(String),
 }
 
@@ -321,6 +327,7 @@ impl std::fmt::Display for TmuxError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TmuxError::NoAnswer => f.write_str(&no_answer(None)),
+            TmuxError::Unreachable => f.write_str(UNREACHABLE),
             TmuxError::Failed(said) => f.write_str(said),
         }
     }
@@ -338,6 +345,7 @@ impl std::fmt::Display for ReadFail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.err {
             TmuxError::NoAnswer => f.write_str(&no_answer(Some(&self.word))),
+            TmuxError::Unreachable => write!(f, "tmux {} failed: {UNREACHABLE}", self.word),
             TmuxError::Failed(said) => write!(f, "tmux {} failed: {said}", self.word),
         }
     }
@@ -374,7 +382,7 @@ impl From<TmuxError> for String {
 /// #2369) read the stdout of a failed exit too.
 pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
     use crate::panel::capture::{ErrOut, bounded, ended};
-    let no_tmux = || TmuxError::Failed(UNREACHABLE.into());
+    let no_tmux = || TmuxError::Unreachable;
     let Some(prog) = c.first() else { return Err(no_tmux()) };
     let mut cmd = Command::new(prog);
     cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
@@ -3805,7 +3813,7 @@ mod tests {
     /// runs `echo`, not tmux, so it needs no tmux installed and reaches no server.
     #[test]
     fn tmux_on_an_empty_argv_spawns_nothing() {
-        assert_eq!(tmux_on(&[], &["-V"]), Err(TmuxError::Failed("tmux is not reachable".into())));
+        assert_eq!(tmux_on(&[], &["-V"]), Err(TmuxError::Unreachable));
         assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
@@ -4125,10 +4133,7 @@ mod tests {
         let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
         assert_eq!(said, Err(TmuxError::Failed("no server running on /t/s".into())));
         assert_eq!(tmux_on(&sh("exit 3"), &[]), Err(TmuxError::Failed("tmux exited 3".into())));
-        assert_eq!(
-            tmux_on(&["/nonexistent/tmux".to_string()], &[]),
-            Err(TmuxError::Failed("tmux is not reachable".into()))
-        );
+        assert_eq!(tmux_on(&["/nonexistent/tmux".to_string()], &[]), Err(TmuxError::Unreachable));
     }
 
     /// `tmux_on` on `c` and `args`, on a thread of its own: a wait with no end fails the test at

@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Runs, Wrapper, pane_answer};
+use crate::data::{LayoutPane, Runs, TmuxError, Wrapper, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -134,7 +134,7 @@ impl World for Os {
     }
 
     fn server_up(&self) -> Result<bool, String> {
-        up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]).map_err(String::from))
+        up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
     }
 
     fn write(&self, args: &[&str]) -> Result<String, String> {
@@ -173,18 +173,18 @@ const NO_SERVER: &str = "no tmux server running";
 
 /// What a `list-sessions` that answered `said` tells of the server: up with a session or with
 /// none, no server, or what tmux said.
-fn up(said: Result<String, String>) -> Result<bool, String> {
+fn up(said: Result<String, TmuxError>) -> Result<bool, String> {
     said.map(|ids| !ids.is_empty()).map_err(down)
 }
 
-/// What a tmux read that failed with `said` tells of the server: none runs, or what tmux said,
-/// [`restore::escaped`], so it stays on the refusal's line.
-fn down(said: String) -> String {
+/// What a tmux read that failed with `e` tells of the server, by its kind (#2374): no tmux ran,
+/// none runs, or what tmux said, [`restore::escaped`], so it stays on the refusal's line.
+fn down(e: TmuxError) -> String {
     use crate::data::UNREACHABLE;
-    match restore::escaped(&said) {
-        said if crate::data::no_server(&said) => NO_SERVER.into(),
-        said if said.starts_with(UNREACHABLE) => said,
-        said => format!("{UNREACHABLE}: {said}"),
+    match e {
+        TmuxError::Unreachable => UNREACHABLE.into(),
+        TmuxError::Failed(said) if crate::data::no_server(&said) => NO_SERVER.into(),
+        e => format!("{UNREACHABLE}: {}", restore::escaped(&e.to_string())),
     }
 }
 
@@ -1583,14 +1583,22 @@ mod tests {
         assert_eq!(up(Ok("$0\n".into())), Ok(true));
         // `exit-empty off` keeps a server up with no session: list-sessions answers nothing
         assert_eq!(up(Ok(String::new())), Ok(false));
+        let failed = |s: &str| Err(TmuxError::Failed(s.into()));
         assert_eq!(
-            up(Err("no server running on /tmp/t/default".into())),
+            up(failed("no server running on /tmp/t/default")),
             Err("no tmux server running".into())
         );
-        assert_eq!(up(Err("tmux is not reachable".into())), Err("tmux is not reachable".into()));
-        assert_eq!(up(Err("tmux exited 1".into())), Err("tmux is not reachable: tmux exited 1".into()));
+        assert_eq!(up(Err(TmuxError::Unreachable)), Err("tmux is not reachable".into()));
+        assert_eq!(up(failed("tmux exited 1")), Err("tmux is not reachable: tmux exited 1".into()));
+        // #2374: tmux's words that start as ours are still tmux's
+        let same = up(failed("tmux is not reachable here"));
+        assert_eq!(same, Err("tmux is not reachable: tmux is not reachable here".into()));
+        assert_eq!(
+            up(Err(TmuxError::NoAnswer)),
+            Err("tmux is not reachable: tmux did not answer in 2 s".into())
+        );
         // #1849: the refusal stays one line
-        assert_eq!(up(Err("bad\nserver".into())), Err(r"tmux is not reachable: bad\nserver".into()));
+        assert_eq!(up(failed("bad\nserver")), Err(r"tmux is not reachable: bad\nserver".into()));
     }
 
     #[test]

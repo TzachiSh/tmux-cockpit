@@ -9881,6 +9881,23 @@ unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
 
+echo "== layout: an unreachable tmux is told by its kind, not by its words (#2374) =="
+# layout plan's first read asks whether a server runs. When no tmux ran, as for a blank
+# COCKPIT_TMUX, the refusal is "tmux is not reachable" alone. When a tmux ran and failed, its own
+# words follow that, even words that start the same way: the kind travels as a type, so tmux's
+# text cannot pass for ours. The stub tmux prints such words and exits 1.
+URD=$(mktmpd)
+printf '#!/bin/sh\necho "tmux is not reachable here" >&2\nexit 1\n' > "$URD/tmux"
+chmod +x "$URD/tmux"
+ur_plan() { env -u TMUX -u TMUX_PANE HOME="$URD" XDG_STATE_HOME="$URD/state" COCKPIT_TMUX="$1" \
+    "$COCKPIT_TUI_BIN" layout plan latest 2>&1; }
+is "#2374: a tmux whose own words start as ours is still named unreachable, with its words" \
+   "1" "$(ur_plan "$URD/tmux" | grep -c 'tmux is not reachable: tmux is not reachable here$')"
+is "#2374: with no tmux run, as for a blank COCKPIT_TMUX, the refusal is tmux is not reachable alone" \
+   "1|0" "$(ur_plan "" | grep -c ': tmux is not reachable$')|$(ur_plan "" | grep -c 'reachable:')"
+unset URD
+unset -f ur_plan
+
 echo "== layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169) =="
 # tmux names a pane by its foreground job, so a script that runs claude names its pane sh, its
 # interpreter. The save takes the first agent in the pane's tree, and when that one is Claude Code
