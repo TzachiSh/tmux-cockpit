@@ -391,15 +391,19 @@ fn picker() -> i32 {
         }
         answers
     };
-    let home = accounts::home().ok();
+    let home = accounts::home();
     let rows = listed
         .into_iter()
         .map(|(name, dir)| {
             let reading = accounts::reading(&root, &name);
-            let config = home
-                .as_deref()
-                .map(|h| accounts::account_config(std::path::Path::new(h), &name, &dir));
-            let email = config.as_deref().and_then(accounts::email);
+            let email = home
+                .clone()
+                .and_then(|h| accounts::login(&accounts::account_config(std::path::Path::new(&h), &name, &dir)))
+                .map(|l| l.map(|l| l.email));
+            // #1817: a row has no room for why its config cannot be read, so the log has it
+            if let Err(why) = &email {
+                crate::data::log(&format!("accounts pick: {name}: email unknown: {why}"));
+            }
             accounts_pick::Account {
                 name,
                 email,
@@ -977,9 +981,14 @@ fn login(dir: &str) -> Result<(), String> {
 /// answer ([`auth_status`](crate::data::accounts::auth_status)), whatever kind of login it is. Not
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
-/// With no answer it stays and no step runs. A Ctrl-C while it waits for that answer
+/// It says it checks the login, and for how long, before it waits for that answer (#1817). With no
+/// answer it stays and no step runs. A Ctrl-C while it waits for that answer
 /// ([`CTRL_C_AFTER_LOGIN`]) stops the wait and removes the folder on the same terms as a login
-/// that did not finish. Logged in, it gets the plugin's hooks, then main's trust values
+/// that did not finish. Logged in, it says so with the login's email, or that it has none
+/// ([`login`](crate::data::accounts::login)), and names each other account with the same login
+/// ([`same_login`]), removing neither. A config of its own, or another account's, that cannot be
+/// read is said, and is a failed step, as the same-login check could not be made. Then it gets
+/// the plugin's hooks, then main's trust values
 /// ([`trust_from_main`]), with each line that says what that did.
 fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     use crate::data::accounts;
@@ -1004,6 +1013,10 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
         Ok(()) => say(&format!("{why}, so no account was added and {shown} is removed")),
         Err(e) => say(&format!("{why}, and {shown} cannot be removed: {e}")),
     };
+    crate::out::line(format_args!(
+        "checking the login with claude auth status (up to {} s; Ctrl-C cancels)",
+        accounts::STATUS_WAIT.as_secs()
+    ));
     match accounts::auth_said(status, accounts::STATUS_WAIT, || !stopped()) {
         Ok(true) => {}
         Ok(false) if made_here() => {
@@ -1027,8 +1040,44 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
             return true;
         }
     }
-    crate::out::line(format_args!("account {n} is logged in, its folder {shown}"));
+    let name = n.to_string();
     let mut failed = false;
+    let home = std::path::Path::new(&home);
+    match accounts::login(&accounts::account_config(home, &name, d)) {
+        Ok(Some(l)) => {
+            let email = crate::pick::clean(&l.email);
+            crate::out::line(format_args!("account {n} is logged in as {email}, its folder {shown}"));
+            match same_login(home, &name, &l) {
+                Ok(others) => {
+                    for OtherLogin { name: m, same } in others {
+                        match same {
+                            Ok(true) => crate::out::line(format_args!(
+                                "account {m} has the same login ({email}, same organization); both folders stay. If you didn't mean to add it twice, remove {shown}."
+                            )),
+                            Ok(false) => {}
+                            Err(why) => {
+                                say(&format!("cannot tell whether account {m} has the same login: {why}"));
+                                failed = true;
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    say(&format!("cannot tell whether another account has the same login: {e}"));
+                    failed = true;
+                }
+            }
+        }
+        Ok(None) => crate::out::line(format_args!(
+            "account {n} is logged in with no account email (an API key or token login), its folder {shown}"
+        )),
+        Err(why) => {
+            say(&format!(
+                "account {n} is logged in, but its config could not be read: {why}, its folder {shown}"
+            ));
+            failed = true;
+        }
+    }
     match install_hooks(d) {
         Ok(()) => crate::out::line("its hooks are installed"),
         Err(e) => {
@@ -1036,7 +1085,7 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
             failed = true;
         }
     }
-    let trust = trust_from_main(&n.to_string(), d);
+    let trust = trust_from_main(&name, d);
     if let Some(seen) = &trust.seen {
         crate::out::line(seen);
     }
@@ -1048,6 +1097,32 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
         }
     }
     failed
+}
+
+/// #1817: another account as [`same_login`] found it: its name, and whether its login is the same,
+/// or why its global config cannot be read.
+struct OtherLogin {
+    name: String,
+    same: Result<bool, String>,
+}
+
+/// #1817: each account under `home` other than `name`, in the list `accounts dirs` prints
+/// ([`find`](crate::data::accounts::find)), and whether its login is the same as `login`
+/// ([`Login::same`](crate::data::accounts::Login::same)), read from its global config
+/// ([`account_config`](crate::data::accounts::account_config)), or why that config cannot be read.
+/// Err when the list cannot be read.
+fn same_login(home: &std::path::Path, name: &str, login: &crate::data::accounts::Login) -> Result<Vec<OtherLogin>, String> {
+    use crate::data::accounts;
+    let found = accounts::find(home)?;
+    Ok(found
+        .accounts
+        .into_iter()
+        .filter(|(m, _)| m != name)
+        .map(|(m, dir)| {
+            let same = accounts::login(&accounts::account_config(home, &m, &dir)).map(|o| o.is_some_and(|o| login.same(&o)));
+            OtherLogin { name: m, same }
+        })
+        .collect())
 }
 
 /// #1816: what [`trust_from_main`] did. `seen` is the board's word that no claude runs on the
