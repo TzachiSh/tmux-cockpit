@@ -1,0 +1,76 @@
+//! #2371: a read of `@cockpit_agents_glob` that tmux does not answer is asked at most once a read
+//! pass. The rows after it in that pass take the same no answer without a call, so they are
+//! judged as the first was, and the next pass asks again. Its own test binary: the list is a
+//! thread-local, the env process-wide.
+mod fake;
+
+use cockpit_tui::data::{list_panes, pane_dirs};
+use fake::write_exec;
+
+#[test]
+fn an_unanswered_agent_list_is_asked_once_a_pass() {
+    // first, before the rig's folder: the runner unset the caller's
+    // agents cache and state folder, which a lookup uses (#1066)
+    fake::checked_state();
+    let dir = std::env::temp_dir().join(format!("cockpit-tui-kept-pass-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let d = dir.display().to_string();
+    let row = |id: &str, pid: &str| fake::board_row(&[id, "w:0", "win", "bash", "-", "-", "-", "-", "/w", pid, "-", "-", "@1"]);
+    let rows = [row("%1", "101"), row("%2", "102"), row("%3", "103")].join("\n");
+    std::fs::write(dir.join("rows"), rows + "\n").unwrap();
+    // every read of the list fails, as a tmux that does not answer, and leaves a line in `calls`.
+    // `$*`: the option a show-option reads is a later word than the command
+    fake::stub_tmux(
+        &dir.join("bin/tmux"),
+        &format!(
+            "case \"$*\" in\n\
+             *@cockpit_agents_glob*) echo g >> {d}/calls; exit 1 ;;\n\
+             *list-panes*) cat {d}/rows ;;\n\
+             esac\n"
+        ),
+    );
+    // no agent in any pane's process tree
+    write_exec(&dir.join("bin/ps"), "#!/bin/sh\n");
+    write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
+    let path = fake::rig_path(&dir.join("bin"));
+    let held = fake::env_lock();
+    // SAFETY: the one test of this binary that writes the env. The other reads it only
+    // in its spawn, which std orders with these writes (fake::run_by_hand).
+    unsafe {
+        fake::set_var(&held, "PATH", path);
+        fake::set_var(&held, "COCKPIT_TMUX", format!("{d}/bin/tmux"));
+        fake::set_var(&held, "HOME", &d);
+        fake::set_var(&held, "COCKPIT_READONLY", "1");
+        // no proc under it, so the walk asks the fake ps (#505)
+        fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{d}/proc"));
+    }
+    drop(held);
+    fake::assert_claude_is_the_rigs(&dir);
+
+    let calls = || std::fs::read_to_string(dir.join("calls")).unwrap_or_default().lines().count();
+    let ids = || list_panes().unwrap().into_iter().map(|p| p.id).collect::<Vec<_>>();
+    assert_eq!(ids(), Vec::<String>::new(), "with the list unread, no bash row is an agent's");
+    assert_eq!(calls(), 1, "one pass asks for the list once, whatever its rows");
+    assert_eq!(ids(), Vec::<String>::new(), "the next pass judges its rows the same");
+    assert_eq!(calls(), 2, "the next pass asks again");
+    let dirs = pane_dirs().unwrap();
+    let agents: Vec<_> = dirs.iter().map(|p| (p.id.as_str(), p.agent)).collect();
+    assert_eq!(
+        agents,
+        [("%1", false), ("%2", false), ("%3", false)],
+        "pane_dirs judges them the same"
+    );
+    assert_eq!(calls(), 3, "pane_dirs is a pass of its own and asks once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #1066: started by hand with a caller's XDG_CACHE_HOME kept, this binary's rig
+/// refuses before a lookup can read or write the agents cache there.
+#[test]
+fn a_kept_agents_cache_is_refused() {
+    let kept = [("XDG_CACHE_HOME", "/canary-1066/cache")];
+    let (code, said) = fake::run_by_hand("an_unanswered_agent_list_is_asked_once_a_pass", &kept);
+    let refused = said.contains("the caller's state refused (#1066): XDG_CACHE_HOME set. ");
+    assert_eq!((code, refused), (Some(101), true), "{said}");
+}

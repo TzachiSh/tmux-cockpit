@@ -464,8 +464,9 @@ pub fn log(s: &str) {
 }
 
 /// A server option that a thread keeps once a read answered (#1709). A read that failed keeps
-/// nothing, so the next call reads again. Kept as a value, it would stay until the board
-/// restarts.
+/// nothing: inside a [`ReadPass`] the pass's later uses take that failure without asking tmux
+/// again, and the next pass, or any use outside a pass, reads again (#2371). Kept as a value, it
+/// would stay until the board restarts.
 struct KeptOption<T> {
     name: &'static str,
     /// The value of tmux's text. It takes the option's name first, for what it logs.
@@ -473,6 +474,8 @@ struct KeptOption<T> {
     kept: std::cell::RefCell<Option<T>>,
     /// whether a failed read was logged: a tmux that stays away logs one line, not one per call
     logged: std::cell::Cell<bool>,
+    /// the [`ReadPass`] whose read got no answer, 0 for none
+    unanswered: std::cell::Cell<u64>,
 }
 
 impl<T> KeptOption<T> {
@@ -482,20 +485,56 @@ impl<T> KeptOption<T> {
             value,
             kept: std::cell::RefCell::new(None),
             logged: std::cell::Cell::new(false),
+            unanswered: std::cell::Cell::new(0),
         }
     }
 
-    /// Hands `look` the value, read first when none is kept, or `None` when that read fails.
-    /// Only the first failure is logged.
+    /// Hands `look` the value, read first when none is kept, or `None` when that read fails or
+    /// a read earlier in this [`ReadPass`] got no answer (#2371). Only the first failure is
+    /// logged.
     fn with_value<R>(&self, look: impl FnOnce(Option<&T>) -> R) -> R {
-        if self.kept.borrow().is_none() {
+        let pass = PASS.get();
+        let unanswered = pass != 0 && self.unanswered.get() == pass;
+        if self.kept.borrow().is_none() && !unanswered {
             match tmux(&["show-option", "-gqv", self.name]) {
                 Some(read) => *self.kept.borrow_mut() = Some((self.value)(self.name, &read)),
-                None if !self.logged.replace(true) => log(&format!("{} could not be read", self.name)),
-                None => {}
+                None => {
+                    self.unanswered.set(pass);
+                    if !self.logged.replace(true) {
+                        log(&format!("{} could not be read", self.name));
+                    }
+                }
             }
         }
         look(self.kept.borrow().as_ref())
+    }
+}
+
+thread_local! {
+    /// #2371: the [`ReadPass`] this thread is in, 0 outside one.
+    static PASS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// #2371: how many passes this thread has begun, so each pass has a number of its own.
+    static PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
+/// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
+/// at most one call per option however many rows test it. [`list_fleet`] and [`pane_dirs`]
+/// hold one.
+struct ReadPass;
+
+impl ReadPass {
+    fn begin() -> ReadPass {
+        let n = PASSES.get() + 1;
+        PASSES.set(n);
+        PASS.set(n);
+        ReadPass
+    }
+}
+
+impl Drop for ReadPass {
+    fn drop(&mut self) {
+        PASS.set(0);
     }
 }
 
@@ -750,9 +789,9 @@ thread_local! {
 }
 
 /// #1600: the pane's `@panestate_rl` (field 21) at the fetch, held against the warning lines
-/// (#1602). Each line is read at the first reading, and at each later one until tmux answers
-/// (#1709). A pane with no reading reads no line. Only the fetch reads it, the one caller that
-/// draws it.
+/// (#1602). Each line is read at the first reading, and once in each later read pass until tmux
+/// answers (#1709, #2371). A pane with no reading reads no line. Only the fetch reads it, the one
+/// caller that draws it.
 fn allowance(v: &str) -> Option<Allowance> {
     if v.is_empty() {
         return None;
@@ -760,9 +799,9 @@ fn allowance(v: &str) -> Option<Allowance> {
     Allowance::parse(v, sessions::now(), warn_lines())
 }
 
-/// #1602: the warning lines, each read at the first call and at each later one until tmux
-/// answers (#1709). Unread or refused, a window has no line. The board's fetch and the accounts
-/// picker hold a reading against them.
+/// #1602: the warning lines, each read at the first call and, until tmux answers, at each later
+/// call outside a read pass and once in each pass (#1709, #2371). Unread or refused, a window has
+/// no line. The board's fetch and the accounts picker hold a reading against them.
 pub(crate) fn warn_lines() -> Lines {
     let line = |l: Option<&Option<u8>>| l.copied().flatten();
     Lines {
@@ -1817,6 +1856,7 @@ pub fn list_panes() -> Option<Vec<Pane>> {
 /// `wait` is how long it waits for the git scans it starts ([`fill_git_at`]): the
 /// board passes none, as its next read takes what lands.
 pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
+    let _pass = ReadPass::begin();
     let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
     let out = tmux_said(&args).map_err(|err| ReadFail {
         word: call_word(&args).into(),
@@ -2397,6 +2437,7 @@ pub struct PaneDir {
 /// own popups are no panes, by the board's filter (#1248). Each carries the session its pane
 /// publishes (#1575). `None` when list-panes failed.
 pub fn pane_dirs() -> Option<Vec<PaneDir>> {
+    let _pass = ReadPass::begin();
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
     let roots = transcript::roots(&accounts::listed());
     let mut procs_t = None;
