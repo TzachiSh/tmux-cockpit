@@ -4,7 +4,7 @@
 // (#2156, #2165).
 #![deny(clippy::print_stdout)]
 #![deny(clippy::print_stderr)]
-use cockpit_tui::panel::{action, app, capture::capture, view};
+use cockpit_tui::panel::{action, app, view};
 use cockpit_tui::{board, data, fleet, out, theme};
 
 /// Exit 1 with no stdout is "no tmux", so a wrapper can tell it from `[]`.
@@ -49,11 +49,10 @@ fn panel(args: &[String]) {
             std::process::exit(2);
         }
     };
-    let Some(cap) = capture(pane) else {
+    let Some(mut a) = cockpit_tui::panel::open(pane) else {
         out::err_line(format_args!("cockpit-tui: cannot capture pane {pane}"));
         std::process::exit(1);
     };
-    let mut a = app::App::new(pane, cap);
     a.live = true;
     // Explain's what-changed list (#1000): one collector for the panel's life
     let collector = cockpit_tui::panel::changes::Collector::from_env();
