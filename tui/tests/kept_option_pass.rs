@@ -12,8 +12,8 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     // first, before the rig's folder: the runner unset the caller's
     // agents cache and state folder, which a lookup uses (#1066)
     fake::checked_state();
-    let dir = std::env::temp_dir().join(format!("cockpit-tui-kept-pass-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    // removed when it drops, on a pass and on a failing assert's unwind alike (#1853)
+    let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-kept-pass-{}", std::process::id())));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
     let row = |id: &str, pid: &str| fake::board_row(&[id, "w:0", "win", "bash", "-", "-", "-", "-", "/w", pid, "-", "-", "@1"]);
@@ -62,7 +62,6 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
         "pane_dirs judges them the same"
     );
     assert_eq!(calls(), 3, "pane_dirs is a pass of its own and asks once");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// #1066: started by hand with a caller's XDG_CACHE_HOME kept, this binary's rig
