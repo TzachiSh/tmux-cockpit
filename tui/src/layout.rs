@@ -527,7 +527,7 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude(argv) => {
-            let saved = flags_to_save(argv.as_deref()).and_then(|pass| with_wrapper(pass, p.wrapper.as_ref()));
+            let saved = flags_to_save(argv.as_deref()).and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()));
             let (args, fault, left_out) = match saved {
                 Ok(pass) => (Some(pass.args), None, pass.left_out),
                 Err(why) => (None, Some(why), Vec::new()),
@@ -547,16 +547,27 @@ fn run_of(p: &LayoutPane) -> Value {
 }
 
 /// #2169: `pass` with the notes on the wrapper the claude ran under, which a resume does not run
-/// again: its name, and the names of the variables it set, never their values ([`Wrapper`]). A
-/// wrapper that could not be read is the pane's fault, as a restore cannot say what it drops.
-fn with_wrapper<'a>(mut pass: PassAgain<'a>, wrapper: Option<&Result<Wrapper, String>>) -> Result<PassAgain<'a>, String> {
+/// again: its name, and the names of the variables it set, never their values ([`Wrapper`]), but
+/// `CLAUDE_CONFIG_DIR` when `config_saved`, as a restore sets it again from the saved `config`.
+/// A wrapper that could not be read is the pane's fault, as a restore cannot say what it drops.
+fn with_wrapper<'a>(
+    mut pass: PassAgain<'a>,
+    wrapper: Option<&Result<Wrapper, String>>,
+    config_saved: bool,
+) -> Result<PassAgain<'a>, String> {
     match wrapper {
         None => {}
         Some(Err(why)) => return Err(format!("its wrapper could not be read: {why}")),
         Some(Ok(w)) => {
             pass.left_out.push(format!("its wrapper {}", w.name));
-            if !w.env.is_empty() {
-                pass.left_out.push(format!("the env it set: {}", w.env.join(", ")));
+            let lost: Vec<&str> = w
+                .env
+                .iter()
+                .map(String::as_str)
+                .filter(|n| !(config_saved && *n == "CLAUDE_CONFIG_DIR"))
+                .collect();
+            if !lost.is_empty() {
+                pass.left_out.push(format!("the env it set: {}", lost.join(", ")));
             }
         }
     }
@@ -1845,6 +1856,16 @@ mod tests {
             env: vec![],
         }));
         assert_eq!(notes(&p), [args, Value::Null, json!(["its wrapper wrap-sh"])]);
+        // a restore sets CLAUDE_CONFIG_DIR again from a saved config, so only then is it no loss
+        p.wrapper = Some(Ok(Wrapper {
+            name: "wrap-cfg".into(),
+            env: vec!["A".into(), "CLAUDE_CONFIG_DIR".into()],
+        }));
+        let saved = json!(["its wrapper wrap-cfg", "the env it set: A"]);
+        assert_eq!(notes(&p)[2], saved);
+        p.cfg = None;
+        let unsaved = json!(["its wrapper wrap-cfg", "the env it set: A, CLAUDE_CONFIG_DIR"]);
+        assert_eq!(notes(&p)[2], unsaved);
         p.wrapper = Some(Err("no foreground job".into()));
         let fault = json!("its wrapper could not be read: no foreground job");
         assert_eq!(notes(&p), [Value::Null, fault, json!([])]);

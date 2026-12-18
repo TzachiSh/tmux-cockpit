@@ -411,7 +411,7 @@ on top.
     after its first ("Passed again" below). `args_fault` is why it cannot pass them. Exactly one
     of the two is set, and the other is `null`. `left_out` has the notes on what `args` leave
     out, and is `[]` with an `args_fault`. All three come from the argv of the job in the
-    pane's foreground, read from /proc as for ssh, when that job is Claude Code. Its name in
+    pane's foreground (for a claude behind a wrapper, that claude's, below), read from /proc as for ssh, when that job is Claude Code. Its name in
     `/proc/<pid>/comm` decides that, by Claude Code's own rule (`agentid::claude_cmd`, #1359).
     Another agent's argv is never read as Claude Code's, even when the agent list names it. The
     argv is read before and after the name, and both reads must be the same. In every other
@@ -436,7 +436,11 @@ on top.
     child itself. Both environments are read from `/proc/<pid>/environ`, which holds the
     environment each process was started with, so a variable that either one changed later is
     not seen. A wrapper whose name or environment cannot be read gives the `args_fault`
-    `its wrapper could not be read: <why>`.
+    `its wrapper could not be read: <why>`. The note leaves out `CLAUDE_CONFIG_DIR` when the
+    save holds a `config`, as a restore sets it again from that. The note covers only a wrapper that stays the foreground job. A claude that
+    an alias, a shell function or `env VAR=x claude` starts is the foreground job itself, so
+    tmux names the pane claude and the save keeps it as before, with no note on the env that
+    such a wrapper set.
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's

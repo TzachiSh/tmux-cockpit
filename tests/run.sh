@@ -9891,12 +9891,15 @@ ln -s "$(command -v python3)" "$WCD/bin/claude"
 wc_stub="$(tq "$WCD/bin/claude") -c 'import time; time.sleep(300)' --add-dir $(tq "$WCD/w")"
 for wc_w in wrap-sh codex; do printf '#!/bin/sh\n%s\n' "$wc_stub" > "$WCD/$wc_w"; done
 printf '#!/bin/sh\nexport ZZ_WRAP_KEY=zz2169value ZZ_WRAP_MODEL=wrapper-model\n%s\n' "$wc_stub" > "$WCD/wrap-env"
-chmod +x "$WCD/wrap-sh" "$WCD/codex" "$WCD/wrap-env"
-# Panes 0 to 4: the sh wrapper, the env wrapper, the codex stub, a plain claude, and a claude whose
-# argv0 is another name, so tmux names its pane zzrun while the claude is the foreground job.
+printf '#!/bin/sh\nexport CLAUDE_CONFIG_DIR=%s\n%s\n' "$(tq "$WCD/h/.claude-alt")" "$wc_stub" > "$WCD/wrap-cfg"
+chmod +x "$WCD/wrap-sh" "$WCD/codex" "$WCD/wrap-env" "$WCD/wrap-cfg"
+# Panes 0 to 5: the sh wrapper, the env wrapper, the codex stub, a plain claude, a claude whose
+# argv0 is another name, so tmux names its pane zzrun while the claude is the foreground job, and
+# a wrapper that sets CLAUDE_CONFIG_DIR, whose dir the pane's hooks would record in @cockpit_cfg.
 fresh_server -L "$WCS" -f /dev/null -- -d -s s -x 200 -y 60 -c "$WCD/w" "exec $(tq "$WCD/wrap-sh")"
 for wc_c in "exec $(tq "$WCD/wrap-env")" "exec $(tq "$WCD/codex")" "exec $wc_stub" \
-    "exec bash -c 'exec -a zzrun \"\$0\" -c \"import time; time.sleep(300)\" --add-dir \"\$1\"' $(tq "$WCD/bin/claude") $(tq "$WCD/w")"; do
+    "exec bash -c 'exec -a zzrun \"\$0\" -c \"import time; time.sleep(300)\" --add-dir \"\$1\"' $(tq "$WCD/bin/claude") $(tq "$WCD/w")" \
+    "exec $(tq "$WCD/wrap-cfg")"; do
     "$TMUX_REAL" -L "$WCS" split-window -t s: -c "$WCD/w" "$wc_c" \; select-layout -t s: tiled >/dev/null 2>&1
 done
 wc_n=0
@@ -9904,10 +9907,11 @@ for wc_p in $("$TMUX_REAL" -L "$WCS" list-panes -t s: -F '#{pane_id}'); do
     "$TMUX_REAL" -L "$WCS" set-option -p -t "$wc_p" @cockpit_session "21690000-0000-4000-8000-00000000000$wc_n"
     wc_n=$((wc_n + 1))
 done
+"$TMUX_REAL" -L "$WCS" set-option -p -t s:0.5 @cockpit_cfg "$WCD/h/.claude-alt"
 "$TMUX_REAL" -L "$WCS" set-option -g @cockpit_restore_decided 1 \; \
     set-option -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 wc_ran() { pgrep -c -f "^$WCD/bin/claude -c |^zzrun -c " 2>/dev/null; }
-until_out 5 wc_ran
+until_out 6 wc_ran
 wc_out=$(env -u TMUX -u TMUX_PANE HOME="$WCD/h" XDG_STATE_HOME="$WCD/state" \
     COCKPIT_TMUX="$TMUX_REAL -L $WCS" "$COCKPIT_TUI_BIN" layout save 2>&1)
 wc_f=$(ls "$WCD/state/tmux-cockpit/layouts/"*.json 2>/dev/null | tail -1)
@@ -9930,6 +9934,8 @@ is "#2169: a plain claude is saved with its session and flags, and no note" \
    "${wc_id}3|--add-dir $WCD/w|" "$(wc_run 3)"
 is "#2169: a claude tmux names by another argv0 is its own foreground job, so no wrapper is noted" \
    "${wc_id}4|--add-dir $WCD/w|" "$(wc_run 4)"
+is "#2169: a wrapper's CLAUDE_CONFIG_DIR is no loss when the save holds the config, so the note leaves it out" \
+   "${wc_id}5|--add-dir $WCD/w|its wrapper wrap-cfg" "$(wc_run 5)"
 "$TMUX_REAL" -L "$WCS" kill-server >/dev/null 2>&1
 fi
 
