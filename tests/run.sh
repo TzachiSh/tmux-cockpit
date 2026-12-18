@@ -41275,7 +41275,7 @@ rg_started() {                # <own/gh>: how often that counter was started
     if [ -f "$RG/$1.started" ]; then awk 'END { print NR }' "$RG/$1.started"; else echo 0; fi; }
 rg_msg() { local r; r=$(rg_rec "$1"); printf '%s' "${r%% binary=*}"; }   # <n>: its message
 rg_field() { local r; r=$(rg_rec "$1"); printf '%s' "${r##* "$2"=}"; }   # <n> <key>, last
-RG_STARTED="not its rig's own stub (docs/tui.md)"
+RG_STARTED="not its rig's own stub (docs/contributing/testing.md)"
 
 RG_GH=$(rg_bin gh 'gh pr list 2>/dev/null; exit 0')
 rg_s=$(rg_run 1 "$RG_GH")

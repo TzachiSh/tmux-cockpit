@@ -294,7 +294,7 @@ fails. A test binary that started `gh` fails with a line of its own, in the
 same shape as the claude one, and each start's line holds its `argv`:
 
 ```
-claude-guard: error: a test started gh, not its rig's own stub (docs/tui.md) binary=<test binary>
+claude-guard: error: a test started gh, not its rig's own stub (docs/contributing/testing.md) binary=<test binary>
 claude-guard: error: refused to start gh for a test ppid=<pid> cwd=<dir> argv=gh [pr] [list]
 ```
 
