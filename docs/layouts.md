@@ -574,11 +574,12 @@ on top.
     with `tmux: command too long`, and the restore goes on. When that pane is the first of its
     window, tmux makes no window, so the other panes of that window fail with the same words.
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
-  `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
-  newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
-  saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
-  tmux prints as `1` or `0`. A row with anything else there is left out. Field 28 is
-  `@cockpit_resume_dir`, its newlines, tabs and `\037`s turned into spaces as in field 22.
+  `window_layout` as its fields `Field::PaneIndex` and `Field::Layout` for it, and as
+  `Field::PathOdd` whether the folder holds a newline, a tab or `\037`. The board's field
+  turns those into spaces, so such a folder is saved as `null`, never as the spaced copy. Its
+  `Field::AutoRename` is `#{automatic-rename}`, which tmux prints as `1` or `0`. A row with
+  anything else there is left out. `Field::ResumeDir` is `@cockpit_resume_dir`, its
+  newlines, tabs and `\037`s turned into spaces as in `Field::Cfg`.
   A read of the agent list (`@cockpit_agents_glob`) that fails refuses the save, and so does
   a list that is empty, as on a server where cockpit.tmux never ran (#2066): without it a
   claude with no `@panestate` would be saved as a shell. The empty list's refusal names the

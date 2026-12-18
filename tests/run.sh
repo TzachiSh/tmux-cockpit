@@ -11852,7 +11852,8 @@ lr_seen=$(for lr_p in "$LRA" "$LRB" "$LRC" "$LRS"; do
 is "no tab, border, label or board row shows the pane_title a program set" "0" \
     "$(printf '%s\n' "$lr_seen" | grep -c zz2116)"
 # A session name or a folder's name of 0: #{?} reads a bare 0 as false, so the rule tests for an
-# empty value. The tab and the board give one name: the board reads the tab's format, field 17.
+# empty value. The tab and the board give one name: the board reads the tab's format,
+# Field::AgentName.
 lr set-option -p -t "$LRA" @cockpit_title 0 >/dev/null 2>&1
 is "an agent whose session name is 0 shows 0 on its tab and the board, one name for both" \
     "0|0" "$(lr_tab "$LRA")|$(lr_json "$LRA")"

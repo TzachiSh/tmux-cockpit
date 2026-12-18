@@ -218,7 +218,7 @@ bind matched is the job's name, which `→ <job>` shows. A bound row's name colu
 grows by the mark's width, so even at its 6-column floor the job keeps a few
 characters. The kill confirm names the job too.
 
-**`role`:** the pane's own name, `@cockpit_role` (FIELDS' field 20), which
+**`role`:** the pane's own name, `@cockpit_role` (FIELDS' `Field::Role`), which
 `scripts/tmux-rename pane` sets with `set -p`, with control and bidi characters
 dropped; `""` for a pane with none. The board draws it before the title, `name ·
 title`, never in its place: on the row, the tile, the pane header and the confirm's
@@ -234,7 +234,7 @@ a name, reads each pane's own value with `show-options -p`. `--json` and `--rows
 not carry it.
 
 **`allow`:** the 5-hour and weekly allowance `scripts/agent-context` read
-from the status line, `@panestate_rl` (FIELDS' field 21, docs/reference/states.md),
+from the status line, `@panestate_rl` (FIELDS' `Field::Allowance`, docs/reference/states.md),
 as the fetch saw it: how old the reading is and, per window, the share used and the
 seconds left to its reset. The fetch reads the clock, so the drawing does not. `-_-`
 is the one spelling of a missing window: a value not of the shim's shape, a bad window
@@ -266,17 +266,17 @@ at its line in the error colour and writes `ahead` after an ahead weekly window,
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 
 **`account`:** the name of the account, a config folder, whose dir the pane's
-claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' field 22), or `~/.claude` when they recorded
+claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' `Field::Cfg`), or `~/.claude` when they recorded
 none, and both sides are resolved, symlinks followed, before they are compared. `?` when the
-hooks marked the pane `@cockpit_cfg_unseen` (field 23): they could not record its dir, as Claude
+hooks marked the pane `@cockpit_cfg_unseen` (`Field::CfgUnseen`): they could not record its dir, as Claude
 Code's env scrub hid it or it holds a control character, so the default is not assumed. `None`
 with fewer than two accounts or none with that dir, and for a pane with no `@panestate` unless it
-runs Claude Code and holds a session id in `@cockpit_session` (field 7): `agent-state`
+runs Claude Code and holds a session id in `@cockpit_session` (`Field::Sess`): `agent-state`
 unsets `@panestate` for `off`, `interrupted` and `input-ended` while the claude runs on, and a
 pane whose claude ended keeps the id while it runs another agent. Only the fetch sets
 it. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
 do not carry it. A pane billed to another account through the account mod (#1817), its
-`@cockpit_bill` (field 29), names the bill. A bill that names no listed account gives the
+`@cockpit_bill` (`Field::Bill`), names the bill. A bill that names no listed account gives the
 pane no account. The switch and auto mode read a pane's account by the same rule. `acct-note`
 files no reading for a pane whose `@cockpit_bill` is set, so such a pane makes no closing edge.
 
