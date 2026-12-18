@@ -171,7 +171,7 @@ const NAME: &std::ffi::CStr = c"cockpit-poll";
 const SLOT: &str = "@cockpit_poll_pid";
 const DIR_OPT: &str = "@cockpit_poll_dir";
 
-/// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/states-and-hooks.md).
+/// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/reference/states.md).
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
 /// The wake's read of the tmux server's pid failed (#2364): tmux said why, or gave no answer in
 /// `TMUX_WAIT` (data.rs).
@@ -485,7 +485,7 @@ fn key_of(dir: &str) -> String {
 }
 
 /// COCKPIT_NO_AUTOSTART, set and not empty in the caller's environment: no start runs (#1111), so a
-/// test or a probe starts its pollers itself (docs/testing.md).
+/// test or a probe starts its pollers itself (docs/contributing/testing.md).
 pub(crate) fn no_autostart() -> bool {
     std::env::var_os("COCKPIT_NO_AUTOSTART").is_some_and(|v| !v.is_empty())
 }

@@ -21,7 +21,7 @@ happening.
 - **`◔NN%` on a tab** once the window's agent has filled 80% of its context
   (`@panestate_ctx`, written by `scripts/agent-context` as Claude Code's
   `statusLine`). It goes on top of the label, and the tab budget takes every
-  gauge's cells off the room the tabs share; a compact tab shows the bare `◔`.
+  gauge's cells off the room the tabs share. A compact tab shows the bare `◔`.
   A cut label never leaves a space before its `…`.
 - **The top border, at the top-left pane (or the zoomed pane), shows the
   corner:**
@@ -38,8 +38,7 @@ happening.
   branch, and then the path, get only the room it leaves.
 - **Other panes show their state glyph and title, dimmed,** after the pane's
   name when it has one.
-- **Kill pane and Close window are menu rows,** each with a confirm. They are
-  no longer border buttons.
+- **Kill pane and Close window are menu rows,** each with a confirm.
 
 The layout is the same on every device. A touch client
 (`@cockpit_touch on`, or unset and under 100 columns) adds:
@@ -92,20 +91,19 @@ own light or dark set:
 - `set -g theme terminal` turns the slots off and uses the terminal's own
   colours.
 - When the environment sets `NO_COLOR`, every slot is set to `default`.
-- With `@cockpit_statusbar off` the plugin leaves the slots alone; tmux's own
-  (or yours) stay.
+- With `@cockpit_statusbar off` the plugin leaves the slots alone, so tmux's
+  own (or yours) stay.
 - On a 16-colour client the slots fall back to ANSI: error is magenta, so it
   never shares yellow with running.
 - The board, the panel and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
   whose key or click opened the popup): light when its terminal reports a
-  light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise (#240).
+  light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise.
   A popup that a hook or a script opens while you type on another client
   follows that other client. A terminal that only answers a background query
   (OSC 11) recolours the bar but not the popups, as tmux exposes no format for
   that background. A popup whose read of the theme options tmux does not
-  answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so
-  (#1854).
+  answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so.
 - A light terminal that tmux cannot detect needs `set -g theme light`, and
   `theme light` or `theme dark` forces that set on the popups too. Under
   `theme terminal` they keep the dark set.
@@ -118,7 +116,7 @@ With `@cockpit_statusbar off`, the plugin still publishes these options:
 |---|---|
 | `#{E:@cockpit_where_path}` | the pane's path with `~` for home, or the ssh destination |
 | `#{E:@cockpit_where_branch}` | the pane's branch, blank in an ssh pane |
-| `#{E:@cockpit_fleet}` | `▲N ✕N ◆N ✦N`: agents waiting, failed, and unreviewed, and background subagents running (hidden in touch mode), across every session; empty when none |
+| `#{E:@cockpit_fleet}` | `▲N ✕N ◆N ✦N`: agents waiting, failed, and unreviewed, and background subagents running (hidden in touch mode), across every session. It is empty when none |
 
 A format that tmux expands without time, such as `list-panes -F`, shows a HOME that holds `%` as its full path.
 
@@ -142,7 +140,7 @@ can stay at the default.
 
 `#{E:@cockpit_fleet}` counts **window slots**, not distinct panes. A session
 made with `tmux new-session -t` is a second *view* of one set of windows, and
-`link-window` puts a single window in two sessions; either way a shared blocked
+`link-window` puts a single window in two sessions. Either way a shared blocked
 pane is counted once per view. So the count can read high on a grouped setup,
 never low.
 
@@ -152,7 +150,7 @@ never on a redraw.
 
 ### Moving from the `#{agent_*}` tokens
 
-Nothing rewrites the old tokens any more. They now print as literal text.
+Nothing rewrites these tokens, so they print as literal text.
 
 | old | new |
 |---|---|
@@ -165,19 +163,19 @@ If you used the plugin's catppuccin setup, delete all of it:
 - the `source -F …catppuccin*.conf` lines;
 - every `@catppuccin_*` option;
 - the `@thm_*` overrides (catppuccin names such as `@thm_red`, `@thm_peach`
-  and `@thm_overlay_0` are not read any more);
+  and `@thm_overlay_0` are not read);
 - `status-left` and `status-right`;
 - `status-interval 2` and the `refresh-client -S` hooks;
 - the `pane-border-*` block;
 - `window-style` and `@cockpit_blocked_bg`;
-- the example's `bind m display-menu`. Stock `prefix m` (mark pane) is back,
-  and `prefix a` is the menu.
+- the example's `bind m display-menu`. The plugin leaves stock `prefix m`
+  (mark pane) alone, and `prefix a` is the menu.
 
 ## Tab labels
 
 For an agent pane the tab shows the **session's name**, not the window name: the
 `@cockpit_title` cockpit's status line writes from Claude Code's `session_name`
-([states-and-hooks.md](states-and-hooks.md#context-fill-and-usage-the-statusline)).
+([reference/states.md](reference/states.md#context-fill-and-usage-the-statusline)).
 So with several agents running you see what each is working on instead of three
 tabs all reading `claude`:
 
@@ -189,8 +187,7 @@ An agent with no session name yet shows its **folder's name**: `@cockpit_folder`
 which the session hook publishes from the folder `cockpit-tui workdir` names, else
 the last part of the pane's current path. A linked worktree shows its own folder's
 name, not its main checkout's. The hook publishes it when the agent moves or a
-session starts, and `agent-state dir` when a folder is set by hand ([review.md](review.md),
-#2118).
+session starts, and `agent-state dir` when a folder is set by hand ([review.md](review.md)).
 The border, the board and the agents popup show the same name: the board reads the
 tab's own format, `@cockpit_agent_name`, which holds the order once. The tab counts a
 pane as an agent's by `@cockpit_is_agent`, its command against the agent list, and
@@ -203,7 +200,7 @@ the border. `pane_title` never shows: a program sets it to anything, and most
 agents but Claude leave it at the host name. Cockpit never renames a window. A
 name too long for its tab is cut at the end, so it keeps its start.
 
-A pane given a name with the menu's Name this pane (`@cockpit_role`, #1409)
+A pane given a name with the menu's Name this pane (`@cockpit_role`)
 shows it before the title, `name · title`, on its window's tab while it is the
 window's active pane and on its border, a shell's pane too. The name never takes
 the title's place, and the two are cut together. The tab and the border read it
@@ -213,7 +210,7 @@ cockpit sets neither.
 The tab is drawn **inside tmux**, so it works regardless of the outer
 terminal. `examples/full.tmux.conf` ships with `set-titles off`: an agent
 retitles constantly, and forwarding each change out as an OSC title sequence
-(they do not coalesce like cell redraws — measured 609 titles, 27KB/3s under a
+(they do not coalesce like cell redraws: measured 609 titles, 27KB/3s under a
 storm) stalls Windows Terminal's draw loop until its tmux client freezes. The
 in-tmux tab above is unaffected. To let the outer window title track the label
 on a terminal that coalesces fine (Ghostty, kitty, iTerm2), uncomment the two
@@ -221,7 +218,7 @@ on a terminal that coalesces fine (Ghostty, kitty, iTerm2), uncomment the two
 
 ## Path and branch: `tmux-where`
 
-`scripts/tmux-where` — `pane_current_path` is tmux's **local** view, so a pane
+`scripts/tmux-where`: `pane_current_path` is tmux's **local** view, so a pane
 sitting in ssh reports this machine's path and git branch. This prints the ssh
 destination instead, and blanks the branch. It exits early on
 `#{pane_current_command}` so the common case costs nothing.
@@ -235,14 +232,14 @@ you run several agents across worktrees of one repo:
 ```
 
 Branch and worktree come from reading `.git/HEAD` directly, with **no `git`
-process at all** — a repo's HEAD is a one-line file. The branch is not read on a
+process at all**, since a repo's HEAD is a one-line file. The branch is not read on a
 redraw: hooks run `tmux-where branch --set` on a focus change, a new window or
 split, and a shell prompt (OSC 133), and it writes the pane's `@cockpit_branch`
 only when the branch changed. git is still asked for one case it alone can
 answer: a detached HEAD, whose short-hash width git decides from the size of
-the repo. The path is a native format; only an ssh pane runs `tmux-where` on a
+the repo. The path is a native format. Only an ssh pane runs `tmux-where` on a
 redraw, to name its destination.
 
 The one deliberate difference from `git rev-parse` is that this ignores
-`safe.directory` — for a status bar, labelling the directory you are sitting in
+`safe.directory`: for a status bar, labelling the directory you are sitting in
 is the wanted behaviour.

@@ -733,7 +733,7 @@ fn the_signal_row_holds_in_a_binary_handed_an_ignored_and_blocked_int_and_hup() 
 /// start it. A shell cannot trap a signal ignored when it started, so that
 /// signal ends nothing: the log is still read, the folder removed, the start
 /// refused and reported, and the runner ends with its binary's status, 7 here
-/// (docs/testing.md). This one start undoes the rig's reset on purpose (#1061).
+/// (docs/contributing/testing.md). This one start undoes the rig's reset on purpose (#1061).
 #[test]
 fn a_runner_started_with_a_signal_ignored_still_reads_the_log_and_ends_as_its_binary() {
     use std::os::unix::process::CommandExt;
@@ -1104,7 +1104,7 @@ const RUNNER_LINE: &str = "runner = \"tui/tests/claude-guard/runner\"";
 /// another runner took the repo's place.
 fn why_no_guard(found: &str, target: Option<&str>, config: Option<&str>) -> String {
     let lift = "or set COCKPIT_TEST_CLAUDE_GUARD=0, which runs the tests with no guard, so that one of them may \
-                start your own claude (docs/testing.md)";
+                start your own claude (docs/contributing/testing.md)";
     let keyed = |t: &str, c: &str| c.lines().any(|l| l.trim() == format!("[target.{t}]"));
     match target.zip(config).filter(|(t, c)| !keyed(t, c)) {
         Some((t, _)) => format!(

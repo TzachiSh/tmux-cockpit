@@ -102,7 +102,7 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
 
 ## State words
 
-`agent-state.state` keeps today's hook words (docs/states-and-hooks.md). The
+`agent-state.state` keeps today's hook words (docs/reference/states.md). The
 owner's earlier list maps onto them:
 
 | hook word | earlier word |

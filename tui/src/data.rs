@@ -1,4 +1,4 @@
-//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/tui.md.
+//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/contributing/tui-code.md.
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;
@@ -2111,7 +2111,7 @@ pub struct LayoutPane {
     /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
     /// `None` when they recorded none for the pane's session: it holds no session id, or they
     /// marked the dir unseen, as they do for a dir with a control character
-    /// (docs/states-and-hooks.md). [`session_cfg`] decides it (#2003).
+    /// (docs/reference/states.md). [`session_cfg`] decides it (#2003).
     pub cfg: Option<String>,
     /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,
@@ -3704,7 +3704,7 @@ mod tests {
         assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
-    /// Pins the limit docs/reference.md's COCKPIT_TMUX row states (#757 row 20).
+    /// Pins the limit docs/reference/options.md's COCKPIT_TMUX row states (#757 row 20).
     /// Delete or flip this test when a quoting syntax lands.
     #[test]
     fn known_limit_a_spaced_path_is_split_delete_when_quoting_lands() {

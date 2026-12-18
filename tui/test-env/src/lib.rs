@@ -5,7 +5,7 @@
 //! `tui/Cargo.toml` forbids the lint, so the tui package writes only through this crate.
 //! A crate of its own, outside the package, where that forbid does not reach; std alone.
 //! Its two writers are the only ones, and nothing lints this crate: a change here is
-//! reviewed as the one root of trust (docs/testing.md).
+//! reviewed as the one root of trust (docs/contributing/testing.md).
 
 use std::cell::Cell;
 use std::ffi::OsStr;

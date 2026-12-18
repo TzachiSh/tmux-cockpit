@@ -18,13 +18,13 @@ shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `git slow`,
 The tree a row diffs is the pane option `@cockpit_dir` when it names a
 directory, else the session transcript's newest `cwd`, else the pane's cwd.
 `r` reviews that same tree: tmux-review asks `cockpit-tui workdir %N` for it
-(#470), for every pane whose `@cockpit_dir` does not name a directory. When the
+for every pane whose `@cockpit_dir` does not name a directory. When the
 binary exits non-zero or prints anything but an absolute directory, it takes
 `@cockpit_dir`, else the cwd. A binary that is missing, will not run, does not answer
-`--version` within 2 s or is below `TUI_MIN` is not asked, nor is any with no `timeout` on PATH
-(#2154): tmux-review says `tui_refusal`'s
+`--version` within 2 s or is below `TUI_MIN` is not asked, nor is any with no `timeout` on PATH:
+tmux-review says `tui_refusal`'s
 line on stderr and exits 5 in every mode that reads a pane (none, `--delta`, `--request`,
-`--dir`, and `--loop` when it has a pane), and reviews nothing (#2146). `--deliver` exits 5
+`--dir`, and `--loop` when it has a pane), and reviews nothing. `--deliver` exits 5
 too, and says the line in a message that names where the comments are kept, as its other
 refusals do. The
 call is bounded by `timeout 3`. An
@@ -32,7 +32,7 @@ agent pane with no session id is the one case left apart: `workdir` does not run
 `claude agents` to find its transcript, so it gets its launch dir, where the
 board's row may show the transcript's tree. An agent that made its worktree by hand
 (`git worktree add` from the main checkout) keeps its process, and so its cwd,
-in the main checkout and drives the tree with `git -C`; its row would read
+in the main checkout and drives the tree with `git -C`, so its row would read
 clean master. One line from the agent fixes that, and every reader (the board,
 `--delta` for the Stop hook's ◆, `prefix + i`) follows it:
 
@@ -42,17 +42,17 @@ clean master. One line from the agent fixes that, and every reader (the board,
 
 It sets the pane's `@cockpit_dir` and, in the same tmux call, `@cockpit_folder`, the name of
 the folder the board then picks, which the tab, the border and the board show
-(`cockpit-tui workdir --set`, #2118). A raw `tmux set-option` of `@cockpit_dir` publishes no
+(`cockpit-tui workdir --set`). A raw `tmux set-option` of `@cockpit_dir` publishes no
 name, so the tab stays on the old folder until the agent's next move. A folder that is not an
 absolute path to a folder that is there, or that holds a control character, is refused: exit 2,
 one line, and nothing set. A board older than the plugin gets `run make tui` and exit 1.
 Run it as a command of its own, after any `cd`: the `CwdChanged` hook that follows a `cd` sets
 `@cockpit_dir` to the new cwd.
 The value lasts until the session ends: `SessionEnd` puts back the `@cockpit_dir` the
-session started with ([states-and-hooks.md](states-and-hooks.md#working-tree), #323), unless
-that folder is gone. Then the dir stays unset and the client gets one held message (#2118).
+session started with ([reference/states.md](reference/states.md#working-tree)), unless
+that folder is gone. Then the dir stays unset and the client gets one held message.
 
-`EnterWorktree` and `claude --worktree` need none of this; they move the
+`EnterWorktree` and `claude --worktree` need none of this. They move the
 process itself, and the cwd is the tree.
 
 From an **agent pane** the board opens with that pane selected, so `prefix + r`
@@ -73,9 +73,9 @@ real window (`new-window -n board`) instead.
 
 The order is that question's answer: agents grouped by session, blocked ones
 first (see the board's own docs). A blocked pane is listed even with a clean
-tree; there is nothing to review there, only someone to unblock. The row's
+tree. There is nothing to review there, only someone to unblock. The row's
 `where` is `repo⑂branch`, plus ` · wt <name>` in a linked worktree, which
-tells two worktrees of the same repo apart; a detached HEAD reads `@<short sha>`.
+tells two worktrees of the same repo apart. A detached HEAD reads `@<short sha>`.
 A narrow row drops the repo first, then cuts a worktree's name and then drops
 it, and drops the branch last.
 
@@ -97,28 +97,28 @@ that call wrote. A `--delta` that cannot tell, or gives no answer within 4 s, le
 and puts why in `@cockpit_review_err`, said once when it changes. A `Stop` paused on background work, a
 subagent, shell, monitor or workflow task still running, is no such boundary: the
 mark stays as it is until the `Stop` of the turn after the last of them wakes the
-session (#315, #1561). The mark clears when the agent starts working again,
+session. The mark clears when the agent starts working again,
 when that diff goes empty at a later `Stop`, or when you approve
 with `a`. The same step marks the window's tab with `◆` and recounts `◆N` in
 `#{E:@cockpit_fleet}`, which tells you how many finished agents nobody has read
 across every session, attached or not. Nothing polls, and a redraw still runs no shell.
 
 In a checkout two agents share, a pane's `◆` leaves out a file that only the other
-agent wrote (#1658). On `PostToolUse` of `Edit`, `MultiEdit`, `Write` and `NotebookEdit`,
+agent wrote. On `PostToolUse` of `Edit`, `MultiEdit`, `Write` and `NotebookEdit`,
 cockpit-tui's hook, the writes plugin under `agent-state post-tool`, appends the file to its
 session's list,
 `$XDG_STATE_HOME/tmux-cockpit/writes/<session_id>` (`~/.local/state` if not absolute), each line
 the call's microsecond, a tab and the absolute path the tool was given. A
 file is left out of a pane's mark only when the pane's own session has no line for it, and
-another session has a line newer than the file. That other session must also be live: a pane of
-the server holds it in `@cockpit_session` and runs an agent: its command in the agent glob,
-read by tmux's `m/i`, or a name shaped like a Claude version. The pane's own line counts
-whatever its time, since its edit may still be in the file. A file no session holds, such as one a Bash
-command or a person wrote, one written again since, or one deleted, flags every pane on the
-tree, as before. A path is matched as the tool was given it, so a file reached through a symlink
-is no session's. `SessionEnd` drops the session's list, and any list unwritten for 7 days,
-when `writes/` is a private folder (`store::present_dir`, #1921).
-Under Claude Code's env scrub both hooks take the state folder from the tmux server (#1622), so
+another session has a line newer than the file. That other session must also be live,
+meaning a pane of the server holds it in `@cockpit_session` and runs an agent: its command
+in the agent glob, read by tmux's `m/i`, or a name shaped like a Claude version. The
+pane's own line counts whatever its time, since its edit may still be in the file. A file no
+session holds, such as one a Bash command or a person wrote, one written again since, or one
+deleted, flags every pane on the tree. A path is matched as the tool was given it, so a file
+reached through a symlink is no session's. `SessionEnd` drops the session's list, and any list
+unwritten for 7 days, when `writes/` is a private folder (`store::present_dir`).
+Under Claude Code's env scrub both hooks take the state folder from the tmux server, so
 the list is where `tmux-review` reads it too.
 
 The review is revdiff on the tree, untracked files included, against the base in
@@ -138,7 +138,7 @@ review with `cockpit: revdiff exited N: <its first stderr line>`, and the
 pinned set stays.
 
 Each comment is stored with the line it points at quoted: the quote it already
-had for that anchor, else the line as the tree has it now (a `-` line: as the
+had for that anchor, else the line as the tree has it now (for a `-` line, as the
 base has it). The quote, not the line number, is what the agent finds the spot
 by after it edits again.
 
@@ -153,7 +153,7 @@ pinned, and the last lists the keys that apply:
 | `r` | always | open revdiff again, on the tree as it is now |
 | `b` | another base holds | switch to the next base and open revdiff again against it |
 | `x` | comments are pinned | discard them, after a `y/N` |
-| any other key | always | leave; the pinned comments stay |
+| any other key | always | leave, and the pinned comments stay |
 
 A key from the table pressed outside its "when" does nothing. With comments
 pinned the prompt names `l` for leave. Leaving keeps the comments on disk:
@@ -166,13 +166,13 @@ cannot read) is not a clean tree: the review ends with
 `cockpit: could not read the diff in <dir>`, keeps the pinned comments, and an
 agent's `tmux-review --request` gets `no review opened` and that reason, status
 1. The Stop hook's ◆ then stays as it was: such a diff neither sets nor clears
-it (#944). The same holds for a pane whose work dir cannot be found (status 2),
+it. The same holds for a pane whose work dir cannot be found (status 2),
 when tmux-review cannot run at all, and when it cannot load, under bash older
-than 4 or with a library that fails (status 3), with no state folder (status 4, #1588),
+than 4 or with a library that fails (status 3), with no state folder (status 4),
 and with a board that is missing, will not run, does not answer `--version` within 2 s or is
-below `TUI_MIN`, or with no `timeout` on PATH to ask it with (status 5, #2146, #2152, #2154):
+below `TUI_MIN`, or with no `timeout` on PATH to ask it with (status 5):
 only a tree with no difference,
-or a work dir outside any git tree, clears the ◆ (#959).
+or a work dir outside any git tree, clears the ◆.
 
 **Big files are counted, not hashed.** To tell whether a file changed at all
 git hashes the whole of it, about 100 ms at 32 MB and 26 s at 1 GB. So when the
@@ -186,7 +186,7 @@ it as `--exclude=<path>` and is not in its file list; `a` leaves it out of the
 checkpoint, which keeps the version already in the index, and writes no copy of
 it into the object store. Under a branch or since-last-review base the same
 goes for a file the branch committed or deleted whose blob on either side is
-over 32 MB, changed in the worktree or not; git reads only its size. Under
+over 32 MB, changed in the worktree or not. Git reads only its size. Under
 any base, so does a tracked file whose committed or staged blob is over 32 MB
 when the worktree deletes it, shrinks it or stages a smaller one. A
 command-line `--exclude` replaces revdiff's own exclude list, so while a big
@@ -195,14 +195,14 @@ take it: the `exclude =` lines of its config file (`$REVDIFF_CONFIG`, else
 `~/.config/revdiff/config`), and only when that file names none,
 `REVDIFF_EXCLUDE`. A config file revdiff would reject adds nothing. A quoted
 entry holding a backslash escape is skipped, and so is an entry over 4096
-bytes, longer than any path Linux allows; either still keeps
+bytes, longer than any path Linux allows. Either still keeps
 `REVDIFF_EXCLUDE` out, as in revdiff. revdiff cannot exclude a big file
 whose name begins or ends with whitespace. If that file is untracked, the review
 shows no untracked files at all. If it is tracked or committed on the branch,
 revdiff may diff it in full (at startup if it is first, or when selected), so
-revdiff is not started: the popup
-says `cockpit: no review: a big tracked file's name starts or ends with
-whitespace` and closes with any pinned comments kept. An agent's `--request`
+revdiff is not started: the popup says
+`cockpit: no review: a big tracked file's name starts or ends with whitespace`
+and closes with any pinned comments kept. An agent's `--request`
 then exits 1 with that reason on stderr, not the 0 of a finished review. Put
 core dumps in `.gitignore`, as git's own templates do, and the review never
 sees them at all.
@@ -231,7 +231,7 @@ nothing to approve against, and `a` says so.
 
 That ref outlives the branch. `git branch -D` and `git worktree remove` both
 leave it standing, so a branch deleted and recreated under the same name
-inherits the old checkpoint. Nothing collects them; the purge is:
+inherits the old checkpoint. Nothing collects them. The purge is:
 
 ```sh
 git for-each-ref --format='%(refname)' refs/cockpit/reviewed | xargs -n1 git update-ref -d
@@ -246,12 +246,12 @@ use errors.Is() instead of direct comparison
 ```
 
 anchored to the line's own **quoted text**, not a bare number, so it still
-points at the right spot after the agent edits again — a bare line number
+points at the right spot after the agent edits again. A bare line number
 would not survive that. A comment containing `??` is a **question**: the
 composed header tells the agent to answer it in chat, not to edit for it.
 
 **Delivery is two steps, never one.** The finished batch lands **typed but
-unsent** in the agent's pane — one bracketed paste, never an Enter — and a
+unsent** in the agent's pane (one bracketed paste, never an Enter), and a
 human presses Enter there to actually send it. Live-verified on tmux: the
 pane shows the pasted text sitting at the prompt, unexecuted, with and
 without a trailing newline on the payload. Over 2048 bytes it lands as a
@@ -264,8 +264,8 @@ and the pane itself is marked `@cockpit_review = sent` for as long as the
 review sits there unsent. `prefix u` walks to those panes after the ones
 whose agent is blocked on you, so a review you pasted and then forgot is
 still reachable by a keypress instead of by memory. The mark clears the
-moment the agent starts working again — pressing Enter is what fires the
-prompt's hook, which writes `running` — so it never outlives the thing it describes.
+moment the agent starts working again (pressing Enter is what fires the
+prompt's hook, which writes `running`), so it never outlives the thing it describes.
 
 **A delivery into a busy pane is queued, not refused.** When the target is
 running or sitting on a permission prompt, nothing is pasted: the composed
@@ -280,24 +280,24 @@ and the turn boundary is the hook itself.
 That drain is the hook's job and nothing else does it. Without `review-gate`
 installed (`install.sh --hooks`), a delivery into a busy pane still archives
 the batch to `delivered.md` and still writes the spool, but nothing ever reads
-it; install the hook, or deliver again once the pane is idle.
+it. Install the hook, or deliver again once the pane is idle.
 
 A `Stop` hook does not fire on a user interrupt (Esc). A review queued for an
 agent you interrupted therefore waits: nothing hands it over early, and it
-lands at the end of the agent's *next* turn — after whatever you prompt next
-has already run. `prefix + r` on that pane does not paste it; it opens a fresh
+lands at the end of the agent's *next* turn, after whatever you prompt next
+has already run. `prefix + r` on that pane does not paste it. It opens a fresh
 review of the same tree.
 
 A second review delivered to the same pane before the agent stops replaces the
 queued one: the spool is a single file, so the agent is handed the newer batch.
 Both are in `delivered.md`. `a` on a later round ends the review directory but
-leaves a still-queued spool alone — the review you already sent is in flight,
+leaves a still-queued spool alone. The review you already sent is in flight,
 and it still lands at the agent's next `Stop`.
 
 Delivery can still be **refused**: the target is not an agent pane, or is not a
 pane id at all. A busy one is not a refusal, it is the queue above. A refusal
 keeps the batch: the comment store is left on disk, and the message names it
-along with the `--deliver <pane> <store>` that re-sends it — spelled with the
+along with the `--deliver <pane> <store>` that re-sends it, spelled with the
 script's own resolved path, not a bare `tmux-review`, so it pastes back even
 from a plugin-only install where nothing is on `$PATH` yet.
 
@@ -313,9 +313,9 @@ What this deliberately does **not** do, and why:
   at the prompt leaves. Approval is its own key, `a`, offered only when nothing
   is pinned, after you have been through the diff in revdiff.
 - **Never sends Esc to the agent, never auto-submits.** Esc kills whatever
-  the agent is mid-tool on, destroying in-flight work; typed text plus a
+  the agent is mid-tool on, destroying in-flight work. Typed text plus a
   human's own Enter lands at the next turn boundary instead
-  (claude-code issues #63190, #30492).
+  (claude-code issue #63190).
 - **No review daemon, server, or port.** What *does* outlive the popup is
   one directory per review under
   `$XDG_STATE_HOME/tmux-cockpit/review/<pane>-<root>/` (`~/.local/state` if not absolute),
@@ -326,27 +326,27 @@ What this deliberately does **not** do, and why:
   with it: `prefix + r` on the same pane resumes it, pinned comments and all.
   It lives until `a` approves the review or you discard it with `x`. `x` drops
   the comments, and the directory goes with them unless an earlier batch's
-  `delivered.md` is in it; a delivered batch leaves `delivered.md` standing, and a refused delivery
-  keeps the store and names it in the message. `prefix + i` prints the
+  `delivered.md` is in it. A delivered batch leaves `delivered.md` standing, and a
+  refused delivery keeps the store and names it in the message. `prefix + i` prints the
   directory for the pane you are on, with how many comments are pinned and
   delivered.
   There is no garbage collector; `rm -rf ~/.local/state/tmux-cockpit/review`
   is the purge.
   The spillover file an oversized review lands in is the delivery vehicle,
-  not a store — the OS tmpdir is the only garbage collector it gets, the
+  not a store. The OS tmpdir is the only garbage collector it gets, the
   same as everything else this plugin writes.
 - **Every comment carries `path:line` and the quoted source line**, never a
   line number alone. A bare number goes stale the instant the agent edits
-  again — the same staleness that makes a GitHub review comment "outdated"
+  again, the same staleness that makes a GitHub review comment "outdated"
   the moment the diff it anchored to moves.
 - **Delivery is a batch, never a comment at a time.** Nothing reaches the
   agent's pane until `d`: one paste per review, not a stream of small
   interruptions while you are still deciding what you think.
 - **Never selects, creates, or focuses a pane as a side effect.** Delivery
-  targets `-t <pane>` and leaves focus alone; tmux focus-stealing has raced
-  and corrupted concurrent pane input before (claude-code issue #49184).
+  targets `-t <pane>` and leaves focus alone, since tmux focus-stealing has
+  raced and corrupted concurrent pane input before.
 - **Never `send-keys` for the review's own text.** The body goes through
-  `load-buffer`/`paste-buffer` only — `send-keys` is reserved for the Enter a
+  `load-buffer`/`paste-buffer` only. `send-keys` is reserved for the Enter a
   **human**, never this script, presses.
 
 **The agent can ask.** `install.sh` links every `skills/*` dir into Claude

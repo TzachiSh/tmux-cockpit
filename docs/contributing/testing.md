@@ -24,7 +24,7 @@ make gate               # check-par, skipped via a content-keyed stamp if nothin
 
 The ~0.3s is a `make gate` hit with `make tui-bin` already built, timed for #1777.
 
-`make test` and `make check` are unchanged and stay the merge gate — one
+`make test` and `make check` are unchanged and stay the merge gate: one
 process, source order. A block marked `# group: serial` runs in its own
 serial shard, alone, before the rest. The mark is for a block that measured
 green at J=4 and red at J=8 and J=12: one that measures the box's spare CPU as
@@ -84,12 +84,12 @@ blank in its path.
 ### What the suite drops from its caller's environment
 
 The suite drops what its caller's environment could hand to a script under test
-(#1078): the folders `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_BIN_HOME`,
-`XDG_CACHE_HOME` and `XDG_DATA_HOME`; the file `COCKPIT_LOG`; the editors
-`VISUAL` and `EDITOR`; the switches `COCKPIT_READONLY`, `COCKPIT_PANEL_NOTE`,
+(#1078). It drops the folders `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_BIN_HOME`,
+`XDG_CACHE_HOME` and `XDG_DATA_HOME`, and the file `COCKPIT_LOG`. It drops the editors
+`VISUAL` and `EDITOR`, and the switches `COCKPIT_READONLY`, `COCKPIT_PANEL_NOTE`,
 `COCKPIT_REVIEW_BASE`, `COCKPIT_PROC_DIR`, `COCKPIT_POLL_KEY`,
 `REVDIFF_CONFIG`, `REVDIFF_EXCLUDE`, `CLAUDE_CODE_SESSION_KIND`,
-`CLAUDE_JOB_DIR` and `COCKPIT_ACTION`; and the programs `COCKPIT_TMUX` and
+`CLAUDE_JOB_DIR` and `COCKPIT_ACTION`. It drops the programs `COCKPIT_TMUX` and
 `COCKPIT_CLAUDE`. A block that needs one sets it itself.
 
 It also drops every exported `GIT_` name (#1099), by prefix: `GIT_DIR`,
@@ -136,8 +136,8 @@ folder: there they are your install's own links, with the same names and the
 same targets. With `COCKPIT_TMUX` exported, the suite's test boards sent their
 tmux commands to the server that value names. Measured with a stand-in that
 reached no server, they asked for its panes and added `wait-for` entries to its
-global `@cockpit_board_wake` option; a real server would have answered, so more
-may have followed. A board takes its own entry out when it exits; one that was
+global `@cockpit_board_wake` option. A real server would have answered, so more
+may have followed. A board takes its own entry out when it exits. One that was
 killed leaves an entry that signals a channel nobody waits on. With
 `COCKPIT_CLAUDE` exported, one panel block ran the program it names as
 `claude -p`, with the test pane's text: a model call, if it was the real one. A
@@ -254,7 +254,7 @@ so a pane started `sleep 30` reads `sleep` before sleep runs. A pane started
 it. `pane_runs <socket> <pane> <comm> <argv...>` reads `#{pane_pid}` and waits
 until that process's comm and whole argv are the ones given. On a start with no
 `exec`, such as `sleep 30`, it relies on the default shell exec'ing a lone `-c`
-command, so that the command becomes the pane's process; bash, dash and zsh do.
+command, so that the command becomes the pane's process. Bash, dash and zsh do.
 
 A pane started by `new-window -e PATH=…` does not get that `PATH`: tmux puts the
 PATH of the client that ran `new-window` over it (tmux's `spawn.c`). A row that
@@ -477,7 +477,7 @@ before any tmux a helper runs, and `fake::checked_state`, or
 `fake::checked_state_held` where the rig holds the lock (data, agents and
 info_dir), in each rig that sets `HOME`. The product's own tmux calls refuse
 too (#1089): under the test guard
-(`COCKPIT_TEST_TMUX_GUARD`, docs/reference.md) `data::refuses` lets `data::tmux`,
+(`COCKPIT_TEST_TMUX_GUARD`, docs/reference/options.md) `data::refuses` lets `data::tmux`,
 push's start and the board's tile previews run a plain `tmux` only with `TMUX`
 unset and `TMUX_TMPDIR` an existing folder, and each reads anything else
 as no answer, so no test reads your server's agent list or theme, whether or not
@@ -597,7 +597,7 @@ runner image, the checksum and the action's own file, so only the first run on a
 new image or after a recipe change compiles it. Both set `COCKPIT_REQUIRE_TMUX=1`,
 which says a missing tmux is a failure and not a skip (the tests read it once
 #471's test-side change lands). The hosted image has no `xterm-ghostty` terminfo,
-so the two phone-pty rows skip there; the suite's final line counts them.
+so the two phone-pty rows skip there, and the suite's final line counts them.
 
 The `make tui-version` block runs the pinned cargo-release (docs/releasing.md) on a copy
 of `tui/`. Both shell-suite workflows put it on PATH through

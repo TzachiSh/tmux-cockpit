@@ -41,7 +41,7 @@ jobs:
     continue-on-error: true
     env:
       COCKPIT_REQUIRE_TMUX: '1'
-      # The suite's HOME is its own, so cargo needs its homes named (docs/testing.md). The
+      # The suite's HOME is its own, so cargo needs its homes named (docs/contributing/testing.md). The
       # image installs rustup under the runner's HOME and exports neither (runner-images'
       # images/ubuntu/scripts/build/install-rust.sh).
       CARGO_HOME: /home/runner/.cargo

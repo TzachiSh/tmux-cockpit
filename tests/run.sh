@@ -7769,7 +7769,7 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a poller error warns, with its words in the found column (#1738)" "1|1" \
        "$(dcrow "$dcout" "warn poller")|$(printf '%s\n' "$dcout" |
           grep -cE '\] poller +no claude on PATH ')"
-    dcpfix='docs/states-and-hooks.md, "Agent view and background jobs", says what it means'
+    dcpfix='docs/reference/states.md, "Agent view and background jobs", says what it means'
     is "and its fix names the docs that explain each one (#1738)" "$dcpfix and what clears it" \
        "$(printf '%s\n' "$dcout" | sed -n 's/^\[ warn \] poller  *no claude on PATH  *//p')"
     "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_poll_err
@@ -22039,8 +22039,9 @@ fi
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
 # every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md,
-# docs/layouts.md, docs/reference.md, docs/install.md and docs/troubleshooting.md is one some
-# code answers to.
+# docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
+# docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
+# docs/contributing/panel-evals.md and docs/contributing/tui-code.md is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
@@ -22048,10 +22049,13 @@ TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
 if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
     || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/layouts.md" ] \
-    || [ ! -f "$DIR/docs/reference.md" ] || [ ! -f "$DIR/docs/install.md" ] \
-    || [ ! -f "$DIR/docs/troubleshooting.md" ]; then
-    bad "docs/{tui,board,panel,layouts,reference,install,troubleshooting}.md exist" "seven files" \
-        "missing"
+    || [ ! -f "$DIR/docs/reference/options.md" ] || [ ! -f "$DIR/docs/reference/cli.md" ] \
+    || [ ! -f "$DIR/docs/install.md" ] || [ ! -f "$DIR/docs/reference/states.md" ] \
+    || [ ! -f "$DIR/docs/troubleshooting.md" ] || [ ! -f "$DIR/docs/how-it-works.md" ] \
+    || [ ! -f "$DIR/docs/accounts.md" ] || [ ! -f "$DIR/docs/contributing/panel-evals.md" ] \
+    || [ ! -f "$DIR/docs/contributing/tui-code.md" ]; then
+    bad "the thirteen docs pages exist" \
+        "thirteen files" "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -22061,14 +22065,17 @@ else
             || tui_unknown="$tui_unknown $n"
     done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
         "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
-        "$DIR/docs/reference.md" "$DIR/docs/install.md" "$DIR/docs/troubleshooting.md" | sort -u)"
-    is "the seven docs pages: option and env names real or frozen" \
+        "$DIR/docs/reference/options.md" "$DIR/docs/reference/cli.md" "$DIR/docs/install.md" \
+        "$DIR/docs/troubleshooting.md" "$DIR/docs/how-it-works.md" \
+        "$DIR/docs/reference/states.md" "$DIR/docs/accounts.md" \
+        "$DIR/docs/contributing/panel-evals.md" "$DIR/docs/contributing/tui-code.md" | sort -u)"
+    is "the thirteen docs pages: option and env names real or frozen" \
        "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
-    case "$(cat "$DIR/docs/reference.md")" in
-        *COCKPIT_ACTION*) ok "docs/reference.md documents the action file" ;;
-        *) bad "docs/reference.md documents the action file" "COCKPIT_ACTION" "absent" ;;
+    case "$(cat "$DIR/docs/reference/cli.md")" in
+        *COCKPIT_ACTION*) ok "docs/reference/cli.md documents the action file" ;;
+        *) bad "docs/reference/cli.md documents the action file" "COCKPIT_ACTION" "absent" ;;
     esac
 fi
 
@@ -25910,8 +25917,9 @@ printf '%s\n' '#!/bin/sh' '[ "$*" = "auth status" ] || exit 1' \
     'echo "{\"authMethod\":\"claude.ai\"}"' > "$ykd/zzclaude"
 chmod +x "$ykp/tpm/tpm" "$ykp/tmux-yank/yank.tmux" "$ykd/zzclaude"
 ykl=$(sed -n '/^bind-key y /p' "$DIR/examples/full.tmux.conf")
-is "examples/full.tmux.conf has a prefix y line, the one docs/configuration.md gives (#1814)" "1" \
-   "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/configuration.md")"
+is "examples/full.tmux.conf has a prefix y line, the one docs/reference/options.md gives (#1814)" \
+   "1" \
+   "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/reference/options.md")"
 grep -v '^bind-key y ' "$DIR/examples/full.tmux.conf" > "$ykd/noline.conf"
 ykc() { "$TMUX_REAL" -L "$YKO" capture-pane -p -J -t "$1" 2>/dev/null; }   # <outer session>
 HOME="$yh" COCKPIT_CLAUDE="$ykd/zzclaude" fresh_server -L "$YN" -f "$ykd/noline.conf" -- -d -s t \
@@ -39962,7 +39970,7 @@ GS_NO=$(gs display -p -t t:0 '#{pane_id}')
 is "and of a pane that is no agent (a sleep): board 1, shell 0" "agree|0" \
    "$(gs_agree "$GS_NO")|$(gs display -p -t "$GS_NO" '#{E:@cockpit_is_agent}')"
 # A glob token holding a slash no longer matches (#840's one narrowing): the test sees the
-# basename, so |x/claude| meets claude, not x/claude. Stated in docs/configuration.md.
+# basename, so |x/claude| meets claude, not x/claude. Stated in docs/reference/options.md.
 gs set -g @cockpit_agents_glob '|x/claude|' >/dev/null 2>&1
 is "a glob token with a slash: typed x/claude is no longer matched by |x/claude|" "0" \
    "$(gs display -p -t "$GS_SL" '#{E:@cockpit_is_agent}')"
@@ -40935,7 +40943,7 @@ fi
 
 echo "== fake adapter: a second agent drives the core unchanged (#1330) =="
 # tests/adapters/fake/adapter.sh turns the words of a made-up agent into agent-event lines
-# for scripts/cockpit-event (docs/events.md, "Adding a CLI agent"). Nothing in the core was
+# for scripts/cockpit-event (docs/contributing/adding-an-agent.md, "Adding a CLI agent"). Nothing in the core was
 # changed for it: these rows are the proof that a new agent needs only an adapter.
 if need_tmux "fake adapter"; then :; else
 FA="cockpit-fa-$$"; SOCKS="$SOCKS $FA"; FAD=$(mktmpd)

@@ -328,7 +328,7 @@ on top.
   hook when it saves a new session id, `hook session` for `agent-state session` and
   `hook sub-reconcile` for its `Stop` alike, or when `hook session` sees a launch of
   claude under the id the pane holds (#2077), so the session is in a save a second
-  later (docs/states-and-hooks.md "Session identity"). `--auto exit` is the one from its `[10]`
+  later (docs/reference/states.md "Session identity"). `--auto exit` is the one from its `[10]`
   hooks on a pane or window that went away: `pane-exited`, `after-kill-pane` (as the menu's Kill
   pane fires no `pane-exited`)
   and `window-unlinked`. Each of them runs a bump, the server option `@cockpit_layout_bump` or
@@ -398,7 +398,7 @@ on top.
     `@cockpit_cfg`, `""` for Claude Code's default dir. The save keeps the dir the pane's
     hooks recorded for its session when the pane holds a session id and they did not mark the
     dir `@cockpit_cfg_unseen`, as they do for a dir with a control character
-    (docs/states-and-hooks.md). Otherwise `config` is `null` (`data::session_cfg`, #2003).
+    (docs/reference/states.md). Otherwise `config` is `null` (`data::session_cfg`, #2003).
     `@panestate` is not the test: the hooks unset it for `off` (SessionStart,
     SessionEnd, idle_prompt), `interrupted` and `input-ended`, while the dir stays the
     session's. An unknown account is never saved as the default. Its `run` is
@@ -999,7 +999,7 @@ and the `o` key agree on which sessions run (#1719).
   folder that is not absolute, and for a pane that is no pane id (`%N`).
 
 The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
-([Session identity](states-and-hooks.md#session-identity)).
+([Session identity](reference/states.md#session-identity)).
 The pane's cwd and `@cockpit_dir` are not read for it. A pane with no
 `@cockpit_resume_dir` is refused: `✕ cockpit: not resumed: <label> has no folder its session
 started in`. One whose folder is gone: `✕ cockpit: not resumed: <label>'s start folder is
