@@ -57,13 +57,16 @@ pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that f
 opens the accounts picker, a row per account: its name, the email of its login, then for the
 5-hour and the weekly window a bar of what is left, the share left and the time to the window's
 reset. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
-for `main` and `<folder>/.claude.json` for the others. The picker reads that value and nothing
-else of the file, and only draws it. A long email is cut in the middle.
+for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
+`oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
+only draws the email. A long email is cut in the middle.
 The email column is at least 20 cells wide, or the longest email's width when that is less.
 Narrower than that, the header shows the selected account and its email, or `no email`, in place
 of the column titles. With no email on any account there is no email column. An account with no
 email, or none left once its control and bidi characters are
-dropped, shows a dash. A window takes `@thm_done` above its
+dropped, shows a dash. One whose global config cannot be read, or is not JSON, shows `email unknown`
+in its place, in the column or the header, and the reason is logged in `tmux-cockpit/tui.log` as
+`accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_done` above its
 warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at or under it, and
 `@thm_needs` while it is the full window that keeps its account closed. A reading 5 minutes old or
 more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
@@ -90,14 +93,29 @@ Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, a
 a window beside this one that runs `claude auth login` under it. Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it and no API key, token, cloud provider or Console
-profile from your environment. If the login did not finish, or you press Ctrl-C while the window
+profile from your environment. It says `checking the login with claude auth status (up to 30 s;
+Ctrl-C cancels)` while it waits. If the login did not finish, or you press Ctrl-C while the window
 waits for that answer, the window removes the folder it made and says so. When claude gives no
 answer, as when it crashes, the window says what happened and leaves the folder. At the Enter
 prompt, Ctrl-C closes the window too. A window closed at any point, during the login or during these
 steps, does not cut them short: they run to their end with no window to show what they did. That
 needs `/dev/null`, which the window opens before the login; when it cannot, it says so there.
 
-Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
+Once logged in, the window says so with the login's email,
+`account <N> is logged in as <email>, its folder <dir>`, or says
+`account <N> is logged in with no account email (an API key or token login), its folder <dir>`
+for a login by API key or token, which leaves no email in the folder's `.claude.json`. A
+`.claude.json` that cannot be read, or that is not JSON, is not taken for such a login: the window says
+`account <N> is logged in, but its config could not be read: <why>, its folder <dir>`. When another
+account has the same login, the same email in the same organization (`oauthAccount.organizationUuid`
+in both `.claude.json` files), the window says
+`account <M> has the same login (<email>, same organization); both folders stay. If you didn't mean
+to add it twice, remove <dir>.`, `<dir>` being the new folder. It removes neither folder. The same
+email in another organization, or with no organization on either side, is a login of its own and
+gets no warning. When another account's `.claude.json`, or the list of accounts, cannot be read,
+the window says it cannot tell whether that account has the same login, and why.
+
+Then the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
 with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts, so
 claude does not ask again there: each `true` trust value in `~/.claude.json` moves under its
 folder's path into the new folder's `.claude.json`, and nothing else of that file is copied. It

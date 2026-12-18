@@ -33,10 +33,24 @@ fn the_hooks_account_read_opens_no_subagent_file() {
     let (cfg, t) = (cfg.display().to_string(), pj.join("s1.jsonl").display().to_string());
     // pane %5, done on that account, its @cockpit_transcript (Field::Transcript) the session's, its
     // @cockpit_cfg (Field::Cfg) the account's dir
-    let mut row = vec!["%5", "w:0", "win", "claude", "done", "-", "-", "s1", "/w", "100", "-", "-", "@1"];
-    row.resize(23, "");
-    (row[Field::Transcript.i()], row[Field::Cfg.i()]) = (t.as_str(), cfg.as_str());
-    std::fs::write(dir.join("row"), fake::board_row(&row) + "\n").unwrap();
+    let row = fake::board_row_at(&[
+        (Field::Id, "%5"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "done"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "s1"),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::Transcript, t.as_str()),
+        (Field::Cfg, cfg.as_str()),
+    ]);
+    std::fs::write(dir.join("row"), row + "\n").unwrap();
     fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!("case \"$1\" in display-message|list-panes) cat {d}/row ;; esac\n"),
@@ -84,10 +98,23 @@ fn the_hooks_account_read_names_a_claude_with_no_panestate() {
     // pane %5 runs claude, its @panestate (Field::State) unset, its @cockpit_session (Field::Sess)
     // a session id and its @cockpit_cfg (Field::Cfg) the account's dir
     let sid = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
-    let mut row = vec!["%5", "w:0", "win", "claude", "-", "-", "-", sid, "/w", "100", "-", "-", "@1"];
-    row.resize(23, "");
-    row[Field::Cfg.i()] = cfg.as_str();
-    std::fs::write(dir.join("row"), fake::board_row(&row) + "\n").unwrap();
+    let row = fake::board_row_at(&[
+        (Field::Id, "%5"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, sid),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::Cfg, cfg.as_str()),
+    ]);
+    std::fs::write(dir.join("row"), row + "\n").unwrap();
     // the agent list names claude, so the board takes the row for an agent's by its command
     fake::stub_tmux(
         &dir.join("bin/tmux"),
@@ -126,10 +153,23 @@ fn the_hooks_account_read_names_a_claude_off_the_agent_list_by_its_tree() {
     // @cockpit_session (Field::Sess) a session id and its @cockpit_cfg (Field::Cfg) the account's
     // dir
     let sid = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
-    let mut row = vec!["%5", "w:0", "win", "claude", "-", "-", "-", sid, "/w", "100", "-", "-", "@1"];
-    row.resize(23, "");
-    row[Field::Cfg.i()] = cfg.as_str();
-    std::fs::write(dir.join("row"), fake::board_row(&row) + "\n").unwrap();
+    let row = fake::board_row_at(&[
+        (Field::Id, "%5"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, sid),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::Cfg, cfg.as_str()),
+    ]);
+    std::fs::write(dir.join("row"), row + "\n").unwrap();
     // the agent list leaves claude out
     fake::stub_tmux(
         &dir.join("bin/tmux"),

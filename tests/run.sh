@@ -25486,7 +25486,9 @@ echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817)
 # too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
 # stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
 # `accounts added`, the verb `accounts login` replaced, is a usage error. With ALSOUT.yes there,
-# auth status says the folder is logged in, once ALSOUT.hold is gone, or in 20 s.
+# auth status says the folder is logged in, once ALSOUT.hold is gone, or in 20 s, and the quick
+# login first copies ALSOUT.cfg in as the folder's .claude.json, as a real login writes its
+# global config.
 if need_tmux "Add account's login window"; then :; else
 ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
 alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
@@ -25501,7 +25503,10 @@ printf '%s\n' '#!/bin/sh' \
     '    echo "{\"loggedIn\":true}"; exit 0' \
     'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
-    'if [ -e "$ALSOUT.quick" ]; then echo up > "$ALSOUT.up"; exit 0; fi' \
+    'if [ -e "$ALSOUT.quick" ]; then' \
+    '    [ ! -e "$ALSOUT.cfg" ] || cp "$ALSOUT.cfg" "$CLAUDE_CONFIG_DIR/.claude.json"' \
+    '    echo up > "$ALSOUT.up"; exit 0' \
+    'fi' \
     'trap '\''echo int > "$ALSOUT.int"; kill "$t"; trap - INT; kill -INT $$'\'' INT' \
     'timeout 60 tail --pid="$PPID" -f "$SUITE_IDLE" & t=$!' \
     'echo up > "$ALSOUT.up"' \
@@ -25636,10 +25641,142 @@ is "a window closed while auth status is asked still gets the hooks in, and the 
     "--hooks|$alsh/.claude-2|kept" \
     "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
 "$TMUX_REAL" -L "$ALS" set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
+# A login that finishes. While auth status is held the window says it checks the login, and says
+# no more yet. Then it names the login's email, or says it has none, as an API key or token login
+# leaves no oauthAccount. A login the same as account 2's, its email in the same organization, is
+# said, and both folders stay; the same email in another organization is a login of its own.
+als_cfg() {
+    printf '{"oauthAccount":{"emailAddress":"alex@example.com","organizationUuid":"%s"}}\n' "$2" \
+        > "$1"
+}
+als_both() { [ -d "$alsh/.claude-2" ] && [ -d "$alsh/.claude-3" ] && echo both; }
+als_text() { "$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null; }
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+rm -f "$alsd/out.asked"
+: > "$alsd/out.quick"; : > "$alsd/out.yes"; : > "$alsd/out.hold"
+als_cfg "$alsd/out.cfg" org-1
+als_add
+until_file "$alsd/out.asked" asked
+until_cap "$ALS" t:1 '*checking the login*'
+alsc=$(als_text)
+case $alsc in
+    *"is logged in"*) ;;
+    *"checking the login with claude auth status (up to 30 s; Ctrl-C cancels)"*) alsc=ok ;;
+esac
+is "Add account's window says it checks the login before claude's auth status answers (#1817)" \
+    ok "$alsc"
+rm -f "$alsd/out.hold"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in as alex@example.com, its folder "*".claude-2"*)
+        ok "a login with an email says the account is logged in as that email (#1817)" ;;
+    *) bad "a login with an email says the account is logged in as that email (#1817)" \
+           "account 2 is logged in as alex@example.com, its folder ~/.claude-2" "$alsc" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+printf '%s\n' '{"userID":"x","projects":{}}' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in with no account email (an API key or token login), its folder "*)
+        ok "a login with no account email says so, an API key or token login (#1817)" ;;
+    *) bad "a login with no account email says so, an API key or token login (#1817)" \
+           "account 2 is logged in with no account email (an API key or token login), ..." \
+           "$alsc" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# Account 2 is there, logged in as alex@example.com in org-1, and the add makes .claude-3.
+rm -rf "$alsh/.claude-2"
+mkdir -m 700 "$alsh/.claude-2"
+als_cfg "$alsh/.claude-2/.claude.json" org-1
+als_cfg "$alsd/out.cfg" org-1
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc="$(als_text)|$(als_both)"
+alsr="a login the same as account 2's, email and organization, is said; both folders stay (#1817)"
+alsw="account 2 has the same login (alex@example.com, same organization); both folders stay. If"
+alsw="$alsw you didn't mean to add it twice, remove "
+case $alsc in
+    *"$alsw"*".claude-3."*"|both") ok "$alsr" ;;
+    *) bad "$alsr" "$alsw~/.claude-3.|both" "$alsc" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-3"
+als_cfg "$alsh/.claude-2/.claude.json" org-2
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc="$(als_text)|$(als_both)"
+case $alsc in
+    *"same login"*) ;;
+    *"Enter closes this window"*"|both") alsc=ok ;;
+esac
+is "the same email in another organization is no warning, and both folders stay (#1817)" ok \
+    "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A config that cannot be read is said as such, never taken for a login with no email: the new
+# folder's .claude.json that is not JSON, a failed step said on stderr after the board's prefix,
+# then another account's that is a folder, then a HOME the list of accounts cannot be read from,
+# made so while auth status is held.
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+printf '%s\n' '{not json' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"cockpit-tui: accounts: account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
+        alsc=ok ;;
+esac
+is "a config of its own that is not JSON is said, not taken for no email (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+mkdir -p "$alsh/.claude-2/.claude.json"
+als_cfg "$alsd/out.cfg" org-1
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 3 is logged in as alex@example.com"*"cannot tell whether account 2 has the same login: "*"cannot be read"*)
+        alsc=ok ;;
+esac
+is "another account whose config cannot be read is said, a failed step (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+alsr="an account list that cannot be read is said, a failed step (#1817)"
+if [ "$(id -u)" = 0 ]; then skip_ "$alsr (root reads a folder of mode 0300)"; else
+alsmode=$(stat -c %a "$alsh")
+rm -f "$alsd/out.asked"
+: > "$alsd/out.hold"
+als_add
+until_file "$alsd/out.asked" asked
+chmod 300 "$alsh"
+rm -f "$alsd/out.hold"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+chmod "$alsmode" "$alsh"
+case $alsc in
+    *"cannot tell whether another account has the same login: "*"cannot be read"*) alsc=ok ;;
+esac
+is "$alsr" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+fi
+# An email that holds a control character, ESC here, shows with it dropped.
+rm -rf "$alsh/.claude-2"
+printf '%s\n' '{"oauthAccount":{"emailAddress":"alex\u001b[2K@example.com"}}' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in as alex[2K@example.com, its folder "*) alsc=ok ;;
+esac
+is "an email's control character is dropped from the logged-in line (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
-unset -f als_add als_gone als_win als_ended
-unset alsd alsh alsp alsl alsm alsfd alsb alss alsk
+unset -f als_add als_gone als_win als_ended als_cfg als_both als_text
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="

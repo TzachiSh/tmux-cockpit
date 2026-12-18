@@ -3,6 +3,8 @@
 //! dir. All three run as binaries under one shimmed tmux that answers each format.
 mod fake;
 
+use cockpit_tui::data::Field;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -92,7 +94,24 @@ impl Rig {
     /// carries what tmux's own glob test, `#{m:*|cmd|*,@cockpit_agents_glob}`,
     /// would say: 1 only for the exact `claude`, so a test reading it is caught.
     fn pane_as(&self, id: &str, cmd: &str, state: &str, sid: &str, cwd: &str, opt: &str) {
-        let row = fake::board_row(&[id, "w:0", "win", cmd, state, "-", "-", sid, cwd, "100", "-", "-", "@1", "", "", opt]);
+        let row = fake::board_row_at(&[
+            (Field::Id, id),
+            (Field::Wher, "w:0"),
+            (Field::Name, "win"),
+            (Field::Cmd, cmd),
+            (Field::State, state),
+            (Field::Title, "-"),
+            (Field::Msg, "-"),
+            (Field::Sess, sid),
+            (Field::Path, cwd),
+            (Field::Pid, "100"),
+            (Field::Review, "-"),
+            (Field::Spool, "-"),
+            (Field::Win, "@1"),
+            (Field::Dir, ""),
+            (Field::Subs, ""),
+            (Field::Transcript, opt),
+        ]);
         let mut rows = std::fs::read_to_string(self.d.join("rows")).unwrap();
         rows += &(row + "\n");
         std::fs::write(self.d.join("rows"), rows).unwrap();

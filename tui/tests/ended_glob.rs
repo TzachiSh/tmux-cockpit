@@ -3,7 +3,7 @@
 //! test binary: the agent list is a thread-local read once, the env process-wide.
 mod fake;
 
-use cockpit_tui::data::list_panes;
+use cockpit_tui::data::{Field, list_panes};
 use fake::write_exec;
 
 #[test]
@@ -15,20 +15,20 @@ fn an_empty_agent_list_ends_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
-    let row = fake::board_row(&[
-        "%1",
-        "w:0",
-        "win",
-        "claude",
-        "needs-input",
-        "-",
-        "-",
-        "s1",
-        "/w",
-        "100",
-        "-",
-        "-",
-        "@1",
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "needs-input"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "s1"),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     // show-option prints nothing: the glob is empty

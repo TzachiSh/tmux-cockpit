@@ -6,7 +6,7 @@
 //! thread-local, the env process-wide.
 mod fake;
 
-use cockpit_tui::data::{account_at, list_panes, pane_dirs};
+use cockpit_tui::data::{Field, account_at, list_panes, pane_dirs};
 use cockpit_tui::panel::capture::capture;
 use cockpit_tui::panel::open;
 use fake::write_exec;
@@ -20,7 +20,23 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-kept-pass-{}", std::process::id())));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
-    let row = |id: &str, pid: &str| fake::board_row(&[id, "w:0", "win", "bash", "-", "-", "-", "-", "/w", pid, "-", "-", "@1"]);
+    let row = |id: &str, pid: &str| {
+        fake::board_row_at(&[
+            (Field::Id, id),
+            (Field::Wher, "w:0"),
+            (Field::Name, "win"),
+            (Field::Cmd, "bash"),
+            (Field::State, "-"),
+            (Field::Title, "-"),
+            (Field::Msg, "-"),
+            (Field::Sess, "-"),
+            (Field::Path, "/w"),
+            (Field::Pid, pid),
+            (Field::Review, "-"),
+            (Field::Spool, "-"),
+            (Field::Win, "@1"),
+        ])
+    };
     let rows = [row("%1", "101"), row("%2", "102"), row("%3", "103")].join("\n");
     std::fs::write(dir.join("rows"), rows + "\n").unwrap();
     // every read of the list fails, as a tmux that does not answer, and leaves a line in `calls`.
