@@ -7564,7 +7564,7 @@ IW=$(mktmpd); mkdir -p "$IW/h/.config/tmux" "$IW/bin"
 # The configs the note names: it asks for the run-shell line only when none has it.
 iw_note() {
     env -u XDG_CONFIG_HOME HOME="$IW/h" XDG_BIN_HOME="$IW/bin" "$DIR/install.sh" 2>&1 >/dev/null \
-        | sed -n 's/^Add this to \(.*\), AFTER.*/\1/p'
+        | sed -n 's/^Add this to \(.*\):$/\1/p'
 }
 printf 'set -g mouse on\n' > "$IW/h/.config/tmux/tmux.conf"
 printf 'run-shell %s/cockpit.tmux\n' "$DIR" > "$IW/h/.tmux.conf"
@@ -8670,7 +8670,7 @@ cl_said "install.sh --check, no tmux config: the fix column gives the line" \
 printf '# mine\n' > "$CL/h8/.tmux.conf"
 cl_out=$(cl_env 8 "$cl_p2/install.sh")
 cl_said "install.sh, a config that does not load the plugin: the note gives the line" \
-    "Add this to $CL/h8/.tmux.conf, AFTER every option using an #{agent_*} token:
+    "Add this to $CL/h8/.tmux.conf:
   $cl_line
 " "$cl_out
 "
@@ -19670,15 +19670,15 @@ echo "== tests/changed.sh: each block reading a file runs when it changes (#672)
 # `make test-changed` runs the blocks changed.sh picks for the files green.sh
 # reports. A block that reads "$DIR/<file>" is lost if changed.sh does not pick
 # it for that file, or if green.sh does not hash the file, since a green stamp
-# then hides the edit from both. docs/tui.md was filed as "nothing an assertion
+# then hides the edit from both. A docs page was filed as "nothing an assertion
 # reads" while the docs-options block read it (#672).
 chg_ord() {                                      # the ordinal of the block titled $1
     awk -v t="$1" '/^echo "== /{ n++ } index($0, t) == 10 { print n }' "$DIR/tests/run.sh"; }
 CHG_DOCS=$(chg_ord 'cockpit-tui: docs name only real options ==')
 CHG_MAKE=$(chg_ord 'cockpit-tui builds install the executable cargo built, not a guessed path (#591) ==')
 CHG_TV=$(chg_ord 'make tui-version: a cargo-release patch bump by default (#1747) ==')
-is "a docs/tui.md edit alone runs the syntax block and the docs-options block" \
-    "1,$CHG_DOCS" "$(bash "$DIR/tests/changed.sh" docs/tui.md)"
+is "a docs/board.md edit alone runs the syntax block and the docs-options block" \
+    "1,$CHG_DOCS" "$(bash "$DIR/tests/changed.sh" docs/board.md)"
 CHG_TRACKED=$(git -C "$DIR" ls-files 2>/dev/null)
 if [ -z "$CHG_TRACKED" ]; then skip_ "changed.sh read map (not a git checkout)"; else
 # block <TAB> path, for every tracked file a block names as "$DIR/<path>". A
@@ -22038,21 +22038,22 @@ fi
 
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
-# every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md,
+# every @cockpit_* / COCKPIT_* name in docs/board.md, docs/panel.md,
 # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
-# docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md and
-# docs/contributing/panel-evals.md is one some code answers to.
+# docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
+# docs/contributing/panel-evals.md and docs/contributing/tui-code.md is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 @cockpit_board_window:L6 @cockpit_tui_fetch:L6 COCKPIT_ACTION:L0 COCKPIT_TMUX:L0 COCKPIT_LOG:L0 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
-if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
+if [ ! -f "$DIR/docs/board.md" ] \
     || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/layouts.md" ] \
     || [ ! -f "$DIR/docs/reference/options.md" ] || [ ! -f "$DIR/docs/reference/cli.md" ] \
     || [ ! -f "$DIR/docs/install.md" ] || [ ! -f "$DIR/docs/reference/states.md" ] \
     || [ ! -f "$DIR/docs/troubleshooting.md" ] || [ ! -f "$DIR/docs/how-it-works.md" ] \
-    || [ ! -f "$DIR/docs/accounts.md" ] || [ ! -f "$DIR/docs/contributing/panel-evals.md" ]; then
+    || [ ! -f "$DIR/docs/accounts.md" ] || [ ! -f "$DIR/docs/contributing/panel-evals.md" ] \
+    || [ ! -f "$DIR/docs/contributing/tui-code.md" ]; then
     bad "the twelve docs pages exist" \
         "twelve files" "missing"
 else
@@ -22062,12 +22063,12 @@ else
         case " $TUI_FROZEN " in *" $n:"*) continue ;; esac
         grep -rqF -- "$n" "$DIR/cockpit.tmux" "$DIR"/scripts/* "$DIR"/tui/src/* 2>/dev/null \
             || tui_unknown="$tui_unknown $n"
-    done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
-        "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
+    done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/board.md" \
+        "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
         "$DIR/docs/reference/options.md" "$DIR/docs/reference/cli.md" "$DIR/docs/install.md" \
         "$DIR/docs/troubleshooting.md" "$DIR/docs/how-it-works.md" \
         "$DIR/docs/reference/states.md" "$DIR/docs/accounts.md" \
-        "$DIR/docs/contributing/panel-evals.md" | sort -u)"
+        "$DIR/docs/contributing/panel-evals.md" "$DIR/docs/contributing/tui-code.md" | sort -u)"
     is "the twelve docs pages: option and env names real or frozen" \
        "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
@@ -41366,7 +41367,7 @@ rg_started() {                # <own/gh>: how often that counter was started
     if [ -f "$RG/$1.started" ]; then awk 'END { print NR }' "$RG/$1.started"; else echo 0; fi; }
 rg_msg() { local r; r=$(rg_rec "$1"); printf '%s' "${r%% binary=*}"; }   # <n>: its message
 rg_field() { local r; r=$(rg_rec "$1"); printf '%s' "${r##* "$2"=}"; }   # <n> <key>, last
-RG_STARTED="not its rig's own stub (docs/tui.md)"
+RG_STARTED="not its rig's own stub (docs/contributing/testing.md)"
 
 RG_GH=$(rg_bin gh 'gh pr list 2>/dev/null; exit 0')
 rg_s=$(rg_run 1 "$RG_GH")

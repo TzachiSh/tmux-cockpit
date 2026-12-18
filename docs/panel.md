@@ -119,8 +119,9 @@ and says `sent N chars to the clipboard`. Inside tmux that needs
 `set -g set-clipboard on`. The default, `external`, drops it.
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
-rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker and the
-engineering rules in [docs/tui.md](tui.md), the board's states in
+rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker in
+[docs/pickers-and-menus.md](pickers-and-menus.md#the-list-picker), the engineering rules in
+[docs/contributing/tui-code.md](contributing/tui-code.md), the board's states in
 [docs/reference/states.md](reference/states.md#states).
 
 ## On a tablet
@@ -190,7 +191,7 @@ is.
 - **The call.** `request::Profile::read_only(repo, research = true)`: Read,
   Grep, Glob, WebSearch, WebFetch and skills, with no hooks and the secret
   paths denied, and no read outside the repo (see the hard rule "Actions are printed, never
-  executed" in [docs/tui.md](tui.md#the-hard-rules)).
+  executed" in [docs/contributing/tui-code.md](contributing/tui-code.md#the-hard-rules)).
   The repo is the nearest folder above the file with a `.git`, found by
   looking, never by running git, else the file's folder. It is never home, a folder
   above it, or `/`, so a file whose folder is one of them is "not in a project
@@ -582,12 +583,12 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
 - **Status.** A `✓` or `done` with a citation draws `✓`, done. One without
   draws `?`, claimed: the agent says the step is done and names nothing to
   check it by. Only the citation's form is checked, not that the sha or the
-  number exists. Any other status
-  takes a citation too, such as a failed step citing its run, and draws as
-  it would without one. With no status on any step there is no status column
-  and no current step. Otherwise the current step is the first one neither
-  done nor claimed: `▶` in the ladder's first column, `◀ here` at the end of
-  its line in the list, or on the line below when it does not fit there.
+  number exists. Any other status takes a citation too, such as a failed
+  step citing its run, and draws as it would without one. With no status on
+  any step there is no status column and no current step. Otherwise the
+  current step is the first one neither done nor claimed: `▶` in the
+  ladder's first column, `◀ here` at the end of its line in the list, or on
+  the line below when it does not fit there.
 - **Notes.** A note whose first words are `NEED FROM YOU` goes in the box
   closing the drawing (`NEED FROM YOUR` is an ordinary note). Any other note
   shows after a `↳`: under the step before it, or under the header when it

@@ -123,7 +123,7 @@ elif [ -s "$d/reached" ]; then
     # start of each of the stub's lines. Any line at all fails the binary; one
     # that names no program here still does, under a line that says so.
     named=
-    stub="not its rig's own stub (docs/tui.md)"
+    stub="not its rig's own stub (docs/contributing/testing.md)"
     for p in $guarded; do
         while IFS= read -r l; do
             case $l in

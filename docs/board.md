@@ -36,7 +36,11 @@ draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
 turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
-Options, the other screens and the engineering rules: [docs/tui.md](tui.md).
+Options: [docs/reference/options.md](reference/options.md). The panel's screens:
+[docs/panel.md](panel.md). `tm`, layout saves and resume: [docs/layouts.md](layouts.md).
+The list picker: [docs/pickers-and-menus.md](pickers-and-menus.md#the-list-picker).
+The engineering rules:
+[docs/contributing/tui-code.md](contributing/tui-code.md).
 The board's states: [docs/reference/states.md](reference/states.md#states).
 
 ## The board
@@ -117,8 +121,9 @@ the first row. Folding the selected agent's group moves the selection to the
 header, unless the agent is `▲` or `✕` and stays on screen.
 
 **Digits and scrolling.** `1`-`9` are the first nine agent rows on screen,
-renumbered as the list scrolls. A header takes no digit. When the list does
-not fit, its frame's title says `N-M of T`, counted in rows.
+renumbered as the list scrolls, a screenful at each `[` `]` `PgUp` `PgDn`. A
+header takes no digit. When the list does not fit, its frame's title says
+`N-M of T`, counted in rows.
 
 **Find.** `/` opens a field at the top of the list, above a rule, and the list
 narrows as you type. Find reads each agent's session, window index, window
@@ -735,7 +740,7 @@ as an overlay over the selected pane and `esc` returns to the board. The board
 no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 `info` arm: an `info` line from an old binary is an unknown verb. The module is `info` (the
 screen) and `data::info` (the facts). Both are in the module table, in
-[docs/tui.md, "Modules"](tui.md#modules).
+[docs/contributing/tui-code.md, "Modules"](contributing/tui-code.md#modules).
 
 It shows, in this order: `pane`, `cwd`,
 `dir` (`@cockpit_dir`, and `missing` when the directory is gone), a second
@@ -766,9 +771,9 @@ keys.
 
 **`cockpit-tui info --json %N`** (#452) prints one line,
 `{"dir":"<path>","source":"<source>"}`: the work dir by the board's rule (`dir` in
-[data::Pane](tui.md#datapane)) and its source as `workdir --source` prints it (#1355),
-for scripts. The screen's root, base and review dir follow that work dir (#500), as `prefix r`
-does since it asks `workdir` for its tree (#470). For an agent's pane, the screen and
+[data::Pane](contributing/tui-code.md#datapane)) and its source as `workdir --source` prints
+it (#1355), for scripts. The screen's root, base and review dir follow that work dir (#500),
+as `prefix r` does since it asks `workdir` for its tree (#470). For an agent's pane, the screen and
 `info --json` name the folder and source `workdir --source` prints, off the board's own
 row and candidates, never a `claude agents` lookup (#1355). `workdir` exits 1 where
 that folder is not on disk, and the screen still shows it. For a pane the board does
@@ -951,8 +956,8 @@ each answers, so while tmux does not answer them each use adds up to 2 s.
 fetch starts. One scan per distinct folder however many panes share it, at most
 8 per read and one per folder across reads, and the gitsafe flags. The tree the
 agent works in is the one `data::workdir::choose` picks, in the order
-[data::Pane](tui.md#datapane)'s `dir` note gives (#452, #1343). A relative path never counts and gets
-no facts. The list still makes no pane capture.
+[data::Pane](contributing/tui-code.md#datapane)'s `dir` note gives (#452, #1343). A relative path
+never counts and gets no facts. The list still makes no pane capture.
 
 **Verbs.** `cockpit-board` gains one line, `kill %N` (#288 removed `request %N`).
 `kill %N` kills the pane, not its window (#301). The board writes the pane id

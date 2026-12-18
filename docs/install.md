@@ -121,7 +121,7 @@ its config row fails (#1304).
 The `cockpit-tui` binary is required: `install.sh` fetches it with your `gh`
 login or builds it from source, and stops with a message when it can do
 neither. It draws the board (`prefix + w`) and the panel (`prefix + f`). See
-[tui.md](tui.md).
+[board.md](board.md) and [panel.md](panel.md).
 
 The binary ships as a release asset. `install.sh` fetches it. With
 `@cockpit_tui_fetch on`, every config load also runs `scripts/tui-fetch` in the
@@ -252,7 +252,7 @@ test may pass all the same, so the runner fails the binary once it has ended,
 with one line that names it and one line for each start:
 
 ```
-claude-guard: error: a test started claude, not its rig's own stub (docs/tui.md) binary=<the test binary>
+claude-guard: error: a test started claude, not its rig's own stub (docs/contributing/testing.md) binary=<the test binary>
 claude-guard: error: refused to start claude for a test ppid=<pid> cwd=<dir> argv=claude [agents] [--json]
 ```
 

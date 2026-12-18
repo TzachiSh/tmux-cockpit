@@ -1,6 +1,6 @@
 //! The tree a pane works in, and where that answer came from (#1343): one rule for
 //! the board, `cockpit-tui workdir` and the panel. Its contract is the `dir` note under
-//! "data::Pane" in docs/tui.md.
+//! "data::Pane" in docs/contributing/tui-code.md.
 use std::path::Path;
 
 /// How old, in seconds, the newest tree the agent's commands reached may be and still

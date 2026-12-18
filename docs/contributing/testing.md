@@ -294,14 +294,16 @@ fails. A test binary that started `gh` fails with a line of its own, in the
 same shape as the claude one, and each start's line holds its `argv`:
 
 ```
-claude-guard: error: a test started gh, not its rig's own stub (docs/tui.md) binary=<test binary>
+claude-guard: error: a test started gh, not its rig's own stub (docs/contributing/testing.md) binary=<test binary>
 claude-guard: error: refused to start gh for a test ppid=<pid> cwd=<dir> argv=gh [pr] [list]
 ```
 
 A binary that started both gets the claude line, then the gh line, then one
 line for each start in the order they came. A rig that puts its own `gh` first
 on the `PATH` it hands down still wins, as for `claude`: `fake::rigs_gh` and
-`fake::assert_gh_is_the_rigs` check that a spawn finds the rig's. The folder,
+`fake::assert_gh_is_the_rigs` check that a spawn finds the rig's. For `claude`, `fake::rig_path`
+puts the rig's folder first on that `PATH` and writes a stub `claude` there unless the rig
+wrote one, and `fake::assert_claude_is_the_rigs` checks it (#972). The folder,
 its files and the lines keep the name `claude-guard`. The rows for gh are a
 block of `tests/run.sh`, titled "cargo's test runner refuses gh as it refuses
 claude".

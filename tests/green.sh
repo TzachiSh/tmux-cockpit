@@ -42,10 +42,10 @@ tracked() {
     # tests/.par.* or tests/.cache, which only exist mid-run.
     local f
     # tui/ too, since the suite runs the binary built from it (#199). And every
-    # other file a block reads by path: docs/tui.md, docs/board.md, docs/panel.md,
+    # other file a block reads by path: docs/board.md, docs/panel.md,
     # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
     # docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
-    # docs/contributing/panel-evals.md,
+    # docs/contributing/panel-evals.md, docs/contributing/tui-code.md,
     # the Makefile, all of tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig:
     # the #1173 block
     # reads gate.sh and its helpers. The #1420 block reads the marketplace and the mod's
@@ -60,10 +60,10 @@ tracked() {
     # examples/full.tmux.conf has the line docs/reference/options.md gives (#1814).
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore dist-workspace.toml \
-               docs/tui.md docs/board.md docs/panel.md docs/layouts.md \
+               docs/board.md docs/panel.md docs/layouts.md \
                docs/reference/options.md docs/reference/cli.md docs/reference/states.md \
                docs/install.md docs/troubleshooting.md docs/how-it-works.md \
-               docs/accounts.md docs/contributing/panel-evals.md \
+               docs/accounts.md docs/contributing/panel-evals.md docs/contributing/tui-code.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
                contracts/trace-line.schema.json contracts/examples/trace-line/* \

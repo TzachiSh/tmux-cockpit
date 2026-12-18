@@ -5,7 +5,7 @@
 //! thread of its own, one at a time. A one-shot caller (`--json`, `--rows`) has
 //! nothing to come back to, so without [`Background`] [`resolve`] asks and waits,
 //! under the same deadline and kill. The answer lands in memory and in
-//! `${XDG_CACHE_HOME:-~/.cache}/tmux-cockpit/agents.json` (docs/tui.md "The
+//! `${XDG_CACHE_HOME:-~/.cache}/tmux-cockpit/agents.json` (docs/how-it-works.md "The
 //! agents cache"), which `cockpit-tui workdir` can read through [`cached`].
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};

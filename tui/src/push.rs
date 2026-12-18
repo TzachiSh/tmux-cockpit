@@ -1,4 +1,4 @@
-//! Push wakeups over `tmux wait-for`; contract in docs/tui.md, "Push wakeups".
+//! Push wakeups over `tmux wait-for`; contract in docs/contributing/tui-code.md, "Push wakeups".
 //!
 //! Each board waits on a channel of its own, `cockpit-board-<pid>`, and lists
 //! it in `@cockpit_board_wake` as the command that wakes it. A hook runs that
@@ -273,11 +273,11 @@ impl Drop for Push {
     }
 }
 
-// The poller's wake (#2255, docs/tui.md "Push wakeups"). `cockpit-tui poll` makes one FIFO
-// in `wake` under [`crate::msg::state_root`], `<server pid>.<key or 0>` ([`wake_make`]), and
-// waits on it with its tick as the timeout; `cockpit-tui poke` writes one byte to each, and is the
-// one writer. A FIFO and not a tmux channel: an agent-view worker's hook may not touch tmux
-// (#174), and its poke comes next.
+// The poller's wake (#2255, docs/contributing/tui-code.md "Push wakeups"). `cockpit-tui poll`
+// makes one FIFO in `wake` under [`crate::msg::state_root`], `<server pid>.<key or 0>`
+// ([`wake_make`]), and waits on it with its tick as the timeout; `cockpit-tui poke` writes one
+// byte to each, and is the one writer. A FIFO and not a tmux channel: an agent-view worker's
+// hook may not touch tmux (#174), and its poke comes next.
 // O_NONBLOCK, so a poke never waits: ENXIO (no reader), ENOENT (gone since the folder was read)
 // and EAGAIN (a full pipe, whose reader has wakes waiting) are no-ops.
 
