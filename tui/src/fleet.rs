@@ -391,15 +391,19 @@ fn picker() -> i32 {
         }
         answers
     };
-    let home = accounts::home().ok();
+    let home = accounts::home();
     let rows = listed
         .into_iter()
         .map(|(name, dir)| {
             let reading = accounts::reading(&root, &name);
-            let config = home
-                .as_deref()
-                .map(|h| accounts::account_config(std::path::Path::new(h), &name, &dir));
-            let email = config.as_deref().and_then(accounts::login).map(|l| l.email);
+            let email = home
+                .clone()
+                .and_then(|h| accounts::login(&accounts::account_config(std::path::Path::new(&h), &name, &dir)))
+                .map(|l| l.map(|l| l.email));
+            // #1817: a row has no room for why its config cannot be read, so the log has it
+            if let Err(why) = &email {
+                crate::data::log(&format!("accounts pick: {name}: email unknown: {why}"));
+            }
             accounts_pick::Account {
                 name,
                 email,
@@ -982,7 +986,9 @@ fn login(dir: &str) -> Result<(), String> {
 /// ([`CTRL_C_AFTER_LOGIN`]) stops the wait and removes the folder on the same terms as a login
 /// that did not finish. Logged in, it says so with the login's email, or that it has none
 /// ([`login`](crate::data::accounts::login)), and names each other account with the same login
-/// ([`same_login`]), removing neither. Then it gets the plugin's hooks, then main's trust values
+/// ([`same_login`]), removing neither. A config of its own, or another account's, that cannot be
+/// read is said, and is a failed step, as the same-login check could not be made. Then it gets
+/// the plugin's hooks, then main's trust values
 /// ([`trust_from_main`]), with each line that says what that did.
 fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     use crate::data::accounts;
@@ -1036,16 +1042,24 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     }
     let name = n.to_string();
     let mut failed = false;
-    match accounts::login(&accounts::account_config(std::path::Path::new(&home), &name, d)) {
-        Some(l) => {
+    let home = std::path::Path::new(&home);
+    match accounts::login(&accounts::account_config(home, &name, d)) {
+        Ok(Some(l)) => {
             let email = crate::pick::clean(&l.email);
             crate::out::line(format_args!("account {n} is logged in as {email}, its folder {shown}"));
-            match same_login(&name, &l) {
-                Ok(same) => {
-                    for m in same {
-                        crate::out::line(format_args!(
-                            "account {m} has the same login ({email}, same organization); both folders stay. If you didn't mean to add it twice, remove {shown}."
-                        ));
+            match same_login(home, &name, &l) {
+                Ok(others) => {
+                    for (m, same) in others {
+                        match same {
+                            Ok(true) => crate::out::line(format_args!(
+                                "account {m} has the same login ({email}, same organization); both folders stay. If you didn't mean to add it twice, remove {shown}."
+                            )),
+                            Ok(false) => {}
+                            Err(why) => {
+                                say(&format!("cannot tell whether account {m} has the same login: {why}"));
+                                failed = true;
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -1054,9 +1068,15 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
                 }
             }
         }
-        None => crate::out::line(format_args!(
+        Ok(None) => crate::out::line(format_args!(
             "account {n} is logged in with no account email (an API key or token login), its folder {shown}"
         )),
+        Err(why) => {
+            crate::out::line(format_args!(
+                "account {n} is logged in, but its config could not be read: {why}, its folder {shown}"
+            ));
+            failed = true;
+        }
     }
     match install_hooks(d) {
         Ok(()) => crate::out::line("its hooks are installed"),
@@ -1079,21 +1099,26 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     failed
 }
 
-/// #1817: the names of the accounts other than `name` whose login is the same as `login`
-/// ([`Login::same`](crate::data::accounts::Login::same)), each read from its global config
-/// ([`account_config`](crate::data::accounts::account_config)), in the list `accounts dirs` prints
-/// ([`read`](crate::data::accounts::read)). Err when that list cannot be read.
-fn same_login(name: &str, login: &crate::data::accounts::Login) -> Result<Vec<String>, String> {
+/// #1817: each account under `home` other than `name`, in the list `accounts dirs` prints
+/// ([`find`](crate::data::accounts::find)), and whether its login is the same as `login`
+/// ([`Login::same`](crate::data::accounts::Login::same)), read from its global config
+/// ([`account_config`](crate::data::accounts::account_config)), or why that config cannot be read.
+/// Err when the list cannot be read.
+fn same_login(
+    home: &std::path::Path,
+    name: &str,
+    login: &crate::data::accounts::Login,
+) -> Result<Vec<(String, Result<bool, String>)>, String> {
     use crate::data::accounts;
-    let home = accounts::home()?;
-    let found = accounts::read()?;
+    let found = accounts::find(home)?;
     Ok(found
         .accounts
         .into_iter()
-        .filter(|(m, dir)| {
-            m != name && accounts::login(&accounts::account_config(std::path::Path::new(&home), m, dir)).is_some_and(|o| login.same(&o))
+        .filter(|(m, _)| m != name)
+        .map(|(m, dir)| {
+            let same = accounts::login(&accounts::account_config(home, &m, &dir)).map(|o| o.is_some_and(|o| login.same(&o)));
+            (m, same)
         })
-        .map(|(m, _)| m)
         .collect())
 }
 

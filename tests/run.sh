@@ -25668,10 +25668,66 @@ esac
 is "the same email in another organization is no warning, and both folders stay (#1817)" ok \
     "$alsc"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A config that cannot be read is said as such, never taken for a login with no email: the new
+# folder's .claude.json that is not JSON, then another account's that is a folder, then a HOME the
+# list of accounts cannot be read from, made so while auth status is held.
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+printf '%s\n' '{not json' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
+        alsc=ok ;;
+esac
+is "a config of its own that is not JSON is said, not taken for no email (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+mkdir -p "$alsh/.claude-2/.claude.json"
+als_cfg "$alsd/out.cfg" org-1
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 3 is logged in as alex@example.com"*"cannot tell whether account 2 has the same login: "*"cannot be read"*)
+        alsc=ok ;;
+esac
+is "another account whose config cannot be read is said, a failed step (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+alsr="an account list that cannot be read is said, a failed step (#1817)"
+if [ "$(id -u)" = 0 ]; then skip_ "$alsr (root reads a folder of mode 0300)"; else
+alsmode=$(stat -c %a "$alsh")
+rm -f "$alsd/out.asked"
+: > "$alsd/out.hold"
+als_add
+until_file "$alsd/out.asked" asked
+chmod 300 "$alsh"
+rm -f "$alsd/out.hold"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+chmod "$alsmode" "$alsh"
+case $alsc in
+    *"cannot tell whether another account has the same login: "*"cannot be read"*) alsc=ok ;;
+esac
+is "$alsr" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+fi
+# An email that holds a control character, ESC here, shows with it dropped.
+rm -rf "$alsh/.claude-2"
+printf '%s\n' '{"oauthAccount":{"emailAddress":"alex\u001b[2K@example.com"}}' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in as alex[2K@example.com, its folder "*) alsc=ok ;;
+esac
+is "an email's control character is dropped from the logged-in line (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
 unset -f als_add als_gone als_win als_ended als_cfg als_both als_text
-unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="

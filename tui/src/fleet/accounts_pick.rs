@@ -23,14 +23,14 @@ use ratatui::text::{Line, Span};
 use std::sync::mpsc::TryRecvError;
 use unicode_width::UnicodeWidthStr;
 
-/// One account as the picker gets it: its name, the email of its login
-/// ([`login`](crate::data::accounts::login)), its kept reading as
+/// One account as the picker gets it: its name, the email of its login, none, or why its global
+/// config cannot be read ([`login`](crate::data::accounts::login), #1817), its kept reading as
 /// [`reading`](crate::data::accounts::reading) reads it, and whether its folder is logged in as
 /// its claude's `auth status` said ([`auth_said`](crate::data::accounts::auth_said), #1846):
 /// `None` until it answers, then logged in or not, or why there is no answer.
 pub struct Account {
     pub name: String,
-    pub email: Option<String>,
+    pub email: Result<Option<String>, String>,
     pub reading: Result<Option<String>, String>,
     pub login: Option<Result<bool, String>>,
 }
@@ -58,6 +58,10 @@ pub const NAME_MAX: usize = 12;
 /// The narrowest the email column is drawn, cut in the middle: narrower, the email moves to the
 /// header.
 pub const EMAIL_MIN: usize = 20;
+
+/// #1817: what the email's place says for an account whose global config cannot be read, never
+/// the dash of no email.
+pub const EMAIL_UNKNOWN: &str = "email unknown";
 
 /// The selection mark and the blank after it, before the name.
 const LEAD: usize = 2;
@@ -159,7 +163,7 @@ impl View {
         let accounts: Vec<Account> = accounts
             .into_iter()
             .map(|a| Account {
-                email: a.email.map(|e| pick::clean(&e)).filter(|e| !e.is_empty()),
+                email: a.email.map(|e| e.map(|e| pick::clean(&e)).filter(|e| !e.is_empty())),
                 ..a
             })
             .collect();
@@ -198,8 +202,11 @@ impl View {
     fn email_w(&self) -> usize {
         self.accounts
             .iter()
-            .filter_map(|a| a.email.as_deref())
-            .map(|e| e.width())
+            .map(|a| match &a.email {
+                Ok(Some(e)) => e.width(),
+                Ok(None) => 0,
+                Err(_) => EMAIL_UNKNOWN.width(),
+            })
             .max()
             .unwrap_or(0)
     }
@@ -305,10 +312,11 @@ impl View {
         {
             let name = self.g.trunc(&a.name, NAME_MAX);
             let room = w.saturating_sub(name.width() + 3);
-            let email = a
-                .email
-                .as_deref()
-                .map_or_else(|| "no email".into(), |e| self.g.trunc_middle(e, room));
+            let email = match &a.email {
+                Ok(Some(e)) => self.g.trunc_middle(e, room),
+                Ok(None) => "no email".into(),
+                Err(_) => EMAIL_UNKNOWN.into(),
+            };
             return format!("{name} {} {email}", self.g.dot);
         }
         let email = if f.email > 0 {
@@ -353,9 +361,10 @@ impl View {
             Span::raw(GAP),
         ];
         if f.email > 0 {
-            let (email, c) = match a.email.as_deref() {
-                Some(e) => (self.g.trunc_middle(e, f.email), th.value),
-                None => (self.g.dash.to_string(), th.meta),
+            let (email, c) = match &a.email {
+                Ok(Some(e)) => (self.g.trunc_middle(e, f.email), th.value),
+                Ok(None) => (self.g.dash.to_string(), th.meta),
+                Err(_) => (self.g.trunc(EMAIL_UNKNOWN, f.email), th.meta),
             };
             spans.push(Span::styled(padded(email, f.email), Style::new().fg(c)));
             spans.push(Span::raw(GAP));

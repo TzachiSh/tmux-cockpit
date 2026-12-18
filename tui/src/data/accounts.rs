@@ -455,23 +455,35 @@ impl Login {
 
 /// The login a global config's text `config` names ([`Login`]), from one parse of its
 /// `oauthAccount`: the values of the file read besides the trust. The other values stay raw, never
-/// parsed: a project can hold MCP servers with their secrets. `None` for a text that is not a JSON
-/// object, or whose `oauthAccount` is not an object or holds no `emailAddress` string, as an API
-/// key or token login leaves it. The accounts picker draws the email, and Add account's window
-/// prints it; nothing logs it.
-pub(crate) fn login_in(config: &str) -> Option<Login> {
+/// parsed: a project can hold MCP servers with their secrets. Err for a text that is not a JSON
+/// object, saying where the parse stopped and nothing of the text. `None` for an object whose
+/// `oauthAccount` is not there, is not an object or holds no `emailAddress` string, as an API key
+/// or token login leaves it. The accounts picker draws the email, and Add account's window prints
+/// it; nothing logs it.
+pub(crate) fn login_in(config: &str) -> Result<Option<Login>, String> {
     type Raw<'a> = std::collections::BTreeMap<String, &'a serde_json::value::RawValue>;
-    let top: Raw<'_> = serde_json::from_str(config).ok()?;
-    let account: Raw<'_> = serde_json::from_str(top.get("oauthAccount")?.get()).ok()?;
-    let email = serde_json::from_str(account.get("emailAddress")?.get()).ok()?;
+    let top: Raw<'_> =
+        serde_json::from_str(config).map_err(|e| format!("it is not a JSON object (line {}, column {})", e.line(), e.column()))?;
+    let Some(account) = top.get("oauthAccount").and_then(|a| serde_json::from_str::<Raw<'_>>(a.get()).ok()) else {
+        return Ok(None);
+    };
+    let Some(email) = account.get("emailAddress").and_then(|e| serde_json::from_str(e.get()).ok()) else {
+        return Ok(None);
+    };
     let org = account.get("organizationUuid").and_then(|o| serde_json::from_str(o.get()).ok());
-    Some(Login { email, org })
+    Ok(Some(Login { email, org }))
 }
 
-/// [`login_in`] of the file at `path`, an account's [`global_config`]: `None` when it cannot be
-/// read.
-pub(crate) fn login(path: &Path) -> Option<Login> {
-    login_in(&std::fs::read_to_string(path).ok()?)
+/// [`login_in`] of the file at `path`, an account's [`global_config`]. No file is `None`, no
+/// login written there; a file that cannot be read, or whose text is not a JSON object, is Err
+/// with why.
+pub(crate) fn login(path: &Path) -> Result<Option<Login>, String> {
+    let shown = crate::store::shown(path);
+    match std::fs::read_to_string(path) {
+        Ok(text) => login_in(&text).map_err(|e| format!("{shown}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{shown} cannot be read, {e}")),
+    }
 }
 
 /// What an account's kept reading says at `now`, each window held against `lines`: the line
@@ -553,10 +565,10 @@ mod tests {
     #[test]
     fn the_login_is_oauth_accounts_email_address_and_organization_and_nothing_else() {
         let login = |email: &str, org: Option<&str>| {
-            Some(Login {
+            Ok(Some(Login {
                 email: email.into(),
                 org: org.map(str::to_string),
-            })
+            }))
         };
         let config = r#"{"numStartups":3,"projects":{"/w":{"mcpServers":{"x":{"env":{"TOKEN":"zz-not-a-secret"}}},"hasTrustDialogAccepted":true}},"oauthAccount":{"accountUuid":"u-1","emailAddress":"alex@example.com","organizationUuid":"org-1","organizationName":"Example"}}"#;
         assert_eq!(login_in(config), login("alex@example.com", Some("org-1")));
@@ -570,20 +582,49 @@ mod tests {
             login("alex@example.com", None),
             "an organization that is not a string is none"
         );
-        assert_eq!(login_in(r#"{"projects":{}}"#), None, "no oauthAccount, as an API-key login leaves");
+        assert_eq!(
+            login_in(r#"{"projects":{}}"#),
+            Ok(None),
+            "no oauthAccount, as an API-key login leaves"
+        );
         assert_eq!(
             login_in(r#"{"oauthAccount":{"accountUuid":"u-1","organizationUuid":"org-1"}}"#),
-            None,
+            Ok(None),
             "no emailAddress"
         );
-        assert_eq!(login_in(r#"{"oauthAccount":{"emailAddress":7}}"#), None, "not a string");
+        assert_eq!(login_in(r#"{"oauthAccount":{"emailAddress":7}}"#), Ok(None), "not a string");
         assert_eq!(
             login_in(r#"{"oauthAccount":"alex@example.com"}"#),
-            None,
+            Ok(None),
             "oauthAccount not an object"
         );
-        assert_eq!(login_in("[1]"), None, "not an object");
-        assert_eq!(login_in(""), None, "empty");
+        // #1817: a text that is no JSON object is an error that says where, and none of the text
+        for config in ["[1]", "", r#"{"oauthAccount":"#, r#""zz-secret""#] {
+            let e = login_in(config).unwrap_err();
+            assert!(e.starts_with("it is not a JSON object (line 1, column "), "{config:?}: {e}");
+            assert!(!e.contains("zz-secret"), "{config:?}: {e}");
+        }
+    }
+
+    /// #1817: a global config that is not there is no login; one that cannot be read, or that is
+    /// no JSON object, is an error naming the file.
+    #[test]
+    fn a_login_file_not_there_is_none_and_one_that_cannot_be_read_says_why() {
+        let h = home("login-file");
+        let cfg = |d: &str| h.0.join(d).join(".claude.json");
+        assert_eq!(super::login(&cfg(".claude-2")), Ok(None), "no file");
+        std::fs::write(cfg(".claude-10"), "{not json").unwrap();
+        let e = super::login(&cfg(".claude-10")).unwrap_err();
+        assert!(
+            e.contains(".claude-10/.claude.json: it is not a JSON object (line 1, column "),
+            "{e}"
+        );
+        std::fs::create_dir(cfg(".claude-b")).unwrap();
+        let e = super::login(&cfg(".claude-b")).unwrap_err();
+        assert!(e.contains(".claude-b/.claude.json cannot be read, "), "{e}");
+        std::fs::write(cfg(".claude"), r#"{"oauthAccount":{"emailAddress":"alex@example.com"}}"#).unwrap();
+        let ok = super::login(&cfg(".claude")).map(|l| l.map(|l| l.email));
+        assert_eq!(ok, Ok(Some("alex@example.com".to_string())));
     }
 
     /// #1817: a login is the same as another only with the same email in the same organization,

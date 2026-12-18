@@ -37,7 +37,7 @@ fn golden(name: &str, got: &str) {
 fn account(name: &str, reading: Option<String>) -> Account {
     Account {
         name: name.into(),
-        email: None,
+        email: Ok(None),
         reading: Ok(reading),
         login: Some(Ok(true)),
     }
@@ -45,7 +45,7 @@ fn account(name: &str, reading: Option<String>) -> Account {
 
 fn with_email(a: Account, email: &str) -> Account {
     Account {
-        email: Some(email.into()),
+        email: Ok(Some(email.into())),
         ..a
     }
 }
@@ -443,7 +443,7 @@ fn the_header_names_each_column_over_it() {
         v.header(86),
         "         email                    5h left            resets  7d left            resets"
     );
-    let v = view_of(fixture().into_iter().map(|a| Account { email: None, ..a }).collect());
+    let v = view_of(fixture().into_iter().map(|a| Account { email: Ok(None), ..a }).collect());
     assert_eq!(
         v.header(56),
         "         5h left       resets  7d left       resets",
@@ -492,6 +492,24 @@ fn no_email_is_a_dash_and_an_email_draws_no_control_character() {
         "nothing left"
     );
     assert_eq!(style_of(&v.line(1, false, 86, &th), &format!("{:<20}", "—")).fg, Some(th.meta));
+}
+
+/// #1817: an account whose global config cannot be read says `email unknown` in the email's
+/// column, in meta, and in the header when the column has no room, never the dash of no email.
+#[test]
+fn an_unreadable_config_is_email_unknown_and_not_no_email() {
+    let v = view_of(vec![
+        Account {
+            email: Err("/h/.claude.json cannot be read, zz".into()),
+            ..account("main", None)
+        },
+        account("2", None),
+    ]);
+    let th = Theme::fixed();
+    let row = v.line(0, false, 86, &th);
+    assert_eq!(text(&row), "  main  email unknown  no reading");
+    assert_eq!(style_of(&row, "email unknown").fg, Some(th.meta));
+    assert_eq!(v.header(20), "main · email unknown");
 }
 
 #[test]

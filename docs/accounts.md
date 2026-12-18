@@ -64,7 +64,9 @@ The email column is at least 20 cells wide, or the longest email's width when th
 Narrower than that, the header shows the selected account and its email, or `no email`, in place
 of the column titles. With no email on any account there is no email column. An account with no
 email, or none left once its control and bidi characters are
-dropped, shows a dash. A window takes `@thm_done` above its
+dropped, shows a dash. One whose global config cannot be read, or is not JSON, shows `email unknown`
+in its place, in the column or the header, and the reason is logged in `tmux-cockpit/tui.log` as
+`accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_done` above its
 warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at or under it, and
 `@thm_needs` while it is the full window that keeps its account closed. A reading 5 minutes old or
 more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
@@ -102,13 +104,16 @@ needs `/dev/null`, which the window opens before the login; when it cannot, it s
 Once logged in, the window says so with the login's email,
 `account <N> is logged in as <email>, its folder <dir>`, or says
 `account <N> is logged in with no account email (an API key or token login), its folder <dir>`
-for a login by API key or token, which leaves no email in the folder's `.claude.json`. When another
+for a login by API key or token, which leaves no email in the folder's `.claude.json`. A
+`.claude.json` that cannot be read, or that is not JSON, is not taken for such a login: the window says
+`account <N> is logged in, but its config could not be read: <why>, its folder <dir>`. When another
 account has the same login, the same email in the same organization (`oauthAccount.organizationUuid`
 in both `.claude.json` files), the window says
 `account <M> has the same login (<email>, same organization); both folders stay. If you didn't mean
 to add it twice, remove <dir>.`, `<dir>` being the new folder. It removes neither folder. The same
 email in another organization, or with no organization on either side, is a login of its own and
-gets no warning.
+gets no warning. When another account's `.claude.json`, or the list of accounts, cannot be read,
+the window says it cannot tell whether that account has the same login, and why.
 
 Then the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
 with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts, so
