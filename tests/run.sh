@@ -25468,7 +25468,8 @@ esac
 rm -f "$alsd/out.quick" "$alsd/out.slow"
 # A hangup with a terminal still there to write to and read from: here the board's stdout is a
 # file and its stdin a FIFO this shell holds open, so a read of it would wait. The board ends the
-# login, runs the steps, which remove the folder, and ends with no Enter wait.
+# login, runs the steps, which remove the folder, and ends with no Enter wait: by then its stdin
+# is /dev/null, whose read gives end of file at once.
 rm -rf "$alsh/.claude-2"
 mkdir -m 700 "$alsh/.claude-2"
 alsm=$(stat -c '%d:%i' "$alsh/.claude-2")

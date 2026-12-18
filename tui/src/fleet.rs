@@ -910,9 +910,10 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 /// `Enter closes this window` and a wait for it, so the window stays to be read. SIGINT is back at
 /// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed
 /// during the login or during the steps, the steps still run to their end, their lines on
-/// /dev/null ([`NULL_FD`]), and there is no wait. /dev/null is opened first, while the terminal
-/// works: when it cannot be, the window says so before the login, and a closed window can then
-/// still cut the steps short at their next line. 1 when a step failed.
+/// /dev/null ([`NULL_FD`]), and the Enter wait ends at once, as stdin on /dev/null gives end of
+/// file. /dev/null is opened first, while the terminal works: when it cannot be, the window says
+/// so before the login, and a closed window can then still cut the steps short at their next line.
+/// 1 when a step failed.
 fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
     match std::fs::File::options().read(true).write(true).open("/dev/null") {
         Ok(null) => NULL_FD.store(std::os::fd::IntoRawFd::into_raw_fd(null), std::sync::atomic::Ordering::SeqCst),
@@ -927,9 +928,6 @@ fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
     }
     LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
     let failed = added_steps(dir, mark);
-    if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
-        return i32::from(failed);
-    }
     // SAFETY: SIG_DFL, no handler. Ctrl-C at the prompt closes the window, as the login is over.
     unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
     crate::out::line("Enter closes this window");
