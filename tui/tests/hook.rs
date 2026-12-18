@@ -2673,10 +2673,11 @@ fn accounts_switch_refuses_what_it_cannot_move() {
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(1), refused));
 }
 
-/// #2358: a TMUX_PANE that is set and no pane id is the verb's error, `session`'s and a sub verb's
-/// alike: exit 1 with the value on stderr, before any tmux call or write. `-t` takes a session name
-/// too, and would write on that session's active pane. An empty one is no pane, as agent-state
-/// passes it for a hook that has none: exit 0 and no tmux call. The control, %1, reads the pane.
+/// #2358: a TMUX_PANE that is set, not empty, and no pane id is the verb's error, `session`'s
+/// and a sub verb's alike: exit 1 with the value on stderr, before any tmux call or write. `-t`
+/// takes a session name too, and would write on that session's active pane. An empty one is no
+/// pane, as agent-state passes it for a hook that has none: exit 0 and no tmux call. The
+/// control, %1, reads the pane.
 #[test]
 fn a_pane_that_is_no_pane_id_fails_the_verb_before_any_tmux_call_or_write() {
     let f = fixture("session-pane");

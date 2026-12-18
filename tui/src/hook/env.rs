@@ -20,8 +20,8 @@ pub struct Env {
     tmux_review: Option<PathBuf>,
 }
 
-/// The environment, or why a verb may not run in it: a TMUX_PANE that is set and no pane id
-/// ([`pane`]).
+/// The environment, or why a verb may not run in it: a TMUX_PANE that is set, not empty, and
+/// no pane id ([`pane`]).
 pub fn read() -> Result<Env, String> {
     let var = std::env::var_os;
     Ok(Env {

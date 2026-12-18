@@ -70,10 +70,11 @@ pub enum Exit {
     /// (#2119, #2112). A plugin's state call is not such a write ([`Exit::Failed`]).
     Done,
     /// The work failed: `--abi`, when it cannot write its number, with nothing on stderr. And with
-    /// why on stderr: every verb, `acct-note` too, whose TMUX_PANE is set and no pane id, before
-    /// any tmux call or write (#2358), every verb but `acct-note`, when the walk to the claude above the hook
-    /// cannot read a process on its way (#1750, #1992), a `sub-*` verb whose payload names another event, `session` whose
-    /// payload names none of its events (#2112), or a `sub-*` verb or `session` whose read of
+    /// why on stderr: every verb, `acct-note` too, whose TMUX_PANE is set, not empty, and no
+    /// pane id, before any tmux call or write (#2358); every verb but `acct-note`, when the walk
+    /// to the claude above the hook cannot read a process on its way (#1750, #1992); a `sub-*`
+    /// verb whose payload names another event, `session` whose payload names none of its events
+    /// (#2112), or a `sub-*` verb or `session` whose read of
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
     /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), or whose state call
     /// tmux refused or did not answer, after its files and its line are written (#2112), and
@@ -275,13 +276,13 @@ fn ends(done: Result<(), String>) -> Exit {
 }
 
 /// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
-/// work. A TMUX_PANE that is set and no pane id fails the verb there, before any work
-/// ([`env::read`], #2358). `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
-/// `session`'s too, is typed ([`event::read`]), `session`'s by the event it names, and one that
-/// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
-/// its trace line counts its time from the edge's start, so the payload read is in it. The
-/// session plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook
-/// outside tmux reaches no server (#2069).
+/// work. A TMUX_PANE that is set, not empty, and no pane id fails the verb there, before any
+/// work ([`env::read`], #2358). `launch` has none and reads no stdin: its answer is the gate's.
+/// A sub verb's payload, `session`'s too, is typed ([`event::read`]), `session`'s by the event
+/// it names, and one that names another event is the verb's error. Then the dispatcher runs it
+/// ([`dispatch::sub`]), and its trace line counts its time from the edge's start, so the
+/// payload read is in it. The session plugin writes the pane's options only in a tmux pane
+/// ([`env::Env::tmux_pane`]): a hook outside tmux reaches no server (#2069).
 /// `acct-note` plans its writes and makes them in the hook's folders
 /// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
 /// line or several (#2340, #2112), under the verb's [`input::bounds`].
