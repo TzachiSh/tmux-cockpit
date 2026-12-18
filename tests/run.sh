@@ -4418,7 +4418,11 @@ case "\$*" in *display-message*cockpit_review_err*) ;; *) exec "\$t" "\$@" ;; es
 RGEEOF
 chmod +x "$RGE/cut/tmux"
 RG_PRE="PATH=$(printf '%q' "$RGE/cut"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPAY"
-is "a read cut short with the same reason gives no second message" "1" "$(rge_n M)"
+# Since #2414 a read cut short is said as one, through hook_run's hook_fault: the stub empties each
+# read's last field, the server's pid, too. The reason still gets no second message.
+is "a read cut short is said as a cut read, and the same reason gives no second message (#2414)" \
+    "2|1|1" "$(rge_n M)|$(grep -c 'tmux cut the pane read of ' "$RGELOG")|$(
+        grep -c 'the ◆ of .* cannot be updated' "$RGELOG")"
 is "and writes the option no second time" "1" "$(rge_n S)"
 RG_PRE="PATH=$(printf '%q' "$RGE/cut"):\$PATH " rg_run "$RGPAY"; RG_PRE=$rge_pre rg_run "$RGPAY"
 is "a change to review (0) on a cut read is unset by the next whole read" "" "$(rge_err)"
@@ -4426,7 +4430,8 @@ printf 'return 1\n' > "$RGEC/scripts/lib/review-diff.sh"
 RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
 is "a tmux-review that cannot load (3) gives its own reason" "tmux-review cannot load" \
     "$(rge_err)"
-is "and a changed reason a new message" "2" "$(rge_n M)"
+is "and a changed reason a new message, after the two cut reads' own (#2414)" "4|2" \
+    "$(rge_n M)|$(grep -c 'cannot be updated\|tmux-review cannot load' "$RGELOG")"
 cp "$DIR/scripts/lib/review-diff.sh" "$RGEC/scripts/lib/"
 chmod -x "$RGEC/scripts/tmux-review"
 RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
@@ -36182,11 +36187,12 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # state and the tail, a later set of the same list, still ran: the message went (msg), the stamp
 # came (since) or went (unstamp). For needs-input only that cut may lose the ask's key a1/Bash
 # (CQLOST). A J before the write lands, or it spoils an answer of the hook's joined read, and the
-# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then either
-# hook_fault's display-message says why, as a read with no answer does (#2400), and CQREASONS holds
-# its words with the pane's id as %P, or nothing is said, as for a gone pane: an empty #{pane_id}
-# reads as one for every pane-state verb (#1769), and so does a SessionEnd's cut record, the
-# plugin's fault in the trace line alone. CQREASONS holds "gone pane, nothing said" for both.
+# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then
+# hook_fault's display-message says why: a read with no answer does (#2400), and so does a read
+# whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among them
+# (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
+# nothing, as a gone pane does (an empty #{pane_id} with the pid whole, #1769), puts "gone pane,
+# nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
 # format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
 # first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
@@ -36241,14 +36247,15 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
 cqsum() { printf 'bad=%s own=%s%s%s' "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"; }
 # The stamp, written with the stock formats by one whole run.
 cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
+cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
 cqreset needs-input = ask ""; cqB
 cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
     "$([ "$CQKEPT" -gt 0 ] && echo yes || echo "none of $CQN calls")"
 is "#2112: SessionEnd's sub-end, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
-is "and a cut in its read writes nothing: a lost answer says so, a cut record or pane id says nothing" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+is "and a cut in its read writes nothing: a lost answer says so, and so does a cut record or pane id (#2414)" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
 is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
@@ -36256,32 +36263,32 @@ is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" 
 cqwalk_hook cqA error needs-input ask running msg
 is "a failed tool's running with a config dir, in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
-is "and a cut in its read writes nothing: a lost answer says so, an empty pane id is a gone pane" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqD needs-input running "" needs-input since
 is "a PermissionRequest's write: the same, and only a cut on the ask key's own name loses the key" \
     "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in the idle's read writes nothing, the same way" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqG notify running "" needs-input since
 is "#2112: a Notification's needs-input in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
-is "#2112: and a cut in its read writes nothing, or the whole needs-input when it cuts the wait test" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+is "#2112: and a cut in its read writes nothing, the same way, a cut wait test too (#2414)" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
