@@ -559,7 +559,8 @@ with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log an
 unwritten for 7 days, and the same for the `.live` file below. With
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and take it from the
 tmux server's global environment, the folder a board started in that server reads (#1622). When
-no server answers they write nothing. A payload whose `hook_event_name`
+no server answers they write nothing, print `agent-state <verb>: `, hook.sh's `SCRUB_NO_STATE`
+and what they did not do on stderr, and exit 0 (#2358). A payload whose `hook_event_name`
 names another event than its verb's makes any `sub-*` verb write
 nothing, and `hook_run` shows why on each call in tmux (#2119).
 A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant exits 0 and prints
@@ -913,8 +914,9 @@ server's global environment instead (#1622), so they keep their state where a bo
 popup started in that server keep theirs. With none there they use `~/.local/state`, as that
 board does: the scrub leaves `HOME`, and the hooks and the server run as one user. A session's
 own `XDG_STATE_HOME` (`set-environment` without `-g`) is not read, since a board may start in
-any session. When no server answers they keep none, and `review-gate --concede` says so and
-records nothing.
+any session. When no server answers they keep none: each `agent-state` hook verb runs no hook,
+says so on stderr with hook.sh's `SCRUB_NO_STATE` and exits 0 (#2358), and
+`review-gate --concede` says so and records nothing.
 `tmux-review` takes the folder the same way, so a review an agent asks for with `--request`
 keeps its base where the Stop's ◆ check reads it, and with no server answering it exits 4.
 A hook that sees the scrub on and no dir says so in `@cockpit_poll_err`, but only when that
