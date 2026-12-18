@@ -357,7 +357,7 @@ on top.
 
 - **The timed saves.** `cockpit-tui layout save --auto timer` is the save the default
   poller runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
-  runs none). As it starts and after each tick, the poller reads `@cockpit_bg_poll`,
+  runs none). As it starts and first in each tick, the poller reads `@cockpit_bg_poll`,
   `@cockpit_layout_interval`, `@cockpit_layout_last` and tmux's own clock (`%s`) in one
   `display-message`, so the record's time and now are on one clock. The save is due when the
   interval is not `off` and the record's time is at least that many minutes old, or there is no
