@@ -3096,7 +3096,7 @@ else
     for lg_v in main %; do
         lgtp TMUX_PANE="$lg_v"; lgrc=$?
         is "#2521: agent-context with TMUX_PANE=$lg_v says so once, draws its line and writes nothing on tmux" \
-            "0|M · ctx 42%|display-message -d 0 -l tmux-cockpit: agent-context: $lg_v is no pane id, so $LGNP|||" \
+            "0|M · ctx 42%|display-message -d 0 -l tmux-cockpit: agent-context: $lg_v is no pane id, so $LGNP||" \
             "$lgrc|$(cat "$LGD/out")|$(cat "$LGLOG")|$(lgmain @panestate_ctx)|$(lgmain @cockpit_title)"
     done
 fi
