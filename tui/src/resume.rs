@@ -87,7 +87,7 @@ fn live_rows(out: &str) -> impl Iterator<Item = (&str, &str)> {
         let mut f = l.splitn(4, SEP);
         let (pane, session, panestate, cmd) = (f.next()?, f.next()?, f.next()?, f.next()?);
         // false: one list-panes, no tree walked (#2050)
-        data::session_runs(cmd, panestate, false, session).then_some((pane, session))
+        data::session_runs(cmd, panestate, false, false, session).then_some((pane, session))
     })
 }
 
