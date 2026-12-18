@@ -1,6 +1,6 @@
 //! The owner's auto-answer rules (#1508, epic #1500): the fixed action set, the closed
 //! predicate list, and the rules file, loaded and checked so that any doubt turns a rule
-//! off. docs/ask.md "The rules file" is the freeze. The cockpit never writes the rules
+//! off. docs/ask.md "The rules file" states the format. The cockpit never writes the rules
 //! file; `accept` writes only the accepted copy, on the owner's yes.
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
