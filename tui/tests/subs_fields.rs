@@ -1,5 +1,5 @@
-//! `@cockpit_subs` and `@cockpit_transcript` ride on the one `list-panes` (#313): field 14 is
-//! the hook's running count, field 15 names the session whose `subagents/` dir fills
+//! `@cockpit_subs` and `@cockpit_transcript` ride on the one `list-panes` (#313): Field::Subs is
+//! the hook's running count, Field::Transcript names the session whose `subagents/` dir fills
 //! `Pane.subs`. Its own test binary, as `forks_dirs.rs` is: `list_panes` keeps thread-local
 //! caches and reads the env.
 mod fake;
