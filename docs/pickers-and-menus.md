@@ -21,9 +21,9 @@ It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
 `~/file` and absolute paths, and strips the quotes, brackets and trailing commas
 terminals wrap paths in. It also unwraps the `Name(path)` shape agents print
 their tool calls in, such as `Write(docs/spec.md)` and `Read(src/app.ts:31)`,
-where the path is real but the token around it is not. `file(12,3)` stays a *location*,
-not a wrapper. Existence on disk is the filter, so a word that merely looks
-like a path is dropped.
+where the path is real but the token around it is not. `file(12,3)` stays a
+*location*, not a wrapper. Existence on disk is the filter, so a word that
+merely looks like a path is dropped.
 
 A relative path resolves against the pane's folder first. One that is not there
 is tried again from the top of the pane's git repo, so `tui/src/main.rs:12`,
