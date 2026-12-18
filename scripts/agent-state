@@ -161,7 +161,14 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     # sub-reconcile's Stop runs the tmux-review beside this script's real file, links followed
     # (#1283), for the pane's ◆ (tui/src/hook/plugins/review_gate.rs, #2112).
     export COCKPIT_TMUX_REVIEW="${d%/*}/tmux-review"
-    scrub_state && TMUX_PANE=$hp hook_run "$1"
+    # Under the env scrub with no server answering there is no state folder: the verb runs no hook
+    # and says so on stderr with lib/hook.sh's SCRUB_NO_STATE, as cockpit-msg, review-gate and
+    # tmux-review do, then exits 0 as every hook arm does (#2358).
+    scrub_state || {
+        printf 'agent-state %s: %s, so %s\n' "$1" "$SCRUB_NO_STATE" "$lost" >&2
+        exit 0
+    }
+    TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;
 # account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). cockpit-tui's hook has
