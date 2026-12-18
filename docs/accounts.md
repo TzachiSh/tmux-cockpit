@@ -93,7 +93,8 @@ logged in, with `CLAUDE_CONFIG_DIR` set to it and no API key, token, cloud provi
 profile from your environment. If the login did not finish, or you press Ctrl-C while the window
 waits for that answer, the window removes the folder it made and says so. When claude gives no
 answer, as when it crashes, the window says what happened and leaves the folder. At the Enter
-prompt, Ctrl-C closes the window too.
+prompt, Ctrl-C closes the window too. A closed window does not cut these steps short: they run to
+their end with no window to show what they did.
 
 Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
 with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts, so

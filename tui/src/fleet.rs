@@ -893,7 +893,9 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 /// SIGHUP ([`on_login_signal`]), outlives it. Then each step's line ([`added_steps`]), then
 /// `Enter closes this window` and a wait for it, so the window stays to be read. SIGINT is back at
 /// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed,
-/// the steps still run and there is no wait. 1 when a step failed.
+/// the steps still run, with stdin, stdout and stderr on /dev/null so that no line fails on the
+/// closed terminal, and there is no wait. When /dev/null cannot be opened it says so on stderr and
+/// the steps run anyway. 1 when a step failed.
 fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
     // login's waitid returns at a SIGHUP
     crate::panics::catch_signals(&[libc::SIGINT, libc::SIGHUP], on_login_signal);
@@ -901,6 +903,22 @@ fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
         stderr_note(&e);
     }
     LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
+    if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
+        // The window is gone, so a write to its terminal fails, and a failed line on stdout
+        // would end this process before the steps do their work. /dev/null takes every line.
+        match std::fs::File::options().read(true).write(true).open("/dev/null") {
+            Ok(null) => {
+                use std::os::fd::AsRawFd;
+                for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                    // SAFETY: dup2 points an fd of this process at one it holds open.
+                    unsafe { libc::dup2(null.as_raw_fd(), fd) };
+                }
+            }
+            Err(e) => stderr_note(&format!(
+                "after the hangup /dev/null cannot be opened, so the steps write to the closed window and a failed line can end them: {e}"
+            )),
+        }
+    }
     let failed = added_steps(dir, mark);
     if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
         return i32::from(failed);

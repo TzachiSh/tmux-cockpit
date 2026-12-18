@@ -25279,7 +25279,9 @@ echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817)
 # at once, and the window waits at its Enter prompt, where Ctrl-C closes it. With ALSOUT.slow there
 # too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
 # stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
-# `accounts added`, the verb `accounts login` replaced, is a usage error.
+# `accounts added`, the verb `accounts login` replaced, is a usage error. With ALSOUT.yes there,
+# auth status says the folder is logged in, and with ALSOUT.cfg there the login first copies it
+# in as the folder's .claude.json, as a real login writes its global config.
 if need_tmux "Add account's login window"; then :; else
 ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
 alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
@@ -25288,10 +25290,12 @@ printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.slow" ]; then' \
     '    echo asked > "$ALSOUT.asked"; sleep 20; exit 3' \
     'fi' \
+    'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.yes" ]; then echo "{\"loggedIn\":true}"; exit 0; fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
     'if [ -e "$ALSOUT.quick" ]; then echo up > "$ALSOUT.up"; exit 0; fi' \
     'trap '\''echo int > "$ALSOUT.int"; kill "$t"; trap - INT; kill -INT $$'\'' INT' \
     'timeout 60 tail --pid="$PPID" -f "$SUITE_IDLE" & t=$!' \
+    '[ ! -e "$ALSOUT.cfg" ] || cp "$ALSOUT.cfg" "$CLAUDE_CONFIG_DIR/.claude.json"' \
     'echo up > "$ALSOUT.up"' \
     'wait "$t"' > "$alsd/zzclaude"
 chmod +x "$alsd/zzclaude"
@@ -25392,6 +25396,25 @@ exec {alsfd}>&-
 is "accounts added, the verb accounts login replaced, is a usage error (#1817)" 2 \
     "$(HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" "$COCKPIT_TUI_BIN" accounts added \
         "$alsh/.claude-3" 1:2 </dev/null >/dev/null 2>&1; echo $?)"
+# A login that finished, then a closed window: the login has written the folder's global config and
+# waits, auth status says the folder is logged in, and the window is closed. Its terminal is gone,
+# and the board's steps still run to their end: the hooks go in, through the stand-in install.sh
+# that TMUX_COCKPIT_DIR names, and the folder stays.
+rm -rf "$alsh/.claude-2"
+mkdir -p "$alsd/plug"
+printf '%s\n' '#!/bin/sh' 'printf "%s|%s\n" "$*" "$CLAUDE_CONFIG_DIR" > "$ALSOUT.hooks"' \
+    > "$alsd/plug/install.sh"
+chmod +x "$alsd/plug/install.sh"
+printf '%s\n' '{"oauthAccount":{"emailAddress":"alex@example.com"}}' > "$alsd/out.cfg"
+: > "$alsd/out.yes"
+"$TMUX_REAL" -L "$ALS" set-environment -g TMUX_COCKPIT_DIR "$alsd/plug" >/dev/null 2>&1
+als_add
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+until_file "$alsd/out.hooks" '?*'
+is "a login that finished before its window closed gets its hooks, and its folder stays (#1817)" \
+    "--hooks|$alsh/.claude-2|kept" \
+    "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+"$TMUX_REAL" -L "$ALS" set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
 unset -f als_add als_gone als_win als_ended
