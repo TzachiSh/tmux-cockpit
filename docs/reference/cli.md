@@ -1,6 +1,7 @@
 # cockpit-tui command line
 
-cockpit-tui's verbs, what it prints for scripts, its action file, its exit codes and its files.
+cockpit-tui's verbs, what it prints for scripts, its action file, its exit codes and its files,
+and the agent-event line an agent's adapter sends to the core.
 
 ## cockpit-tui verbs
 
@@ -64,6 +65,130 @@ line says otherwise:
 - not asked, with no bound to ask it with: `<BOUND_MISS>, so cockpit-tui at <path> was
   not asked --version`, with `BOUND_FIX` as the fix
 - any other: `no cockpit-tui runs at <path>`
+
+### `cockpit-tui branch`
+
+The branch popup behind `prefix b` and the branch click on the pane border, built on the
+shared picker (`pick.rs`). `scripts/tmux-branch` runs `cockpit-tui branch -C <dir>`.
+The popup runs switch, track, create and the goto to another worktree itself, and
+exits 0 with nothing printed. The script hands goto the pane the popup came
+from and the client that pressed the key in `COCKPIT_BRANCH_PANE` and
+`COCKPIT_BRANCH_CLIENT`.
+
+| key | does |
+|---|---|
+| type | filters the list (case-insensitive substring) |
+| `↵` | `git switch <branch>`, `git switch --track <remote>/<branch>` on a remote-only row, or a goto to the worktree that holds the branch |
+| `alt-↵` | `git switch -c <name>` from the filter text, after `git check-ref-format --branch` accepts it |
+| `esc` `^C` | cancels, prints nothing, exit 1 |
+
+Rows are local branches by most recent commit, then remote-only branches. `●` marks
+the current branch. `⑂` marks a branch checked out in another worktree: git refuses
+to switch to it, so `↵` selects the pane working in that tree, or opens a window there
+beside the pane the popup came from, and never `cd`s a pane. A pane's tree is the
+deepest worktree holding its work dir: `@cockpit_dir` when it is a directory, else,
+for an agent's pane, its transcript's cwd as `workdir` reads it, else its cwd. An
+agent's pane comes before a shell, by the board's own test: `@panestate`, the agent glob,
+a version-shaped command, or an agent in its process tree. Each tree is read from
+/proc. Where that read fails, one `ps` serves the rest of the list. So a wrapper with no
+`@panestate` whose tree holds claude is an agent's. A path with a newline in it gives a
+`✕` note and does nothing. That needs git 2.36 or later, for `worktree list -z`. Older
+git (2.7 to 2.35) prints a newline path across two lines.
+A tree with one is usually left out, since its second line is no worktree attribute,
+but a crafted name can print lines that read like git's own and pair its branch with
+some other path. That path must be this repository's: its `.git` is the common dir
+(the main checkout), or a `.git` file naming an entry in the common dir's `worktrees/`
+that names that file back (a linked tree). A `.git` that is a symlink or hard link to
+one of these counts, as it does for git, so a directory need not be a real checkout to
+pass. Another repository's checkout, or a directory with no `.git`, is no worktree. The
+board also wants the branch to be the one that tree's `HEAD` names, so a forged line
+pairing a real tree with another branch gives that branch no `⑂`. A `HEAD` that is a
+symlink to `refs/heads/<branch>` (written under `core.preferSymlinkRefs`) names that
+branch too. A path that is gone is kept only when some `worktrees/*/gitdir` in the
+common dir names `<path>/.git`, the test git uses to call a tree prunable: its branch
+shows `⑂`, and `↵` says it is gone and suggests `git worktree prune`. A forged line
+naming a missing path names no such entry, so it is no worktree. When the main
+checkout's `.git` is a file (`git init --separate-git-dir`, or a submodule), git lists
+the git dir as the main checkout's path, on any version. That dir is no tree, so its
+branch gets no `⑂`, and `↵` reaches `git switch`, which refuses it. The preview is
+`git log --graph --oneline -30` of the selection, read on a worker thread and cached
+per branch. It shows `loading…` until it arrives, and below 60 columns it is hidden.
+
+Every git read uses the `gitsafe` flags. A branch name is untrusted text: control and
+bidi characters are dropped from what is drawn, and the action line carries the exact
+ref. Before it runs, the line is checked as untrusted text (`branch::parse`): a verb
+from `switch track create`, one line, a name `git check-ref-format --branch` accepts,
+and for `switch`/`track` a ref that exists under `refs/heads` or `refs/remotes`. The
+switch runs through `gitsafe::git_write`: the `gitsafe` flags but the protocol pins (a
+switch may lazy-fetch a partial clone's blobs), every filter driver the repo names
+blanked, a repo whose driver name holds `=` refused,
+no submodule checked out (`-c submodule.recurse=false`, since a submodule's own
+config names drivers no blanking reads), the inherited `GIT_DIR` and its kin
+unset, and no prompt on the popup's terminal. Git's own refusal (a dirty tree) is the
+`✕` note, its first line, with the whole message in the preview until the next key,
+and the picker stays. goto checks its path the same way before it acts: a path that
+`git worktree list` names, else `not a worktree of this repository`, and still a directory,
+else `is gone`. A tree that can't be entered gets no new window, and the note is
+`<path> can't be entered`. A pane already in it is still selected. A line the
+binary prints on stdout is from one older than the plugin: the script acts on none, and
+refuses it with the stale-binary message.
+
+A branch name cannot contain a space, so the filter text `my branch` is refused with a
+note on `alt-↵`.
+
+### `cockpit-tui files`
+
+The file browser behind the cockpit table's `o`, the menu's Browse folder row and a tap on the
+pane-border path, built on the shared picker (`pick.rs`) and `files.rs`.
+`scripts/tmux-open-path --folder` opens it in a popup on the pane's folder and
+acts on the one line it prints. The binary never mutates.
+
+| key | does |
+|---|---|
+| type | filters the folder (case-insensitive substring) |
+| `↵` | on a folder, goes into it and clears the filter. On a file, prints `view <path>` (the viewer) |
+| `alt-e` | on a file, prints `open <path>` (the editor). On a folder, nothing |
+| `←`, `⌫` on an empty filter | goes up, landing on the folder it left, and stops at `/` |
+| `.` on an empty filter | shows or hides dotfiles. Elsewhere it is a letter of the filter |
+| `alt-i` | shows or hides what `.gitignore`, `.ignore` and git's global excludes hide (the `ignore` crate, one level). Shown entries are dim, and `.git` is never listed |
+| `alt-c` | prints `copy <path>` for the row, a folder included |
+| `alt-a` | on a file, prints `add <path>`: the pane's prompt basket ([The prompt basket](../panel.md#the-prompt-basket)). On a folder, a `✕` note and nothing |
+| `esc` `^C` | cancels, prints nothing, exit 1 |
+
+Folders come first, then names without regard to case. A symlink to a folder is a
+folder, a broken one a file. A folder over 20000 entries lists the first 20000 and
+says so in the header. The path printed is the folder as `realpath` sees it joined to
+the row's own bytes, so a name that is not UTF-8 still prints exactly. A name with a
+newline cannot ride one line: `↵`, `alt-c` and `alt-a` give a `✕` note and print nothing.
+Exit 2 is a bad argument, a folder that cannot be read or no terminal.
+
+On a touch client the script opens a file in a terminal editor window instead of
+VS Code. See [pickers-and-menus.md](../pickers-and-menus.md#the-path-picker).
+
+`cockpit-tui files <dir> --select <name>` starts on the entry `name` of the
+folder: the dotfiles on when it is a dotfile, the ignored entries on when the
+ignore files hide it, the first row when the folder does not hold it. The name is
+one entry, never a path: an empty name, a `/` or a control character is exit 2.
+The script passes it when the viewer it opened closes with nothing printed, and
+runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `q` hint and help
+say `back` instead of `close`.
+
+The browser keeps its state across a view and back. `--hidden` turns the
+dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the
+filter in, and the selection stays on `--select`'s entry when the filter shows it.
+Each flag comes at most once, in any order after the folder. The filter is one
+line of up to 200 characters with no control, bidi, line separator or paragraph
+separator character, else exit 2 naming `--filter`. With
+`COCKPIT_FILES_STATE=1` the browser prints a second line
+after its answer, `state <dotfiles 0|1> <ignored 0|1> <filter>`, and leaves out a
+filter the flag would refuse. Without the variable the answer stays one line.
+`tmux-open-path`'s browse loop sets the variable, turns the state line back into
+the flags when it reopens the browser, and drops a filter with a control, bidi,
+line separator or paragraph separator character or over 200 characters, counted
+as characters in any locale.
+A second line that is not a state line is
+refused with the answer. A binary that refuses the flags reopens the folder
+fresh, as one without `--select` does.
 
 ## Agent listing
 
@@ -224,3 +349,48 @@ set. The text is escaped as `layout::restore::escaped` escapes it: each characte
 `pick::breaks_line` names is written as `escape_debug` writes it (`\n`, `\r`, `\u{2028}`), so an
 event stays one line whatever a path or a reason holds. Past `LOG_CAP`, 1 MiB, the file moves to
 its name with `.1` added, and one generation is kept.
+
+## The agent-event line, v2
+
+An agent's adapter hands these lines to `scripts/cockpit-event` on stdin, and [What the core does
+with each kind](states.md#what-the-core-does-with-each-kind) says what each kind does. The
+schema is `contracts/agent-event.schema.json`.
+
+One JSON object per line, with these fields and no other:
+
+| field | required | shape |
+|-------|----------|-------|
+| `schema_version` | yes | the integer `2` |
+| `agent` | yes | `^[a-z][a-z0-9-]{1,23}$`, the adapter's fixed name: 2 to 24 characters, a trailing `-` allowed |
+| `kind` | yes | `turn.start`, `turn.end`, `tool.start`, `tool.end`, `input.needed`, `input.ended` or `session.end` |
+| `pane` | yes | the tmux pane id, `^%[0-9]{1,10}$` |
+| `session` | yes | the agent's session id, 16 to 64 lowercase hex |
+| `at` | yes | UTC, `2026-11-18T09:31:05Z`, an optional fraction |
+| `outcome` | on `turn.end` only | `answer`, `aborted`, `refusal` or `error` |
+| `failed` | optional, on `tool.end` only | `true` or `false` |
+
+- `outcome` is required on `turn.end` and refused on every other kind.
+- `failed` is refused on every kind but `tool.end`. It is information only: no
+  state reads it, and a `tool.end` is `running` whether `failed` is
+  true, false or absent. It is kept for a reader that logs or shows events.
+- Any other key is refused (`additionalProperties: false`), so a line cannot
+  carry an answer, a prompt, a tool's input or a path. `agent` is the one field
+  that holds a word, at most 24 characters: the adapter's fixed name, a constant
+  in that adapter's code, never derived from a session, project, path or user
+  input.
+- Ids are opaque lowercase hex. An adapter strips separators: a UUID such as
+  Claude's session id becomes its 32 hex digits.
+- Kinds are `noun.verb`, lower case, one dot.
+- A change to any field bumps `schema_version`, by the rule in
+  `contracts/README.md`.
+
+Subagent kinds are left out: a subagent's start can be missing while its
+end arrives, and the subagent log already comes from the settings hooks. A
+`session.start` is left out too: it fires once per load, never after `/clear`.
+
+`scripts/cockpit-event` checks each line against the schema's rules in bash (the closed
+key set, `schema_version`, every pattern and enum, `outcome` on `turn.end` alone and `failed`
+on `tool.end` alone). A line that fails writes nothing. A line holds at most 4095 bytes before
+its newline: one of 4096 bytes or more fills the read and is refused whole, and what follows the
+cut up to the newline is dropped, never read as a line of its own. A string with a backslash
+escape is refused, since no value the schema allows needs one.

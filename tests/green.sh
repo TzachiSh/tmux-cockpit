@@ -42,14 +42,13 @@ tracked() {
     # tests/.par.* or tests/.cache, which only exist mid-run.
     local f
     # tui/ too, since the suite runs the binary built from it (#199). And every
-    # other file a block reads by path: docs/tui.md, docs/board.md, docs/panel.md,
+    # other file a block reads by path: docs/board.md, docs/panel.md,
     # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
     # docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
     # docs/contributing/panel-evals.md, docs/contributing/tui-code.md,
     # the Makefile, all of tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig:
-    # the #1173 block
-    # reads gate.sh and its helpers. The #1420 block reads the marketplace and the mod's
-    # plugin.json, the #1423 block its tsconfig.json.
+    # the #1173 block reads gate.sh and its helpers. The #1420 block reads the marketplace and
+    # the mod's plugin.json, the #1423 block its tsconfig.json.
     # The msg unit tests read the agent-message schema (#1575), and the hook trace rows read the
     # trace-line schema and its examples (#2119). The release-notes
     # block runs .github/release-notes.sh, and the make tui-version block copies .gitignore.
@@ -60,7 +59,7 @@ tracked() {
     # examples/full.tmux.conf has the line docs/reference/options.md gives (#1814).
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore dist-workspace.toml \
-               docs/tui.md docs/board.md docs/panel.md docs/layouts.md \
+               docs/board.md docs/panel.md docs/layouts.md \
                docs/reference/options.md docs/reference/cli.md docs/reference/states.md \
                docs/install.md docs/troubleshooting.md docs/how-it-works.md \
                docs/accounts.md docs/contributing/panel-evals.md docs/contributing/tui-code.md \

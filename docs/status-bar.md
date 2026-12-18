@@ -50,7 +50,7 @@ The layout is the same on every device. A touch client
 ## Options
 
 Set these before the plugin's `run-shell` line. `@cockpit_statusbar` and
-`@cockpit_menu_key` are read when the plugin loads; `@cockpit_touch` and
+`@cockpit_menu_key` are read when the plugin loads. `@cockpit_touch` and
 `@cockpit_icons` are read on every redraw, so a change shows at once.
 
 | option | values |
@@ -58,7 +58,7 @@ Set these before the plugin's `run-shell` line. `@cockpit_statusbar` and
 | `@cockpit_statusbar` | `off` leaves your status line and borders alone |
 | `@cockpit_touch` | `on`, `off`, or unset (auto: under 100 columns) |
 | `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. The state glyphs are the same in every tier: the shape carries the state |
-| `@cockpit_menu_key` | the menu's key, `a` by default; `off` binds none |
+| `@cockpit_menu_key` | the menu's key, `a` by default. `off` binds none |
 
 ## Colours
 
@@ -204,11 +204,11 @@ A pane given a name with the menu's Name this pane (`@cockpit_role`)
 shows it before the title, `name · title`, on its window's tab while it is the
 window's active pane and on its border, a shell's pane too. The name never takes
 the title's place, and the two are cut together. The tab and the border read it
-as a tmux format, which also reads a window's or the server's `@cockpit_role`;
-cockpit sets neither.
+as a tmux format, which also reads a window's or the server's `@cockpit_role`.
+Cockpit sets neither.
 
 The tab is drawn **inside tmux**, so it works regardless of the outer
-terminal. `examples/full.tmux.conf` ships with `set-titles off`: an agent
+terminal. `examples/full.tmux.conf` ships with `set-titles off`. An agent
 retitles constantly, and forwarding each change out as an OSC title sequence
 (they do not coalesce like cell redraws: measured 609 titles, 27KB/3s under a
 storm) stalls Windows Terminal's draw loop until its tmux client freezes. The

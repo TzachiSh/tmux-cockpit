@@ -2,7 +2,7 @@
 
 This page is what to do when the board or the panel misbehaves, and the limits of the hooks,
 the states and tmux itself that are still open: each entry names a symptom and its cause, and
-the fix where there is one.
+the fix where there is one. The one tip among them is "Screenshots and benchmarks".
 Start with `install.sh --check`, the doctor: [docs/install.md](install.md#the-doctor) lists
 what it checks and what each of its lines means.
 

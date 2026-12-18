@@ -1,7 +1,7 @@
-//! #2372: a tick whose list-panes gives no answer in TMUX_WAIT ends that tick, not the poller. It
-//! writes no E_PANES, and the poller goes on to the interval read that follows a tick it lives
-//! through. Here through --once and a stand-in tmux that logs each call and holds list-panes past
-//! the wait. Its own test binary: COCKPIT_TMUX is process-wide.
+//! #2372: a tick whose list-panes gives no answer in TMUX_WAIT ends that tick, not the poller: it
+//! writes no E_PANES. The tick reads its interval first (#2377), so the start's interval read and
+//! the tick's both come before its list-panes. Here through --once and a stand-in tmux that logs
+//! each call and holds list-panes past the wait. Its own test binary: COCKPIT_TMUX is process-wide.
 mod fake;
 
 use cockpit_tui::poll::poll_main;
@@ -31,8 +31,12 @@ fn a_list_panes_with_no_answer_ends_the_tick_not_the_poller() {
     drop(held);
     let rc = poll_main(&["--once".into()]);
     let calls = std::fs::read_to_string(s.join("calls")).unwrap_or_default();
-    let (_, after) = calls.split_once("list-panes").unwrap_or_default();
+    let (before, _) = calls.split_once("list-panes").unwrap_or_default();
     assert_eq!(rc, 0);
     assert!(!calls.contains("tmux gave the poller no panes"), "{calls}");
-    assert!(after.contains("@cockpit_bg_poll"), "no interval read after the tick: {calls}");
+    assert_eq!(
+        before.matches("@cockpit_bg_poll").count(),
+        2,
+        "not the start's and the tick's interval reads first: {calls}"
+    );
 }

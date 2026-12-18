@@ -299,7 +299,7 @@ if [ "$check" -eq 1 ]; then
                 # tmux joins a trailing backslash before expanding.
                 case "$l" in *\\) acc="$acc${l%\\}"; continue ;; esac
                 l="$acc$l"; acc=''
-                # Nothing rewrites #{agent_*} any more: it prints as text.
+                # Nothing rewrites #{agent_*}: it prints as text.
                 case "${l#"${l%%[![:space:]]*}"}" in '#'*) ;; *'#{agent_'*) tok=$((tok + 1)) ;; esac
                 case "$l" in
                     set*\ pane-border-format\ *|set*\ window-status-format\ *|\
@@ -992,7 +992,7 @@ else
         printf '\n%s line %s names cockpit; run install.sh --check\n' \
                "$cockpit_mention_file" "$cockpit_mention_n" >&2
     elif [ "$wst" -ne 0 ]; then
-        printf '\nAdd this to %s, AFTER every option using an #{agent_*} token:\n  %s\n' \
+        printf '\nAdd this to %s, after the @cockpit_* options you set:\n  %s\n' \
                "$conf" "$(cockpit_conf_line "$DIR")" >&2
     fi
 fi

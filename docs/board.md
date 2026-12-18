@@ -36,8 +36,10 @@ draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
 turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
-Options: [docs/reference/options.md](reference/options.md). The other screens:
-[docs/tui.md](tui.md). The engineering rules:
+Options: [docs/reference/options.md](reference/options.md). The panel's screens:
+[docs/panel.md](panel.md). `tm`, layout saves and resume: [docs/layouts.md](layouts.md).
+The list picker: [docs/pickers-and-menus.md](pickers-and-menus.md#the-list-picker).
+The engineering rules:
 [docs/contributing/tui-code.md](contributing/tui-code.md).
 The board's states: [docs/reference/states.md](reference/states.md#states).
 
@@ -119,8 +121,9 @@ the first row. Folding the selected agent's group moves the selection to the
 header, unless the agent is `▲` or `✕` and stays on screen.
 
 **Digits and scrolling.** `1`-`9` are the first nine agent rows on screen,
-renumbered as the list scrolls. A header takes no digit. When the list does
-not fit, its frame's title says `N-M of T`, counted in rows.
+renumbered as the list scrolls, a screenful at each `[` `]` `PgUp` `PgDn`. A
+header takes no digit. When the list does not fit, its frame's title says
+`N-M of T`, counted in rows.
 
 **Find.** `/` opens a field at the top of the list, above a rule, and the list
 narrows as you type. Find reads each agent's session, window index, window

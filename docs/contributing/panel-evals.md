@@ -256,8 +256,8 @@ Held-out write cases (the Explain ones have their own two files, above) live in
 `tui/evals/panel/holdout-blind.txt`, not in the cases file every tuning session
 reads. Its readers are the owner, the orchestrator,
 the re-verify and blindness reviewers, and the lane that commits cases to it. A
-tuning session must not open it, and its header says so. The older held-out
-cases moved there from the cases file, each block byte
+tuning session must not open it, and its header says so. The held-out cases
+written into the cases file, beside its tune cases, moved there, each block byte
 for byte, so the cases file holds tune cases only. The cases file,
 `explore.txt` and any `--cases` file but the held-out file are the loud files.
 A loud file refuses a case whose `holdout:` is anything but `no`, with an

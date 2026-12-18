@@ -38,7 +38,7 @@ This page is for adding a CLI agent to cockpit, and says who owns each path an a
 | `tui/src/panestate.rs` | the requests' guards and bodies, `interrupted` included | the core |
 | `tests/adapters/fake/` | a test-only second adapter | the core |
 | `mods/cockpit-events/` | the Claude mod adapter and its contract tests | the Claude adapter |
-| `docs/events.md`, `docs/contributing/adding-an-agent.md` | the line format, and this page | the core |
+| [The agent-event line, v2](../reference/cli.md#the-agent-event-line-v2), [What the core does with each kind](../reference/states.md#what-the-core-does-with-each-kind), `docs/contributing/adding-an-agent.md` | the line format, what the core does with each kind, and this page | the core |
 
 An adapter codes against the merged schema and never edits it. A change goes to
 the core's owner as a request.
