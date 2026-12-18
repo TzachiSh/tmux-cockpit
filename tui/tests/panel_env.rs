@@ -1466,3 +1466,52 @@ fn with_no_cache_folder_nothing_is_seen_and_no_mark_is_written() {
     assert_eq!(std::fs::read_dir(&store).unwrap().count(), 1, "another file in the seen folder");
     assert_eq!(std::fs::read(store.join(&key)).unwrap(), mark, "the mark was replaced");
 }
+
+/// #2459: under a parent that ignores SIGCHLD, every wait fails with ECHILD (waitpid(2)). The repo
+/// block's filter-config read is then not known, so the block runs no git that could start the
+/// repo's own filter, and says why. The test runs again as its own child with SIGCHLD ignored,
+/// which no other test in this process sees.
+#[test]
+fn a_repo_block_whose_config_wait_fails_runs_no_filter_and_says_why() {
+    use std::os::unix::process::CommandExt;
+    let e = Env::new("unwaited", &[]);
+    let r = e.dir.join("r");
+    git_init(&r);
+    std::fs::write(r.join("f"), "one\n").unwrap();
+    setup_git(&r, &["add", "f"]);
+    setup_git(&r, &["commit", "-q", "-m", "one"]);
+    let marker = e.dir.join("filter-ran");
+    let clean = format!("touch '{}'; cat", marker.display());
+    setup_git(&r, &["config", "filter.mark.clean", &clean]);
+    std::fs::write(r.join(".gitattributes"), "f filter=mark\n").unwrap();
+    std::fs::write(r.join("f"), "two\n").unwrap();
+    let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", "unwaited_repo_block_child", "--test-threads=1", "--nocapture"])
+        .env("UNWAITED_REPO_DIR", &r)
+        .stdin(std::process::Stdio::null());
+    // SAFETY: signal is async-signal-safe and takes no handler here.
+    unsafe {
+        c.pre_exec(|| {
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            Ok(())
+        })
+    };
+    let o = c.output().unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "{:?} {out} {err}", o.status);
+    assert!(!marker.exists(), "the repo's clean filter ran: {out} {err}");
+    assert!(out.contains("block=[]"), "{out}");
+    assert!(
+        err.contains("cockpit-tui: repo block: git config could not be waited for: "),
+        "{err}"
+    );
+}
+
+/// The child of the test above: the block of `UNWAITED_REPO_DIR`, on stdout. Run alone it does nothing.
+#[test]
+fn unwaited_repo_block_child() {
+    let Some(dir) = std::env::var_os("UNWAITED_REPO_DIR") else {
+        return;
+    };
+    println!("block=[{}]", repo_state_within(&dir.to_string_lossy(), "", BUDGET));
+}

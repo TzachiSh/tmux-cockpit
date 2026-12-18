@@ -357,14 +357,17 @@ impl Ran {
 /// ([`ended`]). A wait that failed is a call with no exit code, never a timeout (#2459).
 /// Prints nothing.
 pub(crate) fn wait(g: Option<Git>, end: Instant) -> Ran {
-    let Some(g) = g else {
-        return Ran::Failed(None);
-    };
-    match ended(g, end) {
-        Ok((st, b, _)) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
-        Ok((st, _, _)) => Ran::Failed(st.code()),
-        Err(Unended::Late) => Ran::TimedOut,
-        Err(Unended::WaitFailed(_)) => Ran::Failed(None),
+    ran(g.map(|g| ended(g, end)))
+}
+
+/// [`wait`]'s reading of how a call ended, `None` being one that never started.
+fn ran(e: Option<Ended>) -> Ran {
+    match e {
+        None => Ran::Failed(None),
+        Some(Ok((st, b, _))) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Some(Ok((st, _, _))) => Ran::Failed(st.code()),
+        Some(Err(Unended::Late)) => Ran::TimedOut,
+        Some(Err(Unended::WaitFailed(_))) => Ran::Failed(None),
     }
 }
 
@@ -428,13 +431,19 @@ pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> En
     }
 }
 
-/// [`wait`], and a timeout logged with `part`, the panel's stderr being tui.log.
+/// [`wait`], and a timeout or a failed wait (#2459) logged with `part`, the panel's stderr
+/// being tui.log.
 fn finish(g: Option<Git>, end: Instant, part: &str) -> Ran {
-    let ran = wait(g, end);
-    if matches!(ran, Ran::TimedOut) {
-        crate::out::err_line(format_args!("cockpit-tui: repo block: git {part} timed out, left out"));
+    let e = g.map(|g| ended(g, end));
+    match &e {
+        Some(Err(Unended::Late)) => crate::out::err_line(format_args!("cockpit-tui: repo block: git {part} timed out, left out")),
+        Some(Err(Unended::WaitFailed(w))) => {
+            let why = unwaited(&format!("git {part}"), w);
+            crate::out::err_line(format_args!("cockpit-tui: repo block: {why}, left out"));
+        }
+        _ => {}
     }
-    ran
+    ran(e)
 }
 
 /// The work tree of the repo `dir` is in, under [`spawn_git`]'s flags, or `None`
@@ -492,7 +501,8 @@ fn section(b: &mut String, head: &str, lines: &[&str], cap: usize) {
 /// [`REPO_BUDGET`]).
 ///
 /// "" when `dir` is not in a work tree, when the root or the filter config is
-/// not read in time, when a filter name holds `=` ([`filter_flags`] gives None,
+/// not read in time or its read fails any other way than git config's "no match" (#2459),
+/// when a filter name holds `=` ([`filter_flags`] gives None,
 /// so no git that could run a filter is started), and when status fails.
 /// A late status shows as `status: timed out`. A log or diff stat that is late
 /// or fails (a repo with no commits yet has neither) is left out. A path scan
@@ -517,11 +527,12 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
         &[],
         &["rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir"],
     );
-    // `git config` exits 1 when nothing matches, so only a timeout fails here.
+    // `git config` exits 1 when nothing matches: no filters. Any other end, a timeout, a
+    // signal or a failed wait, leaves the filters unknown, so no git that could run one starts.
     let cfg = match finish(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
         Ran::Ok(s) => s,
-        Ran::Failed(_) => String::new(),
-        Ran::TimedOut => return,
+        Ran::Failed(Some(1)) => String::new(),
+        Ran::Failed(_) | Ran::TimedOut => return,
     };
     let Some(mut filters) = filter_flags(&cfg) else {
         return;

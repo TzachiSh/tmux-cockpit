@@ -256,7 +256,8 @@ pub(crate) fn probe(p: &str) -> Located {
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
 /// [`UNRESOLVED`], [`GIT_SLOW`], [`GIT_TIMED_OUT`], blank for [`GIT_PENDING`], or `?N new`
-/// when untracked files are all there is. `pm` is `Pane.pm`.
+/// when untracked files are all there is. `pm` is `Pane.pm`. With no loc, a `pm` that is none of
+/// those is why git gave none ([`Located::WaitFailed`], #2459), shown as it is.
 pub fn stat_text(loc: &str, pm: &str) -> String {
     if pm == UNRESOLVED {
         return UNRESOLVED.into();
@@ -271,7 +272,7 @@ pub fn stat_text(loc: &str, pm: &str) -> String {
         return String::new();
     }
     if loc.is_empty() {
-        return "no repo".into();
+        return if pm.is_empty() { "no repo".into() } else { pm.into() };
     }
     if pm.is_empty() || pm == "clean" {
         return if pm.is_empty() { "?".into() } else { pm.into() };
@@ -402,6 +403,15 @@ mod tests {
         assert_eq!(pm_of(Err(NoStat::TimedOut)), GIT_TIMED_OUT);
         assert_eq!(pm_of(Err(NoStat::Failed)), "");
         assert_eq!(pm_of(Ok((1, 0, 0, s("+1 -0")))), "+1 -0");
+    }
+
+    /// #2459: a folder whose rev-parse could not be waited for shows why, not "no repo".
+    #[test]
+    fn a_folder_whose_wait_failed_shows_why() {
+        let why = "git could not be waited for: No child processes (os error 10)";
+        let (loc, pm, root) = Located::WaitFailed(why.into()).facts("clean");
+        assert_eq!((stat_text(&loc, &pm), root), (why.to_string(), String::new()));
+        assert_eq!(Located::WaitFailed(why.into()).repo(), None);
     }
 
     #[test]
