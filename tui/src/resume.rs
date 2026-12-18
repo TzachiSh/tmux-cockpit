@@ -68,7 +68,7 @@ pub(crate) fn live() -> Result<Vec<String>, &'static str> {
 /// names no command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
 /// version-shaped one.
 fn panes() -> Result<String, &'static str> {
-    let out = data::tmux(&["list-panes", "-a", "-F", PANES]).ok_or("tmux is not reachable")?;
+    let out = data::tmux(&["list-panes", "-a", "-F", PANES]).ok_or(data::UNREACHABLE)?;
     data::agents_read()?;
     data::agents_named()?;
     Ok(out)

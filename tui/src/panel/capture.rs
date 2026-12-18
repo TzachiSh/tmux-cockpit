@@ -55,6 +55,10 @@ pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
     );
+    // #2518: one read pass for the rest: the board's facts, is_local and the label each test
+    // the agent list, so a list tmux does not answer costs one call, not one at each. The
+    // panel's open holds a pass around this one, which joins it; a refresh's is its own.
+    let _pass = crate::data::ReadPass::begin();
     // The board's facts come first: the depth asks the shared rule, which needs them (#1359).
     let (work, agent) = crate::data::pane_work(pane, &path);
     // A session's last answer and plan sit further back than a shell's last command.
