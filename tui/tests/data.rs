@@ -205,7 +205,21 @@ impl Drop for Rig {
 
 /// One `list-panes -F` row: 13 `\037` fields, `-` where the option is unset.
 fn row_at(id: &str, wher: &str, cmd: &str, state: &str, sess: &str, pid: &str, path: &str) -> String {
-    [id, wher, "win", cmd, state, "-", "-", sess, path, pid, "-", "-", "@1"].join("\u{1f}")
+    fake::fields_row(&[
+        (Field::Id, id),
+        (Field::Wher, wher),
+        (Field::Name, "win"),
+        (Field::Cmd, cmd),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, sess),
+        (Field::Path, path),
+        (Field::Pid, pid),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+    ])
 }
 
 fn row(id: &str, cmd: &str, state: &str, sess: &str, pid: &str) -> String {
@@ -1541,7 +1555,7 @@ fn cwd_row(cwd: &str, side: bool) -> String {
 /// #452: pane %1 at `/w`, its `@cockpit_dir` `opt`, transcript s1 `body`; its `dir`.
 fn dir_of(r: &Rig, opt: &str, body: &str) -> String {
     r.transcript("s1", body);
-    r.rows(&[format!("{}\u{1f}{opt}", row("%1", "claude", "running", "s1", "100"))]);
+    r.rows(&[set_fields(&row("%1", "claude", "running", "s1", "100"), &[(Field::Dir.i(), opt)])]);
     get(&list_panes().unwrap(), "%1").dir.clone()
 }
 
@@ -1592,7 +1606,7 @@ fn the_transcript_cwd_outlives_a_window_of_rows_without_one() {
     let wt = r.sub("wt");
     assert_eq!(dir_of(&r, "", &cwd_row(&wt, false)), wt);
     append(&r.dir.join(".claude/projects/-w/s1.jsonl"), &turn_output(300));
-    r.rows(&[format!("{}\u{1f}", row("%1", "claude", "running", "s1", "100"))]);
+    r.rows(&[set_fields(&row("%1", "claude", "running", "s1", "100"), &[(Field::Dir.i(), "")])]);
     assert_eq!(get(&list_panes().unwrap(), "%1").dir, wt);
 }
 
@@ -1627,7 +1641,7 @@ fn a_replaced_transcript_keeps_no_cwd_from_the_old_file() {
     let p = r.dir.join(".claude/projects/-w/s1.jsonl");
     std::fs::write(p.with_extension("new"), turn_output(1)).unwrap();
     std::fs::rename(p.with_extension("new"), &p).unwrap();
-    r.rows(&[format!("{}\u{1f}", row("%1", "claude", "running", "s1", "100"))]);
+    r.rows(&[set_fields(&row("%1", "claude", "running", "s1", "100"), &[(Field::Dir.i(), "")])]);
     assert_eq!(get(&list_panes().unwrap(), "%1").dir, "/w");
 }
 
@@ -1647,22 +1661,21 @@ fn answer_row(id: &str) -> String {
 
 /// A pane the Notification hook marked: state `state`, the hook's generic text.
 fn hooked(id: &str, state: &str, sess: &str) -> String {
-    let f = [
-        id,
-        "w:0",
-        "win",
-        "claude",
-        state,
-        "-",
-        "Claude needs your permission",
-        sess,
-        "/w",
-        "100",
-        "-",
-        "-",
-        "@1",
-    ];
-    f.join("\u{1f}")
+    fake::fields_row(&[
+        (Field::Id, id),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "Claude needs your permission"),
+        (Field::Sess, sess),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+    ])
 }
 
 fn q(question: &str, header: &str) -> serde_json::Value {
@@ -2010,8 +2023,8 @@ fn needs_input_from_the_hooks_is_not_overridden() {
 fn a_job_bound_pane_keeps_the_pollers_running_after_an_interrupt() {
     let r = Rig::new("a3job");
     r.transcript("s1", &stopped_turn());
-    // Field::Dir to Field::Job: no @cockpit_dir, subs or transcript, then the job's name
-    r.rows(&[hooked("%1", "running", "s1") + "\u{1f}\u{1f}\u{1f}\u{1f}alpha"]);
+    // no @cockpit_dir, subs or transcript, then the job's name in Field::Job
+    r.rows(&[set_fields(&hooked("%1", "running", "s1"), &[(Field::Job.i(), "alpha")])]);
     let p = get(&list_panes().unwrap(), "%1").clone();
     assert_eq!((p.job.as_str(), p.state.as_str()), ("alpha", "running"));
 }
@@ -2077,7 +2090,7 @@ fn the_bound_job_name_is_read_cleaned_and_absent_is_none() {
     let base = row("%1", "claude", "running", "-", "100");
     let job = "night\u{202e}ly\u{1b}[31m sweep";
     r.rows(&[
-        format!("{base}\u{1f}\u{1f}\u{1f}\u{1f}{job}"),
+        set_fields(&base, &[(Field::Job.i(), job)]),
         row("%2", "claude", "running", "-", "101"),
     ]);
     let ps = list_panes().unwrap();
@@ -2094,7 +2107,7 @@ fn the_bound_job_name_is_read_cleaned_and_absent_is_none() {
 /// `job_sess` the job's session the poller recorded, @cockpit_job_session (Field::JobSess).
 fn bound_row(state: &str, sess: &str, job_sess: &str) -> String {
     let base = row("%1", "claude", state, sess, "100");
-    format!("{base}\u{1f}\u{1f}\u{1f}\u{1f}alpha\u{1f}\u{1f}{job_sess}")
+    set_fields(&base, &[(Field::Job.i(), "alpha"), (Field::JobSess.i(), job_sess)])
 }
 
 /// #448: a bound viewer's job transcript, under the job's own project dir, says it
@@ -2232,16 +2245,8 @@ fn the_board_and_info_agree_on_the_asked_prompt() {
 #[test]
 fn the_label_is_the_name_the_tab_shows_else_the_window() {
     let r = Rig::new("folder");
-    let base = |id: &str, title: &str| {
-        let mut f: Vec<String> = row(id, "claude", "running", "-", "100").split('\u{1f}').map(String::from).collect();
-        f[Field::Title.i()] = title.into();
-        f.extend(["", "", "", ""].map(String::from));
-        f
-    };
-    let with = |mut f: Vec<String>, name: &str| {
-        f.push(name.into());
-        f.join("\u{1f}")
-    };
+    let base = |id: &str, title: &str| set_fields(&row(id, "claude", "running", "-", "100"), &[(Field::Title.i(), title)]);
+    let with = |f: String, name: &str| set_fields(&f, &[(Field::AgentName.i(), name)]);
     r.rows(&[with(base("%1", "-"), "fix-2116-labels"), with(base("%3", "fix it"), "")]);
     let ps = list_panes().unwrap();
     let labels: Vec<&str> = ["%1", "%3"].iter().map(|id| get(&ps, id).label()).collect();
@@ -3273,19 +3278,27 @@ fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
 /// A running claude's FIELDS row to Field::AgentName: its `@cockpit_title` `title`, which is its
 /// name too, Field::AgentName, as the plugin's format gives it (#2116).
 fn titled_row(id: &str, wher: &str, pid: &str, title: &str) -> String {
-    let mut f = vec![id, wher, "win", "claude", "running", title, "-", "-", "/w", pid, "-", "-", "@1"];
-    f.resize(17, "");
-    f.push(title);
-    f.join("\u{1f}")
+    fake::fields_row(&[
+        (Field::Id, id),
+        (Field::Wher, wher),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "running"),
+        (Field::Title, title),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, pid),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::AgentName, title),
+    ])
 }
 
 /// [`titled_row`] and its `@cockpit_role`, Field::Role, `role`.
 fn named_row(id: &str, wher: &str, pid: &str, title: &str, role: &str) -> String {
-    let row = titled_row(id, wher, pid, title);
-    let mut f: Vec<&str> = row.split('\u{1f}').collect();
-    f.resize(20, "");
-    f.push(role);
-    f.join("\u{1f}")
+    set_fields(&titled_row(id, wher, pid, title), &[(Field::Role.i(), role)])
 }
 
 /// `ps` drawn `w` by `h`: the tiles, or the list with `sel` selected and its pane. Each row
