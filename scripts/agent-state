@@ -133,9 +133,10 @@ lib_fault() {
 # agent-view worker, which has no pane, reaches the dispatcher too: its start and its prompt wake
 # the board's poller through the wake plugin (#2112, #2255). The hook asks the launch gate itself
 # (#1992). Its pane argument, session's alone, is refused on stderr before any hook runs when it
-# is no %N id: -t prefix-matches session names, and the hook would take it for a call out of a pane
-# (#2112). A sub verb, pre-tool, post-tool, needs-input, error and notify ignore a second argument
-# and keep the hook's own TMUX_PANE. Always exit 0.
+# is no pane id (lib/pane.sh's is_pane, so %1x too): -t prefix-matches session names, and the hook
+# would take it for a call out of a pane (#2112, #2521). A sub verb, pre-tool, post-tool,
+# needs-input, error and notify ignore a second argument and keep the hook's own TMUX_PANE. Always
+# exit 0.
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error|notify)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
@@ -145,10 +146,12 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     [ "$1" != post-tool ] || lost="the pane's state, the subagent log and the session's file list are unchanged"
     if [ "$1" = session ]; then
         lost="it saved no session id and wrote no state"
+        # shellcheck source=lib/pane.sh
+        . "${d%/*}/lib/pane.sh" 2>/dev/null || { lib_fault pane.sh "$lost"; exit 0; }
         case ${2:-} in
             '') ;;
-            %[0-9]*) hp=$2 ;;
-            *) printf 'agent-state %s: %s is no pane id, so %s\n' "$1" "$2" "$lost" >&2; exit 0 ;;
+            *) is_pane "$2" || { pane_refusal "agent-state $1" "$2" "$lost" >&2; exit 0; }
+               hp=$2 ;;
         esac
     fi
     # shellcheck source=lib/tui.sh

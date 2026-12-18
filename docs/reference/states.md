@@ -105,10 +105,11 @@ same way (#2055). A `Stop` with no pane says it on stderr instead, as below, whi
 cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing, and one that cannot load
 `lib/tui.sh` hands over no queued review. The ◆ is not review-gate's to leave: `sub-reconcile`'s
 hook keeps it, whatever review-gate loads.
-`agent-context` says it for `lib/hook.sh` and `lib/tui.sh`, and then draws no status line. The
-text goes to the client, never to stdout, which is the hook's JSON or the status line. Until the
-install is fixed, each fault comes back: `review-gate`'s on each `Stop` and `agent-context`'s on
-each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.
+`agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and `lib/pane.sh`, and then draws no
+status line. The text goes to the client, never to stdout, which is the hook's JSON or the status
+line. Until the install is fixed, each fault comes back: `review-gate`'s on each `Stop` and
+`agent-context`'s on each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays
+unsaid.
 A `Stop` with no pane that cannot load `lib/xdg.sh` or `lib/hook.sh` has no client to show it
 on. That is an agent-view worker's `Stop`, one run under tmux from no pane, or one outside tmux
 (#2255). It writes one line to stderr and exits 1, with or without `lib/fmt.sh`. Claude Code
@@ -1128,9 +1129,11 @@ other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
 (`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
-reading is kept (#2358). Of those values only one that starts with `%` and a digit, such as
-`%1x`, reaches `acct-note`: agent-context's own check ends the run on the rest. agent-context
-drops the verb's exit and prints its status line as before.
+reading is kept (#2358). No such value reaches `acct-note` from agent-context: an unset or empty
+`TMUX_PANE` draws no line, and any other value that `lib/pane.sh`'s `is_pane` refuses, `%1x`
+too, is said once on the client through `hook_fault`
+(`agent-context: <value> is no pane id, so ...`), writes nothing on tmux and still draws the line
+(#2521). agent-context drops the verb's exit and prints its status line as before.
 
 The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
 has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process
@@ -1146,7 +1149,8 @@ state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-st
 through `hook_run` with the pane in `TMUX_PANE`. It calls it before its pane checks, as the
 `sub-*` verbs, so it runs out of a pane too, as in an agent-view worker, whose start and prompt
 then wake the poller (#2112, see [Agent view and background jobs](#agent-view-and-background-jobs)).
-A pane argument that is no `%N` id is refused: one line on stderr, exit 0, and no hook runs.
+A pane argument that is no pane id (`%` then digits only, `lib/pane.sh`'s `is_pane`, so `%1x`
+too) is refused: one line on stderr, exit 0, and no hook runs (#2521).
 The hook types the payload by its
 `hook_event_name`. One that names no event, or an event other than these three, is the verb's
 error: it writes nothing, and `hook_run` shows the fault on the client (#2112). The dispatcher
