@@ -35,7 +35,8 @@ popup.
 
 `@cockpit_board_wake` is how the state hooks wake the board: after a
 transition `agent-state` runs it with `run-shell -C`, in the tmux call it
-already makes, and each board pulls its next tick forward. See "Push wakeups" in [tui.md](../tui.md#push-wakeups).
+already makes, and each board pulls its next tick forward. See "Push wakeups" in
+[tui-code.md](../contributing/tui-code.md#push-wakeups).
 
 Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@panestate_msg`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_title`,

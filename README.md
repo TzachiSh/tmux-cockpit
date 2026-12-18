@@ -98,7 +98,8 @@ reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
 - [docs/board.md](docs/board.md): using the board, its keys, its tiles and its info screen
 - [docs/panel.md](docs/panel.md): using the panel and the file viewer
-- [docs/tui.md](docs/tui.md): cockpit-tui's other screens and contracts
+- [docs/tui.md](docs/tui.md): cockpit-tui's other screens, the `branch` and
+  `files` commands and the agents cache
 - [docs/review.md](docs/review.md): the review `r` opens from the board
 - [docs/pickers-and-menus.md](docs/pickers-and-menus.md): Ctrl+double-click a path, the branch popup
   and the folder browser, the menu and moving windows
@@ -109,6 +110,8 @@ reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/contributing/adding-an-agent.md](docs/contributing/adding-an-agent.md): adding a CLI agent
 - [docs/contributing/panel-evals.md](docs/contributing/panel-evals.md): the panel's prompts and its
   eval rig
+- [docs/contributing/tui-code.md](docs/contributing/tui-code.md): the rules cockpit-tui's code
+  keeps and the contracts between its modules
 - [docs/ask.md](docs/ask.md): answering an agent's question from the board
 - [docs/mod.md](docs/mod.md): the Claude mod that reports a turn ended by Esc
 - [docs/events.md](docs/events.md): the agent-event line
