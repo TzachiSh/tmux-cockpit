@@ -939,18 +939,21 @@ however slow the repo, so a slow repo whose agent flips every few seconds still
 scans back to back.
 
 Each tmux call waits at most 2 s (`TMUX_WAIT`, #2364), and a read makes at most
-T + 2 of them, T the tiles with rows on screen: one list-panes, then the
-previews' batch, and when tmux stops the batch at a gone pane or its answer
-does not split, at most one more call a tile (#2369). So a read's tmux calls
-take at most (T + 2) × 2 s, and it waits for no git scan (#2363). The list view
-captures one pane, so its bound is 2 × 2 s. A one-shot read (`--json`, `--rows`,
-`info`) waits up to 1 s more for its git scans. A tmux that stops answering
-costs at most 2 × 2 s: a list-panes past its wait fails the read before any
-preview, and the first preview call past its wait ends the previews. The board
-shows "tmux is not answering" once a read has taken 3 s, so a slow tmux can show
-it while a read is still running. Not counted: `@cockpit_agents_glob`,
-`@cockpit_warn_5h` and `@cockpit_warn_7d` are read at each use until a read of
-each answers, so while tmux does not answer them each use adds up to 2 s.
+T + 5 of them, T the tiles with rows on screen: one list-panes, one read each of
+`@cockpit_agents_glob`, `@cockpit_warn_5h` and `@cockpit_warn_7d` until tmux
+answers it, then the previews' batch, and when tmux stops the batch at a gone
+pane or its answer does not split, at most one more call a tile (#2369). Each of
+those three options is read at most once a read: one that gets no answer stays
+unanswered for the rest of that read, and the next read asks again (#2371). Once
+answered, an option is kept and never read again. So a read's tmux calls take at
+most (T + 5) × 2 s, and it waits for no git scan (#2363). The list view captures
+one pane, so its bound is 5 × 2 s. A one-shot read (`--json`, `--rows`, `info`)
+waits up to 1 s more for its git scans. A tmux that stops answering costs at most
+5 × 2 s: a list-panes past its wait fails the read before any option or preview,
+and after a list-panes that answers, each option's read past its wait ends that
+option's reads for the read, and the first preview call past its wait ends the
+previews. The board shows "tmux is not answering" once a read has taken 3 s, so a
+slow tmux can show it while a read is still running.
 
 **Where the facts come from.** `data/fleet.rs`, on a thread of its own that the
 fetch starts. One scan per distinct folder however many panes share it, at most
