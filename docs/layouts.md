@@ -698,9 +698,22 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   Claude Code, and one that is no session id names no session.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now. Not live, it is added at its saved index, or at the
-  first free one above when another window holds it. **A window tmux names** matches the live
-  window at its index, never one this restore adds. A live window matches one saved window at
-  most, a name first.
+  first free one above when another window holds it.
+- **A window tmux names whose Claude panes saved a session id** matches the live window of its
+  session that runs one of those conversations, wherever its index is now: with
+  `renumber-windows` on, closing a window moves every later one down (#2453). One of its
+  conversations is enough, and the others are `no claude <id8> in it`. When they run in two live
+  windows, which one it is cannot be told: its panes fail, saying so, and no window is made.
+- **A window tmux names whose conversations no live window runs** had its Claude Code exit. It
+  is the live window at its saved index when no Claude Code runs in that one, and its panes are
+  `no claude <id8> in it`. When another Claude Code runs there, with a session id or none yet,
+  that window is another one, and this one is added. So is one whose conversation runs in a live
+  window another saved window matched, as a pane joined to it: its Claude Code did not exit.
+- **A window tmux names with no saved session id**, as one with no Claude pane or with a Claude
+  saved with session `null` or a value that is no session id, matches the live window at its
+  index, never one this restore adds.
+- **A live window** matches one saved window at most: a name first, then a conversation, then
+  an index.
 - **A held index** is named in the added window's note, `add at 4: index 3 held by "build"`,
   unless no pane of that window is made: its note is then `fails: no pane to restore`. When the
   holder is a window of the save and not a live one, the note adds `, a window of this save`,
