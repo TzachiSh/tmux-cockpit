@@ -107,6 +107,8 @@ reach the bar. When something looks wrong, run `install.sh --check`.
   over Remote-SSH and Coder
 - [docs/contributing/testing.md](docs/contributing/testing.md): running the tests
 - [docs/contributing/adding-an-agent.md](docs/contributing/adding-an-agent.md): adding a CLI agent
+- [docs/contributing/panel-evals.md](docs/contributing/panel-evals.md): the panel's prompts and its
+  eval rig
 - [docs/ask.md](docs/ask.md): answering an agent's question from the board
 - [docs/mod.md](docs/mod.md): the Claude mod that reports a turn ended by Esc
 - [docs/events.md](docs/events.md): the agent-event line

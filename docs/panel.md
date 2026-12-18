@@ -119,7 +119,8 @@ and says `sent N chars to the clipboard`. Inside tmux that needs
 `set -g set-clipboard on`. The default, `external`, drops it.
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
-rig, the picker and the engineering rules are in [docs/tui.md](tui.md), the board's states in
+rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker and the
+engineering rules in [docs/tui.md](tui.md), the board's states in
 [docs/reference/states.md](reference/states.md#states).
 
 ## On a tablet

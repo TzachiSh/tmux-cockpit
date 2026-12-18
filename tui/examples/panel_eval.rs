@@ -1396,7 +1396,7 @@ fn opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
     if o.show_holdout && o.only.is_none() {
         return Err("--show-holdout needs --only: it reruns a held-out case, never a sweep".into());
     }
-    // one paid call on one case, as the stop rule in docs/tui.md says
+    // one paid call on one case, as the stop rule in docs/contributing/panel-evals.md says
     if o.show_holdout && o.judge {
         return Err("--show-holdout makes one call: --judge adds another".into());
     }
