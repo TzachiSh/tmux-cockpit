@@ -5,7 +5,8 @@
 # a minimal statusline. A nested claude -p's status line, should one run, writes and prints nothing.
 # In an agent-view background worker it writes nothing on tmux (#174) and prints the job marker
 # (lib/job.sh) in its line, which the poller binds the pane that shows the job by (#2255).
-# Bad input is a silent no-op, never an error.
+# Bad input is a silent no-op, never an error, but for a TMUX_PANE that is no pane id: that run
+# says so on the client, writes nothing on tmux and still prints its line (#2521).
 # --pass (#2115): the wrap that install.sh --hooks --wrap-statusline makes runs agent-context first
 # in a pipe, and the user's own status line after it, on agent-context's stdout. Under --pass it
 # copies the payload it read to stdout before any guard can end the run, and prints nothing of its
@@ -37,9 +38,9 @@ read_payload false
 pane="${TMUX_PANE:-}"
 # A worker's run (lib/hook.sh's job_worker): its front end relays its status line to the pane
 # that shows the job (#174). It writes nothing on tmux, and its line carries the job marker when
-# the payload's session_id is SID_RE whole. Any other run is a pane session's, and one with no pane
-# prints nothing at the guard below. Without lib/job.sh or jq a worker prints no marker, and says
-# so nowhere, as it may not touch tmux.
+# the payload's session_id is SID_RE whole. Any other run is a pane session's, and one with no pane,
+# TMUX_PANE unset or empty, prints nothing at the guard below. Without lib/job.sh or jq a worker
+# prints no marker, and says so nowhere, as it may not touch tmux.
 worker="" mark=""
 if job_worker; then
     worker=1
@@ -60,10 +61,13 @@ if [ "$pass" = 1 ]; then
     exec >/dev/null
     [ -z "$worker" ] || exit 0
 fi
-# A worker skips the pane's guard, lib/tui.sh and the launch check below: it writes on no pane.
-[ -n "$worker" ] || case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac   # same guard as agent-state
+# A worker skips the pane's guard, lib/tui.sh, lib/pane.sh and the checks below: it writes on no
+# pane.
+[ -n "$worker" ] || [ -n "$pane" ] || exit 0
 # shellcheck source=lib/tui.sh
 [ -n "$worker" ] || . "${d%/*}/lib/tui.sh" 2>/dev/null || { ctx_fault tui.sh "$nolib"; exit 0; }
+# shellcheck source=lib/pane.sh
+[ -n "$worker" ] || . "${d%/*}/lib/pane.sh" 2>/dev/null || { ctx_fault pane.sh "$nolib"; exit 0; }
 # A claude -p that the pane's claude runs names this pane too, and Claude Code sets
 # CLAUDE_CODE_CHILD_SESSION in a status line command as in a hook. So the status line asks
 # cockpit-tui's launch before it writes on the pane, as agent-state and review-gate do (lib/tui.sh's
@@ -71,6 +75,15 @@ fi
 # does a fault (1), such as a board that is missing, stale or on another hook ABI, which hook_run
 # shows on the client. The payload is read before it, so --pass's copy comes first (#2115).
 [ -n "$worker" ] || hook_run launch < /dev/null || exit 0
+# A TMUX_PANE that is no pane id (lib/pane.sh's is_pane) is never a tmux target here: -t main is
+# session main's active pane (#2358). The run says so once on the client, after the launch check,
+# so a nested claude's says nothing, and then prints its line with no tmux call (#2521).
+nopane=""
+if [ -z "$worker" ] && ! is_pane "$pane"; then
+    nopane=1
+    hook_fault "$(pane_refusal agent-context "$pane" \
+        "the context gauge, the allowance and the title are not written")"
+fi
 
 command -v jq >/dev/null 2>&1 || exit 0
 # The fallback recomputes used_percentage from input tokens, should a version drop it.
@@ -129,6 +142,9 @@ if [ -n "$worker" ]; then
     elif [ -n "$mark" ]; then printf '%s\n' "$mark"; fi
     exit 0
 fi
+# A pane's line: the model and the context figure, none before the payload has a figure.
+ctx_line() { [ -z "$pct" ] || printf '%s · ctx %s%%\n' "${model:-claude}" "$pct"; }
+if [ -n "$nopane" ]; then ctx_line; exit 0; fi
 
 # One tmux call a run. Its display-message prints the allowance the pane holds, a US byte, the
 # title, a US byte, then a 1 that only a whole read prints (#707: tmux 3.7+ cuts a format past
@@ -181,5 +197,5 @@ if [ -n "$rl" ] && [ "$rl_was" != "$rl" ]; then
     # An acct-note that fails is hook_run's to say.
     printf '%s %s\n' "$pane" "$rl" | hook_run acct-note
 fi
-printf '%s · ctx %s%%\n' "${model:-claude}" "$pct"
+ctx_line
 exit 0
