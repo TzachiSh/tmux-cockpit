@@ -180,8 +180,9 @@ const E_CLAIM: &str = "cockpit-tui could not claim the slot for the poller";
 /// The start's read of @cockpit_poll_err failed (#2356): a poller that does not know what the
 /// option holds cannot take its message on, so it does not start.
 const E_HELD: &str = "tmux did not give the poller @cockpit_poll_err";
-/// A tick's list-panes failed ([`TmuxError::Failed`](crate::data::TmuxError::Failed)) or listed no
-/// pane (#2356), and the poller ends ([`tick`]).
+/// A tick's list-panes failed ([`TmuxError::Failed`](crate::data::TmuxError::Failed)), found no tmux
+/// ([`TmuxError::Unreachable`](crate::data::TmuxError::Unreachable)) or listed no pane (#2356), and
+/// the poller ends ([`tick`]).
 const E_PANES: &str = "tmux gave the poller no panes";
 /// The texts that outlive their poller, which the next one takes back once its slot and wake are
 /// made ([`Poller::run`]).

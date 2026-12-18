@@ -553,7 +553,7 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
 fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>, String> {
     let said = w
         .tmux(&["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"])
-        .map_err(|e| format!("tmux did not list its sessions: {}", escaped(&e)))?;
+        .map_err(|e| format!("tmux did not list its sessions: {}", escaped(&e.to_string())))?;
     let live: Vec<(&str, &str)> = said.lines().filter_map(|l| l.split_once('\u{1f}')).collect();
     let found = p.windows.iter().find_map(|win| live.iter().find(|(_, name)| *name == win.session));
     let (Some((id, name)), Some(first)) = (found, p.windows.first()) else {

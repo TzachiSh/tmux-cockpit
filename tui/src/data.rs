@@ -95,14 +95,20 @@ pub fn tmux(args: &[&str]) -> Option<String> {
 }
 
 /// [`tmux`] with tmux's own words when it fails: its stderr, trimmed, for a call that ran and
-/// exited non-zero; "tmux is not reachable" when nothing ran (a spawn failure, a blank
+/// exited non-zero; [`TmuxError::Unreachable`] when nothing ran (a spawn failure, a blank
 /// COCKPIT_TMUX, a call [`refuses`] turns down); [`TmuxError::NoAnswer`] past [`TMUX_WAIT`].
 pub(crate) fn tmux_said(args: &[&str]) -> Result<String, TmuxError> {
     let argv = tmux_argv();
-    if refuses(&argv) {
-        return Err(TmuxError::Failed(UNREACHABLE.into()));
+    said_unless(refuses(&argv), &argv, args)
+}
+
+/// [`tmux_on`] on `argv`, or [`TmuxError::Unreachable`] when [`refuses`] turned it down
+/// (`refused`), so no tmux runs.
+fn said_unless(refused: bool, argv: &[String], args: &[&str]) -> Result<String, TmuxError> {
+    if refused {
+        return Err(TmuxError::Unreachable);
     }
-    tmux_on(&argv, args)
+    tmux_on(argv, args)
 }
 
 /// The global tmux option `name` as [`global_options`] reads it: its value, empty when unset.
@@ -255,6 +261,9 @@ pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
 /// Whether tmux's words say no server runs on the socket: `no server running on <socket>`
 /// when its folder is there, `error connecting to <socket> (No such file or directory)` when
 /// it is not, as after a reboot cleared /tmp (tmux next-3.9). Any other failure is not this.
+/// These words are the only sign: tmux's client prints them and exits 1, as it does for a command
+/// that fails (`client_main`, <https://github.com/tmux/tmux/blob/3.5a/client.c#L291-L299>), and
+/// tmux(1) names no exit status that tells the two apart (#2374).
 pub(crate) fn no_server(said: &str) -> bool {
     said.starts_with("no server running on ") || (said.starts_with("error connecting to ") && said.ends_with("(No such file or directory)"))
 }
@@ -313,7 +322,10 @@ pub(crate) const TMUX_WAIT: Duration = Duration::from_secs(2);
 pub enum TmuxError {
     /// The call ran past [`TMUX_WAIT`] and was killed.
     NoAnswer,
-    /// Any other failure, in its words: [`UNREACHABLE`], tmux's own words, or how it exited.
+    /// No tmux ran: a spawn failure, a blank COCKPIT_TMUX, or a call [`refuses`] turns down
+    /// (#2374). Its Display is [`UNREACHABLE`].
+    Unreachable,
+    /// A tmux that ran and failed, in its words: tmux's own, or how it exited.
     Failed(String),
 }
 
@@ -321,6 +333,7 @@ impl std::fmt::Display for TmuxError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TmuxError::NoAnswer => f.write_str(&no_answer(None)),
+            TmuxError::Unreachable => f.write_str(UNREACHABLE),
             TmuxError::Failed(said) => f.write_str(said),
         }
     }
@@ -338,6 +351,7 @@ impl std::fmt::Display for ReadFail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.err {
             TmuxError::NoAnswer => f.write_str(&no_answer(Some(&self.word))),
+            TmuxError::Unreachable => write!(f, "tmux {} failed: {UNREACHABLE}", self.word),
             TmuxError::Failed(said) => write!(f, "tmux {} failed: {said}", self.word),
         }
     }
@@ -374,7 +388,7 @@ impl From<TmuxError> for String {
 /// #2369) read the stdout of a failed exit too.
 pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
     use crate::panel::capture::{ErrOut, bounded, ended};
-    let no_tmux = || TmuxError::Failed(UNREACHABLE.into());
+    let no_tmux = || TmuxError::Unreachable;
     let Some(prog) = c.first() else { return Err(no_tmux()) };
     let mut cmd = Command::new(prog);
     cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
@@ -519,25 +533,32 @@ thread_local! {
 
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
-/// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`] and
-/// [`one_row`] hold one. A pass begun inside another has a number of its own, and its drop gives
-/// the thread back to the outer pass, not to no pass.
-struct ReadPass {
-    /// the pass the thread was in when this one began, 0 for none
-    outer: u64,
+/// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`],
+/// [`one_row`], the panel's capture and the panel's open hold one. A guard begun while a pass
+/// is open joins that pass, and only the guard that opened it ends it: one pass per outermost
+/// guard (#2518).
+pub(crate) struct ReadPass {
+    /// this guard opened the pass, as none was open at its begin, so its drop ends the pass
+    owner: bool,
 }
 
 impl ReadPass {
-    fn begin() -> ReadPass {
-        let n = PASSES.get() + 1;
-        PASSES.set(n);
-        ReadPass { outer: PASS.replace(n) }
+    pub(crate) fn begin() -> ReadPass {
+        let owner = PASS.get() == 0;
+        if owner {
+            let n = PASSES.get() + 1;
+            PASSES.set(n);
+            PASS.set(n);
+        }
+        ReadPass { owner }
     }
 }
 
 impl Drop for ReadPass {
     fn drop(&mut self) {
-        PASS.set(self.outer);
+        if self.owner {
+            PASS.set(0);
+        }
     }
 }
 
@@ -2253,7 +2274,7 @@ pub struct LayoutPane {
 /// `Err` names the read that failed, or an agent list that is empty ([`agents_named`], #2066):
 /// without the list, a claude with no @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
-    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or("tmux is not reachable")?;
+    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or(UNREACHABLE)?;
     agents_read()?;
     agents_named()?;
     Ok(layout_rows(&out))
@@ -2677,11 +2698,12 @@ pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
 }
 
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's
-/// `row_pane`, in a [`ReadPass`] of its own: its Pane and the fields, or `None` when it is not
-/// there or not an agent's.
+/// `row_pane`, in a [`ReadPass`], its own or the one its caller holds (#2518): its Pane and the
+/// fields, or `None` when it is not there or not an agent's.
 fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
-    // a pass of its own: the agent test asks for the agent list once for the row, and once for
-    // each process of its tree, so an unanswered list would cost a call at each (#2371)
+    // a pass of its own, or the caller's: the agent test asks for the agent list once for the
+    // row, and once for each process of its tree, so an unanswered list would cost a call at
+    // each (#2371)
     let _pass = ReadPass::begin();
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
@@ -3912,7 +3934,7 @@ mod tests {
     /// runs `echo`, not tmux, so it needs no tmux installed and reaches no server.
     #[test]
     fn tmux_on_an_empty_argv_spawns_nothing() {
-        assert_eq!(tmux_on(&[], &["-V"]), Err(TmuxError::Failed("tmux is not reachable".into())));
+        assert_eq!(tmux_on(&[], &["-V"]), Err(TmuxError::Unreachable));
         assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
@@ -4270,16 +4292,21 @@ mod tests {
         assert_eq!(layout_rows(""), (vec![], 0));
     }
 
+    /// #2374: a call that [`refuses`] turned down runs no tmux, and says so by its kind.
+    #[test]
+    fn a_refused_call_is_unreachable_and_runs_nothing() {
+        let echo = ["echo".to_string()];
+        assert_eq!(said_unless(true, &echo, &["-V"]), Err(TmuxError::Unreachable));
+        assert_eq!(said_unless(false, &echo, &["-V"]).as_deref(), Ok("-V\n"));
+    }
+
     #[test]
     fn a_failed_call_keeps_tmuxs_words() {
         let sh = |script: &str| ["sh".to_string(), "-c".to_string(), script.to_string(), "sh".to_string()];
         let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
         assert_eq!(said, Err(TmuxError::Failed("no server running on /t/s".into())));
         assert_eq!(tmux_on(&sh("exit 3"), &[]), Err(TmuxError::Failed("tmux exited 3".into())));
-        assert_eq!(
-            tmux_on(&["/nonexistent/tmux".to_string()], &[]),
-            Err(TmuxError::Failed("tmux is not reachable".into()))
-        );
+        assert_eq!(tmux_on(&["/nonexistent/tmux".to_string()], &[]), Err(TmuxError::Unreachable));
     }
 
     /// `tmux_on` on `c` and `args`, on a thread of its own: a wait with no end fails the test at
@@ -4452,9 +4479,10 @@ mod tests {
         assert_eq!(account_dir("", None), None);
     }
 
-    /// #2371: a read pass begun inside another ends back in the outer one. A use after the inner
-    /// guard drops is still in the outer pass, so an option the outer pass got no answer for is
-    /// not asked again; once both drop, the thread is in no pass and a use asks tmux again.
+    /// #2371, #2518: a read pass begun inside another joins it, so the inner guard's drop leaves
+    /// the thread in the outer pass. A use after it is still in that pass, so an option the
+    /// outer pass got no answer for is not asked again; once the outer guard drops, the thread is
+    /// in no pass and a use asks tmux again.
     #[test]
     fn a_pass_inside_a_pass_ends_back_in_the_outer_one() {
         let outer = ReadPass::begin();
