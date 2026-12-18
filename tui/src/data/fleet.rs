@@ -5,7 +5,7 @@
 //! `COCKPIT_FLEET_PARALLEL=8`). The board runs [`locate_then_count`] instead,
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
-use super::gitsafe::{NoStat, PROBE_WAIT, Stat, is_sha, run_by, tree_stat};
+use super::gitsafe::{NoStat, NotRun, PROBE_WAIT, Stat, is_sha, run_by, tree_stat};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -56,6 +56,8 @@ pub enum Located {
     Unresolved,
     /// its rev-parse ran past [`PROBE_WAIT`] ([`GIT_TIMED_OUT`])
     TimedOut,
+    /// the wait for its rev-parse failed, in these words (#2459)
+    WaitFailed(String),
     /// in a repo: its root, its git dir as rev-parse printed it, and the row's
     /// `loc` ([`loc_of`])
     Repo { root: String, gitdir: String, loc: String },
@@ -69,6 +71,7 @@ impl Located {
             Located::Repo { root, loc, .. } => (loc.clone(), pm.into(), root.clone()),
             Located::Unresolved => (String::new(), UNRESOLVED.into(), String::new()),
             Located::TimedOut => (String::new(), GIT_TIMED_OUT.into(), String::new()),
+            Located::WaitFailed(why) => (String::new(), why.clone(), String::new()),
             Located::NoRepo => Facts::default(),
         }
     }
@@ -97,12 +100,13 @@ pub fn stat_of(root: &str, gitdir: &str) -> String {
 }
 
 /// A diff count's `±` string: empty when git failed, [`GIT_TIMED_OUT`] when it ran past its
-/// limit (#2367).
+/// limit (#2367), and why when the wait for it failed (#2459).
 fn pm_of(got: Result<Stat, NoStat>) -> String {
     match got {
         Ok(s) => s.3,
         Err(NoStat::Failed) => String::new(),
         Err(NoStat::TimedOut) => GIT_TIMED_OUT.into(),
+        Err(NoStat::WaitFailed(why)) => why,
     }
 }
 
@@ -216,7 +220,7 @@ where
 /// rev-parse answered but [`parse`] refused the answer's shape: the fields are
 /// not known then either (#2328). [`Located::NoRepo`] for a relative path, or
 /// outside a repo, where rev-parse prints nothing. [`Located::TimedOut`] past
-/// [`PROBE_WAIT`] (#2367).
+/// [`PROBE_WAIT`] (#2367), [`Located::WaitFailed`] when the wait for it failed (#2459).
 pub(crate) fn probe(p: &str) -> Located {
     // #452: a relative path, or none, would describe the board's own tree
     if !Path::new(p).is_absolute() {
@@ -231,8 +235,10 @@ pub(crate) fn probe(p: &str) -> Located {
         "--abbrev-ref",
         "HEAD",
     ];
-    let Ok((_, out)) = run_by(p, &[], None, &args, Instant::now() + PROBE_WAIT) else {
-        return Located::TimedOut;
+    let out = match run_by(p, &[], None, &args, Instant::now() + PROBE_WAIT) {
+        Ok((_, out)) => out,
+        Err(NotRun::Late) => return Located::TimedOut,
+        Err(NotRun::WaitFailed(why)) => return Located::WaitFailed(why),
     };
     let out = String::from_utf8_lossy(&out);
     let Some([root, gd, common, head, sha]) = parse(&out) else {

@@ -9886,8 +9886,8 @@ echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
 # reaps every child it starts and each wait fails with ECHILD (waitpid(2)). That failure is said
 # as one, never as a call that ran out of time. A python3 parent sets SIGCHLD to SIG_IGN and
 # execs the board. layout plan's tmux is true, which exits at once: its wait fails, so the
-# refusal names it. diffstat on a clean repo has git's wait fail, so git failed: exit 1, nothing
-# said, never "timed out" (exit 3).
+# refusal names it. diffstat on a clean repo has git's wait fail: it says so and exits 1, never
+# "timed out" (exit 3).
 WFD=$(mktmpd)
 wf_ign() { env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" "$@" python3 -I -c \
     'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])' \
@@ -9898,7 +9898,9 @@ is "#2459: a tmux whose wait fails is named so, not as a tmux that did not answe
    "1|0" "$(printf '%s\n' "$wf_out" | grep -c 'tmux is not reachable: tmux could not be waited for: ')|$(printf '%s\n' "$wf_out" | grep -c 'did not answer')"
 git init -q "$WFD/repo" && git -C "$WFD/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m first
 WF_ARGS=(diffstat "$WFD/repo")
-is "#2459: a git whose wait fails is a failed git, exit 1, not one that timed out" "rc=1" "$(wf_ign)"
+wf_out=$(wf_ign)
+is "#2459: a git whose wait fails says so and exits 1, not as one that timed out" \
+   "1|rc=1" "$(printf '%s\n' "$wf_out" | grep -c '^cockpit-tui: diffstat: git could not be waited for: ')|$(printf '%s\n' "$wf_out" | tail -n 1)"
 unset WFD WF_ARGS wf_out
 unset -f wf_ign
 
