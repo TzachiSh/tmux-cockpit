@@ -992,7 +992,7 @@ else
         printf '\n%s line %s names cockpit; run install.sh --check\n' \
                "$cockpit_mention_file" "$cockpit_mention_n" >&2
     elif [ "$wst" -ne 0 ]; then
-        printf '\nAdd this to %s:\n  %s\n' \
+        printf '\nAdd this to %s, after the @cockpit_* options you set:\n  %s\n' \
                "$conf" "$(cockpit_conf_line "$DIR")" >&2
     fi
 fi
