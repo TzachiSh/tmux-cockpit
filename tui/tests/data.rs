@@ -1903,7 +1903,8 @@ fn stopped_turn() -> String {
 }
 
 /// #1330 A3: an interrupt as the newest row overrides a stale running. The pane reads
-/// idle, the unset state, on the board and in `--json` alike (docs/tui.md, #61 note).
+/// idle, the unset state, on the board and in `--json` alike (docs/reference/states.md,
+/// "States", #61 note).
 #[test]
 fn an_interrupt_as_the_newest_row_overrides_a_stale_running() {
     let r = Rig::new("a3stale");

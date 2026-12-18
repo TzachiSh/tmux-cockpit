@@ -98,7 +98,7 @@ reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
 - [docs/board.md](docs/board.md): using the board, its keys, its tiles and its info screen
 - [docs/panel.md](docs/panel.md): using the panel and the file viewer
-- [docs/tui.md](docs/tui.md): cockpit-tui's other screens, states and contracts
+- [docs/tui.md](docs/tui.md): cockpit-tui's other screens and contracts
 - [docs/review.md](docs/review.md): the review `r` opens from the board
 - [docs/pickers-and-menus.md](docs/pickers-and-menus.md): Ctrl+double-click a path, the branch popup
   and the folder browser, the menu and moving windows
