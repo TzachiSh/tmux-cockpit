@@ -6,6 +6,7 @@
 //! fixture dir of its own.
 mod fake;
 
+use cockpit_tui::data::Field;
 use cockpit_tui::data::subagents::{SubState, read_in, state_dir};
 use cockpit_tui::hook::{self, ABI, Exit};
 use std::io::{self, Write};
@@ -415,7 +416,12 @@ fn claude_dir(home: &Path, name: &str) -> PathBuf {
 fn acct_rig(f: &Fix, unseen: &str) -> [(&'static str, String); 2] {
     let cfg = claude_dir(&f.0, "2").display().to_string();
     let mut row = vec![""; cockpit_tui::data::FIELDS_N];
-    (row[0], row[4], row[22], row[23]) = ("%5", "idle", cfg.as_str(), unseen);
+    (
+        row[Field::Id.i()],
+        row[Field::State.i()],
+        row[Field::Cfg.i()],
+        row[Field::CfgUnseen.i()],
+    ) = ("%5", "idle", cfg.as_str(), unseen);
     std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
     let d = f.0.display();
     let body = format!("case \"$1\" in\ndisplay-message) cat '{d}/row' ;;\nesac\n");
@@ -468,7 +474,7 @@ fn acct_note_files_no_reading_for_a_billed_pane() {
     claude_dir(&f.0, "3");
     let row = std::fs::read_to_string(f.0.join("row")).unwrap();
     let mut r: Vec<&str> = row.trim_end_matches('\n').split('\u{1f}').collect();
-    r[29] = "3";
+    r[Field::Bill.i()] = "3";
     std::fs::write(f.0.join("row"), r.join("\u{1f}") + "\n").unwrap();
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let note = format!("%5 {}", open_reading());
@@ -988,9 +994,9 @@ fn accounts_start_takes_the_folder_the_board_shows_for_an_agents_pane() {
     let tree = f.0.join("tree b");
     std::fs::create_dir_all(&tree).unwrap();
     let tree = std::fs::canonicalize(&tree).unwrap().display().to_string();
-    // an idle agent whose @cockpit_dir (13) names another tree than tmux's folder
+    // an idle agent whose @cockpit_dir (Field::Dir) names another tree than tmux's folder
     let mut row = vec![""; cockpit_tui::data::FIELDS_N];
-    (row[0], row[4], row[13]) = ("%5", "idle", tree.as_str());
+    (row[Field::Id.i()], row[Field::State.i()], row[Field::Dir.i()]) = ("%5", "idle", tree.as_str());
     std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
     let got = std::fs::read_to_string(f.0.join("new-window")).unwrap_or_default();
@@ -1313,7 +1319,13 @@ fn accounts_login_copies_no_trust_while_a_claude_runs_on_the_folder() {
     std::fs::write(&target, own).unwrap();
     let row = |id: &str, cmd: &str, cfg: &str| {
         let mut r = vec![""; cockpit_tui::data::FIELDS_N];
-        (r[0], r[3], r[4], r[9], r[22]) = (id, cmd, "idle", "4242", cfg);
+        (
+            r[Field::Id.i()],
+            r[Field::Cmd.i()],
+            r[Field::State.i()],
+            r[Field::Pid.i()],
+            r[Field::Cfg.i()],
+        ) = (id, cmd, "idle", "4242", cfg);
         r.join("\u{1f}") + "\n"
     };
     std::fs::write(f.0.join("rows"), row("%5", "claude", &four) + &row("%6", "claude", &two)).unwrap();
@@ -1502,7 +1514,7 @@ fn accounts_login_copies_no_trust_when_the_accounts_cannot_be_read() {
     let dir = four.display().to_string();
     let (target, own) = untrusted(&f.0, &four);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
-    (r[0], r[3], r[4], r[22]) = ("%5", "claude", "idle", dir.as_str());
+    (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = ("%5", "claude", "idle", dir.as_str());
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     std::fs::set_permissions(&f.0, std::fs::Permissions::from_mode(0o300)).unwrap();
     let (code, out) = accounts_on(&["login", &dir], &env);
@@ -1622,7 +1634,7 @@ fn accounts_start_copies_no_trust_while_a_claude_runs_on_the_account_and_starts_
     let dir = two.display().to_string();
     let (target, own) = untrusted(&f.0, &two);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
-    (r[0], r[3], r[4], r[22]) = ("%5", "claude", "idle", dir.as_str());
+    (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = ("%5", "claude", "idle", dir.as_str());
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let nw = f.0.join("new-window");
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
@@ -1648,7 +1660,8 @@ fn accounts_start_copies_no_trust_while_a_claude_with_no_panestate_runs_on_the_a
     let dir = two.display().to_string();
     let (target, own) = untrusted(&f.0, &two);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
-    (r[0], r[3], r[7], r[22]) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", dir.as_str());
+    (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::Sess.i()], r[Field::Cfg.i()]) =
+        ("%5", "claude", "11111111-2222-4333-8444-555555555555", dir.as_str());
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
@@ -1675,7 +1688,13 @@ fn start_blind(name: &str, knob: &str, why: &str) {
     let dir = two.display().to_string();
     let (target, own) = untrusted(&f.0, &two);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
-    (r[0], r[3], r[7], r[9], r[22]) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", "4242", dir.as_str());
+    (
+        r[Field::Id.i()],
+        r[Field::Cmd.i()],
+        r[Field::Sess.i()],
+        r[Field::Pid.i()],
+        r[Field::Cfg.i()],
+    ) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", "4242", dir.as_str());
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let line = format!("cockpit-tui: accounts: the board cannot tell whether a claude runs on account 2, so no trust was copied: {why}\n");
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), line));
@@ -1828,7 +1847,8 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     std::fs::write(f.0.join("pool"), "main 2 3\n").unwrap();
     let mut row = vec![String::new(); cockpit_tui::data::FIELDS_N];
-    (row[0], row[3], row[4], row[8]) = ("%5".into(), "claude".into(), "done".into(), format!("{d}/w/a b'c"));
+    (row[Field::Id.i()], row[Field::Cmd.i()], row[Field::State.i()], row[Field::Path.i()]) =
+        ("%5".into(), "claude".into(), "done".into(), format!("{d}/w/a b'c"));
     put_row(f, &row);
     (env, row)
 }
@@ -1879,7 +1899,7 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     assert_eq!(text_of(&respawn), Some(want));
     assert!(!f.0.join("new-window").exists(), "no window opens");
     std::fs::remove_file(&respawn).unwrap();
-    row[4] = "error".into();
+    row[Field::State.i()] = "error".into();
     put_row(&f, &row);
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("3")));
     assert!(respawn.exists(), "an error state moves");
@@ -1892,7 +1912,7 @@ fn auto_all_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
     let three = f.0.join(".claude-3").display().to_string();
     let pane = |id: &str, state: &str, cfg: &str| {
         let mut r = row.clone();
-        (r[0], r[4], r[22]) = (id.into(), state.into(), cfg.into());
+        (r[Field::Id.i()], r[Field::State.i()], r[Field::Cfg.i()]) = (id.into(), state.into(), cfg.into());
         r.join("\u{1f}")
     };
     let (six, eight) = (pane("%6", "running", ""), pane("%8", "done", &three));
@@ -2020,7 +2040,7 @@ fn auto_rig(f: &Fix, mode: Option<&str>, closed: bool) -> (Vec<(&'static str, St
     env.push(("COCKPIT_LOG", f.0.join("tui.log").display().to_string()));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     keep_reading(f, "main", &reading_at(now, if closed { 100 } else { 40 }));
-    (row[1], row[2]) = ("t:1".into(), "l#[i]ne".into());
+    (row[Field::Wher.i()], row[Field::Name.i()]) = ("t:1".into(), "l#[i]ne".into());
     put_row(f, &row);
     (env, row)
 }
@@ -2102,13 +2122,14 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
     );
 }
 
-/// #2116: the move's message names an agent with no session name by its folder's name, field 17,
-/// as its tab and its board row do, through `agent_at`'s read, never by its window.
+/// #2116: the move's message names an agent with no session name by its folder's name,
+/// Field::AgentName, as its tab and its board row do, through `agent_at`'s read, never by its
+/// window.
 #[test]
 fn accounts_auto_names_an_agent_with_no_session_name_by_its_folder() {
     let f = fixture("acct-auto-folder");
     let (env, mut row) = auto_rig(&f, Some("auto"), true);
-    row[17] = "zz-folder".into();
+    row[Field::AgentName.i()] = "zz-folder".into();
     put_row(&f, &row);
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
     let said = "cockpit: t:1 · zz-folder moved from main to 2: main closed ";
@@ -2128,10 +2149,10 @@ fn accounts_auto_names_an_agent_with_no_session_name_by_its_folder() {
 fn accounts_auto_logs_what_the_switch_refuses() {
     let f = fixture("acct-auto-refused");
     let (env, mut row) = auto_rig(&f, Some("auto"), true);
-    row[4] = "running".into();
+    row[Field::State.i()] = "running".into();
     put_row(&f, &row);
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
-    row[4] = "done".into();
+    row[Field::State.i()] = "done".into();
     put_row(&f, &row);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     for n in ["2", "3"] {
@@ -2175,10 +2196,10 @@ fn accounts_auto_refuses_a_switch_mode_it_does_not_know() {
 fn accounts_auto_leaves_a_pane_the_board_names_no_account_for() {
     let f = fixture("acct-auto-none");
     let (env, mut row) = auto_rig(&f, Some("auto"), true);
-    row[23] = "1".into();
+    row[Field::CfgUnseen.i()] = "1".into();
     put_row(&f, &row);
     assert_eq!(accounts_on(&["auto", "%5", "limit"], &env), (Some(0), String::new()));
-    (row[4], row[23]) = ("-".into(), String::new());
+    (row[Field::State.i()], row[Field::CfgUnseen.i()]) = ("-".into(), String::new());
     put_row(&f, &row);
     assert_eq!(accounts_on(&["auto", "%5", "limit"], &env), (Some(0), String::new()));
     assert_eq!(auto_log(&f), Vec::<String>::new(), "nothing is logged");
@@ -2259,7 +2280,7 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
         ("needs-input", "waits for an answer in its turn"),
         ("-", "has no state from its hooks yet, so a turn may be running"),
     ] {
-        row[4] = state.into();
+        row[Field::State.i()] = state.into();
         put_row(&f, &row);
         switch_refused(&f, &env, &format!("%5 {why}: switch it once it is done"));
     }
@@ -2288,14 +2309,14 @@ fn accounts_switch_leaves_a_claude_whose_subagent_still_runs() {
     let f = fixture("acct-switch-subs");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, false);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, false);
     for state in ["done", "error"] {
-        row[4] = state.into();
+        row[Field::State.i()] = state.into();
         put_row(&f, &row);
         switch_refused(&f, &env, SUBS_RUN);
     }
     session_with_subagent(&pj, true);
-    row[14] = "2".into();
+    row[Field::Subs.i()] = "2".into();
     put_row(&f, &row);
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("2")));
     assert!(f.0.join("respawn-pane").exists(), "its subagent is done: it moves");
@@ -2303,33 +2324,33 @@ fn accounts_switch_leaves_a_claude_whose_subagent_still_runs() {
 
 /// #1984: with no subagent files to read, as for a session the board finds no transcript of, the
 /// hook's count of the background subagents in flight at the claude's last Stop, `@cockpit_subs`
-/// (field 14), says they still run: the switch leaves the claude. At 0 it moves.
+/// (Field::Subs), says they still run: the switch leaves the claude. At 0 it moves.
 #[test]
 fn accounts_switch_leaves_a_claude_whose_hooks_count_subagents_in_flight() {
     let f = fixture("acct-switch-subs-n");
     let (env, mut row) = switch_rig(&f);
-    row[14] = "2".into();
+    row[Field::Subs.i()] = "2".into();
     put_row(&f, &row);
     switch_refused(&f, &env, SUBS_RUN);
-    row[14] = "0".into();
+    row[Field::Subs.i()] = "0".into();
     put_row(&f, &row);
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("2")));
 }
 
 /// #1984: the switch reads a pane's subagents as the board's fetch does. With no
-/// `@cockpit_transcript`, it finds the session's `subagents/` folder by the session id (field 7)
-/// and the pane's folder, beside the transcript Claude Code writes under an account's
+/// `@cockpit_transcript`, it finds the session's `subagents/` folder by the session id
+/// (Field::Sess) and the pane's folder, beside the transcript Claude Code writes under an account's
 /// `projects/`, and leaves the claude while a subagent there runs.
 #[test]
 fn accounts_switch_finds_the_subagents_by_the_session_as_the_board_does() {
     let f = fixture("acct-switch-subs-sid");
     let (env, mut row) = switch_rig(&f);
-    let slug: String = row[8]
+    let slug: String = row[Field::Path.i()]
         .bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b == b'-' { b as char } else { '-' })
         .collect();
     session_with_subagent(&f.0.join(".claude/projects").join(slug), false);
-    row[7] = "s1".into();
+    row[Field::Sess.i()] = "s1".into();
     put_row(&f, &row);
     switch_refused(&f, &env, SUBS_RUN);
 }
@@ -2347,7 +2368,7 @@ fn accounts_switch_leaves_a_claude_whose_hook_log_it_cannot_read() {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("acct-switch-log");
     let (env, mut row) = switch_rig(&f);
-    row[15] = session_with_subagent(&f.0.join(".claude/projects/-w"), true);
+    row[Field::Transcript.i()] = session_with_subagent(&f.0.join(".claude/projects/-w"), true);
     put_row(&f, &row);
     let subs = f.0.join("state/tmux-cockpit/subs");
     std::fs::create_dir_all(subs.join("s1.log")).unwrap();
@@ -2363,7 +2384,7 @@ fn accounts_switch_leaves_a_claude_whose_subagents_folder_it_cannot_list() {
     let f = fixture("acct-switch-ls");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, true);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, true);
     put_row(&f, &row);
     let dir = pj.join("s1/subagents");
     let Some(_shut) = fake::Shut::new(&dir) else {
@@ -2387,7 +2408,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_meta_it_cannot_read() {
     let f = fixture("acct-switch-meta");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, false);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, false);
     put_row(&f, &row);
     let meta = pj.join("s1/subagents/agent-a1.meta.json");
     std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -2416,7 +2437,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_meta_is_not_a_file() {
     let f = fixture("acct-switch-metadir");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, true);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, true);
     put_row(&f, &row);
     let meta = pj.join("s1/subagents/agent-a1.meta.json");
     std::fs::remove_file(&meta).unwrap();
@@ -2431,7 +2452,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_meta_is_over_64_kb() {
     let f = fixture("acct-switch-metalong");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, true);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, true);
     put_row(&f, &row);
     let meta = pj.join("s1/subagents/agent-a1.meta.json");
     let long = format!(
@@ -2449,7 +2470,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_meta_is_not_a_json_object() {
     let f = fixture("acct-switch-metatext");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, true);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, true);
     put_row(&f, &row);
     let meta = pj.join("s1/subagents/agent-a1.meta.json");
     std::fs::write(&meta, "[1]").unwrap();
@@ -2465,7 +2486,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_transcript_it_cannot_stat() {
     let f = fixture("acct-switch-rowsloop");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, false);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, false);
     put_row(&f, &row);
     let meta = pj.join("s1/subagents/agent-a1.meta.json");
     let hour_ago = SystemTime::now() - std::time::Duration::from_secs(3600);
@@ -2487,7 +2508,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_transcript_is_not_a_file() {
     let f = fixture("acct-switch-rowsdir");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, true);
+    row[Field::Transcript.i()] = session_with_subagent(&pj, true);
     put_row(&f, &row);
     let rows = pj.join("s1/subagents/agent-a1.jsonl");
     std::fs::create_dir(&rows).unwrap();
@@ -2502,8 +2523,8 @@ fn accounts_switch_leaves_a_claude_whose_subagent_meta_it_cannot_stat() {
     let f = fixture("acct-switch-stat");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, true);
-    row[14] = "0".into();
+    row[Field::Transcript.i()] = session_with_subagent(&pj, true);
+    row[Field::Subs.i()] = "0".into();
     put_row(&f, &row);
     let dir = pj.join("s1/subagents");
     let Some(_shut) = fake::Shut::at(&dir, 0o444) else {
@@ -2528,8 +2549,8 @@ fn accounts_switch_names_a_file_it_cannot_read_before_a_running_turn() {
     let f = fixture("acct-switch-order");
     let (env, mut row) = switch_rig(&f);
     let pj = f.0.join(".claude/projects/-w");
-    row[15] = session_with_subagent(&pj, false);
-    row[4] = "running".into();
+    row[Field::Transcript.i()] = session_with_subagent(&pj, false);
+    row[Field::State.i()] = "running".into();
     put_row(&f, &row);
     let meta = pj.join("s1/subagents/agent-a1.meta.json");
     std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -2540,14 +2561,14 @@ fn accounts_switch_names_a_file_it_cannot_read_before_a_running_turn() {
     switch_refused(&f, &env, &why);
 }
 
-/// #2029: a done claude with no subagent files whose `@cockpit_subs` (field 14) is set and is not a
-/// count is not restarted: the hook's count is unknown, not 0. The refusal names the pane and the
-/// value, in the reader's words.
+/// #2029: a done claude with no subagent files whose `@cockpit_subs` (Field::Subs) is set and is
+/// not a count is not restarted: the hook's count is unknown, not 0. The refusal names the pane and
+/// the value, in the reader's words.
 #[test]
 fn accounts_switch_leaves_a_claude_whose_hook_count_is_not_a_count() {
     let f = fixture("acct-switch-subs-x");
     let (env, mut row) = switch_rig(&f);
-    row[14] = "x".into();
+    row[Field::Subs.i()] = "x".into();
     put_row(&f, &row);
     let why = format!("{SUBS_UNREAD}: cannot read @cockpit_subs of %5: \"x\" is not a count");
     switch_refused(&f, &env, &why);
@@ -2555,14 +2576,14 @@ fn accounts_switch_leaves_a_claude_whose_hook_count_is_not_a_count() {
 
 /// #2029: a `@cockpit_subs` that is not a count is kept also when the subagent files decide. A
 /// done claude whose one subagent file says it finished, so the files count none running and the
-/// hook's count is not asked, and whose field 14 is `x`, is not restarted. The refusal names the
+/// hook's count is not asked, and whose Field::Subs is `x`, is not restarted. The refusal names the
 /// pane and the value.
 #[test]
 fn accounts_switch_leaves_a_claude_whose_hook_count_is_not_a_count_though_its_files_decide() {
     let f = fixture("acct-switch-subs-x-files");
     let (env, mut row) = switch_rig(&f);
-    row[15] = session_with_subagent(&f.0.join(".claude/projects/-w"), true);
-    row[14] = "x".into();
+    row[Field::Transcript.i()] = session_with_subagent(&f.0.join(".claude/projects/-w"), true);
+    row[Field::Subs.i()] = "x".into();
     put_row(&f, &row);
     let why = format!("{SUBS_UNREAD}: cannot read @cockpit_subs of %5: \"x\" is not a count");
     switch_refused(&f, &env, &why);
@@ -2578,17 +2599,17 @@ fn accounts_switch_refuses_what_it_cannot_move() {
     let (mut env, mut row) = switch_rig(&f);
     let gone = "cockpit-tui: accounts: %7 is not there\n".to_string();
     assert_eq!(accounts_on(&["switch", "%7"], &env), (Some(1), gone));
-    row[3] = "bash".into();
+    row[Field::Cmd.i()] = "bash".into();
     put_row(&f, &row);
     switch_refused(&f, &env, "%5 runs no claude, so there is nothing to switch");
-    (row[3], row[23]) = ("claude".into(), "1".into());
+    (row[Field::Cmd.i()], row[Field::CfgUnseen.i()]) = ("claude".into(), "1".into());
     put_row(&f, &row);
     switch_refused(
         &f,
         &env,
         "the board names no account for %5, so the switch cannot tell which one it leaves",
     );
-    row[23] = String::new();
+    row[Field::CfgUnseen.i()] = String::new();
     put_row(&f, &row);
     std::fs::write(f.0.join("pool"), "\n").unwrap();
     let unset = r#"no @cockpit_pool: set it to the accounts the switch may use, in order, as in set -g @cockpit_pool "main 2 3""#;
@@ -2618,13 +2639,13 @@ fn accounts_switch_refuses_what_it_cannot_move() {
     );
     keep_reading(&f, "2", &open_reading());
     let away = f.0.join("away");
-    row[8] = away.display().to_string();
+    row[Field::Path.i()] = away.display().to_string();
     put_row(&f, &row);
-    std::fs::write(f.0.join("cwd"), &row[8]).unwrap();
+    std::fs::write(f.0.join("cwd"), &row[Field::Path.i()]).unwrap();
     switch_refused(&f, &env, &format!("%5 was not restarted under 2: {} is gone", away.display()));
-    row[8] = format!("{}/w/a b'c", f.0.display());
+    row[Field::Path.i()] = format!("{}/w/a b'c", f.0.display());
     put_row(&f, &row);
-    std::fs::write(f.0.join("cwd"), &row[8]).unwrap();
+    std::fs::write(f.0.join("cwd"), &row[Field::Path.i()]).unwrap();
     env.push(("STUB_FAIL", "1".into()));
     let refused = "cockpit-tui: accounts: tmux did not restart %5 under 2\n".to_string();
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(1), refused));
