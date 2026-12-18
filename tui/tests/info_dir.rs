@@ -4,8 +4,8 @@
 mod fake;
 
 use cockpit_tui::data::info::{Facts, cksum, gather, git_root};
-use cockpit_tui::data::list_panes;
 use cockpit_tui::data::workdir::Source;
+use cockpit_tui::data::{Field, list_panes};
 use fake::EnvHeld;
 use std::path::PathBuf;
 /// A scratch tree under cargo's own scratch dir, removed on drop, so a failing
@@ -53,8 +53,21 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
     .unwrap();
     let info = ["%1", "w:0 win", "claude", cwd, opt, "running", "", "", "", "s1", "", "1", ""];
     std::fs::write(d.join("display"), fake::info_row(&info)).unwrap();
-    let board = fake::board_row(&[
-        "%1", "w:0", "win", "claude", "running", "-", "-", "s1", cwd, "100", "-", "-", "@1", opt,
+    let board = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "running"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "s1"),
+        (Field::Path, cwd),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::Dir, opt),
     ]);
     std::fs::write(d.join("rows"), board + "\n").unwrap();
     let sh = format!(
@@ -186,10 +199,10 @@ fn call_into(t: &Tmp, cwd: &str, tree: &str) {
     writeln!(f, "{v}").unwrap();
 }
 
-/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row 19, and info's own row 16
-/// for a pane the board does not count.
+/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row's Field::Cwd, and info's own
+/// row 16 for a pane the board does not count.
 fn hook_cwd(t: &Tmp, hook: &str) {
-    set_fields(t, "rows", &[(19, hook)]);
+    set_fields(t, "rows", &[(Field::Cwd.i(), hook)]);
     set_fields(t, "display", &[(16, hook)]);
 }
 
@@ -211,7 +224,7 @@ fn shell(t: &Tmp) {
     let p = t.0.join("rows");
     let row = std::fs::read_to_string(&p).unwrap();
     let mut f: Vec<&str> = row.trim_end_matches('\n').split('\u{1f}').collect();
-    (f[3], f[4], f[9]) = ("bash", "-", "999999999");
+    (f[Field::Cmd.i()], f[Field::State.i()], f[Field::Pid.i()]) = ("bash", "-", "999999999");
     std::fs::write(&p, f.join("\u{1f}") + "\n").unwrap();
 }
 
@@ -395,8 +408,9 @@ fn a_bound_viewer_reads_its_jobs_transcript_by_the_job_session() {
     std::fs::create_dir_all(projects.join("-job")).unwrap();
     let from = projects.join(slug(&cwd)).join("s1.jsonl");
     std::fs::rename(from, projects.join("-job/sjob.jsonl")).unwrap();
-    // #448: the board's row as tmux expands it: no @cockpit_session (7), the job's (18)
-    set_fields(&t, "rows", &[(7, "-"), (18, "sjob")]);
+    // #448: the board's row as tmux expands it: no @cockpit_session (Field::Sess), the job's
+    // (Field::JobSess)
+    set_fields(&t, "rows", &[(Field::Sess.i(), "-"), (Field::JobSess.i(), "sjob")]);
     let d = t.0.display();
     let sh = format!(
         "case \"$1\" in\nlist-panes) cat '{d}/rows' ;;\n\
@@ -506,7 +520,7 @@ fn an_info_row_one_field_short_is_no_such_pane() {
 
 /// #1407: the info title names the pane by its label, `session:window · name`, never its id,
 /// which the first row keeps. A shell the board does not count, the pid one no process holds, is
-/// named by its window as its tab names it (#2116), never by FIELDS' field 17, the name an
+/// named by its window as its tab names it (#2116), never by Field::AgentName, the name an
 /// agent's label shows.
 #[test]
 fn the_info_title_names_the_pane_by_its_label() {
@@ -519,10 +533,23 @@ fn the_info_title_names_the_pane_by_its_label() {
     let c = cwd.as_str();
     let shell = ["%1", "w:0 win", "bash", c, "", "", "", "", "", "", "", "1", ""];
     std::fs::write(t.0.join("display"), fake::info_row(&shell)).unwrap();
-    let mut row = vec!["%1", "w:0", "win", "bash", "-", "-", "-", "-", c, "4194305", "-", "-", "@1"];
-    row.resize(17, "");
-    row.push("zz-folder");
-    std::fs::write(t.0.join("rows"), fake::board_row(&row) + "\n").unwrap();
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "bash"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, c),
+        (Field::Pid, "4194305"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::AgentName, "zz-folder"),
+    ]);
+    std::fs::write(t.0.join("rows"), row + "\n").unwrap();
     let s = info::Screen::of(gather("%1"));
     let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
     term.draw(|f| info::render(f, f.area(), &Theme::fixed(), &s)).unwrap();

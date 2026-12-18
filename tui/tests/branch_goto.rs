@@ -4,6 +4,7 @@
 mod fake;
 
 use cockpit_tui::branch::{self, Origin};
+use cockpit_tui::data::Field;
 use fake::{EnvHeld, Scratch};
 use std::path::Path;
 use std::process::Command;
@@ -23,7 +24,22 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// The board's FIELDS row: id, cmd, @panestate, @cockpit_session, cwd, pid, @cockpit_dir.
 fn row(id: &str, cmd: &str, state: &str, sess: &str, cwd: &str, pid: &str, opt: &str) -> String {
-    fake::board_row(&[id, "t:0", "win", cmd, state, "-", "-", sess, cwd, pid, "-", "-", "@1", opt])
+    fake::board_row_at(&[
+        (Field::Id, id),
+        (Field::Wher, "t:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, cmd),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, sess),
+        (Field::Path, cwd),
+        (Field::Pid, pid),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::Dir, opt),
+    ])
 }
 
 /// A repo `r` on main, its linked tree `w` holding `held`, and a fake tmux and ps.
@@ -240,10 +256,10 @@ fn an_agents_fresh_cd_into_the_tree_names_it() {
         "input": {"command": format!("cd {}/sub && make", r.p("w"))}});
     let v = serde_json::json!({"type": "assistant", "timestamp": stamp(30), "cwd": main, "message": {"content": [call]}});
     std::fs::write(pj.join("s1.jsonl"), format!("{v}\n")).unwrap();
-    // @cockpit_cwd, the row's field 19, is main too
+    // @cockpit_cwd, the row's Field::Cwd, is main too
     let agent = row("%9", "2.1.246", "running", "s1", &main, "109", &main);
     let mut f: Vec<&str> = agent.split(US).collect();
-    f[19] = main.as_str();
+    f[Field::Cwd.i()] = main.as_str();
     let agent = f.join(&US.to_string());
     r.rows(&[row("%1", "bash", "-", "-", &r.p("w"), "101", ""), agent]);
     assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));

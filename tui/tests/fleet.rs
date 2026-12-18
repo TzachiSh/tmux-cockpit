@@ -2,6 +2,7 @@
 //! rule that two panes on one root cost one diff scan.
 mod fake;
 
+use cockpit_tui::data::Field;
 use cockpit_tui::data::fleet::{scan, stat_text};
 use std::path::PathBuf;
 use std::process::Command;
@@ -203,7 +204,21 @@ fn unresolved(tag: &str) -> Unresolved {
     std::fs::create_dir_all(d.join("w")).unwrap();
     let s = d.display();
     let w = format!("{s}/w");
-    let row = fake::board_row(&["%1", "w:0", "win", "claude", "running", "-", "-", "s1", &w, "100", "-", "-", "@1"]);
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "running"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "s1"),
+        (Field::Path, &w),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+    ]);
     std::fs::write(d.join("rows"), row + "\n").unwrap();
     fake::stub_tmux(
         &d.join("bin/tmux"),

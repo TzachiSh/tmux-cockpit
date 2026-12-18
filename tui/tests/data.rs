@@ -4,7 +4,9 @@
 mod fake;
 
 use cockpit_tui::data::gitsafe::{SAFE, no_filters, tree_stat};
-use cockpit_tui::data::{Pane, State, git_facts, list_fleet, list_panes, preview, screen, split_cursor, subagents::take_unread, view};
+use cockpit_tui::data::{
+    Field, Pane, State, git_facts, list_fleet, list_panes, preview, screen, split_cursor, subagents::take_unread, view,
+};
 use fake::write_exec;
 use ratatui::style::Color;
 use std::fs::{FileTimes, OpenOptions};
@@ -103,7 +105,7 @@ impl Rig {
 
     /// The fake's list-panes rows, each padded to FIELDS' count as tmux prints it (#1374).
     fn rows(&self, rows: &[String]) {
-        let padded: Vec<String> = rows.iter().map(String::as_str).map(whole_row).collect();
+        let padded: Vec<String> = rows.iter().map(String::as_str).map(fake::board_whole).collect();
         self.rows_as_is(&padded);
     }
 
@@ -208,11 +210,6 @@ fn row_at(id: &str, wher: &str, cmd: &str, state: &str, sess: &str, pid: &str, p
 
 fn row(id: &str, cmd: &str, state: &str, sess: &str, pid: &str) -> String {
     row_at(id, "w:0", cmd, state, sess, pid, "/w")
-}
-
-/// `row` padded to FIELDS' count, as tmux prints it (#1374).
-fn whole_row(row: &str) -> String {
-    fake::board_row(&row.split('\u{1f}').collect::<Vec<_>>())
 }
 
 fn get<'a>(ps: &'a [Pane], id: &str) -> &'a Pane {
@@ -2013,7 +2010,7 @@ fn needs_input_from_the_hooks_is_not_overridden() {
 fn a_job_bound_pane_keeps_the_pollers_running_after_an_interrupt() {
     let r = Rig::new("a3job");
     r.transcript("s1", &stopped_turn());
-    // fields 13 to 16: no @cockpit_dir, subs or transcript, then the job's name
+    // Field::Dir to Field::Job: no @cockpit_dir, subs or transcript, then the job's name
     r.rows(&[hooked("%1", "running", "s1") + "\u{1f}\u{1f}\u{1f}\u{1f}alpha"]);
     let p = get(&list_panes().unwrap(), "%1").clone();
     assert_eq!((p.job.as_str(), p.state.as_str()), ("alpha", "running"));
@@ -2072,7 +2069,7 @@ fn a_tool_use_after_the_open_question_keeps_the_hooks_message() {
     assert_eq!(get(&list_panes().unwrap(), "%1").msg, "Claude needs your permission");
 }
 
-/// #460: `@cockpit_job_name`, field 16, is the bound job's name, cleaned: it comes
+/// #460: `@cockpit_job_name`, Field::Job, is the bound job's name, cleaned: it comes
 /// from a pane title. A row with it empty has no job.
 #[test]
 fn the_bound_job_name_is_read_cleaned_and_absent_is_none() {
@@ -2093,8 +2090,8 @@ fn the_bound_job_name_is_read_cleaned_and_absent_is_none() {
     assert_eq!((job_of("%1"), job_of("%2")), ("nightly[31m sweep".into(), "".into()));
 }
 
-/// #448: a viewer pane bound to job `alpha`: `sess` is @cockpit_session (field 7),
-/// `job_sess` the job's session the poller recorded, @cockpit_job_session (field 18).
+/// #448: a viewer pane bound to job `alpha`: `sess` is @cockpit_session (Field::Sess),
+/// `job_sess` the job's session the poller recorded, @cockpit_job_session (Field::JobSess).
 fn bound_row(state: &str, sess: &str, job_sess: &str) -> String {
     let base = row("%1", "claude", state, sess, "100");
     format!("{base}\u{1f}\u{1f}\u{1f}\u{1f}alpha\u{1f}\u{1f}{job_sess}")
@@ -2228,16 +2225,16 @@ fn the_board_and_info_agree_on_the_asked_prompt() {
     }
 }
 
-/// #2116: an agent's label is its name in the tab's own format, field 17, the plugin's
+/// #2116: an agent's label is its name in the tab's own format, Field::AgentName, the plugin's
 /// @cockpit_agent_name, which holds the order: its session's name, else its folder's. The board
-/// keeps no order of its own, so @cockpit_title, field 5, names no pane. Rows: a name, and a
+/// keeps no order of its own, so @cockpit_title, Field::Title, names no pane. Rows: a name, and a
 /// title with no name, as on a server without the plugin's formats, named by its window.
 #[test]
 fn the_label_is_the_name_the_tab_shows_else_the_window() {
     let r = Rig::new("folder");
     let base = |id: &str, title: &str| {
         let mut f: Vec<String> = row(id, "claude", "running", "-", "100").split('\u{1f}').map(String::from).collect();
-        f[5] = title.into();
+        f[Field::Title.i()] = title.into();
         f.extend(["", "", "", ""].map(String::from));
         f
     };
@@ -2446,12 +2443,12 @@ fn card_foot(tag: &str, body: &str) -> String {
     card_foot_at(tag, body, "", 60)
 }
 
-/// [`card_foot`] on a board `w` columns wide, the pane's `@panestate_rl` (FIELDS' field 21,
+/// [`card_foot`] on a board `w` columns wide, the pane's `@panestate_rl` (Field::Allowance,
 /// #1600) `rl`.
 fn card_foot_at(tag: &str, body: &str, rl: &str, w: u16) -> String {
     let r = Rig::new(tag);
     r.transcript("s1", body);
-    foot_of(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, rl)]), w)
+    foot_of(&r, set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), rl)]), w)
 }
 
 /// `row` with its fields `at` set, padded with empty ones up to the highest (#1600, #1601).
@@ -2753,7 +2750,7 @@ fn warn_foot(tag: &str, rl: &str, lines: Option<(&str, &str)>) -> Vec<(String, C
         r.lines(five, week);
     }
     r.transcript("s1", &opus_84k());
-    foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, rl)]), 60)
+    foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), rl)]), 60)
 }
 
 /// #1602: a window at its warning line takes the warning colour, the 5-hour one at 10% left and
@@ -2802,7 +2799,7 @@ fn a_bad_warning_line_is_refused_and_logged() {
     r.lines("101", "");
     r.transcript("s1", &opus_84k());
     let rl = rl(30, Some((100, R5)), Some((97, FRESH)));
-    let cells = foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    let cells = foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), &rl)]), 60);
     let (text, said) = (text_of(&cells), std::fs::read_to_string(&log).unwrap_or_default());
     assert_eq!(fg_of(&cells, "5h 0% 2h10m"), vec![th.meta; 11], "{text}");
     assert_eq!(fg_of(&cells, "7d 3% 6d"), vec![th.error; 8], "{text}");
@@ -2823,7 +2820,7 @@ fn a_warning_line_the_board_cannot_read_is_no_line_and_is_logged() {
     r.lines_unreadable();
     r.transcript("s1", &opus_84k());
     let rl = rl(30, Some((100, R5)), Some((100, FRESH)));
-    let cells = foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    let cells = foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), &rl)]), 60);
     let (text, said) = (text_of(&cells), std::fs::read_to_string(&log).unwrap_or_default());
     assert_eq!(fg_of(&cells, "5h 0% 2h10m"), vec![th.meta; 11], "{text}");
     assert_eq!(fg_of(&cells, "7d 0% 6d"), vec![th.meta; 8], "{text}");
@@ -2835,7 +2832,7 @@ fn a_warning_line_the_board_cannot_read_is_no_line_and_is_logged() {
 /// and the weekly one at 3%.
 fn at_the_lines(r: &Rig) -> [Vec<Color>; 2] {
     let rl = rl(30, Some((90, R5)), Some((97, FRESH)));
-    let cells = foot_cells(r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    let cells = foot_cells(r, set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), &rl)]), 60);
     [fg_of(&cells, "5h 10% 2h10m"), fg_of(&cells, "7d 3% 6d")]
 }
 
@@ -2953,7 +2950,7 @@ fn only_the_board_fetch_reads_the_warning_lines() {
     let r = Rig::new("warnreads");
     r.transcript("s1", &opus_84k());
     let rl = rl(30, Some((42, R5)), None);
-    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)])]);
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), &rl)])]);
     assert_eq!(cockpit_tui::data::pane_dirs().map(|d| d.len()), Some(1));
     assert_eq!(r.lines_read(), "", "goto read a warning line");
     assert_eq!(list_panes().unwrap().len(), 1);
@@ -3012,7 +3009,7 @@ const SID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
 
 /// The card of a pane whose transcript gives `opus · 84k`, with the accounts `main` and those in
 /// `names`, and its FIELDS `at` set, `$HOME` in a value being the rig's: its bottom border row.
-/// The pane holds [`SID`] unless `at` sets field 7, and the transcript is its session's.
+/// The pane holds [`SID`] unless `at` sets Field::Sess, and the transcript is its session's.
 fn acct_foot(tag: &str, names: &[&str], at: &[(usize, &str)]) -> String {
     let r = Rig::new(tag);
     r.accounts(names);
@@ -3020,7 +3017,7 @@ fn acct_foot(tag: &str, names: &[&str], at: &[(usize, &str)]) -> String {
     let at: Vec<(usize, String)> = at.iter().map(|(i, v)| (*i, v.replace("$HOME", &home))).collect();
     let at: Vec<(usize, &str)> = at.iter().map(|(i, v)| (*i, v.as_str())).collect();
     let row = set_fields(&hooked("%1", "done", SID), &at);
-    r.transcript(row.split('\u{1f}').nth(7).unwrap(), &opus_84k());
+    r.transcript(row.split('\u{1f}').nth(Field::Sess.i()).unwrap(), &opus_84k());
     foot_of(&r, row, 60)
 }
 
@@ -3030,30 +3027,35 @@ fn unnamed(foot: &str) -> bool {
 }
 
 /// #1601: the card names the account whose dir the pane's hooks recorded, `@cockpit_cfg`
-/// (FIELDS' field 22), before the model and the context.
+/// (Field::Cfg), before the model and the context.
 #[test]
 fn the_tile_names_the_account_its_hooks_saw() {
-    let foot = acct_foot("acct2", &["2"], &[(22, "$HOME/.claude-2")]);
+    let foot = acct_foot("acct2", &["2"], &[(Field::Cfg.i(), "$HOME/.claude-2")]);
     assert!(foot.contains(" 2 · opus · 84k "), "{foot}");
 }
 
-/// #2013: the hooks unset @panestate (field 4) for `off` (SessionStart, SessionEnd,
+/// #2013: the hooks unset @panestate (Field::State) for `off` (SessionStart, SessionEnd,
 /// idle_prompt), `interrupted` and `input-ended` while the claude runs on. A pane that runs claude,
-/// by its name or its version title, and holds a session id (field 7) is named the account its
+/// by its name or its version title, and holds a session id (Field::Sess) is named the account its
 /// hooks saw all the same.
 #[test]
 fn a_claude_with_no_panestate_is_named_the_account_its_hooks_saw() {
     for cmd in ["claude", "2.1.318"] {
-        let foot = acct_foot("acctunset", &["2"], &[(3, cmd), (4, "-"), (22, "$HOME/.claude-2")]);
+        let foot = acct_foot(
+            "acctunset",
+            &["2"],
+            &[(Field::Cmd.i(), cmd), (Field::State.i(), "-"), (Field::Cfg.i(), "$HOME/.claude-2")],
+        );
         assert!(foot.contains(" 2 · opus · 84k "), "{cmd}: {foot}");
     }
 }
 
-/// #2013: a claude with @panestate unset and a session id whose hooks recorded no dir, field 22
-/// empty and no unseen mark in field 23, runs on Claude Code's default, `~/.claude`: `main`.
+/// #2013: a claude with @panestate unset and a session id whose hooks recorded no dir, Field::Cfg
+/// empty and no unseen mark in Field::CfgUnseen, runs on Claude Code's default, `~/.claude`:
+/// `main`.
 #[test]
 fn a_claude_with_no_panestate_and_no_recorded_dir_is_named_the_default_account() {
-    let foot = acct_foot("acctunsetmain", &["2"], &[(4, "-")]);
+    let foot = acct_foot("acctunsetmain", &["2"], &[(Field::State.i(), "-")]);
     assert!(foot.contains(" main · opus · 84k "), "{foot}");
 }
 
@@ -3061,15 +3063,23 @@ fn a_claude_with_no_panestate_and_no_recorded_dir_is_named_the_default_account()
 /// pane that holds them and now runs another agent is named nothing: its claude ended.
 #[test]
 fn a_pane_whose_claude_ended_and_that_runs_another_agent_is_named_nothing() {
-    let foot = acct_foot("acctended", &["2"], &[(3, "codex"), (4, "-"), (22, "$HOME/.claude-2")]);
+    let foot = acct_foot(
+        "acctended",
+        &["2"],
+        &[
+            (Field::Cmd.i(), "codex"),
+            (Field::State.i(), "-"),
+            (Field::Cfg.i(), "$HOME/.claude-2"),
+        ],
+    );
     assert!(unnamed(&foot), "{foot}");
 }
 
-/// #2013: a claude with @panestate unset whose hooks marked its dir unseen (field 23) is named `?`,
-/// as a marked one is: its dir is not known to be the default.
+/// #2013: a claude with @panestate unset whose hooks marked its dir unseen (Field::CfgUnseen) is
+/// named `?`, as a marked one is: its dir is not known to be the default.
 #[test]
 fn a_claude_with_no_panestate_and_an_unseen_dir_is_named_unseen() {
-    let foot = acct_foot("acctunsetq", &["2"], &[(4, "-"), (23, "1")]);
+    let foot = acct_foot("acctunsetq", &["2"], &[(Field::State.i(), "-"), (Field::CfgUnseen.i(), "1")]);
     assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("main"), "{foot}");
 }
 
@@ -3077,7 +3087,15 @@ fn a_claude_with_no_panestate_and_an_unseen_dir_is_named_unseen() {
 /// sets one, holds no session: it is named no account, though its hooks recorded a dir.
 #[test]
 fn a_claude_with_no_panestate_and_no_session_id_is_named_nothing() {
-    let foot = acct_foot("acctnosid", &["2"], &[(4, "-"), (7, "s1"), (22, "$HOME/.claude-2")]);
+    let foot = acct_foot(
+        "acctnosid",
+        &["2"],
+        &[
+            (Field::State.i(), "-"),
+            (Field::Sess.i(), "s1"),
+            (Field::Cfg.i(), "$HOME/.claude-2"),
+        ],
+    );
     assert!(unnamed(&foot), "{foot}");
 }
 
@@ -3091,7 +3109,7 @@ fn a_pane_with_no_recorded_dir_is_named_the_default_account() {
 /// #1601: no name for a dir no account has: `.claude-9.old`'s name is outside the rule (#1814).
 #[test]
 fn a_pane_on_a_folder_that_is_no_account_is_named_nothing() {
-    let foot = acct_foot("acctnone", &["2"], &[(22, "$HOME/.claude-9.old")]);
+    let foot = acct_foot("acctnone", &["2"], &[(Field::Cfg.i(), "$HOME/.claude-9.old")]);
     assert!(unnamed(&foot), "{foot}");
 }
 
@@ -3099,14 +3117,18 @@ fn a_pane_on_a_folder_that_is_no_account_is_named_nothing() {
 #[test]
 fn the_account_goes_before_the_allowance_on_the_card() {
     let rl = rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR)));
-    let foot = acct_foot("acctrl", &["2"], &[(21, &rl), (22, "$HOME/.claude-2")]);
+    let foot = acct_foot(
+        "acctrl",
+        &["2"],
+        &[(Field::Allowance.i(), &rl), (Field::Cfg.i(), "$HOME/.claude-2")],
+    );
     assert!(foot.contains(" 2 · 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
 }
 
 /// #1814: with `main` the one account a pane the hooks marked unseen is named nothing either.
 #[test]
 fn a_marked_pane_is_named_nothing_with_one_account() {
-    let foot = acct_foot("acctmarkone", &[], &[(23, "1")]);
+    let foot = acct_foot("acctmarkone", &[], &[(Field::CfgUnseen.i(), "1")]);
     assert!(unnamed(&foot), "{foot}");
 }
 
@@ -3136,7 +3158,7 @@ fn a_folder_made_while_the_board_runs_is_named_at_the_next_refresh() {
     r.accounts(&["2"]);
     r.transcript("s1", &opus_84k());
     let cfg = r.dir.join(".claude-3").display().to_string();
-    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(22, cfg.as_str())])]);
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(Field::Cfg.i(), cfg.as_str())])]);
     let account = || get(&list_panes().unwrap(), "%1").account.clone();
     assert_eq!(account(), None, "no such account yet");
     r.claude_dir("3");
@@ -3175,7 +3197,7 @@ fn a_home_the_board_cannot_read_names_no_account_and_the_log_says_why() {
         &[("COCKPIT_LOG", log.display().to_string()), ("HOME", home.display().to_string())],
     );
     let cfg = home.join(".claude-2").display().to_string();
-    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(22, cfg.as_str())])]);
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(Field::Cfg.i(), cfg.as_str())])]);
     // the fetch with HOME at 0300, which lets the board look in it but not list it
     let mode = |m: u32| std::fs::set_permissions(&home, std::fs::Permissions::from_mode(m)).unwrap();
     mode(0o300);
@@ -3191,22 +3213,26 @@ fn a_home_the_board_cannot_read_names_no_account_and_the_log_says_why() {
 }
 
 /// #1601: a pane whose hooks ran under Claude Code's env scrub saw no dir, and they marked it
-/// (`@cockpit_cfg_unseen`, field 23): its card says `?`, never the default account's name.
+/// (`@cockpit_cfg_unseen`, Field::CfgUnseen): its card says `?`, never the default account's name.
 #[test]
 fn a_pane_whose_hooks_ran_under_the_env_scrub_is_not_named_the_default_account() {
-    let foot = acct_foot("acctscrub", &["2"], &[(23, "1")]);
+    let foot = acct_foot("acctscrub", &["2"], &[(Field::CfgUnseen.i(), "1")]);
     assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("main"), "{foot}");
 }
 
 /// #1601: the doing line of a pane whose transcript sits under `folder` in the rig's HOME, with the
 /// accounts `main` and `2`, the board's own dir being `~/.claude`. `with_path`: the hook passed its
-/// path (field 15); else it refused it, as under the env scrub, and only the session id is there.
+/// path (Field::Transcript); else it refused it, as under the env scrub, and only the session id is
+/// there.
 fn second_account_doing(tag: &str, folder: &str, with_path: bool) -> String {
     let r = Rig::new(tag);
     r.accounts(&["2"]);
     let t = r.transcript_under(folder, "-w", "s1", BASH_ROW).display().to_string();
     let cfg = r.dir.join(folder).display().to_string();
-    let at = [(15, if with_path { t.as_str() } else { "" }), (22, cfg.as_str())];
+    let at = [
+        (Field::Transcript.i(), if with_path { t.as_str() } else { "" }),
+        (Field::Cfg.i(), cfg.as_str()),
+    ];
     r.rows(&[set_fields(&hooked("%1", "running", "s1"), &at)]);
     get(&list_panes().unwrap(), "%1").doing.clone()
 }
@@ -3234,9 +3260,9 @@ fn a_transcript_under_a_folder_that_is_no_account_is_still_refused() {
 fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
     let r = Rig::new("short");
     r.ps("400 1 claude\n401 1 claude\n");
-    let short = whole_row(&row_at("%2", "lone:0", "claude", "running", "-", "401", "/w"));
+    let short = fake::board_whole(&row_at("%2", "lone:0", "claude", "running", "-", "401", "/w"));
     let short = short.rsplit_once('\u{1f}').unwrap().0.to_string();
-    r.rows_as_is(&[whole_row(&row("%1", "claude", "running", "-", "400")), short]);
+    r.rows_as_is(&[fake::board_whole(&row("%1", "claude", "running", "-", "400")), short]);
     let (ps, sessions) = list_fleet(std::time::Duration::ZERO).unwrap();
     assert_eq!(ids(&ps), ["%1"]);
     assert_eq!(sessions.into_iter().collect::<Vec<_>>(), ["w"]);
@@ -3244,8 +3270,8 @@ fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
 
 // ------------------------------------------------ a pane's own name before its title (#1409)
 
-/// A running claude's FIELDS row to field 17: its `@cockpit_title` `title`, which is its name too,
-/// field 17, as the plugin's format gives it (#2116).
+/// A running claude's FIELDS row to Field::AgentName: its `@cockpit_title` `title`, which is its
+/// name too, Field::AgentName, as the plugin's format gives it (#2116).
 fn titled_row(id: &str, wher: &str, pid: &str, title: &str) -> String {
     let mut f = vec![id, wher, "win", "claude", "running", title, "-", "-", "/w", pid, "-", "-", "@1"];
     f.resize(17, "");
@@ -3253,7 +3279,7 @@ fn titled_row(id: &str, wher: &str, pid: &str, title: &str) -> String {
     f.join("\u{1f}")
 }
 
-/// [`titled_row`] and its `@cockpit_role`, field 20, `role`.
+/// [`titled_row`] and its `@cockpit_role`, Field::Role, `role`.
 fn named_row(id: &str, wher: &str, pid: &str, title: &str, role: &str) -> String {
     let row = titled_row(id, wher, pid, title);
     let mut f: Vec<&str> = row.split('\u{1f}').collect();
@@ -3302,7 +3328,7 @@ fn frame_top(rows: &[String]) -> &str {
         .unwrap_or_else(|| panic!("no frame:\n{}", rows.join("\n")))
 }
 
-/// #1409: a pane's own name, FIELDS' field 20, goes before its title in its label, cleaned as
+/// #1409: a pane's own name, Field::Role, goes before its title in its label, cleaned as
 /// a title is: `session:window · name · title`. A pane with no name reads as before.
 #[test]
 fn a_panes_own_name_goes_before_its_title_in_its_label() {
@@ -3423,19 +3449,19 @@ fn the_confirm_title_cleans_its_place_and_its_title() {
 
 // ------------------------------------------------ a hook count that is not a count (#2029)
 
-/// #2029: `v` as the `@cockpit_subs` (field 14) of a done claude's row `%1`, read by the fetch:
+/// #2029: `v` as the `@cockpit_subs` (Field::Subs) of a done claude's row `%1`, read by the fetch:
 /// the pane's count, and what the fetch kept for the board's footer and the switch
 /// ([`take_unread`]).
 fn hook_count_read(r: &Rig, v: &str) -> (u32, Option<String>) {
-    r.rows(&[set_fields(&row("%1", "claude", "done", "s1", "100"), &[(14, v)])]);
+    r.rows(&[set_fields(&row("%1", "claude", "done", "s1", "100"), &[(Field::Subs.i(), v)])]);
     (get(&list_panes().unwrap(), "%1").subs_n, take_unread())
 }
 
-/// #2029: a pane's `@cockpit_subs` (field 14) that is set and is not a count reads 0, and the fetch
-/// keeps it for the board's footer and the switch ([`take_unread`]) as it keeps a file the reader
-/// cannot read (#1954), naming the pane and the value, cleaned and quoted. Nothing is trimmed: a
-/// space, a fraction, a minus and a number past `u32::MAX` are no count. A count is itself and
-/// keeps nothing.
+/// #2029: a pane's `@cockpit_subs` (Field::Subs) that is set and is not a count reads 0, and the
+/// fetch keeps it for the board's footer and the switch ([`take_unread`]) as it keeps a file the
+/// reader cannot read (#1954), naming the pane and the value, cleaned and quoted. Nothing is
+/// trimmed: a space, a fraction, a minus and a number past `u32::MAX` are no count. A count is
+/// itself and keeps nothing.
 #[test]
 fn a_hook_count_that_is_not_a_count_reads_0_and_is_kept_with_the_pane_and_the_value() {
     let r = Rig::new("subs-nan");

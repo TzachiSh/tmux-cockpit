@@ -5,7 +5,7 @@ mod fake;
 use cockpit_tui::data::agents::{Background, Entry, Stage, flush, lookup_pid, lookups};
 use cockpit_tui::data::agents::{is_lookup_child, read_file, resolve};
 use cockpit_tui::data::agents::{set_background, set_stage_hook};
-use cockpit_tui::data::list_panes;
+use cockpit_tui::data::{Field, list_panes};
 use fake::write_exec;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -87,7 +87,21 @@ impl Rig<'_> {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let d = dir.display().to_string();
-        let row = fake::board_row(&["%1", "w:0", "win", "claude", "running", "-", "-", "-", "/w", "100", "-", "-", "@1"]);
+        let row = fake::board_row_at(&[
+            (Field::Id, "%1"),
+            (Field::Wher, "w:0"),
+            (Field::Name, "win"),
+            (Field::Cmd, "claude"),
+            (Field::State, "running"),
+            (Field::Title, "-"),
+            (Field::Msg, "-"),
+            (Field::Sess, "-"),
+            (Field::Path, "/w"),
+            (Field::Pid, "100"),
+            (Field::Review, "-"),
+            (Field::Spool, "-"),
+            (Field::Win, "@1"),
+        ]);
         std::fs::write(dir.join("rows"), row + "\n").unwrap();
         fake::stub_tmux(
             &dir.join("bin/tmux"),
@@ -980,7 +994,21 @@ fn own_pane_stays_no_agent(tag: &str, grandchild: bool, by_ps: bool, hold: Hold)
         ""
     };
     let r = Rig::new(tag, &format!("{wait}echo $$ > $HOME/stubpid\n{GO}{ONE}"));
-    let row = fake::board_row(&["%2", "w:1", "board", "bash", "-", "-", "-", "-", "/w", "200", "-", "-", "@2"]);
+    let row = fake::board_row_at(&[
+        (Field::Id, "%2"),
+        (Field::Wher, "w:1"),
+        (Field::Name, "board"),
+        (Field::Cmd, "bash"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, "200"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@2"),
+    ]);
     let mut rows = std::fs::read_to_string(r.dir.join("rows")).unwrap();
     rows.push_str(&(row + "\n"));
     std::fs::write(r.dir.join("rows"), rows).unwrap();
@@ -1122,7 +1150,21 @@ fn walk_at_the_spawn(at: Stage, pid: u32) {
 #[test]
 fn a_walk_while_the_lookup_spawns_waits_for_its_child() {
     let r = Rig::new("spawnwalk", &format!("while [ ! -f $HOME/go ]; do sleep 0.02; done\n{ONE}"));
-    let row = fake::board_row(&["%2", "w:1", "board", "bash", "-", "-", "-", "-", "/w", "200", "-", "-", "@2"]);
+    let row = fake::board_row_at(&[
+        (Field::Id, "%2"),
+        (Field::Wher, "w:1"),
+        (Field::Name, "board"),
+        (Field::Cmd, "bash"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, "200"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@2"),
+    ]);
     let rows = std::fs::read_to_string(r.dir.join("rows")).unwrap() + &row + "\n";
     std::fs::write(r.dir.join("rows"), rows).unwrap();
     r.proc_dir("200", "bash", "");
@@ -1405,7 +1447,21 @@ fn a_real_claude_beside_the_lookup_child_keeps_the_pane_an_agent() {
         "beside",
         &format!("echo $$ > $HOME/stubpid\nwhile [ ! -f $HOME/go ]; do sleep 0.02; done\n{ONE}"),
     );
-    let row = fake::board_row(&["%2", "w:1", "board", "bash", "-", "-", "-", "-", "/w", "200", "-", "-", "@2"]);
+    let row = fake::board_row_at(&[
+        (Field::Id, "%2"),
+        (Field::Wher, "w:1"),
+        (Field::Name, "board"),
+        (Field::Cmd, "bash"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, "200"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@2"),
+    ]);
     let rows = std::fs::read_to_string(r.dir.join("rows")).unwrap() + &row + "\n";
     std::fs::write(r.dir.join("rows"), rows).unwrap();
     r.proc_dir("200", "bash", "");
@@ -1426,7 +1482,21 @@ fn a_real_claude_beside_the_lookup_child_keeps_the_pane_an_agent() {
 #[test]
 fn the_ps_walk_still_skips_a_lookup_child_that_has_just_ended() {
     let r = Rig::new("ghost", &format!("echo $$ > $HOME/stubpid\n{ONE}"));
-    let row = fake::board_row(&["%2", "w:1", "board", "bash", "-", "-", "-", "-", "/w", "200", "-", "-", "@2"]);
+    let row = fake::board_row_at(&[
+        (Field::Id, "%2"),
+        (Field::Wher, "w:1"),
+        (Field::Name, "board"),
+        (Field::Cmd, "bash"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, "200"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@2"),
+    ]);
     let rows = std::fs::read_to_string(r.dir.join("rows")).unwrap() + &row + "\n";
     std::fs::write(r.dir.join("rows"), rows).unwrap();
     r.sess();

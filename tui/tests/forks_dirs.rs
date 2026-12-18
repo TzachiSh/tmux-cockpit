@@ -3,7 +3,7 @@
 //! as `forks.rs` is: `list_panes` keeps thread-local caches and reads the env.
 mod fake;
 
-use cockpit_tui::data::list_panes;
+use cockpit_tui::data::{Field, list_panes};
 use fake::write_exec;
 
 #[test]
@@ -18,8 +18,21 @@ fn one_fetch_is_one_tmux_call_and_cockpit_dir_comes_off_it() {
     let d = dir.display().to_string();
     // %1 names a tree that exists, %2 one that does not
     let row = |id: &str, cwd: &str, opt: &str| {
-        fake::board_row(&[
-            id, "w:0", "win", "claude", "running", "-", "-", "s1", cwd, "100", "-", "-", "@1", opt,
+        fake::board_row_at(&[
+            (Field::Id, id),
+            (Field::Wher, "w:0"),
+            (Field::Name, "win"),
+            (Field::Cmd, "claude"),
+            (Field::State, "running"),
+            (Field::Title, "-"),
+            (Field::Msg, "-"),
+            (Field::Sess, "s1"),
+            (Field::Path, cwd),
+            (Field::Pid, "100"),
+            (Field::Review, "-"),
+            (Field::Spool, "-"),
+            (Field::Win, "@1"),
+            (Field::Dir, opt),
         ])
     };
     let wt = format!("{d}/wt");
