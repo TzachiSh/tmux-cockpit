@@ -2633,7 +2633,7 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
     let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
     pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
     let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
-    if let Some(d) = f.get_mut(13) {
+    if let Some(d) = f.get_mut(Field::Dir.i()) {
         *d = dir;
     }
     let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None).ok_or_else(|| format!("tmux gave no whole row for {pane}"))?;
