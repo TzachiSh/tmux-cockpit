@@ -14865,6 +14865,26 @@ is "and the usage no longer names it" "0" \
    "$("$DIR/scripts/tmux-review" -h 2>&1 | grep -c -- '--lines')"
 rm -rf "$TDL" "$TDL.out" "$TDL.err"
 
+echo "== tmux-review --request: its usage lists the exit codes it returns (#1760) =="
+# The codes are the "N when" of --request's entry in the usage, from its line to the next mode's.
+TRX=$(mktmpd)
+trx_codes=$("$DIR/scripts/tmux-review" -h 2>&1 |
+    awk '/^ *tmux-review /{on = /^ *tmux-review --request /} /^[^ ]/{on = 0} on' | tr '\n' ' ' |
+    grep -oE '(^|[ ,])[0-9]+ when' | grep -oE '[0-9]+' | sort -n | tr '\n' ' ')
+is "--request's usage lists 0 1 2 3 4 5 10" "0 1 2 3 4 5 10 " "$trx_codes"
+trx_listed() { case " $trx_codes" in *" $1 "*) echo listed ;; *) echo unlisted ;; esac; }
+env -u TMUX -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB XDG_STATE_HOME="$TRX" \
+    "$DIR/scripts/tmux-review" --request "" >/dev/null 2>&1; trxrc=$?
+is "--request \"\": exit 2, a code the usage lists" "2 listed" "$trxrc $(trx_listed "$trxrc")"
+# Under the env scrub the state folder is the tmux server's. TMUX names a socket nobody serves,
+# and the suite's tmux shim takes the socket from it, so no server answers.
+env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 TMUX="$TRX/nobody,1,0" \
+    "$DIR/scripts/tmux-review" --request "" >/dev/null 2>&1; trxrc=$?
+is "under the env scrub with no tmux server: exit 4, a code the usage lists" "4 listed" \
+    "$trxrc $(trx_listed "$trxrc")"
+unset -f trx_listed
+rm -rf "$TRX"
+
 rv_src() { cat "$DIR/scripts/tmux-review" "$DIR/scripts/lib/review-diff.sh" \
         "$DIR/scripts/lib/review-revdiff.sh" "$DIR/scripts/lib/review-deliver.sh" \
         "$DIR/scripts/lib/review-fleet.sh"
