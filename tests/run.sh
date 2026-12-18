@@ -26073,8 +26073,8 @@ PTEOF
 cat > "$PTPY" <<'PTEOF'
 # Attach a 131x40 client over a pty and report the last column written on the
 # bottom row. Tracks CUP, VPA, CUF, HPA, CR and LF and counts printable cells;
-# SGR, OSC and the three-byte \e(B are skipped -- the refute lane's tracker ate
-# two bytes of \e(B and fabricated a scroll (verified.md, note).
+# SGR, OSC and the three-byte \e(B are skipped -- a tracker that ate only two
+# bytes of \e(B fabricated a scroll.
 import fcntl, os, pty, select, struct, sys, termios, time
 
 sock, term, conf = sys.argv[1], sys.argv[2], sys.argv[3]
