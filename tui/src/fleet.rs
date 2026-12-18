@@ -1049,7 +1049,7 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
             crate::out::line(format_args!("account {n} is logged in as {email}, its folder {shown}"));
             match same_login(home, &name, &l) {
                 Ok(others) => {
-                    for (m, same) in others {
+                    for OtherLogin { name: m, same } in others {
                         match same {
                             Ok(true) => crate::out::line(format_args!(
                                 "account {m} has the same login ({email}, same organization); both folders stay. If you didn't mean to add it twice, remove {shown}."
@@ -1099,16 +1099,19 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     failed
 }
 
+/// #1817: another account as [`same_login`] found it: its name, and whether its login is the same,
+/// or why its global config cannot be read.
+struct OtherLogin {
+    name: String,
+    same: Result<bool, String>,
+}
+
 /// #1817: each account under `home` other than `name`, in the list `accounts dirs` prints
 /// ([`find`](crate::data::accounts::find)), and whether its login is the same as `login`
 /// ([`Login::same`](crate::data::accounts::Login::same)), read from its global config
 /// ([`account_config`](crate::data::accounts::account_config)), or why that config cannot be read.
 /// Err when the list cannot be read.
-fn same_login(
-    home: &std::path::Path,
-    name: &str,
-    login: &crate::data::accounts::Login,
-) -> Result<Vec<(String, Result<bool, String>)>, String> {
+fn same_login(home: &std::path::Path, name: &str, login: &crate::data::accounts::Login) -> Result<Vec<OtherLogin>, String> {
     use crate::data::accounts;
     let found = accounts::find(home)?;
     Ok(found
@@ -1117,7 +1120,7 @@ fn same_login(
         .filter(|(m, _)| m != name)
         .map(|(m, dir)| {
             let same = accounts::login(&accounts::account_config(home, &m, &dir)).map(|o| o.is_some_and(|o| login.same(&o)));
-            (m, same)
+            OtherLogin { name: m, same }
         })
         .collect())
 }
