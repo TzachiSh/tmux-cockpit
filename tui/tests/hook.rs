@@ -511,6 +511,28 @@ fn acct_note_keeps_nothing_for_a_pane_whose_account_is_not_known() {
     assert!(!state.join("tmux-cockpit/accounts").exists(), "the scrub hid the pane's dir");
 }
 
+/// #2358: `acct-note`, the status line's verb, fails on a TMUX_PANE that is no pane id as every
+/// verb does, though its pane comes in its line: exit 1, nothing on stdout, the value on stderr,
+/// which agent-context's `hook_run` shows on the client, and no reading kept. agent-context runs
+/// it only for a TMUX_PANE that starts with % and a digit, so a value such as %1x is the one that
+/// reaches it.
+#[test]
+fn acct_note_fails_on_a_pane_that_is_no_pane_id_and_keeps_nothing() {
+    let f = fixture("acct-pane");
+    let state = f.0.join("state");
+    let env = acct_rig(&f, "");
+    let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    env.push(("TMUX_PANE", "%1x"));
+    let why = "cockpit-tui: hook: TMUX_PANE \"%1x\" is no pane id, so it wrote nothing\n".to_string();
+    let note = format!("%5 {}", open_reading());
+    assert_eq!(
+        verb_said(&state, "acct-note", &note, &env),
+        (Some(1), String::new(), why),
+        "acct-note %1x"
+    );
+    assert!(!state.exists(), "acct-note keeps no reading for a pane that is no pane id");
+}
+
 /// #1604: [`acct_rig`]'s home and row, its stub tmux also giving `@cockpit_switch` as
 /// [`set_mode`] writes it, and writing each `if-shell` it gets to the file `if-shell`, one argument
 /// a line, and fails it under `STUB_IFFAIL`. The env for `acct-note`.
@@ -2630,34 +2652,46 @@ fn accounts_switch_refuses_what_it_cannot_move() {
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(1), refused));
 }
 
-/// #1624: `session` calls no tmux for a TMUX_PANE that is no pane id: `-t` takes a session name
-/// too, and would write on that session's active pane.
+/// #2358: a TMUX_PANE that is set and no pane id is the verb's error, `session`'s and a sub verb's
+/// alike: exit 1 with the value on stderr, before any tmux call or write. `-t` takes a session name
+/// too, and would write on that session's active pane. An empty one is no pane, as agent-state
+/// passes it for a hook that has none: exit 0 and no tmux call. The control, %1, reads the pane.
 #[test]
-fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
-    use std::os::unix::fs::PermissionsExt;
+fn a_pane_that_is_no_pane_id_fails_the_verb_before_any_tmux_call_or_write() {
     let f = fixture("session-pane");
+    let state = f.0.join("state");
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
-    std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let pay = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555"}"#;
-    let on = |pane: &str| {
-        verb_on(
-            &f.0,
-            "session",
-            pay,
-            &[
-                ("TMUX", "/zz/default,1,0"),
-                ("TMUX_PANE", pane),
-                ("COCKPIT_TMUX", stub.to_str().unwrap()),
-            ],
-        )
+    fake::stub_tmux(&stub, &format!("printf '%s\\n' \"$*\" >> '{}'\n", log.display()));
+    let ses = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555"}"#;
+    let sub = r#"{"hook_event_name":"SubagentStart","session_id":"s1","agent_id":"a1"}"#;
+    let on = |v: &str, pay: &str, pane: &str| {
+        let env = [
+            ("TMUX", "/zz/default,1,0"),
+            ("TMUX_PANE", pane),
+            ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ];
+        verb_said(&state, v, pay, &env)
     };
-    for pane in ["main", "%", "%1x", ""] {
-        assert_eq!(on(pane).0, Some(0), "{pane}");
+    for (v, pay) in [("session", ses), ("sub-start", sub)] {
+        for pane in ["main", "%", "%1x"] {
+            let why = format!("cockpit-tui: hook: TMUX_PANE \"{pane}\" is no pane id, so it wrote nothing\n");
+            assert_eq!(on(v, pay, pane), (Some(1), String::new(), why), "{v} {pane}");
+        }
     }
-    assert!(!log.exists(), "{:?}", std::fs::read_to_string(&log));
-    on("%1");
+    assert!(
+        !log.exists(),
+        "a pane that is no pane id calls no tmux: {:?}",
+        std::fs::read_to_string(&log)
+    );
+    assert!(!state.exists(), "a pane that is no pane id writes nothing");
+    assert_eq!(on("session", ses, "").0, Some(0), "an empty TMUX_PANE is no pane");
+    assert!(
+        !log.exists(),
+        "an empty TMUX_PANE calls no tmux: {:?}",
+        std::fs::read_to_string(&log)
+    );
+    on("session", ses, "%1");
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(calls.contains("display-message -p -t %1 "), "the control: {calls}");
 }

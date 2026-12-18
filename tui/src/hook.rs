@@ -70,7 +70,8 @@ pub enum Exit {
     /// (#2119, #2112). A plugin's state call is not such a write ([`Exit::Failed`]).
     Done,
     /// The work failed: `--abi`, when it cannot write its number, with nothing on stderr. And with
-    /// why on stderr: every verb but `acct-note`, when the walk to the claude above the hook
+    /// why on stderr: every verb, `acct-note` too, whose TMUX_PANE is set and no pane id, before
+    /// any tmux call or write (#2358), every verb but `acct-note`, when the walk to the claude above the hook
     /// cannot read a process on its way (#1750, #1992), a `sub-*` verb whose payload names another event, `session` whose
     /// payload names none of its events (#2112), or a `sub-*` verb or `session` whose read of
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
@@ -274,7 +275,8 @@ fn ends(done: Result<(), String>) -> Exit {
 }
 
 /// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
-/// work. `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
+/// work. A TMUX_PANE that is set and no pane id fails the verb there, before any work
+/// ([`env::read`], #2358). `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
 /// `session`'s too, is typed ([`event::read`]), `session`'s by the event it names, and one that
 /// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
 /// its trace line counts its time from the edge's start, so the payload read is in it. The
@@ -292,7 +294,7 @@ fn edge(c: Call) -> Result<(), String> {
         Call::AcctNote => input::bounds(None),
     };
     let payload = input::read(input::stdin(), wait, max, end);
-    let env = env::read();
+    let env = env::read()?;
     match c {
         Call::Sub(v) => {
             let ev = event::read(v, &payload)?;

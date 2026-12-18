@@ -7,6 +7,7 @@
 //! entry, scripts/agent-state, sets it from the tmux server's global environment first
 //! (lib/hook.sh's `scrub_state`, #1622), so they read the folder the board reads. acct-note's
 //! entry, scripts/agent-context, does not: under the scrub that verb keeps nothing (plan.rs).
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub struct Env {
@@ -19,19 +20,34 @@ pub struct Env {
     tmux_review: Option<PathBuf>,
 }
 
-pub fn read() -> Env {
+/// The environment, or why a verb may not run in it: a TMUX_PANE that is set and no pane id
+/// ([`pane`]).
+pub fn read() -> Result<Env, String> {
     let var = std::env::var_os;
-    Env {
+    Ok(Env {
         state_home: std::env::var("XDG_STATE_HOME").ok(),
         home: std::env::var("HOME").ok(),
         tmux: std::env::var("TMUX").ok(),
-        pane: std::env::var("TMUX_PANE").ok().filter(|p| crate::board::is_pane_id(p)),
+        pane: pane(var("TMUX_PANE").as_deref())?,
         config: crate::data::config_dir_for(var("CLAUDE_CONFIG_DIR").as_deref(), var("HOME").as_deref()),
         own: crate::panestate::Own::from_env(
             var("CLAUDE_CONFIG_DIR").as_deref(),
             var("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
         ),
         tmux_review: var("COCKPIT_TMUX_REVIEW").filter(|v| !v.is_empty()).map(PathBuf::from),
+    })
+}
+
+/// TMUX_PANE as the pane the hook runs for (#2358). Unset or empty is no pane: agent-state passes
+/// it empty for a hook that has none. A pane id ([`crate::board::is_pane_id`]) is that pane. Any
+/// other value is the verb's error, so nothing runs for it: `-t` takes a session name too, and
+/// would write on that session's active pane.
+fn pane(v: Option<&OsStr>) -> Result<Option<String>, String> {
+    match v.map(OsStr::to_string_lossy) {
+        None => Ok(None),
+        Some(p) if p.is_empty() => Ok(None),
+        Some(p) if crate::board::is_pane_id(&p) => Ok(Some(p.into_owned())),
+        Some(p) => Err(format!("TMUX_PANE {p:?} is no pane id, so it wrote nothing")),
     }
 }
 
@@ -68,9 +84,9 @@ impl Env {
         crate::store::state_root(self.state_home.as_deref(), self.home.as_deref())
     }
 
-    /// The pane the hook runs for: TMUX_PANE, which each thin entry sets to its pane, when it is a
-    /// pane id ([`crate::board::is_pane_id`]). `-t` takes a session name too, and would write on
-    /// that session's active pane.
+    /// The pane the hook runs for: TMUX_PANE, which each thin entry sets to its pane, a pane id
+    /// ([`crate::board::is_pane_id`]). None when it is unset or empty: [`read`] refuses any other
+    /// value.
     pub fn pane(&self) -> Option<&str> {
         self.pane.as_deref()
     }
