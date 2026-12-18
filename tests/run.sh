@@ -11980,7 +11980,8 @@ lr_seen=$(for lr_p in "$LRA" "$LRB" "$LRC" "$LRS"; do
 is "no tab, border, label or board row shows the pane_title a program set" "0" \
     "$(printf '%s\n' "$lr_seen" | grep -c zz2116)"
 # A session name or a folder's name of 0: #{?} reads a bare 0 as false, so the rule tests for an
-# empty value. The tab and the board give one name: the board reads the tab's format, field 17.
+# empty value. The tab and the board give one name: the board reads the tab's format,
+# Field::AgentName.
 lr set-option -p -t "$LRA" @cockpit_title 0 >/dev/null 2>&1
 is "an agent whose session name is 0 shows 0 on its tab and the board, one name for both" \
     "0|0" "$(lr_tab "$LRA")|$(lr_json "$LRA")"
@@ -25436,7 +25437,8 @@ echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817)
 # at once, and the window waits at its Enter prompt, where Ctrl-C closes it. With ALSOUT.slow there
 # too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
 # stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
-# `accounts added`, the verb `accounts login` replaced, is a usage error.
+# `accounts added`, the verb `accounts login` replaced, is a usage error. With ALSOUT.yes there,
+# auth status says the folder is logged in, once ALSOUT.hold is gone, or in 20 s.
 if need_tmux "Add account's login window"; then :; else
 ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
 alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
@@ -25444,6 +25446,11 @@ mkdir -p "$alsh/.claude"
 printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.slow" ]; then' \
     '    echo asked > "$ALSOUT.asked"; sleep 20; exit 3' \
+    'fi' \
+    'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.yes" ]; then' \
+    '    echo asked > "$ALSOUT.asked"; n=0' \
+    '    while [ -e "$ALSOUT.hold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    '    echo "{\"loggedIn\":true}"; exit 0' \
     'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
     'if [ -e "$ALSOUT.quick" ]; then echo up > "$ALSOUT.up"; exit 0; fi' \
@@ -25527,7 +25534,8 @@ esac
 rm -f "$alsd/out.quick" "$alsd/out.slow"
 # A hangup with a terminal still there to write to and read from: here the board's stdout is a
 # file and its stdin a FIFO this shell holds open, so a read of it would wait. The board ends the
-# login, runs the steps, which remove the folder, and ends with no Enter wait.
+# login, runs the steps, which remove the folder, and ends with no Enter wait: by then its stdin
+# is /dev/null, whose read gives end of file at once.
 rm -rf "$alsh/.claude-2"
 mkdir -m 700 "$alsh/.claude-2"
 alsm=$(stat -c '%d:%i' "$alsh/.claude-2")
@@ -25549,6 +25557,37 @@ exec {alsfd}>&-
 is "accounts added, the verb accounts login replaced, is a usage error (#1817)" 2 \
     "$(HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" "$COCKPIT_TUI_BIN" accounts added \
         "$alsh/.claude-3" 1:2 </dev/null >/dev/null 2>&1; echo $?)"
+# A login that finished, then a closed window: the login waits, the window is closed, and auth
+# status says the folder is logged in. Its terminal is gone, and the board's steps still run to
+# their end: the hooks go in, through the stand-in install.sh that TMUX_COCKPIT_DIR names, and the
+# folder stays.
+rm -rf "$alsh/.claude-2"
+mkdir -p "$alsd/plug"
+printf '%s\n' '#!/bin/sh' 'printf "%s|%s\n" "$*" "$CLAUDE_CONFIG_DIR" > "$ALSOUT.hooks"' \
+    > "$alsd/plug/install.sh"
+chmod +x "$alsd/plug/install.sh"
+: > "$alsd/out.yes"
+"$TMUX_REAL" -L "$ALS" set-environment -g TMUX_COCKPIT_DIR "$alsd/plug" >/dev/null 2>&1
+als_add
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+until_file "$alsd/out.hooks" '?*'
+is "a login that finished before its window closed gets its hooks, and its folder stays (#1817)" \
+    "--hooks|$alsh/.claude-2|kept" \
+    "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+# The window closed later, while the board waits for auth status, which ALSOUT.hold keeps from
+# answering until the window is gone: the steps run to their end all the same.
+rm -rf "$alsh/.claude-2"
+rm -f "$alsd/out.hooks" "$alsd/out.asked"
+: > "$alsd/out.quick"; : > "$alsd/out.hold"
+als_add
+until_file "$alsd/out.asked" asked
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.hold"
+until_file "$alsd/out.hooks" '?*'
+is "a window closed while auth status is asked still gets the hooks in, and the folder stays (#1817)" \
+    "--hooks|$alsh/.claude-2|kept" \
+    "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+"$TMUX_REAL" -L "$ALS" set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
 unset -f als_add als_gone als_win als_ended
