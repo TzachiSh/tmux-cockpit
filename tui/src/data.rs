@@ -1722,9 +1722,8 @@ const FIELDS: &str = concat!(
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
     // #1691: PaneIndex the pane's index in its window, Layout its window's layout, and PathOdd,
     // 1 when the folder (Path) holds a \n, \t or \037, which Path turns into spaces, for a layout
-    // save. A
-    // glob, not `m/r`, which compiles its regex again on every row (cockpit.tmux). Last, so no
-    // reader of Subs to CfgUnseen moves.
+    // save. A glob, not `m/r`, which compiles its regex again on every row (cockpit.tmux). Last,
+    // so no reader of Subs to CfgUnseen moves.
     "\u{1f}#{pane_index}",
     "\u{1f}#{window_layout}",
     "\u{1f}#{m:*[\n\t\u{1f}]*,#{pane_current_path}}",
@@ -2011,10 +2010,10 @@ fn row_options(f: &[&str]) -> Candidates {
 }
 
 /// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (Field::Cfg) and
-/// @cockpit_cfg_unseen (Field::CfgUnseen), for a pane whose hooks recorded them: one @panestate (Field::State) marks, or,
-/// with @panestate unset as the hooks leave it for `off` (SessionStart, SessionEnd,
-/// idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs (3, 4 and 7,
-/// [`session_runs`], #2013, #2039). Each row here passed [`row_pane`], whose agent test is the
+/// @cockpit_cfg_unseen (Field::CfgUnseen), for a pane whose hooks recorded them: one @panestate
+/// (Field::State) marks, or, with @panestate unset as the hooks leave it for `off` (SessionStart,
+/// SessionEnd, idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs
+/// (Field::Cmd, Field::State and Field::Sess, [`session_runs`], #2013, #2039). Each row here passed [`row_pane`], whose agent test is the
 /// rule's own, @panestate set, an agentish command or an agent in the process tree, so the rule is
 /// asked with `tree` true (#2050). That gives the answer the tree's own verdict would:
 /// [`one_row`] does not keep it. None for any other pane: one whose claude
@@ -3914,7 +3913,6 @@ mod tests {
     /// session (a session id, Field::Sess, and not @cockpit_cfg_unseen, Field::CfgUnseen), whatever
     /// @panestate (Field::State) says (#2003); the folder the session started in (Field::ResumeDir),
     /// none when empty; what runs by the window kind, ssh alone of its ssh-like ones.
-
     #[test]
     fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
         let mut f = ["-"; FIELDS_N];
@@ -4044,7 +4042,11 @@ mod tests {
             Some("/h/.claude-2"),
             "the old session's dir"
         );
-        assert_eq!(session_cfg(after[7], after[23], after[22]), None, "no dir once forgotten");
+        assert_eq!(
+            session_cfg(after[Field::Sess.i()], after[Field::CfgUnseen.i()], after[Field::Cfg.i()]),
+            None,
+            "no dir once forgotten"
+        );
         f[Field::CfgUnseen.i()] = "1";
         assert_eq!(
             account_of(&f, &listed).as_deref(),
@@ -4071,7 +4073,7 @@ mod tests {
         assert_eq!(account_of(&f, &listed).as_deref(), Some("2"), "the bill");
         assert_eq!(login_of(&f, &listed).as_deref(), Some(accounts::UNSEEN), "the login stays");
         let after = forgotten(&f);
-        assert_eq!(after[29], "", "the bill is forgotten with the claude");
+        assert_eq!(after[Field::Bill.i()], "", "the bill is forgotten with the claude");
     }
 
     /// #1817: a bill that names no account names none, as the board cannot tell which one pays.
