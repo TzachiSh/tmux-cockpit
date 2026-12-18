@@ -507,7 +507,7 @@ In the tiles (`v`):
 | `v` | the list |
 | `^L` | refetch and redraw now |
 | `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
-| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it |
+| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen open, `q` and `esc` close only that screen, and `^C` still closes the board |
 
 `h`/`l` fold in the list and move a column in the tiles: tree-view convention
 in one, grid convention in the other. The help and the footer are generated
