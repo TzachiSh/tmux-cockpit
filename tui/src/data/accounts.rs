@@ -432,7 +432,7 @@ pub(crate) fn account_config(home: &Path, name: &str, dir: &Path) -> PathBuf {
 }
 
 /// The email of the login a global config's text `config` names, its `oauthAccount.emailAddress`:
-/// the one value of the file read besides the trust (docs/design/accounts.md). The other values
+/// the one value of the file read besides the trust. The other values
 /// stay raw, never parsed: a project can hold MCP servers with their secrets. `None` for a text
 /// that is not a JSON object, or holds no such string. The accounts picker draws it; nothing logs
 /// it.

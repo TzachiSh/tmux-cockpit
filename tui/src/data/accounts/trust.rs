@@ -4,7 +4,7 @@
 //! `main`, which runs with CLAUDE_CONFIG_DIR unset, `~/.claude.json`, and for an account whose dir
 //! is set, `<dir>/.claude.json`. Only those `true` values move, under their exact keys. A project
 //! can hold MCP servers with their secrets and the file holds the account's identity, so main's
-//! other values are left raw here, never parsed or copied (docs/design/accounts.md).
+//! other values are left raw here, never parsed or copied.
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
