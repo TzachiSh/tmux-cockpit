@@ -9895,6 +9895,54 @@ is "#2374: a tmux whose own words start as ours is still named unreachable, with
    "1" "$(ur_plan "$URD/tmux" | grep -c 'tmux is not reachable: tmux is not reachable here$')"
 is "#2374: with no tmux run, as for a blank COCKPIT_TMUX, the refusal is tmux is not reachable alone" \
    "1|0" "$(ur_plan "" | grep -c ': tmux is not reachable$')|$(ur_plan "" | grep -c 'reachable:')"
+# #2374: each match on TmuxError takes Unreachable where it took the words "tmux is not reachable".
+# state sweep, whose window list finds no tmux, walks nothing and exits 3, saying nothing. A
+# poller whose tmux stops being there, as a stub that removes itself, is Unreachable from then
+# on. Removed after an interval read, the tick's list-panes takes the E_PANES branch, and the
+# poller leaves at once, reading the interval no more. Removed after a list-panes, the next tick's
+# interval read ends the poller, as a refusal does, with no retry. The poller runs on a private
+# server, its interval 1 s, its stderr kept.
+ur_out=$(env -u TMUX -u TMUX_PANE HOME="$URD" XDG_STATE_HOME="$URD/state" COCKPIT_TMUX="" \
+    "$COCKPIT_TUI_BIN" state sweep 2>&1; echo "rc=$?")
+is "#2374: state sweep with no tmux run walks nothing and exits 3, saying nothing" "rc=3" "$ur_out"
+if need_tmux "#2374: a poller whose tmux goes"; then :; else
+URS="cockpit-ur-$$"; SOCKS="$SOCKS $URS"
+mkdir -p "$URD/state" "$URD/w"
+fresh_server -L "$URS" -f /dev/null -- -d -s u -x 80 -y 24 -c "$URD/w" 'exec sleep 300'
+"$TMUX_REAL" -L "$URS" set-option -g @cockpit_bg_poll 1 >/dev/null 2>&1
+ur_poll() {                   # <case pattern>: a poller whose tmux removes itself after a call the
+    # pattern matches, once drop exists; sets UR_GONE, its stderr in $URD/poll.err
+    printf '#!/bin/sh\n%s -L %s "$@"; rc=$?\ncase " $* " in %s) [ ! -e %s ] || rm -f "$0" ;; esac\nexit $rc\n' \
+        "$(tq "$TMUX_REAL")" "$URS" "$1" "$(tq "$URD/drop")" > "$URD/gone-tmux"
+    chmod +x "$URD/gone-tmux"; rm -f "$URD/drop"
+    "$TMUX_REAL" -L "$URS" set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err >/dev/null 2>&1
+    env -u TMUX -u TMUX_PANE HOME="$URD" XDG_STATE_HOME="$URD/state" COCKPIT_TMUX="$URD/gone-tmux" \
+        "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>"$URD/poll.err" &
+    local p=$! ps i; ps=$(pid_start "$p")
+    for ((i = 0; i < 50; i++)); do
+        [ "$("$TMUX_REAL" -L "$URS" show-option -gqv @cockpit_poll_pid 2>/dev/null)" = "$p" ] && break
+        sleep 0.1
+    done
+    : > "$URD/drop"
+    UR_GONE=live
+    for ((i = 0; i < 60; i++)); do
+        kill -0 "$p" 2>/dev/null || { UR_GONE=gone; break; }
+        sleep 0.1
+    done
+    [ "$UR_GONE" = gone ] || pid_sig KILL "$p" "$ps" >/dev/null
+    wait "$p" 2>/dev/null
+}
+ur_poll '*@cockpit_layout_interval*'
+is "#2374: a poller whose tmux goes after an interval read takes E_PANES at its list-panes and reads the interval no more" \
+   "gone|1|0" \
+   "$UR_GONE|$(grep -c 'cannot list the panes: tmux is not reachable$' "$URD/poll.err")|$(grep -c 'cannot read the interval' "$URD/poll.err")"
+ur_poll '*" list-panes "*'
+is "#2374: a poller whose tmux goes after a list-panes leaves at its next interval read, with no retry" \
+   "gone|1" "$UR_GONE|$(grep -c 'cannot read the interval: tmux is not reachable$' "$URD/poll.err")"
+"$TMUX_REAL" -L "$URS" kill-server >/dev/null 2>&1
+unset URS UR_GONE
+unset -f ur_poll
+fi
 unset URD
 unset -f ur_plan
 

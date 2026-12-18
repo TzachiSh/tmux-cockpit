@@ -201,8 +201,8 @@ impl Tick {
     /// stderr. A list-panes with no answer in TMUX_WAIT (data.rs) ends the tick only (#2372): the
     /// poller keeps its slot and wake and lists again at its next tick or poke. It writes E_LATE
     /// ([`Tick::err`]) while the last good scan was serious, as for any read error (#2272). Any
-    /// other failure ([`TmuxError::Failed`]) or a listing of none ends the poller with E_PANES,
-    /// which outlives it: its release leaves E_PANES (#2356).
+    /// other failure ([`TmuxError::Failed`], [`TmuxError::Unreachable`]) or a listing of none ends
+    /// the poller with E_PANES, which outlives it: its release leaves E_PANES (#2356).
     fn panes(&mut self) -> Result<Scan, bool> {
         match self.scan() {
             Ok(s) => {
