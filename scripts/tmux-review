@@ -84,7 +84,19 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         3 when it cannot load: bash older than 4, or a library,
                                         4 when there is no state folder (lib/xdg.sh), or under
                                         Claude Code's env scrub no tmux server answered
-  tmux-review --request <pane>          the agent asks: one popup on <pane>; the batch on stdout, exit 10
+  tmux-review --request <pane>          the agent asks: one popup on <pane>. Exit 10 when the
+                                        human hands back comments, the batch on stdout,
+                                        0 when nothing comes back (none pinned, approved,
+                                        discarded or left for later),
+                                        1 when the popup cannot open (no attached client, the
+                                        pane gone, no session dir), revdiff is missing or
+                                        failed, git refuses the repo, or no review opened,
+                                        2 when <pane> is empty or not a pane id, or -p is
+                                        given one that is not,
+                                        3 when it cannot load: bash older than 4, or a library,
+                                        4 when there is no state folder (lib/xdg.sh), or under
+                                        Claude Code's env scrub no tmux server answered,
+                                        5 when cockpit-tui refuses, as below
   tmux-review --dir <pane>              the tree <pane> works in, as the board shows it
 A mode that reads a pane (none, --delta, --request, --dir, and --loop with -p) exits 5 with the
 reason on stderr when cockpit-tui is missing, will not run, does not answer --version or is
