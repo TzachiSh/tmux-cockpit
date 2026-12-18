@@ -865,17 +865,33 @@ static LOGIN_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// answer and removes the folder as a login that did not finish.
 static CTRL_C_AFTER_LOGIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// #1817: an fd open on /dev/null, read and write, that [`accounts_login`] opens before the login
+/// starts, while the terminal still works, and that [`on_login_signal`] puts on stdin, stdout and
+/// stderr at a SIGHUP; -1 when it could not be opened.
+static NULL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
 /// #1817: [`accounts_login`]'s handler for SIGINT and SIGHUP. A handler and not SIG_IGN: exec
 /// puts a caught signal back to its default in claude, where an ignored one would stay ignored and
 /// Ctrl-C would not reach claude's own handling. A SIGHUP sets [`HUNG_UP`] and kills the login
 /// child with SIGKILL: with no terminal left claude cannot go on, and a SIGTERM it handled slowly
 /// or not at all would keep this process waiting with the folder there, the bug this ends. Its
-/// steps then ask claude itself whether the folder is logged in. A SIGINT once the login is over
-/// sets [`CTRL_C_AFTER_LOGIN`]. It stores atomics and calls kill(2) only, all async-signal-safe.
+/// steps then ask claude itself whether the folder is logged in. A SIGHUP also puts [`NULL_FD`] on
+/// stdin, stdout and stderr, so a line the steps print later, whenever the window closed, goes to
+/// /dev/null and does not fail on the closed terminal. A SIGINT once the login is over sets
+/// [`CTRL_C_AFTER_LOGIN`]. It stores and loads atomics and calls kill(2) and dup2(2) only, each
+/// async-signal-safe (signal-safety(7)); open(2) is not on that list, so the fd is opened before.
 extern "C" fn on_login_signal(sig: libc::c_int) {
     use std::sync::atomic::Ordering::SeqCst;
     if sig == libc::SIGHUP {
         HUNG_UP.store(true, SeqCst);
+        let null = NULL_FD.load(SeqCst);
+        if null >= 0 {
+            for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                // SAFETY: dup2 takes plain integers and touches no memory; null is an fd this
+                // process holds open for its whole life.
+                unsafe { libc::dup2(null, fd) };
+            }
+        }
         let pid = LOGIN_PID.load(SeqCst);
         if pid > 0 {
             // SAFETY: kill takes plain integers and touches no memory. pid is the login child,
@@ -892,33 +908,24 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 /// and its process group, so Ctrl-C reaches claude while this process, which catches SIGINT and
 /// SIGHUP ([`on_login_signal`]), outlives it. Then each step's line ([`added_steps`]), then
 /// `Enter closes this window` and a wait for it, so the window stays to be read. SIGINT is back at
-/// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed,
-/// the steps still run, with stdin, stdout and stderr on /dev/null so that no line fails on the
-/// closed terminal, and there is no wait. When /dev/null cannot be opened it says so on stderr and
-/// the steps run anyway. 1 when a step failed.
+/// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed
+/// during the login or during the steps, the steps still run to their end, their lines on
+/// /dev/null ([`NULL_FD`]), and there is no wait. /dev/null is opened first, while the terminal
+/// works: when it cannot be, the window says so before the login, and a closed window can then
+/// still cut the steps short at their next line. 1 when a step failed.
 fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
+    match std::fs::File::options().read(true).write(true).open("/dev/null") {
+        Ok(null) => NULL_FD.store(std::os::fd::IntoRawFd::into_raw_fd(null), std::sync::atomic::Ordering::SeqCst),
+        Err(e) => stderr_note(&format!(
+            "/dev/null cannot be opened, so closing this window before the steps end can cut them short: {e}"
+        )),
+    }
     // login's waitid returns at a SIGHUP
     crate::panics::catch_signals(&[libc::SIGINT, libc::SIGHUP], on_login_signal);
     if let Err(e) = login(dir) {
         stderr_note(&e);
     }
     LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
-    if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
-        // The window is gone, so a write to its terminal fails, and a failed line on stdout
-        // would end this process before the steps do their work. /dev/null takes every line.
-        match std::fs::File::options().read(true).write(true).open("/dev/null") {
-            Ok(null) => {
-                use std::os::fd::AsRawFd;
-                for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
-                    // SAFETY: dup2 points an fd of this process at one it holds open.
-                    unsafe { libc::dup2(null.as_raw_fd(), fd) };
-                }
-            }
-            Err(e) => stderr_note(&format!(
-                "after the hangup /dev/null cannot be opened, so the steps write to the closed window and a failed line can end them: {e}"
-            )),
-        }
-    }
     let failed = added_steps(dir, mark);
     if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
         return i32::from(failed);
