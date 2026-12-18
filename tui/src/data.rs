@@ -636,9 +636,9 @@ pub struct Pane {
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
-    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its session's name,
-    /// else its folder's, the one [`workdir::choose`] picked at the agent's last move or session
-    /// start, or before any, the last part of its current path. `""` for a pane that is no
+    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its session's
+    /// name, else its folder's, the one [`workdir::choose`] picked at the agent's last move or
+    /// session start, or before any, the last part of its current path. `""` for a pane that is no
     /// agent's, whose window names it, and where the plugin's formats are not loaded.
     pub agent_name: String,
     /// #454: the last tool_use (`doing`) came back with `is_error`: a denial or a
@@ -659,9 +659,9 @@ pub struct Pane {
     pub allow: Option<Allowance>,
     /// #1601: the name of the account (#1814, its config folder) whose dir the pane's claude uses,
     /// from the hooks' `@cockpit_cfg` (Field::Cfg); `?` when they could not record that dir:
-    /// Claude Code's env scrub hid it, or it holds a control character (Field::CfgUnseen). `None` with
-    /// one account or none, as there is no other to tell it from, none with that dir, or no hook
-    /// state on the pane. Set by the fetch only
+    /// Claude Code's env scrub hid it, or it holds a control character (Field::CfgUnseen). `None`
+    /// with one account or none, as there is no other to tell it from, none with that dir, or no
+    /// hook state on the pane. Set by the fetch only
     pub account: Option<String>,
 }
 
@@ -2035,11 +2035,11 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
     }
 }
 
-/// #1984: `p`'s subagents off its FIELDS row `f`: the hook's count, `@cockpit_subs` (Field::Subs), read by
-/// [`subagents::hook_count`] (#2029), and the files of its session's `subagents/` dir, which
-/// [`subagents::dir_of`] finds under `roots` ([`transcript::roots`]) by `@cockpit_transcript` (Field::Transcript),
-/// the session and the cwd, read now. The fetch and [`agent_at`], `accounts switch`'s read, fill
-/// them so, for [`Pane::subs_running`].
+/// #1984: `p`'s subagents off its FIELDS row `f`: the hook's count, `@cockpit_subs` (Field::Subs),
+/// read by [`subagents::hook_count`] (#2029), and the files of its session's `subagents/` dir,
+/// which [`subagents::dir_of`] finds under `roots` ([`transcript::roots`]) by `@cockpit_transcript`
+/// (Field::Transcript), the session and the cwd, read now. The fetch and [`agent_at`], `accounts
+/// switch`'s read, fill them so, for [`Pane::subs_running`].
 fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
     p.subs_n = subagents::hook_count(&p.id, f[Field::Subs.i()]);
     if let Some(d) = subagents::dir_of(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
@@ -2047,7 +2047,8 @@ fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
     }
 }
 
-/// `declared` and `hook_cwd` off a FIELDS row's @cockpit_dir (Field::Dir) and @cockpit_cwd (Field::Cwd).
+/// `declared` and `hook_cwd` off a FIELDS row's @cockpit_dir (Field::Dir) and @cockpit_cwd
+/// (Field::Cwd).
 fn row_options(f: &[&str]) -> Candidates {
     Candidates::from_options(f[Field::Dir.i()], f[Field::Cwd.i()])
 }
@@ -2056,16 +2057,16 @@ fn row_options(f: &[&str]) -> Candidates {
 /// @cockpit_cfg_unseen (Field::CfgUnseen), for a pane whose hooks recorded them: one @panestate
 /// (Field::State) marks, or, with @panestate unset as the hooks leave it for `off` (SessionStart,
 /// SessionEnd, idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs
-/// (Field::Cmd, Field::State and Field::Sess, [`session_runs`], #2013, #2039). Each row here passed [`row_pane`], whose agent test is the
-/// rule's own, @panestate set, an agentish command or an agent in the process tree, so the rule is
-/// asked with `tree` true (#2050). That gives the answer the tree's own verdict would:
-/// [`one_row`] does not keep it. None for any other pane: one whose claude
-/// ended and that runs another agent, as SessionEnd leaves the session id and the dir behind, one
-/// whose @cockpit_session is no session id, or a claude whose hooks never ran, which has no dir on
-/// record, not the default. A claude started where an older one ended is named by the ended
-/// session's account until its SessionStart hook records its own dir. A claude behind a wrapper,
-/// whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to draw
-/// it, and [`account_at`] for the hook (#1603), each through [`account_of`], which puts the
+/// (Field::Cmd, Field::State and Field::Sess, [`session_runs`], #2013, #2039). Each row here passed
+/// [`row_pane`], whose agent test is the rule's own, @panestate set, an agentish command or an
+/// agent in the process tree, so the rule is asked with `tree` true (#2050). That gives the answer
+/// the tree's own verdict would: [`one_row`] does not keep it. None for any other pane: one whose
+/// claude ended and that runs another agent, as SessionEnd leaves the session id and the dir
+/// behind, one whose @cockpit_session is no session id, or a claude whose hooks never ran, which
+/// has no dir on record, not the default. A claude started where an older one ended is named by the
+/// ended session's account until its SessionStart hook records its own dir. A claude behind a
+/// wrapper, whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to
+/// draw it, and [`account_at`] for the hook (#1603), each through [`account_of`], which puts the
 /// account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
@@ -2078,8 +2079,9 @@ fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<Strin
 }
 
 /// #1817: the account that pays for a pane's model requests, off a FIELDS row: the bill
-/// @cockpit_bill (Field::Bill), which `accounts switch` writes for the account mod, else the login account
-/// [`login_of`] names. [`billed`] decides. The switch, auto mode and the closing edge read it.
+/// @cockpit_bill (Field::Bill), which `accounts switch` writes for the account mod, else the login
+/// account [`login_of`] names. [`billed`] decides. The switch, auto mode and the closing edge read
+/// it.
 fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     login_of(f, listed).and_then(|login| billed(login, &unsentinel(f[Field::Bill.i()]), listed))
 }
@@ -2093,9 +2095,9 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
     listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
-/// Whether `mark`, the hooks' @cockpit_cfg_unseen (Field::CfgUnseen), says they saw no config dir, so
-/// the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a control
-/// character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
+/// Whether `mark`, the hooks' @cockpit_cfg_unseen (Field::CfgUnseen), says they saw no config dir,
+/// so the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a
+/// control character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
 /// [`session_cfg`]'s.
 fn cfg_unseen(mark: &str) -> bool {
     matches!(mark, "1" | "bad")
@@ -2241,7 +2243,8 @@ pub struct LayoutPane {
     pub cfg: Option<String>,
     /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,
-    /// `@cockpit_resume_dir`, the folder the session started in (Field::ResumeDir); `None` when unset
+    /// `@cockpit_resume_dir`, the folder the session started in (Field::ResumeDir); `None` when
+    /// unset
     pub resume_dir: Option<String>,
 }
 
@@ -2617,15 +2620,15 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     })
 }
 
-/// #2118: `cockpit-tui workdir --set`'s write. `dir`, which the caller took by the writers'
-/// folder rule ([`workdir::settable`]), becomes `pane`'s @cockpit_dir, and in the same tmux
-/// call @cockpit_folder becomes the name ([`folder_of`]) of the folder the board then picks:
-/// [`pane_dir`]'s answer on the pane's FIELDS row, read once, with `dir` in place of
-/// @cockpit_dir (Field::Dir). So a folder set by hand reaches the tab, the border and the board at once.
-/// `Err` says why nothing was set: tmux failed the read, answered with a row that is not the
-/// pane's own ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers
-/// an empty one), gave no whole row, or refused the write ([`tmux_write_said`],
-/// `COCKPIT_READONLY` among its reasons).
+/// #2118: `cockpit-tui workdir --set`'s write. `dir`, which the caller took by the writers' folder
+/// rule ([`workdir::settable`]), becomes `pane`'s @cockpit_dir, and in the same tmux call
+/// @cockpit_folder becomes the name ([`folder_of`]) of the folder the board then picks:
+/// [`pane_dir`]'s answer on the pane's FIELDS row, read once, with `dir` in place of @cockpit_dir
+/// (Field::Dir). So a folder set by hand reaches the tab, the border and the board at once. `Err`
+/// says why nothing was set: tmux failed the read, answered with a row that is not the pane's own
+/// ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers an empty one),
+/// gave no whole row, or refused the write ([`tmux_write_said`], `COCKPIT_READONLY` among its
+/// reasons).
 pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
     let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
     pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
@@ -2701,9 +2704,9 @@ pub fn account_at(pane: &str) -> Option<String> {
 }
 
 /// #1817: [`account_at`] for `acct-note`, which files the status line's reading under the pane's
-/// account, and `None` for a pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance
-/// the status line reports once the account mod sends the pane's model requests on another
-/// account's token, so it files none rather than one under the wrong account.
+/// account, and `None` for a pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose
+/// allowance the status line reports once the account mod sends the pane's model requests on
+/// another account's token, so it files none rather than one under the wrong account.
 pub fn note_account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
@@ -3955,11 +3958,12 @@ mod tests {
     }
 
     /// #1691: a layout save's row. The session and window off Field::Wher, the window's name and
-    /// layout, the pane's index (Field::PaneIndex), the name as the board cleans it; the folder only
-    /// whole (mark Field::PathOdd), the config dir only as the hooks recorded it for the pane's
-    /// session (a session id, Field::Sess, and not @cockpit_cfg_unseen, Field::CfgUnseen), whatever
-    /// @panestate (Field::State) says (#2003); the folder the session started in (Field::ResumeDir),
-    /// none when empty; what runs by the window kind, ssh alone of its ssh-like ones.
+    /// layout, the pane's index (Field::PaneIndex), the name as the board cleans it; the folder
+    /// only whole (mark Field::PathOdd), the config dir only as the hooks recorded it for the
+    /// pane's session (a session id, Field::Sess, and not @cockpit_cfg_unseen, Field::CfgUnseen),
+    /// whatever @panestate (Field::State) says (#2003); the folder the session started in
+    /// (Field::ResumeDir), none when empty; what runs by the window kind, ssh alone of its ssh-like
+    /// ones.
     #[test]
     fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
         let mut f = ["-"; FIELDS_N];
