@@ -14865,13 +14865,17 @@ is "and the usage no longer names it" "0" \
    "$("$DIR/scripts/tmux-review" -h 2>&1 | grep -c -- '--lines')"
 rm -rf "$TDL" "$TDL.out" "$TDL.err"
 
-echo "== tmux-review --request: its usage lists the exit codes it returns (#1760) =="
+echo "== tmux-review --request: its usage and the skill list the exit codes it returns (#1760) =="
 # The codes are the "N when" of --request's entry in the usage, from its line to the next mode's.
 TRX=$(mktmpd)
 trx_codes=$("$DIR/scripts/tmux-review" -h 2>&1 |
     awk '/^ *tmux-review /{on = /^ *tmux-review --request /} /^[^ ]/{on = 0} on' | tr '\n' ' ' |
     grep -oE '(^|[ ,])[0-9]+ when' | grep -oE '[0-9]+' | sort -n | tr '\n' ' ')
 is "--request's usage lists 0 1 2 3 4 5 10" "0 1 2 3 4 5 10 " "$trx_codes"
+# The skill's codes are its bold-number bullets, "- **N**:", with any indent or bullet mark.
+trx_skill=$(grep -oE '^[[:space:]]*[-*+][[:space:]]+\*\*[0-9]+\*\*' \
+    "$DIR/skills/cockpit-review/SKILL.md" | grep -oE '[0-9]+' | sort -n | tr '\n' ' ')
+is "the skill's exit list for --request is the usage's" "$trx_codes" "$trx_skill"
 trx_listed() { case " $trx_codes" in *" $1 "*) echo listed ;; *) echo unlisted ;; esac; }
 env -u TMUX -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB XDG_STATE_HOME="$TRX" \
     "$DIR/scripts/tmux-review" --request "" >/dev/null 2>&1; trxrc=$?

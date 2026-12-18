@@ -27,17 +27,20 @@ Read the exit code:
   comments stay pinned, and running this again resumes them), discarded, or
   approved. Say so in one line and continue with what you were doing.
 - **1**: the popup could not open (no attached client, the pane is gone, no
-  session dir could be made), revdiff is not installed or failed, or no review
-  could be opened (the reason is on stderr).
+  session dir could be made), revdiff is not installed or failed, git refuses
+  the repo, or no review could be opened (the reason is on stderr).
   Report stderr verbatim. Do not retry.
-- **2**: `$TMUX_PANE` is empty or not a pane id, as outside tmux. Report
-  stderr verbatim. Do not retry.
+- **2**: `$TMUX_PANE` is empty or not a pane id, as outside tmux with the env
+  scrub off (with it on, that run exits 4), or a `-p` given before `--request`
+  is not a pane id. Report stderr verbatim. Do not retry.
 - **3**: tmux-review could not load: it found bash older than 4, or one of its
   libraries failed. Report stderr verbatim. Do not retry.
-- **4**: there is no state folder to keep the review in: neither
-  `XDG_STATE_HOME` nor `HOME` is an absolute path, or, under Claude Code's env
-  scrub, no tmux server answered when asked for its folder. Report stderr
-  verbatim. Do not retry.
+- **4**: there is no state folder to keep the review in. Under Claude Code's
+  env scrub that folder comes from the tmux server, not from your own
+  environment. Neither `XDG_STATE_HOME` (under the scrub, the tmux server's
+  global one) nor `HOME` is an absolute path, or, under the scrub, no tmux
+  server answered when asked for its folder. Report stderr verbatim. Do not
+  retry.
 - **5**: no cockpit-tui runs, or the one there is older than the plugin
   needs (the reason is on stderr). Report stderr verbatim. Do not retry.
 

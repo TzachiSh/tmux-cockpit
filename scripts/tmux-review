@@ -90,8 +90,9 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         discarded or left for later),
                                         1 when the popup cannot open (no attached client, the
                                         pane gone, no session dir), revdiff is missing or
-                                        failed, or no review opened,
-                                        2 when <pane> is empty or not a pane id,
+                                        failed, git refuses the repo, or no review opened,
+                                        2 when <pane> is empty or not a pane id, or -p is
+                                        given one that is not,
                                         3 when it cannot load: bash older than 4, or a library,
                                         4 when there is no state folder (lib/xdg.sh), or under
                                         Claude Code's env scrub no tmux server answered,
