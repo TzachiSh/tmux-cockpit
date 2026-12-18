@@ -1,9 +1,9 @@
 # Answering an AskUserQuestion from the board
 
 This page fixes the tag grammar, the rules file and the log of epic #1500. The module list,
-each module's interface, the answer channel, the order the epic's children land in and the open items
-are in [contributing/ask.md](contributing/ask.md). A child that needs a change here amends this page
-in its own PR and says so in the PR body.
+each module's interface, the answer channel, the order the epic's children land in and the
+open items are in [contributing/ask.md](contributing/ask.md). A child that needs a change here
+amends this page in its own PR and says so in the PR body.
 
 ## The flow
 
@@ -15,7 +15,9 @@ in its own PR and says so in the PR body.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
 4. On the board, `a` on that ▲ row opens the ask popup (D1). The popup reads the ask from the
-   transcript when it opens (R5).
+   transcript when it opens (R5). It offers submit only while the hook still waits on that ask.
+   Otherwise it shows the ask read-only and says to answer in the pane: a box without the hook, a
+   hook that timed out, or a board started after the ask.
 5. The user answers in one of two places:
    - **The popup.** The answer goes to the hook through the store (see
      [contributing/ask.md](contributing/ask.md#the-answer-channel)).
