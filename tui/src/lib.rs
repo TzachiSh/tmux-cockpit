@@ -1,5 +1,5 @@
 //! cockpit-tui, tmux-cockpit's optional board. The module list is frozen (#61):
-//! see "Modules" in docs/tui.md.
+//! see "Modules" in docs/contributing/tui-code.md.
 // The lib serves only the cockpit-tui binary and its docs are built with
 // --document-private-items (make tui-test), so a pub item's doc may link the
 // private helper it leans on (#739).

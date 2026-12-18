@@ -3,7 +3,8 @@
 `mods/cockpit-events` is a Claude Code mod: a plugin of hooks that runs inside
 Claude Code. It tells the cockpit what the settings hooks never hear: a turn
 that was interrupted, and an ask the person left with Esc. It is the Claude
-adapter of the agent-event schema (docs/events.md). `install.sh --hooks`
+adapter of the agent-event schema
+([cli.md](reference/cli.md#the-agent-event-line-v2)). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
 receiving half of the wake limit (see Wake limit), a tool that sends a
 message to another session and wakes it (see Send tool), and the account
@@ -264,7 +265,7 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
   more than one session, https://code.claude.com/docs/en/plugins/mods/interface.md,
   read 2026-11-29).
   The API types call `$.store` "This plugin's own key-value store, kept between
-  sessions and hot reloads; values are JSON data."
+  sessions and hot reloads", and say its values are JSON data.
 - When the count cannot be read the wake is taken, with `the wake count could
   not be read` (test "a count that cannot be read takes the wake"). A failure
   after the wake was queued leaves it queued once and not counted (test "a
@@ -465,48 +466,39 @@ were read.
 
 ## Account switch
 
+What a user sets up for a switch, what it does for them and the refusals they may see are in
+[docs/accounts.md, Switch through the account mod](accounts.md#switch-through-the-account-mod).
+This part is how the mod takes the switch.
+
 `hooks/account.js` (#1817) sends a claude's model requests on another account
 with no restart. It reads the account from the pane's `@cockpit_bill` and the
 path of its setup-token file from `@cockpit_bill_file` (docs/accounts.md,
 An account's setup-token), which `cockpit-tui accounts switch` writes. The mod's
 `http.fetch` hook reads both with one tmux call at each engine request that is
-exactly `POST /v1/messages`. `/v1/messages/count_tokens` and every other request
-stay on the session's own login, and a model request on a pane with no bill
-goes on to the engine as it came, its `authorization` included. Under tmux every
+exactly `POST /v1/messages`. A model request on a pane with no bill goes on to
+the engine as it came, its `authorization` included. Under tmux every
 model request, billed or not, waits on that tmux call, bounded at 1500 ms. When
 the call fails or tmux answers with an error, as for a `TMUX_PANE` that names a
 closed pane, the mod cannot tell whether the pane has a bill, and refuses the
 request through the hook's `.catch`, on a pane with no bill too.
 
 For a billed request it drops `authorization` and `x-api-key`, sets
-`authorization: Bearer <token>` and keeps every other header. It refuses the
-request, and sends nothing, with
-`cockpit: <account>'s token was refused: <why>. Nothing was sent.`, when:
-
-- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set,
-- the request is not to `https://api.anthropic.com`,
-- the token file or its folder is refused by `cockpit-tui accounts kept`, which
-  the mod runs through `agent-state token-kept` before and after the read, links
-  not followed, with its why: the file must be a regular file of mode 600 owned
-  by this user that is not empty, in a folder of mode 700 owned by this user,
-  and the same file, by its sig, after the read as before it. `accounts switch`
-  asks the same rule before it bills a pane, and restarts the pane instead
-  (#2334),
-- `agent-state token-kept` gives no answer of the verb's, with `the token file
-  could not be checked: <why>`: a board that is missing, or older than the
-  plugin and so without `accounts kept`, says its fix there, `run make tui`. So
-  until a release carries `accounts kept`, a fetched board refuses every billed
-  request,
-- the file holds no setup-token, in `cockpit-tui accounts token`'s shape,
-- the file was refused before, by its path and its sig from `accounts kept`.
+`authorization: Bearer <token>` and keeps every other header. It first runs the
+checks whose refusals docs/accounts.md lists, and sends nothing when one fails. It
+reads the token file between two runs of `agent-state token-kept`, which runs
+`cockpit-tui accounts kept` on the file and its folder, links not followed. The
+rule is `refusal` in tui/src/fleet/accounts_token.rs alone, which `accounts switch`
+asks too before it bills a pane. A file whose sig from `accounts kept` differs
+after the read from before it is refused. Any answer of `agent-state token-kept`
+but an exit 0 with one line that starts `file|`, the sig, or an exit 1 with one line, the why,
+refuses the request with `the token file could not be checked` and why (`kept` in
+mods/cockpit-events/hooks/account.js).
 
 No check before the send can tell a dead token in the setup-token shape, so its
 first request goes out. A switched response of 401 marks the file refused in
-the mod's `$.store`, and the mod denies it with `... It was sent once, and
-nothing more goes on it.`: the next prompt is refused before it is sent. When
-the store cannot keep that mark, the deny says so, `... it was answered 401, and
-the mod could not keep that mark. It was sent once, and the next prompt goes out
-on it again.`, and the next prompt goes out on that token once more. A hook
+the mod's `$.store`, under its path and its sig from `accounts kept`, so a file
+that is written again is a new key. When the store cannot keep that mark, the deny
+says so, and the next prompt goes out on that token once more. A hook
 that fails before the request went out refuses it through the hook's `.catch`,
 since a hook that fails is skipped and the request would go out on the login
 (API types, http.fetch).
@@ -515,7 +507,7 @@ What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
 awaited with a 1500 ms bound, on its own pane alone. Into `@cockpit_bill_mod` it
 writes `loaded` at the first engine request its `http.fetch` hook gets, and
 `held` at the end of a main-loop turn the model answered when it has got none
-since the session started (#2331), and into `@cockpit_bill_said` `on <account>`
+since the session started, and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
 agent-state takes no such name and writes nothing.
@@ -525,15 +517,6 @@ agent-state takes no such name and writes nothing.
 `-`, a `refused` with an empty why or one holding a control character, or any
 other word or argument count, it writes nothing, prints its usage on stderr
 and exits 1.
-
-The bill and the marks go with the claude they were written for: a
-`SessionEnd` whose reason is not `clear` or `resume` unsets them, and so does
-a switch's restart. A claude killed or crashed with no `SessionEnd` leaves
-them on the pane until one of those runs. In that gap a new claude in the pane
-that has no mod still reads as `loaded`, so a switch bills it, with
-`%N is billed to <b> through the account mod` or
-`%N is billed to its login account <b> again`, while the pane's requests stay
-on its login.
 
 The `loaded` write starts at the session's first engine request, and no request
 waits for it: the request goes on beside it. The main turn's end awaits it in
@@ -555,9 +538,8 @@ request since the session's start. At a main turn's end (`turn.complete` with no
 (`TurnCompleteReason` `answer`, API types) writes `held`, from `accountTurn`
 alone, and agent-state then also unsets the pane's `@cockpit_bill`,
 `@cockpit_bill_file` and `@cockpit_bill_said`. A bill it drops is said on the
-transcript: `cockpit: %N's bill to <account> was dropped: Claude Code's built-in
-guard keeps the account mod off this pane's model requests, so they go on its
-login.` A read of the pane or the bill that fails there writes no mark and says
+transcript, in the line docs/accounts.md gives. A read of the pane or the bill that
+fails there writes no mark and says
 `cockpit: the account mod wrote no mark at this turn's end: its read of the pane
 or the bill failed`, on the transcript once, then in the debug log. A turn that
 was interrupted, refused or ended on an error may have sent no request, and
@@ -570,7 +552,7 @@ conversation. `held` is the built-in guard's mark: where Claude Code's built-in
 guard loads, only its organization's mods get the engine's own requests
 (code.claude.com/docs/en/plugins/mods/reference.md, "Fields on Claude Code's own
 http.fetch requests"), so this mod's bill would change nothing. `turn.complete`
-still reaches the mod there: #2331 records a run with the guard seated, whose
+still reaches the mod there, as a run with the guard seated showed, whose
 debug log has the mod's `turn.complete` and no `http.fetch` of it. The mark
 rests on a guess no doc states: a session's first turn the model answered sent
 at least one engine request. Claude Code 2.1.339's debug log shows one before

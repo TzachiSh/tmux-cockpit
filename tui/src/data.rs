@@ -1,4 +1,4 @@
-//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/tui.md.
+//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/contributing/tui-code.md.
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;
@@ -125,8 +125,10 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// may hold a newline. When tmux does not answer, or its answer holds a line before the first key
 /// that is no record of a name asked for or a second record of one, the error is
 /// `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). When a read's key is
-/// missing, it is `tmux gave no answer to the pane read of <pane>`. Nothing to read makes no call:
-/// tmux with no command at all is new-session.
+/// missing, it is `tmux gave no answer to the pane read of <pane>`. Each read's format ends in
+/// [`READ_END`], which the answer gives back without: a read whose end came back empty was cut, and
+/// the error is `tmux cut the pane read of <pane>` (#2414). Nothing to read makes no call: tmux with
+/// no command at all is new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -157,15 +159,38 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
                 "-p".into(),
                 "-t".into(),
                 pane.into(),
-                format!("{key}\u{1f}{format}"),
+                format!("{key}\u{1f}{format}{READ_END}"),
             ]);
         }
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let out = tmux_said(&argv).map_err(|e| gave(&e.to_string()))?;
-    let (head, answers) =
-        split_reads(&out, &keys).ok_or_else(|| format!("tmux gave no answer to the pane read of {}", reads.map_or("", |(p, _)| p)))?;
+    let of = reads.map_or("", |(p, _)| p);
+    let (head, answers) = split_reads(&out, &keys).ok_or_else(|| format!("tmux gave no answer to the pane read of {of}"))?;
+    let answers = answers
+        .iter()
+        .map(String::as_str)
+        .map(read_whole)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| format!("tmux cut the pane read of {of}"))?;
     Ok((records(head, names).map_err(|line| gave(&format!("{line:?}")))?, answers))
+}
+
+/// The end of each pane read's format in [`options_and_reads`] (#2414): `\x1f` and the server's
+/// pid, a global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane
+/// that is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time
+/// limit (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
+/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
+/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty.
+const READ_END: &str = "\u{1f}#{pid}";
+
+/// A pane read's answer from [`split_reads`] without its [`READ_END`]: the line's text up to its
+/// last `\x1f`, and the line's newline. None when what follows that `\x1f` is not a pid, all
+/// digits, as a cut read leaves it empty.
+fn read_whole(answer: &str) -> Option<String> {
+    let line = answer.strip_suffix('\n').unwrap_or(answer);
+    let (body, pid) = line.rsplit_once('\u{1f}')?;
+    (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{body}\n"))
 }
 
 /// The key a pane read's answer starts with in [`options_and_reads`]'s answer, before its place and
@@ -543,8 +568,6 @@ pub struct Pane {
     pub dir: String,
     pub root: String,
     pub spool: String,
-    pub pinned: usize,
-    pub delivered: usize,
     pub pid: String,
     pub review: String,
     pub doing: String,
@@ -767,8 +790,6 @@ impl Hash for Pane {
             dir,
             root,
             spool,
-            pinned,
-            delivered,
             pid,
             review,
             doing,
@@ -798,7 +819,7 @@ impl Hash for Pane {
             model, role,
         ]
         .hash(h);
-        (state, pinned, delivered, subs_n, ended, doing_failed, ctx, account).hash(h);
+        (state, subs_n, ended, doing_failed, ctx, account).hash(h);
         state_from_transcript.hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
         subs.hash(h);
@@ -1557,24 +1578,6 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
     }
 }
 
-/// The review spool's two counts, straight off the directory.
-fn spool_counts(dir: &str) -> (usize, usize) {
-    if dir.is_empty() {
-        return (0, 0);
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0) };
-    let (mut pinned, mut delivered) = (0, 0);
-    for e in rd.flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n.ends_with(".pin") {
-            pinned += 1;
-        } else if n.ends_with(".sent") {
-            delivered += 1;
-        }
-    }
-    (pinned, delivered)
-}
-
 /// One pane by id.
 pub fn one_pane(id: &str) -> Option<Pane> {
     let found = list_panes()?.into_iter().find(|p| p.id == id);
@@ -1842,7 +1845,6 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
             p.sess = find_session(&p.pid, &mut procs_t);
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
-        (p.pinned, p.delivered) = spool_counts(&p.spool);
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
         fill_subs(&mut p, &f, &roots);
@@ -4238,6 +4240,21 @@ mod tests {
         assert_eq!(split_reads("read0\u{1f}%5\n", &keys[..1]), Some(("", vec!["%5\n".to_string()])));
         assert_eq!(split_reads("@a\u{1f}on\n", &keys[..1]), None);
         assert_eq!(split_reads("@a\u{1f}on\n", &[]), Some(("@a\u{1f}on\n", vec![])));
+    }
+
+    /// #2414: a pane read's answer ends in its [`READ_END`], the server's pid, which comes off. A
+    /// gone pane's read still has it, its own fields empty. A cut read's pid is empty, wherever the
+    /// cut fell, and so is one with no `\x1f` at all: each is no answer. A newline inside the
+    /// answer stays.
+    #[test]
+    fn a_pane_read_is_whole_only_with_its_pid_at_the_end() {
+        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}4242\n").as_deref(), Some("%5\u{1f}/a\u{1f}1\n"));
+        assert_eq!(read_whole("\u{1f}\u{1f}1\u{1f}4242\n").as_deref(), Some("\u{1f}\u{1f}1\n"));
+        assert_eq!(read_whole("%5\u{1f}x\ny\u{1f}4242\n").as_deref(), Some("%5\u{1f}x\ny\n"));
+        assert_eq!(read_whole("\u{1f}\u{1f}1\u{1f}\n"), None);
+        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}\n"), None);
+        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}x2\n"), None);
+        assert_eq!(read_whole("4242\n"), None);
     }
 
     /// #2119: [`global_options`]'s answer, one record a name. Out of order each reads its own, a

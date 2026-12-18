@@ -168,7 +168,8 @@ agent's `tmux-review --request` gets `no review opened` and that reason, status
 1. The Stop hook's ◆ then stays as it was: such a diff neither sets nor clears
 it. The same holds for a pane whose work dir cannot be found (status 2),
 when tmux-review cannot run at all, and when it cannot load, under bash older
-than 4 or with a library that fails (status 3), with no state folder (status 4),
+than 4 or with a library that fails (status 3), with no state folder, or under
+Claude Code's env scrub with no tmux server answering (status 4),
 and with a board that is missing, will not run, does not answer `--version` within 2 s or is
 below `TUI_MIN`, or with no `timeout` on PATH to ask it with (status 5):
 only a tree with no difference,
@@ -354,7 +355,8 @@ Code's `skills/` (`$CLAUDE_CONFIG_DIR/skills` when that is set, else
 `~/.claude/skills`), so `/cockpit-review` (or "get this reviewed") runs
 `tmux-review --request` from the agent's own pane: one popup, the same
 loop, and the batch comes back as the tool's result (exit 10) instead of a
-paste. `a` there approves as anywhere else.
+paste. `a` there approves as anywhere else. `tmux-review -h` lists each exit
+code of `--request`, and the skill says what the agent does on each.
 
 You can also leave a requested review for later: `l` at the prompt keeps the
 comments pinned and `--request` returns 0, so the agent carries on with nothing

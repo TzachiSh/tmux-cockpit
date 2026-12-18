@@ -3557,7 +3557,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'm',
         label: "switch",
-        help: "restart its claude under the next open account of @cockpit_pool, a new session",
+        help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
         confirm: None,
         // `accounts switch` reads the pane's state, account and pool again at the key

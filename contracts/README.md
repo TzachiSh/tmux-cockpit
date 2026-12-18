@@ -14,7 +14,7 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
 | `agent-state.schema.json` | one agent's state in today's hook words |
 | `agent-intent.schema.json` | an open decision, approval or claim, its words behind a ref |
 | `agent-message.schema.json` | one message between agents, its payload ids and refs only |
-| `agent-event.schema.json` | one event from an agent adapter to the core, a kind and ids only (docs/events.md) |
+| `agent-event.schema.json` | one event from an agent adapter to the core, a kind and ids only ([docs/reference/cli.md](../docs/reference/cli.md#the-agent-event-line-v2)) |
 | `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders, the pane's options, a state's sums or the board's wake, fault and switch, no content (#2119, #2255, #2112) |
 
 ## Rules
@@ -42,7 +42,7 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
   and `summary_ref`): a file name of 16 to 64 lowercase hex, then `.md`,
   `.json` or `.txt`, directly in one fixed private folder,
   `$XDG_STATE_HOME/tmux-cockpit/refs/` (0700). No folder part, no `..` and no
-  `/` fits, and no word or title as written; a hex-encoded one still fits, and
+  `/` fits, and no word or title as written. A hex-encoded one still fits, and
   only the writer keeps it out. The reader of a ref still refuses a symlink
   that leads out of the folder.
 - **`agent-message.payload`** is a closed list: `intent_id` (an id), `body_ref`
@@ -126,7 +126,7 @@ while NATS uses the stream's sequence, which skips more.
 
 | `Store` | NATS KV |
 |---------|---------|
-| `get(key)` | KV get; the revision is the entry's revision |
+| `get(key)` | KV get. The revision is the entry's revision |
 | `put_if_revision(key, v, None)` | KV create: fails when the key exists |
 | `put_if_revision(key, v, Some(r))` | KV update with last revision `r` |
 | `watch(prefix)` | KV watch on `prefix.>`: the latest value per key first, then changes |

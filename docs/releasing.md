@@ -50,8 +50,7 @@ changes `CARGO_RELEASE_VERSION` and that sha256 together.
    Never tag a commit behind master. dist's host job creates the release on the tagged commit,
    and GitHub refuses that when the commit's `.github/workflows` differ from master's: the
    call then needs the Workflows permission, which the workflow's GITHUB_TOKEN cannot hold
-   (https://docs.github.com/en/rest/releases/releases#create-a-release). v0.8.1, tagged on its
-   PR's merge commit after master had changed its workflows, failed to publish that way.
+   (https://docs.github.com/en/rest/releases/releases#create-a-release).
 
 3. The tag starts `.github/workflows/cockpit-tui-release.yml`: cargo-dist builds the binary
    and publishes the GitHub release. Its plan job refuses a tag whose version
@@ -63,6 +62,6 @@ changes `CARGO_RELEASE_VERSION` and that sha256 together.
    PRs merged since the previous final `cockpit-tui-v*` tag above dist's download table. An
    rc's tag never starts that range, so an rc and its final both list every PR since the final
    before them.
-5. A PR moves `TUI_MIN` in `scripts/lib/tui.sh` to the new release (#1736 did it for
-   0.8.0). `scripts/tui-fetch` fetches `cockpit-tui-v$TUI_MIN` unless
-   `@cockpit_tui_version` pins another tag. `TUI_MIN` always names a final, never an rc.
+5. A PR moves `TUI_MIN` in `scripts/lib/tui.sh` to the new release. `scripts/tui-fetch`
+   fetches `cockpit-tui-v$TUI_MIN` unless `@cockpit_tui_version` pins another tag. `TUI_MIN`
+   always names a final, never an rc.

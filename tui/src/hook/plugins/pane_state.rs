@@ -5,7 +5,8 @@
 //! pane is the hook's own ([`crate::panestate::own_call`]). With no pane, as out of a tmux pane, it
 //! plans nothing, and so it does for a pane that is gone: its read of the pane's id ([`READ`]) must
 //! be the pane's own, by the rule the session plugin's read follows ([`crate::data::pane_answer`],
-//! #2336).
+//! #2336). A read that tmux's format time limit cut never gets here: the dispatcher's one read fails
+//! on it ([`crate::data::options_and_reads`], #2414), so an empty id is a pane that is gone.
 //! - TeammateIdle: an idle teammate's message wakes its lead with no hook of its own, so the lead's
 //!   pane goes from done, or no state, to running ([`Req::Wake`]), and a pane that waits on a
 //!   prompt, failed, or holds a review mark keeps it.
@@ -33,8 +34,7 @@
 //!   it does not name.
 //! - SessionEnd under `sub-end`: the session ends, off with its marks and counts dropped,
 //!   `@cockpit_fg` taken away and the folder it found put back ([`Req::Ended`], #323, #448,
-//!   #1817), by the `reason` and the record the read carries ([`end`]). A record that read cuts is
-//!   the plugin's fault, and nothing is written.
+//!   #1817), by the `reason` and the record the read carries ([`end`]).
 //! - Notification under `notify`: needs-input for a permission prompt, an elicitation dialog or,
 //!   with no type, the permission text, with the ask's text ([`Req::Notice`]), and off at idle for
 //!   an idle prompt or, with no type, the idle text ([`Req::Idle`]), by agent-state's rule
@@ -69,13 +69,12 @@ static GRANTS: &[Grant] = &[
 ];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336), then the folder
-/// record a SessionEnd puts back (#323), then a 1, so a read that a #707 cut ends early is known.
-const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}\u{1f}1";
+/// record a SessionEnd puts back (#323).
+const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}";
 
 /// A Notification's pane read: the pane's id, then 1 when the pane waits on needs-input with a
 /// text, as agent-state's one read for a permission_prompt asked it (#1330), then
-/// `@cockpit_bg_poll`, whose off marks no agent view (#174). A read a #707 cut ends early reads no
-/// 1, and the text is written, and no off, and the view is marked, as agent-state did.
+/// `@cockpit_bg_poll`, whose off marks no agent view (#174).
 const NOTICE: &str = "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}\u{1f}#{@cockpit_bg_poll}";
 
 /// The plugin, with no state of its own.
@@ -115,7 +114,7 @@ impl Plugin for PaneState {
                 _ => Req::Stopped,
             },
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off,
-            Body::SessionEnd(e) => Req::Ended(end(e.reason, &rest)?),
+            Body::SessionEnd(e) => Req::Ended(end(e.reason, &rest)),
             Body::Notification(e) => {
                 let Some(r) = notice(e, &rest) else {
                     return Ok(Effects::default());
@@ -132,19 +131,16 @@ impl Plugin for PaneState {
 }
 
 /// What a SessionEnd for `reason` does with the folder, from `rest`, the read after the pane's
-/// id: [`End::Keep`] for `clear` and `resume`, else by the record ([`session::record`]). A
-/// read with no whole end, as a #707 cut leaves, is the plugin's fault, and nothing is written: a
-/// cut record would read as another folder, or as none.
-fn end(reason: Option<&str>, rest: &str) -> Result<End, ()> {
-    let before = rest.strip_suffix("\u{1f}1").ok_or(())?;
+/// id: [`End::Keep`] for `clear` and `resume`, else by the record ([`session::record`]).
+fn end(reason: Option<&str>, rest: &str) -> End {
     if matches!(reason, Some("clear" | "resume")) {
-        return Ok(End::Keep);
+        return End::Keep;
     }
-    Ok(match session::record(before) {
+    match session::record(rest) {
         Some(Some(d)) => End::Back(d.to_string()),
         Some(None) => End::Bare,
         None => End::Unrecorded,
-    })
+    }
 }
 
 /// What a Notification plans, by agent-state's rule (#157, #1330, #1561, #2112). Its type decides:
@@ -402,7 +398,7 @@ mod tests {
 
     /// #2112, #323: a SessionEnd through `sub-end` plans Ended in a pane alone: the folder kept for
     /// clear and resume, else put back by the record the read carries, "=" and a folder, "=" alone,
-    /// or none, for any other reason or none. A read with no whole end is the plugin's fault.
+    /// or none, for any other reason or none.
     #[test]
     fn a_session_end_plans_ended_by_its_reason_and_the_record() {
         let plan = |reason: &str, said: &'static str| {
@@ -415,15 +411,12 @@ mod tests {
             PaneState.on(&ev, &cx).map(|e| e.state)
         };
         for r in [r#","reason":"clear""#, r#","reason":"resume""#] {
-            assert_eq!(plan(r, "%1\u{1f}=/d\u{1f}1\n"), Ok(Some(Req::Ended(End::Keep))), "{r}");
+            assert_eq!(plan(r, "%1\u{1f}=/d\n"), Ok(Some(Req::Ended(End::Keep))), "{r}");
         }
         for r in [r#","reason":"other""#, r#","reason":"logout""#, r#","reason":7"#, ""] {
-            assert_eq!(plan(r, "%1\u{1f}=/d\u{1f}1\n"), Ok(Some(Req::Ended(End::Back("/d".into())))), "{r}");
-            assert_eq!(plan(r, "%1\u{1f}=\u{1f}1\n"), Ok(Some(Req::Ended(End::Bare))), "{r}");
-            assert_eq!(plan(r, "%1\u{1f}\u{1f}1\n"), Ok(Some(Req::Ended(End::Unrecorded))), "{r}");
-            for cut in ["%1\u{1f}=/d\n", "%1\u{1f}=/d\u{1f}\n", "%1\n"] {
-                assert_eq!(plan(r, cut), Err(()), "{r} {cut:?}");
-            }
+            assert_eq!(plan(r, "%1\u{1f}=/d\n"), Ok(Some(Req::Ended(End::Back("/d".into())))), "{r}");
+            assert_eq!(plan(r, "%1\u{1f}=\n"), Ok(Some(Req::Ended(End::Bare))), "{r}");
+            assert_eq!(plan(r, "%1\u{1f}\n"), Ok(Some(Req::Ended(End::Unrecorded))), "{r}");
         }
         let ev = event::read(Verb::SubEnd, br#"{"hook_event_name":"SessionEnd"}"#).expect("the payload types");
         assert_eq!(PaneState.on(&ev, &cx(None)).map(|e| e.state), Ok(None));
@@ -460,8 +453,8 @@ mod tests {
     /// #157, #1330, #2112: a Notification through `notify` plans by its type, and with none, or an
     /// empty one, by the payload's whole text, the idle text first, as agent-state planned it:
     /// needs-input with the message's raw text up to its first quote, unset for an empty one, kept
-    /// for a permission_prompt alone on a pane that waits with a text, which a cut read does not
-    /// say, and idle. Any other type plans nothing, whatever its text, and so does a text with
+    /// for a permission_prompt alone on a pane that waits with a text, which a read with no wait field
+    /// does not say, and idle. Any other type plans nothing, whatever its text, and so does a text with
     /// neither. The message is the payload's own member, never one inside another value, and so is
     /// the type (#2112's S3h-2). The agent view's relayed types mark the pane unless polling is off,
     /// agent_needs_input with needs-input and its text, and agent_completed with no state, which
@@ -479,12 +472,12 @@ mod tests {
         };
         let typed = |t: &str, m: &str| format!(r#"{{"hook_event_name":"Notification","notification_type":"{t}","message":"{m}"}}"#);
         let set = |t: &str| Some(Req::Notice(Msg::Set(t.into())));
-        let (waits, free, cut) = ("%1\u{1f}1\u{1f}5\n", "%1\u{1f}0\u{1f}\n", "%1\u{1f}\n");
+        let (waits, free, nowait) = ("%1\u{1f}1\u{1f}5\n", "%1\u{1f}0\u{1f}\n", "%1\u{1f}\n");
         let off = "%1\u{1f}0\u{1f}off\n";
         let relayed = |msg, view| Some(Req::Relayed { msg, view });
         for (p, said, want) in [
             (typed("agent_needs_input", "m"), free, relayed(Some(Msg::Set("m".into())), true)),
-            (typed("agent_needs_input", "m"), cut, relayed(Some(Msg::Set("m".into())), true)),
+            (typed("agent_needs_input", "m"), nowait, relayed(Some(Msg::Set("m".into())), true)),
             (typed("agent_needs_input", ""), off, relayed(Some(Msg::Unset), false)),
             (typed("agent_completed", "m"), waits, relayed(None, true)),
             (typed("agent_completed", "m"), off, None),
@@ -499,7 +492,7 @@ mod tests {
                 set("Claude needs your permission to use Bash"),
             ),
             (typed("permission_prompt", "x"), waits, Some(Req::Notice(Msg::Kept))),
-            (typed("permission_prompt", "x"), cut, set("x")),
+            (typed("permission_prompt", "x"), nowait, set("x")),
             (typed("elicitation_dialog", "y"), waits, set("y")),
             (typed("permission_prompt", ""), free, Some(Req::Notice(Msg::Unset))),
             (typed("idle_prompt", "Claude needs your permission"), free, Some(Req::Idle)),

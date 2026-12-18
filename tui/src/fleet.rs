@@ -227,25 +227,26 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
 /// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts pick` is
 /// the accounts picker ([`picker`]), and `accounts start <name> %N` opens the account's
-/// window (#1724). `accounts switch %N` restarts `%N`'s claude under the next open account of
-/// `@cockpit_pool` ([`accounts_switch`], #1725), and `accounts auto %N [limit]` does it when
+/// window (#1724). `accounts switch %N` moves `%N`'s claude to the next open account of
+/// `@cockpit_pool`, through the account mod or a restart ([`accounts_switch`], #1725), and `accounts auto %N [limit]` does it when
 /// `@cockpit_switch` is `auto` and the pane's own account is closed ([`accounts_auto`], #1604).
 /// `accounts auto-all <name>` does that for each pane the board names account `<name>` for
 /// ([`accounts_auto_all`]).
-/// `accounts add %N` makes a new account's folder and opens a window that logs in under it, which
-/// then runs `accounts added <dir> <dev>:<ino>` (#1815). `accounts dirs` prints each account's name
-/// and folder for a script ([`accounts_dirs`], #2062), and with no account it prints nothing and
-/// exits 0. `accounts token <name>` keeps the setup-token pasted on its terminal or piped on its
-/// stdin in account `<name>`'s token file ([`accounts_token::capture`], #1817). `accounts kept
-/// <file>` prints why the account mod refuses that token file, or its sig, for agent-state's
-/// token-kept ([`accounts_token::kept_main`], #2334): it reads no account and has its own exits.
+/// `accounts add %N` makes a new account's folder and opens a window that runs
+/// `accounts login <dir> <dev>:<ino>` ([`accounts_login`], #1815, #1817). `accounts dirs` prints
+/// each account's name and folder for a script ([`accounts_dirs`], #2062), and with no account it
+/// prints nothing and exits 0. `accounts token <name>` keeps the setup-token pasted on its terminal
+/// or piped on its stdin in account `<name>`'s token file ([`accounts_token::capture`], #1817).
+/// `accounts kept <file>` prints why the account mod refuses that token file, or its sig, for
+/// agent-state's token-kept ([`accounts_token::kept_main`], #2334): it reads no account and has its
+/// own exits.
 /// Exit 1, the reason on stderr, when there is no account for any other verb, when `HOME` cannot be
 /// read, when `accounts dirs` cannot print its list or a folder holds a newline, when the claude
 /// path holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or
 /// can't be entered (#1796), or when tmux refuses the window, and 2 for any other arguments.
 /// `accounts switch` and `accounts token` also exit 1 for each refusal they name, and
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
-/// `accounts added` says each step it could not take and exits 1 then.
+/// `accounts login` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
@@ -257,13 +258,13 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["auto", pane, "limit"] if crate::panel::is_pane(pane) => auto_logged(pane, true),
         ["auto-all", name] => auto_all_logged(name),
         ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
-        ["added", dir] => return accounts_added(dir, None),
-        ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
+        ["login", dir] => return accounts_login(dir, None),
+        ["login", dir, mark] => return accounts_login(dir, Some(*mark)),
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>]",
             );
             return 2;
         }
@@ -382,7 +383,10 @@ fn picker() -> i32 {
             let (tx, claude) = (tx.clone(), claude.clone());
             std::thread::spawn(move || {
                 let status = |set: Option<std::path::PathBuf>| accounts::auth_status(set.as_deref(), &claude);
-                let _ = tx.send((i, set.and_then(|set| accounts::auth_said(status(set), accounts::PICK_WAIT))));
+                let _ = tx.send((
+                    i,
+                    set.and_then(|set| accounts::auth_said(status(set), accounts::PICK_WAIT, || true)),
+                ));
             });
         }
         answers
@@ -425,8 +429,9 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     launch(name, dir, set.is_some(), &args, &stderr_note).ok_or_else(|| format!("tmux opened no window for {name}"))
 }
 
-/// #1725: `pane`'s claude restarted under the next open account of `@cockpit_pool`
-/// ([`next_open`](crate::data::accounts::next_open), fill-first), as a new session with no resume.
+/// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
+/// ([`next_open`](crate::data::accounts::next_open), fill-first), through the account mod (#1817,
+/// below) or restarted as a new session with no resume.
 /// [`switch_args`] respawns the pane, so it keeps its id and runs claude directly, as an
 /// `accounts start` window does: whatever ran in the pane before ends with the restart, a shell
 /// included. Only a claude whose hooks say its turn is over moves ([`Pane::turn_over`]), as a
@@ -825,19 +830,16 @@ fn accounts_add(pane: &str) -> Result<(), String> {
     opened.map(drop)
 }
 
-/// #1815: new-window's arguments for account `n`'s login: after window `win`, named `add account
-/// <n>`, in `home` (`#` doubled), running `claude auth login` under `dir`
-/// ([`run_under`](crate::data::accounts::run_under)), then `board`, the board's command as the
-/// shell reads it, on `accounts added <dir> <mark>`, whatever the login's exit: that step asks
-/// claude itself, and `mark`, the folder as it was made, lets it remove the folder.
+/// #1815, #1817: new-window's arguments for account `n`'s login: after window `win`, named `add
+/// account <n>`, in `home` (`#` doubled), running `board`, the board's command as the shell reads
+/// it, on `accounts login <dir> <mark>` ([`accounts_login`]), which runs the login and outlives it.
+/// `mark`, the folder as it was made, lets it remove the folder. `claude` is refused here as
+/// [`run_under`](crate::data::accounts::run_under) refuses it, so that no window opens for a login
+/// that cannot start.
 pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &str, board: &str) -> Result<Vec<String>, String> {
     use crate::msg::sh_quote;
-    let login = crate::data::accounts::run_under(Some(dir), claude)?;
-    let run = format!(
-        "{login} auth login; exec {board} accounts added {} {}",
-        sh_quote(dir),
-        sh_quote(mark)
-    );
+    crate::data::accounts::run_under(Some(dir), claude)?;
+    let run = format!("exec {board} accounts login {} {}", sh_quote(dir), sh_quote(mark));
     let name = format!("add account {n}");
     let at = crate::branch::fesc(home);
     Ok(
@@ -847,24 +849,115 @@ pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &s
     )
 }
 
-/// #1815: what a login window runs once its login ends, on the folder `accounts add` made and its
-/// `mark`: each step's line, then `Enter closes this window` and a wait for it, so the window stays
-/// to be read. 1 when a step failed.
-fn accounts_added(dir: &str, mark: Option<&str>) -> i32 {
+/// #1817: set by [`on_login_signal`] once a SIGHUP came: the login window is gone.
+static HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #1817: the login child's pid while it is unreaped, which [`on_login_signal`] kills at a
+/// SIGHUP; 0 before it starts and from just before its reap on ([`login`]).
+static LOGIN_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// #1817: the login is over, its child reaped or never started. The two phases of a Ctrl-C:
+/// before this, it is claude's, and ends the login; from this on, it is the user stopping the add,
+/// and sets [`CTRL_C_AFTER_LOGIN`].
+static LOGIN_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #1817: a Ctrl-C came once the login was over: [`added_steps`] stops its wait for claude's
+/// answer and removes the folder as a login that did not finish.
+static CTRL_C_AFTER_LOGIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #1817: [`accounts_login`]'s handler for SIGINT and SIGHUP. A handler and not SIG_IGN: exec
+/// puts a caught signal back to its default in claude, where an ignored one would stay ignored and
+/// Ctrl-C would not reach claude's own handling. A SIGHUP sets [`HUNG_UP`] and kills the login
+/// child with SIGKILL: with no terminal left claude cannot go on, and a SIGTERM it handled slowly
+/// or not at all would keep this process waiting with the folder there, the bug this ends. Its
+/// steps then ask claude itself whether the folder is logged in. A SIGINT once the login is over
+/// sets [`CTRL_C_AFTER_LOGIN`]. It stores atomics and calls kill(2) only, all async-signal-safe.
+extern "C" fn on_login_signal(sig: libc::c_int) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if sig == libc::SIGHUP {
+        HUNG_UP.store(true, SeqCst);
+        let pid = LOGIN_PID.load(SeqCst);
+        if pid > 0 {
+            // SAFETY: kill takes plain integers and touches no memory. pid is the login child,
+            // unreaped, as login clears it before the reap, so the number is still the child's.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    } else if sig == libc::SIGINT && LOGIN_OVER.load(SeqCst) {
+        CTRL_C_AFTER_LOGIN.store(true, SeqCst);
+    }
+}
+
+/// #1815, #1817: what the login window runs, on the folder `accounts add` made and its `mark`.
+/// `claude auth login` runs under the folder ([`login`]) as this process's child, in its terminal
+/// and its process group, so Ctrl-C reaches claude while this process, which catches SIGINT and
+/// SIGHUP ([`on_login_signal`]), outlives it. Then each step's line ([`added_steps`]), then
+/// `Enter closes this window` and a wait for it, so the window stays to be read. SIGINT is back at
+/// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed,
+/// the steps still run and there is no wait. 1 when a step failed.
+fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
+    // login's waitid returns at a SIGHUP
+    crate::panics::catch_signals(&[libc::SIGINT, libc::SIGHUP], on_login_signal);
+    if let Err(e) = login(dir) {
+        stderr_note(&e);
+    }
+    LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
     let failed = added_steps(dir, mark);
+    if HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
+        return i32::from(failed);
+    }
+    // SAFETY: SIG_DFL, no handler. Ctrl-C at the prompt closes the window, as the login is over.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
     crate::out::line("Enter closes this window");
     let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none, closes it
     i32::from(failed)
 }
 
-/// #1815: `accounts added`'s steps on `dir`, each saying what it did; whether one failed. A path
+/// #1817: `claude auth login` under `dir` by [`run_under`](crate::data::accounts::run_under)'s
+/// words, through `/bin/sh`, which execs it, and a wait for it to end. Its pid goes in
+/// [`LOGIN_PID`], so a SIGHUP, the window gone, kills it from the handler. A SIGHUP that came
+/// before the pid was stored is caught by the check just after the store. The wait is waitid's,
+/// which leaves the child unreaped, so the pid stays the child's while the handler can read it;
+/// std's wait reaps it once it has ended and the pid is cleared. Err when it cannot start.
+fn login(dir: &str) -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let run = crate::data::accounts::run_under(Some(dir), &crate::panel::request::claude_path())?;
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("exec {run} auth login"))
+        .spawn()
+        .map_err(|e| format!("the login could not start: {e}"))?;
+    LOGIN_PID.store(child.id() as libc::pid_t, SeqCst);
+    if HUNG_UP.load(SeqCst) {
+        let _ = child.kill(); // the hangup came before the store
+    }
+    loop {
+        // SAFETY: waits on this process's own child, writing only into info. WNOWAIT leaves it
+        // unreaped.
+        let ended = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, child.id(), &mut info, libc::WEXITED | libc::WNOWAIT)
+        };
+        if ended == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+    // Cleared before the reap, never after: the ended child is a zombie until std's wait reaps it,
+    // so its pid cannot go to another process, and a kill from the handler reaches only it. Once
+    // reaped, the number is free, and a handler that still read it would signal a stranger.
+    LOGIN_PID.store(0, SeqCst);
+    child.wait().map(drop).map_err(|e| format!("the login's end cannot be read: {e}"))
+}
+
+/// #1815: `accounts login`'s steps on `dir`, each saying what it did; whether one failed. A path
 /// that is no folder `accounts add` makes is left as it is
 /// ([`made_number`](crate::data::accounts::made_number)). Whether the login finished is claude's
 /// answer ([`auth_status`](crate::data::accounts::auth_status)), whatever kind of login it is. Not
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
-/// With no answer it stays and no step runs. Logged in, it gets the plugin's hooks, then main's
-/// trust values ([`trust_from_main`]), with each line that says what that did.
+/// With no answer it stays and no step runs. A Ctrl-C while it waits for that answer
+/// ([`CTRL_C_AFTER_LOGIN`]) stops the wait and removes the folder on the same terms as a login
+/// that did not finish. Logged in, it gets the plugin's hooks, then main's trust values
+/// ([`trust_from_main`]), with each line that says what that did.
 fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     use crate::data::accounts;
     let say = |e: &str| crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
@@ -882,13 +975,20 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     };
     let d = std::path::Path::new(dir);
     let status = accounts::auth_status(Some(d), &crate::panel::request::claude_path());
-    match accounts::auth_said(status, accounts::STATUS_WAIT) {
+    let stopped = || CTRL_C_AFTER_LOGIN.load(std::sync::atomic::Ordering::SeqCst);
+    let made_here = || mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m));
+    let removed = |why: &str| match std::fs::remove_dir_all(d) {
+        Ok(()) => say(&format!("{why}, so no account was added and {shown} is removed")),
+        Err(e) => say(&format!("{why}, and {shown} cannot be removed: {e}")),
+    };
+    match accounts::auth_said(status, accounts::STATUS_WAIT, || !stopped()) {
         Ok(true) => {}
-        Ok(false) if mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m)) => {
-            match std::fs::remove_dir_all(d) {
-                Ok(()) => say(&format!("the login did not finish, so no account was added and {shown} is removed")),
-                Err(e) => say(&format!("the login did not finish, and {shown} cannot be removed: {e}")),
-            }
+        Ok(false) if made_here() => {
+            removed("the login did not finish");
+            return true;
+        }
+        Err(_) if stopped() && made_here() => {
+            removed("stopped by Ctrl-C");
             return true;
         }
         Ok(false) => {
@@ -1126,17 +1226,14 @@ mod tests {
         );
     }
 
-    /// #1815: the login window: after the pane's, named for the account, in home, `claude auth
-    /// login` under its dir, then `accounts added` on it and its mark, each path one shell word.
+    /// #1815, #1817: the login window: after the pane's, named for the account, in home, the
+    /// board's `accounts login` on its dir and its mark, each path one shell word, so the board
+    /// outlives the login it runs.
     #[test]
-    fn a_login_window_logs_in_under_the_dir_then_runs_added_on_it() {
+    fn a_login_window_runs_the_boards_login_on_the_dir_and_its_mark() {
         let dir = "/h/a b's #x/.claude-4";
         let args = add_args("@3", "/h/a b's #x", 4, dir, "64769:42", "/o p/claude", "'/b/ct'").unwrap();
-        let run = format!(
-            "env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/a b'\\''s #x/.claude-4' '/o p/claude' auth login; {}",
-            "exec '/b/ct' accounts added '/h/a b'\\''s #x/.claude-4' '64769:42'"
-        );
-        let run = run.as_str();
+        let run = "exec '/b/ct' accounts login '/h/a b'\\''s #x/.claude-4' '64769:42'";
         assert_eq!(
             args,
             ["new-window", "-a", "-t", "@3", "-n", "add account 4", "-c", "/h/a b's ##x", run]

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:tmux-cockpit:contracts:agent-event",
   "title": "agent-event",
-  "description": "One event from an agent adapter to the core, one JSON object per line (docs/events.md). Ids, a kind, an outcome and a timestamp only: no answer, no prompt, no tool input.",
+  "description": "One event from an agent adapter to the core, one JSON object per line (docs/reference/cli.md). Ids, a kind, an outcome and a timestamp only: no answer, no prompt, no tool input.",
   "type": "object",
   "properties": {
     "schema_version": { "const": 2 },

@@ -1,13 +1,14 @@
 # cockpit-tui command line
 
-cockpit-tui's verbs, what it prints for scripts, its action file, its exit codes and its files.
+cockpit-tui's verbs, what it prints for scripts, its action file, its exit codes and its files,
+and the agent-event line an agent's adapter sends to the core.
 
 ## cockpit-tui verbs
 
 `cockpit-tui -h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
@@ -28,7 +29,7 @@ plugin's scripts call.
 |------|-----------|------|
 | `board` | `--select %N` and `--note <file>`, each at most once | 2 with the error and the usage line for any other argument |
 | `view` | `[--line N] [--] <file>` | 0, with `edit <line>` on stdout after `e` and nothing after a close. 2 for a bad argument or no terminal. A file it cannot show is a note on screen, not an exit |
-| `hook --abi` | none | 0, after it prints the hook ABI number |
+| `hook --abi` | none | 0, after it prints the hook ABI number. 1, with nothing on stderr, when stdout takes no write |
 | `accounts` | none | 0, with a `cockpit-tui: accounts: skipped <path>: <why>` line on stderr for each `.claude` or `.claude-…` entry that is no account, in the entries' path order. The reasons are `bad name, a name is letters, digits, - and _`, `clashes with main, the name of ~/.claude`, `not a folder`, `cannot be resolved, <error>` and `same folder as <name>`. stdout holds the accounts alone, each name and folder padded to the longest. The picker and the board show no skipped entry. 1 with `cockpit-tui: accounts: <why>` on stderr: `no account: no ~/.claude folder, and no ~/.claude-<name> folder`, a HOME that is not absolute or cannot be read (`HOME <dir> cannot be read, <error>`), or no state folder. With no account, the skipped lines come before the reason. 2 for a bad argument |
 | `accounts dirs` | none | 0, with `<name>\t<folder>` a line per account in `accounts`' order, the folder resolved and printed as its bytes, and nothing with no account. 1 with nothing on stdout when HOME cannot be read or a folder holds a newline, and 1 with `cannot print: <why>` when stdout takes no write. It asks claude nothing and reads no state folder |
 | `accounts token <name>` | the token on stdin | 0, with `cockpit-tui: accounts: <name>'s token is in <path>` on stdout. On a terminal it prompts `Paste <name>'s setup-token, then press Enter: ` on stderr. 1 for a refusal, its reason on stderr after `cockpit-tui: accounts: `. Before stdin is read it refuses no config folder, a HOME it cannot read, `"<name>" is not an account` and an account folder that is not UTF-8. Every refusal after that reads `nothing was written: <why>`, where an input's `<why>` is `the input is empty`, `the input is not one setup-token` or `the input is longer than a setup-token can be`, and no refusal holds a byte of the input. A setup-token starts `sk-ant-oat01-` or `sk-ant-oat02-`. 2 for a bad argument |
@@ -36,8 +37,8 @@ plugin's scripts call.
 | `accounts start <name> %N` | none | 0 once tmux opens the account's window. When it copied no trust, the reason is on stderr, such as `cockpit-tui: accounts: claude runs on account <name> in <panes>, so no trust was copied` with the pane ids a space apart, and the window opens all the same. A copy that went through or found nothing to copy prints nothing. 1 with `cockpit-tui: accounts: <why>` on stderr when the accounts cannot be read, `"<name>" is not an account`, `%N is not there`, `COCKPIT_CLAUDE` holds `=` or starts with `-`, the folder the window would open in is gone or can't be entered (`no window opened for <name>: <dir> is gone`, or `... can't be entered`), or tmux opens no window. It checks that folder before it copies any trust. 2 for arguments that match none of the `accounts` forms |
 | `accounts switch %N` | none | 0 after it billed the pane, dropped its bill or restarted it. Its last stderr line says which: `cockpit-tui: accounts: %N is billed to <b> through the account mod`, `... %N is billed to its login account <b> again` or `... %N restarts under <b>, not through the account mod: <why>`. A line before it says why a restart copied no trust. 1 for a refusal, with the reason on stderr and nothing restarted, such as `%N runs no claude, so there is nothing to switch`, `%N is running a turn: switch it once it is done`, `%N waits for an answer in its turn: switch it once it is done`, `%N has no state from its hooks yet, so a turn may be running: switch it once it is done`, `%N has background subagents still running: switch it once they are done`, `the board names no account for %N, so the switch cannot tell which one it leaves`, `@cockpit_pool names "<n>" twice`, `%N runs on account <a>, which @cockpit_pool leaves out, so it stays there`, `no other account in @cockpit_pool is open: <b> closed <time>`, `account <b>: <why>, so the switch cannot tell whether it is open`, `tmux gave no @cockpit_pool: <why>` or `%N was not restarted under <b>: <dir> is gone` (or `... can't be entered`). A subagent file it cannot read, or an `@cockpit_subs` that is not a count, refuses before the turn state with `%N was not restarted, as the switch cannot tell whether its background subagents still run: <reason>`, the reason `cannot read <path>: <error>` or `cannot read @cockpit_subs of %N: "<value>" is not a count`. A `@cockpit_bill_said` of `refused <b>` with no reason refuses with `%N's @cockpit_bill_said reads "refused <b>", a refusal that names no reason`. It also exits 1 when tmux does not answer the read of `@cockpit_bill_mod` and `@cockpit_bill_said`, or refuses the bill or the respawn |
 | `accounts auto %N [limit]`, `accounts auto-all <name>` | none | 0 with nothing done when `@cockpit_switch` is unset or `key`. With `auto`, 0 after each move or refusal, with nothing on stdout. Each goes to the log, and a move is also shown on the pane's client. A kept reading it cannot read is logged, and the exit is 0. 1 with `@cockpit_switch is "<value>": key or auto` on stderr and in the log for any other value, `off` included. The same exit comes with `tmux gave no @cockpit_switch: <why>` when tmux does not answer the read of the option, and when the accounts cannot be read or there is no state folder. `auto-all` takes each pane the board names `<name>` for, in tmux's order: a refusal is logged and the next pane goes on, and an error ends the run. It also exits 1 when the board cannot name the account's panes, as for a name that is no listed account or an unread agent list, and logs `accounts auto-all <name>: <reason>` |
-| `accounts add %N` | none | 0 once tmux opens a window after `%N`'s, named `add account <N>`, in `HOME`, that runs `<claude> auth login` under the new `~/.claude-<N>` and then `<@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`, the folder's device and inode as it was made. `N` is the smallest from 2 to 999 that no entry holds, and the folder is made with mode 0700. 1 with the reason on stderr when `HOME` is not absolute, `%N is not there`, `@cockpit_tui_cmd` is unset or empty, no folder from 2 to 999 is free, tmux does not answer the read of `@cockpit_tui_cmd`, the folder cannot be made (`cannot make <dir>: <error>`), the claude path is refused, or tmux opens no window. Once the folder is made, any failure removes it, still empty |
-| `accounts added <dir> [<dev>:<ino>]` | a line, to close | The login window's last step. It takes only a folder `accounts add` makes, `$HOME/.claude-<N>` with `N` from 2 to 999, a folder and not a link. Any other path is left as it is, with `<dir> is no folder accounts add makes, so it is left as it is`. It asks `<claude> auth status` with `CLAUDE_CONFIG_DIR` set to the folder and without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` and `ANTHROPIC_PROFILE`, and waits up to 30 s. Exit 0 is logged in. Exit 1 with JSON whose `authMethod` is `none` is not logged in, and only that field is read. Any other end is no answer, `no word on whether <dir> is logged in, as <why>, so it is left as it is and no step ran`, with output that is not JSON or another `authMethod` escaped onto one line and cut to 120 characters. Not logged in, it removes the folder only while the mark given still matches the folder's device and inode, else it says `the login is not finished: <dir> is not logged in, and it stays, ...`. Logged in, it prints `account <N> is logged in, its folder <dir>`, installs the hooks (`its hooks are installed`) and copies main's trust. The trust step first says `no claude in tmux runs on account <N> as the board sees it; one started outside tmux, or in a pane whose cockpit hooks have not run on it, is not seen`, then what the copy did. A step that fails says why on stderr after `cockpit-tui: accounts: `. Then it prints `Enter closes this window` and reads a line. 1 when a step failed |
+| `accounts add %N` | none | 0 once tmux opens a window after `%N`'s, named `add account <N>`, in `HOME`, that runs `<@cockpit_tui_cmd> accounts login '<dir>' '<dev>:<ino>'` on the new `~/.claude-<N>`, the folder's device and inode as it was made. `N` is the smallest from 2 to 999 that no entry holds, and the folder is made with mode 0700. 1 with the reason on stderr when `HOME` is not absolute, `%N is not there`, `@cockpit_tui_cmd` is unset or empty, no folder from 2 to 999 is free, tmux does not answer the read of `@cockpit_tui_cmd`, the folder cannot be made (`cannot make <dir>: <error>`), the claude path is refused, or tmux opens no window. Once the folder is made, any failure removes it, still empty |
+| `accounts login <dir> [<dev>:<ino>]` | a line, to close | The login window's command. It runs `<claude> auth login` through `/bin/sh` with `CLAUDE_CONFIG_DIR` set to the folder and without the variables below, in its own terminal, and waits for it to end. It catches SIGINT, so Ctrl-C ends the login and not this command. A SIGHUP, the window closed, ends the login with SIGKILL. However the login ends, it then runs these steps. A Ctrl-C while it waits for `auth status` stops that wait, kills it with its process group, and removes the folder on the same terms as a login that did not finish: `stopped by Ctrl-C, so no account was added and <dir> is removed`. It takes only a folder `accounts add` makes, `$HOME/.claude-<N>` with `N` from 2 to 999, a folder and not a link. Any other path is left as it is, with `<dir> is no folder accounts add makes, so it is left as it is`. It asks `<claude> auth status` with `CLAUDE_CONFIG_DIR` set to the folder and without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` and `ANTHROPIC_PROFILE`, and waits up to 30 s. Exit 0 is logged in. Exit 1 with JSON whose `authMethod` is `none` is not logged in, and only that field is read. Any other end is no answer, `no word on whether <dir> is logged in, as <why>, so it is left as it is and no step ran`, with output that is not JSON or another `authMethod` escaped onto one line and cut to 120 characters. Not logged in, it removes the folder only while the mark given still matches the folder's device and inode, else it says `the login is not finished: <dir> is not logged in, and it stays, ...`. Logged in, it prints `account <N> is logged in, its folder <dir>`, installs the hooks (`its hooks are installed`) and copies main's trust. The trust step first says `no claude in tmux runs on account <N> as the board sees it; one started outside tmux, or in a pane whose cockpit hooks have not run on it, is not seen`, then what the copy did. A step that fails says why on stderr after `cockpit-tui: accounts: `. Then it prints `Enter closes this window` and reads a line, with SIGINT at its default, so Ctrl-C closes the window too, except after a SIGHUP. 1 when a step failed |
 | `accounts kept <file>` | none | One line on stdout, and it reads no account. 0 with the file's sig, `file\|<mode>\|<owner>\|<size>\|<inode>\|<mtime>.<ns>`, links not followed. 1 with the refusal, checked in this order: `it is a symbolic link`, `not a regular file`, `the file is empty`, `file mode <m>, not 600`, `the file is not owned by this user`, `its folder is a symbolic link or not a folder`, `folder mode <m>, not 700`, `the folder is not owned by this user`. A path that is not absolute, holds a control character, or whose file or folder cannot be read gives `the file is missing or not reachable`. 1 with `cockpit-tui: accounts: kept: cannot print: <why>` on stderr when stdout takes no write |
 | `pane <name>` | none | 0 with the id of the one pane whose own `@cockpit_role` is `<name>`, alone on a line. Each pane's own value is read with `show-options -p`, so a window or global `@cockpit_role` matches no pane, and the value is matched whole, so a newline in it never makes a line of its own match. 1 with nothing on stdout and `cockpit-tui: no pane is named <name>` or `cockpit-tui: tmux is not reachable` on stderr. 3 when several panes hold it, with `cockpit-tui: <n> panes are named <name>: <ids>` on stderr and nothing on stdout. 2 with `cockpit-tui: pane needs one name, with no newline or \x1f in it` for no name, an empty one, two, or one holding a newline or `\x1f` |
 | `concede <line>` | the line | 0 after it prints what it did. It checks the pane (`TMUX` set and `TMUX_PANE` a pane id), then the line, then the state folder, and keeps the line's first 400 characters in `review/concede-<key>`, replaced whole through a temp file. 1 with `cockpit-tui concede: <why>; nothing recorded` on stderr |
@@ -64,6 +65,130 @@ line says otherwise:
 - not asked, with no bound to ask it with: `<BOUND_MISS>, so cockpit-tui at <path> was
   not asked --version`, with `BOUND_FIX` as the fix
 - any other: `no cockpit-tui runs at <path>`
+
+### `cockpit-tui branch`
+
+The branch popup behind `prefix b` and the branch click on the pane border, built on the
+shared picker (`pick.rs`). `scripts/tmux-branch` runs `cockpit-tui branch -C <dir>`.
+The popup runs switch, track, create and the goto to another worktree itself, and
+exits 0 with nothing printed. The script hands goto the pane the popup came
+from and the client that pressed the key in `COCKPIT_BRANCH_PANE` and
+`COCKPIT_BRANCH_CLIENT`.
+
+| key | does |
+|---|---|
+| type | filters the list (case-insensitive substring) |
+| `↵` | `git switch <branch>`, `git switch --track <remote>/<branch>` on a remote-only row, or a goto to the worktree that holds the branch |
+| `alt-↵` | `git switch -c <name>` from the filter text, after `git check-ref-format --branch` accepts it |
+| `esc` `^C` | cancels, prints nothing, exit 1 |
+
+Rows are local branches by most recent commit, then remote-only branches. `●` marks
+the current branch. `⑂` marks a branch checked out in another worktree: git refuses
+to switch to it, so `↵` selects the pane working in that tree, or opens a window there
+beside the pane the popup came from, and never `cd`s a pane. A pane's tree is the
+deepest worktree holding its work dir: `@cockpit_dir` when it is a directory, else,
+for an agent's pane, its transcript's cwd as `workdir` reads it, else its cwd. An
+agent's pane comes before a shell, by the board's own test: `@panestate`, the agent glob,
+a version-shaped command, or an agent in its process tree. Each tree is read from
+/proc. Where that read fails, one `ps` serves the rest of the list. So a wrapper with no
+`@panestate` whose tree holds claude is an agent's. A path with a newline in it gives a
+`✕` note and does nothing. That needs git 2.36 or later, for `worktree list -z`. Older
+git (2.7 to 2.35) prints a newline path across two lines.
+A tree with one is usually left out, since its second line is no worktree attribute,
+but a crafted name can print lines that read like git's own and pair its branch with
+some other path. That path must be this repository's: its `.git` is the common dir
+(the main checkout), or a `.git` file naming an entry in the common dir's `worktrees/`
+that names that file back (a linked tree). A `.git` that is a symlink or hard link to
+one of these counts, as it does for git, so a directory need not be a real checkout to
+pass. Another repository's checkout, or a directory with no `.git`, is no worktree. The
+board also wants the branch to be the one that tree's `HEAD` names, so a forged line
+pairing a real tree with another branch gives that branch no `⑂`. A `HEAD` that is a
+symlink to `refs/heads/<branch>` (written under `core.preferSymlinkRefs`) names that
+branch too. A path that is gone is kept only when some `worktrees/*/gitdir` in the
+common dir names `<path>/.git`, the test git uses to call a tree prunable: its branch
+shows `⑂`, and `↵` says it is gone and suggests `git worktree prune`. A forged line
+naming a missing path names no such entry, so it is no worktree. When the main
+checkout's `.git` is a file (`git init --separate-git-dir`, or a submodule), git lists
+the git dir as the main checkout's path, on any version. That dir is no tree, so its
+branch gets no `⑂`, and `↵` reaches `git switch`, which refuses it. The preview is
+`git log --graph --oneline -30` of the selection, read on a worker thread and cached
+per branch. It shows `loading…` until it arrives, and below 60 columns it is hidden.
+
+Every git read uses the `gitsafe` flags. A branch name is untrusted text: control and
+bidi characters are dropped from what is drawn, and the action line carries the exact
+ref. Before it runs, the line is checked as untrusted text (`branch::parse`): a verb
+from `switch track create`, one line, a name `git check-ref-format --branch` accepts,
+and for `switch`/`track` a ref that exists under `refs/heads` or `refs/remotes`. The
+switch runs through `gitsafe::git_write`: the `gitsafe` flags but the protocol pins (a
+switch may lazy-fetch a partial clone's blobs), every filter driver the repo names
+blanked, a repo whose driver name holds `=` refused,
+no submodule checked out (`-c submodule.recurse=false`, since a submodule's own
+config names drivers no blanking reads), the inherited `GIT_DIR` and its kin
+unset, and no prompt on the popup's terminal. Git's own refusal (a dirty tree) is the
+`✕` note, its first line, with the whole message in the preview until the next key,
+and the picker stays. goto checks its path the same way before it acts: a path that
+`git worktree list` names, else `not a worktree of this repository`, and still a directory,
+else `is gone`. A tree that can't be entered gets no new window, and the note is
+`<path> can't be entered`. A pane already in it is still selected. A line the
+binary prints on stdout is from one older than the plugin: the script acts on none, and
+refuses it with the stale-binary message.
+
+A branch name cannot contain a space, so the filter text `my branch` is refused with a
+note on `alt-↵`.
+
+### `cockpit-tui files`
+
+The file browser behind the cockpit table's `o`, the menu's Browse folder row and a tap on the
+pane-border path, built on the shared picker (`pick.rs`) and `files.rs`.
+`scripts/tmux-open-path --folder` opens it in a popup on the pane's folder and
+acts on the one line it prints. The binary never mutates.
+
+| key | does |
+|---|---|
+| type | filters the folder (case-insensitive substring) |
+| `↵` | on a folder, goes into it and clears the filter. On a file, prints `view <path>` (the viewer) |
+| `alt-e` | on a file, prints `open <path>` (the editor). On a folder, nothing |
+| `←`, `⌫` on an empty filter | goes up, landing on the folder it left, and stops at `/` |
+| `.` on an empty filter | shows or hides dotfiles. Elsewhere it is a letter of the filter |
+| `alt-i` | shows or hides what `.gitignore`, `.ignore` and git's global excludes hide (the `ignore` crate, one level). Shown entries are dim, and `.git` is never listed |
+| `alt-c` | prints `copy <path>` for the row, a folder included |
+| `alt-a` | on a file, prints `add <path>`: the pane's prompt basket ([The prompt basket](../panel.md#the-prompt-basket)). On a folder, a `✕` note and nothing |
+| `esc` `^C` | cancels, prints nothing, exit 1 |
+
+Folders come first, then names without regard to case. A symlink to a folder is a
+folder, a broken one a file. A folder over 20000 entries lists the first 20000 and
+says so in the header. The path printed is the folder as `realpath` sees it joined to
+the row's own bytes, so a name that is not UTF-8 still prints exactly. A name with a
+newline cannot ride one line: `↵`, `alt-c` and `alt-a` give a `✕` note and print nothing.
+Exit 2 is a bad argument, a folder that cannot be read or no terminal.
+
+On a touch client the script opens a file in a terminal editor window instead of
+VS Code. See [pickers-and-menus.md](../pickers-and-menus.md#the-path-picker).
+
+`cockpit-tui files <dir> --select <name>` starts on the entry `name` of the
+folder: the dotfiles on when it is a dotfile, the ignored entries on when the
+ignore files hide it, the first row when the folder does not hold it. The name is
+one entry, never a path: an empty name, a `/` or a control character is exit 2.
+The script passes it when the viewer it opened closes with nothing printed, and
+runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `q` hint and help
+say `back` instead of `close`.
+
+The browser keeps its state across a view and back. `--hidden` turns the
+dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the
+filter in, and the selection stays on `--select`'s entry when the filter shows it.
+Each flag comes at most once, in any order after the folder. The filter is one
+line of up to 200 characters with no control, bidi, line separator or paragraph
+separator character, else exit 2 naming `--filter`. With
+`COCKPIT_FILES_STATE=1` the browser prints a second line
+after its answer, `state <dotfiles 0|1> <ignored 0|1> <filter>`, and leaves out a
+filter the flag would refuse. Without the variable the answer stays one line.
+`tmux-open-path`'s browse loop sets the variable, turns the state line back into
+the flags when it reopens the browser, and drops a filter with a control, bidi,
+line separator or paragraph separator character or over 200 characters, counted
+as characters in any locale.
+A second line that is not a state line is
+refused with the answer. A binary that refuses the flags reopens the folder
+fresh, as one without `--select` does.
 
 ## Agent listing
 
@@ -187,8 +312,8 @@ or the panel with no terminal), `2` usage error (unknown verb, bad pane id, a ba
 silently: a missing or unusable binary and a non-zero exit each end in one message. `3` and `4`
 mean what each verb says: `pane <name>`, `accounts pick` and `diffstat` in the table above,
 `label` in [The info screen](../board.md#the-info-screen), `state` and `state sweep` in
-[tui.md](../tui.md), `sessions` and `layout restore` in [layouts.md](../layouts.md), and `hook` in
-[states.md](states.md).
+[tui-code.md](../contributing/tui-code.md#the-state-verb), `sessions` and `layout restore` in
+[layouts.md](../layouts.md), and `hook` in [states.md](states.md).
 `layouts` exits 3 when its action cannot be written.
 
 A verb that prints through `out` (every printing verb but those that write stdout themselves: pick,
@@ -204,9 +329,10 @@ std's eprintln macro, which panics on a failed write, so `tui/clippy.toml` refus
 ratatui functions that reach it. The board's SIGHUP and SIGTERM handler does not call
 `backend::restore()`, which is not async-signal-safe: it hands the terminal back with `push`'s
 `restore_now()`, which ignores a failed `write` or `tcsetattr` and writes no line. A failed cursor
-show at a screen's exit goes through `out::err_line()` too. ratatui-core's `Terminal` shows a hidden
-cursor on its drop and prints a failure with that macro. cockpit-tui's backend writes
-`cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the drop's own print never runs.
+show at a screen's exit goes through `out::err_line()`, as a failed `backend::restore()` does.
+ratatui-core's `Terminal` shows a hidden cursor on its drop and prints a failure with that macro.
+cockpit-tui's backend writes `cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the
+drop's own print never runs.
 
 ## Files
 
@@ -224,3 +350,48 @@ set. The text is escaped as `layout::restore::escaped` escapes it: each characte
 `pick::breaks_line` names is written as `escape_debug` writes it (`\n`, `\r`, `\u{2028}`), so an
 event stays one line whatever a path or a reason holds. Past `LOG_CAP`, 1 MiB, the file moves to
 its name with `.1` added, and one generation is kept.
+
+## The agent-event line, v2
+
+An agent's adapter hands these lines to `scripts/cockpit-event` on stdin, and [What the core does
+with each kind](states.md#what-the-core-does-with-each-kind) says what each kind does. The
+schema is `contracts/agent-event.schema.json`.
+
+One JSON object per line, with these fields and no other:
+
+| field | required | shape |
+|-------|----------|-------|
+| `schema_version` | yes | the integer `2` |
+| `agent` | yes | `^[a-z][a-z0-9-]{1,23}$`, the adapter's fixed name: 2 to 24 characters, a trailing `-` allowed |
+| `kind` | yes | `turn.start`, `turn.end`, `tool.start`, `tool.end`, `input.needed`, `input.ended` or `session.end` |
+| `pane` | yes | the tmux pane id, `^%[0-9]{1,10}$` |
+| `session` | yes | the agent's session id, 16 to 64 lowercase hex |
+| `at` | yes | UTC, `2026-11-18T09:31:05Z`, an optional fraction |
+| `outcome` | on `turn.end` only | `answer`, `aborted`, `refusal` or `error` |
+| `failed` | optional, on `tool.end` only | `true` or `false` |
+
+- `outcome` is required on `turn.end` and refused on every other kind.
+- `failed` is refused on every kind but `tool.end`. It is information only: no
+  state reads it, and a `tool.end` is `running` whether `failed` is
+  true, false or absent. It is kept for a reader that logs or shows events.
+- Any other key is refused (`additionalProperties: false`), so a line cannot
+  carry an answer, a prompt, a tool's input or a path. `agent` is the one field
+  that holds a word, at most 24 characters: the adapter's fixed name, a constant
+  in that adapter's code, never derived from a session, project, path or user
+  input.
+- Ids are opaque lowercase hex. An adapter strips separators: a UUID such as
+  Claude's session id becomes its 32 hex digits.
+- Kinds are `noun.verb`, lower case, one dot.
+- A change to any field bumps `schema_version`, by the rule in
+  `contracts/README.md`.
+
+Subagent kinds are left out: a subagent's start can be missing while its
+end arrives, and the subagent log already comes from the settings hooks. A
+`session.start` is left out too: it fires once per load, never after `/clear`.
+
+`scripts/cockpit-event` checks each line against the schema's rules in bash (the closed
+key set, `schema_version`, every pattern and enum, `outcome` on `turn.end` alone and `failed`
+on `tool.end` alone). A line that fails writes nothing. A line holds at most 4095 bytes before
+its newline: one of 4096 bytes or more fills the read and is refused whole, and what follows the
+cut up to the newline is dropped, never read as a line of its own. A string with a backslash
+escape is refused, since no value the schema allows needs one.

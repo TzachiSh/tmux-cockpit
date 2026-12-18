@@ -17,7 +17,7 @@ members = ["cargo:tui"]
 #
 # No aarch64-unknown-linux-musl: it needs hand-wired cross linkers
 # (cargo-dist #1581). That platform falls through to the source build.
-# No apple-darwin: dropped on the owner's ruling (2026-11-18); macOS builds from source too.
+# No apple-darwin: cockpit runs on Linux only (the owner's ruling, 2026-11-18).
 [dist]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
 cargo-dist-version = "0.32.0"
