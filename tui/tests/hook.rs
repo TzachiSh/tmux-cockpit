@@ -2763,9 +2763,9 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// The stand-in tmux's answer to the pane reads that ride in the dispatcher's one read (#2112):
 /// each `read<N>\x1f<format>\x1f#{pid}` argument gets its key, `\x1f`, a line and the read's end,
 /// `\x1f` and a pid, as tmux prints it (#2414). The format is matched without that end. The
-/// pane-state plugin's read of its id, the folder record and a 1 gets `STUB_PANE`, empty for a pane
-/// that is gone (#2336), the review-gate plugin's read of its id, the ◆, its reason, the queued
-/// review and a 1 gets `STUB_REVIEW`, and any other read `STUB_READ`.
+/// pane-state plugin's read of its id and the folder record gets `STUB_PANE`, empty for a pane that
+/// is gone (#2336), the review-gate plugin's read of its id, the ◆, its reason and the queued review
+/// gets `STUB_REVIEW`, and any other read `STUB_READ`.
 const READS: &str = "us=$(printf '\\037')\n\
     for a; do case $a in read[0-9]*\"$us\"*) k=${a%%\"$us\"*}; f=${a#*\"$us\"}; f=${f%\"$us#{pid}\"}\n\
     if [ \"$f\" = \"#{pane_id}$us#{@cockpit_dir_before}\" ]; then v=$STUB_PANE\n\

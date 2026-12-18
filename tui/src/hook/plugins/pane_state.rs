@@ -472,12 +472,12 @@ mod tests {
         };
         let typed = |t: &str, m: &str| format!(r#"{{"hook_event_name":"Notification","notification_type":"{t}","message":"{m}"}}"#);
         let set = |t: &str| Some(Req::Notice(Msg::Set(t.into())));
-        let (waits, free, cut) = ("%1\u{1f}1\u{1f}5\n", "%1\u{1f}0\u{1f}\n", "%1\u{1f}\n");
+        let (waits, free, nowait) = ("%1\u{1f}1\u{1f}5\n", "%1\u{1f}0\u{1f}\n", "%1\u{1f}\n");
         let off = "%1\u{1f}0\u{1f}off\n";
         let relayed = |msg, view| Some(Req::Relayed { msg, view });
         for (p, said, want) in [
             (typed("agent_needs_input", "m"), free, relayed(Some(Msg::Set("m".into())), true)),
-            (typed("agent_needs_input", "m"), cut, relayed(Some(Msg::Set("m".into())), true)),
+            (typed("agent_needs_input", "m"), nowait, relayed(Some(Msg::Set("m".into())), true)),
             (typed("agent_needs_input", ""), off, relayed(Some(Msg::Unset), false)),
             (typed("agent_completed", "m"), waits, relayed(None, true)),
             (typed("agent_completed", "m"), off, None),
@@ -492,7 +492,7 @@ mod tests {
                 set("Claude needs your permission to use Bash"),
             ),
             (typed("permission_prompt", "x"), waits, Some(Req::Notice(Msg::Kept))),
-            (typed("permission_prompt", "x"), cut, set("x")),
+            (typed("permission_prompt", "x"), nowait, set("x")),
             (typed("elicitation_dialog", "y"), waits, set("y")),
             (typed("permission_prompt", ""), free, Some(Req::Notice(Msg::Unset))),
             (typed("idle_prompt", "Claude needs your permission"), free, Some(Req::Idle)),
