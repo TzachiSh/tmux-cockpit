@@ -214,7 +214,7 @@ fn row(id: &str, cmd: &str, state: &str, sess: &str, pid: &str) -> String {
 
 /// `row` padded to FIELDS' count, as tmux prints it (#1374).
 fn whole_row(row: &str) -> String {
-    fake::board_row(&row.split('\u{1f}').collect::<Vec<_>>())
+    fake::board_whole(row)
 }
 
 fn get<'a>(ps: &'a [Pane], id: &str) -> &'a Pane {

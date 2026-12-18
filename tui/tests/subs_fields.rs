@@ -4,7 +4,7 @@
 //! caches and reads the env.
 mod fake;
 
-use cockpit_tui::data::{Pane, list_panes};
+use cockpit_tui::data::{Field, Pane, list_panes};
 use fake::write_exec;
 use std::path::Path;
 
@@ -49,19 +49,48 @@ fn field_14_is_the_count_and_the_subagents_dir_follows_the_transcript_then_the_s
     sub(&pj.join("-w-four/s4/subagents"), "a", "by session");
     std::fs::create_dir_all(pj.join("-w-five")).unwrap();
     sub(&pj.join("x/subagents"), "a", "climbed");
-    let row = |id: &str, sess: &str, cwd: &str, tail: &[&str]| {
-        let mut f = vec![id, "w:0", "win", "claude", "running", "-", "-", sess, cwd, "100", "-", "-", "@1"];
-        f.extend(tail);
-        fake::board_row(&f)
+    let row = |id: &str, sess: &str, cwd: &str, tail: &[(Field, &str)]| {
+        let mut f = vec![
+            (Field::Id, id),
+            (Field::Wher, "w:0"),
+            (Field::Name, "win"),
+            (Field::Cmd, "claude"),
+            (Field::State, "running"),
+            (Field::Title, "-"),
+            (Field::Msg, "-"),
+            (Field::Sess, sess),
+            (Field::Path, cwd),
+            (Field::Pid, "100"),
+            (Field::Review, "-"),
+            (Field::Spool, "-"),
+            (Field::Win, "@1"),
+        ];
+        f.extend_from_slice(tail);
+        fake::board_row_at(&f)
     };
     let t1 = pj.join("-p/s1.jsonl").display().to_string();
     let t4 = dir.join("out/s4.jsonl").display().to_string();
     let rows = [
-        row("%1", "s1", "/w/one", &["", "3", &t1]),
+        row(
+            "%1",
+            "s1",
+            "/w/one",
+            &[(Field::Dir, ""), (Field::Subs, "3"), (Field::Transcript, t1.as_str())],
+        ),
         row("%2", "s2", "/w/two", &[]),
-        row("%3", "s3", "/w/three", &["", "x"]),
-        row("%4", "s4", "/w/four", &["", "1", &t4]),
-        row("%5", "../x", "/w/five", &["", "", ""]),
+        row("%3", "s3", "/w/three", &[(Field::Dir, ""), (Field::Subs, "x")]),
+        row(
+            "%4",
+            "s4",
+            "/w/four",
+            &[(Field::Dir, ""), (Field::Subs, "1"), (Field::Transcript, t4.as_str())],
+        ),
+        row(
+            "%5",
+            "../x",
+            "/w/five",
+            &[(Field::Dir, ""), (Field::Subs, ""), (Field::Transcript, "")],
+        ),
     ]
     .join("\n");
     std::fs::write(dir.join("rows"), rows + "\n").unwrap();

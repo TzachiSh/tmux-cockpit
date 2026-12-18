@@ -3,6 +3,7 @@
 //! CLAUDE_CONFIG_DIR, process-global, so no other test shares them.
 mod fake;
 
+use cockpit_tui::data::Field;
 use cockpit_tui::data::info::gather;
 
 /// A shimmed tmux whose pane %1 is in `state` with the hook's generic text, its
@@ -30,7 +31,21 @@ fn facts(tag: &str, state: &str, body: &str) -> (String, String) {
     ];
     std::fs::write(d.join("display"), fake::info_row(&f)).unwrap();
     // the board's FIELDS row, which the agent test (#519) reads: @panestate makes it one
-    let board = fake::board_row(&["%1", "w:0", "win", "claude", state, "-", "-", "s1", "/", "100", "-", "-", "@1"]);
+    let board = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "s1"),
+        (Field::Path, "/"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+    ]);
     std::fs::write(d.join("rows"), board).unwrap();
     let shim = d.join("tmux");
     let sh = format!(

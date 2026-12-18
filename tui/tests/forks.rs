@@ -4,7 +4,7 @@
 //! file would inherit a warm cache and count zero forks.
 mod fake;
 
-use cockpit_tui::data::list_panes;
+use cockpit_tui::data::{Field, list_panes};
 use fake::write_exec;
 
 #[test]
@@ -18,7 +18,21 @@ fn two_ticks_inside_the_ttl_fork_claude_once() {
     let d = dir.display().to_string();
     // One agent pane with no @cockpit_session, which is the only path that asks
     // `claude` at all.
-    let row = fake::board_row(&["%1", "w:0", "win", "claude", "running", "-", "-", "-", "/w", "100", "-", "-", "@1"]);
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "running"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+    ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     std::fs::write(dir.join("ps"), "100 1 claude\n").unwrap();
     fake::stub_tmux(&dir.join("bin/tmux"), &format!("case \"$1\" in list-panes) cat {d}/rows ;; esac\n"));

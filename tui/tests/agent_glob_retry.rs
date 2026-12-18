@@ -4,7 +4,7 @@
 //! thread-local, the env process-wide.
 mod fake;
 
-use cockpit_tui::data::list_panes;
+use cockpit_tui::data::{Field, list_panes};
 use fake::write_exec;
 
 #[test]
@@ -16,7 +16,21 @@ fn a_failed_agent_list_read_is_read_again() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
-    let row = fake::board_row(&["%1", "w:0", "win", "claude", "-", "-", "-", "-", "/w", "100", "-", "-", "@1"]);
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+    ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     // every read of the list fails, as a tmux that does not answer, until `up` is there.
     // `$*`: the option a show-option reads is a later word than the command
