@@ -506,16 +506,22 @@ fn a_claude_found_by_its_process_tree_is_saved_with_its_session() {
     );
 }
 
-/// #2050: the saved window moved to another index since the save, so the plan adds it, while its
-/// claude, off the agent list and marked by its hooks, runs the session there. The conversation
-/// runs already (`resume::running`), so the plan makes its pane a shell.
+/// #2050: the saved window, named `work` by hand in the save, has no live window of that name, so
+/// the plan adds it, while its claude, off the agent list and marked by its hooks, runs the
+/// session in the window moved to 9. The conversation runs already (`resume::running`), so the
+/// plan makes its pane a shell. A window tmux names would match that window by its claude (#2453),
+/// so the save names this one by hand.
 #[test]
 fn a_marked_claude_off_the_agent_list_runs_already_for_an_added_window() {
     let Some(r) = Rig::start("offadd") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
     };
-    let (claude, _) = save_claude_holding(&r, ID);
+    let (claude, file) = save_claude_holding(&r, ID);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    v["sessions"][0]["windows"][1]["name"] = json!("work");
+    v["sessions"][0]["windows"][1]["auto_name"] = json!(false);
+    std::fs::write(&file, v.to_string()).unwrap();
     r.tmux(&["move-window", "-s", "alpha:1", "-t", "alpha:9"]);
     r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
     let out = r.layout(&["plan", "latest"]);
@@ -524,6 +530,24 @@ fn a_marked_claude_off_the_agent_list_runs_already_for_an_added_window() {
     let c = r.dir.join("c").display().to_string();
     let want = format!("alpha:1.0  already running in {claude}: claude 0b5e7c1a, a shell in {c}");
     assert_eq!(plan.lines().nth(1), Some(want.as_str()), "{plan}");
+}
+
+/// #2453: the saved window, which tmux names, moved to 9 since the save, and its claude, off the
+/// agent list and marked by its hooks, runs the session there. The plan matches it by that
+/// claude, wherever it is now: it is there, and nothing is added.
+#[test]
+fn an_automatic_window_moved_since_the_save_is_matched_by_its_claude() {
+    let Some(r) = Rig::start("movedin") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    save_claude_holding(&r, ID);
+    r.tmux(&["move-window", "-s", "alpha:1", "-t", "alpha:9"]);
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    let out = r.layout(&["plan", "latest"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let plan = text(&out.stdout);
+    assert_eq!(plan.lines().nth(1), Some("alpha:1.0  already there"), "{plan}");
 }
 
 /// `<projects>/<slug>`: Claude Code's folder for a session started in `cwd`, every byte outside
