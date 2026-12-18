@@ -8,7 +8,7 @@ child that needs a change here amends this page in its own PR and says so in the
 ## The flow
 
 1. An agent's main thread calls AskUserQuestion. Claude Code fires `PreToolUse`, then
-   `PermissionRequest`, about 40 ms apart (docs/research/1500/spike.md, Q3).
+   `PermissionRequest`, about 40 ms apart.
 2. Two `PermissionRequest` hooks run in parallel, since hooks on one event do:
    - `agent-state needs-input` sets ▲ and the ask's key `/AskUserQuestion`, in cockpit-tui's
      hook (the pane-state plugin, #2112). It returns at once.
