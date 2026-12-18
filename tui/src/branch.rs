@@ -257,7 +257,7 @@ impl Origin {
     pub fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         Origin {
-            pane: var("COCKPIT_BRANCH_PANE").filter(|p| crate::panel::is_pane(p)),
+            pane: var("COCKPIT_BRANCH_PANE").filter(|p| crate::board::is_pane_id(p)),
             client: var("COCKPIT_BRANCH_CLIENT").filter(|c| !c.chars().any(char::is_control)),
         }
     }

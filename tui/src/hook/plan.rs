@@ -121,7 +121,7 @@ pub fn note(
     kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
 ) -> Option<Note> {
     let (pane, reading) = std::str::from_utf8(line).ok()?.split_once(' ')?;
-    if !crate::panel::is_pane(pane) {
+    if !crate::board::is_pane_id(pane) {
         return None;
     }
     crate::data::Allowance::parse(reading, now, crate::data::Lines::NONE)?;
