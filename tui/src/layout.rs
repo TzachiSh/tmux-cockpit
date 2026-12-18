@@ -79,8 +79,8 @@ const LAST: &str = "@cockpit_layout_last";
 /// What a command reads from outside. [`main`] hands it the real ones, a test its own.
 trait World {
     fn var(&self, name: &str) -> Option<String>;
-    /// A tmux read ([`crate::data::tmux_said`]): its output, or tmux's words.
-    fn tmux(&self, args: &[&str]) -> Result<String, String>;
+    /// A tmux read ([`crate::data::tmux_said`]): its output, or how it failed, by its kind (#2374).
+    fn tmux(&self, args: &[&str]) -> Result<String, TmuxError>;
     /// Every pane off one list-panes, and how many rows it left out; `Err` names the read
     /// that failed.
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String>;
@@ -117,8 +117,8 @@ impl World for Os {
         std::env::var(name).ok()
     }
 
-    fn tmux(&self, args: &[&str]) -> Result<String, String> {
-        crate::data::tmux_said(args).map_err(String::from)
+    fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
+        crate::data::tmux_said(args)
     }
 
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
@@ -198,7 +198,7 @@ impl World for Serverless<'_> {
     fn var(&self, name: &str) -> Option<String> {
         self.0.var(name)
     }
-    fn tmux(&self, args: &[&str]) -> Result<String, String> {
+    fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
         self.0.tmux(args)
     }
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
@@ -1366,17 +1366,17 @@ mod tests {
         }
         /// The server's start, its `@cockpit_layout_last`, or its sessions: the live panes'
         /// first, then each one a `new-session` made, numbered `$0` on.
-        fn tmux(&self, args: &[&str]) -> Result<String, String> {
+        fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
             if args == ["display-message", "-p", "#{@cockpit_layout_last}"] {
                 let up = self.server.borrow().is_some();
                 return up
                     .then(|| format!("{}\n", self.last.borrow()))
-                    .ok_or_else(|| "no server running on /tmp/fake".to_string());
+                    .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()));
             }
             if args.first() == Some(&"list-sessions") {
                 assert_eq!(args, ["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"]);
                 if let Some(said) = &*self.sessions_unread.borrow() {
-                    return Err(said.clone());
+                    return Err(TmuxError::Failed(said.clone()));
                 }
                 let mut names: Vec<String> = Vec::new();
                 let live = self.panes.borrow().clone().unwrap_or_default();
@@ -1395,7 +1395,7 @@ mod tests {
             self.server
                 .borrow()
                 .clone()
-                .ok_or_else(|| "no server running on /tmp/fake".to_string())
+                .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()))
         }
         fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
             self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
