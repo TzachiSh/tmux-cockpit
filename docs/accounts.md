@@ -134,8 +134,9 @@ set -g @cockpit_pool "main 2 3"
 It takes the first account in that order that is not the pane's own and is not closed, as
 `cockpit-tui accounts` lists it.
 
-When the pane's claude has the account mod loaded (docs/mod.md, Account switch), the switch restarts
-nothing. It bills the pane to that account, and the mod sends the pane's next model requests on the
+When the pane's claude has the account mod loaded
+([Switch through the account mod](#switch-through-the-account-mod)), the switch restarts nothing.
+It bills the pane to that account, and the mod sends the pane's next model requests on the
 account's setup-token (see An account's setup-token below), in the same claude and conversation. It
 says `%N is billed to <b> through the account mod` on stderr. A pick that is the pane's own login
 account drops the bill instead. The tile then names `<b>`. While a pane has a bill, its status line
@@ -145,11 +146,15 @@ Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not throu
 <why>`. The reason is that its claude has not loaded the account mod, that Claude Code's built-in
 guard keeps the pane's model requests from the mod, that the mod would refuse the account's
 setup-token file (`<b>'s setup-token file at <path> is refused: <why>`, as the mod would refuse the
-bill at the next prompt: missing, empty, a symbolic link, not mode 600 in a folder of mode 700, or
-not yours), or that the mod refused the account's token, with the mod's own reason. In its words:
+bill at the next prompt), or that the mod refused the account's token, with the mod's own reason.
+In its words:
 `its claude has not loaded the account mod`,
 `Claude Code's built-in guard keeps the account mod off this pane's model requests`, or
-`the account mod refused <b>'s token: <why>`. A claude that has sent no model request yet has no
+`the account mod refused <b>'s token: <why>`. Before it bills, the switch asks only
+`cockpit-tui accounts kept`, which refuses a missing token file and one its rule in
+[Switch through the account mod](#switch-through-the-account-mod) refuses. The mod's other
+refusals listed there come at the pane's next prompt, after the bill.
+A claude that has sent no model request yet has no
 mark, as the mod writes `loaded` at its first one, so it restarts too. It restarts
 claude under that account, in the same pane and folder, as a new session. Onto an account other than
 `main`, it first copies main's trust the same way a start from the picker does, and restarts the
@@ -193,10 +198,55 @@ the pane's label in place of its id:
 After a switch that went through, the board's log gets `switched %N (<label>): <lines>`, with each
 line the switch wrote on stderr.
 
+### Switch through the account mod
+
+How the mod takes a switch is in [docs/mod.md, Account switch](mod.md#account-switch). Only
+`POST /v1/messages` goes on the account's token. `/v1/messages/count_tokens` and every other
+request stay on the claude's own login.
+
+At a prompt, the mod refuses a model request on the account's token, and sends nothing, with
+`cockpit: <account>'s token was refused: <why>. Nothing was sent.`, when:
+
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set,
+- the request is not to `https://api.anthropic.com`,
+- the token file or its folder is refused by `cockpit-tui accounts kept`, with its why. The rule,
+  `refusal` in tui/src/fleet/accounts_token.rs, takes only a regular file of mode 600 owned by
+  this user that is not empty, in a folder of mode 700 owned by this user, neither of them a
+  symbolic link,
+- the file's sig from `cockpit-tui accounts kept` differs after the read from before it, with
+  `the file changed while it was read`,
+- `cockpit-tui accounts kept` gives no answer, with `the token file could not be checked: <why>`.
+  A board that is missing, or older than the plugin and so without `accounts kept`, says its fix
+  there, `run make tui`. A board that `scripts/tui-fetch` fetched from a release without
+  `accounts kept` refuses every billed request,
+- the file holds no setup-token, in `cockpit-tui accounts token`'s shape,
+- the file was refused before.
+
+No check before the send can tell a dead token in the setup-token shape, so its first request goes
+out. An answer of 401 refuses it with `... It was sent once, and nothing more goes on it.`, and the
+next prompt is refused before it is sent. When the mod cannot keep that mark, the deny says
+`... it was answered 401, and the mod could not keep that mark.` and then
+`It was sent once, and the next prompt goes out on it again.`, and the next prompt goes out on that
+token once more.
+
+Where Claude Code's built-in guard keeps the mod off the pane's model requests, the mod drops the
+pane's bill at a turn's end and says so on the transcript, in a line that starts
+`cockpit: %N's bill to <account> was dropped:`, goes on
+`Claude Code's built-in guard keeps the account mod off this pane's model requests,` and ends
+`so they go on its login.`
+
+The bill and the mod's marks go with the claude they were written for. A `SessionEnd` whose reason
+is not `clear` or `resume` unsets them, and so does a switch's restart. A claude killed or crashed
+with no `SessionEnd` leaves them on the pane until one of those runs. In that gap a new claude in
+the pane that has no mod still reads as `loaded`, so a switch bills it, with
+`%N is billed to <b> through the account mod` or `%N is billed to its login account <b> again`,
+while the pane's requests stay on its login.
+
 ### An account's setup-token
 
 `cockpit-tui accounts token <name>` keeps the setup-token of account `<name>`, as
-`cockpit-tui accounts` names it, for the account mod (docs/mod.md, Account switch, #1817). Run
+`cockpit-tui accounts` names it, for the account mod
+([Switch through the account mod](#switch-through-the-account-mod), #1817). Run
 `claude setup-token`, sign in as that account, and copy the token it shows. Then run the command
 and paste the token when it asks:
 
@@ -216,8 +266,8 @@ nothing, and says why, when the name is no account, when the input is empty, is 
 is over 4096 bytes, and when the folder is there but is a link, is not yours, or is open to your
 group or others. It never prints a byte of its input, and the token is never logged, put in a
 tmux option or passed on a command line. The account mod reads the file at each model request
-of a pane billed to that account, and refuses the request, sending nothing, when the file or its
-folder is not as written here or the file holds no setup-token.
+of a pane billed to that account, and refuses the request, sending nothing, for a why listed in
+[Switch through the account mod](#switch-through-the-account-mod).
 
 ### Auto mode
 
