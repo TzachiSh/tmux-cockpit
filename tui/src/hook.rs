@@ -70,8 +70,8 @@ pub enum Exit {
     /// (#2119, #2112). A plugin's state call is not such a write ([`Exit::Failed`]).
     Done,
     /// The work failed: `--abi`, when it cannot write its number, with nothing on stderr. And with
-    /// why on stderr: every verb but `acct-note`, when the walk to the claude above the hook cannot read a process on its
-    /// way (#1750, #1992), a `sub-*` verb whose payload names another event, `session` whose
+    /// why on stderr: every verb but `acct-note`, when the walk to the claude above the hook
+    /// cannot read a process on its way (#1750, #1992), a `sub-*` verb whose payload names another event, `session` whose
     /// payload names none of its events (#2112), or a `sub-*` verb or `session` whose read of
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
     /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), or whose state call
