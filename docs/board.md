@@ -36,8 +36,8 @@ draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
 turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
-Options, the other screens, the states and the engineering rules:
-[docs/tui.md](tui.md).
+Options, the other screens and the engineering rules: [docs/tui.md](tui.md).
+The board's states: [docs/reference/states.md](reference/states.md#states).
 
 ## The board
 
