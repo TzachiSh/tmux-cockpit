@@ -1,8 +1,8 @@
-//! A row reads `@cockpit_agents_glob` once. While that read fails the row keeps no tree verdict
-//! and is not ended: a verdict kept from a walk with no list would read as ended once the list
-//! answers, and so would an `ended` that read the list again after the row's read failed. The
-//! failure is logged once. Its own test binary: the list and the tree verdicts are
-//! thread-locals, the env process-wide.
+//! A fetch reads `@cockpit_agents_glob` once while it is unread (#2371). While that read fails
+//! the row keeps no tree verdict and is not ended: a verdict kept from a walk with no list would
+//! read as ended once the list answers, and so would an `ended` that read the list again after
+//! the row's read failed. The failure is logged once. Its own test binary: the list and the tree
+//! verdicts are thread-locals, the env process-wide.
 mod fake;
 
 use cockpit_tui::data::list_panes;
@@ -34,14 +34,14 @@ fn a_row_judged_with_the_agent_list_unread_is_not_ended() {
         "@1",
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
-    // the list's first 4 reads fail, as a tmux that does not answer, and later ones answer.
+    // the list's first 2 reads fail, as a tmux that does not answer, and later ones answer.
     // `$*`, the option's name: the fetch reads the warning lines with show-option too, which a
     // match on the command alone would count as a read of the list
     fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!(
             "case \"$*\" in\n\
-             *@cockpit_agents_glob*) echo x >> {d}/reads; [ \"$(wc -l < {d}/reads)\" -gt 4 ] || exit 1; printf '|claude|' ;;\n\
+             *@cockpit_agents_glob*) echo x >> {d}/reads; [ \"$(wc -l < {d}/reads)\" -gt 2 ] || exit 1; printf '|claude|' ;;\n\
              *list-panes*) cat {d}/rows ;;\n\
              esac\n"
         ),
@@ -70,18 +70,18 @@ fn a_row_judged_with_the_agent_list_unread_is_not_ended() {
         ps[0].ended
     };
     let reads = || std::fs::read_to_string(dir.join("reads")).map(|s| s.lines().count()).unwrap_or(0);
-    // three fetches: reads 1 to 4 fail across the first two, each the row's and its command's;
-    // read 5, the third fetch's own, answers
+    // three fetches: reads 1 and 2, one in each of the first two, fail; read 3, the third
+    // fetch's own, answers
     let (e1, r1) = (ended(), reads());
     let (e2, r2) = (ended(), reads());
     let (e3, r3) = (ended(), reads());
     assert_eq!([e1, e2, e3], [false; 3], "a row judged with the list unread was ended");
-    let why = "each row reads the list, then its command reads it again while it is unread; \
+    let why = "a fetch reads the list once while it is unread, its command's test takes that read; \
                a list that answered is not read again";
-    assert_eq!([r1, r2, r3], [2, 4, 5], "{why}");
+    assert_eq!([r1, r2, r3], [1, 2, 3], "{why}");
     let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
     let said = log.lines().filter(|l| l.contains("@cockpit_agents_glob could not be read")).count();
-    assert_eq!(said, 1, "4 failed reads log one line: {log}");
+    assert_eq!(said, 1, "2 failed reads log one line: {log}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

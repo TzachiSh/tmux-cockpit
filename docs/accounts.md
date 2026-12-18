@@ -95,7 +95,9 @@ profile from your environment. It says `checking the login with claude auth stat
 Ctrl-C cancels)` while it waits. If the login did not finish, or you press Ctrl-C while the window
 waits for that answer, the window removes the folder it made and says so. When claude gives no
 answer, as when it crashes, the window says what happened and leaves the folder. At the Enter
-prompt, Ctrl-C closes the window too.
+prompt, Ctrl-C closes the window too. A window closed at any point, during the login or during these
+steps, does not cut them short: they run to their end with no window to show what they did. That
+needs `/dev/null`, which the window opens before the login; when it cannot, it says so there.
 
 Once logged in, the window says so with the login's email,
 `account <N> is logged in as <email>, its folder <dir>`, or says

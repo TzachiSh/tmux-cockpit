@@ -11,8 +11,9 @@
 //! write and [`Req::Recount`], so the window's, the session's and the fleet's sums count it,
 //! whatever the pane-state plugin plans: after its done, the recount repeats done's tail. The
 //! recount is a tmux call of its own after the dispatch's first ([`crate::panestate::alone`]). A
-//! changed reason is written only after a whole read, as a #707 cut empties it, and a new one is
-//! said, the pane named by its label, as the verb's error after the writes (#960, #1312, #1407).
+//! changed reason is written, and a new one is said, the pane named by its label, as the verb's
+//! error after the writes (#960, #1312, #1407). A read that tmux cut never gets here: the
+//! dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs;
@@ -32,8 +33,8 @@ static GRANTS: &[Grant] = &[Grant {
 }];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336), the mark, its
-/// reason and the queued review's file, then a 1, so a read that a #707 cut ends early is known.
-const READ: &str = "#{pane_id}\u{1f}#{@cockpit_review}\u{1f}#{@cockpit_review_err}\u{1f}#{@cockpit_review_spool}\u{1f}1";
+/// reason and the queued review's file.
+const READ: &str = "#{pane_id}\u{1f}#{@cockpit_review}\u{1f}#{@cockpit_review_err}\u{1f}#{@cockpit_review_spool}";
 
 /// How long `tmux-review --delta` may take: under the 5 s Claude Code gave review-gate's whole Stop
 /// entry (Q5 of #2112's S4 plan). Past it the child is killed with its group.
@@ -77,14 +78,13 @@ impl Plugin for ReviewGate {
     }
 }
 
-/// The plugin's read after the pane's id ([`READ`]): the mark, its reason, the queued review's file,
-/// and whether the read is whole.
+/// The plugin's read after the pane's id ([`READ`]): the mark, its reason and the queued review's
+/// file.
 #[derive(Debug, PartialEq)]
 struct Read {
     review: String,
     err: String,
     spool: String,
-    whole: bool,
 }
 
 impl Read {
@@ -95,7 +95,6 @@ impl Read {
             review: at(0),
             err: at(1),
             spool: at(2),
-            whole: f.len() == 4 && f[3] == "1",
         }
     }
 }
@@ -149,8 +148,8 @@ fn of_exit(review: &str, rc: i32, err: &[u8]) -> (String, String) {
 }
 
 /// The writes for the mark `want` and the reason `err` on `pane`, from `read`: the mark set or unset
-/// when it changes, with [`Req::Recount`], and the reason when it changes on a whole read, a new one
-/// said with the pane's label, `label`, asked only then (#1407).
+/// when it changes, with [`Req::Recount`], and the reason when it changes, a new one said with the
+/// pane's label, `label`, asked only then (#1407).
 fn plan(pane: &str, read: &Read, want: &str, err: &str, label: impl FnOnce() -> String) -> Effects {
     let opt = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<String>>();
     let mut fx = Effects::default();
@@ -162,7 +161,7 @@ fn plan(pane: &str, read: &Read, want: &str, err: &str, label: impl FnOnce() -> 
         });
         fx.state = Some(Req::Recount);
     }
-    if read.whole && err != read.err {
+    if err != read.err {
         if err.is_empty() {
             fx.tmux.push(opt(&["set-option", "-pu", "-t", pane, "@cockpit_review_err"]));
         } else {
@@ -186,28 +185,24 @@ mod tests {
     use crate::hook::{Verb, event};
 
     fn read(review: &str, err: &str, spool: &str) -> Read {
-        Read::of(&format!("{review}\u{1f}{err}\u{1f}{spool}\u{1f}1"))
+        Read::of(&format!("{review}\u{1f}{err}\u{1f}{spool}"))
     }
 
     fn calls(fx: &Effects) -> Vec<String> {
         fx.tmux.iter().map(|c| c.join(" ")).collect()
     }
 
-    /// The read after the pane's id: whole with its last field 1, and cut when a #707 cut ends it
-    /// early.
+    /// The read after the pane's id: the mark, its reason and the spool, in that order.
     #[test]
-    fn the_read_is_the_mark_its_reason_and_the_spool_whole_only_with_its_last_1() {
+    fn the_read_is_the_mark_its_reason_and_the_spool() {
         assert_eq!(
             read("pending", "x", "/s"),
             Read {
                 review: "pending".into(),
                 err: "x".into(),
                 spool: "/s".into(),
-                whole: true,
             }
         );
-        assert!(!Read::of("pending\u{1f}\u{1f}\u{1f}").whole);
-        assert!(!Read::of("").whole);
     }
 
     /// #944, #959, #960, #2146: --delta's exit decides the mark. 0 sets it, 1 clears it, and every
@@ -228,9 +223,8 @@ mod tests {
         assert_eq!(of_exit("", 4, b"\n"), (String::new(), "tmux-review cannot run (exit 4)".into()));
     }
 
-    /// #960, #1312, #2112: a changed mark is its write and a recount, a changed reason on a whole read
-    /// its write, and a new one said with the label. No change writes nothing, and a cut read writes
-    /// no reason.
+    /// #960, #1312, #2112: a changed mark is its write and a recount, a changed reason its write, and
+    /// a new one said with the label. No change writes nothing.
     #[test]
     fn a_change_is_written_with_a_recount_and_a_new_reason_said() {
         let asked = std::cell::Cell::new(0);
@@ -261,14 +255,6 @@ mod tests {
             label,
         );
         assert!(fx.tmux.is_empty() && fx.state.is_none() && fx.say.is_none());
-        let fx = plan(
-            "%5",
-            &Read::of("pending\u{1f}\u{1f}\u{1f}"),
-            "pending",
-            "the diff cannot be read",
-            label,
-        );
-        assert!(fx.tmux.is_empty() && fx.say.is_none(), "a cut read writes no reason");
         assert_eq!(asked.get(), 1, "the label is asked for a new reason alone");
     }
 
@@ -303,11 +289,11 @@ mod tests {
             let fx = on(p, said, pane);
             assert!(fx.tmux.is_empty() && fx.state.is_none() && fx.say.is_none(), "{p} {said:?}");
         };
-        none(&held, "%5\u{1f}pending\u{1f}x\u{1f}\u{1f}1\n", Some("%5"));
-        none(&plain, &format!("%5\u{1f}\u{1f}\u{1f}{}\u{1f}1\n", spool.display()), Some("%5"));
-        none(&plain, "%5\u{1f}\u{1f}\u{1f}\u{1f}1\n", None);
-        none(&plain, "\u{1f}\u{1f}\u{1f}\u{1f}1\n", Some("%5"));
-        let gone = format!("%5\u{1f}\u{1f}\u{1f}{}\u{1f}1\n", f.0.join("gone.md").display());
+        none(&held, "%5\u{1f}pending\u{1f}x\u{1f}\n", Some("%5"));
+        none(&plain, &format!("%5\u{1f}\u{1f}\u{1f}{}\n", spool.display()), Some("%5"));
+        none(&plain, "%5\u{1f}\u{1f}\u{1f}\n", None);
+        none(&plain, "\u{1f}\u{1f}\u{1f}\n", Some("%5"));
+        let gone = format!("%5\u{1f}\u{1f}\u{1f}{}\n", f.0.join("gone.md").display());
         let fx = on(&plain, &gone, Some("%5"));
         let gone = ["set-option -p -t %5 @cockpit_review pending"];
         assert_eq!(calls(&fx), gone, "a gone spool runs the delta");

@@ -3,9 +3,10 @@
 //! options. Its grants are the pane's options on SessionStart, UserPromptSubmit, CwdChanged and
 //! Stop, which saves the id alone, as review-gate's Stop did (#1624). It names one pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
-//! out of a tmux pane, it writes nothing. A read that failed, came back cut or is of no pane, as of
-//! one that is gone, is its fault, so the trace line names it and nothing is written (#2112, S2
-//! plan section 7). No older value stands in for it.
+//! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
+//! gone, is its fault, so the trace line names it and nothing is written (#2112, S2 plan section
+//! 7). No older value stands in for it. A read that tmux cut never gets here: the dispatcher's one
+//! read fails on it (#2414).
 use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;

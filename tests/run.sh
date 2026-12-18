@@ -4418,7 +4418,11 @@ case "\$*" in *display-message*cockpit_review_err*) ;; *) exec "\$t" "\$@" ;; es
 RGEEOF
 chmod +x "$RGE/cut/tmux"
 RG_PRE="PATH=$(printf '%q' "$RGE/cut"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPAY"
-is "a read cut short with the same reason gives no second message" "1" "$(rge_n M)"
+# Since #2414 a read cut short is said as one, through hook_run's hook_fault: the stub empties each
+# read's last field, the server's pid, too. The reason still gets no second message.
+is "a read cut short is said as a cut read, and the same reason gives no second message (#2414)" \
+    "2|1|1" "$(rge_n M)|$(grep -c 'tmux cut the pane read of ' "$RGELOG")|$(
+        grep -c 'the ◆ of .* cannot be updated' "$RGELOG")"
 is "and writes the option no second time" "1" "$(rge_n S)"
 RG_PRE="PATH=$(printf '%q' "$RGE/cut"):\$PATH " rg_run "$RGPAY"; RG_PRE=$rge_pre rg_run "$RGPAY"
 is "a change to review (0) on a cut read is unset by the next whole read" "" "$(rge_err)"
@@ -4426,7 +4430,8 @@ printf 'return 1\n' > "$RGEC/scripts/lib/review-diff.sh"
 RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
 is "a tmux-review that cannot load (3) gives its own reason" "tmux-review cannot load" \
     "$(rge_err)"
-is "and a changed reason a new message" "2" "$(rge_n M)"
+is "and a changed reason a new message, after the two cut reads' own (#2414)" "4|2" \
+    "$(rge_n M)|$(grep -c 'cannot be updated\|tmux-review cannot load' "$RGELOG")"
 cp "$DIR/scripts/lib/review-diff.sh" "$RGEC/scripts/lib/"
 chmod -x "$RGEC/scripts/tmux-review"
 RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
@@ -9876,6 +9881,69 @@ unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
 
+echo "== layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169) =="
+# tmux names a pane by its foreground job, so a script that runs claude names its pane sh, its
+# interpreter. The save takes the first agent in the pane's tree, and when that one is Claude Code
+# it keeps its session and flags, with notes on what a direct resume goes without: the wrapper,
+# and the names of the variables it set, never their values. A codex that runs a claude is no
+# Claude pane. The stand-in claude is python3 by a link named claude, so its comm is claude, as
+# Claude Code's is. It sleeps, with a flag after its script. Each pane holds a session id, as its
+# hooks would set it, and no @panestate, so only the tree makes it an agent's.
+if need_tmux "layout save of a wrapped claude"; then :; else
+WCD=$(mktmpd); WCS="cockpit-wc-$$"; SOCKS="$SOCKS $WCS"
+mkdir -p "$WCD/bin" "$WCD/w" "$WCD/h" "$WCD/state"
+ln -s "$(command -v python3)" "$WCD/bin/claude"
+wc_stub="$(tq "$WCD/bin/claude") -c 'import time; time.sleep(300)' --add-dir $(tq "$WCD/w")"
+for wc_w in wrap-sh codex; do printf '#!/bin/sh\n%s\n' "$wc_stub" > "$WCD/$wc_w"; done
+printf '#!/bin/sh\nexport ZZ_WRAP_KEY=zz2169value ZZ_WRAP_MODEL=wrapper-model\n%s\n' "$wc_stub" > "$WCD/wrap-env"
+printf '#!/bin/sh\nexport CLAUDE_CONFIG_DIR=%s\n%s\n' "$(tq "$WCD/h/.claude-alt")" "$wc_stub" > "$WCD/wrap-cfg"
+chmod +x "$WCD/wrap-sh" "$WCD/codex" "$WCD/wrap-env" "$WCD/wrap-cfg"
+# Panes 0 to 5: the sh wrapper, the env wrapper, the codex stub, a plain claude, a claude whose
+# argv0 is another name, so tmux names its pane zzrun while the claude is the foreground job, and
+# a wrapper that sets CLAUDE_CONFIG_DIR, whose dir the pane's hooks would record in @cockpit_cfg.
+fresh_server -L "$WCS" -f /dev/null -- -d -s s -x 200 -y 60 -c "$WCD/w" "exec $(tq "$WCD/wrap-sh")"
+for wc_c in "exec $(tq "$WCD/wrap-env")" "exec $(tq "$WCD/codex")" "exec $wc_stub" \
+    "exec bash -c 'exec -a zzrun \"\$0\" -c \"import time; time.sleep(300)\" --add-dir \"\$1\"' $(tq "$WCD/bin/claude") $(tq "$WCD/w")" \
+    "exec $(tq "$WCD/wrap-cfg")"; do
+    "$TMUX_REAL" -L "$WCS" split-window -t s: -c "$WCD/w" "$wc_c" \; select-layout -t s: tiled >/dev/null 2>&1
+done
+wc_n=0
+for wc_p in $("$TMUX_REAL" -L "$WCS" list-panes -t s: -F '#{pane_id}'); do
+    "$TMUX_REAL" -L "$WCS" set-option -p -t "$wc_p" @cockpit_session "21690000-0000-4000-8000-00000000000$wc_n"
+    wc_n=$((wc_n + 1))
+done
+"$TMUX_REAL" -L "$WCS" set-option -p -t s:0.5 @cockpit_cfg "$WCD/h/.claude-alt"
+"$TMUX_REAL" -L "$WCS" set-option -g @cockpit_restore_decided 1 \; \
+    set-option -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
+wc_ran() { pgrep -c -f "^$WCD/bin/claude -c |^zzrun -c " 2>/dev/null; }
+until_out 6 wc_ran
+wc_out=$(env -u TMUX -u TMUX_PANE HOME="$WCD/h" XDG_STATE_HOME="$WCD/state" \
+    COCKPIT_TMUX="$TMUX_REAL -L $WCS" "$COCKPIT_TUI_BIN" layout save 2>&1)
+wc_f=$(ls "$WCD/state/tmux-cockpit/layouts/"*.json 2>/dev/null | tail -1)
+# pane <n>'s run as session|args or args_fault|notes, or null
+wc_run() {
+    python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1]))["sessions"][0]["windows"][0]["panes"][int(sys.argv[2])]["run"]
+c = (r or {}).get("claude")
+print("null" if c is None else "%s|%s|%s" % (c["session"], " ".join(c["args"]) if c["args"] is not None else c["args_fault"], ",".join(c["left_out"])))' "$wc_f" "$1" 2>&1
+}
+wc_id="21690000-0000-4000-8000-00000000000"
+is "#2169: a claude that a sh wrapper started is saved with its session and flags, and a note naming the wrapper" \
+   "${wc_id}0|--add-dir $WCD/w|its wrapper wrap-sh" "$(wc_run 0)"
+is "#2169: a claude whose wrapper set variables is saved with a note naming them, and no value in the save" \
+   "${wc_id}1|--add-dir $WCD/w|its wrapper wrap-env,the env it set: ZZ_WRAP_KEY, ZZ_WRAP_MODEL|0" \
+   "$(wc_run 1)|$(grep -c zz2169value "$wc_f")"
+is "#2169: a codex that runs a claude is saved as a shell, as its first agent is not Claude Code" \
+   "null|saved" "$(wc_run 2)|${wc_out%% *}"
+is "#2169: a plain claude is saved with its session and flags, and no note" \
+   "${wc_id}3|--add-dir $WCD/w|" "$(wc_run 3)"
+is "#2169: a claude tmux names by another argv0 is its own foreground job, so no wrapper is noted" \
+   "${wc_id}4|--add-dir $WCD/w|" "$(wc_run 4)"
+is "#2169: a wrapper's CLAUDE_CONFIG_DIR is no loss when the save holds the config, so the note leaves it out" \
+   "${wc_id}5|--add-dir $WCD/w|its wrapper wrap-cfg" "$(wc_run 5)"
+"$TMUX_REAL" -L "$WCS" kill-server >/dev/null 2>&1
+fi
+
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
 # with a new session id (agent-state session and sub-reconcile's Stop, #1624, #2112) or a launch of
@@ -14864,6 +14932,30 @@ is "and stderr names the option it refused" "1" "$(grep -c -- '--lines' "$TDL.er
 is "and the usage no longer names it" "0" \
    "$("$DIR/scripts/tmux-review" -h 2>&1 | grep -c -- '--lines')"
 rm -rf "$TDL" "$TDL.out" "$TDL.err"
+
+echo "== tmux-review --request: its usage and the skill list the exit codes it returns (#1760) =="
+# The codes are the "N when" of --request's entry in the usage, from its line to the next mode's.
+TRX=$(mktmpd)
+trx_codes=$("$DIR/scripts/tmux-review" -h 2>&1 |
+    awk '/^ *tmux-review /{on = /^ *tmux-review --request /} /^[^ ]/{on = 0} on' | tr '\n' ' ' |
+    grep -oE '(^|[ ,])[0-9]+ when' | grep -oE '[0-9]+' | sort -n | tr '\n' ' ')
+is "--request's usage lists 0 1 2 3 4 5 10" "0 1 2 3 4 5 10 " "$trx_codes"
+# The skill's codes are its bold-number bullets, "- **N**:", with any indent or bullet mark.
+trx_skill=$(grep -oE '^[[:space:]]*[-*+][[:space:]]+\*\*[0-9]+\*\*' \
+    "$DIR/skills/cockpit-review/SKILL.md" | grep -oE '[0-9]+' | sort -n | tr '\n' ' ')
+is "the skill's exit list for --request is the usage's" "$trx_codes" "$trx_skill"
+trx_listed() { case " $trx_codes" in *" $1 "*) echo listed ;; *) echo unlisted ;; esac; }
+env -u TMUX -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB XDG_STATE_HOME="$TRX" \
+    "$DIR/scripts/tmux-review" --request "" >/dev/null 2>&1; trxrc=$?
+is "--request \"\": exit 2, a code the usage lists" "2 listed" "$trxrc $(trx_listed "$trxrc")"
+# Under the env scrub the state folder is the tmux server's. TMUX names a socket nobody serves,
+# and the suite's tmux shim takes the socket from it, so no server answers.
+env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 TMUX="$TRX/nobody,1,0" \
+    "$DIR/scripts/tmux-review" --request "" >/dev/null 2>&1; trxrc=$?
+is "under the env scrub with no tmux server: exit 4, a code the usage lists" "4 listed" \
+    "$trxrc $(trx_listed "$trxrc")"
+unset -f trx_listed
+rm -rf "$TRX"
 
 rv_src() { cat "$DIR/scripts/tmux-review" "$DIR/scripts/lib/review-diff.sh" \
         "$DIR/scripts/lib/review-revdiff.sh" "$DIR/scripts/lib/review-deliver.sh" \
@@ -25280,8 +25372,9 @@ echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817)
 # too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
 # stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
 # `accounts added`, the verb `accounts login` replaced, is a usage error. With ALSOUT.yes there,
-# auth status says the folder is logged in, once ALSOUT.hold is gone, and the quick login first
-# copies ALSOUT.cfg in as the folder's .claude.json, as a real login writes its global config.
+# auth status says the folder is logged in, once ALSOUT.hold is gone, or in 20 s, and the quick
+# login first copies ALSOUT.cfg in as the folder's .claude.json, as a real login writes its
+# global config.
 if need_tmux "Add account's login window"; then :; else
 ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
 alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
@@ -25380,7 +25473,8 @@ esac
 rm -f "$alsd/out.quick" "$alsd/out.slow"
 # A hangup with a terminal still there to write to and read from: here the board's stdout is a
 # file and its stdin a FIFO this shell holds open, so a read of it would wait. The board ends the
-# login, runs the steps, which remove the folder, and ends with no Enter wait.
+# login, runs the steps, which remove the folder, and ends with no Enter wait: by then its stdin
+# is /dev/null, whose read gives end of file at once.
 rm -rf "$alsh/.claude-2"
 mkdir -m 700 "$alsh/.claude-2"
 alsm=$(stat -c '%d:%i' "$alsh/.claude-2")
@@ -25402,6 +25496,37 @@ exec {alsfd}>&-
 is "accounts added, the verb accounts login replaced, is a usage error (#1817)" 2 \
     "$(HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" "$COCKPIT_TUI_BIN" accounts added \
         "$alsh/.claude-3" 1:2 </dev/null >/dev/null 2>&1; echo $?)"
+# A login that finished, then a closed window: the login waits, the window is closed, and auth
+# status says the folder is logged in. Its terminal is gone, and the board's steps still run to
+# their end: the hooks go in, through the stand-in install.sh that TMUX_COCKPIT_DIR names, and the
+# folder stays.
+rm -rf "$alsh/.claude-2"
+mkdir -p "$alsd/plug"
+printf '%s\n' '#!/bin/sh' 'printf "%s|%s\n" "$*" "$CLAUDE_CONFIG_DIR" > "$ALSOUT.hooks"' \
+    > "$alsd/plug/install.sh"
+chmod +x "$alsd/plug/install.sh"
+: > "$alsd/out.yes"
+"$TMUX_REAL" -L "$ALS" set-environment -g TMUX_COCKPIT_DIR "$alsd/plug" >/dev/null 2>&1
+als_add
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+until_file "$alsd/out.hooks" '?*'
+is "a login that finished before its window closed gets its hooks, and its folder stays (#1817)" \
+    "--hooks|$alsh/.claude-2|kept" \
+    "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+# The window closed later, while the board waits for auth status, which ALSOUT.hold keeps from
+# answering until the window is gone: the steps run to their end all the same.
+rm -rf "$alsh/.claude-2"
+rm -f "$alsd/out.hooks" "$alsd/out.asked"
+: > "$alsd/out.quick"; : > "$alsd/out.hold"
+als_add
+until_file "$alsd/out.asked" asked
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.hold"
+until_file "$alsd/out.hooks" '?*'
+is "a window closed while auth status is asked still gets the hooks in, and the folder stays (#1817)" \
+    "--hooks|$alsh/.claude-2|kept" \
+    "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+"$TMUX_REAL" -L "$ALS" set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
 # A login that finishes. While auth status is held the window says it checks the login, and says
 # no more yet. Then it names the login's email, or says it has none, as an API key or token login
 # leaves no oauthAccount. A login the same as account 2's, its email in the same organization, is
@@ -36267,11 +36392,12 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # state and the tail, a later set of the same list, still ran: the message went (msg), the stamp
 # came (since) or went (unstamp). For needs-input only that cut may lose the ask's key a1/Bash
 # (CQLOST). A J before the write lands, or it spoils an answer of the hook's joined read, and the
-# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then either
-# hook_fault's display-message says why, as a read with no answer does (#2400), and CQREASONS holds
-# its words with the pane's id as %P, or nothing is said, as for a gone pane: an empty #{pane_id}
-# reads as one for every pane-state verb (#1769), and so does a SessionEnd's cut record, the
-# plugin's fault in the trace line alone. CQREASONS holds "gone pane, nothing said" for both.
+# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then
+# hook_fault's display-message says why: a read with no answer does (#2400), and so does a read
+# whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among them
+# (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
+# nothing, as a gone pane does (an empty #{pane_id} with the pid whole, #1769), puts "gone pane,
+# nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
 # format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
 # first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
@@ -36326,14 +36452,15 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
 cqsum() { printf 'bad=%s own=%s%s%s' "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"; }
 # The stamp, written with the stock formats by one whole run.
 cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
+cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
 cqreset needs-input = ask ""; cqB
 cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
     "$([ "$CQKEPT" -gt 0 ] && echo yes || echo "none of $CQN calls")"
 is "#2112: SessionEnd's sub-end, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
-is "and a cut in its read writes nothing: a lost answer says so, a cut record or pane id says nothing" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+is "and a cut in its read writes nothing: a lost answer says so, and so does a cut record or pane id (#2414)" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
 is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
@@ -36341,32 +36468,32 @@ is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" 
 cqwalk_hook cqA error needs-input ask running msg
 is "a failed tool's running with a config dir, in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
-is "and a cut in its read writes nothing: a lost answer says so, an empty pane id is a gone pane" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqD needs-input running "" needs-input since
 is "a PermissionRequest's write: the same, and only a cut on the ask key's own name loses the key" \
     "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in the idle's read writes nothing, the same way" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqG notify running "" needs-input since
 is "#2112: a Notification's needs-input in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
-is "#2112: and a cut in its read writes nothing, or the whole needs-input when it cuts the wait test" \
-    "$cqrw|gone pane, nothing said, bad=0" \
+is "#2112: and a cut in its read writes nothing, the same way, a cut wait test too (#2414)" \
+    "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
