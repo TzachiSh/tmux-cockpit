@@ -24,9 +24,8 @@ The binary renders and decides. It never acts. It writes one line,
 script the keys already use. After `r` review or `f` panel the board comes
 back on the same pane, with the outcome as a note in its footer. A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the
-board. `L` opens the layout saves (`tm -r`) in the board's popup: a save restored ends the
-board on its session, and esc comes back to the board. `@cockpit_board_return off` makes `r`,
-`f` and a cancelled `L` one-way. The last
+board. `@cockpit_board_return off` makes `r`, `f` and a cancelled `L` (the layout saves)
+one-way. The last
 selection, the folds and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
@@ -37,7 +36,7 @@ draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
 turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
-Keys, options, the other screens, the states and the engineering rules:
+Options, the other screens, the states and the engineering rules:
 [docs/tui.md](tui.md).
 
 ## The board
@@ -118,8 +117,7 @@ the first row. Folding the selected agent's group moves the selection to the
 header, unless the agent is `▲` or `✕` and stays on screen.
 
 **Digits and scrolling.** `1`-`9` are the first nine agent rows on screen,
-renumbered as the list scrolls. A header takes no digit. `[` `]` scroll a
-screenful and the selection only moves to stay on screen. When the list does
+renumbered as the list scrolls. A header takes no digit. When the list does
 not fit, its frame's title says `N-M of T`, counted in rows.
 
 **Find.** `/` opens a field at the top of the list, above a rule, and the list
@@ -442,6 +440,125 @@ a density: 2 header rows at `h >= 7`, 1 at `h >= 5` (the `said` line drops),
 and below that the grid scrolls by whole tile rows. A tile is never half cut and
 never resizes as you scroll. The header's `1-4 of 5   ▼1` is the indicator, not
 a scrollbar.
+
+## Keys
+
+Inside the board, the list (the default layout):
+
+| key | does |
+|-----|------|
+| `j` `k` `↑` `↓` | next / previous row, headers included |
+| `h` `←` | fold the selected group |
+| `l` `→` | unfold the selected group. On an open header, enter it |
+| `space` | fold / unfold the selected group |
+| `-` `=` | fold all / unfold all |
+| `s` | open or close the selected agent's subagent tree. On a header, every tree in that session. See [Subagents](#the-board) |
+| `⇥` `⇧⇥` | next / previous agent, skipping headers, wrapping |
+| `n` `p` | next / previous session header, wrapping |
+| `1`-`9` | the Nth agent row on screen. Selects, does not jump. A row in a folded group unfolds it |
+| `g` `G` | first / last row |
+| `u` | the next `▲` agent, wrapping. It unfolds its group |
+| `[` `]` `PgUp` `PgDn` | scroll a screenful. The selection only moves to stay on screen |
+| `↵` | jump to the selected pane, close the board. On a header, fold / unfold |
+| `a` `r` `f` `i` `x` `o` `m` | as in the tiles, on an agent. A header does not take them |
+| `L` | as in the tiles. A header takes it too, and the board comes back to its first agent |
+| `/` | find: open the field and filter as you type (see [Find](#the-board)) |
+| `v` | the tiles |
+| `?` `^L` `q` | as in the tiles |
+| `esc` | the first that applies: dismiss a `✕` note, close the info overlay, close the find field (clearing it), clear a kept filter, close the board |
+| `^C` | close the board from anywhere, the find field included |
+
+In the find field every printable key is text, `q`, `?` and the act and
+`EXTRAS` keys included:
+
+| key | does |
+|-----|------|
+| letters, digits, space | type, and the list narrows as you type |
+| `↑` `↓` `^N` `^P` | next / previous row |
+| `⇥` `⇧⇥` | next / previous agent |
+| `⌫` | delete the last character |
+| `^U` | clear the text. The field stays |
+| `↵` | keep the filter and close the field |
+| `esc` | clear the filter and close the field |
+| `F1` | the keys |
+| `^L` | refetch and redraw now |
+| `^C` | close the board |
+
+In the tiles (`v`):
+
+| key | does |
+|-----|------|
+| `h` `l` `←` `→` | focus one tile left / right |
+| `j` `k` `↑` `↓` | focus one tile up / down |
+| `⇥` `⇧⇥` | next / previous tile in reading order |
+| `1`-`9` | select tile N on this page. Selects, does not jump |
+| `g` `G` | first / last tile |
+| `u` | the next needs-input tile, mirroring `prefix u` |
+| `[` `]` `PgUp` `PgDn` | scroll a screenful, only when rows are hidden |
+| `↵` | jump to the selected pane, close the board |
+| `r` | review its diff (`tmux-review`) |
+| `f` | the panel for it (`cockpit-panel`) |
+| `i` | info for the selected pane. See [The info screen](#the-info-screen) |
+| `a` | answer a `▲` agent, ask any other. The footer says which. Phase 1 jumps on a `▲` and notes it on the rest. Phase 2 opens the reply overlay |
+| `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
+| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running: move it to the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`: through the account mod when its claude has it loaded, else by a restart in the same pane (#1817). A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else: there the key leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
+| `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
+| `v` | the list |
+| `^L` | refetch and redraw now |
+| `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
+| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it |
+
+`h`/`l` fold in the list and move a column in the tiles: tree-view convention
+in one, grid convention in the other. The help and the footer are generated
+from the same table the dispatch reads, so a renamed key cannot go stale in one
+and not the other.
+
+**One key bar.** The footer row is the only place the board lists keys. No
+frame carries a hint. It lists only keys that work on what is selected, in
+priority order, and drops one whole hint at a time from the right as the width
+shrinks. `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`,
+`r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
+then `x kill`, `o resume` on an ended agent that has a session id, and
+`m switch` on a claude whose hooks say its turn is over. The cut drops those first. On a list
+header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
+`n p sessions`, `/ find`. With a kept filter, `esc clear filter` comes before
+`? keys`. In the find field the bar is the field's:
+`type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear`, `↑↓ move`
+left out when nothing matches. As it narrows, `type to filter` goes first, then
+`⌫ edit`, `^U clear` and `↑↓ move`, never `↵ keep` or `esc clear`. The footer,
+the `?` help and the floor card are the panel's own, from `chrome`.
+
+**Extra actions.** `EXTRAS` in `board.rs`, the `// #228:` registry, holds the
+actions beyond the key table: a key, the footer's label, the `?` help row, the
+verb, two optional functions of the selected `Pane`, `confirm` (the question)
+and `expect` (the value for `.expect`), and `offered`, whether the agent gets
+the key at all, with `not_here`, the note the key leaves where it does not.
+Each entry is in the footer on an agent it is offered on (never a header), in
+`?` under "act on the selected agent", and in the dispatch. Its key may not be
+one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
+`%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
+`o` → `resume` has no confirm and the session id as `.expect`. `m` → `switch`
+has no confirm and no `.expect`: `cockpit-tui accounts switch` reads the pane
+again at the key. An entry with no `confirm` exits at once.
+
+**The confirm.** An entry with a `confirm` opens one frame, the focus frame,
+over the foot of the list or the tiles: the action and the target in its title,
+`confirm` at its right, the question (`kill pane api:2 · server?`, the pane by its label) and what
+the keys do, all in fg. It owns the keyboard (D18): `y` exits with the action,
+`n` and `esc` go back with nothing written, `?` shows its keys, `q` and `^C`
+close the board. Every other key does nothing, `↵` included, so a held Enter
+cannot send (D8). The footer lists those keys only (D19):
+`y kill   n back   esc back   ? keys   q close`. While it is open a refresh
+updates each row's age and text but no row moves, folds or goes. The list's
+title reads `sessions · held`. If the target's pane goes, the confirm closes
+itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
+`deliver` is meant to open the same confirm.
+
+**No mouse on the board.** Enabling SGR capture inside a popup takes the wheel
+and text selection away from you for as long as the board is open, and the board
+is a screen you hold for seconds. The panel captures the mouse only in tablet
+mode: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip
 
