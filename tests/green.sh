@@ -42,7 +42,7 @@ tracked() {
     # tests/.par.* or tests/.cache, which only exist mid-run.
     local f
     # tui/ too, since the suite runs the binary built from it (#199). And every
-    # other file a block reads by path: docs/tui.md, docs/board.md, docs/panel.md,
+    # other file a block reads by path: docs/board.md, docs/panel.md,
     # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
     # docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
     # docs/contributing/panel-evals.md, docs/contributing/tui-code.md,
@@ -60,7 +60,7 @@ tracked() {
     # examples/full.tmux.conf has the line docs/reference/options.md gives (#1814).
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore dist-workspace.toml \
-               docs/tui.md docs/board.md docs/panel.md docs/layouts.md \
+               docs/board.md docs/panel.md docs/layouts.md \
                docs/reference/options.md docs/reference/cli.md docs/reference/states.md \
                docs/install.md docs/troubleshooting.md docs/how-it-works.md \
                docs/accounts.md docs/contributing/panel-evals.md docs/contributing/tui-code.md \

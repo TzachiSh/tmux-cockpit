@@ -1,6 +1,6 @@
 # Pickers and menus
 
-This page is how to use the path picker, the branch popup and the menus.
+This page is how to use the path picker, the list picker, the branch popup and the menus.
 
 ## The path picker
 
@@ -211,11 +211,88 @@ already looking at, where it used to open nvim in a tmux window. Set
 `@cockpit_editor nvim` to keep nvim. With no editor anywhere it says so plainly
 rather than reporting a success that never happened.
 
+## The list picker
+
+`cockpit-tui pick` is the one list-and-filter component. It
+replaces fzf wherever cockpit asked a person to choose a row.
+
+```
+printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
+    cockpit-tui pick --prompt branch --header 'switch to' --preview notes.txt
+```
+
+Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
+display, and a line with no key is skipped. The chosen key is the only thing on
+stdout. The screen is drawn on `/dev/tty` and keys are read from it, since stdin
+is the rows and stdout is the answer.
+
+| exit | meaning |
+|------|---------|
+| 0 | a row was chosen, and its key is on stdout |
+| 1 | `esc` or ctrl-c, or no rows, and stdout is empty |
+| 2 | a bad argument, an unreadable `--preview` file, no terminal, or a stdout that cannot be written |
+| 10 | `alt-c` on a row, only with `--copy`, and its key is on stdout |
+
+A screen built on `pick` whose letters are commands sets `Pick.filter` off: its prompt row then
+shows the prompt with no cursor, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
+
+`--copy` adds `alt-c` and its footer hint. Without it `alt-c`
+does nothing. A `cockpit-tui` that predates the flag exits 2 with
+`pick: unknown argument --copy`, which `tui_stale` (`scripts/lib/tui.sh`) reads as a stale binary.
+
+`--preview <file>` is static text shown right of the list when the screen is 60
+columns or wider (the first 64 KiB, no scrolling). Nothing mutates: the caller
+acts on the key. Row, header and preview text have control characters stripped
+before they are drawn, and every text is drawn in `value`. Under 28x12 the
+screen is the floor card.
+
+The filter is a case-insensitive substring over the display text, never the key.
+The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`
+included, is a letter of the query, so the first letter of a name is never a
+command. Ctrl and Alt chords are not letters.
+
+| key | does |
+|-----|------|
+| letters | add to the filter |
+| `⌫` `^U` | delete a letter / clear the filter |
+| `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
+| `Home` `End` | first / last row |
+| `↵` | print the selected row's key, exit 0 |
+| click | select the row under the pointer, and `↵` chooses |
+| wheel | scroll the window three rows, the selection stays inside it |
+| `F1` | the keys, and any key but a scroll key closes it |
+| `esc` `^C` | cancel |
+
+The key is bytes: rows are split on `\n` and the first tab as bytes and the key is
+printed exactly as sent (a path need not be UTF-8). Only the display is decoded.
+Input is read up to 8 MiB and cut at a line boundary, and the header then ends with
+`(first N rows)`. Bidi and zero-width controls are stripped with the other
+controls, so a row cannot show one name and print another. If stdout cannot be
+written the exit is 2. At the narrowest popup the footer keeps `↵ choose` and
+`esc cancel`.
+
+Mouse capture is on for the picker, unlike the board: a list you click is the
+point of it.
+
+**stderr.** A line with a tab but nothing before it has no key and is skipped.
+When that happens, `cockpit-tui pick` says so once on stderr, whatever else
+happens: `cockpit-tui: pick: skipped 3 rows with no key` (`1 row` when it is
+one). If every row was skipped there is nothing to choose, so no screen opens,
+stdout is empty and the exit is 1.
+
+**Reusing it.** `sessions` (and the branch picker) build on the same `Pick`:
+`Pick::set_rows` swaps the rows of an open list and keeps the query and the
+selection on the row with the same key; `Look` swaps the floor card's title, the
+footer's hints, the `F1` help, each row's line and the empty-list text without
+redrawing the screen; `Pick::entry` borrows the prompt line to ask for something
+else; `Pick::list_pct` moves the divider when a preview sits beside the list;
+`open_screen` and `screen` are the tty setup both pickers share.
+
 ## The branch popup
 
 `prefix + b` and a tap on the branch on the border open a `cockpit-tui branch`
 popup (#246). The keys, the preview and what the popup checks before it acts
-are in [tui.md](tui.md#cockpit-tui-branch-246).
+are in [cli.md](reference/cli.md#cockpit-tui-branch).
 
 If `cockpit-tui` is older than the plugin (it exits 2 with `unknown screen`),
 the popup says so and names `make tui` (#276). It names `scripts/tui-fetch`

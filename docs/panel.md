@@ -120,7 +120,7 @@ and says `sent N chars to the clipboard`. Inside tmux that needs
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
 rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker in
-[docs/tui.md](tui.md), the engineering rules in
+[docs/pickers-and-menus.md](pickers-and-menus.md#the-list-picker), the engineering rules in
 [docs/contributing/tui-code.md](contributing/tui-code.md), the board's states in
 [docs/reference/states.md](reference/states.md#states).
 
