@@ -536,25 +536,32 @@ thread_local! {
 
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
-/// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`] and
-/// [`one_row`] hold one. A pass begun inside another has a number of its own, and its drop gives
-/// the thread back to the outer pass, not to no pass.
-struct ReadPass {
-    /// the pass the thread was in when this one began, 0 for none
-    outer: u64,
+/// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`],
+/// [`one_row`], the panel's capture and the panel's open hold one. A guard begun while a pass
+/// is open joins that pass, and only the guard that opened it ends it: one pass per outermost
+/// guard (#2518).
+pub(crate) struct ReadPass {
+    /// this guard opened the pass, as none was open at its begin, so its drop ends the pass
+    owner: bool,
 }
 
 impl ReadPass {
-    fn begin() -> ReadPass {
-        let n = PASSES.get() + 1;
-        PASSES.set(n);
-        ReadPass { outer: PASS.replace(n) }
+    pub(crate) fn begin() -> ReadPass {
+        let owner = PASS.get() == 0;
+        if owner {
+            let n = PASSES.get() + 1;
+            PASSES.set(n);
+            PASS.set(n);
+        }
+        ReadPass { owner }
     }
 }
 
 impl Drop for ReadPass {
     fn drop(&mut self) {
-        PASS.set(self.outer);
+        if self.owner {
+            PASS.set(0);
+        }
     }
 }
 
@@ -2693,11 +2700,12 @@ pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
 }
 
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's
-/// `row_pane`, in a [`ReadPass`] of its own: its Pane and the fields, or `None` when it is not
-/// there or not an agent's.
+/// `row_pane`, in a [`ReadPass`], its own or the one its caller holds (#2518): its Pane and the
+/// fields, or `None` when it is not there or not an agent's.
 fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
-    // a pass of its own: the agent test asks for the agent list once for the row, and once for
-    // each process of its tree, so an unanswered list would cost a call at each (#2371)
+    // a pass of its own, or the caller's: the agent test asks for the agent list once for the
+    // row, and once for each process of its tree, so an unanswered list would cost a call at
+    // each (#2371)
     let _pass = ReadPass::begin();
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
@@ -4473,9 +4481,10 @@ mod tests {
         assert_eq!(account_dir("", None), None);
     }
 
-    /// #2371: a read pass begun inside another ends back in the outer one. A use after the inner
-    /// guard drops is still in the outer pass, so an option the outer pass got no answer for is
-    /// not asked again; once both drop, the thread is in no pass and a use asks tmux again.
+    /// #2371, #2518: a read pass begun inside another joins it, so the inner guard's drop leaves
+    /// the thread in the outer pass. A use after it is still in that pass, so an option the
+    /// outer pass got no answer for is not asked again; once the outer guard drops, the thread is
+    /// in no pass and a use asks tmux again.
     #[test]
     fn a_pass_inside_a_pass_ends_back_in_the_outer_one() {
         let outer = ReadPass::begin();
