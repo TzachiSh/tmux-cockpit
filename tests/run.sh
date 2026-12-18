@@ -7564,7 +7564,7 @@ IW=$(mktmpd); mkdir -p "$IW/h/.config/tmux" "$IW/bin"
 # The configs the note names: it asks for the run-shell line only when none has it.
 iw_note() {
     env -u XDG_CONFIG_HOME HOME="$IW/h" XDG_BIN_HOME="$IW/bin" "$DIR/install.sh" 2>&1 >/dev/null \
-        | sed -n 's/^Add this to \(.*\), AFTER.*/\1/p'
+        | sed -n 's/^Add this to \(.*\):$/\1/p'
 }
 printf 'set -g mouse on\n' > "$IW/h/.config/tmux/tmux.conf"
 printf 'run-shell %s/cockpit.tmux\n' "$DIR" > "$IW/h/.tmux.conf"
