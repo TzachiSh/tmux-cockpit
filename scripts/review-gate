@@ -1,6 +1,7 @@
 #!/bin/bash
 # review-gate: the second Stop hook, after agent-state sub-reconcile. Hands over a review
-# queued while the agent was busy, and flags the pane ◆ when its diff is unreviewed.
+# queued while the agent was busy, and caps a /goal rewake chain. The ◆ of an unreviewed diff is
+# cockpit-tui's review-gate plugin's, under sub-reconcile (#2112).
 #   --concede <line>: end the agent's next turn, giving up the active /goal (#52), through
 #   cockpit-tui concede (#2112).
 # Fail-open everywhere: a hook must never block the agent that fired it.
@@ -42,14 +43,14 @@ if [ "${1:-}" = --concede ]; then
     exit "$rc"
 fi
 # gate_fault <file> <what was not done>: a lib a Stop cannot load, said through load_fault
-# (#2055). lib/fmt.sh holds it and loads here only for such a fault, as below only on a change: a
-# Stop whose libs load pays nothing for it, and one without fmt.sh says nothing.
+# (#2055). lib/fmt.sh holds it and loads here only for such a fault, so a Stop whose libs load pays
+# nothing for it, and one without fmt.sh says nothing.
 gate_fault() {
     # shellcheck source=lib/fmt.sh
     . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault review-gate "$@"
 }
 # What a Stop skips when lib/xdg.sh or lib/hook.sh cannot load: it exits at once.
-gate_skip="this Stop handed over no queued review, left the ◆ as it was and kept no rewake count"
+gate_skip="this Stop handed over no queued review and kept no rewake count"
 # gate_lost <file>: a Stop that cannot load lib/<file> says so and exits. In a pane, through
 # gate_fault, then exit 0. With no pane there is no client to show it on: an agent-view worker's
 # Stop (#174, #2255) or one run under tmux from no pane. It says it on stderr and exits 1, a
@@ -62,7 +63,7 @@ gate_lost() {
 }
 # The state folder (lib/xdg.sh, #1588), the tmux server's under Claude Code's env scrub
 # (lib/hook.sh's scrub_state, #1622). With none, a Stop keeps no rewake count and reads no
-# concession; the drain and the mark still run.
+# concession; the drain still runs.
 # shellcheck source=lib/xdg.sh
 . "${d%/*}/lib/xdg.sh" 2>/dev/null || gate_lost xdg.sh
 # shellcheck source=lib/hook.sh
@@ -82,14 +83,14 @@ case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
 # A claude -p that the pane's claude runs stops on this pane too (#1992), so cockpit-tui's launch
 # comes first (lib/tui.sh's hook_run). 4 is that nested claude's Stop: it runs nothing here. 1 is a
 # fault, which hook_run shows on each call in tmux: the concession and the /goal cap still run,
-# since they need no board and an uncapped /goal chain is the costly failure, and the drain and
-# flag_pane, which write on the pane, do not. A nested claude -p whose walk faults is then taken for
+# since they need no board and an uncapped /goal chain is the costly failure, and the drain, which
+# writes on the pane, does not. A nested claude -p whose walk faults is then taken for
 # the pane's own by the concession and the cap. A lib/tui.sh that cannot load is a fault too, which
 # gate_fault says.
 # shellcheck source=lib/tui.sh
 if . "${d%/*}/lib/tui.sh" 2>/dev/null; then hook_run launch < /dev/null; own=$?
 else
-    gate_fault tui.sh "this Stop handed over no queued review and left the ◆ as it was"; own=1
+    gate_fault tui.sh "this Stop handed over no queued review"; own=1
 fi
 [ "$own" != 4 ] || exit 0
 gate_state
@@ -108,14 +109,8 @@ json() {                            # <text> -> the JSON string body
 # The sibling scripts sit beside the real script: d, resolved above, not a link (#1283).
 here=$(cd -P "$(dirname "$d")" && pwd)
 
-# The payload's whole line (#315): background_tasks, the work
-# still in flight, comes after last_assistant_message, which can be any size. 2 s, as
-# read_payload's deadline, inside the hook's own 5 s timeout. HELD, the tasks that hold the pane
-# (subs_count, #1561), is empty when the read fails, and whether the Stop is paused is then not
-# known. stop_rc keeps read_stop's code: 2, no timeout
-# on PATH, is named in the reason (#2154).
-read_stop 2; stop_rc=$?
-if [ "$stop_rc" = 0 ]; then subs_count; else HELD=""; fi
+# The payload's first line, 2 s, as read_payload's deadline, inside the hook's own 5 s timeout.
+read_stop 2
 # The fields come from its first 4 KB (#308, #315), so the glob below never walks a long final
 # message.
 # The Stop example puts the fields used here before last_assistant_message. Common fields it
@@ -126,68 +121,6 @@ first_bytes() { local LC_ALL=C; payload=${payload:0:$1}; }
 first_bytes 4096
 case "$payload" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) active=true ;; *) active=false ;; esac
 
-# --- the ◆ flag; also run when a turn is cut short ------------------------------
-flag_pane() {
-    # One read, and a write only per changed value: every set-option redraws. A #707 cut
-    # empties every expansion after it, so the last field reads 1 only on a whole read, and
-    # only then is the reason written (#1312, #707).
-    sep=$'\037'
-    f="#{@cockpit_review}$sep#{@cockpit_review_err}$sep#{?#{pane_id},1,0}"
-    cur=$(tmux display-message -p -t "$pane" "$f" 2>/dev/null)
-    whole=${cur##*"$sep"}; cur=${cur%"$sep"*}
-    review=${cur%%"$sep"*}; err_cur=${cur#*"$sep"}
-
-    # A Stop paused on background work is no turn's end (#315, #1561): Claude Code wakes the
-    # session as a subagent reports back, a shell ends or a monitor speaks, and the Stop of the
-    # turn after the last of them decides. The mark and its reason stay as they are. A payload
-    # that could not be read cannot tell which Stop this is: the mark stays, and the reason
-    # says so, and names no timeout on PATH when that is why (#2154).
-    if [ -z "$HELD" ]; then
-        want=$review err="the Stop payload cannot be read"
-        [ "$stop_rc" != 2 ] || err="$err: $BOUND_MISS"
-    elif [ "$HELD" -gt 0 ]; then want=$review err=$err_cur
-    else
-        # 0 is a change to review, 1 a clean tree or one only other live sessions changed
-        # (lib/writes.sh, #1658). Anything else leaves the mark as it is:
-        # 2, the diff, the pane's work dir or its repo could not be read (#944, #959, #1286),
-        # 3, tmux-review could not load, 5, it refused the board (#2146), and 126, 127 or a
-        # signal, it could not run (#959), are neither. Those say why in @cockpit_review_err
-        # (#960). For 5 the reason is tui_refusal's line, from this hook's own tui_state: lib/tui.sh
-        # is in since the gate above. When that check passes, 5 keeps the words of any other exit.
-        "$here/tmux-review" --delta "$pane" >/dev/null 2>&1
-        rc=$?
-        case $rc in
-            0) want=pending err="" ;;
-            1) want="" err="" ;;
-            2) want=$review err="the diff cannot be read" ;;
-            3) want=$review err="tmux-review cannot load" ;;
-            5) want=$review err="tmux-review cannot run (exit 5)"
-               if ! tui_state; then tui_refusal "$TUI_RC" "$TUI_VER"; err=$REPLY; fi ;;
-            *) want=$review err="tmux-review cannot run (exit $rc)" ;;
-        esac
-    fi
-    if [ "$review" != "$want" ]; then
-        if [ -n "$want" ]; then tmux set-option -p -t "$pane" @cockpit_review pending 2>/dev/null
-        else                    tmux set-option -pu -t "$pane" @cockpit_review 2>/dev/null; fi
-        "$here/agent-state" recount "$pane"
-    fi
-    # Written and said only on a change: the option is what remembers the last reason, since
-    # each Stop is a new process (the poller's err shape). Only after a whole read: a #707
-    # cut empties err_cur, and the next whole read settles it (#1312).
-    if [ "$whole" = 1 ] && [ "$err" != "$err_cur" ]; then
-        if [ -n "$err" ]; then
-            tmux set-option -p -t "$pane" @cockpit_review_err "$err" 2>/dev/null
-            # shellcheck source=lib/fmt.sh
-            if . "${d%/*}/lib/fmt.sh" 2>/dev/null; then
-                # the pane by its label (#1407), read in a subshell: only here, on a change
-                # shellcheck source=lib/label.sh
-                who=$(. "${d%/*}/lib/label.sh" 2>/dev/null && label_ask "$pane") || who=
-                hook_fault "the ◆ of ${who:-the pane} cannot be updated: $err"
-            fi
-        else tmux set-option -pu -t "$pane" @cockpit_review_err 2>/dev/null; fi
-    fi
-}
-
 # --- the rewake cap ------------------------------------------------------------
 # A chain of stop_hook_active Stops is one turn being sent back again and again.
 # At @cockpit_rewake_cap the turn ends; a queued review stays armed for the next one.
@@ -195,7 +128,6 @@ loop="$state/loop-$key"
 concede="$state/concede-$key"
 end_turn() {                                # <reason>  ends the turn, exit 0
     rm -f -- "$loop" "$concede"
-    [ "$own" != 0 ] || flag_pane >/dev/null 2>&1
     printf '{"continue":false,"stopReason":"%s"}\n' "$(json "cockpit: $1")"
     exit 0
 }
@@ -219,8 +151,8 @@ else
     [ ! -e "$loop" ] || rm -f -- "$loop"
 fi
 
-# A fault stops here: the drain and the mark write on the pane, so they wait for a Stop whose
-# launch answers (#1992).
+# A fault stops here: the drain writes on the pane, so it waits for a Stop whose launch answers
+# (#1992).
 [ "$own" = 0 ] || exit 0
 
 # --- the drain -----------------------------------------------------------------
@@ -245,5 +177,4 @@ if [ -n "$review" ]; then
     exit 0
 fi
 
-flag_pane
 exit 0

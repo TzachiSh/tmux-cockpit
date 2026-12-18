@@ -1,6 +1,6 @@
 //! `cockpit-tui msg send|read|who` (#1575, epic #1573): one agent session's message to another,
 //! kept in a private store under XDG state, and the sessions that can receive one.
-//! docs/states-and-hooks.md, "Messages between sessions".
+//! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::Said;
 use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};

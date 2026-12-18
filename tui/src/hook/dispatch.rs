@@ -2,7 +2,8 @@
 //! the compiled order of [`super::plugins::ALL`], but a plugin its switch turns `off`. A plugin's
 //! writes, pane writes and wake beyond its grant are dropped, all of an observed plugin's, and all
 //! of a plugin whose `on` fails or panics. A state is kept only whole, under a grant of the pane,
-//! its sums and the board, and one a dispatch: a later one is dropped (#2112). Each drop, failure
+//! its sums and the board, one a plugin, and the dispatch sends each kept one in plugin order
+//! (#2112). Each drop, failure
 //! and panic is one fault, and the plugins after it still run. `on` runs through
 //! [`crate::panics::in_plugin`], so its panic is caught, and a panic anywhere else still ends the
 //! process by SIGABRT. [`sub`] is the work of a `sub-*` verb and of `session` around it, which
@@ -14,17 +15,20 @@ use super::event::HookEvent;
 use super::plan::{Dir, Op};
 use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
+use crate::panestate::alone;
 use std::time::{Duration, Instant};
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
-/// their grants, in plugin order, whether a grant kept a wake, the one state a grant kept, and one
-/// record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
+/// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
+/// plugin's in plugin order, what the plugins whose pane writes were kept say, and one record for
+/// each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
     pub tmux: Vec<Vec<String>>,
     pub wake: bool,
-    pub state: Option<crate::panestate::Req>,
+    pub state: Vec<crate::panestate::Req>,
+    pub said: Vec<String>,
     pub ran: Vec<Ran>,
 }
 
@@ -58,9 +62,9 @@ pub enum Fault {
 /// An observed one runs under a grant of [`Cap::Observe`], which holds no write, so each write it
 /// plans is dropped and named. Before the `on` of a plugin that names a pane read
 /// ([`Plugin::reads`]), in a tmux pane, `said` answers it for that pane, and the answer goes in
-/// the plugin's [`Ctx`]. A state is kept when the grant holds it ([`Grant::states`]), the call
-/// has a pane, and no plugin before kept one. Any other state is dropped whole and named `pane`,
-/// `fleet` and `board`.
+/// the plugin's [`Ctx`]. A state is kept when the grant holds it ([`Grant::states`]) and the call
+/// has a pane, after the states plugins before it kept. Any other state is dropped whole and named
+/// `pane`, `fleet` and `board`. What a plugin says is kept with its pane writes.
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], said: &mut dyn FnMut(&str, &str) -> Option<String>) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
@@ -101,7 +105,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 let sets = !fx.tmux.is_empty();
                 let set = sets && g.sets();
                 let woke = fx.wake && g.wakes();
-                let may = g.states() && cx.pane.is_some() && run.state.is_none();
+                let may = g.states() && cx.pane.is_some();
                 let lost = fx.state.is_some() && !may;
                 let stated = fx.state.filter(|_| may);
                 let st = stated.is_some();
@@ -109,9 +113,10 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 run.ops.extend(kept);
                 if set {
                     run.tmux.extend(fx.tmux);
+                    run.said.extend(fx.say);
                 }
                 run.wake |= woke;
-                run.state = run.state.or(stated);
+                run.state.extend(stated);
                 (
                     kept_in,
                     folders(&beyond, (sets && !set) || lost, lost, (fx.wake && !woke) || lost),
@@ -162,8 +167,10 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// call. The writes their grants allow and, after them, the trace line the
 /// mode asks for ([`trace::op`]) are made in the hook's folders ([`super::apply`]), and at
 /// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes and the
-/// state a grant kept, with the pane's own part, as the pane is the hook's own, go in one tmux call
-/// ([`crate::panestate::send_with`], #2398, #2112), then at SessionEnd the folder the session
+/// states the grants kept, in plugin order, the one that owns it with the pane's own part, as the
+/// pane is the hook's own, go in one tmux call, and a state sent alone, the recount, in a call of its
+/// own after it ([`crate::panestate::send_with`], #2398, #2112), then
+/// at SessionEnd the folder the session
 /// found comes back ([`put_back`]), and after the agent view's relay that marks the pane the
 /// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174), and a call tmux
 /// refuses or does not answer, or a start that cannot run, is the verb's error, after
@@ -176,10 +183,13 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
-/// state's. `start` is when the call began, before its payload read, and `cut` is whether that read
+/// state's. Last, what a plugin whose pane writes were kept says is the verb's error, once those
+/// writes are made (#2112). `start` is when the call began, before its payload read, and `cut` is whether that read
 /// stopped at its bound. The line's `tmux_calls` counts the read, the one call of the pane writes
-/// and the state, a put back's read and write, and the start's read of its slot, which it is
-/// written before. The calls of a start that runs a poller are not counted.
+/// and the states, each state sent alone, a put back's read and write, and the start's read of its slot, which it is
+/// written before. The calls of a start that runs a poller are not counted, and neither are a
+/// plugin's own reads, as review-gate's label for a new reason ([`crate::data::label_of`]): a
+/// display-message, and the first time in a process the agent list's show-option.
 #[allow(clippy::type_complexity)]
 pub fn sub(
     env: &Env,
@@ -212,17 +222,25 @@ pub fn sub(
         pane,
         config: env.config(),
         said: None,
+        tmux_review: env.tmux_review(),
     };
     let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
-    let back = match (&r.state, cx.pane) {
-        (Some(crate::panestate::Req::Ended(crate::panestate::End::Back(d))), Some(_)) => Some(d.clone()),
-        _ => None,
-    };
-    let relay =
-        cx.pane.is_some() && matches!(r.state, Some(crate::panestate::Req::Relayed { view: true, .. })) && !crate::poll::no_autostart();
+    let back = cx.pane.and_then(|_| {
+        r.state.iter().find_map(|s| match s {
+            crate::panestate::Req::Ended(crate::panestate::End::Back(d)) => Some(d.clone()),
+            _ => None,
+        })
+    });
+    let relay = cx.pane.is_some()
+        && r.state
+            .iter()
+            .any(|s| matches!(s, crate::panestate::Req::Relayed { view: true, .. }))
+        && !crate::poll::no_autostart();
     let mut wake = None;
     if let Some(root) = env.root() {
+        // the states sent each in a call of its own, after the first (crate::panestate::send_with)
+        let lone = cx.pane.map_or(0, |_| r.state.iter().filter(|s| alone(s)).count());
         let call = Call {
             ev,
             pane: env.pane(),
@@ -230,7 +248,8 @@ pub fn sub(
             cut,
             us: trace::micros(start.elapsed()),
             tmux_calls: tmux_calls
-                .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.is_some())))
+                .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.len() > lone)))
+                .saturating_add(u32::try_from(lone).unwrap_or(u32::MAX))
                 .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable)))
                 .saturating_add(u32::from(relay)),
         };
@@ -245,7 +264,8 @@ pub fn sub(
             .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
     });
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
-    sent.and(poked)
+    let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
+    sent.and(poked).and(said)
 }
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
@@ -376,6 +396,7 @@ mod tests {
             pane: None,
             config: None,
             said: None,
+            tmux_review: None,
         }
     }
 
@@ -1023,6 +1044,24 @@ mod tests {
         })
     }
 
+    fn sets_and_says() -> Result<Effects, ()> {
+        Ok(Effects {
+            say: Some("why".into()),
+            ..sets()?
+        })
+    }
+
+    /// #2112: what a plugin says rides with its pane writes. Kept with them under a grant of the
+    /// pane's options, and dropped with them under a grant of folders alone or when observed.
+    #[test]
+    fn what_a_plugin_says_is_kept_with_its_pane_writes() {
+        let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
+        let said = |g: &'static [Grant], s: Switch| run(&ev, &at(), &[&P("says", g, sets_and_says)], &[s], &mut unasked).said;
+        assert_eq!(said(PANE, Switch::On), ["why"]);
+        assert!(said(START, Switch::On).is_empty());
+        assert!(said(PANE, Switch::Observe).is_empty());
+    }
+
     /// #2112: a plugin's pane writes are kept only under a grant of the pane's options. Under a
     /// grant of folders alone they are dropped and named `pane`, and so are an observed plugin's.
     #[test]
@@ -1153,9 +1192,9 @@ mod tests {
         })
     }
 
-    /// A SubagentStart through `plugins` with each one's `switch`, in the pane `pane`: the state
+    /// A SubagentStart through `plugins` with each one's `switch`, in the pane `pane`: the states
     /// kept, and the records with each `on`'s time set to 0.
-    fn stated(plugins: &[&dyn Plugin], switches: &[Switch], pane: Option<&'static str>) -> (Option<crate::panestate::Req>, Vec<Ran>) {
+    fn stated(plugins: &[&dyn Plugin], switches: &[Switch], pane: Option<&'static str>) -> (Vec<crate::panestate::Req>, Vec<Ran>) {
         let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
         let r = run(&ev, &Ctx { pane, ..at() }, plugins, switches, &mut unasked);
         (r.state, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
@@ -1170,7 +1209,7 @@ mod tests {
         let p = P("state", STATES, wakes_pane);
         assert_eq!(
             stated(&[&p], &[Switch::On], Some("%5")),
-            (Some(crate::panestate::Req::Wake), vec![rec("state", WHOLE, &[])])
+            (vec![crate::panestate::Req::Wake], vec![rec("state", WHOLE, &[])])
         );
     }
 
@@ -1180,26 +1219,32 @@ mod tests {
     #[test]
     fn a_state_without_the_sums_an_observer_or_a_pane_is_dropped_whole_and_named() {
         let (part, whole) = (P("state", NO_FLEET, wakes_pane), P("state", STATES, wakes_pane));
-        assert_eq!(stated(&[&part], &[Switch::On], Some("%5")), (None, vec![rec("state", &[], WHOLE)]));
+        assert_eq!(
+            stated(&[&part], &[Switch::On], Some("%5")),
+            (vec![], vec![rec("state", &[], WHOLE)])
+        );
         let observed = Ran {
             switch: Switch::Observe,
             ..rec("state", &[], WHOLE)
         };
-        assert_eq!(stated(&[&whole], &[Switch::Observe], Some("%5")), (None, vec![observed]));
-        assert_eq!(stated(&[&whole], &[Switch::On], None), (None, vec![rec("state", &[], WHOLE)]));
+        assert_eq!(stated(&[&whole], &[Switch::Observe], Some("%5")), (vec![], vec![observed]));
+        assert_eq!(stated(&[&whole], &[Switch::On], None), (vec![], vec![rec("state", &[], WHOLE)]));
     }
 
-    /// #2112: one state call a dispatch. The first state a grant keeps stands, and a later one is
-    /// dropped and named.
+    /// #2112: two states in one dispatch are both kept, each its plugin's, in plugin order, and the
+    /// dispatch sends them in that order, a state sent alone, the recount, in a call of its own after
+    /// the first.
     #[test]
-    fn a_second_state_in_one_dispatch_is_dropped_and_named() {
+    fn two_states_in_one_dispatch_are_both_kept_in_plugin_order() {
+        use crate::panestate::Req;
         let (first, second) = (P("first", STATES, wakes_pane), P("second", STATES, runs_pane));
+        let both = vec![rec("first", WHOLE, &[]), rec("second", WHOLE, &[])];
+        let on = [Switch::On, Switch::On];
+        assert_eq!(stated(&[&first, &second], &on, Some("%5")), (vec![Req::Wake, Req::Running], both));
+        let flipped = vec![rec("second", WHOLE, &[]), rec("first", WHOLE, &[])];
         assert_eq!(
-            stated(&[&first, &second], &[Switch::On, Switch::On], Some("%5")),
-            (
-                Some(crate::panestate::Req::Wake),
-                vec![rec("first", WHOLE, &[]), rec("second", &[], WHOLE)]
-            )
+            stated(&[&second, &first], &on, Some("%5")),
+            (vec![Req::Running, Req::Wake], flipped)
         );
     }
 }

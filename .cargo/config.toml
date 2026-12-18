@@ -11,7 +11,7 @@ COCKPIT_TEST_CLAUDE_GUARD = "1"
 # refusing `claude` and a refusing `gh` first on a test binary's PATH and fails
 # the binary that started either, naming which (#1346). `cargo run` and
 # `cargo run --example` it starts with no guard, by an exec in place (#973,
-# docs/testing.md).
+# docs/contributing/testing.md).
 #
 # One key for each target the tests are run on, by its exact name. A key that
 # takes many targets, `cfg(unix)`, met any `cfg(..)` runner key of a developer's

@@ -97,7 +97,8 @@ lib_fault() {
 # @cockpit_trace and the plugin switches (#2119). In a pane sub-reconcile's Stop also runs the
 # session plugin, which reads the pane's options and saves a new session id, and the pane-state
 # plugin, which ends the turn: done with auto mode's account-auto, or only the counts while a task
-# that holds the pane runs (#310, #313, #1561, #1604). sub-end's SessionEnd runs the pane-state
+# that holds the pane runs (#310, #313, #1561, #1604), then the review-gate plugin, which keeps the
+# ◆ of an unreviewed diff by tmux-review --delta (#2112). sub-end's SessionEnd runs the pane-state
 # plugin, which ends the session: off with the pane's own part, its foreground mark taken away, the
 # folder clauses and the account mod's bill, then the folder the session found put back through
 # cockpit-tui's workdir rule, unless the reason is clear or resume (#323, #1817, #2118). sub-idle's TeammateIdle
@@ -157,6 +158,9 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     # notify's poller start, after the agent view's relay, runs the board by this path
     # (tui/src/poll.rs's start).
     export COCKPIT_TUI_BIN
+    # sub-reconcile's Stop runs the tmux-review beside this script's real file, links followed
+    # (#1283), for the pane's ◆ (tui/src/hook/plugins/review_gate.rs, #2112).
+    export COCKPIT_TMUX_REVIEW="${d%/*}/tmux-review"
     scrub_state && TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;

@@ -1,6 +1,10 @@
-# Path picker
+# Pickers and menus
 
-## Ctrl+double-click a line to pick a path off it
+This page is how to use the path picker, the branch popup and the menus.
+
+## The path picker
+
+### Ctrl+double-click a line to pick a path off it
 
 **Ctrl+double-click** any line of pane output. Every whitespace-separated token
 on that line that resolves to a real file becomes a candidate. So a path that
@@ -16,7 +20,7 @@ yields nothing, the status line says so and no popup appears.
 It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
 `~/file` and absolute paths, and strips the quotes, brackets and trailing commas
 terminals wrap paths in. It also unwraps the `Name(path)` shape agents print
-their tool calls in — `Write(docs/spec.md)`, `Read(src/app.ts:31)` — where the
+their tool calls in: `Write(docs/spec.md)`, `Read(src/app.ts:31)`: where the
 path is real but the token around it is not; `file(12,3)` stays a *location*,
 not a wrapper. Existence on disk is the filter, so a word that merely looks
 like a path is dropped.
@@ -59,11 +63,11 @@ anything: tmux-open-path says
 on a touch client (`@cockpit_is_touch`, see [status-bar.md](status-bar.md)): VS
 Code would open on the PC's screen and show a phone nothing, so the file opens in
 a terminal editor window next to the pane. The editor is `@cockpit_editor`, else
-`$VISUAL`, else `$EDITOR`, else `nvim`, else `vim`; the window is named for the
+`$VISUAL`, else `$EDITOR`, else `nvim`, else `vim`. The window is named for the
 file and starts in its folder. With none of them found the status line says so.
 
 `q` or `esc` in a viewer opened from the browser goes back to the browser, in the
-viewed file's folder with that file selected; its footer says `q back`. `esc` in
+viewed file's folder with that file selected. Its footer says `q back`. `esc` in
 the browser then closes the popup. `e` in the viewer ends the popup as before,
 with the editor open. `?` opens the ask panel and then the viewer again, whose
 `q` goes back to the browser too. When the file's folder is gone by then, the
@@ -73,21 +77,21 @@ browser comes back in the folder it started in. A `cockpit-tui` without
 The browser prints one line and `tmux-open-path --folder` checks it before acting:
 one line, the verb `view`, `open` or `copy`, an absolute path that exists (a regular file for `view`). A file name
 with a newline in it cannot be sent, so the browser says so and prints nothing.
-Names are drawn without control and bidi characters; the printed path is exact.
+Names are drawn without control and bidi characters. The printed path is exact.
 
 **A markdown file opens in the viewer.** When the one path to open is a
 `.md`, `.markdown`, `.mdown` or `.mkd` file (any case), it opens rendered and
 read-only in `cockpit-tui view`, in a popup the size of the pane, or in the
 picker's own popup when it was chosen there (tmux has one popup per client).
 `e` closes the viewer and opens the file in the editor, at the source line of
-the top row it showed; a clicked `README.md:40` opens the viewer at line 40.
+the top row it showed. A clicked `README.md:40` opens the viewer at line 40.
 `set -g @cockpit_md_view off` sends markdown to the editor directly, as before, and
 the file browser's `↵` stops viewing too: every file goes to the editor. On a touch client the
 viewer's `e` opens the terminal editor (see above), at the line when the editor takes `+N`
 (see the editor list below), instead of VS Code on the PC.
-The viewer's keys are in [docs/tui.md](tui.md#the-markdown-viewer-283).
+The viewer's keys are in [docs/panel.md](panel.md#the-markdown-viewer).
 
-Rows keep their line numbers — a clicked `src/app.ts:31` reads as
+Rows keep their line numbers: a clicked `src/app.ts:31` reads as
 `src/app.ts:31` in the list, not a bare filename.
 
 A `cockpit-tui` older than the plugin does not know `alt-c`'s flag: the click says
@@ -98,11 +102,11 @@ It reads the whole clicked **line**, not `#{mouse_word}`: tmux's
 `word-separators` include `/ . : -`, so the word under `src/foo-bar.ts:31` is
 `foo`.
 
-### Why Ctrl+double-click
+#### Why Ctrl+double-click
 
 Because it is the gesture that actually arrives. Measured against Ghostty 1.3,
-tmux receives plain clicks, `Ctrl`+click, double-clicks and `Ctrl`+double-clicks
-— but **never** `Alt`+click, which the terminal strips to a plain click, and
+tmux receives plain clicks, `Ctrl`+click, double-clicks and `Ctrl`+double-clicks,
+but **never** `Alt`+click, which the terminal strips to a plain click, and
 never `Shift`+click, which it keeps for its own selection. An `Alt`-only binding
 cannot fire there at all.
 
@@ -112,27 +116,27 @@ alone.
 
 `M-MouseDown1Pane` stays bound as well, for terminals that *do* forward
 `Alt`+click (xterm, kitty, WezTerm, foot), where it is the lighter gesture.
-Binding both costs nothing — whichever one your terminal delivers is the one
+Binding both costs nothing: whichever one your terminal delivers is the one
 that fires.
 
-The picker fires even when the application in the pane has mouse reporting on —
+The picker fires even when the application in the pane has mouse reporting on,
 which Claude Code and most agent TUIs always do. A guard that yielded to the
 app was tried, and it made the gesture dead in every agent pane: the primary
 target. Plain clicks, wheel and drag still reach the application untouched;
 only the two chorded gestures belong to the picker. It also works in copy-mode,
-where `#{mouse_line}` reads the scrolled-back content — scroll up and click a
+where `#{mouse_line}` reads the scrolled-back content: scroll up and click a
 path in old output.
 
-### When the terminal opens the file itself
+#### When the terminal opens the file itself
 
-Claude Code wraps every path it prints — the one inside `Write(...)`,
-`Read(...)`, `Edit(...)` — in an **OSC 8 hyperlink** pointing at
+Claude Code wraps every path it prints: the one inside `Write(...)`,
+`Read(...)`, `Edit(...)`: in an **OSC 8 hyperlink** pointing at
 `file:///abs/path`. Ghostty (and any terminal that follows those) treats that
 as a link of its own, and a modified click on it is handed to `xdg-open`: a
 graphical editor or file dialog opens and the picker never runs.
 
 Read out of Ghostty 1.3.1's `Surface.zig`, this is not a race we can win from
-tmux — the link is handled *first* and the event is swallowed:
+tmux: the link is handled *first* and the event is swallowed:
 
 ```zig
 // Handle link clicking. We want to do this before we do mouse
@@ -141,7 +145,7 @@ tmux — the link is handled *first* and the event is swallowed:
 ```
 
 It fires on the **release of the first click**, with no click-count test, so it
-takes the opening half of a `Ctrl`+double-click too — tmux never accumulates
+takes the opening half of a `Ctrl`+double-click too: tmux never accumulates
 the second and `C-DoubleClick1Pane` cannot fire at all.
 
 What decides whether Ghostty claims the click is whether it is tracking links
@@ -150,21 +154,21 @@ tracks them while **shift** is also held. In practice:
 
 | gesture, over an agent's `Write(path)` line | what happens |
 |---|---|
-| **`Ctrl`+right-click** | **only the picker** — link opening is a left-button feature, so nothing races |
-| `Ctrl`+double-click | the picker opens, **and** Ghostty opens the link's file in a GUI — the link fires on the first click's release, before the event is forwarded |
-| `Ctrl`+`Shift`+click | Ghostty only — `xdg-open`, a GUI window |
+| **`Ctrl`+right-click** | **only the picker**: link opening is a left-button feature, so nothing races |
+| `Ctrl`+double-click | the picker opens, **and** Ghostty opens the link's file in a GUI: the link fires on the first click's release, before the event is forwarded |
+| `Ctrl`+`Shift`+click | Ghostty only: `xdg-open`, a GUI window |
 
 `Ctrl`+right-click is the recommended gesture on lines that carry hyperlinks
-(everything an agent prints); the others still work everywhere else.
+(everything an agent prints). The others still work everywhere else.
 
 So: no shift. If you want Ghostty to stop claiming those clicks entirely, one
-line in `~/.config/ghostty/config` does it —
+line in `~/.config/ghostty/config` does it:
 
 ```
 mouse-shift-capture = always
 ```
 
-— which sends shift-clicks to the application instead, at the cost of losing
+That sends shift-clicks to the application instead, at the cost of losing
 shift-click-to-extend-selection while a mouse-tracking program is running.
 `link-url = false` is *not* the option: it turns off Ghostty's regex URL
 matcher, and OSC 8 hyperlinks are checked before that matcher and are not
@@ -206,3 +210,84 @@ and no `@cockpit_editor` set, a click now lands in the VS Code window you are
 already looking at, where it used to open nvim in a tmux window. Set
 `@cockpit_editor nvim` to keep nvim. With no editor anywhere it says so plainly
 rather than reporting a success that never happened.
+
+## The branch popup
+
+`prefix + b` and a tap on the branch on the border open a `cockpit-tui branch`
+popup (#246). The keys, the preview and what the popup checks before it acts
+are in [tui.md](tui.md#cockpit-tui-branch-246).
+
+If `cockpit-tui` is older than the plugin (it exits 2 with `unknown screen`),
+the popup says so and names `make tui` (#276). It names `scripts/tui-fetch`
+too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#1987).
+
+### Click the branch to switch branch
+
+Type to filter. `↵` switches; `alt-↵` creates a branch named by what you typed;
+a remote-only branch becomes a local tracking branch. The list is most recent
+first and marks the branch you are on with `●`. A branch held by a linked
+worktree carries `⑂name`: git would refuse it, so `↵` goes to that worktree
+instead. It selects the pane already working there (the tree its board row
+shows is inside it), an agent's pane before a shell, and opens a new window in
+the tree when no pane is there. An agent pane with no session id counts by its
+`@cockpit_dir`, else its launch dir, as in [review.md](review.md). The board's
+row may show its transcript's tree. It never `cd`s a pane. The header says
+`detached HEAD` when no branch is checked out. When git refuses a switch (a dirty
+tree, say), or the worktree to go to is gone, or needs a new window and can't be
+entered (#1796), the popup stays open: the first line is the `✕` note above the
+list, and the whole message takes the preview's place until the next key. With
+`submodule.recurse` set, the popup's switch leaves each submodule where it was: run
+`git submodule update` yourself (#1272).
+
+The click target is the branch on the active pane's top border (a control
+range, `control|3`, acting on release). When the border has no room for it, the
+menu's Switch branch row stands in. The **path** beside it (`control|2`), the cockpit table's
+`o` and the menu's Browse folder row open the pane's folder in the file browser (`↵` views a file, `alt-e` edits it, see
+[the path picker](#the-path-picker)).
+
+With `@cockpit_statusbar off`, mark your own segments with the same ranges. See
+[status-bar.md](status-bar.md#a-bar-of-your-own). A control range has a key of
+its own, so it never takes over the click that selects a window.
+
+## The menus
+
+### prefix + M: move a window between sessions
+
+One row per other session, plus `new session...` which asks for a name. Stock
+`prefix + .` moves the window but leaves you behind in the old session, and if
+that window was the session's last, tmux destroys the session and detaches
+you: you are out of tmux. This binding switches the client first, then moves,
+so the emptied session is destroyed with nobody in it and you land on the
+window you moved. A new session gets exactly the moved window, no placeholder
+shell beside it. `prefix + .` is untouched for the "renumber to index N" case.
+
+The Shift is optional: the menu's `Move window to a session...` row (`prefix +
+a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
+
+### prefix + a: the menu
+
+One menu for the cockpit and the window: `prefix + a` opens it centred, and
+tapping `≡` at the top left of the border (or right-clicking `‹` or `›`)
+opens it where you tapped. Every row has its letter on screen: the board `w`,
+the panel `f`, what each agent is doing `t`, browse folder `o` (the pane's folder
+in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
+`M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
+`x`, full screen `e`, pane info `i`, rename session `$`, the layout saves `l`, detach `d`, reload
+`R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
+does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
+and kill session ask first.
+
+Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
+ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are
+refused, since tmux reads them in a target. An empty name clears it. The name goes to
+the pane that is current when you press Enter. No pane has a name by default, and none is
+numbered. `cockpit-tui pane <name>` finds it again.
+The board, the pane's border and its window's tab then show the name before the title.
+
+A row is there only when nothing on screen does its job: Browse folder and
+Switch branch appear when the border has no room for the path or the branch
+(or `prefix + e` hid it), and the splits are left out on a touch client.
+
+A row for a plugin key replays that key, so a rebound key moves its row and an
+`off` key drops it. `@cockpit_menu_key` rebinds the menu, `off` disables it. Moving it
+gives the old key its stock binding back. Stock `a` is unbound.
