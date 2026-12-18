@@ -13,7 +13,8 @@ the file it names, at that line.
  1 Rotate the JWT signing key ●  2 docs  3 Terraform plan ✕  4 Weekly notes ✓ ◆  5 logs
 ```
 
-Each tab and each item on the top and active borders is a click, or a tap on a phone.
+Each tab and each item on the top and active borders is a click, or a tap on a
+phone.
 
 | state | marker | colour | means |
 |-------|--------|--------|-------|
@@ -29,8 +30,8 @@ screenshot and a red/green colourblind reader.
 
 ## Install
 
-You need tmux 3.8 or newer, bash 4, jq, Claude Code and the `cockpit-tui`
-binary, which `install.sh` fetches or builds.
+cockpit runs on Linux only. You need tmux 3.8 or newer, bash 4, jq, Claude Code
+and the `cockpit-tui` binary, which `install.sh` fetches or builds.
 [docs/install.md](docs/install.md#requirements) lists each with its version.
 
 With tpm, in `~/.tmux.conf`:
