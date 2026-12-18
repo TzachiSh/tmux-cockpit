@@ -1072,7 +1072,7 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
             "account {n} is logged in with no account email (an API key or token login), its folder {shown}"
         )),
         Err(why) => {
-            crate::out::line(format_args!(
+            say(&format!(
                 "account {n} is logged in, but its config could not be read: {why}, its folder {shown}"
             ));
             failed = true;

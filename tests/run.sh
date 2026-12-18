@@ -25678,15 +25678,16 @@ is "the same email in another organization is no warning, and both folders stay 
     "$alsc"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # A config that cannot be read is said as such, never taken for a login with no email: the new
-# folder's .claude.json that is not JSON, then another account's that is a folder, then a HOME the
-# list of accounts cannot be read from, made so while auth status is held.
+# folder's .claude.json that is not JSON, a failed step said on stderr after the board's prefix,
+# then another account's that is a folder, then a HOME the list of accounts cannot be read from,
+# made so while auth status is held.
 rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
 printf '%s\n' '{not json' > "$alsd/out.cfg"
 als_add
 until_cap "$ALS" t:1 '*Enter closes this window*'
 alsc=$(als_text)
 case $alsc in
-    *"account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
+    *"cockpit-tui: accounts: account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
         alsc=ok ;;
 esac
 is "a config of its own that is not JSON is said, not taken for no email (#1817)" ok "$alsc"
