@@ -65,7 +65,7 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
         (Field::Path, cwd),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
         (Field::Dir, opt),
     ]);
@@ -545,7 +545,7 @@ fn the_info_title_names_the_pane_by_its_label() {
         (Field::Path, c),
         (Field::Pid, "4194305"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
         (Field::AgentName, "zz-folder"),
     ]);

@@ -33,7 +33,7 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
             (Field::Path, "/w"),
             (Field::Pid, pid),
             (Field::Review, "-"),
-            (Field::Spool, "-"),
+            (Field::Queued, "-"),
             (Field::Win, "@1"),
         ])
     };

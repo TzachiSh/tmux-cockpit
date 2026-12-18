@@ -216,7 +216,7 @@ fn unresolved(tag: &str) -> Unresolved {
         (Field::Path, &w),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ]);
     std::fs::write(d.join("rows"), row + "\n").unwrap();

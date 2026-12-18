@@ -30,7 +30,7 @@ fn one_fetch_is_one_tmux_call_and_cockpit_dir_comes_off_it() {
             (Field::Path, cwd),
             (Field::Pid, "100"),
             (Field::Review, "-"),
-            (Field::Spool, "-"),
+            (Field::Queued, "-"),
             (Field::Win, "@1"),
             (Field::Dir, opt),
         ])

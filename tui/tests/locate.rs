@@ -106,7 +106,7 @@ impl Rig {
             (Field::Path, cwd),
             (Field::Pid, "100"),
             (Field::Review, "-"),
-            (Field::Spool, "-"),
+            (Field::Queued, "-"),
             (Field::Win, "@1"),
             (Field::Dir, ""),
             (Field::Subs, ""),

@@ -30,7 +30,7 @@ fn two_ticks_inside_the_ttl_fork_claude_once() {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
