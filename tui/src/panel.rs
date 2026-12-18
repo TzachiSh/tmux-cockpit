@@ -31,12 +31,6 @@ const START_USAGE: &str = concat!(
     " or --ask <file> <a> <b>"
 );
 
-/// A pane id: `%` and digits.
-pub fn is_pane(p: &str) -> bool {
-    p.strip_prefix('%')
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// A line number as the viewer prints it: digits, no leading zero, from 1.
 fn line_no(s: &str) -> Option<u32> {
     let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -46,7 +40,10 @@ fn line_no(s: &str) -> Option<u32> {
 /// The pane, then at most one way to start: `--resume <state> --last <how>`, or
 /// `--ask <file> <a> <b>` with `1 <= a <= b`.
 pub fn start_args(args: &[String]) -> Result<(String, Start), String> {
-    let pane = args.first().filter(|p| is_pane(p)).ok_or("panel needs a pane id like %3")?;
+    let pane = args
+        .first()
+        .filter(|p| crate::board::is_pane_id(p))
+        .ok_or("panel needs a pane id like %3")?;
     let rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
     let start = match rest[..] {
         [] => Start::Plain,

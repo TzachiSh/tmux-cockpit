@@ -2290,7 +2290,7 @@ fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
     for row in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
         match layout_pane(&row, &mut procs_t) {
             Some(p) => panes.push(p),
-            None if crate::panel::is_pane(row[Field::Id.i()]) => left_out += 1,
+            None if crate::board::is_pane_id(row[Field::Id.i()]) => left_out += 1,
             None => {}
         }
     }
@@ -2301,7 +2301,7 @@ fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
 /// ([`row_pane`], #2159), whose walk of a tree reads `procs_t` ([`lineage`]).
 fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     // exactly: a \037 printed raw adds a field and moves every later one
-    if f.len() != FIELDS_N || !crate::panel::is_pane(f[Field::Id.i()]) {
+    if f.len() != FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
     }
     // tmux refuses `:` in a session name, so the last one ends it
@@ -2609,7 +2609,7 @@ pub fn pane_dirs() -> Option<Vec<PaneDir>> {
 /// One row's [`PaneDir`], by the board's agent test ([`row_pane`]), whose walk of a tree reads
 /// `procs_t` ([`lineage`]).
 fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs>) -> Option<PaneDir> {
-    if f.len() < FIELDS_N || !crate::panel::is_pane(f[Field::Id.i()]) {
+    if f.len() < FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
     }
     let pane = row_pane(f, procs_t, false).map(|(p, _)| p);
