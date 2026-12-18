@@ -1744,9 +1744,9 @@ pub fn board_row_at(set: &[(Field, &str)]) -> String {
 }
 
 /// The head of a FIELDS row: each field `set` names, by name, the rest empty, up to the last
-/// field it names, joined on US.
+/// field it names, joined on US. A test calls it for a head that its rig pads later.
 #[allow(dead_code)]
-fn fields_row(set: &[(Field, &str)]) -> String {
+pub fn fields_row(set: &[(Field, &str)]) -> String {
     let n = set.iter().map(|&(k, _)| k.i() + 1).max().unwrap_or(0);
     let (mut f, mut seen) = (vec![""; n], vec![false; n]);
     for &(k, v) in set {
