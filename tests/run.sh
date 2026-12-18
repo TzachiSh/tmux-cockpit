@@ -26798,7 +26798,7 @@ SHIMEOF
     chmod +x "$AVREC/tmux"
     # A tmux first on PATH for a poller whose ticks a row counts: it logs each call in AV_TICKLOG,
     # and av_tickn counts poll.rs's interval read in it (interval_read), one as the poller starts
-    # and one after each tick.
+    # and one as each tick starts, as it reads the interval first (#2377).
     mkdir -p "$AVREC/tick"
     cat > "$AVREC/tick/tmux" <<AVTKEOF
 #!/bin/sh
@@ -26818,7 +26818,8 @@ exec -a "$3" sleep 300
 AVNPEOF
 }
 
-# av_tickn <log>: ticks + 1. The read sits anywhere in the logged argv: cockpit-tui puts -u first.
+# av_tickn <log>: the ticks started + 1, so a tick has finished once the count passes it by one.
+# The read sits anywhere in the logged argv: cockpit-tui puts -u first.
 av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
 # av_said <text>: how many times the poller has said <text> in the server's message log (#296).
 # Here, above every block that counts with it: par.sh writes each function into a shard in source
@@ -27458,7 +27459,7 @@ is "#2112: a failed read of the ask writes the state and no ask, and says so in 
 # #2112: a poller whose ask read fails tick after tick says E_ASK once and keeps it. Each tick
 # decides its read error once, at the end of its apply: taken back and set in the same tick, it was
 # said again every tick. A tmux first on PATH refuses that read and logs each call, and av_tickn
-# counts the ticks in its log.
+# counts the ticks in its log: 4, the start's read and three ticks started, is two ticks finished.
 if [ -d /proc/self ]; then
 mkdir -p "$AVREC/askfail2"; : > "$AVREC/askfail2.log"
 cat > "$AVREC/askfail2/tmux" <<AVAFEOF
@@ -27475,7 +27476,7 @@ AVS0=$(av_sent "$AVREC/askfail2.log" "$AVE")
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/askfail2:$AVBIN:$PATH" AV_JSON="$AVF/blocked.json" \
     "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVAP=$!; AVAPS=$(pid_start "$AVAP")
-av_wait '[ "$(av_tickn "$AVREC/askfail2.log")" -ge 3 ]' && AVR=yes || AVR=no
+av_wait '[ "$(av_tickn "$AVREC/askfail2.log")" -ge 4 ]' && AVR=yes || AVR=no
 AVH="$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_sent "$AVREC/askfail2.log" "$AVE") - AVS0))"
 pid_sig TERM "$AVAP" "$AVAPS" >/dev/null
 av_wait "av_gone $AVAP" || av_kill "$AVAP"; wait "$AVAP" 2>/dev/null
@@ -28826,6 +28827,97 @@ for avjo in @cockpit_job @cockpit_job_name @cockpit_job_state @cockpit_job_sessi
     av_tm set-option -pu -t "$AVP" "$avjo"
 done
 unset avjo
+# #2377: each tick reads the interval first. A read with no answer in TMUX_WAIT writes E_IVAL by
+# the tick's one rule, ends that tick, and reads again after a 1 s retry delay: no guessed
+# interval runs. One tmux refuses ends the poller, as its server going does. At the start a read
+# that fails either way writes E_IVAL and starts no poller. This tmux refuses the interval read
+# (the display-message that names @cockpit_layout_interval) while fail exists, and holds it past
+# the wait while hold exists. While failerr exists it refuses the start's read of
+# @cockpit_poll_err too.
+AVIV=$(mktmpd)
+printf '#!/bin/sh
+case " $* " in *@cockpit_layout_interval*)
+    [ ! -e %s ] || { echo "iv refused" >&2; exit 1; }
+    [ ! -e %s ] || exec sleep 10 ;;
+*"show-options -gq"*@cockpit_poll_err*) [ ! -e %s ] || { echo "err refused" >&2; exit 1; } ;;
+esac
+exec %s "$@"
+' "$(tq "$AVIV/fail")" "$(tq "$AVIV/hold")" "$(tq "$AVIV/failerr")" "$(tq "$TMUX_REAL")" > "$AVIV/tmux"
+chmod +x "$AVIV/tmux"
+AVI="tmux did not give the poller its interval"
+av_ival() {                   # a poller on the interval tmux; sets AVCP AVCPS
+    av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
+        set-option -g @cockpit_bg_poll 1
+    env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVIV/tmux" \
+        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
+    AVCP=$!; AVCPS=$(pid_start "$AVCP")
+}
+# The start's read is held, not refused: a poller started anyway would keep its slot, as its
+# tick's held read retries, where a refused one would end it and look the same as no start.
+AVS0=$(av_said "$AVI")
+: > "$AVIV/hold"
+av_ival
+av_wait "av_gone $AVCP" && AVR=gone || AVR=live
+AVR="$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVI") - AVS0))"
+av_gone "$AVCP" || av_lend
+is "#2377: a poller whose first interval read gets no answer does not start, and writes and says E_IVAL" \
+   "gone||$AVI|1" "$AVR"
+# A start that fails so again while E_IVAL is held keeps it, and does not say it again.
+AVS0=$(av_said "$AVI")
+av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "$AVI"
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVIV/tmux" \
+    AV_CLAUDELOG="$AVHF/claude.log" timeout 8 "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1
+AVRC=$?
+is "#2377: ...and one that fails so again while E_IVAL is held keeps it, and says it no more" \
+   "0||$AVI|0" "$AVRC|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVI") - AVS0))"
+rm -f "$AVIV/hold"
+av_tm set-option -gu @cockpit_poll_pid
+# Both of the start's reads refused: E_HELD is the one written, and stderr says the interval's
+# fault as well as E_HELD's.
+: > "$AVIV/fail"; : > "$AVIV/failerr"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVIV/tmux" \
+    AV_CLAUDELOG="$AVHF/claude.log" timeout 8 "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>"$AVIV/both.err"
+AVRC=$?
+is "#2377: a start whose interval and @cockpit_poll_err reads are both refused writes E_HELD and says both" \
+   "0||tmux did not give the poller @cockpit_poll_err|1" \
+   "$AVRC|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(grep -c 'cockpit-tui poll: cannot read the interval' "$AVIV/both.err")"
+rm -f "$AVIV/fail" "$AVIV/failerr"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+av_ival
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
+AVS0=$(av_said "$AVI")
+: > "$AVIV/hold"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]' && AVR=yes || AVR=no
+sleep 4
+is "#2377: a running poller whose interval read gets no answer writes E_IVAL, says it once, and stays" \
+   "yes|1|own|live" "$AVR|$(($(av_said "$AVI") - AVS0))|$(av_lives)"
+rm -f "$AVIV/hold"
+AVR=no
+# 5 s: a read held when hold went (2 s), the retry (1 s) and the good tick, with room; the old
+# default of 10 s between reads would not make it.
+for _ in $(seq 1 50); do
+    [ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] && { AVR=yes; break; }
+    sleep 0.1
+done
+is "#2377: ...and its next good read, within the 1 s retry, takes E_IVAL back" "yes|own|live" \
+   "$AVR|$(av_lives)"
+: > "$AVIV/hold"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]'
+av_lend
+is "#2377: a poller TERMed while it holds E_IVAL takes it back as it leaves" "" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)"
+rm -f "$AVIV/hold"
+av_ival
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
+: > "$AVIV/fail"
+av_wait "av_gone $AVCP" && AVR=gone || AVR=live
+av_gone "$AVCP" || av_lend
+is "#2377: a running poller whose interval read tmux refuses leaves, as when its server goes" \
+   "gone|" "$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)"
+rm -f "$AVIV/fail"
+unset -f av_ival
+unset AVIV AVI
 av_tm set-option -gu @cockpit_bg_poll
 unset -f av_late av_lives av_lend av_marks
 unset AVSL AVL AVS0 AVH AVRC
