@@ -1237,12 +1237,13 @@ struct SavedWindow {
     panes: Vec<PanePlan>,
 }
 
-/// The session ids the Claude panes of `panes` ran, as the save holds them.
+/// The session ids the Claude panes of `panes` ran, as the save holds them: only a session id
+/// ([`crate::board::is_session_id`]), as the live read keeps no other (#2048), so none could match.
 fn claude_ids(panes: &[PanePlan]) -> Vec<String> {
     panes
         .iter()
         .filter_map(|p| match &p.run {
-            Run::Claude { id: Some(id), .. } => Some(id.clone()),
+            Run::Claude { id: Some(id), .. } if crate::board::is_session_id(id) => Some(id.clone()),
             _ => None,
         })
         .collect()
@@ -1509,6 +1510,18 @@ mod tests {
             fates(&s, &[live("s", 0, "zsh", true), unmarked]),
             [("s".into(), 1, add(2, Some(("2.1.318", false)), false))]
         );
+    }
+
+    /// #2453, #2048: a saved claude whose id is no session id, as a save edited by hand holds,
+    /// has no id to match by: its window matches by its index, though a claude runs there.
+    #[test]
+    fn a_saved_id_that_is_no_session_id_leaves_its_window_to_the_index() {
+        let s = save(json!([{ "name": "s", "windows": [ran(1, &["x"])] }]));
+        let claude = LayoutPane {
+            runs: Runs::Claude(None),
+            ..live("s", 1, "2.1.318", true)
+        };
+        assert_eq!(fates(&s, &[claude]), [("s".into(), 1, WindowFate::There { index: 1 })]);
     }
 
     /// #2453: two saved windows' claudes run in one live window, one pane joined to the other's
