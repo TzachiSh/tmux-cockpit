@@ -103,9 +103,10 @@ Once logged in, the window says so with the login's email,
 for a login by API key or token, which leaves no email in the folder's `.claude.json`. When another
 account has the same login, the same email in the same organization (`oauthAccount.organizationUuid`
 in both `.claude.json` files), the window says
-`account <M> has the same login (<email>, same organization); both folders stay. Remove one of them
-if you didn't mean to add it twice.` It removes neither folder. The same email in another
-organization, or with no organization on either side, is a login of its own and gets no warning.
+`account <M> has the same login (<email>, same organization); both folders stay. If you didn't mean
+to add it twice, remove <dir>.`, `<dir>` being the new folder. It removes neither folder. The same
+email in another organization, or with no organization on either side, is a login of its own and
+gets no warning.
 
 Then the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
 with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts, so

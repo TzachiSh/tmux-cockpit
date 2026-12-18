@@ -1021,7 +1021,7 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
                 Ok(same) => {
                     for m in same {
                         crate::out::line(format_args!(
-                            "account {m} has the same login ({email}, same organization); both folders stay. Remove one of them if you didn't mean to add it twice."
+                            "account {m} has the same login ({email}, same organization); both folders stay. If you didn't mean to add it twice, remove {shown}."
                         ));
                     }
                 }

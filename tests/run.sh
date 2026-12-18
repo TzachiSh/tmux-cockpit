@@ -25458,10 +25458,11 @@ als_add
 until_cap "$ALS" t:1 '*Enter closes this window*'
 alsc="$(als_text)|$(als_both)"
 alsr="a login the same as account 2's, email and organization, is said; both folders stay (#1817)"
-alsw="account 2 has the same login (alex@example.com, same organization); both folders stay."
+alsw="account 2 has the same login (alex@example.com, same organization); both folders stay. If"
+alsw="$alsw you didn't mean to add it twice, remove "
 case $alsc in
-    *"$alsw"*"|both") ok "$alsr" ;;
-    *) bad "$alsr" "$alsw|both" "$alsc" ;;
+    *"$alsw"*".claude-3."*"|both") ok "$alsr" ;;
+    *) bad "$alsr" "$alsw~/.claude-3.|both" "$alsc" ;;
 esac
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 rm -rf "$alsh/.claude-3"
