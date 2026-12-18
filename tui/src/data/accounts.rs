@@ -76,7 +76,7 @@ pub(crate) fn made_number(home: &str, dir: &str) -> Option<u32> {
 
 /// #1815: the folder `d` as it is now, the device and inode of its own entry, never a link's
 /// target, as `<dev>:<ino>`. `accounts add` hands it to the login window as it makes the folder,
-/// and `accounts added` removes a folder only while it still reads the same: the one that add
+/// and `accounts login` removes a folder only while it still reads the same: the one that add
 /// made. Why not, when `d` is no folder.
 pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
     use std::os::unix::fs::MetadataExt;
@@ -109,7 +109,7 @@ const LOGIN_ENV: [&str; 7] = [
 pub(crate) const STRIPPED: &str = "-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \
     -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX -u CLAUDE_CODE_USE_FOUNDRY -u ANTHROPIC_PROFILE";
 
-/// #1815: how long `accounts added` waits for [`auth_status`]'s answer.
+/// #1815: how long `accounts login` waits for [`auth_status`]'s answer.
 pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// #1846: how long the accounts picker waits for each folder's [`auth_status`] before its row
