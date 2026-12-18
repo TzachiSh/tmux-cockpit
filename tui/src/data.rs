@@ -520,21 +520,24 @@ thread_local! {
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
 /// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`] and
-/// [`one_row`] hold one.
-struct ReadPass;
+/// [`one_row`] hold one. A pass begun inside another has a number of its own, and its drop gives
+/// the thread back to the outer pass, not to no pass.
+struct ReadPass {
+    /// the pass the thread was in when this one began, 0 for none
+    outer: u64,
+}
 
 impl ReadPass {
     fn begin() -> ReadPass {
         let n = PASSES.get() + 1;
         PASSES.set(n);
-        PASS.set(n);
-        ReadPass
+        ReadPass { outer: PASS.replace(n) }
     }
 }
 
 impl Drop for ReadPass {
     fn drop(&mut self) {
-        PASS.set(0);
+        PASS.set(self.outer);
     }
 }
 
@@ -4227,5 +4230,24 @@ mod tests {
         assert_eq!(account_dir("/h/.claude-work", None), Some("/h/.claude-work".into()));
         assert_eq!(account_dir("", Some("/h")), Some("/h/.claude".into()));
         assert_eq!(account_dir("", None), None);
+    }
+
+    /// #2371: a read pass begun inside another ends back in the outer one. A use after the inner
+    /// guard drops is still in the outer pass, so an option the outer pass got no answer for is
+    /// not asked again; once both drop, the thread is in no pass and a use asks tmux again.
+    #[test]
+    fn a_pass_inside_a_pass_ends_back_in_the_outer_one() {
+        let outer = ReadPass::begin();
+        let n = PASS.get();
+        // the outer pass's read of it got no answer
+        let k = KeptOption::new("@cockpit_test_unanswered", |_, read| read.to_string());
+        k.unanswered.set(n);
+        let inner = ReadPass::begin();
+        drop(inner);
+        assert_eq!(PASS.get(), n, "after the inner pass the outer one goes on");
+        assert_eq!(k.with_value(|v| v.cloned()), None, "the outer pass's no answer");
+        assert!(!k.logged.get(), "the use after the inner pass asked tmux again");
+        drop(outer);
+        assert_eq!(PASS.get(), 0, "outside both passes a use asks tmux again");
     }
 }
