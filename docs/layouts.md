@@ -421,13 +421,30 @@ on top.
     written over the argv leaves NULs after it, which read as empty words. A claude started
     with an empty first argument reads the same, so its pane fails too. An empty word later on
     is kept, as in `--tools ""`.
+  - Claude Code behind a wrapper (#2169). tmux names a pane by its foreground job, so a script
+    that runs claude names its pane by its interpreter, `sh`. When the board calls such a pane
+    an agent's and the first agent in its process tree (`data::tree_claude`, in the order of the
+    board's agent test) is Claude Code by its name in `/proc/<pid>/comm`, the save keeps the
+    pane as Claude Code's, with that process's argv as above and the pane's session. When the
+    first agent is another, as for a codex that runs a claude, the pane is saved as a shell. A
+    restore resumes the claude with `claude --resume` and does not run the wrapper again. So
+    `left_out` also says `its wrapper <name>`, the foreground job's own name in
+    `/proc/<pid>/comm`, which for a script is its file name. When the wrapper gave the claude
+    variables that its own environment does not hold, or holds with another value, it says
+    `the env it set: <names>` too, sorted. It holds names only, never a value, as one can hold
+    a token. The names leave out `_`, `SHLVL`, `PWD` and `OLDPWD`, which a shell sets for each
+    child itself. Both environments are read from `/proc/<pid>/environ`, which holds the
+    environment each process was started with, so a variable that either one changed later is
+    not seen. A wrapper whose name or environment cannot be read gives the `args_fault`
+    `its wrapper could not be read: <why>`.
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's
     `mosh-client` takes its key from `MOSH_KEY`, not its argv;
   - anything else `null`, a shell to a restore.
 
-  No pane contents and no environment. Cockpit's own popups are left out (#1248).
+  No pane contents, and of the environment only the names in a wrapper's note. Cockpit's own
+  popups are left out (#1248).
 - **One rule for every flag.** A resume by id restores the conversation, the model and the
   permission mode, but not every launch flag. Two of the cases where it does not restore the
   mode could give the session more access ("Known limits of the flags" below). Claude Code's

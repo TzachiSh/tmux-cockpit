@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Runs, pane_answer};
+use crate::data::{LayoutPane, Runs, Wrapper, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -522,11 +522,13 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 /// `null` when the hooks recorded none ([`LayoutPane::cfg`]). With them the folder the session
 /// started in, `null` when none was recorded, and either `args`, the flags to pass again, or
 /// `args_fault`, why a restore cannot pass them ([`flags_to_save`]). The other one is `null`.
-/// `left_out` notes what `args` leave out, and is empty with a fault.
+/// `left_out` notes what `args` leave out, and the wrapper a resume goes without
+/// ([`with_wrapper`]), and is empty with a fault.
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude(argv) => {
-            let (args, fault, left_out) = match flags_to_save(argv.as_deref()) {
+            let saved = flags_to_save(argv.as_deref()).and_then(|pass| with_wrapper(pass, p.wrapper.as_ref()));
+            let (args, fault, left_out) = match saved {
                 Ok(pass) => (Some(pass.args), None, pass.left_out),
                 Err(why) => (None, Some(why), Vec::new()),
             };
@@ -542,6 +544,23 @@ fn run_of(p: &LayoutPane) -> Value {
         Runs::Ssh(argv) => json!({ "ssh": { "argv": argv } }),
         Runs::Other => Value::Null,
     }
+}
+
+/// #2169: `pass` with the notes on the wrapper the claude ran under, which a resume does not run
+/// again: its name, and the names of the variables it set, never their values ([`Wrapper`]). A
+/// wrapper that could not be read is the pane's fault, as a restore cannot say what it drops.
+fn with_wrapper<'a>(mut pass: PassAgain<'a>, wrapper: Option<&Result<Wrapper, String>>) -> Result<PassAgain<'a>, String> {
+    match wrapper {
+        None => {}
+        Some(Err(why)) => return Err(format!("its wrapper could not be read: {why}")),
+        Some(Ok(w)) => {
+            pass.left_out.push(format!("its wrapper {}", w.name));
+            if !w.env.is_empty() {
+                pass.left_out.push(format!("the env it set: {}", w.env.join(", ")));
+            }
+        }
+    }
+    Ok(pass)
 }
 
 /// The note for a launch that bypassed permissions, which a resume does not restore.
@@ -1489,6 +1508,7 @@ mod tests {
             pane,
             cwd: Some(cwd.into()),
             runs,
+            wrapper: None,
             claude_session: None,
             cfg: None,
             role: String::new(),
@@ -1802,6 +1822,32 @@ mod tests {
         assert_eq!(run(None, None), rest(Value::Null, Value::Null));
         assert_eq!(run(Some(ID), Some("")), rest(json!(ID), json!("")));
         assert_eq!(run(Some(ID), Some("/h/.c2")), rest(json!(ID), json!("/h/.c2")));
+    }
+
+    /// #2169: a claude found behind a wrapper keeps its flags, with notes on the wrapper and the
+    /// variables it set, and a wrapper that could not be read is the pane's fault, with no note.
+    #[test]
+    fn a_wrapped_claude_notes_its_wrapper_and_an_unread_one_is_its_fault() {
+        let mut p = claude("s", 0, 0, "/a");
+        let notes = |p: &LayoutPane| {
+            let c = run_of(p)["claude"].clone();
+            ["args", "args_fault", "left_out"].map(|k| c[k].clone())
+        };
+        let args = json!(["--add-dir", "/d"]);
+        p.wrapper = Some(Ok(Wrapper {
+            name: "wrap-env".into(),
+            env: vec!["A".into(), "B".into()],
+        }));
+        let want = json!(["its wrapper wrap-env", "the env it set: A, B"]);
+        assert_eq!(notes(&p), [args.clone(), Value::Null, want]);
+        p.wrapper = Some(Ok(Wrapper {
+            name: "wrap-sh".into(),
+            env: vec![],
+        }));
+        assert_eq!(notes(&p), [args, Value::Null, json!(["its wrapper wrap-sh"])]);
+        p.wrapper = Some(Err("no foreground job".into()));
+        let fault = json!("its wrapper could not be read: no foreground job");
+        assert_eq!(notes(&p), [Value::Null, fault, json!([])]);
     }
 
     /// #1691: a Claude pane keeps the folder its session started in, `null` when none was
