@@ -8,7 +8,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -365,20 +365,38 @@ pub(crate) fn wait(g: Option<Git>, end: Instant) -> Ran {
 /// How `g` ended by `end`: its exit status, its stdout and its stderr (empty
 /// when not piped), whatever the exit (#1862). `None` when it did not exit by
 /// then, killed with its group. Prints nothing.
-pub(crate) fn ended(mut g: Git, end: Instant) -> Option<(ExitStatus, Vec<u8>, Vec<u8>)> {
+pub(crate) fn ended(g: Git, end: Instant) -> Option<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    ended_while(g, end, || true)
+}
+
+/// How long [`ended_while`] waits before it reads its `go` again.
+const SLICE: Duration = Duration::from_millis(50);
+
+/// [`ended`], which also gives up, `None` with `g` killed with its group, once
+/// `go` is false (#1817). A flag a signal handler sets cannot wake a
+/// recv_timeout, so the wait goes in slices of [`SLICE`] or the time left,
+/// whichever is less, and reads `go` after each. The deadline is `end`, set
+/// once, never a sum of slices, so the slices move a caller's timing by at
+/// most one slice.
+pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> Option<(ExitStatus, Vec<u8>, Vec<u8>)> {
     let left = || end.saturating_duration_since(Instant::now());
-    let Ok(b) = g.out.recv_timeout(left()) else {
-        return None; // g dropped: the kill
+    let recv = |rx: &Receiver<Vec<u8>>| loop {
+        match rx.recv_timeout(left().min(SLICE)) {
+            Ok(b) => return Some(b),
+            Err(RecvTimeoutError::Timeout) if go() && !left().is_zero() => {}
+            Err(_) => return None,
+        }
     };
+    let b = recv(&g.out)?; // None drops g: the kill
     let e = match &g.err {
-        Some(err) => err.recv_timeout(left()).ok()?, // None drops g: the kill
+        Some(err) => recv(err)?, // None drops g: the kill
         None => vec![],
     };
     // stdout closed is not exited: wait out what is left of the budget
     loop {
         match g.child.try_wait() {
             Ok(Some(st)) => return Some((st, b, e)),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(1)),
+            Ok(None) if Instant::now() < end && go() => std::thread::sleep(Duration::from_millis(1)),
             _ => return None, // g dropped: the kill
         }
     }
