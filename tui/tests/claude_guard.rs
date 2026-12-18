@@ -1656,10 +1656,7 @@ const LEAVES: &str = "#!/bin/sh\nmkdir \"$TMUX_TMPDIR/tmux-0\" && : > \"$TMUX_TM
 fn a_socket_the_binary_leaves_is_said_and_its_folder_kept() {
     let r = Rig::new("leftsock");
     let exe = r.binary(TEST, LEAVES);
-    let started = format!(
-        "a test started claude, not its rig's own stub (docs/contributing/testing.md) binary={}",
-        exe.display()
-    );
+    let started = started_line("claude", &exe);
     let rows: [(&str, &[&str], i32, usize); 3] = [
         ("the binary passed", &[], 1, 0),
         ("the binary failed with 7", &["7"], 7, 0),
