@@ -105,7 +105,7 @@ impl Rig {
 
     /// The fake's list-panes rows, each padded to FIELDS' count as tmux prints it (#1374).
     fn rows(&self, rows: &[String]) {
-        let padded: Vec<String> = rows.iter().map(String::as_str).map(whole_row).collect();
+        let padded: Vec<String> = rows.iter().map(String::as_str).map(fake::board_whole).collect();
         self.rows_as_is(&padded);
     }
 
@@ -210,11 +210,6 @@ fn row_at(id: &str, wher: &str, cmd: &str, state: &str, sess: &str, pid: &str, p
 
 fn row(id: &str, cmd: &str, state: &str, sess: &str, pid: &str) -> String {
     row_at(id, "w:0", cmd, state, sess, pid, "/w")
-}
-
-/// `row` padded to FIELDS' count, as tmux prints it (#1374).
-fn whole_row(row: &str) -> String {
-    fake::board_whole(row)
 }
 
 fn get<'a>(ps: &'a [Pane], id: &str) -> &'a Pane {
@@ -3265,9 +3260,9 @@ fn a_transcript_under_a_folder_that_is_no_account_is_still_refused() {
 fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
     let r = Rig::new("short");
     r.ps("400 1 claude\n401 1 claude\n");
-    let short = whole_row(&row_at("%2", "lone:0", "claude", "running", "-", "401", "/w"));
+    let short = fake::board_whole(&row_at("%2", "lone:0", "claude", "running", "-", "401", "/w"));
     let short = short.rsplit_once('\u{1f}').unwrap().0.to_string();
-    r.rows_as_is(&[whole_row(&row("%1", "claude", "running", "-", "400")), short]);
+    r.rows_as_is(&[fake::board_whole(&row("%1", "claude", "running", "-", "400")), short]);
     let (ps, sessions) = list_fleet(std::time::Duration::ZERO).unwrap();
     assert_eq!(ids(&ps), ["%1"]);
     assert_eq!(sessions.into_iter().collect::<Vec<_>>(), ["w"]);

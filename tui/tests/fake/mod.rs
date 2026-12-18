@@ -1748,9 +1748,10 @@ pub fn board_row_at(set: &[(Field, &str)]) -> String {
 #[allow(dead_code)]
 fn fields_row(set: &[(Field, &str)]) -> String {
     let n = set.iter().map(|&(k, _)| k.i() + 1).max().unwrap_or(0);
-    let mut f = vec![""; n];
+    let (mut f, mut seen) = (vec![""; n], vec![false; n]);
     for &(k, v) in set {
-        f[k.i()] = v;
+        assert!(!seen[k.i()], "a row names {k:?} twice");
+        (f[k.i()], seen[k.i()]) = (v, true);
     }
     f.join("\u{1f}")
 }
