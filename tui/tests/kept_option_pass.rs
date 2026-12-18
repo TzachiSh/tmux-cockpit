@@ -1,10 +1,11 @@
 //! #2371: a read of `@cockpit_agents_glob` that tmux does not answer is asked at most once a read
 //! pass. The rows after it in that pass take the same no answer without a call, so they are
-//! judged as the first was, and the next pass asks again. Its own test binary: the list is a
+//! judged as the first was, and the next pass asks again. `one_row`'s read of one pane is a pass
+//! of its own, however many processes its tree holds. Its own test binary: the list is a
 //! thread-local, the env process-wide.
 mod fake;
 
-use cockpit_tui::data::{list_panes, pane_dirs};
+use cockpit_tui::data::{account_at, list_panes, pane_dirs};
 use fake::write_exec;
 
 #[test]
@@ -27,11 +28,15 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
             "case \"$*\" in\n\
              *@cockpit_agents_glob*) echo g >> {d}/calls; exit 1 ;;\n\
              *list-panes*) cat {d}/rows ;;\n\
+             *display-message*) head -n 1 {d}/rows ;;\n\
              esac\n"
         ),
     );
-    // no agent in any pane's process tree
-    write_exec(&dir.join("bin/ps"), "#!/bin/sh\n");
+    // no agent in any pane's process tree, and %1's holds three processes
+    write_exec(
+        &dir.join("bin/ps"),
+        "#!/bin/sh\necho '101 1 bash'\necho '201 101 sleep'\necho '202 201 vim'\n",
+    );
     write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
     let path = fake::rig_path(&dir.join("bin"));
     let held = fake::env_lock();
@@ -62,6 +67,10 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
         "pane_dirs judges them the same"
     );
     assert_eq!(calls(), 3, "pane_dirs is a pass of its own and asks once");
+    // one_row's read, the hook's: the row's command and each of the three processes under it
+    // test the list
+    assert_eq!(account_at("%1"), None, "with the list unread, %1 is no agent's");
+    assert_eq!(calls(), 4, "one_row's read asks for the list once, whatever its tree");
 }
 
 /// #1066: started by hand with a caller's XDG_CACHE_HOME kept, this binary's rig

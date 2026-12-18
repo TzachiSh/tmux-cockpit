@@ -519,8 +519,8 @@ thread_local! {
 
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
-/// at most one call per option however many rows test it. [`list_fleet`] and [`pane_dirs`]
-/// hold one.
+/// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`] and
+/// [`one_row`] hold one.
 struct ReadPass;
 
 impl ReadPass {
@@ -2537,9 +2537,12 @@ pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
 }
 
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's
-/// `row_pane`: its Pane and the fields, or `None` when it is not there or not an
-/// agent's.
+/// `row_pane`, in a [`ReadPass`] of its own: its Pane and the fields, or `None` when it is not
+/// there or not an agent's.
 fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
+    // a pass of its own: the agent test asks for the agent list once for the row, and once for
+    // each process of its tree, so an unanswered list would cost a call at each (#2371)
+    let _pass = ReadPass::begin();
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
     // agent test can fork `ps` for a pid that is not there.
