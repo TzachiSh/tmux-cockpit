@@ -543,8 +543,6 @@ pub struct Pane {
     pub dir: String,
     pub root: String,
     pub spool: String,
-    pub pinned: usize,
-    pub delivered: usize,
     pub pid: String,
     pub review: String,
     pub doing: String,
@@ -767,8 +765,6 @@ impl Hash for Pane {
             dir,
             root,
             spool,
-            pinned,
-            delivered,
             pid,
             review,
             doing,
@@ -798,7 +794,7 @@ impl Hash for Pane {
             model, role,
         ]
         .hash(h);
-        (state, pinned, delivered, subs_n, ended, doing_failed, ctx, account).hash(h);
+        (state, subs_n, ended, doing_failed, ctx, account).hash(h);
         state_from_transcript.hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
         subs.hash(h);
@@ -1557,24 +1553,6 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
     }
 }
 
-/// The review spool's two counts, straight off the directory.
-fn spool_counts(dir: &str) -> (usize, usize) {
-    if dir.is_empty() {
-        return (0, 0);
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0) };
-    let (mut pinned, mut delivered) = (0, 0);
-    for e in rd.flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n.ends_with(".pin") {
-            pinned += 1;
-        } else if n.ends_with(".sent") {
-            delivered += 1;
-        }
-    }
-    (pinned, delivered)
-}
-
 /// One pane by id.
 pub fn one_pane(id: &str) -> Option<Pane> {
     let found = list_panes()?.into_iter().find(|p| p.id == id);
@@ -1842,7 +1820,6 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
             p.sess = find_session(&p.pid, &mut procs_t);
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
-        (p.pinned, p.delivered) = spool_counts(&p.spool);
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
         fill_subs(&mut p, &f, &roots);
