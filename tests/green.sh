@@ -45,6 +45,7 @@ tracked() {
     # other file a block reads by path: docs/tui.md, docs/board.md, docs/panel.md,
     # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
     # docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
+    # docs/contributing/panel-evals.md,
     # the Makefile, all of tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig:
     # the #1173 block
     # reads gate.sh and its helpers. The #1420 block reads the marketplace and the mod's
@@ -62,7 +63,7 @@ tracked() {
                docs/tui.md docs/board.md docs/panel.md docs/layouts.md \
                docs/reference/options.md docs/reference/cli.md docs/reference/states.md \
                docs/install.md docs/troubleshooting.md docs/how-it-works.md \
-               docs/accounts.md \
+               docs/accounts.md docs/contributing/panel-evals.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
                contracts/trace-line.schema.json contracts/examples/trace-line/* \
