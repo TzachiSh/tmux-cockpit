@@ -186,8 +186,8 @@ fn call_into(t: &Tmp, cwd: &str, tree: &str) {
     writeln!(f, "{v}").unwrap();
 }
 
-/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row 19, and info's own row 16
-/// for a pane the board does not count.
+/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row's Field::Cwd, and info's own
+/// row 16 for a pane the board does not count.
 fn hook_cwd(t: &Tmp, hook: &str) {
     set_fields(t, "rows", &[(Field::Cwd.i(), hook)]);
     set_fields(t, "display", &[(16, hook)]);

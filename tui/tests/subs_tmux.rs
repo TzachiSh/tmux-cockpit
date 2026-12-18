@@ -107,7 +107,8 @@ fn the_hook_options_reach_the_pane_through_the_format() {
     let one = ps.iter().find(|x| x.id == p).expect("the first pane is listed");
     let subs: Vec<String> = one.subs.iter().map(|s| s.desc.clone()).collect();
     assert_eq!((one.subs_n, subs), (3, vec!["live".to_string()]));
-    // #1601: fields 22 and 23 through the same format, and the folders the board reads
+    // #1601: Field::Cfg and Field::CfgUnseen through the same format, and the folders the
+    // board reads
     let acct = |id: &str| ps.iter().find(|x| x.id == id).and_then(|x| x.account.clone());
     assert_eq!((acct(&p), acct(&q)), (Some("2".to_string()), Some("?".to_string())));
     // #1600: Field::Allowance reaches the pane through the same format
