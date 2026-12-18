@@ -708,7 +708,7 @@ fires no window event. `@cockpit_bg_poll` is the seconds between its ticks, 10 w
 unset. An empty, invalid or `0` value, or one past 2^64 - 1, is 10. `@cockpit_bg_poll off`
 never starts it, and neither does a sweep or notification run with `COCKPIT_NO_AUTOSTART`
 set, the switch for tests and probes
-(docs/testing.md, #1111). No foreground hook starts it, so a plain `Stop` costs what it did.
+(docs/contributing/testing.md, #1111). No foreground hook starts it, so a plain `Stop` costs what it did.
 The default poller also runs the timed layout save every `@cockpit_layout_interval` minutes
 (docs/layouts.md, "Layout saves"), from the same one tmux read a tick.
 
