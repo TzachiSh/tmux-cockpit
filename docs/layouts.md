@@ -705,8 +705,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   cannot be told: its panes fail, saying so, and no window is made.
 - **A window tmux names whose conversations no live window runs** had its Claude Code exit. It
   is the live window at its saved index when no Claude Code runs in that one, and its panes are
-  `no claude <id8> in it`. When another Claude Code runs there, that window is another one, and
-  this one is added.
+  `no claude <id8> in it`. When another Claude Code runs there, with a session id or none yet,
+  that window is another one, and this one is added. So is one whose conversation runs in a live
+  window another saved window matched, as a pane joined to it: its Claude Code did not exit.
 - **A window tmux names with no Claude pane** matches the live window at its index, never one
   this restore adds.
 - **A live window** matches one saved window at most: a name first, then a conversation, then

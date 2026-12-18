@@ -1729,8 +1729,9 @@ const FIELDS: &str = concat!(
     // #1691: 27, 1 when tmux names the window after its program; 0 for a name set by hand, by
     // `rename-window` or `new-window -n`, or with `automatic-rename` off, and for one a program
     // set with `\ek...\e\\` while `allow-rename` is on (tmux's input_exit_rename). A restore
-    // matches a window whose name tmux does not set by its name, one tmux names by its index.
-    // Last, so no reader of 14 to 26 moves.
+    // matches a window whose name tmux does not set by its name, and one tmux names by the Claude
+    // sessions its panes ran, or with none by its index (#2453). Last, so no reader of 14 to 26
+    // moves.
     "\u{1f}#{automatic-rename}",
     // #1691: 28 the folder the session started in, which agent-state session writes with a new
     // id and at each launch of claude (#2077). Last, so no reader of 14 to 27 moves.
