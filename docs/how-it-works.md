@@ -135,6 +135,55 @@ way to read job state from outside, and writes each pane in process, through
 "Agent view and background jobs" in
 [reference/states.md](reference/states.md#agent-view-and-background-jobs).
 
+## The agents cache
+
+`claude agents --json` maps an agent's pid to its session id, for panes whose
+hooks never set `@cockpit_session`. It takes 170-210 ms, so the board's fetch
+never waits on it. A pane with no session asks the cache. The fetch's end starts
+the call on a thread of its own, one at a time, under the 2.5 s deadline
+that kills its process group. A session the cache holds is served whatever its
+age, and asked about again once the answer is 60 s old, so an id that changed
+under its pid shows within a minute. The one-shot `--json` and `--rows` have no
+later fetch: they ask and wait, under the same deadline and kill. A board that
+quits, or is hung up on or signalled, mid-call kills the call's process group.
+Until the first answer lands that pane shows what it
+shows when the call fails, no session. The next fetch has it. A pid the call
+did not list is cached as a negative for 60 s, so it is not asked again. The
+call runs only for an agent pid that is neither a known positive nor a fresh
+negative.
+
+The answer is kept in memory and in
+`${XDG_CACHE_HOME:-~/.cache}/tmux-cockpit/agents.json`, mode 600 in a mode 700
+directory, written to a temp file in that directory and renamed over. With no
+cache folder (`HOME` and `XDG_CACHE_HOME` both unset or relative) it is kept in
+memory only. The file:
+
+```json
+{"v":1,"at":1790000000,
+ "by_pid":{"4242:81234567":{"session":"<id>","cwd":"/abs/launch/dir","kind":"interactive"}},
+ "none":["4300:81234999"]}
+```
+
+- `at` is the epoch second of the write. `kind` is `interactive` or `background`.
+- A key is `<pid>:<start>`, `start` being field 22 of `/proc/<pid>/stat`, in
+  clock ticks. A reused pid has another start, so it never matches.
+- `none` holds the negatives, keyed the same way.
+- `cwd` is the session's LAUNCH dir, not where it works now. A reader
+  prefers the transcript's newest main-thread cwd, as the board does, and uses
+  this only when it finds no transcript.
+- `at` is when a `claude agents --json` call answered with a JSON array, and
+  nothing else moves it: a failed or empty-handed call writes nothing.
+- A reader treats the file as absent when `at` is more than 90 s old, `v` is not
+  1, it does not parse, it is not a regular file (a FIFO, a symlink) or it is over
+  1 MiB. It drops an entry whose session is not 1 to 64 letters, digits and
+  dashes. It drops a key whose pid's start differs from the key's.
+- While any agent pane lacks `@cockpit_session` the board asks at most once a
+  minute, so the file is under 90 s old for as long as it matters. A second board
+  starts from a fresh file.
+
+`data::agents::cached(pid)` is the read-only reader (`read_file` takes the path,
+proc root and clock, for a test).
+
 ## What the binary is not
 
 - **Not a fuzzy filter.** The fzf fleet queue is gone (#253): `prefix r` opens
