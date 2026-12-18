@@ -333,7 +333,7 @@ impl Drop for Git {
 }
 
 /// How a call ended; a failed one with its exit code, `None` when it never
-/// started or a signal ended it.
+/// started, a signal ended it or its wait failed (#2459).
 pub(crate) enum Ran {
     Ok(String),
     Failed(Option<i32>),
@@ -350,22 +350,43 @@ impl Ran {
 }
 
 /// Its stdout if it exited 0 by `end`; killed with its group otherwise
-/// ([`ended`]). Prints nothing.
+/// ([`ended`]). A wait that failed is a call with no exit code, never a timeout (#2459).
+/// Prints nothing.
 pub(crate) fn wait(g: Option<Git>, end: Instant) -> Ran {
     let Some(g) = g else {
         return Ran::Failed(None);
     };
     match ended(g, end) {
-        Some((st, b, _)) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
-        Some((st, _, _)) => Ran::Failed(st.code()),
-        None => Ran::TimedOut,
+        Ok((st, b, _)) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Ok((st, _, _)) => Ran::Failed(st.code()),
+        Err(Unended::Late) => Ran::TimedOut,
+        Err(Unended::WaitFailed(_)) => Ran::Failed(None),
     }
 }
 
-/// How `g` ended by `end`: its exit status, its stdout and its stderr (empty
-/// when not piped), whatever the exit (#1862). `None` when it did not exit by
-/// then, killed with its group. Prints nothing.
-pub(crate) fn ended(g: Git, end: Instant) -> Option<(ExitStatus, Vec<u8>, Vec<u8>)> {
+/// How a call ended ([`ended`]): its exit status, its stdout and its stderr (empty when not
+/// piped), whatever the exit (#1862), or why there is none.
+pub(crate) type Ended = Result<(ExitStatus, Vec<u8>, Vec<u8>), Unended>;
+
+/// Why [`ended`] has no exit to give (#2459).
+#[derive(Debug)]
+pub(crate) enum Unended {
+    /// It did not exit by the deadline, or its caller stopped waiting: killed with its group.
+    Late,
+    /// The wait for its exit failed. waitpid fails with ECHILD for a child the kernel reaped
+    /// itself, as it does while SIGCHLD is ignored (waitpid(2), NOTES).
+    WaitFailed(std::io::Error),
+}
+
+/// The words a caller says a failed wait in ([`Unended::WaitFailed`]): `<what> could not be
+/// waited for: <why>`.
+pub(crate) fn unwaited(what: &str, e: &std::io::Error) -> String {
+    format!("{what} could not be waited for: {e}")
+}
+
+/// How `g` ended by `end`: its exit, or [`Unended::Late`] when it did not exit by then,
+/// killed with its group, or [`Unended::WaitFailed`]. Prints nothing.
+pub(crate) fn ended(g: Git, end: Instant) -> Ended {
     ended_while(g, end, || true)
 }
 
@@ -378,7 +399,7 @@ const SLICE: Duration = Duration::from_millis(50);
 /// whichever is less, and reads `go` after each. The deadline is `end`, set
 /// once, never a sum of slices, so the slices move a caller's timing by at
 /// most one slice.
-pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> Option<(ExitStatus, Vec<u8>, Vec<u8>)> {
+pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> Ended {
     let left = || end.saturating_duration_since(Instant::now());
     let recv = |rx: &Receiver<Vec<u8>>| loop {
         match rx.recv_timeout(left().min(SLICE)) {
@@ -387,17 +408,18 @@ pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> Op
             Err(_) => return None,
         }
     };
-    let b = recv(&g.out)?; // None drops g: the kill
+    let b = recv(&g.out).ok_or(Unended::Late)?; // Late drops g: the kill
     let e = match &g.err {
-        Some(err) => recv(err)?, // None drops g: the kill
+        Some(err) => recv(err).ok_or(Unended::Late)?, // Late drops g: the kill
         None => vec![],
     };
     // stdout closed is not exited: wait out what is left of the budget
     loop {
         match g.child.try_wait() {
-            Ok(Some(st)) => return Some((st, b, e)),
+            Ok(Some(st)) => return Ok((st, b, e)),
             Ok(None) if Instant::now() < end && go() => std::thread::sleep(Duration::from_millis(1)),
-            _ => return None, // g dropped: the kill
+            Ok(None) => return Err(Unended::Late), // g dropped: the kill
+            Err(e) => return Err(Unended::WaitFailed(e)),
         }
     }
 }
@@ -832,5 +854,36 @@ pub fn window_kind(cmd: &str, agent: bool) -> &'static str {
         "ssh"
     } else {
         "other"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2459: a child reaped before [`ended`] waits for it, as the kernel reaps one while SIGCHLD
+    /// is ignored, so its wait fails with ECHILD (waitpid(2)). The kernel hands out pids in a cycle
+    /// (alloc_pid's idr_alloc_cyclic in kernel/pid.c), so the pid is not another child's by then.
+    fn reaped() -> Git {
+        let g = bounded(Command::new("true"), ErrOut::Null).expect("true starts");
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waitid writes only into `info`.
+        let r = unsafe { libc::waitid(libc::P_PID, g.child.id() as libc::id_t, &mut info, libc::WEXITED) };
+        assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
+        g
+    }
+
+    /// #2459: a wait that fails is no timeout. [`ended`] names it, and [`wait`] gives a call with no
+    /// exit code, well before the deadline.
+    #[test]
+    fn a_wait_that_fails_is_said_and_is_no_timeout() {
+        let end = Instant::now() + Duration::from_secs(10);
+        let got = ended(reaped(), end);
+        assert!(
+            matches!(&got, Err(Unended::WaitFailed(e)) if e.raw_os_error() == Some(libc::ECHILD)),
+            "{got:?}"
+        );
+        assert!(matches!(wait(Some(reaped()), end), Ran::Failed(None)));
+        assert!(Instant::now() < end, "it waited out the deadline");
     }
 }

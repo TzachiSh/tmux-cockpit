@@ -187,7 +187,8 @@ pub(crate) fn timed_out(wait: Duration) -> String {
 
 /// [`run_raw`] under a deadline (#2367): started by [`bounded`] in a process group of its
 /// own, and killed with that group past `end` ([`ended`]). Its exit code and stdout as
-/// [`run_raw`] gives them, a git that never started being `(None, [])`.
+/// [`run_raw`] gives them, a git that never started being `(None, [])`, and one whose wait
+/// failed `(None, its stdout)`: a failed git, never a timeout (#2459).
 ///
 /// [`bounded`]: crate::panel::capture::bounded
 /// [`ended`]: crate::panel::capture::ended
@@ -198,13 +199,14 @@ pub(crate) fn run_by<S: AsRef<OsStr>>(
     args: &[S],
     end: Instant,
 ) -> Result<(Option<i32>, Vec<u8>), TimedOut> {
-    use crate::panel::capture::{ErrOut, bounded, ended};
+    use crate::panel::capture::{ErrOut, Unended, bounded, ended};
     let Ok(g) = bounded(command(dir, extra, index, args), ErrOut::Null) else {
         return Ok((None, vec![]));
     };
     match ended(g, end) {
-        Some((st, out, _)) => Ok((st.code(), out)),
-        None => Err(TimedOut),
+        Ok((st, out, _)) => Ok((st.code(), out)),
+        Err(Unended::Late) => Err(TimedOut),
+        Err(Unended::WaitFailed(_)) => Ok((None, vec![])),
     }
 }
 
@@ -222,13 +224,17 @@ pub(crate) fn git_said(dir: &str, args: &[&str]) -> Said {
 
 /// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
 /// git's words. It runs as [`run_by`] does, and a git past `wait` is killed with its group
-/// and said in [`timed_out`]'s words (#2367).
+/// and said in [`timed_out`]'s words (#2367), and one whose wait failed in [`unwaited`]'s (#2459).
+///
+/// [`unwaited`]: crate::panel::capture::unwaited
 fn said(mut c: Command, wait: Duration) -> Said {
-    use crate::panel::capture::{ErrOut, bounded, ended};
+    use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
     c.env("LC_ALL", "C");
     let g = bounded(c, ErrOut::Piped).map_err(|e| (None, e.to_string()))?;
-    let Some((st, out, err)) = ended(g, Instant::now() + wait) else {
-        return Err((None, timed_out(wait)));
+    let (st, out, err) = match ended(g, Instant::now() + wait) {
+        Ok(ran) => ran,
+        Err(Unended::Late) => return Err((None, timed_out(wait))),
+        Err(Unended::WaitFailed(e)) => return Err((None, unwaited("git", &e))),
     };
     let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
     if st.success() {
