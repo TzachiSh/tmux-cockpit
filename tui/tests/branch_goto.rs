@@ -24,7 +24,22 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// The board's FIELDS row: id, cmd, @panestate, @cockpit_session, cwd, pid, @cockpit_dir.
 fn row(id: &str, cmd: &str, state: &str, sess: &str, cwd: &str, pid: &str, opt: &str) -> String {
-    fake::board_row(&[id, "t:0", "win", cmd, state, "-", "-", sess, cwd, pid, "-", "-", "@1", opt])
+    fake::board_row_at(&[
+        (Field::Id, id),
+        (Field::Wher, "t:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, cmd),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, sess),
+        (Field::Path, cwd),
+        (Field::Pid, pid),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::Dir, opt),
+    ])
 }
 
 /// A repo `r` on main, its linked tree `w` holding `held`, and a fake tmux and ps.

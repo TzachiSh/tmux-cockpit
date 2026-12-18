@@ -53,8 +53,21 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
     .unwrap();
     let info = ["%1", "w:0 win", "claude", cwd, opt, "running", "", "", "", "s1", "", "1", ""];
     std::fs::write(d.join("display"), fake::info_row(&info)).unwrap();
-    let board = fake::board_row(&[
-        "%1", "w:0", "win", "claude", "running", "-", "-", "s1", cwd, "100", "-", "-", "@1", opt,
+    let board = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "running"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "s1"),
+        (Field::Path, cwd),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::Dir, opt),
     ]);
     std::fs::write(d.join("rows"), board + "\n").unwrap();
     let sh = format!(
@@ -520,10 +533,23 @@ fn the_info_title_names_the_pane_by_its_label() {
     let c = cwd.as_str();
     let shell = ["%1", "w:0 win", "bash", c, "", "", "", "", "", "", "", "1", ""];
     std::fs::write(t.0.join("display"), fake::info_row(&shell)).unwrap();
-    let mut row = vec!["%1", "w:0", "win", "bash", "-", "-", "-", "-", c, "4194305", "-", "-", "@1"];
-    row.resize(17, "");
-    row.push("zz-folder");
-    std::fs::write(t.0.join("rows"), fake::board_row(&row) + "\n").unwrap();
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "bash"),
+        (Field::State, "-"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, c),
+        (Field::Pid, "4194305"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
+        (Field::AgentName, "zz-folder"),
+    ]);
+    std::fs::write(t.0.join("rows"), row + "\n").unwrap();
     let s = info::Screen::of(gather("%1"));
     let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
     term.draw(|f| info::render(f, f.area(), &Theme::fixed(), &s)).unwrap();

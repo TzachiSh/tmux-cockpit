@@ -5,7 +5,7 @@
 //! verdicts are thread-locals, the env process-wide.
 mod fake;
 
-use cockpit_tui::data::list_panes;
+use cockpit_tui::data::{Field, list_panes};
 use fake::write_exec;
 
 #[test]
@@ -18,20 +18,20 @@ fn a_row_judged_with_the_agent_list_unread_is_not_ended() {
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
     // a marked wrapper with claude under it: only the list, read for the tree, names it live
-    let row = fake::board_row(&[
-        "%1",
-        "w:0",
-        "win",
-        "wrapper",
-        "needs-input",
-        "-",
-        "-",
-        "s1",
-        "/w",
-        "100",
-        "-",
-        "-",
-        "@1",
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "wrapper"),
+        (Field::State, "needs-input"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "s1"),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Spool, "-"),
+        (Field::Win, "@1"),
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     // the list's first 2 reads fail, as a tmux that does not answer, and later ones answer.
