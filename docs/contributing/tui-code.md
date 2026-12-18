@@ -121,7 +121,7 @@ Field for field:
 
 ```
 id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
-root, spool, pinned, delivered, pid, review, doing, said, asked, loc, pm,
+root, spool, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
 subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
 role, allow: Option<Allowance>, account: Option<String>
