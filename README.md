@@ -114,6 +114,7 @@ reach the bar. When something looks wrong, run `install.sh --check`.
   eval rig
 - [docs/contributing/tui-code.md](docs/contributing/tui-code.md): the rules cockpit-tui's code
   keeps and the contracts between its modules
+- [docs/contributing/ask.md](docs/contributing/ask.md): how answering from the board is built
 - [docs/ask.md](docs/ask.md): answering an agent's question from the board
 - [docs/mod.md](docs/mod.md): the Claude mod that reports a turn ended by Esc
 - [docs/releasing.md](docs/releasing.md): releasing cockpit-tui
