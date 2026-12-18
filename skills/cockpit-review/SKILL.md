@@ -35,9 +35,10 @@ Read the exit code:
   is not a pane id. Report stderr verbatim. Do not retry.
 - **3**: tmux-review could not load: it found bash older than 4, or one of its
   libraries failed. Report stderr verbatim. Do not retry.
-- **4**: there is no state folder to keep the review in. Neither `XDG_STATE_HOME` (under the scrub, the tmux server's
-  global one) nor `HOME` is an absolute path, or, under the scrub, no tmux
-  server answered when asked for its folder. Report stderr verbatim. Do not
+- **4**: there is no state folder to keep the review in. Neither
+  `XDG_STATE_HOME` (under the scrub, the tmux server's global one) nor `HOME`
+  is an absolute path, or, under the scrub, no tmux server answered when asked
+  for its folder. Report stderr verbatim. Do not
   retry.
 - **5**: no cockpit-tui runs, or the one there is older than the plugin
   needs (the reason is on stderr). Report stderr verbatim. Do not retry.
