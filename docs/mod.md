@@ -490,8 +490,9 @@ reads the token file between two runs of `agent-state token-kept`, which runs
 rule is `refusal` in tui/src/fleet/accounts_token.rs alone, which `accounts switch`
 asks too before it bills a pane. A file whose sig from `accounts kept` differs
 after the read from before it is refused. Any answer of `agent-state token-kept`
-but an exit 0 or 1 with one line refuses the request with
-`the token file could not be checked` and why (`kept`, mods/cockpit-events/hooks/account.js:209).
+but an exit 0 with one line that starts `file|`, the sig, or an exit 1 with one line, the why,
+refuses the request with `the token file could not be checked` and why (`kept` in
+mods/cockpit-events/hooks/account.js).
 
 No check before the send can tell a dead token in the setup-token shape, so its
 first request goes out. A switched response of 401 marks the file refused in

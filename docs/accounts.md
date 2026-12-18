@@ -144,12 +144,15 @@ Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not throu
 <why>`. The reason is that its claude has not loaded the account mod, that Claude Code's built-in
 guard keeps the pane's model requests from the mod, that the mod would refuse the account's
 setup-token file (`<b>'s setup-token file at <path> is refused: <why>`, as the mod would refuse the
-bill at the next prompt, for a why listed in
-[Switch through the account mod](#switch-through-the-account-mod)), or that the mod refused the
-account's token, with the mod's own reason. In its words:
+bill at the next prompt), or that the mod refused the account's token, with the mod's own reason.
+In its words:
 `its claude has not loaded the account mod`,
 `Claude Code's built-in guard keeps the account mod off this pane's model requests`, or
-`the account mod refused <b>'s token: <why>`. A claude that has sent no model request yet has no
+`the account mod refused <b>'s token: <why>`. Before it bills, the switch asks only
+`cockpit-tui accounts kept`, which refuses a missing token file and one its rule in
+[Switch through the account mod](#switch-through-the-account-mod) refuses. The mod's other
+refusals listed there come at the pane's next prompt, after the bill.
+A claude that has sent no model request yet has no
 mark, as the mod writes `loaded` at its first one, so it restarts too. It restarts
 claude under that account, in the same pane and folder, as a new session. Onto an account other than
 `main`, it first copies main's trust the same way a start from the picker does, and restarts the
@@ -207,7 +210,9 @@ At a prompt, the mod refuses a model request on the account's token, and sends n
 - the token file or its folder is refused by `cockpit-tui accounts kept`, with its why. The rule,
   `refusal` in tui/src/fleet/accounts_token.rs, takes only a regular file of mode 600 owned by
   this user that is not empty, in a folder of mode 700 owned by this user, neither of them a
-  symbolic link, and the same file after the read as before it,
+  symbolic link,
+- the file's sig from `cockpit-tui accounts kept` differs after the read from before it, with
+  `the file changed while it was read`,
 - `cockpit-tui accounts kept` gives no answer, with `the token file could not be checked: <why>`.
   A board that is missing, or older than the plugin and so without `accounts kept`, says its fix
   there, `run make tui`. A board that `scripts/tui-fetch` fetched from a release without
@@ -224,7 +229,9 @@ token once more.
 
 Where Claude Code's built-in guard keeps the mod off the pane's model requests, the mod drops the
 pane's bill at a turn's end and says so on the transcript, in a line that starts
-`cockpit: %N's bill to <account> was dropped` and ends `so they go on its login.`
+`cockpit: %N's bill to <account> was dropped:`, goes on
+`Claude Code's built-in guard keeps the account mod off this pane's model requests,` and ends
+`so they go on its login.`
 
 The bill and the mod's marks go with the claude they were written for. A `SessionEnd` whose reason
 is not `clear` or `resume` unsets them, and so does a switch's restart. A claude killed or crashed
