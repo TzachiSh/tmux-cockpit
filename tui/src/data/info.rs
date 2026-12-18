@@ -60,7 +60,7 @@ pub struct Facts {
     pub agent: bool,
     pub doing: Vec<Doing>,
     pub review: String,
-    pub spool: String,
+    pub queued: String,
     /// by gitsafe's one reading of HEAD (#2277)
     pub base: BaseRead,
     pub sid: String,
@@ -276,7 +276,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         q("#{@panestate}"),
         q("#{@panestate_msg}"),
         q("#{@cockpit_review}"),
-        q("#{@cockpit_review_spool}"),
+        q("#{@cockpit_review_queued}"),
         q("#{@cockpit_session}"),
         q("#{@cockpit_title}"),
         // 11 was a glob test of the command; the board's own test decides now (#519)
@@ -307,7 +307,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         state: clean(f[5]),
         msg: clean(f[6]),
         review: clean(f[7]),
-        spool: clean(f[8]),
+        queued: clean(f[8]),
         // #1267: the session the transcript came from, as --json's: own, else the job's
         sid: match clean(f[9]) {
             s if s.is_empty() => clean(f[15]),

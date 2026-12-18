@@ -748,7 +748,7 @@ It shows, in this order: `pane`, `cwd`,
 `workdir --source` names them (#1355), `root`,
 `state` with `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
-ages and the `/btw` pointer for an agent pane, `review` with the queued spool,
+ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
 `base`, `session`, `title`, `tui` and the review dir with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,

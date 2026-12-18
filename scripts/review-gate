@@ -156,15 +156,18 @@ fi
 [ "$own" = 0 ] || exit 0
 
 # --- the drain -----------------------------------------------------------------
-spool=$(tmux show-option -pqv -t "$pane" @cockpit_review_spool 2>/dev/null)
+# The queued review waits in a tmux buffer the option names, the pane's one name
+# (scripts/lib/review-deliver.sh). Any other value is left for the hook's review-gate plugin,
+# which says it lost and unsets it (crate::hook::review::queued, #2112).
+queued=$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)
 review=""
-if [ -n "$spool" ] && [ -f "$spool" ] && [ ! -L "$spool" ]; then
+if [ "$queued" = "cockpit-review-${pane#%}" ]; then
     # Disarm before speaking: re-emitting on the Stop this caused is a rewake loop
-    # (codex-plugin-cc#248). A crash past here loses one review, never repeats one.
-    tmux set-option -pu -t "$pane" @cockpit_review_spool 2>/dev/null
-    review=$(cat -- "$spool")
-    rm -f -- "$spool"
-    rmdir -- "${spool%/*}" 2>/dev/null
+    # (codex-plugin-cc#248). A crash past here loses one review, never repeats one. The unset
+    # comes before the delete, so the plugin that sees the buffer gone and the option still set
+    # knows it lost.
+    tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
+    review=$(tmux show-buffer -b "$queued" 2>/dev/null) && tmux delete-buffer -b "$queued" 2>/dev/null
 fi
 if [ -n "$review" ]; then
     # The sibling hook just wrote `done`, but additionalContext starts another turn: running, as a

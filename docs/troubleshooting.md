@@ -137,9 +137,9 @@ unbind unsets `@cockpit_job` last. These stay as they are:
 - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
   again.
 - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
-- `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the spool's name queues the
-  review for the agent's next stop, and one on the `sent` mark's name delivers nothing.
-  Either way `--deliver` returns 1 with no notice, and the store keeps the comments
+- `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the `sent` mark's name, or
+  on the queued review's option name, delivers nothing and leaves the staged buffers, which
+  `--deliver` deletes. It returns 1 with no notice, and the store keeps the comments
   (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
 - The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src`: it runs each line
   alone, so a cut set keeps the last move's `@cockpit_move_src`, the menu still opens, and a

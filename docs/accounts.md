@@ -169,7 +169,7 @@ In the tmux call that restarts the pane, right after `respawn-pane`, the switch 
 option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@panestate_ask`,
 `@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
-`@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err`,
+`@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
 `@cockpit_title`, `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and
 `@cockpit_bill_said`. tmux stops a command list at a command that fails, so a respawn it refuses
 unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
