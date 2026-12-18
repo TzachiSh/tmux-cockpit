@@ -1,4 +1,4 @@
-// Turns one Claude mod event into one agent-event line (docs/events.md), or null.
+// Turns one Claude mod event into one agent-event line (docs/reference/cli.md), or null.
 // Pure: no `$`, no clock, no state. register.js reads the pane, the session and
 // the time and passes them in `ctx`.
 //

@@ -450,7 +450,8 @@ every start.
 `cockpit-tui state <verb> %N` is `agent-state request <verb> %N`: cockpit-event's call for each
 agent-event line, and review-gate's running when its Stop hands a queued review over. The verbs
 are running, needs-input, error, done, off, interrupted, input-ended and wake, and each one's
-guard and body are agent-state's verb of the same name with no payload (docs/events.md has the
+guard and body are agent-state's verb of the same name with no payload
+([states.md](../reference/states.md#what-the-core-does-with-each-kind) has the
 table). Each writes the sums and the boards' wake in the same guarded tmux call, and done first
 clears the subagent and held counts. A request writes no ask and sets no count of its own: done
 clears the counts first, and off drops them with the marks. It writes no own part of the pane's

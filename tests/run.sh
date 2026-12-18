@@ -40752,9 +40752,9 @@ fi
 
 echo "== cockpit-event: agent-event lines become agent-state requests (#1330) =="
 # scripts/cockpit-event reads agent-event lines (contracts/agent-event.schema.json) on stdin and
-# runs one agent-state request per valid line, for the line's pane (docs/events.md). A line that
-# fails the schema writes nothing and the core always exits 0. The pane runs a neutral command,
-# so no row depends on which agent sent the line.
+# runs one agent-state request per valid line, for the line's pane (docs/reference/states.md). A
+# line that fails the schema writes nothing and the core always exits 0. The pane runs a neutral
+# command, so no row depends on which agent sent the line.
 if need_tmux "cockpit-event"; then :; else
 CE="cockpit-ce-$$"; SOCKS="$SOCKS $CE"; CED=$(mktmpd)
 "$TMUX_REAL" -L "$CE" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$CED" \

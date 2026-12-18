@@ -1,6 +1,6 @@
 #!/bin/bash
 # The agent-neutral core (#1330): agent-event lines on stdin, one JSON object per line
-# (contracts/agent-event.schema.json, docs/events.md), each become one agent-state request
+# (contracts/agent-event.schema.json, docs/reference/cli.md), each become one agent-state request
 # for the line's pane.
 #   usage: <adapter> | cockpit-event
 # A line that fails the schema writes nothing. The core always exits 0, as the hooks do: an

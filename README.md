@@ -92,10 +92,12 @@ reach the bar. When something looks wrong, run `install.sh --check`.
   environment variables cockpit-tui reads, the keys and the options that rebind them, review
   options, popup size, agent names, the hook trace and plugin switches
 - [docs/reference/cli.md](docs/reference/cli.md): cockpit-tui's verbs, the `branch` and `files`
-  commands, what it prints for scripts, its action file, its exit codes and its files
+  commands, what it prints for scripts, its action file, its exit codes and its files, and the
+  agent-event line
 - [docs/how-it-works.md](docs/how-it-works.md): how the hooks, tmux and the binary fit together,
   and the agents cache
-- [docs/reference/states.md](docs/reference/states.md): the states, the hooks, `/goal`
+- [docs/reference/states.md](docs/reference/states.md): the states, the hooks, what the core does
+  with each agent-event kind, `/goal`
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, their causes and fixes, and the open limits
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
 - [docs/board.md](docs/board.md): using the board, its keys, its tiles and its info screen
@@ -114,7 +116,6 @@ reach the bar. When something looks wrong, run `install.sh --check`.
   keeps and the contracts between its modules
 - [docs/ask.md](docs/ask.md): answering an agent's question from the board
 - [docs/mod.md](docs/mod.md): the Claude mod that reports a turn ended by Esc
-- [docs/events.md](docs/events.md): the agent-event line
 - [docs/releasing.md](docs/releasing.md): releasing cockpit-tui
 
 ## License

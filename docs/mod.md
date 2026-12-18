@@ -3,7 +3,8 @@
 `mods/cockpit-events` is a Claude Code mod: a plugin of hooks that runs inside
 Claude Code. It tells the cockpit what the settings hooks never hear: a turn
 that was interrupted, and an ask the person left with Esc. It is the Claude
-adapter of the agent-event schema (docs/events.md). `install.sh --hooks`
+adapter of the agent-event schema
+([cli.md](reference/cli.md#the-agent-event-line-v2)). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
 receiving half of the wake limit (see Wake limit), a tool that sends a
 message to another session and wakes it (see Send tool), and the account
@@ -264,7 +265,7 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
   more than one session, https://code.claude.com/docs/en/plugins/mods/interface.md,
   read 2026-11-29).
   The API types call `$.store` "This plugin's own key-value store, kept between
-  sessions and hot reloads; values are JSON data."
+  sessions and hot reloads", and say its values are JSON data.
 - When the count cannot be read the wake is taken, with `the wake count could
   not be read` (test "a count that cannot be read takes the wake"). A failure
   after the wake was queued leaves it queued once and not counted (test "a
