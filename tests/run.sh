@@ -40941,7 +40941,7 @@ fi
 
 echo "== fake adapter: a second agent drives the core unchanged (#1330) =="
 # tests/adapters/fake/adapter.sh turns the words of a made-up agent into agent-event lines
-# for scripts/cockpit-event (docs/events.md, "Adding a CLI agent"). Nothing in the core was
+# for scripts/cockpit-event (docs/contributing/adding-an-agent.md, "Adding a CLI agent"). Nothing in the core was
 # changed for it: these rows are the proof that a new agent needs only an adapter.
 if need_tmux "fake adapter"; then :; else
 FA="cockpit-fa-$$"; SOCKS="$SOCKS $FA"; FAD=$(mktmpd)

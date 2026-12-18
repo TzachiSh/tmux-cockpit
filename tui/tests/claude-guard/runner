@@ -11,7 +11,7 @@
 # PATH and its pid as cargo gave them. One thing a shell cannot hand on: dash
 # drops an environment variable whose name is no shell name.
 # COCKPIT_TEST_CLAUDE_GUARD=0 lifts the guard, gh's half too, by hand
-# (docs/testing.md). The folder keeps its name from the claude half.
+# (docs/contributing/testing.md). The folder keeps its name from the claude half.
 me=claude-guard
 # The programs refused, each by the name a test would start it by.
 guarded='claude gh'

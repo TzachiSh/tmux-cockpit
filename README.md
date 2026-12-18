@@ -105,10 +105,11 @@ reach the bar. When something looks wrong, run `install.sh --check`.
 - [docs/layouts.md](docs/layouts.md): the `tm` session launcher, layout saves and resume
 - [docs/remote.md](docs/remote.md): using it from a phone or a touch screen, and from VS Code
   over Remote-SSH and Coder
-- [docs/testing.md](docs/testing.md): running the tests
+- [docs/contributing/testing.md](docs/contributing/testing.md): running the tests
+- [docs/contributing/adding-an-agent.md](docs/contributing/adding-an-agent.md): adding a CLI agent
 - [docs/ask.md](docs/ask.md): answering an agent's question from the board
 - [docs/mod.md](docs/mod.md): the Claude mod that reports a turn ended by Esc
-- [docs/events.md](docs/events.md): the agent-event line, and adding a CLI agent
+- [docs/events.md](docs/events.md): the agent-event line
 - [docs/releasing.md](docs/releasing.md): releasing cockpit-tui
 
 ## License

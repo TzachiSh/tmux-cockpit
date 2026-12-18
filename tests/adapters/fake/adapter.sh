@@ -1,8 +1,8 @@
 #!/bin/bash
 # A test-only second adapter (#1330): a made-up agent whose protocol is one word per line on
 # stdin. Each word becomes agent-event lines (docs/events.md) for scripts/cockpit-event, the
-# worked example of "Adding a CLI agent". An unknown word writes nothing, and no word ever goes
-# into a line.
+# worked example of "Adding a CLI agent" (docs/contributing/adding-an-agent.md). An unknown word
+# writes nothing, and no word ever goes into a line.
 #   usage: <words> | adapter.sh [path to cockpit-event]
 set -u
 [ -n "${TMUX_PANE-}" ] || exit 0    # outside tmux there is no pane to report

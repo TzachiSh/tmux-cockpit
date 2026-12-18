@@ -485,7 +485,7 @@ fn key_of(dir: &str) -> String {
 }
 
 /// COCKPIT_NO_AUTOSTART, set and not empty in the caller's environment: no start runs (#1111), so a
-/// test or a probe starts its pollers itself (docs/testing.md).
+/// test or a probe starts its pollers itself (docs/contributing/testing.md).
 pub(crate) fn no_autostart() -> bool {
     std::env::var_os("COCKPIT_NO_AUTOSTART").is_some_and(|v| !v.is_empty())
 }
