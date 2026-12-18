@@ -132,6 +132,12 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
     for win in &mut windows {
         match win.fate {
             WindowFate::There { index } => there_fates(win, index, &live),
+            WindowFate::Split { ref at } => {
+                let why = split(at);
+                for p in &mut win.panes {
+                    p.fate = PaneFate::Fail(why.clone());
+                }
+            }
             WindowFate::Add { .. } => {
                 for p in &mut win.panes {
                     let target = place(&win.session, win.saved_index, p.saved_index);
@@ -141,6 +147,16 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
         }
     }
     Ok(Plan { save: name, windows })
+}
+
+/// Why a window whose Claudes run in the live windows `at` of its session is not made: which
+/// of them it is cannot be told (#2453).
+fn split(at: &[u32]) -> String {
+    let at: Vec<String> = at.iter().map(u32::to_string).collect();
+    format!(
+        "its claudes run in windows {} of the session, so which one it is cannot be told",
+        at.join(" and ")
+    )
 }
 
 /// The panes of `win`, a window that is there at `index`: one whose Claude Code no live pane of
@@ -628,11 +644,13 @@ fn starts_claude(p: &PanePlan) -> bool {
 /// or a window at the planned index, during the restore, the session's windows are matched
 /// against the read as a live session's are ([`session_fates`]). A window before `k` that this
 /// restore made enters at the index it was made at, and one that was there at its index, so each
-/// claims its own live window first. That is exact for a window tmux names. A window named by
-/// hand matches by its name at the lowest index that holds it, so when another client made one of
-/// that name below it, that one is claimed instead (#2431, case 2). One with no window made stays
-/// out. The fates of the session's windows from `k` on, and the read; `None` when the session is
-/// not there. A read that fails or leaves rows out is the error: nothing takes its place.
+/// claims its own live window first. That is exact for a window tmux names. A window from `k` on
+/// carries the sessions its Claudes ran, so one tmux names matches by them, as the plan's does
+/// (#2453). A window named by hand matches by its name at the lowest index that holds it, so when
+/// another client made one of that name below it, that one is claimed instead (#2431, case 2). One
+/// with no window made stays out. The fates of the session's windows from `k` on, and the read;
+/// `None` when the session is not there. A read that fails or leaves rows out is the error:
+/// nothing takes its place.
 fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Option<Rematched>, String> {
     let session = &windows[k].session;
     let (live, left_out) = w.panes().map_err(|e| format!("the live read after it failed: {e}"))?;
@@ -652,13 +670,14 @@ fn rematch(w: &dyn super::World, windows: &[WindowPlan], k: usize) -> Result<Opt
                 _ if i >= k => win.saved_index,
                 WindowFate::There { index } => index,
                 WindowFate::Add { index, .. } if win.panes.iter().any(|pn| !matches!(pn.fate, PaneFate::Fail(_))) => index,
-                WindowFate::Add { .. } => return None,
+                WindowFate::Add { .. } | WindowFate::Split { .. } => return None,
             };
             let fields = SavedWindow {
                 index,
                 name: win.name.clone(),
                 auto_name: win.auto_name,
                 layout: String::new(),
+                ids: if i >= k { claude_ids(&win.panes) } else { Vec::new() },
                 panes: Vec::new(),
             };
             Some((i, fields))
@@ -679,7 +698,7 @@ type Rematched = (Vec<WindowFate>, Vec<LayoutPane>);
 fn learned(was: &WindowFate, now: &WindowFate) -> bool {
     let added = |f: &WindowFate| match *f {
         WindowFate::Add { index, new_session, .. } => Some((index, new_session)),
-        WindowFate::There { .. } => None,
+        WindowFate::There { .. } | WindowFate::Split { .. } => None,
     };
     added(was) != added(now)
 }
@@ -1067,6 +1086,9 @@ pub(super) enum WindowFate {
         held_by: Option<Holder>,
         new_session: bool,
     },
+    /// Its Claudes run in more than one live window, at `at`: not made, and its panes say so
+    /// (#2453).
+    Split { at: Vec<u32> },
 }
 
 /// The window that holds the index a saved window wants: its name, and whether it is a window of
@@ -1108,8 +1130,13 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
 }
 
 /// The fate of each of one session's saved windows against the live panes, in the save's order.
-/// A window named by hand matches by its name wherever it is; one tmux names (`auto_name`) by
-/// its index. A live window matches one saved window at most, a name match first.
+/// A window named by hand matches by its name wherever it is. One tmux names (`auto_name`) whose
+/// panes ran Claude Code matches the live window that runs one of their sessions
+/// ([`LayoutPane::claude_session`]) wherever it is (#2453), and with two it is
+/// [`WindowFate::Split`]. With none, its claudes exited: it is the live window at its index when
+/// no claude runs in that one, and else it is added. One tmux names with no Claude session matches
+/// by its index. A live window matches one saved window at most: a name first, then a session,
+/// then an index.
 fn session_fates(session: &str, saved: &[SavedWindow], live: &[LayoutPane]) -> Result<Vec<WindowFate>, String> {
     // the session's live windows, index to name; the planned ones join them
     let mut held: BTreeMap<u32, Holder> = BTreeMap::new();
@@ -1135,15 +1162,49 @@ fn session_fates(session: &str, saved: &[SavedWindow], live: &[LayoutPane]) -> R
             Some(i)
         })
         .collect();
+    // then a window tmux names by its Claudes: the live windows not taken that run one of them
+    let by_ids: Vec<Option<Vec<u32>>> = saved
+        .iter()
+        .zip(&by_name)
+        .map(|(w, name)| {
+            (name.is_none() && w.auto_name && !w.ids.is_empty()).then(|| {
+                let at: BTreeSet<u32> = live
+                    .iter()
+                    .filter(|p| p.session == session && !taken.contains(&p.window))
+                    .filter(|p| p.claude_session.as_ref().is_some_and(|s| w.ids.contains(s)))
+                    .map(|p| p.window)
+                    .collect();
+                let at: Vec<u32> = at.into_iter().collect();
+                if let [index] = at[..] {
+                    taken.insert(index);
+                }
+                at
+            })
+        })
+        .collect();
+    let runs_claude = |index: u32| {
+        live.iter()
+            .any(|p| p.session == session && p.window == index && p.claude_session.is_some())
+    };
     let mut fates = Vec::new();
     for (k, w) in saved.iter().enumerate() {
-        let fate = match by_name[k] {
-            Some(index) => WindowFate::There { index },
-            None if w.auto_name && live_index.contains(&w.index) && !taken.contains(&w.index) => {
+        let fate = match (by_name[k], &by_ids[k]) {
+            (Some(index), _) => WindowFate::There { index },
+            (None, Some(at)) => match at[..] {
+                [index] => WindowFate::There { index },
+                // its claudes exited: the live window at its index, when no claude runs there
+                [] if live_index.contains(&w.index) && !taken.contains(&w.index) && !runs_claude(w.index) => {
+                    taken.insert(w.index);
+                    WindowFate::There { index: w.index }
+                }
+                [] => add(&mut held, w, !session_live && k == 0)?,
+                _ => WindowFate::Split { at: at.clone() },
+            },
+            (None, None) if w.auto_name && live_index.contains(&w.index) && !taken.contains(&w.index) => {
                 taken.insert(w.index);
                 WindowFate::There { index: w.index }
             }
-            None => add(&mut held, w, !session_live && k == 0)?,
+            (None, None) => add(&mut held, w, !session_live && k == 0)?,
         };
         fates.push(fate);
     }
@@ -1155,22 +1216,37 @@ struct SavedWindow {
     name: String,
     auto_name: bool,
     layout: String,
+    /// The sessions its Claude panes ran ([`claude_ids`]).
+    ids: Vec<String>,
     panes: Vec<PanePlan>,
+}
+
+/// The session ids the Claude panes of `panes` ran, as the save holds them.
+fn claude_ids(panes: &[PanePlan]) -> Vec<String> {
+    panes
+        .iter()
+        .filter_map(|p| match &p.run {
+            Run::Claude { id: Some(id), .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn saved_window(session: &str, w: &Value) -> Result<SavedWindow, String> {
     let bad = || format!("a window of session {} in the save is not a saved window", flag_word(session));
+    let panes = w["panes"]
+        .as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|p| saved_pane(p).ok_or_else(bad))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(SavedWindow {
         index: w["index"].as_u64().and_then(|i| u32::try_from(i).ok()).ok_or_else(bad)?,
         name: w["name"].as_str().ok_or_else(bad)?.to_string(),
         auto_name: w["auto_name"].as_bool().ok_or_else(bad)?,
         layout: w["layout"].as_str().ok_or_else(bad)?.to_string(),
-        panes: w["panes"]
-            .as_array()
-            .ok_or_else(bad)?
-            .iter()
-            .map(|p| saved_pane(p).ok_or_else(bad))
-            .collect::<Result<Vec<_>, _>>()?,
+        ids: claude_ids(&panes),
+        panes,
     })
 }
 
@@ -1344,6 +1420,86 @@ mod tests {
 
     const ID2: &str = "1c2d3e4f-0000-4000-8000-000000000002";
     const ID3: &str = "2d3e4f50-0000-4000-8000-000000000003";
+
+    /// A saved window at `index` that tmux names, a Claude pane for each of `ids`.
+    fn ran(index: u32, ids: &[&str]) -> Value {
+        let panes: Vec<Value> = (0..)
+            .zip(ids)
+            .map(|(i, id)| pane_json(i, Some("/a"), "", claude_run(Some(id), None, Some("/a"))))
+            .collect();
+        json!({ "index": index, "name": "2.1.318", "auto_name": true, "layout": "lay", "panes": panes })
+    }
+
+    /// A live pane of session s's window `w` whose claude runs `id`.
+    fn runs(w: u32, id: &str) -> LayoutPane {
+        LayoutPane {
+            claude_session: Some(id.into()),
+            ..live("s", w, "2.1.318", true)
+        }
+    }
+
+    /// #2453: with renumber-windows on, closing window 1 moved window 2 down to 1. The live window
+    /// 1 runs saved window 2's claude, so it is that window, and saved window 1 is added.
+    #[test]
+    fn an_automatic_window_is_matched_by_its_claudes_wherever_it_moved() {
+        let s = save(json!([{ "name": "s", "windows": [ran(0, &[ID]), ran(1, &[ID2]), ran(2, &[ID3])] }]));
+        assert_eq!(
+            fates(&s, &[runs(0, ID), runs(1, ID3)]),
+            [
+                ("s".into(), 0, WindowFate::There { index: 0 }),
+                ("s".into(), 1, add(2, Some(("2.1.318", false)), false)),
+                ("s".into(), 2, WindowFate::There { index: 1 })
+            ]
+        );
+    }
+
+    /// #2453: a live window that runs one of a saved window's two claudes is that window. One
+    /// named by hand still matches by its name, and one with no claude by its index.
+    #[test]
+    fn one_claude_of_its_window_is_enough_and_a_window_with_none_matches_by_index() {
+        let s = save(json!([{ "name": "s", "windows": [ran(0, &[ID, ID2]), win(1, "zsh", true), win(2, "api", false)] }]));
+        let l = [runs(3, ID2), live("s", 1, "zsh", true), live("s", 5, "api", false)];
+        assert_eq!(
+            fates(&s, &l),
+            [
+                ("s".into(), 0, WindowFate::There { index: 3 }),
+                ("s".into(), 1, WindowFate::There { index: 1 }),
+                ("s".into(), 2, WindowFate::There { index: 5 })
+            ]
+        );
+    }
+
+    /// #2453: a saved window whose claude runs nowhere exited in the live window at its index, when
+    /// no claude runs there: it is that window, and its pane says the claude is missing. When
+    /// another claude runs there, a window that moved down, it is added.
+    #[test]
+    fn a_window_whose_claude_exited_is_the_one_at_its_index_unless_another_claude_runs_there() {
+        let s = save(json!([{ "name": "s", "windows": [ran(1, &[ID])] }]));
+        assert_eq!(
+            fates(&s, &[live("s", 0, "zsh", true), live("s", 1, "zsh", true)]),
+            [("s".into(), 1, WindowFate::There { index: 1 })]
+        );
+        assert_eq!(
+            fates(&s, &[live("s", 0, "zsh", true), runs(1, ID2)]),
+            [("s".into(), 1, add(2, Some(("2.1.318", false)), false))]
+        );
+    }
+
+    /// #2453: a saved window whose two claudes run in two live windows is neither: it is not made,
+    /// and each of its panes says why.
+    #[test]
+    fn a_window_whose_claudes_run_in_two_windows_is_said_and_not_made() {
+        let s = save(json!([{ "name": "s", "windows": [ran(0, &[ID, ID2])] }]));
+        let l = [runs(1, ID), runs(2, ID2)];
+        assert_eq!(fates(&s, &l), [("s".into(), 0, WindowFate::Split { at: vec![1, 2] })]);
+        let (_t, w, _) = rig("split", &[]);
+        *w.panes.borrow_mut() = Some(l.to_vec());
+        put(&w, json!([{ "name": "s", "windows": [ran(0, &[ID, ID2])] }]));
+        let why = "its claudes run in windows 1 and 2 of the session, so which one it is cannot be told";
+        let p = plan(&w, "latest").unwrap();
+        assert!(p.windows[0].panes.iter().all(|pn| pn.fate == PaneFate::Fail(why.into())), "{p:?}");
+        assert!(plan_lines(&p).contains(&format!("s:0.1  fail: {why}")), "{}", plan_lines(&p));
+    }
 
     /// Folders `a` and `b`, an account `acct` holding the transcripts of `ids` started in `b`,
     /// and a world whose HOME is the folder.
@@ -2012,6 +2168,42 @@ mod tests {
             &w,
             json!([{ "name": "s", "windows": [
             { "index": 1, "name": "w1", "auto_name": true, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.as_str(), code),
+            (
+                "s:1.0  already there\nrestored 0 of 1 panes, 1 already there or running, 0 failed\n",
+                0
+            )
+        );
+        assert_eq!(new_windows(&w), ["=s:1"]);
+    }
+
+    /// #2453: the read after a refused `new-window` matches a window tmux names by its Claude too.
+    /// Another client makes a shell at 1 and the saved window's claude runs at 2, so the saved
+    /// window is the one at 2, not the shell at its index.
+    #[test]
+    fn a_window_matched_again_after_a_refusal_is_matched_by_its_claude() {
+        let (_t, w, r) = rig("newwinclaude", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "x", true)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:1".into(), "create window failed: index 1 in use".into()));
+        let theirs = LayoutPane {
+            claude_session: Some(ID.into()),
+            ..live("s", 2, "2.1.318", true)
+        };
+        w.panes_after.borrow_mut().push((
+            "new-window -d -t =s:1".into(),
+            vec![live("s", 0, "x", true), live("s", 1, "bash", true), theirs],
+        ));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+            { "index": 1, "name": "w1", "auto_name": true, "layout": LAY0, "panes": [
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] } ] }]),
         );
         let (report, code) = restore(&w, "latest").unwrap();
         assert_eq!(
