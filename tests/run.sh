@@ -9881,6 +9881,71 @@ unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
 
+echo "== layout: an unreachable tmux is told by its kind, not by its words (#2374) =="
+# layout plan's first read asks whether a server runs. When no tmux ran, as for a blank
+# COCKPIT_TMUX, the refusal is "tmux is not reachable" alone. When a tmux ran and failed, its own
+# words follow that, even words that start the same way: the kind travels as a type, so tmux's
+# text cannot pass for ours. The stub tmux prints such words and exits 1.
+URD=$(mktmpd)
+printf '#!/bin/sh\necho "tmux is not reachable here" >&2\nexit 1\n' > "$URD/tmux"
+chmod +x "$URD/tmux"
+ur_plan() { env -u TMUX -u TMUX_PANE HOME="$URD" XDG_STATE_HOME="$URD/state" COCKPIT_TMUX="$1" \
+    "$COCKPIT_TUI_BIN" layout plan latest 2>&1; }
+is "#2374: a tmux whose own words start as ours is still named unreachable, with its words" \
+   "1" "$(ur_plan "$URD/tmux" | grep -c 'tmux is not reachable: tmux is not reachable here$')"
+is "#2374: with no tmux run, as for a blank COCKPIT_TMUX, the refusal is tmux is not reachable alone" \
+   "1|0" "$(ur_plan "" | grep -c ': tmux is not reachable$')|$(ur_plan "" | grep -c 'reachable:')"
+# #2374: each match on TmuxError takes Unreachable where it took the words "tmux is not reachable".
+# state sweep, whose window list finds no tmux, walks nothing and exits 3, saying nothing. A
+# poller whose tmux stops being there, as a stub that removes itself, is Unreachable from then
+# on. Removed after an interval read, the tick's list-panes takes the E_PANES branch, and the
+# poller leaves at once, reading the interval no more. Removed after a list-panes, the next tick's
+# interval read ends the poller, as a refusal does, with no retry. The poller runs on a private
+# server, its interval 1 s, its stderr kept.
+ur_out=$(env -u TMUX -u TMUX_PANE HOME="$URD" XDG_STATE_HOME="$URD/state" COCKPIT_TMUX="" \
+    "$COCKPIT_TUI_BIN" state sweep 2>&1; echo "rc=$?")
+is "#2374: state sweep with no tmux run walks nothing and exits 3, saying nothing" "rc=3" "$ur_out"
+if need_tmux "#2374: a poller whose tmux goes"; then :; else
+URS="cockpit-ur-$$"; SOCKS="$SOCKS $URS"
+mkdir -p "$URD/state" "$URD/w"
+fresh_server -L "$URS" -f /dev/null -- -d -s u -x 80 -y 24 -c "$URD/w" 'exec sleep 300'
+"$TMUX_REAL" -L "$URS" set-option -g @cockpit_bg_poll 1 >/dev/null 2>&1
+ur_poll() {                   # <case pattern>: a poller whose tmux removes itself after a call the
+    # pattern matches, once drop exists; sets UR_GONE, its stderr in $URD/poll.err
+    printf '#!/bin/sh\n%s -L %s "$@"; rc=$?\ncase " $* " in %s) [ ! -e %s ] || rm -f "$0" ;; esac\nexit $rc\n' \
+        "$(tq "$TMUX_REAL")" "$URS" "$1" "$(tq "$URD/drop")" > "$URD/gone-tmux"
+    chmod +x "$URD/gone-tmux"; rm -f "$URD/drop"
+    "$TMUX_REAL" -L "$URS" set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err >/dev/null 2>&1
+    env -u TMUX -u TMUX_PANE HOME="$URD" XDG_STATE_HOME="$URD/state" COCKPIT_TMUX="$URD/gone-tmux" \
+        "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>"$URD/poll.err" &
+    local p=$! ps i; ps=$(pid_start "$p")
+    for ((i = 0; i < 50; i++)); do
+        [ "$("$TMUX_REAL" -L "$URS" show-option -gqv @cockpit_poll_pid 2>/dev/null)" = "$p" ] && break
+        sleep 0.1
+    done
+    : > "$URD/drop"
+    UR_GONE=live
+    for ((i = 0; i < 60; i++)); do
+        kill -0 "$p" 2>/dev/null || { UR_GONE=gone; break; }
+        sleep 0.1
+    done
+    [ "$UR_GONE" = gone ] || pid_sig KILL "$p" "$ps" >/dev/null
+    wait "$p" 2>/dev/null
+}
+ur_poll '*@cockpit_layout_interval*'
+is "#2374: a poller whose tmux goes after an interval read takes E_PANES at its list-panes and reads the interval no more" \
+   "gone|1|0" \
+   "$UR_GONE|$(grep -c 'cannot list the panes: tmux is not reachable$' "$URD/poll.err")|$(grep -c 'cannot read the interval' "$URD/poll.err")"
+ur_poll '*" list-panes "*'
+is "#2374: a poller whose tmux goes after a list-panes leaves at its next interval read, with no retry" \
+   "gone|1" "$UR_GONE|$(grep -c 'cannot read the interval: tmux is not reachable$' "$URD/poll.err")"
+"$TMUX_REAL" -L "$URS" kill-server >/dev/null 2>&1
+unset URS UR_GONE
+unset -f ur_poll
+fi
+unset URD
+unset -f ur_plan
+
 echo "== layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169) =="
 # tmux names a pane by its foreground job, so a script that runs claude names its pane sh, its
 # interpreter. The save takes the first agent in the pane's tree, and when that one is Claude Code
@@ -11915,7 +11980,8 @@ lr_seen=$(for lr_p in "$LRA" "$LRB" "$LRC" "$LRS"; do
 is "no tab, border, label or board row shows the pane_title a program set" "0" \
     "$(printf '%s\n' "$lr_seen" | grep -c zz2116)"
 # A session name or a folder's name of 0: #{?} reads a bare 0 as false, so the rule tests for an
-# empty value. The tab and the board give one name: the board reads the tab's format, field 17.
+# empty value. The tab and the board give one name: the board reads the tab's format,
+# Field::AgentName.
 lr set-option -p -t "$LRA" @cockpit_title 0 >/dev/null 2>&1
 is "an agent whose session name is 0 shows 0 on its tab and the board, one name for both" \
     "0|0" "$(lr_tab "$LRA")|$(lr_json "$LRA")"
@@ -25371,7 +25437,8 @@ echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817)
 # at once, and the window waits at its Enter prompt, where Ctrl-C closes it. With ALSOUT.slow there
 # too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
 # stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
-# `accounts added`, the verb `accounts login` replaced, is a usage error.
+# `accounts added`, the verb `accounts login` replaced, is a usage error. With ALSOUT.yes there,
+# auth status says the folder is logged in, once ALSOUT.hold is gone, or in 20 s.
 if need_tmux "Add account's login window"; then :; else
 ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
 alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
@@ -25379,6 +25446,11 @@ mkdir -p "$alsh/.claude"
 printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.slow" ]; then' \
     '    echo asked > "$ALSOUT.asked"; sleep 20; exit 3' \
+    'fi' \
+    'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.yes" ]; then' \
+    '    echo asked > "$ALSOUT.asked"; n=0' \
+    '    while [ -e "$ALSOUT.hold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    '    echo "{\"loggedIn\":true}"; exit 0' \
     'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
     'if [ -e "$ALSOUT.quick" ]; then echo up > "$ALSOUT.up"; exit 0; fi' \
@@ -25462,7 +25534,8 @@ esac
 rm -f "$alsd/out.quick" "$alsd/out.slow"
 # A hangup with a terminal still there to write to and read from: here the board's stdout is a
 # file and its stdin a FIFO this shell holds open, so a read of it would wait. The board ends the
-# login, runs the steps, which remove the folder, and ends with no Enter wait.
+# login, runs the steps, which remove the folder, and ends with no Enter wait: by then its stdin
+# is /dev/null, whose read gives end of file at once.
 rm -rf "$alsh/.claude-2"
 mkdir -m 700 "$alsh/.claude-2"
 alsm=$(stat -c '%d:%i' "$alsh/.claude-2")
@@ -25484,6 +25557,37 @@ exec {alsfd}>&-
 is "accounts added, the verb accounts login replaced, is a usage error (#1817)" 2 \
     "$(HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" "$COCKPIT_TUI_BIN" accounts added \
         "$alsh/.claude-3" 1:2 </dev/null >/dev/null 2>&1; echo $?)"
+# A login that finished, then a closed window: the login waits, the window is closed, and auth
+# status says the folder is logged in. Its terminal is gone, and the board's steps still run to
+# their end: the hooks go in, through the stand-in install.sh that TMUX_COCKPIT_DIR names, and the
+# folder stays.
+rm -rf "$alsh/.claude-2"
+mkdir -p "$alsd/plug"
+printf '%s\n' '#!/bin/sh' 'printf "%s|%s\n" "$*" "$CLAUDE_CONFIG_DIR" > "$ALSOUT.hooks"' \
+    > "$alsd/plug/install.sh"
+chmod +x "$alsd/plug/install.sh"
+: > "$alsd/out.yes"
+"$TMUX_REAL" -L "$ALS" set-environment -g TMUX_COCKPIT_DIR "$alsd/plug" >/dev/null 2>&1
+als_add
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+until_file "$alsd/out.hooks" '?*'
+is "a login that finished before its window closed gets its hooks, and its folder stays (#1817)" \
+    "--hooks|$alsh/.claude-2|kept" \
+    "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+# The window closed later, while the board waits for auth status, which ALSOUT.hold keeps from
+# answering until the window is gone: the steps run to their end all the same.
+rm -rf "$alsh/.claude-2"
+rm -f "$alsd/out.hooks" "$alsd/out.asked"
+: > "$alsd/out.quick"; : > "$alsd/out.hold"
+als_add
+until_file "$alsd/out.asked" asked
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.hold"
+until_file "$alsd/out.hooks" '?*'
+is "a window closed while auth status is asked still gets the hooks in, and the folder stays (#1817)" \
+    "--hooks|$alsh/.claude-2|kept" \
+    "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+"$TMUX_REAL" -L "$ALS" set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
 unset -f als_add als_gone als_win als_ended
