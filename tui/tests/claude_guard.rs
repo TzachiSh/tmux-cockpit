@@ -1483,7 +1483,7 @@ const STARTS_GH: &str = "#!/bin/sh\ngh pr list 2>/dev/null\nexit 0\n";
 /// The runner's line for a binary that started `program`, without its level.
 fn started_line(program: &str, exe: &Path) -> String {
     format!(
-        "a test started {program}, not its rig's own stub (docs/tui.md) binary={}",
+        "a test started {program}, not its rig's own stub (docs/contributing/testing.md) binary={}",
         exe.display()
     )
 }
@@ -1657,7 +1657,7 @@ fn a_socket_the_binary_leaves_is_said_and_its_folder_kept() {
     let r = Rig::new("leftsock");
     let exe = r.binary(TEST, LEAVES);
     let started = format!(
-        "a test started claude, not its rig's own stub (docs/tui.md) binary={}",
+        "a test started claude, not its rig's own stub (docs/contributing/testing.md) binary={}",
         exe.display()
     );
     let rows: [(&str, &[&str], i32, usize); 3] = [

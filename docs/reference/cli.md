@@ -187,8 +187,8 @@ or the panel with no terminal), `2` usage error (unknown verb, bad pane id, a ba
 silently: a missing or unusable binary and a non-zero exit each end in one message. `3` and `4`
 mean what each verb says: `pane <name>`, `accounts pick` and `diffstat` in the table above,
 `label` in [The info screen](../board.md#the-info-screen), `state` and `state sweep` in
-[tui.md](../tui.md), `sessions` and `layout restore` in [layouts.md](../layouts.md), and `hook` in
-[states.md](states.md).
+[tui-code.md](../contributing/tui-code.md#the-state-verb), `sessions` and `layout restore` in
+[layouts.md](../layouts.md), and `hook` in [states.md](states.md).
 `layouts` exits 3 when its action cannot be written.
 
 A verb that prints through `out` (every printing verb but those that write stdout themselves: pick,

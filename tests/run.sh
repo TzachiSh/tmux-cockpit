@@ -22040,8 +22040,8 @@ echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
 # every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md,
 # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
-# docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md and docs/accounts.md
-# is one some code answers to.
+# docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
+# docs/contributing/panel-evals.md and docs/contributing/tui-code.md is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
@@ -22052,9 +22052,10 @@ if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
     || [ ! -f "$DIR/docs/reference/options.md" ] || [ ! -f "$DIR/docs/reference/cli.md" ] \
     || [ ! -f "$DIR/docs/install.md" ] || [ ! -f "$DIR/docs/reference/states.md" ] \
     || [ ! -f "$DIR/docs/troubleshooting.md" ] || [ ! -f "$DIR/docs/how-it-works.md" ] \
-    || [ ! -f "$DIR/docs/accounts.md" ]; then
-    bad "the eleven docs pages exist" \
-        "eleven files" "missing"
+    || [ ! -f "$DIR/docs/accounts.md" ] || [ ! -f "$DIR/docs/contributing/panel-evals.md" ] \
+    || [ ! -f "$DIR/docs/contributing/tui-code.md" ]; then
+    bad "the thirteen docs pages exist" \
+        "thirteen files" "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -22066,8 +22067,9 @@ else
         "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
         "$DIR/docs/reference/options.md" "$DIR/docs/reference/cli.md" "$DIR/docs/install.md" \
         "$DIR/docs/troubleshooting.md" "$DIR/docs/how-it-works.md" \
-        "$DIR/docs/reference/states.md" "$DIR/docs/accounts.md" | sort -u)"
-    is "the eleven docs pages: option and env names real or frozen" \
+        "$DIR/docs/reference/states.md" "$DIR/docs/accounts.md" \
+        "$DIR/docs/contributing/panel-evals.md" "$DIR/docs/contributing/tui-code.md" | sort -u)"
+    is "the thirteen docs pages: option and env names real or frozen" \
        "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
@@ -41341,7 +41343,7 @@ rg_started() {                # <own/gh>: how often that counter was started
     if [ -f "$RG/$1.started" ]; then awk 'END { print NR }' "$RG/$1.started"; else echo 0; fi; }
 rg_msg() { local r; r=$(rg_rec "$1"); printf '%s' "${r%% binary=*}"; }   # <n>: its message
 rg_field() { local r; r=$(rg_rec "$1"); printf '%s' "${r##* "$2"=}"; }   # <n> <key>, last
-RG_STARTED="not its rig's own stub (docs/tui.md)"
+RG_STARTED="not its rig's own stub (docs/contributing/testing.md)"
 
 RG_GH=$(rg_bin gh 'gh pr list 2>/dev/null; exit 0')
 rg_s=$(rg_run 1 "$RG_GH")

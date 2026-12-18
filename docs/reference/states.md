@@ -124,11 +124,6 @@ A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn. Nothing hands it
 over earlier, `prefix r` included.
 
-`@panestate` stays `running` after Esc for the same reason (#1332). The board,
-`--json` and `--rows` show such a pane idle once its transcript's newest turn row is
-the interrupt marker, without writing to tmux. Needs-input, error and done stay the
-hooks', and a pane bound to a job keeps the poller's state (#1330 A3, docs/tui.md).
-
 Esc on a permission prompt fires no `Stop` either, and the idle `off` is
 refused on `needs-input`, so the ▲ stayed until the next prompt. With the
 Claude mod, that turn's end clears an ask whose key is the main thread's. An
@@ -145,8 +140,9 @@ that stalls is a silent no-op within a bounded read, the same contract
 `agent-state` holds for hooks.
 
 It also records the 5-hour and weekly allowance from the payload's `rate_limits`
-in `@panestate_rl`, which the board draws on the tile (docs/tui.md, `allow`,
-#1600). The value is `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`: the
+in `@panestate_rl`, which the board draws on the tile
+(docs/contributing/tui-code.md, `allow`, #1600). The value is
+`<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`: the
 minute it was read, then each window's used share in whole percent rounded up, from
 0 to 100, and its `resets_at`, all times in epoch seconds. A window the payload lacks is `-_-`.
 Claude Code sends `rate_limits` only after the session's first answer, and only on some
@@ -276,6 +272,136 @@ cannot tell a paused Stop from a finished one: it leaves the `◆` too, with `th
 cannot be read` (#315), and `: no timeout on PATH` after it in that last case (#2154). A message
 on the status line says it once per new reason, and the next Stop that reads the diff unsets the
 option (#960). Nothing is written while the reason stays the same.
+
+## States
+
+Exact text. All lower case, no exclamation marks. The `cockpit:` prefix appears
+only on `display-message` output, never inside the board, where the frame
+already says who is talking.
+
+**An agent with no state yet:** a pane the board counts as an agent (its
+command, a version-shaped name, its process tree) that no hook has marked and
+whose transcript says nothing draws `○ idle`, with no age, since unknown is never
+drawn as done or running.
+
+**An agent Esc stopped:** `@panestate` says running, since Esc fires
+no hook, but the transcript's newest turn row is the interrupt marker, a user
+row whose text starts `[Request interrupted by user`.
+The board draws it `○ idle` as well, and `--json` and `--rows` say the same, without
+writing to tmux. A newer prompt, assistant row, tool_result or `<task-notification>` in the
+transcript makes it running again, and so does a message from another Claude
+session. A caveat, an attachment, a system row, a local command or shell mode
+does not. Enter after an interrupt sets `running` before Claude Code writes the
+prompt row, so the pane reads idle until that row lands: at most the transcript's
+write lag plus the board's 1 s tick.
+Needs-input, error and done stay the hooks', and a pane bound to a background job keeps
+the poller's state.
+
+**No agent panes:** the header says ` board · 0 agents`, and under it this card
+sits centred. On a narrow board it wraps, never cuts.
+
+```
+╭ board ─────────────────────────────────────────────────────╮
+│                                                            │
+│ no agent panes                                             │
+│                                                            │
+│ cockpit tracks a pane once an agent runs in it.            │
+│ start an agent in any pane and it shows up here.           │
+│                                                            │
+╰ q close ───────────────────────────────────────────────────╯
+```
+
+**tmux not answering**, in two stages, never an instant blank screen. A read
+that fails, or none arriving for 3 s, keeps the last-known tiles and the header
+carries `· stale 34s`, counted from the last good read. A tmux call that does
+not answer in 2 s (`TMUX_WAIT`) is killed and fails its read, so a tmux
+that is hung when a read starts fails it at 2 s, and the reader is free for the
+next one. The tile previews, which the same worker reads right after the panes,
+wait the same 2 s: a preview call past it is killed, its tiles show a
+failed capture for that read, and the worker is free for the next one. After
+30 s or three consecutive failures this card covers the grid. `^L` asks again.
+It names the tmux call the newest read failed on: `tmux did not answer
+list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
+<tmux's words>` when tmux refused it or could not be reached. While a read hangs
+and none has failed since the last good one, it says `tmux is not answering`:
+
+```
+╭ board · stale 34s ─────────────────────────────────────────╮
+│                                                            │
+│ tmux did not answer list-panes in 2 s                      │
+│                                                            │
+│ last good read 34s ago · the server may have exited.       │
+│ the tiles below are from that read.                        │
+│                                                            │
+╰ ^L retry   q close ────────────────────────────────────────╯
+```
+
+When no read has worked since the board opened, there is no age and no tile
+to vouch for. The card comes as soon as the first read fails, at 2 s for a hung
+tmux, or after 3 s if the read hangs elsewhere, and says only that, after the
+same cause:
+
+```
+╭ board ─────────────────────────────────────────────────────╮
+│                                                            │
+│ tmux list-panes failed: error connecting to <socket> (No   │
+│ such file or directory) · no read has worked yet.          │
+│                                                            │
+╰ ^L retry   q close ────────────────────────────────────────╯
+```
+
+**Run outside tmux** (`$TMUX` unset and no `COCKPIT_TMUX`): no TUI at all, one
+line on stderr, exit 1. A usage error must not raise a full-screen app you then
+have to work out how to leave.
+
+```
+cockpit-tui: no tmux server — run this from inside tmux, or set COCKPIT_TMUX
+```
+
+**Loading:** a frame is drawn *before* the first fetch, so the popup is never a
+black rectangle while `claude agents --json` takes its measured 380 ms.
+
+```
+╭ board ─────────────────────────────────────────────────────╮
+│                                                            │
+│ reading the fleet …                                        │
+│                                                            │
+╰ q close ───────────────────────────────────────────────────╯
+```
+
+**No transcript for a pane:** the tile still renders, the preview is the
+fallback. `doing` reads `—`, `said` is omitted rather than printed empty. Never
+the word "unknown".
+
+**A transcript that cannot be read:** `doing` reads `transcript unreadable`,
+once, for that tile only, and the errno goes to the log. One unreadable file
+must never take the screen.
+
+**Under the floor:** below 40 usable columns the board refuses to draw the
+tiles. Better than a row that lies about which agent it names. It draws the
+panel's floor card instead:
+
+```
+╭ board ─────────────────────╮
+│ make the window larger or  │
+│ rotate                     │
+│ esc or q closes            │
+╰────────────────────────────╯
+```
+
+Under 8 rows, where the width is fine, the card says `too short · make the
+window larger or rotate`. Under the card only `q`, `esc` and `^L` act. Any
+other key is dropped, since nobody can see what it would do.
+
+**`a` on a tile that is not waiting on you:** one line in the footer row for
+2 s, replacing the key hints.
+
+```
+ work:2 is not waiting on you — ↵ jumps there, /btw asks it while it works
+```
+
+**No binary, or a non-zero exit:** one `display-message`, exit 0, never a broken
+popup. `prefix r` opens the same board.
 
 ## Deliberately unwired
 
@@ -613,8 +739,8 @@ A worker's hook exits 0 unless `review-gate` cannot load its libs ([Hooks](#hook
 `wake` plugin in its worker, with no tmux call: out of a pane the hook reads no option.
 `SessionStart` and `UserPromptSubmit` run it through `agent-state session` (#2112), and `Stop`
 through `sub-reconcile`. The plugin pokes each poller's FIFO in `tmux-cockpit/wake/` under the
-worker's state folder (docs/tui.md, "The poller's wake"), so the poller reads the job at once and
-not at its next tick.
+worker's state folder (docs/contributing/tui-code.md, "The poller's wake"), so the poller reads
+the job at once and not at its next tick.
 
 - Every claude runs the hook, in tmux or not: one cockpit-tui process at each `SessionStart`,
   `UserPromptSubmit` and `CwdChanged`, as at each `Stop`. A poke writes only to a FIFO a

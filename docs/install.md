@@ -252,7 +252,7 @@ test may pass all the same, so the runner fails the binary once it has ended,
 with one line that names it and one line for each start:
 
 ```
-claude-guard: error: a test started claude, not its rig's own stub (docs/tui.md) binary=<the test binary>
+claude-guard: error: a test started claude, not its rig's own stub (docs/contributing/testing.md) binary=<the test binary>
 claude-guard: error: refused to start claude for a test ppid=<pid> cwd=<dir> argv=claude [agents] [--json]
 ```
 

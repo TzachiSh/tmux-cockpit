@@ -1,8 +1,8 @@
 //! Our backend over ratatui-crossterm's. It works around 0.1.2 misplacing cells after a VS16 emoji
 //! (ratatui#2721), and its cursor show writes its own failure, so ratatui-core's `Terminal` drop
 //! never prints one (#2176). Once a newer crate ships, `draw` goes back to forwarding, and the
-//! backend, `init` and `restore` stay. See docs/tui.md, "Contracts". [`secret_line`] reads a
-//! secret from a terminal with echo off (#1817).
+//! backend, `init` and `restore` stay. See docs/contributing/tui-code.md, "The VS16 backend
+//! shim". [`secret_line`] reads a secret from a terminal with echo off (#1817).
 use crossterm::cursor::Show;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};

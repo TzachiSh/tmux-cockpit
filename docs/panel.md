@@ -119,7 +119,10 @@ and says `sent N chars to the clipboard`. Inside tmux that needs
 `set -g set-clipboard on`. The default, `external`, drops it.
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
-rig, the picker, the states and the engineering rules are in [docs/tui.md](tui.md).
+rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker in
+[docs/tui.md](tui.md), the engineering rules in
+[docs/contributing/tui-code.md](contributing/tui-code.md), the board's states in
+[docs/reference/states.md](reference/states.md#states).
 
 ## On a tablet
 
@@ -188,7 +191,7 @@ is.
 - **The call.** `request::Profile::read_only(repo, research = true)`: Read,
   Grep, Glob, WebSearch, WebFetch and skills, with no hooks and the secret
   paths denied, and no read outside the repo (see the hard rule "Actions are printed, never
-  executed" in [docs/tui.md](tui.md#the-hard-rules)).
+  executed" in [docs/contributing/tui-code.md](contributing/tui-code.md#the-hard-rules)).
   The repo is the nearest folder above the file with a `.git`, found by
   looking, never by running git, else the file's folder. It is never home, a folder
   above it, or `/`, so a file whose folder is one of them is "not in a project

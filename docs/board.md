@@ -36,8 +36,10 @@ draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
 turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
-Options, the other screens, the states and the engineering rules:
-[docs/tui.md](tui.md).
+Options: [docs/reference/options.md](reference/options.md). The other screens:
+[docs/tui.md](tui.md). The engineering rules:
+[docs/contributing/tui-code.md](contributing/tui-code.md).
+The board's states: [docs/reference/states.md](reference/states.md#states).
 
 ## The board
 
@@ -502,12 +504,12 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other. The footer says which. Phase 1 jumps on a `▲` and notes it on the rest. Phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
-| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running: move it to the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`: through the account mod when its claude has it loaded, else by a restart in the same pane (#1817). A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else: there the key leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. There it leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
 | `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
-| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it |
+| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen open, `q` and `esc` close only that screen, and `^C` still closes the board |
 
 `h`/`l` fold in the list and move a column in the tiles: tree-view convention
 in one, grid convention in the other. The help and the footer are generated
@@ -735,7 +737,7 @@ as an overlay over the selected pane and `esc` returns to the board. The board
 no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 `info` arm: an `info` line from an old binary is an unknown verb. The module is `info` (the
 screen) and `data::info` (the facts). Both are in the module table, in
-[docs/tui.md, "Modules"](tui.md#modules).
+[docs/contributing/tui-code.md, "Modules"](contributing/tui-code.md#modules).
 
 It shows, in this order: `pane`, `cwd`,
 `dir` (`@cockpit_dir`, and `missing` when the directory is gone), a second
@@ -766,9 +768,9 @@ keys.
 
 **`cockpit-tui info --json %N`** (#452) prints one line,
 `{"dir":"<path>","source":"<source>"}`: the work dir by the board's rule (`dir` in
-[data::Pane](tui.md#datapane)) and its source as `workdir --source` prints it (#1355),
-for scripts. The screen's root, base and review dir follow that work dir (#500), as `prefix r`
-does since it asks `workdir` for its tree (#470). For an agent's pane, the screen and
+[data::Pane](contributing/tui-code.md#datapane)) and its source as `workdir --source` prints
+it (#1355), for scripts. The screen's root, base and review dir follow that work dir (#500),
+as `prefix r` does since it asks `workdir` for its tree (#470). For an agent's pane, the screen and
 `info --json` name the folder and source `workdir --source` prints, off the board's own
 row and candidates, never a `claude agents` lookup (#1355). `workdir` exits 1 where
 that folder is not on disk, and the screen still shows it. For a pane the board does
@@ -951,8 +953,8 @@ each answers, so while tmux does not answer them each use adds up to 2 s.
 fetch starts. One scan per distinct folder however many panes share it, at most
 8 per read and one per folder across reads, and the gitsafe flags. The tree the
 agent works in is the one `data::workdir::choose` picks, in the order
-[data::Pane](tui.md#datapane)'s `dir` note gives (#452, #1343). A relative path never counts and gets
-no facts. The list still makes no pane capture.
+[data::Pane](contributing/tui-code.md#datapane)'s `dir` note gives (#452, #1343). A relative path
+never counts and gets no facts. The list still makes no pane capture.
 
 **Verbs.** `cockpit-board` gains one line, `kill %N` (#288 removed `request %N`).
 `kill %N` kills the pane, not its window (#301). The board writes the pane id
