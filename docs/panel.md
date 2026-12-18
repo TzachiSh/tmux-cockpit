@@ -583,12 +583,12 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
 - **Status.** A `✓` or `done` with a citation draws `✓`, done. One without
   draws `?`, claimed: the agent says the step is done and names nothing to
   check it by. Only the citation's form is checked, not that the sha or the
-  number exists. Any other status
-  takes a citation too, such as a failed step citing its run, and draws as
-  it would without one. With no status on any step there is no status column
-  and no current step. Otherwise the current step is the first one neither
-  done nor claimed: `▶` in the ladder's first column, `◀ here` at the end of
-  its line in the list, or on the line below when it does not fit there.
+  number exists. Any other status takes a citation too, such as a failed
+  step citing its run, and draws as it would without one. With no status on
+  any step there is no status column and no current step. Otherwise the
+  current step is the first one neither done nor claimed: `▶` in the
+  ladder's first column, `◀ here` at the end of its line in the list, or on
+  the line below when it does not fit there.
 - **Notes.** A note whose first words are `NEED FROM YOU` goes in the box
   closing the drawing (`NEED FROM YOUR` is an ordinary note). Any other note
   shows after a `↳`: under the step before it, or under the header when it

@@ -1,6 +1,8 @@
 # Options and environment
 
-The cockpit tmux options and the environment variables cockpit-tui reads.
+The cockpit tmux options and the environment variables cockpit-tui reads, then the keys and the
+options that rebind them, the review options, the popup size, agent names, the hook trace and
+the plugin switches. The account options are on [accounts.md](../accounts.md).
 
 ## Options
 

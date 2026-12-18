@@ -367,11 +367,11 @@ Each child that adds a file under `tui/src/ask/` also adds its `mod` line to `tu
 
 ## Open items
 
-- **#1512, ▲ after an instant answer.** In C1, `PostToolUse` came 30 ms after
-  `PermissionRequest`. If `agent-state needs-input` lands after that `PostToolUse`'s
+- **#1512, ▲ after an instant answer.** In a run whose hook answered at once, `PostToolUse` came
+  30 ms after `PermissionRequest`. If `agent-state needs-input` lands after that `PostToolUse`'s
   `running`, ▲ stays, because the guards of `done` and the idle `off` refuse both over
-  `needs-input`. It clears at the agent's next main-thread call or prompt. #1507's
-  answers come seconds later and do not meet it.
+  `needs-input`. It clears at the agent's next main-thread call or prompt. #1507's answers come
+  seconds later and do not meet it.
 - **#1510, the evaluator's process.** #1510 says the hook starts the evaluator in the
   background. Claude Code sends a hook SIGTERM on an Escape and at its timeout. Whether a child
   the hook leaves behind survives that is unmeasured.

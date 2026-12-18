@@ -121,8 +121,9 @@ the first row. Folding the selected agent's group moves the selection to the
 header, unless the agent is `▲` or `✕` and stays on screen.
 
 **Digits and scrolling.** `1`-`9` are the first nine agent rows on screen,
-renumbered as the list scrolls. A header takes no digit. When the list does
-not fit, its frame's title says `N-M of T`, counted in rows.
+renumbered as the list scrolls, a screenful at each `[` `]` `PgUp` `PgDn`. A
+header takes no digit. When the list does not fit, its frame's title says
+`N-M of T`, counted in rows.
 
 **Find.** `/` opens a field at the top of the list, above a rule, and the list
 narrows as you type. Find reads each agent's session, window index, window
