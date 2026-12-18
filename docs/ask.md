@@ -183,8 +183,8 @@ R8, in `ask::never` (#1509), outside the rules file. No rule can switch an item 
 ## One question view
 
 AGENTS.md rule 4 wants one way to draw a question. The panel's lives in `chrome`, "what the
-board and the panel share" (the `chrome` row of docs/tui.md's module table, "Modules"), so no
-module is added:
+board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's module table,
+"Modules"), so no module is added:
 
 - `chrome::Row { label: String, note: String, mark: String }`, one option as drawn. The mark
   goes before the label, and a wrapped label pads under it, so it is one glyph. The panel
@@ -220,9 +220,9 @@ As the owner approved them in #1500:
 ### Modules
 
 `tui/src/ask.rs` and `tui/src/ask/*.rs`, one module `ask`, declared by `pub mod ask;` in
-`tui/src/lib.rs`, with its row in docs/tui.md "Modules". The module list is frozen
-(tui/src/lib.rs's module doc, docs/tui.md "Modules"). "Files and order" says how a child joins
-the module.
+`tui/src/lib.rs`, with its row in docs/contributing/tui-code.md "Modules". The module list is
+frozen (tui/src/lib.rs's module doc, docs/contributing/tui-code.md "Modules"). "Files and
+order" says how a child joins the module.
 
 | module | child | interface |
 |--------|-------|-----------|
@@ -237,7 +237,7 @@ the module.
 | `ask::never` | #1509 | `refuses(ask: &Ask, action: Option<&tags::Action>, facts: &rules::Facts) -> Option<Never>`, `Never` holding the six items of "The never-list". |
 | `ask::shadow` | #1510 | `evaluate(ask: &Ask, rules: &Rules, facts: &rules::Facts) -> Verdict`, `Verdict { Would(Answer), Refused(Never), NoRule }`. The promotion count and the hourly cap are read from the log, so they have one source. |
 | `ask::log` | #1510 | `append(entry: &Entry) -> io::Result<()>`, one JSON line, 0600 (see "The log"). |
-| `ask::merge` | #1513, phase 2 | Decides only. docs/tui.md's hard rule "Actions are printed, never executed" says every mutating action stays a shell script, so a script under `scripts/` runs `gh pr merge --squash --match-head-commit <sha>`. |
+| `ask::merge` | #1513, phase 2 | Decides only. docs/contributing/tui-code.md's hard rule "Actions are printed, never executed" says every mutating action stays a shell script, so a script under `scripts/` runs `gh pr merge --squash --match-head-commit <sha>`. |
 
 `scripts/ask-hook` (#1507) holds no logic. It finds the binary through `scripts/lib/tui.sh`,
 as `scripts/lib/label.sh` does, and runs `cockpit-tui ask-hook` with the payload on stdin. A
@@ -380,8 +380,8 @@ Each child that adds a file under `tui/src/ask/` also adds its `mod` line to `tu
   session that answered from the popup. `Store` has no delete. A sweep would add one to
   `Store`.
 - **#1510, the log's size.** Nothing caps it.
-- **#1513, the merge script's caller.** docs/tui.md's hard rule "Actions are printed, never
-  executed" has the binary print a verb that a wrapper runs, and a hook has no wrapper. #1513
-  settles the shape.
+- **#1513, the merge script's caller.** docs/contributing/tui-code.md's hard rule "Actions
+  are printed, never executed" has the binary print a verb that a wrapper runs, and a hook has no
+  wrapper. #1513 settles the shape.
 - **Not measured.** Asks in default and `bypassPermissions` modes, an ask made from inside Code
   Mode code, two asks at once, and labels holding `, ` or a double quote.

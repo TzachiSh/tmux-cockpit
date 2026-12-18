@@ -1,4 +1,4 @@
-//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/tui.md.
+//! tmux and transcript reads. `Pane`'s contract is "data::Pane" in docs/contributing/tui-code.md.
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;

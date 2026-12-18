@@ -142,8 +142,9 @@ way to read job state from outside, and writes each pane in process, through
 - **Not an actor.** The binary renders and decides. It writes one line,
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
-  takes stays shell but a few (the rule under "Modules" in [tui.md](tui.md#modules) names them,
-  and says what the binary writes itself).
+  takes stays shell but a few (the rule under "Modules" in
+  [tui-code.md](contributing/tui-code.md#modules) names them, and says what the binary writes
+  itself).
   Of those, `cockpit-tui layout restore` (#1691) makes the sessions,
   windows and panes of a save, step by step through `data::tmux_write_said`, the one write
   path, so `COCKPIT_READONLY` blocks it too. A restore's report needs each step's own outcome,

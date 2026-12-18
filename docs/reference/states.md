@@ -140,8 +140,9 @@ that stalls is a silent no-op within a bounded read, the same contract
 `agent-state` holds for hooks.
 
 It also records the 5-hour and weekly allowance from the payload's `rate_limits`
-in `@panestate_rl`, which the board draws on the tile (docs/tui.md, `allow`,
-#1600). The value is `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`: the
+in `@panestate_rl`, which the board draws on the tile
+(docs/contributing/tui-code.md, `allow`, #1600). The value is
+`<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`: the
 minute it was read, then each window's used share in whole percent rounded up, from
 0 to 100, and its `resets_at`, all times in epoch seconds. A window the payload lacks is `-_-`.
 Claude Code sends `rate_limits` only after the session's first answer, and only on some
@@ -738,8 +739,8 @@ A worker's hook exits 0 unless `review-gate` cannot load its libs ([Hooks](#hook
 `wake` plugin in its worker, with no tmux call: out of a pane the hook reads no option.
 `SessionStart` and `UserPromptSubmit` run it through `agent-state session` (#2112), and `Stop`
 through `sub-reconcile`. The plugin pokes each poller's FIFO in `tmux-cockpit/wake/` under the
-worker's state folder (docs/tui.md, "The poller's wake"), so the poller reads the job at once and
-not at its next tick.
+worker's state folder (docs/contributing/tui-code.md, "The poller's wake"), so the poller reads
+the job at once and not at its next tick.
 
 - Every claude runs the hook, in tmux or not: one cockpit-tui process at each `SessionStart`,
   `UserPromptSubmit` and `CwdChanged`, as at each `Stop`. A poke writes only to a FIFO a
