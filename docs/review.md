@@ -92,8 +92,11 @@ pane's tree still differs from its review base, in the same tmux call as the tur
 16384 bytes tmux's client takes. A `Stop` that hands a queued review over flags nothing. The
 plugin knows one by `@cockpit_review_queued` and one more tmux call, which looks for the
 buffer it names and reads the option again. A buffer gone while the option is still set is a
-lost hand-over: the plugin unsets the option, says the review is lost and that its comments are
-in `delivered.md`, and flags the pane as for a `Stop` with nothing queued. The plugin's
+lost hand-over, and the plugin flags the pane as for a `Stop` with nothing queued. It writes
+nothing to the option: `review-gate`'s drain owns it, as a `Stop`'s hooks run in parallel and the
+drain may run first. When the drain unsets the option and finds no buffer of the pane under that
+name, it says the review is lost. Under that race one `Stop` can find the option gone and skip
+the `◆`, and the next `Stop` sets it. The plugin's
 grant is the `Stop`'s, on the pane's options, the sums and the board's wake. When tmux refuses
 the first call, the hook fails with tmux's words and sends no recount, which only reads what
 that call wrote. A `--delta` that cannot tell, or gives no answer within 4 s, leaves the mark
@@ -279,8 +282,11 @@ text to the agent at its next turn end as `hookSpecificOutput.additionalContext`
 on stdout, which the transcript shows as Stop hook feedback rather than a hook
 error, and the option is disarmed before the hook speaks, so a queued review is
 handed over once and never repeated. A review of over 2048 bytes is pasted as a
-pointer to a file, but the queued text is the whole review. It costs no keystrokes: no paste, no Enter, no focus change,
-and the turn boundary is the hook itself.
+pointer to a file, but the queued text is the whole review. It costs no
+keystrokes: no paste, no Enter, no focus change, and the turn boundary is the
+hook itself. A queued review whose buffer is gone by then, as a `delete-buffer`
+or a server's restart leaves it, is lost: the drain says so on the pane's
+client.
 
 That drain is the hook's job and nothing else does it. Without `review-gate`
 installed (`install.sh --hooks`), a delivery into a busy pane still archives
@@ -303,7 +309,9 @@ the pane deletes its queued review. `agent-state request off` unsets the option
 and leaves the buffer.
 
 Delivery can still be **refused**: the target is not an agent pane, or is not a
-pane id at all. A busy one is not a refusal, it is the queue above. A refusal
+pane id at all, or tmux neither pasted nor queued it, as when the queue stops
+before the review is in place. A busy one is not a refusal, it is the queue
+above. A refusal
 keeps the batch: the comment store is left on disk, and the message names it
 along with the `--deliver <pane> <store>` that re-sends it, spelled with the
 script's own resolved path, not a bare `tmux-review`, so it pastes back even

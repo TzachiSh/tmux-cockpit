@@ -203,10 +203,24 @@ deliver() {
         "#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}" \
         "$paste_arm" "$queue_arm"
 
-    local left
+    # A staged buffer left over: tmux ran neither arm, or an arm stopped at a failing command.
+    # An option that names the pane's buffer with no such buffer: the queue arm set it and stopped
+    # before the rename, so nothing is queued under it, and it goes, as no Stop may read it as a
+    # lost review. Either way the delivery says so and keeps the store.
+    local left failed=''
     left=$(tmux list-buffers -F '#{buffer_name}' 2>/dev/null | grep -xF -e "$bufname" -e "${qbuf:-$bufname}")
     if [ -n "$left" ]; then
         printf '%s\n' "$left" | while IFS= read -r b; do tmux delete-buffer -b "$b" 2>/dev/null; done
+        failed=1
+    fi
+    if [ "$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)" = "$queued" ] &&
+        ! tmux list-buffers -F '#{buffer_name}' 2>/dev/null | grep -qxF "$queued"; then
+        tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
+        failed=1
+    fi
+    if [ -n "$failed" ]; then
+        dmsg "cockpit: tmux neither pasted nor queued the review for $where, refusing to deliver$(
+            keep_hint "$pane" "$store")" 2>/dev/null
         return 1
     fi
     # Which arm ran, told by the option the queue arm set and the paste arm unset (#1102:

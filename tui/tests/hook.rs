@@ -3875,11 +3875,12 @@ fn queued_stop(name: &str, queued: &str, check: &str) -> (Option<i32>, String, S
 
 /// #2112: a review queued for the pane waits in the buffer its option names. With the buffer there,
 /// or gone with the option gone too (the drain took it in the meantime), the Stop runs no delta and
-/// writes no mark, after one more call, the check. With the buffer gone and the option still set
-/// the hand-over is lost: the option is unset ahead of the ◆, which is set, and the verb says so and
-/// exits 1. A value that is no buffer name of the pane is lost with no check.
+/// writes no mark, after one more call, the check. With the buffer gone and the option still set,
+/// or a value that is no buffer name of the pane (with no check), the ◆ is set as with nothing
+/// queued, the verb says nothing and exits 0, and the option is left to the drain, which owns it
+/// and says the review lost.
 #[test]
-fn a_queued_review_is_checked_and_a_lost_one_said_and_cleared() {
+fn a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain() {
     use cockpit_tui::panestate::Req;
     let check =
         "list-buffers -F buffer -f #{==:#{buffer_name},cockpit-review-5} ; display-message -p -t %5 armed #{@cockpit_review_queued}";
@@ -3889,22 +3890,21 @@ fn a_queued_review_is_checked_and_a_lost_one_said_and_cleared() {
         let lines: Vec<&str> = calls.lines().collect();
         assert_eq!(lines, ["show-options", check, own_state(&calls, Req::Stopped).as_str()], "{name}");
     }
-    let lost = |b: &str| {
-        format!(
-            "cockpit-tui: hook: the review queued for the pane is lost: its tmux buffer {b} is gone, and its comments are in delivered.md in its review folder\n"
-        )
-    };
-    let (code, err, calls, ran) = queued_stop("rq-lost", "cockpit-review-5", "armed cockpit-review-5\n");
-    assert_eq!((code, err, ran), (Some(1), lost("cockpit-review-5"), true));
+    let set = |calls: &str| format!("set-option -p -t %5 @cockpit_review pending ; {}", own_state(calls, Req::Stopped));
+    let (code, err, calls, ran) = queued_stop("rq-gone", "cockpit-review-5", "armed cockpit-review-5\n");
+    assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
     assert_eq!(calls.lines().nth(1), Some(check), "{calls}");
-    let set = format!(
-        "set-option -pu -t %5 @cockpit_review_queued ; set-option -p -t %5 @cockpit_review pending ; {}",
-        own_state(&calls, Req::Stopped)
+    assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
+    assert!(
+        !calls.contains("@cockpit_review_queued ;") && !calls.contains("-pu -t %5 @cockpit_review_queued"),
+        "{calls}"
     );
-    assert!(calls.lines().any(|l| l == set), "{calls}");
     let (code, err, calls, ran) = queued_stop("rq-foreign", "x", "");
-    assert_eq!((code, err, ran), (Some(1), lost("x"), true));
-    assert!(!calls.contains("list-buffers"), "{calls}");
+    assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
+    assert!(
+        !calls.contains("list-buffers") && calls.lines().any(|l| l == set(&calls)),
+        "{calls}"
+    );
 }
 
 /// #960, #1312, #1407, #2112: a tmux-review that cannot tell keeps the mark and writes its reason

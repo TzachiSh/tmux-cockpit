@@ -4284,7 +4284,8 @@ is "#2112: a subagent's type nested in another entry holds nothing: ◆ on the d
 # @cockpit_review_queued names. It is handed over at this Stop, which starts another turn, and the
 # drain's running drops the ◆. So the row sees the end, the review handed over, the option and the
 # buffer gone and no ◆, and not the plugin's skip itself, which hook.rs's
-# a_queued_review_is_checked_and_a_lost_one_said_and_cleared and the plugin's unit test hold.
+# a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain and the plugin's unit
+# test hold.
 RGQB="cockpit-review-${RGAP#%}"
 rgb_q() {                     # -> <queued option>|<buffers by the pane's name>
     printf '%s|%s' "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_queued)" \
@@ -4297,9 +4298,9 @@ rgb_pay ""; rg_run "$RGB"
 is "#2112: a Stop with a queued review hands it over, the option and the buffer go, and the ◆ ends unset" \
     "|||0|RGQ" "$(rgb_get)|$(rgb_q)|$(grep -o RGQ "$RGSTATE/out")"
 # #2112: an option whose buffer is gone, as a user's delete-buffer leaves it, or that names no
-# buffer of the pane, is a lost hand-over. The plugin unsets the option and says so through
-# hook_run's hook_fault, which a tmux on PATH logs, and the ◆ is set as with nothing queued. The
-# drain, after it, finds the option unset and hands nothing over.
+# buffer of the pane, is a lost hand-over. The plugin sets the ◆ as with nothing queued and leaves
+# the option alone. The drain, which owns it, unsets it, hands nothing over and says the review
+# lost through hook_fault, which a tmux on PATH logs.
 RGQL=$(mktmpd)
 cat > "$RGQL/tmux" <<RGQEOF
 #!/bin/sh
@@ -4316,8 +4317,9 @@ rgb_lost() {                  # <option> -> <mark>|<reason>|<option>|<buffers>|<
 }
 is "#2112: a queued review whose buffer is gone, or a value no buffer of the pane has, is said lost, its option unset, and the ◆ set" \
     "pending|||0|0|1;pending|||0|0|1" "$(rgb_lost "$RGQB");$(rgb_lost x)"
-is "#2112: and the line names the buffer and where the comments are" "1" \
-    "$(grep -cF "is lost: its tmux buffer x is gone, and its comments are in delivered.md in its review folder" "$RGQL/said")"
+is "#2112: and the line is the drain's, naming the buffer" "1|1" \
+    "$(grep -cF "tmux-cockpit: review-gate: the review queued for " "$RGQL/said")|$(
+        grep -cF "is lost: tmux holds no buffer x for this pane" "$RGQL/said")"
 rm -rf -- "$RGQL"; unset RGQL RGQB
 
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
@@ -17891,6 +17893,34 @@ esac
 is "an idle delivery drops the queued review: no option, no cockpit buffer" "|" \
     "$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+# #2112: a queue arm that stops before its rename. A tmux on PATH deletes the staged buffers just
+# before --deliver's if-shell, so the busy pane's queue arm sets its option and then fails on
+# set-buffer -n. Nothing is queued: --deliver unsets the option it left, says why and exits 1,
+# so no Stop reads a lost review that was never queued.
+RDF=$(mktmpd)
+cat > "$RDF/tmux" <<RDFEOF
+#!/bin/sh
+if [ "\$1" = if-shell ]; then
+    for b in \$($(printf '%q' "$SHIM/tmux") list-buffers -F '#{buffer_name}'); do
+        case \$b in cockpit-review-*-*) $(printf '%q' "$SHIM/tmux") delete-buffer -b "\$b" ;; esac
+    done
+fi
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RDFEOF
+chmod +x "$RDF/tmux"
+"$TMUX_REAL" -L "$RDS" set-option -p -t "$AP" @panestate running >/dev/null 2>&1
+printf '## src.go:1 (+)\n> foo\nARM-STOPS fix\n\n' > "$RDSTORE"
+rdf_n=$(npcap | grep -c 'RC=[0-9-]')
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+for i in $(seq 1 "$POLLS"); do
+    [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
+    sleep 0.1
+done
+is "#2112: a queue arm that stops before its rename is refused: exit 1, no option left, no cockpit buffer" \
+    "RC=1||" "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
+        "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+rm -rf -- "$RDF"; unset RDF rdf_n
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @panestate >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review >/dev/null 2>&1
 
@@ -20112,18 +20142,37 @@ head -c 262144 /dev/zero | tr '\0' Z |
 rh_run "$RHPAY"
 is "#2112: a queued review of 256 KiB is handed over whole" "262144|1" \
     "$(tr -cd Z < "$RHSTATE/out" | wc -c | tr -d ' ')|$(grep -c additionalContext "$RHSTATE/out")"
-# #2112: the drain takes only the pane's own buffer name. An option that names another one, as a
-# hand-set value does, hands nothing over and leaves that buffer and the option for the hook's
-# review-gate plugin, which says the review is lost (a row of the review-gate block).
-printf 'OTHER PANE\n' | "$TMUX_REAL" -L "$RH" load-buffer -b cockpit-review-999999 - \; \
-    set-option -p -t "$RHAP" @cockpit_review_queued cockpit-review-999999 >/dev/null 2>&1
-rh_run "$RHPAY"
-is "#2112: the drain leaves an option naming another pane's buffer, and the buffer" \
-    "|cockpit-review-999999|OTHER PANE" \
-    "$(cat "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
-        "$TMUX_REAL" -L "$RH" show-buffer -b cockpit-review-999999 2>&1)"
-"$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued \; \
-    delete-buffer -b cockpit-review-999999 >/dev/null 2>&1
+# #2112: the drain owns the option and the word "lost": a Stop's hooks run in parallel, so it may
+# run before the hook's review-gate plugin, or unset the option between the plugin's two reads. A
+# buffer gone before the drain runs, here with no plugin run at all, is said lost by the drain,
+# through hook_fault, which a tmux on PATH logs, and the option goes. So is an option that names
+# another pane's buffer, as a hand-set value does: the drain neither hands that buffer over nor
+# deletes it.
+RHL=$(mktmpd)
+cat > "$RHL/tmux" <<RHLEOF
+#!/bin/sh
+case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RHL/said") ;; esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RHLEOF
+chmod +x "$RHL/tmux"
+rh_lost() {                   # <option> -> <stdout>|<option after>|<lines saying it lost, naming it>
+    : > "$RHL/said"
+    "$TMUX_REAL" -L "$RH" set-option -p -t "$RHAP" @cockpit_review_queued "$1" >/dev/null 2>&1
+    TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
+        "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+    printf '%s|%s|%s' "$(cat "$RHSTATE/out")" \
+        "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)" \
+        "$(grep -cF "tmux-cockpit: review-gate: the review queued for " "$RHL/said" | tr -d ' ')$(
+            grep -cF "is lost: tmux holds no buffer $1 for this pane" "$RHL/said" | tr -d ' ')"
+}
+is "#2112: a buffer gone before the drain runs is said lost by the drain, and its option goes" \
+    "||11" "$(rh_lost "cockpit-review-${RHAP#%}")"
+printf 'OTHER PANE\n' | "$TMUX_REAL" -L "$RH" load-buffer -b cockpit-review-999999 - >/dev/null 2>&1
+is "#2112: an option naming another pane's buffer is said lost, and that buffer is neither handed over nor deleted" \
+    "||11|OTHER PANE" "$(rh_lost cockpit-review-999999)|$("$TMUX_REAL" -L "$RH" show-buffer -b cockpit-review-999999 2>&1)"
+"$TMUX_REAL" -L "$RH" delete-buffer -b cockpit-review-999999 >/dev/null 2>&1
+rm -rf -- "$RHL"; unset RHL; unset -f rh_lost
+
 # A rewake Stop (stop_hook_active) still drains: the cap only ends a chain.
 rh_queue; rh_run "$RHPAY2"
 case "$(cat "$RHSTATE/out")" in

@@ -157,17 +157,30 @@ fi
 
 # --- the drain -----------------------------------------------------------------
 # The queued review waits in a tmux buffer the option names, the pane's one name
-# (scripts/lib/review-deliver.sh). Any other value is left for the hook's review-gate plugin,
-# which says it lost and unsets it (crate::hook::review::queued, #2112).
+# (scripts/lib/review-deliver.sh, crate::hook::review::queued). The drain alone writes the option
+# and says a review lost: a Stop's hooks run in parallel, so the hook that unsets the option owns
+# what follows, and the hook's review-gate plugin only reads it (#2112).
 queued=$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)
 review=""
-if [ "$queued" = "cockpit-review-${pane#%}" ]; then
+if [ -n "$queued" ]; then
     # Disarm before speaking: re-emitting on the Stop this caused is a rewake loop
-    # (codex-plugin-cc#248). A crash past here loses one review, never repeats one. The unset
-    # comes before the delete, so the plugin that sees the buffer gone and the option still set
-    # knows it lost.
+    # (codex-plugin-cc#248). A crash past here loses one review, never repeats one.
     tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
-    review=$(tmux show-buffer -b "$queued" 2>/dev/null) && tmux delete-buffer -b "$queued" 2>/dev/null
+    if [ "$queued" = "cockpit-review-${pane#%}" ] && review=$(tmux show-buffer -b "$queued" 2>/dev/null)
+    then
+        tmux delete-buffer -b "$queued" 2>/dev/null
+    else
+        # A buffer gone, as a delete-buffer or a server's restart leaves it, or a value that names
+        # no buffer of the pane: the review is lost, said on the pane's client, named by its label.
+        # lib/fmt.sh holds hook_fault and lib/label.sh the label, loaded for this alone.
+        review=""
+        # shellcheck source=lib/fmt.sh
+        if . "${d%/*}/lib/fmt.sh" 2>/dev/null; then
+            # shellcheck source=lib/label.sh
+            . "${d%/*}/lib/label.sh" 2>/dev/null &&
+                hook_fault "review-gate: the review queued for $(label_ask "$pane") is lost: tmux holds no buffer $queued for this pane"
+        fi
+    fi
 fi
 if [ -n "$review" ]; then
     # The sibling hook just wrote `done`, but additionalContext starts another turn: running, as a

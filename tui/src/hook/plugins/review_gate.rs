@@ -2,10 +2,12 @@
 //! `sub-reconcile`, as review-gate's flag_pane did. It reads the mark, its reason and the queued
 //! review's option, `@cockpit_review_queued`, in the dispatch's one read ([`READ`]). A queued
 //! review waits in a tmux buffer the option names, and it is the drain's, review-gate's still,
-//! which hands it over and skips the ◆, so with one queued the plugin plans nothing. With the
-//! option set, one more tmux call looks for the buffer and reads the option again ([`waits`]). A
-//! buffer that is gone while the option is still set is a lost hand-over: the option is unset, the
-//! loss said, and the Stop runs as with nothing queued. A Stop paused on
+//! which hands it over and skips the ◆, so with one queued the plugin plans nothing. The drain alone
+//! writes the option and says a review lost: the plugin only reads it, as a Stop's hooks run in
+//! parallel and so the one that unsets the option owns what follows. With the option set, one more
+//! tmux call looks for the buffer and reads the option again ([`waits`]). A buffer that is gone
+//! while the option is still set is the drain's to say lost, and the Stop runs as with nothing
+//! queued. A Stop paused on
 //! a task that holds the pane ([`subs::held`]) keeps the mark and its reason. Any other Stop runs
 //! `tmux-review --delta` on the pane, under [`BOUND`] ([`delta`]): 0 is a change to review,
 //! pending, 1 a clean tree or one only other live sessions changed, no mark, and any other answer
@@ -78,10 +80,10 @@ impl Plugin for ReviewGate {
     }
 }
 
-/// A Stop's writes on `pane` from `read`. A queued review ([`waits`]) plans nothing, and a lost
-/// one plans the option's unset and says so, then goes on as with none: a `held` Stop keeps the
-/// mark and its reason, and any other takes them from `delta`. `ask` is the one tmux call of the
-/// check, and `label` names the pane on a line said.
+/// A Stop's writes on `pane` from `read`. A queued review ([`waits`]) plans nothing, and one whose
+/// buffer is gone goes on as with none: a `held` Stop keeps the mark and its reason, and any other
+/// takes them from `delta`. `ask` is the one tmux call of the check, and `label` names the pane on
+/// a line said: a check that tmux fails is said as the ◆'s, with nothing written.
 fn stop(
     pane: &str,
     held: bool,
@@ -90,33 +92,22 @@ fn stop(
     delta: &dyn Fn(&str) -> (String, String),
     label: &dyn Fn() -> String,
 ) -> Effects {
-    let lost = match waits(pane, &read.queued, ask) {
-        Waits::No => None,
+    match waits(pane, &read.queued, ask) {
+        Waits::No | Waits::Gone => {}
         Waits::Drains => return Effects::default(),
-        Waits::Lost(name) => Some(name),
         Waits::Unchecked(why) => {
             return Effects {
-                say: Some(format!("the review queued for {} cannot be checked: {why}", label())),
+                say: Some(format!("the ◆ of {} cannot be updated: {why}", label())),
                 ..Effects::default()
             };
         }
-    };
+    }
     let (want, err) = if held {
         (read.review.clone(), read.err.clone())
     } else {
         delta(&read.review)
     };
-    let mut fx = plan(pane, read, &want, &err, label);
-    if let Some(name) = lost {
-        let unset = ["set-option", "-pu", "-t", pane, "@cockpit_review_queued"];
-        fx.tmux.insert(0, unset.map(String::from).to_vec());
-        let line = format!(
-            "the review queued for {} is lost: its tmux buffer {name} is gone, and its comments are in delivered.md in its review folder",
-            label()
-        );
-        fx.say = Some(fx.say.take().map_or_else(|| line.clone(), |s| format!("{line}; {s}")));
-    }
-    fx
+    plan(pane, read, &want, &err, label)
 }
 
 /// What the queued review's option says at a Stop ([`stop`]).
@@ -127,24 +118,25 @@ enum Waits {
     /// The buffer is there, so the drain hands it over, or the option is gone too, so the drain
     /// took it since the dispatch's read.
     Drains,
-    /// The option is still set and names no buffer there: this name.
-    Lost(String),
+    /// The option is still set and names no buffer of the pane there: the drain says it lost.
+    Gone,
     /// The check's tmux call failed: tmux's words.
     Unchecked(String),
 }
 
 /// Whether the review the option `value` on `pane` names waits ([`Waits`]). An empty one is
 /// [`Waits::No`] with no call. A value that is no buffer name of the pane
-/// ([`crate::hook::review::queued`]) is lost with no call. Else one tmux call, `ask`, looks for
+/// ([`crate::hook::review::queued`]) is gone with no call. Else one tmux call, `ask`, looks for
 /// the buffer and then reads the option again, in that order: tmux runs one client's commands one
-/// after another, and the drain unsets the option before it deletes the buffer, so a buffer gone
-/// with the option still set was lost, and one gone with the option gone was drained (#2112).
+/// after another, and the drain unsets the option before it reads the buffer, so a buffer gone with
+/// the option still set is gone, and one gone with the option gone was taken by the drain, which
+/// hands it over or says it lost (#2112).
 fn waits(pane: &str, value: &str, ask: &dyn Fn(&[&str]) -> Result<String, String>) -> Waits {
     if value.is_empty() {
         return Waits::No;
     }
     let Some(name) = crate::hook::review::queued(pane, value) else {
-        return Waits::Lost(value.to_string());
+        return Waits::Gone;
     };
     let only = format!("#{{==:#{{buffer_name}},{name}}}");
     let call = [
@@ -163,7 +155,7 @@ fn waits(pane: &str, value: &str, ask: &dyn Fn(&[&str]) -> Result<String, String
     match ask(&call) {
         Err(why) => Waits::Unchecked(why),
         Ok(out) if out.lines().any(|l| l == "buffer") => Waits::Drains,
-        Ok(out) if out.lines().any(|l| l.strip_prefix("armed ").is_some_and(|v| !v.is_empty())) => Waits::Lost(name),
+        Ok(out) if out.lines().any(|l| l.strip_prefix("armed ").is_some_and(|v| !v.is_empty())) => Waits::Gone,
         Ok(_) => Waits::Drains,
     }
 }
@@ -390,11 +382,12 @@ mod tests {
 
     /// #2112: a queued review's check. An empty option makes no call. A buffer there, or one gone
     /// with the option gone too (the drain took it), plans nothing and runs no delta. A buffer gone
-    /// with the option still set is lost: the option is unset ahead of the ◆'s writes, and the line
-    /// is said, ahead of a new reason's. A value that is no buffer name of the pane is lost with no
-    /// call. A check tmux fails is said, with nothing written.
+    /// with the option still set, or a value that is no buffer name of the pane (with no call), runs
+    /// the delta as with nothing queued, and the plugin writes no option and says nothing of it: the
+    /// drain owns the option and says it lost. A check tmux fails is said as the ◆'s, with nothing
+    /// written.
     #[test]
-    fn a_queued_review_is_checked_and_a_lost_one_said_and_cleared() {
+    fn a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain() {
         let calls_made = std::cell::RefCell::new(Vec::<String>::new());
         let answer = std::cell::RefCell::new(Ok::<String, String>(String::new()));
         let ask = |a: &[&str]| {
@@ -411,12 +404,9 @@ mod tests {
             *answer.borrow_mut() = said.map(String::from).map_err(String::from);
             stop("%5", false, &read("", "", q), &ask, &delta, &label)
         };
-        let lost = "the review queued for s:1 · t is lost: its tmux buffer cockpit-review-5 is gone, and its comments are in delivered.md in its review folder";
+        let mark = vec!["set-option -p -t %5 @cockpit_review pending".to_string()];
         let fx = run("", Ok(""));
-        assert_eq!(
-            (calls(&fx), calls_made.borrow().len(), ran.get()),
-            (vec!["set-option -p -t %5 @cockpit_review pending".to_string()], 0, 1)
-        );
+        assert_eq!((calls(&fx), calls_made.borrow().len(), ran.get()), (mark.clone(), 0, 1));
         for there in ["buffer\narmed cockpit-review-5\n", "armed \n"] {
             let fx = run("cockpit-review-5", Ok(there));
             assert!(fx.tmux.is_empty() && fx.state.is_none() && fx.say.is_none(), "{there:?}");
@@ -427,36 +417,15 @@ mod tests {
             "list-buffers -F buffer -f #{==:#{buffer_name},cockpit-review-5} ; display-message -p -t %5 armed #{@cockpit_review_queued}"
         );
         let fx = run("cockpit-review-5", Ok("armed cockpit-review-5\n"));
-        assert_eq!(
-            calls(&fx),
-            [
-                "set-option -pu -t %5 @cockpit_review_queued",
-                "set-option -p -t %5 @cockpit_review pending"
-            ]
-        );
-        assert_eq!((fx.state, fx.say.as_deref()), (Some(Req::Recount), Some(lost)));
+        assert_eq!((calls(&fx), fx.state, fx.say), (mark.clone(), Some(Req::Recount), None));
         let before = calls_made.borrow().len();
         let fx = run("x ; kill-server", Ok(""));
         assert_eq!(calls_made.borrow().len(), before, "no call for a value that is no buffer name");
-        assert_eq!(fx.say.as_deref(), Some(&*lost.replace("cockpit-review-5", "x ; kill-server")));
+        assert_eq!((calls(&fx), fx.say), (mark, None));
+        assert_eq!(ran.get(), 3, "a delta for each review whose buffer is gone");
         let fx = run("cockpit-review-5", Err("no server running"));
         assert!(fx.tmux.is_empty() && fx.state.is_none(), "nothing written");
-        assert_eq!(
-            fx.say.as_deref(),
-            Some("the review queued for s:1 · t cannot be checked: no server running")
-        );
-        let fx = stop(
-            "%5",
-            false,
-            &read("", "", "cockpit-review-5"),
-            &|_| Ok("armed cockpit-review-5\n".into()),
-            &|_| ("".into(), "the diff cannot be read".into()),
-            &label,
-        );
-        assert_eq!(
-            fx.say.as_deref(),
-            Some(&*format!("{lost}; the ◆ of s:1 · t cannot be updated: the diff cannot be read"))
-        );
+        assert_eq!(fx.say.as_deref(), Some("the ◆ of s:1 · t cannot be updated: no server running"));
     }
 
     /// #959, #2112: a tmux-review that is missing answers 127 and one past the bound is named, with
