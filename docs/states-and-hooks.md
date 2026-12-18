@@ -1092,8 +1092,8 @@ no server (#2069). With no state folder it still writes on the pane, and the hoo
 and no trace line. Its one read of the pane's options carries the pane's own id, and it writes only
 when that id is the pane asked for: tmux answers that read for a pane it cannot find as for no
 pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
-cannot find too, while its 100 ms format limit empties every field after a cut. A read whose pid
-came back empty was cut, so the verb writes nothing and says `tmux cut the pane read of %N`,
+cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
+end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`,
 where an empty id with the pid whole is a pane that is gone, and stays unsaid (#2414). A read that fails, is cut (#707) or is of no pane writes nothing and is the plugin's
 fault, which the trace line names. It reads these fields of the hook payload and writes them with
 `set-option -p`, which does not expand formats:

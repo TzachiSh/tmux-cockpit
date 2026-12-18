@@ -178,11 +178,10 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
 
 /// The end of each pane read's format in [`options_and_reads`] (#2414): `\x1f` and the server's
 /// pid, a global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane
-/// that is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. tmux's format time limit
-/// (FORMAT_TIME_LIMIT, 100 ms) is checked as each expansion starts (`format_expand1`), and once it
-/// trips, that expansion and every later one is empty while the text between them stays. A cut
-/// anywhere in a read so leaves its last expansion, this pid, empty, where a gone pane leaves only
-/// the pane's own fields empty.
+/// that is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time
+/// limit (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
+/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
+/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty.
 const READ_END: &str = "\u{1f}#{pid}";
 
 /// A pane read's answer from [`split_reads`] without its [`READ_END`]: the line's text up to its

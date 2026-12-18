@@ -4418,7 +4418,11 @@ case "\$*" in *display-message*cockpit_review_err*) ;; *) exec "\$t" "\$@" ;; es
 RGEEOF
 chmod +x "$RGE/cut/tmux"
 RG_PRE="PATH=$(printf '%q' "$RGE/cut"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPAY"
-is "a read cut short with the same reason gives no second message" "1" "$(rge_n M)"
+# Since #2414 a read cut short is said as one, through hook_run's hook_fault: the stub empties each
+# read's last field, the server's pid, too. The reason still gets no second message.
+is "a read cut short is said as a cut read, and the same reason gives no second message (#2414)" \
+    "2|1|1" "$(rge_n M)|$(grep -c 'tmux cut the pane read of ' "$RGELOG")|$(
+        grep -c 'the ◆ of .* cannot be updated' "$RGELOG")"
 is "and writes the option no second time" "1" "$(rge_n S)"
 RG_PRE="PATH=$(printf '%q' "$RGE/cut"):\$PATH " rg_run "$RGPAY"; RG_PRE=$rge_pre rg_run "$RGPAY"
 is "a change to review (0) on a cut read is unset by the next whole read" "" "$(rge_err)"
@@ -4426,7 +4430,8 @@ printf 'return 1\n' > "$RGEC/scripts/lib/review-diff.sh"
 RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
 is "a tmux-review that cannot load (3) gives its own reason" "tmux-review cannot load" \
     "$(rge_err)"
-is "and a changed reason a new message" "2" "$(rge_n M)"
+is "and a changed reason a new message, after the two cut reads' own (#2414)" "4|2" \
+    "$(rge_n M)|$(grep -c 'cannot be updated\|tmux-review cannot load' "$RGELOG")"
 cp "$DIR/scripts/lib/review-diff.sh" "$RGEC/scripts/lib/"
 chmod -x "$RGEC/scripts/tmux-review"
 RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
