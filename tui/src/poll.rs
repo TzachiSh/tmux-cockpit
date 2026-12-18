@@ -289,7 +289,11 @@ pub fn poll_main(args: &[String]) -> i32 {
     // takes it back at a good read. Another writer's message, with its own take-back, it leaves
     // (#1978), and so does a text only an older poller wrote. A read that fails is a fault, --once
     // too: a poller that does not know what the option holds cannot keep that rule, and would say a
-    // message again (#2356). It says why and E_HELD, and does not start.
+    // message again (#2356). It says why and E_HELD, and does not start. A failed interval read is
+    // said first, so a start whose two reads both fail says both (#2377).
+    if let Err(e) = &first {
+        said(format_args!("cannot read the interval: {e}"));
+    }
     let held = match global_option("@cockpit_poll_err") {
         Ok(h) => h,
         Err(e) => {
@@ -298,8 +302,7 @@ pub fn poll_main(args: &[String]) -> i32 {
             return 0;
         }
     };
-    if let Err(e) = first {
-        said(format_args!("cannot read the interval: {e}"));
+    if first.is_err() {
         err(E_IVAL, if held == E_IVAL { E_IVAL } else { "" });
         return 0;
     }
@@ -830,8 +833,9 @@ impl Poller {
         }
     }
 
-    /// The timed layout save (#1691 task 6), when the tick's [`INTERVAL`] read found it `due`. The board that saves records what came of it, a skip or a failure too, so the next
-    /// one is a whole interval later. It runs by COCKPIT_TUI_BIN ([`board`]), which [`start_cmd`]
+    /// The timed layout save (#1691 task 6), when the tick's [`INTERVAL`] read found it `due`. The
+    /// board that saves records what came of it, a skip or a failure too, so the next one is a
+    /// whole interval later. It runs by COCKPIT_TUI_BIN ([`board`]), which [`start_cmd`]
     /// exports, never by this process's own file: a make tui moves a new board over that file, and
     /// a poller started before it reads /proc/self/exe as `<path> (deleted)` (#2422). No board, or
     /// one that cannot be started, is said, and recorded here as a failed timed save

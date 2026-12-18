@@ -131,8 +131,9 @@ impl Tick {
     /// @cockpit_poll_err covers it ([`Tick::err`]): one with no answer in TMUX_WAIT writes
     /// [`E_IVAL`] and ends the tick, with the wait [`IVAL_RETRY`] and no timed save, and a later
     /// good tick takes it back, as any read error (#2377). One that tmux refuses ends the poller, as
-    /// a refused list-panes does: its server is going, and a start that follows says E_IVAL. The timed save is the default poller's alone, as a dir poller
-    /// comes and goes.
+    /// a refused list-panes does: its server is going, and a start that follows says E_IVAL. The
+    /// release takes back an E_IVAL an earlier tick left, as it does every read error. The timed
+    /// save is the default poller's alone, as a dir poller comes and goes.
     pub(super) fn run(&mut self, me: &str) -> Option<(Duration, bool)> {
         self.ticked = true;
         let next = match interval_read() {
