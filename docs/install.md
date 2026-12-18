@@ -121,7 +121,7 @@ its config row fails (#1304).
 The `cockpit-tui` binary is required: `install.sh` fetches it with your `gh`
 login or builds it from source, and stops with a message when it can do
 neither. It draws the board (`prefix + w`) and the panel (`prefix + f`). See
-[tui.md](tui.md).
+[board.md](board.md) and [panel.md](panel.md).
 
 The binary ships as a release asset. `install.sh` fetches it. With
 `@cockpit_tui_fetch on`, every config load also runs `scripts/tui-fetch` in the
@@ -189,7 +189,7 @@ binary is missing, will not run, does not answer or is too old, or when there is
 on PATH, in `tui_refusal`'s words (#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s `--version` 2 s
 to answer, `TUI_BOUND` (#2152). The plugin's scripts name one fix for that, `TUI_FIX` in
 `scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
-[the reference](reference.md#cockpit-tui-verbs), with the other refusal lines.
+[the reference](reference/cli.md#cockpit-tui-verbs), with the other refusal lines.
 With no `timeout` on PATH `tui_check` asks the board nothing, and
 the line is `no timeout on PATH, so cockpit-tui at <path> was not asked --version`, with its own
 fix, `BOUND_FIX` in `scripts/lib/bound.sh`: install coreutils, or put its `timeout` on PATH
@@ -252,7 +252,7 @@ test may pass all the same, so the runner fails the binary once it has ended,
 with one line that names it and one line for each start:
 
 ```
-claude-guard: error: a test started claude, not its rig's own stub (docs/tui.md) binary=<the test binary>
+claude-guard: error: a test started claude, not its rig's own stub (docs/contributing/testing.md) binary=<the test binary>
 claude-guard: error: refused to start claude for a test ppid=<pid> cwd=<dir> argv=claude [agents] [--json]
 ```
 
@@ -269,7 +269,7 @@ that builds its `PATH` from nothing, and on a target the config names no
 runner for. There one test of `tui/tests/claude_guard.rs` fails and says which
 lines to add, in a run that includes that binary. A filtered run there, such as
 `cargo test --test agents`, has no guard and says nothing.
-`docs/testing.md` has the targets, the switch that lifts the guard, what a
+`docs/contributing/testing.md` has the targets, the switch that lifts the guard, what a
 cargo runner of your own does to it, and what the script changes for
 `cargo run`.
 
@@ -330,7 +330,7 @@ folders, `~/.claude-<name>`. Add account runs `install.sh --hooks` for a
 folder it makes. For one you logged in by hand, run it with
 `CLAUDE_CONFIG_DIR` set to that folder.
 
-The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.md#hooks).
+The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
 ### The mod
 
@@ -398,7 +398,7 @@ The `poller` row shows why the agent view cannot poll, from `@cockpit_poll_err` 
 poller and the hooks keep the reason there, and only the poller's failed reads are also said,
 once, in a message. While it is set the row warns with it, and the fix names the docs that say
 what each one means and what clears it ([Agent view and background
-jobs](states-and-hooks.md#agent-view-and-background-jobs)). With none it is `ok`, and with no
+jobs](reference/states.md#agent-view-and-background-jobs)). With none it is `ok`, and with no
 server `skip`.
 
 The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hooks' subagent

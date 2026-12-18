@@ -1,91 +1,6 @@
-# Reference
+# cockpit-tui command line
 
-The cockpit tmux options, the environment variables cockpit-tui reads, its verbs, what it
-prints for scripts, its action file, its exit codes and its files.
-
-## Options
-
-Set these before the plugin's `run-shell` line, like every other cockpit option.
-
-| option | default | does |
-|--------|---------|------|
-| `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
-| `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
-| `@cockpit_board_return` | `on` | `off` makes `r` and `f` one-way: the board closes and stays closed. Read by `scripts/cockpit-board` after each action |
-| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once |
-| `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
-| `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
-| `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/`: `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A dispatched verb in a tmux pane, a sub verb or `session`, reads it with the plugin switches in one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate` or `writes`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
-| `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`. An entry a signal or a crash leaves is dropped by the next board's start |
-| `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
-| `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`. Any other word shows a message and binds `auto` |
-| `@cockpit_panel_effort` | `medium` | the panel's `claude -p --effort`: `low`, `medium`, `high`, `xhigh` or `max`. Read by `scripts/cockpit-panel` at each open, so setting it needs no reload, and handed to the binary as `COCKPIT_PANEL_EFFORT`. It also picks how much a local Explain reads. Which levels a model takes depends on the model |
-| `@cockpit_md_view` | `on` | `cockpit-tui view` shows markdown rendered, and code and other text files numbered, and highlighted when the language is known. With `off`, a clicked file and the file browser's `↵` go to the editor instead, for every file. Read by `scripts/tmux-open-path` at the click |
-| `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
-| `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts. The window forms pass `-c` instead |
-| `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
-| `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days ([Layout saves](layouts.md#layout-saves)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
-| `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves ([Layout saves](layouts.md#layout-saves)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
-| `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab: old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
-
-The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
-on a 120-column terminal is an 84-column board, which is one tile column. The
-height is whatever `@cockpit_popup_height` gives, like every other cockpit
-popup.
-
-`@cockpit_board_wake` is how the state hooks wake the board: after a
-transition `agent-state` runs it with `run-shell -C`, in the tmux call it
-already makes, and each board pulls its next tick forward. See "Push wakeups" in [tui.md](tui.md#push-wakeups).
-
-Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
-`@panestate_msg`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_title`,
-`@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
-`@panestate_rl` (the allowance `scripts/agent-context` writes),
-`@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
-could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
-`@cockpit_resume_dir` (the folder the session started in, which a layout save keeps), `@thm_*`.
-
-Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
-`@cockpit_folder`. The session hook verb (`hook session`) sets both from the payload's folder,
-and `workdir --set` from a folder set by hand, which `agent-state dir` gives it. The hook
-verb `sub-end` unsets them at `SessionEnd` and puts a recorded folder back by the same write
-(`data::set_workdir`), as [states-and-hooks.md](states-and-hooks.md#working-tree)
-describes.
-
-## Environment
-
-| variable | does |
-|----------|------|
-| `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout, except `layout restore`'s, which then goes nowhere |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037`. Each call waits up to 2 s (`TMUX_WAIT`): past that the client is killed with its process group and the call fails as for a server that is gone, and `COCKPIT_LOG` gets `tmux <command> did not answer in 2 s, killed`, the command's first word and no more of its argv. A write tmux took before the kill still lands, though its caller sees it fail |
-| `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value: a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
-| `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel` and `scripts/tm`'s accounts picker set it by `tui_log` (`scripts/lib/xdg.sh`): to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and `tui_log` makes its folder. With neither, each refuses to start the binary |
-| `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`), a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
-| `COCKPIT_READONLY` | any non-empty value: never write to a tmux server, the pid included. The panel wrapper then pastes and sends nothing and logs what it would have done |
-| `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
-| `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b`, the one goto's `switch-client -c` moves. Empty, or holding a control character, is none: a bare `switch-client` |
-| `COCKPIT_TMUX_REVIEW` | set by `scripts/agent-state` for its hook verbs: the `tmux-review` beside the script's real file, which the review-gate plugin runs at a `Stop` for the ◆. Unset or empty, the plugin keeps the mark, and its reason reads `tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set` |
-| `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_glyphs`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
-| `COCKPIT_CLAUDE` | the panel's `claude` binary. Unset is `claude` on `PATH` |
-| `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120 |
-| `COCKPIT_PANEL_MODEL` | forces the panel's model, over the rules and the model picked on screen |
-| `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
-| `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps. `low` has none, `medium` 0.15 USD and 90 s, `high` and up 0.50 USD and 300 s. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`. Unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
-| `COCKPIT_PANEL_NOTE` | set by `scripts/cockpit-board` for `scripts/cockpit-panel`: the file the panel wrapper writes its last line to instead of a `display-message`, a failure starting with `✕`. Unset (`prefix f`), the message goes to the status line |
-| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label. Anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log, as does one whose `label` exits 3, the agent list unread |
-| `COCKPIT_PANEL_KEY` | set by `scripts/cockpit-panel` for the binary: the prefix key bound with the note `cockpit: panel`, read as the hidden-panel message reads it. The `?` list's `^Z` row names it: `hide; prefix <key> on this pane brings it back`. Unset, or a value that is not 1 to 16 bytes of printable ASCII without a space, gives `hide; the panel key on this pane brings it back`. The wrapper drops one from its own environment |
-| `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
-
-Each wrapper execs the binary by its path, never as `env`'s command: env reads a
-path that holds `=` as a setting. A launch whose verb can start a Claude
-Code process starts it with none of one Claude session's variables: the board, the
-panel, prefix i's info popup and tm's accounts picker
-([tm and layout saves](layouts.md#tm-and-layout-saves) in layouts.md says which and why). tm's
-sessions and saves pickers and its
-accounts start and add start none and leave them as they find them.
-
-Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
+cockpit-tui's verbs, what it prints for scripts, its action file, its exit codes and its files.
 
 ## cockpit-tui verbs
 
@@ -96,10 +11,10 @@ cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
-as JSON ([The info screen](board.md#the-info-screen)). `workdir %N` prints the board's dir for one
+as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the board's dir for one
 pane, and `label %N` how a message names it. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
-`--json` as the lines themselves, or with `--otlp` ([Hook trace](configuration.md#hook-trace)).
+`--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).
 There is no `fleet` or `ask` verb: an unknown word, or none, exits 2 with
 `cockpit-tui: unknown screen <word>` and the usage, and the board reaches those through the action
 file and the shell scripts. An argument that is not UTF-8 is refused before any verb runs, with exit
@@ -150,6 +65,130 @@ line says otherwise:
   not asked --version`, with `BOUND_FIX` as the fix
 - any other: `no cockpit-tui runs at <path>`
 
+### `cockpit-tui branch`
+
+The branch popup behind `prefix b` and the branch click on the pane border, built on the
+shared picker (`pick.rs`). `scripts/tmux-branch` runs `cockpit-tui branch -C <dir>`.
+The popup runs switch, track, create and the goto to another worktree itself, and
+exits 0 with nothing printed. The script hands goto the pane the popup came
+from and the client that pressed the key in `COCKPIT_BRANCH_PANE` and
+`COCKPIT_BRANCH_CLIENT`.
+
+| key | does |
+|---|---|
+| type | filters the list (case-insensitive substring) |
+| `↵` | `git switch <branch>`, `git switch --track <remote>/<branch>` on a remote-only row, or a goto to the worktree that holds the branch |
+| `alt-↵` | `git switch -c <name>` from the filter text, after `git check-ref-format --branch` accepts it |
+| `esc` `^C` | cancels, prints nothing, exit 1 |
+
+Rows are local branches by most recent commit, then remote-only branches. `●` marks
+the current branch. `⑂` marks a branch checked out in another worktree: git refuses
+to switch to it, so `↵` selects the pane working in that tree, or opens a window there
+beside the pane the popup came from, and never `cd`s a pane. A pane's tree is the
+deepest worktree holding its work dir: `@cockpit_dir` when it is a directory, else,
+for an agent's pane, its transcript's cwd as `workdir` reads it, else its cwd. An
+agent's pane comes before a shell, by the board's own test: `@panestate`, the agent glob,
+a version-shaped command, or an agent in its process tree. Each tree is read from
+/proc. Where that read fails, one `ps` serves the rest of the list. So a wrapper with no
+`@panestate` whose tree holds claude is an agent's. A path with a newline in it gives a
+`✕` note and does nothing. That needs git 2.36 or later, for `worktree list -z`. Older
+git (2.7 to 2.35) prints a newline path across two lines.
+A tree with one is usually left out, since its second line is no worktree attribute,
+but a crafted name can print lines that read like git's own and pair its branch with
+some other path. That path must be this repository's: its `.git` is the common dir
+(the main checkout), or a `.git` file naming an entry in the common dir's `worktrees/`
+that names that file back (a linked tree). A `.git` that is a symlink or hard link to
+one of these counts, as it does for git, so a directory need not be a real checkout to
+pass. Another repository's checkout, or a directory with no `.git`, is no worktree. The
+board also wants the branch to be the one that tree's `HEAD` names, so a forged line
+pairing a real tree with another branch gives that branch no `⑂`. A `HEAD` that is a
+symlink to `refs/heads/<branch>` (written under `core.preferSymlinkRefs`) names that
+branch too. A path that is gone is kept only when some `worktrees/*/gitdir` in the
+common dir names `<path>/.git`, the test git uses to call a tree prunable: its branch
+shows `⑂`, and `↵` says it is gone and suggests `git worktree prune`. A forged line
+naming a missing path names no such entry, so it is no worktree. When the main
+checkout's `.git` is a file (`git init --separate-git-dir`, or a submodule), git lists
+the git dir as the main checkout's path, on any version. That dir is no tree, so its
+branch gets no `⑂`, and `↵` reaches `git switch`, which refuses it. The preview is
+`git log --graph --oneline -30` of the selection, read on a worker thread and cached
+per branch. It shows `loading…` until it arrives, and below 60 columns it is hidden.
+
+Every git read uses the `gitsafe` flags. A branch name is untrusted text: control and
+bidi characters are dropped from what is drawn, and the action line carries the exact
+ref. Before it runs, the line is checked as untrusted text (`branch::parse`): a verb
+from `switch track create`, one line, a name `git check-ref-format --branch` accepts,
+and for `switch`/`track` a ref that exists under `refs/heads` or `refs/remotes`. The
+switch runs through `gitsafe::git_write`: the `gitsafe` flags but the protocol pins (a
+switch may lazy-fetch a partial clone's blobs), every filter driver the repo names
+blanked, a repo whose driver name holds `=` refused,
+no submodule checked out (`-c submodule.recurse=false`, since a submodule's own
+config names drivers no blanking reads), the inherited `GIT_DIR` and its kin
+unset, and no prompt on the popup's terminal. Git's own refusal (a dirty tree) is the
+`✕` note, its first line, with the whole message in the preview until the next key,
+and the picker stays. goto checks its path the same way before it acts: a path that
+`git worktree list` names, else `not a worktree of this repository`, and still a directory,
+else `is gone`. A tree that can't be entered gets no new window, and the note is
+`<path> can't be entered`. A pane already in it is still selected. A line the
+binary prints on stdout is from one older than the plugin: the script acts on none, and
+refuses it with the stale-binary message.
+
+A branch name cannot contain a space, so the filter text `my branch` is refused with a
+note on `alt-↵`.
+
+### `cockpit-tui files`
+
+The file browser behind the cockpit table's `o`, the menu's Browse folder row and a tap on the
+pane-border path, built on the shared picker (`pick.rs`) and `files.rs`.
+`scripts/tmux-open-path --folder` opens it in a popup on the pane's folder and
+acts on the one line it prints. The binary never mutates.
+
+| key | does |
+|---|---|
+| type | filters the folder (case-insensitive substring) |
+| `↵` | on a folder, goes into it and clears the filter. On a file, prints `view <path>` (the viewer) |
+| `alt-e` | on a file, prints `open <path>` (the editor). On a folder, nothing |
+| `←`, `⌫` on an empty filter | goes up, landing on the folder it left, and stops at `/` |
+| `.` on an empty filter | shows or hides dotfiles. Elsewhere it is a letter of the filter |
+| `alt-i` | shows or hides what `.gitignore`, `.ignore` and git's global excludes hide (the `ignore` crate, one level). Shown entries are dim, and `.git` is never listed |
+| `alt-c` | prints `copy <path>` for the row, a folder included |
+| `alt-a` | on a file, prints `add <path>`: the pane's prompt basket ([The prompt basket](../panel.md#the-prompt-basket)). On a folder, a `✕` note and nothing |
+| `esc` `^C` | cancels, prints nothing, exit 1 |
+
+Folders come first, then names without regard to case. A symlink to a folder is a
+folder, a broken one a file. A folder over 20000 entries lists the first 20000 and
+says so in the header. The path printed is the folder as `realpath` sees it joined to
+the row's own bytes, so a name that is not UTF-8 still prints exactly. A name with a
+newline cannot ride one line: `↵`, `alt-c` and `alt-a` give a `✕` note and print nothing.
+Exit 2 is a bad argument, a folder that cannot be read or no terminal.
+
+On a touch client the script opens a file in a terminal editor window instead of
+VS Code. See [pickers-and-menus.md](../pickers-and-menus.md#the-path-picker).
+
+`cockpit-tui files <dir> --select <name>` starts on the entry `name` of the
+folder: the dotfiles on when it is a dotfile, the ignored entries on when the
+ignore files hide it, the first row when the folder does not hold it. The name is
+one entry, never a path: an empty name, a `/` or a control character is exit 2.
+The script passes it when the viewer it opened closes with nothing printed, and
+runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `q` hint and help
+say `back` instead of `close`.
+
+The browser keeps its state across a view and back. `--hidden` turns the
+dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the
+filter in, and the selection stays on `--select`'s entry when the filter shows it.
+Each flag comes at most once, in any order after the folder. The filter is one
+line of up to 200 characters with no control, bidi, line separator or paragraph
+separator character, else exit 2 naming `--filter`. With
+`COCKPIT_FILES_STATE=1` the browser prints a second line
+after its answer, `state <dotfiles 0|1> <ignored 0|1> <filter>`, and leaves out a
+filter the flag would refuse. Without the variable the answer stays one line.
+`tmux-open-path`'s browse loop sets the variable, turns the state line back into
+the flags when it reopens the browser, and drops a filter with a control, bidi,
+line separator or paragraph separator character or over 200 characters, counted
+as characters in any locale.
+A second line that is not a state line is
+refused with the answer. A binary that refuses the flags reopens the folder
+fresh, as one without `--select` does.
+
 ## Agent listing
 
 `cockpit-tui --json` prints an array of objects, pretty-printed, one per agent pane and never
@@ -165,7 +204,7 @@ label: the agent's name in the tab's own format, its session name else its folde
 name, then `(no title)`. `since` is seconds or `null`. `diff` is the board's stat cell (`+a -d`,
 `?N new`, `clean`, `no repo`), or `unresolved` with an empty `loc`, or `git slow`, whose `loc` is
 empty only while rev-parse has not answered, or `git timed out` ([The board as the review
-queue](board.md#the-board-as-the-review-queue) says when each shows). `--json` waits for git, so
+queue](../board.md#the-board-as-the-review-queue) says when each shows). `--json` waits for git, so
 its `diff` is never the board's blank. `state` is one of
 `needs-input | running | done | error | ""`.
 
@@ -242,7 +281,7 @@ After running the action the wrapper moves it aside and runs the binary again in
 cockpit-tui panel %N --resume <state> --last ok|failed:<why>
 ```
 
-(`--last hidden` is the other resume: [Hiding the panel](panel.md#hiding-the-panel).)
+(`--last hidden` is the other resume: [Hiding the panel](../panel.md#hiding-the-panel).)
 
 `ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the
 state file keeps no verb per step), and selects the next one with a command. `failed:<why>`
@@ -271,9 +310,9 @@ or the panel with no terminal), `2` usage error (unknown verb, bad pane id, a ba
 `sessions`, `layouts`, `accounts pick`) no terminal to draw on. The board's key never fails
 silently: a missing or unusable binary and a non-zero exit each end in one message. `3` and `4`
 mean what each verb says: `pane <name>`, `accounts pick` and `diffstat` in the table above,
-`label` in [The info screen](board.md#the-info-screen), `state` and `state sweep` in
-[tui.md](tui.md), `sessions` and `layout restore` in [layouts.md](layouts.md), and `hook` in
-[states-and-hooks.md](states-and-hooks.md).
+`label` in [The info screen](../board.md#the-info-screen), `state` and `state sweep` in
+[tui-code.md](../contributing/tui-code.md#the-state-verb), `sessions` and `layout restore` in
+[layouts.md](../layouts.md), and `hook` in [states.md](states.md).
 `layouts` exits 3 when its action cannot be written.
 
 A verb that prints through `out` (every printing verb but those that write stdout themselves: pick,

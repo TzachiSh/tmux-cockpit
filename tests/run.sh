@@ -7569,7 +7569,7 @@ IW=$(mktmpd); mkdir -p "$IW/h/.config/tmux" "$IW/bin"
 # The configs the note names: it asks for the run-shell line only when none has it.
 iw_note() {
     env -u XDG_CONFIG_HOME HOME="$IW/h" XDG_BIN_HOME="$IW/bin" "$DIR/install.sh" 2>&1 >/dev/null \
-        | sed -n 's/^Add this to \(.*\), AFTER.*/\1/p'
+        | sed -n 's/^Add this to \(.*\):$/\1/p'
 }
 printf 'set -g mouse on\n' > "$IW/h/.config/tmux/tmux.conf"
 printf 'run-shell %s/cockpit.tmux\n' "$DIR" > "$IW/h/.tmux.conf"
@@ -7774,7 +7774,7 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a poller error warns, with its words in the found column (#1738)" "1|1" \
        "$(dcrow "$dcout" "warn poller")|$(printf '%s\n' "$dcout" |
           grep -cE '\] poller +no claude on PATH ')"
-    dcpfix='docs/states-and-hooks.md, "Agent view and background jobs", says what it means'
+    dcpfix='docs/reference/states.md, "Agent view and background jobs", says what it means'
     is "and its fix names the docs that explain each one (#1738)" "$dcpfix and what clears it" \
        "$(printf '%s\n' "$dcout" | sed -n 's/^\[ warn \] poller  *no claude on PATH  *//p')"
     "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_poll_err
@@ -8675,7 +8675,7 @@ cl_said "install.sh --check, no tmux config: the fix column gives the line" \
 printf '# mine\n' > "$CL/h8/.tmux.conf"
 cl_out=$(cl_env 8 "$cl_p2/install.sh")
 cl_said "install.sh, a config that does not load the plugin: the note gives the line" \
-    "Add this to $CL/h8/.tmux.conf, AFTER every option using an #{agent_*} token:
+    "Add this to $CL/h8/.tmux.conf:
   $cl_line
 " "$cl_out
 "
@@ -19675,15 +19675,15 @@ echo "== tests/changed.sh: each block reading a file runs when it changes (#672)
 # `make test-changed` runs the blocks changed.sh picks for the files green.sh
 # reports. A block that reads "$DIR/<file>" is lost if changed.sh does not pick
 # it for that file, or if green.sh does not hash the file, since a green stamp
-# then hides the edit from both. docs/tui.md was filed as "nothing an assertion
+# then hides the edit from both. A docs page was filed as "nothing an assertion
 # reads" while the docs-options block read it (#672).
 chg_ord() {                                      # the ordinal of the block titled $1
     awk -v t="$1" '/^echo "== /{ n++ } index($0, t) == 10 { print n }' "$DIR/tests/run.sh"; }
 CHG_DOCS=$(chg_ord 'cockpit-tui: docs name only real options ==')
 CHG_MAKE=$(chg_ord 'cockpit-tui builds install the executable cargo built, not a guessed path (#591) ==')
 CHG_TV=$(chg_ord 'make tui-version: a cargo-release patch bump by default (#1747) ==')
-is "a docs/tui.md edit alone runs the syntax block and the docs-options block" \
-    "1,$CHG_DOCS" "$(bash "$DIR/tests/changed.sh" docs/tui.md)"
+is "a docs/board.md edit alone runs the syntax block and the docs-options block" \
+    "1,$CHG_DOCS" "$(bash "$DIR/tests/changed.sh" docs/board.md)"
 CHG_TRACKED=$(git -C "$DIR" ls-files 2>/dev/null)
 if [ -z "$CHG_TRACKED" ]; then skip_ "changed.sh read map (not a git checkout)"; else
 # block <TAB> path, for every tracked file a block names as "$DIR/<path>". A
@@ -22043,20 +22043,24 @@ fi
 
 echo "== cockpit-tui: docs name only real options =="
 # Three README lines went stale on review phase 3 and cost a round; this asserts
-# every @cockpit_* / COCKPIT_* name in docs/tui.md, docs/board.md, docs/panel.md,
-# docs/layouts.md, docs/reference.md, docs/install.md and docs/troubleshooting.md is one some
-# code answers to.
+# every @cockpit_* / COCKPIT_* name in docs/board.md, docs/panel.md,
+# docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
+# docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
+# docs/contributing/panel-evals.md and docs/contributing/tui-code.md is one some code answers to.
 # TUI_FROZEN lists names a doc may give before the code lands, each with the lane
 # that introduces it.
 TUI_FROZEN="@cockpit_tui_version:L4 @cockpit_board_key:L6 \
 @cockpit_board_window:L6 @cockpit_tui_fetch:L6 COCKPIT_ACTION:L0 COCKPIT_TMUX:L0 COCKPIT_LOG:L0 \
 COCKPIT_READONLY:L0 COCKPIT_GLYPHS:L0"
-if [ ! -f "$DIR/docs/tui.md" ] || [ ! -f "$DIR/docs/board.md" ] \
+if [ ! -f "$DIR/docs/board.md" ] \
     || [ ! -f "$DIR/docs/panel.md" ] || [ ! -f "$DIR/docs/layouts.md" ] \
-    || [ ! -f "$DIR/docs/reference.md" ] || [ ! -f "$DIR/docs/install.md" ] \
-    || [ ! -f "$DIR/docs/troubleshooting.md" ]; then
-    bad "docs/{tui,board,panel,layouts,reference,install,troubleshooting}.md exist" "seven files" \
-        "missing"
+    || [ ! -f "$DIR/docs/reference/options.md" ] || [ ! -f "$DIR/docs/reference/cli.md" ] \
+    || [ ! -f "$DIR/docs/install.md" ] || [ ! -f "$DIR/docs/reference/states.md" ] \
+    || [ ! -f "$DIR/docs/troubleshooting.md" ] || [ ! -f "$DIR/docs/how-it-works.md" ] \
+    || [ ! -f "$DIR/docs/accounts.md" ] || [ ! -f "$DIR/docs/contributing/panel-evals.md" ] \
+    || [ ! -f "$DIR/docs/contributing/tui-code.md" ]; then
+    bad "the twelve docs pages exist" \
+        "twelve files" "missing"
 else
     tui_unknown=""
     while read -r n; do
@@ -22064,16 +22068,19 @@ else
         case " $TUI_FROZEN " in *" $n:"*) continue ;; esac
         grep -rqF -- "$n" "$DIR/cockpit.tmux" "$DIR"/scripts/* "$DIR"/tui/src/* 2>/dev/null \
             || tui_unknown="$tui_unknown $n"
-    done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/tui.md" \
-        "$DIR/docs/board.md" "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
-        "$DIR/docs/reference.md" "$DIR/docs/install.md" "$DIR/docs/troubleshooting.md" | sort -u)"
-    is "the seven docs pages: option and env names real or frozen" \
+    done <<< "$(grep -ohE '@cockpit_[a-z0-9_]+|COCKPIT_[A-Z0-9_]+' "$DIR/docs/board.md" \
+        "$DIR/docs/panel.md" "$DIR/docs/layouts.md" \
+        "$DIR/docs/reference/options.md" "$DIR/docs/reference/cli.md" "$DIR/docs/install.md" \
+        "$DIR/docs/troubleshooting.md" "$DIR/docs/how-it-works.md" \
+        "$DIR/docs/reference/states.md" "$DIR/docs/accounts.md" \
+        "$DIR/docs/contributing/panel-evals.md" "$DIR/docs/contributing/tui-code.md" | sort -u)"
+    is "the twelve docs pages: option and env names real or frozen" \
        "" "$tui_unknown"
     # The action file is the whole reason the binary can stay pure; a doc that
     # loses it lets the next lane reach for stdout, which ratatui already owns.
-    case "$(cat "$DIR/docs/reference.md")" in
-        *COCKPIT_ACTION*) ok "docs/reference.md documents the action file" ;;
-        *) bad "docs/reference.md documents the action file" "COCKPIT_ACTION" "absent" ;;
+    case "$(cat "$DIR/docs/reference/cli.md")" in
+        *COCKPIT_ACTION*) ok "docs/reference/cli.md documents the action file" ;;
+        *) bad "docs/reference/cli.md documents the action file" "COCKPIT_ACTION" "absent" ;;
     esac
 fi
 
@@ -25915,8 +25922,9 @@ printf '%s\n' '#!/bin/sh' '[ "$*" = "auth status" ] || exit 1' \
     'echo "{\"authMethod\":\"claude.ai\"}"' > "$ykd/zzclaude"
 chmod +x "$ykp/tpm/tpm" "$ykp/tmux-yank/yank.tmux" "$ykd/zzclaude"
 ykl=$(sed -n '/^bind-key y /p' "$DIR/examples/full.tmux.conf")
-is "examples/full.tmux.conf has a prefix y line, the one docs/configuration.md gives (#1814)" "1" \
-   "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/configuration.md")"
+is "examples/full.tmux.conf has a prefix y line, the one docs/reference/options.md gives (#1814)" \
+   "1" \
+   "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/reference/options.md")"
 grep -v '^bind-key y ' "$DIR/examples/full.tmux.conf" > "$ykd/noline.conf"
 ykc() { "$TMUX_REAL" -L "$YKO" capture-pane -p -J -t "$1" 2>/dev/null; }   # <outer session>
 HOME="$yh" COCKPIT_CLAUDE="$ykd/zzclaude" fresh_server -L "$YN" -f "$ykd/noline.conf" -- -d -s t \
@@ -26070,8 +26078,8 @@ PTEOF
 cat > "$PTPY" <<'PTEOF'
 # Attach a 131x40 client over a pty and report the last column written on the
 # bottom row. Tracks CUP, VPA, CUF, HPA, CR and LF and counts printable cells;
-# SGR, OSC and the three-byte \e(B are skipped -- the refute lane's tracker ate
-# two bytes of \e(B and fabricated a scroll (verified.md, note).
+# SGR, OSC and the three-byte \e(B are skipped -- a tracker that ate only two
+# bytes of \e(B fabricated a scroll.
 import fcntl, os, pty, select, struct, sys, termios, time
 
 sock, term, conf = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -26795,7 +26803,7 @@ SHIMEOF
     chmod +x "$AVREC/tmux"
     # A tmux first on PATH for a poller whose ticks a row counts: it logs each call in AV_TICKLOG,
     # and av_tickn counts poll.rs's interval read in it (interval_read), one as the poller starts
-    # and one after each tick.
+    # and one as each tick starts, as it reads the interval first (#2377).
     mkdir -p "$AVREC/tick"
     cat > "$AVREC/tick/tmux" <<AVTKEOF
 #!/bin/sh
@@ -26815,7 +26823,8 @@ exec -a "$3" sleep 300
 AVNPEOF
 }
 
-# av_tickn <log>: ticks + 1. The read sits anywhere in the logged argv: cockpit-tui puts -u first.
+# av_tickn <log>: the ticks started + 1, so a tick has finished once the count passes it by one.
+# The read sits anywhere in the logged argv: cockpit-tui puts -u first.
 av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
 # av_said <text>: how many times the poller has said <text> in the server's message log (#296).
 # Here, above every block that counts with it: par.sh writes each function into a shard in source
@@ -27455,7 +27464,7 @@ is "#2112: a failed read of the ask writes the state and no ask, and says so in 
 # #2112: a poller whose ask read fails tick after tick says E_ASK once and keeps it. Each tick
 # decides its read error once, at the end of its apply: taken back and set in the same tick, it was
 # said again every tick. A tmux first on PATH refuses that read and logs each call, and av_tickn
-# counts the ticks in its log.
+# counts the ticks in its log: 4, the start's read and three ticks started, is two ticks finished.
 if [ -d /proc/self ]; then
 mkdir -p "$AVREC/askfail2"; : > "$AVREC/askfail2.log"
 cat > "$AVREC/askfail2/tmux" <<AVAFEOF
@@ -27472,7 +27481,7 @@ AVS0=$(av_sent "$AVREC/askfail2.log" "$AVE")
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/askfail2:$AVBIN:$PATH" AV_JSON="$AVF/blocked.json" \
     "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 AVAP=$!; AVAPS=$(pid_start "$AVAP")
-av_wait '[ "$(av_tickn "$AVREC/askfail2.log")" -ge 3 ]' && AVR=yes || AVR=no
+av_wait '[ "$(av_tickn "$AVREC/askfail2.log")" -ge 4 ]' && AVR=yes || AVR=no
 AVH="$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_sent "$AVREC/askfail2.log" "$AVE") - AVS0))"
 pid_sig TERM "$AVAP" "$AVAPS" >/dev/null
 av_wait "av_gone $AVAP" || av_kill "$AVAP"; wait "$AVAP" 2>/dev/null
@@ -28823,6 +28832,97 @@ for avjo in @cockpit_job @cockpit_job_name @cockpit_job_state @cockpit_job_sessi
     av_tm set-option -pu -t "$AVP" "$avjo"
 done
 unset avjo
+# #2377: each tick reads the interval first. A read with no answer in TMUX_WAIT writes E_IVAL by
+# the tick's one rule, ends that tick, and reads again after a 1 s retry delay: no guessed
+# interval runs. One tmux refuses ends the poller, as its server going does. At the start a read
+# that fails either way writes E_IVAL and starts no poller. This tmux refuses the interval read
+# (the display-message that names @cockpit_layout_interval) while fail exists, and holds it past
+# the wait while hold exists. While failerr exists it refuses the start's read of
+# @cockpit_poll_err too.
+AVIV=$(mktmpd)
+printf '#!/bin/sh
+case " $* " in *@cockpit_layout_interval*)
+    [ ! -e %s ] || { echo "iv refused" >&2; exit 1; }
+    [ ! -e %s ] || exec sleep 10 ;;
+*"show-options -gq"*@cockpit_poll_err*) [ ! -e %s ] || { echo "err refused" >&2; exit 1; } ;;
+esac
+exec %s "$@"
+' "$(tq "$AVIV/fail")" "$(tq "$AVIV/hold")" "$(tq "$AVIV/failerr")" "$(tq "$TMUX_REAL")" > "$AVIV/tmux"
+chmod +x "$AVIV/tmux"
+AVI="tmux did not give the poller its interval"
+av_ival() {                   # a poller on the interval tmux; sets AVCP AVCPS
+    av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
+        set-option -g @cockpit_bg_poll 1
+    env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVIV/tmux" \
+        AV_CLAUDELOG="$AVHF/claude.log" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
+    AVCP=$!; AVCPS=$(pid_start "$AVCP")
+}
+# The start's read is held, not refused: a poller started anyway would keep its slot, as its
+# tick's held read retries, where a refused one would end it and look the same as no start.
+AVS0=$(av_said "$AVI")
+: > "$AVIV/hold"
+av_ival
+av_wait "av_gone $AVCP" && AVR=gone || AVR=live
+AVR="$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVI") - AVS0))"
+av_gone "$AVCP" || av_lend
+is "#2377: a poller whose first interval read gets no answer does not start, and writes and says E_IVAL" \
+   "gone||$AVI|1" "$AVR"
+# A start that fails so again while E_IVAL is held keeps it, and does not say it again.
+AVS0=$(av_said "$AVI")
+av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "$AVI"
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVIV/tmux" \
+    AV_CLAUDELOG="$AVHF/claude.log" timeout 8 "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1
+AVRC=$?
+is "#2377: ...and one that fails so again while E_IVAL is held keeps it, and says it no more" \
+   "0||$AVI|0" "$AVRC|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(($(av_said "$AVI") - AVS0))"
+rm -f "$AVIV/hold"
+av_tm set-option -gu @cockpit_poll_pid
+# Both of the start's reads refused: E_HELD is the one written, and stderr says the interval's
+# fault as well as E_HELD's.
+: > "$AVIV/fail"; : > "$AVIV/failerr"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVF/done.json" COCKPIT_TMUX="$AVIV/tmux" \
+    AV_CLAUDELOG="$AVHF/claude.log" timeout 8 "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>"$AVIV/both.err"
+AVRC=$?
+is "#2377: a start whose interval and @cockpit_poll_err reads are both refused writes E_HELD and says both" \
+   "0||tmux did not give the poller @cockpit_poll_err|1" \
+   "$AVRC|$(av_tm show-option -gqv @cockpit_poll_pid)|$(av_tm show-option -gqv @cockpit_poll_err)|$(grep -c 'cockpit-tui poll: cannot read the interval' "$AVIV/both.err")"
+rm -f "$AVIV/fail" "$AVIV/failerr"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+av_ival
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
+AVS0=$(av_said "$AVI")
+: > "$AVIV/hold"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]' && AVR=yes || AVR=no
+sleep 4
+is "#2377: a running poller whose interval read gets no answer writes E_IVAL, says it once, and stays" \
+   "yes|1|own|live" "$AVR|$(($(av_said "$AVI") - AVS0))|$(av_lives)"
+rm -f "$AVIV/hold"
+AVR=no
+# 5 s: a read held when hold went (2 s), the retry (1 s) and the good tick, with room; the old
+# default of 10 s between reads would not make it.
+for _ in $(seq 1 50); do
+    [ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] && { AVR=yes; break; }
+    sleep 0.1
+done
+is "#2377: ...and its next good read, within the 1 s retry, takes E_IVAL back" "yes|own|live" \
+   "$AVR|$(av_lives)"
+: > "$AVIV/hold"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]'
+av_lend
+is "#2377: a poller TERMed while it holds E_IVAL takes it back as it leaves" "" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)"
+rm -f "$AVIV/hold"
+av_ival
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
+: > "$AVIV/fail"
+av_wait "av_gone $AVCP" && AVR=gone || AVR=live
+av_gone "$AVCP" || av_lend
+is "#2377: a running poller whose interval read tmux refuses leaves, as when its server goes" \
+   "gone|" "$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)"
+rm -f "$AVIV/fail"
+unset -f av_ival
+unset AVIV AVI
 av_tm set-option -gu @cockpit_bg_poll
 unset -f av_late av_lives av_lend av_marks
 unset AVSL AVL AVS0 AVH AVRC
@@ -39969,7 +40069,7 @@ GS_NO=$(gs display -p -t t:0 '#{pane_id}')
 is "and of a pane that is no agent (a sleep): board 1, shell 0" "agree|0" \
    "$(gs_agree "$GS_NO")|$(gs display -p -t "$GS_NO" '#{E:@cockpit_is_agent}')"
 # A glob token holding a slash no longer matches (#840's one narrowing): the test sees the
-# basename, so |x/claude| meets claude, not x/claude. Stated in docs/configuration.md.
+# basename, so |x/claude| meets claude, not x/claude. Stated in docs/reference/options.md.
 gs set -g @cockpit_agents_glob '|x/claude|' >/dev/null 2>&1
 is "a glob token with a slash: typed x/claude is no longer matched by |x/claude|" "0" \
    "$(gs display -p -t "$GS_SL" '#{E:@cockpit_is_agent}')"
@@ -40942,7 +41042,7 @@ fi
 
 echo "== fake adapter: a second agent drives the core unchanged (#1330) =="
 # tests/adapters/fake/adapter.sh turns the words of a made-up agent into agent-event lines
-# for scripts/cockpit-event (docs/events.md, "Adding a CLI agent"). Nothing in the core was
+# for scripts/cockpit-event (docs/contributing/adding-an-agent.md, "Adding a CLI agent"). Nothing in the core was
 # changed for it: these rows are the proof that a new agent needs only an adapter.
 if need_tmux "fake adapter"; then :; else
 FA="cockpit-fa-$$"; SOCKS="$SOCKS $FA"; FAD=$(mktmpd)
@@ -41274,7 +41374,7 @@ rg_started() {                # <own/gh>: how often that counter was started
     if [ -f "$RG/$1.started" ]; then awk 'END { print NR }' "$RG/$1.started"; else echo 0; fi; }
 rg_msg() { local r; r=$(rg_rec "$1"); printf '%s' "${r%% binary=*}"; }   # <n>: its message
 rg_field() { local r; r=$(rg_rec "$1"); printf '%s' "${r##* "$2"=}"; }   # <n> <key>, last
-RG_STARTED="not its rig's own stub (docs/tui.md)"
+RG_STARTED="not its rig's own stub (docs/contributing/testing.md)"
 
 RG_GH=$(rg_bin gh 'gh pr list 2>/dev/null; exit 0')
 rg_s=$(rg_run 1 "$RG_GH")

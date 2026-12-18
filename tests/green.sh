@@ -42,11 +42,13 @@ tracked() {
     # tests/.par.* or tests/.cache, which only exist mid-run.
     local f
     # tui/ too, since the suite runs the binary built from it (#199). And every
-    # other file a block reads by path: docs/tui.md, docs/board.md, docs/panel.md,
-    # docs/layouts.md, docs/reference.md, docs/install.md, docs/troubleshooting.md, the Makefile,
-    # all of tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig: the #1173 block
-    # reads gate.sh and its helpers. The #1420 block reads the marketplace and the mod's
-    # plugin.json, the #1423 block its tsconfig.json.
+    # other file a block reads by path: docs/board.md, docs/panel.md,
+    # docs/layouts.md, docs/reference/options.md, docs/reference/cli.md, docs/install.md,
+    # docs/troubleshooting.md, docs/how-it-works.md, docs/reference/states.md, docs/accounts.md,
+    # docs/contributing/panel-evals.md, docs/contributing/tui-code.md,
+    # the Makefile, all of tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig:
+    # the #1173 block reads gate.sh and its helpers. The #1420 block reads the marketplace and
+    # the mod's plugin.json, the #1423 block its tsconfig.json.
     # The msg unit tests read the agent-message schema (#1575), and the hook trace rows read the
     # trace-line schema and its examples (#2119). The release-notes
     # block runs .github/release-notes.sh, and the make tui-version block copies .gitignore.
@@ -54,12 +56,13 @@ tracked() {
     # The download block runs .github/download.sh, CI's one release download, and reads the
     # three files whose download steps run it (#1803), and the Release workflow and
     # dist-workspace.toml for that workflow's trigger. The tmux-yank block checks that
-    # examples/full.tmux.conf has the line docs/configuration.md gives (#1814).
+    # examples/full.tmux.conf has the line docs/reference/options.md gives (#1814).
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore dist-workspace.toml \
-               docs/tui.md docs/board.md docs/panel.md docs/layouts.md docs/reference.md \
-               docs/install.md docs/troubleshooting.md \
-               docs/configuration.md \
+               docs/board.md docs/panel.md docs/layouts.md \
+               docs/reference/options.md docs/reference/cli.md docs/reference/states.md \
+               docs/install.md docs/troubleshooting.md docs/how-it-works.md \
+               docs/accounts.md docs/contributing/panel-evals.md docs/contributing/tui-code.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
                contracts/trace-line.schema.json contracts/examples/trace-line/* \

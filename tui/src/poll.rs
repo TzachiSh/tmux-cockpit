@@ -171,7 +171,7 @@ const NAME: &std::ffi::CStr = c"cockpit-poll";
 const SLOT: &str = "@cockpit_poll_pid";
 const DIR_OPT: &str = "@cockpit_poll_dir";
 
-/// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/states-and-hooks.md).
+/// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/reference/states.md).
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
 /// The wake's read of the tmux server's pid failed (#2364): tmux said why, or gave no answer in
 /// `TMUX_WAIT` (data.rs).
@@ -197,7 +197,12 @@ const E_LATE: &str = "tmux was slow to answer the poller";
 /// The read of a pane's ask before its write failed (#2112): that ask is not written, and the
 /// state is.
 const E_ASK: &str = "tmux did not give the poller a pane's ask";
-const READ_ERRS: [&str; 6] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE, E_ASK];
+/// The [`INTERVAL`] read failed or gave no answer in `TMUX_WAIT` at the start, or gave no answer
+/// in a tick (#2377): the poller does not start, or its tick ends and the read is tried again
+/// after [`IVAL_RETRY`]. No guessed interval takes the user's place. A tick's read that tmux
+/// refuses ends the poller, as when its server goes, and the next start says it.
+const E_IVAL: &str = "tmux did not give the poller its interval";
+const READ_ERRS: [&str; 7] = [E_CLAUDE, E_FAIL, E_JSON, E_CAP, E_LATE, E_ASK, E_IVAL];
 /// The words before each one in its message.
 const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 /// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.
@@ -215,6 +220,10 @@ const INTERVAL: &str = "%s\x1f#{@cockpit_bg_poll}\x1f#{@cockpit_layout_interval}
 
 /// After a poke, how long the poller waits for the rest of a burst before its one tick.
 const BURST: Duration = Duration::from_millis(250);
+
+/// After a tick whose [`INTERVAL`] read failed ([`E_IVAL`]), how long the poller waits before it
+/// reads the interval again: a retry delay, not an interval. A poke still ends the wait.
+const IVAL_RETRY: Duration = Duration::from_secs(1);
 
 /// HUP, INT and TERM end the poller once it has let go of its slot (#2219).
 const SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
@@ -261,9 +270,13 @@ pub fn poll_main(args: &[String]) -> i32 {
     }
     // SAFETY: PR_SET_NAME reads a NUL-terminated name, cut at 16 bytes with the NUL.
     unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr() as libc::c_ulong, 0, 0, 0) };
-    // @cockpit_bg_poll off starts no poller: no slot and no tick. The read after each tick decides
-    // the wait and the timed save.
-    if read_interval(&interval_read(), false).0.is_none() {
+    // @cockpit_bg_poll off starts no poller, after this one read: no slot and no tick. Each tick
+    // reads it again first, for its wait and the timed save. A read that fails is E_IVAL below,
+    // and the poller does not start (#2377).
+    let first = interval_read();
+    if let Ok(r) = &first
+        && read_interval(r, false).0.is_none()
+    {
         return 0;
     }
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
@@ -276,7 +289,11 @@ pub fn poll_main(args: &[String]) -> i32 {
     // takes it back at a good read. Another writer's message, with its own take-back, it leaves
     // (#1978), and so does a text only an older poller wrote. A read that fails is a fault, --once
     // too: a poller that does not know what the option holds cannot keep that rule, and would say a
-    // message again (#2356). It says why and E_HELD, and does not start.
+    // message again (#2356). It says why and E_HELD, and does not start. A failed interval read is
+    // said first, so a start whose two reads both fail says both (#2377).
+    if let Err(e) = &first {
+        said(format_args!("cannot read the interval: {e}"));
+    }
     let held = match global_option("@cockpit_poll_err") {
         Ok(h) => h,
         Err(e) => {
@@ -285,6 +302,10 @@ pub fn poll_main(args: &[String]) -> i32 {
             return 0;
         }
     };
+    if first.is_err() {
+        err(E_IVAL, if held == E_IVAL { E_IVAL } else { "" });
+        return 0;
+    }
     let takeon = if READ_ERRS.contains(&held.as_str()) {
         held.clone()
     } else {
@@ -299,8 +320,7 @@ pub fn poll_main(args: &[String]) -> i32 {
         wake: None,
     };
     if once {
-        if p.tick.run("once") {
-            let (_, due) = p.interval();
+        if let Some((_, due)) = p.tick.run("once") {
             p.timed_save(due);
         }
         return 0;
@@ -332,7 +352,7 @@ pub fn poll_main(args: &[String]) -> i32 {
 }
 
 /// What an [`INTERVAL`] read gives: the seconds to the next tick, None for off (@cockpit_bg_poll:
-/// 10 when unset, 0, no number or one past u64, as for a read that failed), and whether the timed
+/// 10 when unset, 0, no number or one past u64), and whether the timed
 /// layout save is due by [`due`], which only `timer` runs.
 fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
     let read = read.strip_suffix('\n').unwrap_or(read);
@@ -373,12 +393,9 @@ fn due(now: &str, ival: &str, rec: &str) -> bool {
     }
 }
 
-/// The [`INTERVAL`] read, or why it failed on stderr and "", which reads as unset options.
-fn interval_read() -> String {
-    tmux_said(&["display-message", "-p", INTERVAL]).unwrap_or_else(|e| {
-        said(format_args!("cannot read the interval: {e}"));
-        String::new()
-    })
+/// The [`INTERVAL`] read, or why it failed, for the caller to say: no value stands in for it.
+fn interval_read() -> Result<String, crate::data::TmuxError> {
+    tmux_said(&["display-message", "-p", INTERVAL])
 }
 
 /// tmux's equality format: 1 while the option `option` holds `value`. The claim builds it here, as its compare-and-set needs the
@@ -485,7 +502,7 @@ fn key_of(dir: &str) -> String {
 }
 
 /// COCKPIT_NO_AUTOSTART, set and not empty in the caller's environment: no start runs (#1111), so a
-/// test or a probe starts its pollers itself (docs/testing.md).
+/// test or a probe starts its pollers itself (docs/contributing/testing.md).
 pub(crate) fn no_autostart() -> bool {
     std::env::var_os("COCKPIT_NO_AUTOSTART").is_some_and(|v| !v.is_empty())
 }
@@ -805,31 +822,20 @@ impl Poller {
         err("", own);
         let me = self.me.clone();
         while !stopped() {
-            if !self.tick.run(&me) {
-                return;
-            }
-            let (every, due) = self.interval();
-            // off ends it
-            let Some(every) = every else {
+            // off ends it, as does a tick that says stop
+            let Some((every, due)) = self.tick.run(&me) else {
                 return;
             };
             self.timed_save(due);
-            if !self.wait(Duration::from_secs(every)) {
+            if !self.wait(every) {
                 return;
             }
         }
     }
 
-    /// The [`INTERVAL`] read after a tick: the seconds to the next tick, None for off, and whether
-    /// the timed save is due. The timed save is the default poller's alone, as a dir poller comes
-    /// and goes.
-    fn interval(&self) -> (Option<u64>, bool) {
-        read_interval(&interval_read(), self.key.is_empty())
-    }
-
-    /// The timed layout save (#1691 task 6), when the [`INTERVAL`] read after the tick found it
-    /// `due`. The board that saves records what came of it, a skip or a failure too, so the next
-    /// one is a whole interval later. It runs by COCKPIT_TUI_BIN ([`board`]), which [`start_cmd`]
+    /// The timed layout save (#1691 task 6), when the tick's [`INTERVAL`] read found it `due`. The
+    /// board that saves records what came of it, a skip or a failure too, so the next one is a
+    /// whole interval later. It runs by COCKPIT_TUI_BIN ([`board`]), which [`start_cmd`]
     /// exports, never by this process's own file: a make tui moves a new board over that file, and
     /// a poller started before it reads /proc/self/exe as `<path> (deleted)` (#2422). No board, or
     /// one that cannot be started, is said, and recorded here as a failed timed save

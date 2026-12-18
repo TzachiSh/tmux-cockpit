@@ -35,7 +35,7 @@ pub enum State {
 }
 
 impl State {
-    /// The word `@panestate` holds, the one the hooks write too (docs/states-and-hooks.md). Off is
+    /// The word `@panestate` holds, the one the hooks write too (docs/reference/states.md). Off is
     /// no word: it unsets the option.
     pub fn word(self) -> &'static str {
         match self {

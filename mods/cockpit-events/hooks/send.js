@@ -85,7 +85,7 @@ async function run($, e, program) {
     return { deny: `cockpit-msg could not run or did not finish in 10 s: ${r.failed}. ${MAY_BE}` }
   const line = r.stderr.split('\n')[0]
   const exited = `cockpit-msg exited ${r.exitCode}`
-  // The board's exit codes (docs/states-and-hooks.md, "Messages between sessions"): a non-zero
+  // The board's exit codes (docs/reference/states.md, "Messages between sessions"): a non-zero
   // exit stores a message only when its three lines cannot be printed, and its line then says so.
   // With no line, or no run, nothing says which. "Exit 0 is done": the message is stored.
   if (r.exitCode !== 0 && line === '') return { deny: `${exited} and printed no line. ${MAY_BE}` }

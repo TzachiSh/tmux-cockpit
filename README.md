@@ -81,31 +81,40 @@ run-shell '~/.tmux/plugins/tmux-cockpit/cockpit.tmux'
 ## Documentation
 
 `prefix + a` opens a menu of every action. [KEYS.md](KEYS.md) lists every
-key, [docs/configuration.md](docs/configuration.md) every option (none is
-required), and [docs/states-and-hooks.md](docs/states-and-hooks.md) how the
-states reach the bar. When something looks wrong, run `install.sh --check`.
+key, [docs/reference/options.md](docs/reference/options.md) every option (none
+is required), and [docs/how-it-works.md](docs/how-it-works.md) how the states
+reach the bar. When something looks wrong, run `install.sh --check`.
 
 - [KEYS.md](KEYS.md): every key
 - [docs/install.md](docs/install.md): install, bootstrap, tpm, requirements
-- [docs/configuration.md](docs/configuration.md): keys, options, popup size, accounts
-- [docs/reference.md](docs/reference.md): the cockpit tmux options and the environment variables cockpit-tui reads
-- [docs/states-and-hooks.md](docs/states-and-hooks.md): the states, the hooks, `/goal`
+- [docs/accounts.md](docs/accounts.md): accounts, the account switch, allowance warnings
+- [docs/reference/options.md](docs/reference/options.md): the cockpit tmux options and the
+  environment variables cockpit-tui reads, the keys and the options that rebind them, review
+  options, popup size, agent names, the hook trace and plugin switches
+- [docs/reference/cli.md](docs/reference/cli.md): cockpit-tui's verbs, the `branch` and `files`
+  commands, what it prints for scripts, its action file, its exit codes and its files
+- [docs/how-it-works.md](docs/how-it-works.md): how the hooks, tmux and the binary fit together,
+  and the agents cache
+- [docs/reference/states.md](docs/reference/states.md): the states, the hooks, `/goal`
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, their causes and fixes, and the open limits
 - [docs/status-bar.md](docs/status-bar.md): the bar, borders and tabs, colours, a bar of your own
-- [docs/board.md](docs/board.md): using the board, its tiles and its info screen
+- [docs/board.md](docs/board.md): using the board, its keys, its tiles and its info screen
 - [docs/panel.md](docs/panel.md): using the panel and the file viewer
-- [docs/tui.md](docs/tui.md): cockpit-tui's keys, its other screens, states and contracts
 - [docs/review.md](docs/review.md): the review `r` opens from the board
-- [docs/path-picker.md](docs/path-picker.md): Ctrl+double-click a path
-- [docs/branch-picker.md](docs/branch-picker.md): the branch popup and the folder browser
-- [docs/menus.md](docs/menus.md): the menu and moving windows
+- [docs/pickers-and-menus.md](docs/pickers-and-menus.md): Ctrl+double-click a path, the list picker,
+  the branch popup and the folder browser, the menu and moving windows
 - [docs/layouts.md](docs/layouts.md): the `tm` session launcher, layout saves and resume
-- [docs/phone-and-touch.md](docs/phone-and-touch.md): using it from a phone
-- [docs/vscode-remote.md](docs/vscode-remote.md): VS Code over Remote-SSH and Coder
-- [docs/testing.md](docs/testing.md): running the tests
+- [docs/remote.md](docs/remote.md): using it from a phone or a touch screen, and from VS Code
+  over Remote-SSH and Coder
+- [docs/contributing/testing.md](docs/contributing/testing.md): running the tests
+- [docs/contributing/adding-an-agent.md](docs/contributing/adding-an-agent.md): adding a CLI agent
+- [docs/contributing/panel-evals.md](docs/contributing/panel-evals.md): the panel's prompts and its
+  eval rig
+- [docs/contributing/tui-code.md](docs/contributing/tui-code.md): the rules cockpit-tui's code
+  keeps and the contracts between its modules
 - [docs/ask.md](docs/ask.md): answering an agent's question from the board
 - [docs/mod.md](docs/mod.md): the Claude mod that reports a turn ended by Esc
-- [docs/events.md](docs/events.md): the agent-event line, and adding a CLI agent
+- [docs/events.md](docs/events.md): the agent-event line
 - [docs/releasing.md](docs/releasing.md): releasing cockpit-tui
 
 ## License

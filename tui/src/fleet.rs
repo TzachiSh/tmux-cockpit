@@ -227,8 +227,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
 /// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts pick` is
 /// the accounts picker ([`picker`]), and `accounts start <name> %N` opens the account's
-/// window (#1724). `accounts switch %N` restarts `%N`'s claude under the next open account of
-/// `@cockpit_pool` ([`accounts_switch`], #1725), and `accounts auto %N [limit]` does it when
+/// window (#1724). `accounts switch %N` moves `%N`'s claude to the next open account of
+/// `@cockpit_pool`, through the account mod or a restart ([`accounts_switch`], #1725), and `accounts auto %N [limit]` does it when
 /// `@cockpit_switch` is `auto` and the pane's own account is closed ([`accounts_auto`], #1604).
 /// `accounts auto-all <name>` does that for each pane the board names account `<name>` for
 /// ([`accounts_auto_all`]).
@@ -425,8 +425,9 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     launch(name, dir, set.is_some(), &args, &stderr_note).ok_or_else(|| format!("tmux opened no window for {name}"))
 }
 
-/// #1725: `pane`'s claude restarted under the next open account of `@cockpit_pool`
-/// ([`next_open`](crate::data::accounts::next_open), fill-first), as a new session with no resume.
+/// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
+/// ([`next_open`](crate::data::accounts::next_open), fill-first), through the account mod (#1817,
+/// below) or restarted as a new session with no resume.
 /// [`switch_args`] respawns the pane, so it keeps its id and runs claude directly, as an
 /// `accounts start` window does: whatever ran in the pane before ends with the restart, a shell
 /// included. Only a claude whose hooks say its turn is over moves ([`Pane::turn_over`]), as a

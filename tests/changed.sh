@@ -42,7 +42,7 @@ function note(arr, line,   i, n, S, s, p) {
     # the libs tmux-review sources: run.sh greps some of them by path
     if (match(line, /scripts\/lib\/review-[a-z]+\.sh/)) arr[substr(line, RSTART, RLENGTH)] = 1
     if (line ~ /examples\//)     arr["examples"] = 1
-    # Any file named from the repo root, "$DIR/docs/tui.md" or "$DIR"/Makefile:
+    # Any file named from the repo root, "$DIR/docs/board.md" or "$DIR"/Makefile:
     # docs and the Makefile are read by blocks too, not only scripts (#672).
     s = line
     while (match(s, /[$][{]?DIR[}]?["]?\/[A-Za-z0-9_.\/-]+/)) {
@@ -170,7 +170,7 @@ pick() {
     case "$1" in
     tests/run.sh) runsh_blocks ;;
     # Not run by the suite, but a block may read one by path: the docs-options
-    # block greps docs/tui.md (#672). Only the blocks that name it.
+    # block greps docs/board.md (#672). Only the blocks that name it.
     tests/only.sh|tests/par.sh|tests/green.sh|tests/changed.sh|Makefile|README.md|LICENSE|.*|docs/*)
         blocks_for "$1" ;;
     # Reaches every file that names it: the scripts, and the two entry points

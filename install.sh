@@ -299,7 +299,7 @@ if [ "$check" -eq 1 ]; then
                 # tmux joins a trailing backslash before expanding.
                 case "$l" in *\\) acc="$acc${l%\\}"; continue ;; esac
                 l="$acc$l"; acc=''
-                # Nothing rewrites #{agent_*} any more: it prints as text.
+                # Nothing rewrites #{agent_*}: it prints as text.
                 case "${l#"${l%%[![:space:]]*}"}" in '#'*) ;; *'#{agent_'*) tok=$((tok + 1)) ;; esac
                 case "$l" in
                     set*\ pane-border-format\ *|set*\ window-status-format\ *|\
@@ -487,7 +487,7 @@ set*\ @catppuccin_window_current_text\ *)
     # the hooks still work. One fix line for every message, the docs that say what each means and
     # what clears it, as a fix per message here would be a second copy of its writer's. -q as
     # popup-border's: only a failed connection fails.
-    pfix='docs/states-and-hooks.md, "Agent view and background jobs", says what it means'
+    pfix='docs/reference/states.md, "Agent view and background jobs", says what it means'
     pfix="$pfix and what clears it"
     if ! perr=$(tmux show -gqv @cockpit_poll_err 2>/dev/null); then row skip poller 'no tmux server'
     elif [ -n "$perr" ]; then row warn poller "$perr" "$pfix"
@@ -992,7 +992,7 @@ else
         printf '\n%s line %s names cockpit; run install.sh --check\n' \
                "$cockpit_mention_file" "$cockpit_mention_n" >&2
     elif [ "$wst" -ne 0 ]; then
-        printf '\nAdd this to %s, AFTER every option using an #{agent_*} token:\n  %s\n' \
+        printf '\nAdd this to %s:\n  %s\n' \
                "$conf" "$(cockpit_conf_line "$DIR")" >&2
     fi
 fi

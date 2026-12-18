@@ -1,0 +1,370 @@
+# Pickers and menus
+
+This page is how to use the path picker, the list picker, the branch popup and the menus.
+
+## The path picker
+
+### Ctrl+double-click a line to pick a path off it
+
+**Ctrl+double-click** any line of pane output. Every whitespace-separated token
+on that line that resolves to a real file becomes a candidate. So a path that
+holds a space is never found whole, quoted or escaped alike: `my notes/todo.md`
+is the tokens `my` and `notes/todo.md`, and only a piece that names a file of
+its own is offered.
+
+**One candidate opens at once**, a folder included: there is nothing to choose,
+so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
+`↵` opens the highlighted row, `esc` cancels, and typing filters. When the line
+yields nothing, the status line says so and no popup appears.
+
+It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
+`~/file` and absolute paths, and strips the quotes, brackets and trailing commas
+terminals wrap paths in. It also unwraps the `Name(path)` shape agents print
+their tool calls in, such as `Write(docs/spec.md)` and `Read(src/app.ts:31)`,
+where the path is real but the token around it is not. `file(12,3)` stays a *location*,
+not a wrapper. Existence on disk is the filter, so a word that merely looks
+like a path is dropped.
+
+A relative path resolves against the pane's folder first. One that is not there
+is tried again from the top of the pane's git repo, so `tui/src/main.rs:12`,
+printed by a tool run at the top, opens from a subfolder too. A name found in
+the pane's folder always wins. The retry needs a `/` in the token, so a plain
+word that names a folder at the top is not a candidate. A pane with no folder,
+such as a dead one, opens only absolute and `~` paths.
+
+**`alt-c` copies the highlighted row's path** instead of opening it: the
+absolute path goes to the tmux buffer and, as OSC 52, to the clipboard, for
+pasting into an agent's prompt. It reaches the system clipboard only if your
+terminal accepts clipboard writes. The footer names the key.
+
+To copy something no key already copies, hold **shift** and drag. A tmux popup
+has no copy mode, so in any of these popups the terminal's own selection is the
+one that works.
+
+**The folder keys browse the pane's folder.** The menu's `o` row (Browse folder),
+the cockpit table's `o` and a tap on the path on the pane border open `cockpit-tui files` in a
+popup on the pane's current folder (#363). Type to filter; `↵` on a folder goes
+into it, `←` (or `⌫` on an empty filter) goes up, and `.` on an empty filter shows
+or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
+`.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
+never listed). The footer names both keys and their state. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
+absolute path (a folder's too), `esc` leaves. The header shows the folder, cut on
+the left when it is long, and browsing above the repo root is allowed.
+
+`↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
+browser's popup), on a touch client too; `@cockpit_md_view off` sends it to the editor
+routing below. When no client is attached to the pane's session, `tmux-open-path` opens
+the editor instead, decided before it opens the popup, since the popup's status is then
+the viewer's. The viewer's popup comes back through
+`tmux-open-path --view <pane> <file> <line>`, titled with the file name, control and bidi
+characters dropped. With no board that runs, or one below `TUI_MIN`, no click opens
+anything: tmux-open-path says
+`tui_refusal`'s line before it reads the pane's folder (#2146). `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
+on a touch client (`@cockpit_is_touch`, see [status-bar.md](status-bar.md)): VS
+Code would open on the PC's screen and show a phone nothing, so the file opens in
+a terminal editor window next to the pane. The editor is `@cockpit_editor`, else
+`$VISUAL`, else `$EDITOR`, else `nvim`, else `vim`. The window is named for the
+file and starts in its folder. With none of them found the status line says so.
+
+`q` or `esc` in a viewer opened from the browser goes back to the browser, in the
+viewed file's folder with that file selected. Its footer says `q back`. `esc` in
+the browser then closes the popup. `e` in the viewer ends the popup as before,
+with the editor open. `?` opens the ask panel and then the viewer again, whose
+`q` goes back to the browser too. When the file's folder is gone by then, the
+browser comes back in the folder it started in. A `cockpit-tui` without
+`--select` still reopens the folder, on its first row.
+
+The browser prints one line and `tmux-open-path --folder` checks it before acting:
+one line, the verb `view`, `open` or `copy`, an absolute path that exists (a regular file for `view`). A file name
+with a newline in it cannot be sent, so the browser says so and prints nothing.
+Names are drawn without control and bidi characters. The printed path is exact.
+
+**A markdown file opens in the viewer.** When the one path to open is a
+`.md`, `.markdown`, `.mdown` or `.mkd` file (any case), it opens rendered and
+read-only in `cockpit-tui view`, in a popup the size of the pane, or in the
+picker's own popup when it was chosen there (tmux has one popup per client).
+`e` closes the viewer and opens the file in the editor, at the source line of
+the top row it showed. A clicked `README.md:40` opens the viewer at line 40.
+`set -g @cockpit_md_view off` sends markdown to the editor directly, as before, and
+the file browser's `↵` stops viewing too: every file goes to the editor. On a touch client the
+viewer's `e` opens the terminal editor (see above), at the line when the editor takes `+N`
+(see the editor list below), instead of VS Code on the PC.
+The viewer's keys are in [docs/panel.md](panel.md#the-markdown-viewer).
+
+Rows keep their line numbers: a clicked `src/app.ts:31` reads as
+`src/app.ts:31` in the list, not a bare filename.
+
+A `cockpit-tui` older than the plugin does not know `alt-c`'s flag: the click says
+so, naming `make tui`, instead of failing quietly. It names `scripts/tui-fetch`
+too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#1987).
+
+It reads the whole clicked **line**, not `#{mouse_word}`: tmux's
+`word-separators` include `/ . : -`, so the word under `src/foo-bar.ts:31` is
+`foo`.
+
+#### Why Ctrl+double-click
+
+Because it is the gesture that actually arrives. Measured against Ghostty 1.3,
+tmux receives plain clicks, `Ctrl`+click, double-clicks and `Ctrl`+double-clicks,
+but **never** `Alt`+click, which the terminal strips to a plain click, and
+never `Shift`+click, which it keeps for its own selection. An `Alt`-only binding
+cannot fire there at all.
+
+Of the gestures that do arrive, plain double-click is tmux's
+select-word-and-copy, which people use daily. `Ctrl`+double-click leaves it
+alone.
+
+`M-MouseDown1Pane` stays bound as well, for terminals that *do* forward
+`Alt`+click (xterm, kitty, WezTerm, foot), where it is the lighter gesture.
+Binding both costs nothing: whichever one your terminal delivers is the one
+that fires.
+
+The picker fires even when the application in the pane has mouse reporting on,
+which Claude Code and most agent TUIs always do. A guard that yielded to the
+app was tried, and it made the gesture dead in every agent pane: the primary
+target. Plain clicks, wheel and drag still reach the application untouched;
+only the two chorded gestures belong to the picker. It also works in copy-mode,
+where `#{mouse_line}` reads the scrolled-back content: scroll up and click a
+path in old output.
+
+#### When the terminal opens the file itself
+
+Claude Code wraps every path it prints, the one inside `Write(...)`,
+`Read(...)` or `Edit(...)` too, in an **OSC 8 hyperlink** pointing at
+`file:///abs/path`. Ghostty (and any terminal that follows those) treats that
+as a link of its own, and a modified click on it is handed to `xdg-open`: a
+graphical editor or file dialog opens and the picker never runs.
+
+Read out of Ghostty 1.3.1's `Surface.zig`, this is not a race we can win from
+tmux: the link is handled *first* and the event is swallowed:
+
+```zig
+// Handle link clicking. We want to do this before we do mouse
+// reporting or any other mouse handling because a successfully
+// clicked link will swallow the event.
+```
+
+It fires on the **release of the first click**, with no click-count test, so it
+takes the opening half of a `Ctrl`+double-click too: tmux never accumulates
+the second and `C-DoubleClick1Pane` cannot fire at all.
+
+What decides whether Ghostty claims the click is whether it is tracking links
+at that moment, and with `set -g mouse on` tmux owns the mouse, so it only
+tracks them while **shift** is also held. In practice:
+
+| gesture, over an agent's `Write(path)` line | what happens |
+|---|---|
+| **`Ctrl`+right-click** | **only the picker**: link opening is a left-button feature, so nothing races |
+| `Ctrl`+double-click | the picker opens, **and** Ghostty opens the link's file in a GUI: the link fires on the first click's release, before the event is forwarded |
+| `Ctrl`+`Shift`+click | Ghostty only: `xdg-open`, a GUI window |
+
+`Ctrl`+right-click is the recommended gesture on lines that carry hyperlinks
+(everything an agent prints). The others still work everywhere else.
+
+So: no shift. If you want Ghostty to stop claiming those clicks entirely, one
+line in `~/.config/ghostty/config` does it:
+
+```
+mouse-shift-capture = always
+```
+
+That sends shift-clicks to the application instead, at the cost of losing
+shift-click-to-extend-selection while a mouse-tracking program is running.
+`link-url = false` is *not* the option: it turns off Ghostty's regex URL
+matcher, and OSC 8 hyperlinks are checked before that matcher and are not
+affected by it. As of 1.3.1 nothing disables OSC 8 clicking on its own.
+
+If neither gesture does anything, check what your terminal actually sends:
+
+```sh
+tmux bind -n C-DoubleClick1Pane run-shell -b "echo fired >> /tmp/probe"
+: > /tmp/probe   # then Ctrl+double-click a pane and look at /tmp/probe
+```
+
+Opens in VS Code at the line. For a terminal editor instead:
+
+```tmux
+set -g @cockpit_editor nvim   # new window next to the one you clicked, at +LINE
+```
+
+The line goes to the editor as `+LINE` only when the editor reads it as one:
+vi, vim, gvim, view, rvim, nvim, nano, emacs, emacsclient, micro and kak, named
+past any leading `NAME=value` words and one `env`. Every other editor gets the
+file only, in every window the picker opens, so it never opens a file named
+`+12`. The file only, too, when the command holds `;`, `&`, `|`, `<`, `>`, `(`,
+`)` or a newline outside quotes, where sh may run another program: so
+`nvim 2>/dev/null` opens at the top of the file. And when a `--` follows the
+editor's name: vim, nvim and emacs read every argument after it as a file.
+
+Keep it a **terminal** editor: it runs inside that new tmux window. On a touch
+client (`@cockpit_is_touch`), two paths skip VS Code: `e` in the viewer and
+opening a file from the file browser. They open `@cockpit_editor`,
+else `$VISUAL` or `$EDITOR`, else nvim or vim, in a window of its own. A plain
+click there follows the order below, VS Code included.
+
+`@cockpit_editor` wins. After it comes VS Code, either as `code` on the `PATH`
+or as the remote shim Remote-SSH and Coder install under `~/.vscode-server`,
+and only where neither of those exists does the click fall back to `$VISUAL` or
+`$EDITOR`. On a Remote-SSH or Coder host that is a change: with `EDITOR=nvim`
+and no `@cockpit_editor` set, a click now lands in the VS Code window you are
+already looking at, where it used to open nvim in a tmux window. Set
+`@cockpit_editor nvim` to keep nvim. With no editor anywhere it says so plainly
+rather than reporting a success that never happened.
+
+## The list picker
+
+`cockpit-tui pick` is the one list-and-filter component. It
+replaces fzf wherever cockpit asked a person to choose a row.
+
+```
+printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
+    cockpit-tui pick --prompt branch --header 'switch to' --preview notes.txt
+```
+
+Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
+display, and a line with no key is skipped. The chosen key is the only thing on
+stdout. The screen is drawn on `/dev/tty` and keys are read from it, since stdin
+is the rows and stdout is the answer.
+
+| exit | meaning |
+|------|---------|
+| 0 | a row was chosen, and its key is on stdout |
+| 1 | `esc` or ctrl-c, or no rows, and stdout is empty |
+| 2 | a bad argument, an unreadable `--preview` file, no terminal, or a stdout that cannot be written |
+| 10 | `alt-c` on a row, only with `--copy`, and its key is on stdout |
+
+A screen built on `pick` whose letters are commands sets `Pick.filter` off: its prompt row then
+shows the prompt with no cursor, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
+
+`--copy` adds `alt-c` and its footer hint. Without it `alt-c`
+does nothing. A `cockpit-tui` that predates the flag exits 2 with
+`pick: unknown argument --copy`, which `tui_stale` (`scripts/lib/tui.sh`) reads as a stale binary.
+
+`--preview <file>` is static text shown right of the list when the screen is 60
+columns or wider (the first 64 KiB, no scrolling). Nothing mutates: the caller
+acts on the key. Row, header and preview text have control characters stripped
+before they are drawn, and every text is drawn in `value`. Under 28x12 the
+screen is the floor card.
+
+The filter is a case-insensitive substring over the display text, never the key.
+The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`
+included, is a letter of the query, so the first letter of a name is never a
+command. Ctrl and Alt chords are not letters.
+
+| key | does |
+|-----|------|
+| letters | add to the filter |
+| `⌫` `^U` | delete a letter / clear the filter |
+| `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
+| `Home` `End` | first / last row |
+| `↵` | print the selected row's key, exit 0 |
+| click | select the row under the pointer, and `↵` chooses |
+| wheel | scroll the window three rows, the selection stays inside it |
+| `F1` | the keys, and any key but a scroll key closes it |
+| `esc` `^C` | cancel |
+
+The key is bytes: rows are split on `\n` and the first tab as bytes and the key is
+printed exactly as sent (a path need not be UTF-8). Only the display is decoded.
+Input is read up to 8 MiB and cut at a line boundary, and the header then ends with
+`(first N rows)`. Bidi and zero-width controls are stripped with the other
+controls, so a row cannot show one name and print another. If stdout cannot be
+written the exit is 2. At the narrowest popup the footer keeps `↵ choose` and
+`esc cancel`.
+
+Mouse capture is on for the picker, unlike the board: a list you click is the
+point of it.
+
+**stderr.** A line with a tab but nothing before it has no key and is skipped.
+When that happens, `cockpit-tui pick` says so once on stderr, whatever else
+happens: `cockpit-tui: pick: skipped 3 rows with no key` (`1 row` when it is
+one). If every row was skipped there is nothing to choose, so no screen opens,
+stdout is empty and the exit is 1.
+
+**Reusing it.** `sessions` (and the branch picker) build on the same `Pick`:
+`Pick::set_rows` swaps the rows of an open list and keeps the query and the
+selection on the row with the same key; `Look` swaps the floor card's title, the
+footer's hints, the `F1` help, each row's line and the empty-list text without
+redrawing the screen; `Pick::entry` borrows the prompt line to ask for something
+else; `Pick::list_pct` moves the divider when a preview sits beside the list;
+`open_screen` and `screen` are the tty setup both pickers share.
+
+## The branch popup
+
+`prefix + b` and a tap on the branch on the border open a `cockpit-tui branch`
+popup (#246). The keys, the preview and what the popup checks before it acts
+are in [cli.md](reference/cli.md#cockpit-tui-branch).
+
+If `cockpit-tui` is older than the plugin (it exits 2 with `unknown screen`),
+the popup says so and names `make tui` (#276). It names `scripts/tui-fetch`
+too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#1987).
+
+### Click the branch to switch branch
+
+Type to filter. `↵` switches; `alt-↵` creates a branch named by what you typed;
+a remote-only branch becomes a local tracking branch. The list is most recent
+first and marks the branch you are on with `●`. A branch held by a linked
+worktree carries `⑂name`: git would refuse it, so `↵` goes to that worktree
+instead. It selects the pane already working there (the tree its board row
+shows is inside it), an agent's pane before a shell, and opens a new window in
+the tree when no pane is there. An agent pane with no session id counts by its
+`@cockpit_dir`, else its launch dir, as in [review.md](review.md). The board's
+row may show its transcript's tree. It never `cd`s a pane. The header says
+`detached HEAD` when no branch is checked out. When git refuses a switch (a dirty
+tree, say), or the worktree to go to is gone, or needs a new window and can't be
+entered (#1796), the popup stays open: the first line is the `✕` note above the
+list, and the whole message takes the preview's place until the next key. With
+`submodule.recurse` set, the popup's switch leaves each submodule where it was: run
+`git submodule update` yourself (#1272).
+
+The click target is the branch on the active pane's top border (a control
+range, `control|3`, acting on release). When the border has no room for it, the
+menu's Switch branch row stands in. The **path** beside it (`control|2`), the cockpit table's
+`o` and the menu's Browse folder row open the pane's folder in the file browser (`↵` views a file, `alt-e` edits it, see
+[the path picker](#the-path-picker)).
+
+With `@cockpit_statusbar off`, mark your own segments with the same ranges. See
+[status-bar.md](status-bar.md#a-bar-of-your-own). A control range has a key of
+its own, so it never takes over the click that selects a window.
+
+## The menus
+
+### prefix + M: move a window between sessions
+
+One row per other session, plus `new session...` which asks for a name. Stock
+`prefix + .` moves the window but leaves you behind in the old session, and if
+that window was the session's last, tmux destroys the session and detaches
+you: you are out of tmux. This binding switches the client first, then moves,
+so the emptied session is destroyed with nobody in it and you land on the
+window you moved. A new session gets exactly the moved window, no placeholder
+shell beside it. `prefix + .` is untouched for the "renumber to index N" case.
+
+The Shift is optional: the menu's `Move window to a session...` row (`prefix +
+a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
+
+### prefix + a: the menu
+
+One menu for the cockpit and the window: `prefix + a` opens it centred, and
+tapping `≡` at the top left of the border (or right-clicking `‹` or `›`)
+opens it where you tapped. Every row has its letter on screen: the board `w`,
+the panel `f`, what each agent is doing `t`, browse folder `o` (the pane's folder
+in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
+`M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
+`x`, full screen `e`, pane info `i`, rename session `$`, the layout saves `l`, detach `d`, reload
+`R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
+does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
+and kill session ask first.
+
+Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
+ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are
+refused, since tmux reads them in a target. An empty name clears it. The name goes to
+the pane that is current when you press Enter. No pane has a name by default, and none is
+numbered. `cockpit-tui pane <name>` finds it again.
+The board, the pane's border and its window's tab then show the name before the title.
+
+A row is there only when nothing on screen does its job: Browse folder and
+Switch branch appear when the border has no room for the path or the branch
+(or `prefix + e` hid it), and the splits are left out on a touch client.
+
+A row for a plugin key replays that key, so a rebound key moves its row and an
+`off` key drops it. `@cockpit_menu_key` rebinds the menu, `off` disables it. Moving it
+gives the old key its stock binding back. Stock `a` is unbound.

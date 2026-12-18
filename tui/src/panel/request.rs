@@ -352,7 +352,7 @@ impl Profile {
     /// `research`, search and fetch the web and load skills too. The budget and
     /// the timeout are the owner's caps (#365 D7), so the type asks for both.
     /// The mode is `dontAsk`: the read dirs are readable and any other read is
-    /// refused, no allow rule needed (docs/tui.md, probed).
+    /// refused, no allow rule needed (docs/contributing/tui-code.md, "The hard rules", probed).
     pub fn read_only(repo: PathBuf, research: bool, budget_usd: f64, timeout: Duration) -> Profile {
         let tools = if research { RESEARCH } else { READ };
         // absolute: never read against the cache dir, never a `-` that passes for a flag
