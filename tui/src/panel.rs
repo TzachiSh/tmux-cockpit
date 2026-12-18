@@ -64,6 +64,15 @@ pub fn start_args(args: &[String]) -> Result<(String, Start), String> {
     Ok((pane.clone(), start))
 }
 
+/// The panel's open of `pane` (#2518): its [`capture::capture`] and the [`app::App`] made from
+/// it, in one read pass, so an agent list tmux does not answer costs one call, however many of
+/// their reads test it. `None` when tmux cannot answer for the pane.
+pub fn open(pane: &str) -> Option<app::App> {
+    let _pass = crate::data::ReadPass::begin();
+    let cap = capture::capture(pane)?;
+    Some(app::App::new(pane, cap))
+}
+
 /// Android under Termux: TERMUX_VERSION is set, or PREFIX is Termux's own tree.
 pub fn is_termux() -> bool {
     std::env::var_os("TERMUX_VERSION").is_some_and(|v| !v.is_empty()) || std::env::var("PREFIX").is_ok_and(|p| p.contains("com.termux"))
