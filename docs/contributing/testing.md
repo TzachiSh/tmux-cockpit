@@ -304,9 +304,9 @@ on the `PATH` it hands down still wins, as for `claude`: `fake::rigs_gh` and
 `fake::assert_gh_is_the_rigs` check that a spawn finds the rig's. For `claude`,
 `fake::rig_path` puts the rig's folder first on that `PATH` and writes a stub
 `claude` there unless the rig wrote one, and `fake::assert_claude_is_the_rigs`
-checks it (#972). The folder, its files and the lines keep the name `claude-guard`. The rows for gh are a
-block of `tests/run.sh`, titled "cargo's test runner refuses gh as it refuses
-claude".
+checks it (#972). The folder, its files and the lines keep the name
+`claude-guard`. The rows for gh are a block of `tests/run.sh`, titled "cargo's
+test runner refuses gh as it refuses claude".
 
 The repo's `.cargo/config.toml` sets `COCKPIT_TEST_CLAUDE_GUARD=1` for every
 cargo started inside the checkout. `COCKPIT_TEST_CLAUDE_GUARD=0 cargo test`
