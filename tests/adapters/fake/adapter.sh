@@ -1,6 +1,6 @@
 #!/bin/bash
 # A test-only second adapter (#1330): a made-up agent whose protocol is one word per line on
-# stdin. Each word becomes agent-event lines (docs/events.md) for scripts/cockpit-event, the
+# stdin. Each word becomes agent-event lines (docs/reference/cli.md) for scripts/cockpit-event, the
 # worked example of "Adding a CLI agent" (docs/contributing/adding-an-agent.md). An unknown word
 # writes nothing, and no word ever goes into a line.
 #   usage: <words> | adapter.sh [path to cockpit-event]

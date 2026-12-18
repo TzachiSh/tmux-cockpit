@@ -333,7 +333,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer and `split`, the one fence rule the panel's view and its reply parsing share |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state, unwired, nothing calls it. The file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder. `replace_file` and `create_file`. The private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason, with `euid` and `shown`. `hold`, a bounded `flock` |
-| `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](../ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it |
+| `ask` | an agent's open AskUserQuestion (epic #1500, [docs/contributing/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](../reference/states.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last`, `layout pinned` and `layout every`: the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](../layouts.md#layout-saves)). `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](../layouts.md#the-plan-of-a-restore), [The restore](../layouts.md#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command`: whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](../layouts.md#resume-rules)); `resume::in_folder`, what a pane runs to enter its folder before its program starts |
@@ -450,7 +450,8 @@ every start.
 `cockpit-tui state <verb> %N` is `agent-state request <verb> %N`: cockpit-event's call for each
 agent-event line, and review-gate's running when its Stop hands a queued review over. The verbs
 are running, needs-input, error, done, off, interrupted, input-ended and wake, and each one's
-guard and body are agent-state's verb of the same name with no payload (docs/events.md has the
+guard and body are agent-state's verb of the same name with no payload
+([states.md](../reference/states.md#what-the-core-does-with-each-kind) has the
 table). Each writes the sums and the boards' wake in the same guarded tmux call, and done first
 clears the subagent and held counts. A request writes no ask and sets no count of its own: done
 clears the counts first, and off drops them with the marks. It writes no own part of the pane's

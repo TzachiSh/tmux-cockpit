@@ -326,16 +326,9 @@ pub fn poll_main(args: &[String]) -> i32 {
         return 0;
     }
     // Before the claim: a signal just after it publishes the pid must still end in release.
-    for s in SIGNALS {
-        // SAFETY: on_signal only stores an atomic. No SA_RESTART: ppoll(2) is never restarted
-        // after a handler anyway (signal(7)).
-        unsafe {
-            let mut a: libc::sigaction = std::mem::zeroed();
-            a.sa_sigaction = on_signal as *const () as libc::sighandler_t;
-            libc::sigemptyset(&mut a.sa_mask);
-            libc::sigaction(s, &a, std::ptr::null_mut());
-        }
-    }
+    // on_signal only stores an atomic. ppoll(2) is never restarted after a handler anyway
+    // (signal(7)).
+    crate::panics::catch_signals(&SIGNALS, on_signal);
     p.run(&held);
     p.release();
     let sig = STOP.load(Ordering::SeqCst);

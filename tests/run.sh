@@ -25126,7 +25126,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     "$TMUX_REAL" -L "$AK" set-environment -g XDG_STATE_HOME "$akd/state" >/dev/null 2>&1
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
-    # says so, so `accounts added` removes the folder, whose mark the window hands it, says so and
+    # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
     # waits for Enter.
     rm -f "$akd/out"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
@@ -25270,6 +25270,137 @@ if loaded_on "$AK" "with one account, main, prefix y is bound, its note cockpit:
 fi
 "$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
 rm -rf "$akd"
+fi
+
+echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817) =="
+# `cockpit-tui accounts add %N` opens a window that logs a new account in under the folder it makes,
+# .claude-2 here. The stub claude's `auth status` says that folder is not logged in. Its other call,
+# the login, marks that it is up and waits on a tail that ends with its parent, or in 60 s, so a
+# board that never ends it leaves nothing behind for long. On SIGINT it marks that it got it and
+# ends by that signal, as a program with no handler of its own would. Ctrl-C in the window reaches
+# its foreground process group: it ends the login and not the window, so the folder the add made
+# goes and the window says so before Enter closes it. Closing the window, a hangup, ends the login
+# too, and the folder goes with no one to read why. With ALSOUT.quick there the login ends by itself
+# at once, and the window waits at its Enter prompt, where Ctrl-C closes it. With ALSOUT.slow there
+# too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
+# stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
+# `accounts added`, the verb `accounts login` replaced, is a usage error.
+if need_tmux "Add account's login window"; then :; else
+ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
+alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
+mkdir -p "$alsh/.claude"
+printf '%s\n' '#!/bin/sh' \
+    'if [ "$*" = "auth status" ] && [ -e "$ALSOUT.slow" ]; then' \
+    '    echo asked > "$ALSOUT.asked"; sleep 20; exit 3' \
+    'fi' \
+    'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
+    'if [ -e "$ALSOUT.quick" ]; then echo up > "$ALSOUT.up"; exit 0; fi' \
+    'trap '\''echo int > "$ALSOUT.int"; kill "$t"; trap - INT; kill -INT $$'\'' INT' \
+    'timeout 60 tail --pid="$PPID" -f "$SUITE_IDLE" & t=$!' \
+    'echo up > "$ALSOUT.up"' \
+    'wait "$t"' > "$alsd/zzclaude"
+chmod +x "$alsd/zzclaude"
+# /bin/sh runs each window's command, as tmux's own default-shell is.
+SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ALS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$alsd" \
+    "$SUITE_PANE"
+"$TMUX_REAL" -L "$ALS" set -g default-shell /bin/sh \; \
+    set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" \; \
+    set-environment -g HOME "$alsh" \; set-environment -g COCKPIT_CLAUDE "$alsd/zzclaude" \; \
+    set-environment -g ALSOUT "$alsd/out" \; set-environment -g SUITE_IDLE "$SUITE_IDLE" \
+    >/dev/null 2>&1
+alsp=$("$TMUX_REAL" -L "$ALS" display -p -t t: '#{pane_id}' 2>/dev/null)
+# The add, then a wait for the stub's login to be up in the new window, t:1.
+als_add() {
+    rm -f "$alsd/out.up" "$alsd/out.int"
+    HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
+        "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
+    until_file "$alsd/out.up" up
+}
+als_gone() { [ -e "$alsh/.claude-2" ] || echo gone; }
+als_add
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_file "$alsd/out.int" int
+is "Ctrl-C in Add account's window reaches the claude that logs in (#1817)" \
+    int "$(cat "$alsd/out.int" 2>/dev/null)"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsl="$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null)|$(als_gone)"
+case $alsl in
+    *"the login did not finish"*"is removed"*"Enter closes this window"*"|gone")
+        ok "after Ctrl-C ends the login, the window removes the folder and says so (#1817)" ;;
+    *) bad "after Ctrl-C ends the login, the window removes the folder and says so (#1817)" \
+           "the window says the login did not finish and .claude-2 is removed, and it is gone" \
+           "$alsl" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+als_add
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+until_out gone als_gone
+is "closing Add account's window before its login ends removes the folder (#1817)" \
+    gone "$(als_gone)"
+# A login that ends by itself: the window waits for Enter with SIGINT at its default, so Ctrl-C
+# closes it.
+als_win() {
+    local w
+    w=$("$TMUX_REAL" -L "$ALS" list-windows -t t -F '#{window_index}' 2>/dev/null)
+    [ -n "$w" ] && ! printf '%s\n' "$w" | grep -qx 1 && echo gone
+}
+rm -rf "$alsh/.claude-2"
+: > "$alsd/out.quick"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_out gone als_win
+is "Ctrl-C at the Enter prompt closes Add account's window (#1817)" gone "$(als_win)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# The login ends by itself and claude's auth status takes long, in a process group of its own,
+# which Ctrl-C at the window does not reach. Ctrl-C stops that wait: the folder goes, and the
+# window says so.
+rm -rf "$alsh/.claude-2"
+rm -f "$alsd/out.asked"
+: > "$alsd/out.slow"
+als_add
+until_file "$alsd/out.asked" asked
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsl="$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null)|$(als_gone)"
+case $alsl in
+    *"stopped by Ctrl-C, so no account was added and"*"is removed"*"Enter closes this window"*"|gone")
+        ok "Ctrl-C while claude's auth status is asked removes the folder and says so (#1817)" ;;
+    *) bad "Ctrl-C while claude's auth status is asked removes the folder and says so (#1817)" \
+           "stopped by Ctrl-C, so no account was added and .claude-2 is removed, and it is gone" \
+           "$alsl" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.quick" "$alsd/out.slow"
+# A hangup with a terminal still there to write to and read from: here the board's stdout is a
+# file and its stdin a FIFO this shell holds open, so a read of it would wait. The board ends the
+# login, runs the steps, which remove the folder, and ends with no Enter wait.
+rm -rf "$alsh/.claude-2"
+mkdir -m 700 "$alsh/.claude-2"
+alsm=$(stat -c '%d:%i' "$alsh/.claude-2")
+rm -f "$alsd/out.up"
+mkfifo "$alsd/in"
+exec {alsfd}<>"$alsd/in"
+HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" ALSOUT="$alsd/out" SUITE_IDLE="$SUITE_IDLE" \
+    "$COCKPIT_TUI_BIN" accounts login "$alsh/.claude-2" "$alsm" < "$alsd/in" > "$alsd/hup" 2>&1 &
+alsb=$!; alss=$(pid_start "$alsb")
+until_file "$alsd/out.up" up
+alsk=$(pid_sig HUP "$alsb" "$alss")
+als_ended() { [ "$(pid_start "$alsb")" = "$alss" ] || echo ended; }
+until_out ended als_ended
+is "after a hangup the board removes the folder and ends with no Enter wait (#1817)" \
+    "|ended|gone|0" \
+    "$alsk|$(als_ended)|$(als_gone)|$(grep -c 'Enter closes this window' "$alsd/hup")"
+pid_sig KILL "$alsb" "$alss" >/dev/null
+exec {alsfd}>&-
+is "accounts added, the verb accounts login replaced, is a usage error (#1817)" 2 \
+    "$(HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" "$COCKPIT_TUI_BIN" accounts added \
+        "$alsh/.claude-3" 1:2 </dev/null >/dev/null 2>&1; echo $?)"
+"$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
+rm -rf "$alsd"
+unset -f als_add als_gone als_win als_ended
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
@@ -25842,7 +25973,7 @@ is "a board below TUI_MIN: both account arms say the stale line and run no accou
 is "a board below TUI_MIN: each account arm asks --version once (#2155)" "2" \
     "$(grep -c . "$atd/vers")"
 atku='cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | add'
-atku="$atku %N | added <dir> [<dev>:<ino>]]"
+atku="$atku %N | login <dir> [<dev>:<ino>]]"
 is "a board at TUI_MIN that answers with the accounts usage: both arms say run make tui (#2087)" \
     "|$atkd account-auto: $atkmk$atkf"$'\n'"$atkd account-auto-all: $atkmk$atkf|$atkv" \
     "$(atk "$atkmin" 2 "$atku")"
@@ -40759,9 +40890,9 @@ fi
 
 echo "== cockpit-event: agent-event lines become agent-state requests (#1330) =="
 # scripts/cockpit-event reads agent-event lines (contracts/agent-event.schema.json) on stdin and
-# runs one agent-state request per valid line, for the line's pane (docs/events.md). A line that
-# fails the schema writes nothing and the core always exits 0. The pane runs a neutral command,
-# so no row depends on which agent sent the line.
+# runs one agent-state request per valid line, for the line's pane (docs/reference/states.md). A
+# line that fails the schema writes nothing and the core always exits 0. The pane runs a neutral
+# command, so no row depends on which agent sent the line.
 if need_tmux "cockpit-event"; then :; else
 CE="cockpit-ce-$$"; SOCKS="$SOCKS $CE"; CED=$(mktmpd)
 "$TMUX_REAL" -L "$CE" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$CED" \
