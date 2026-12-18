@@ -204,7 +204,7 @@ session, path, dir, job
 label: the agent's name in the tab's own format, its session name else its folder's, else the window
 name, then `(no title)`. `since` is seconds or `null`. `diff` is the board's stat cell (`+a -d`,
 `?N new`, `clean`, `no repo`), or `unresolved` with an empty `loc`, or `git slow`, whose `loc` is
-empty only while rev-parse has not answered, or `git timed out` ([The board as the review
+empty only while rev-parse has not answered, or `git timed out` or `git wait failed` ([The board as the review
 queue](../board.md#the-board-as-the-review-queue) says when each shows). `--json` waits for git, so
 its `diff` is never the board's blank. `state` is one of
 `needs-input | running | done | error | ""`.

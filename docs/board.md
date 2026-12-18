@@ -857,8 +857,8 @@ the store and the exit codes.
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
-`no repo`, `unresolved`, `git slow`, `git timed out` (#2367), or blank while a
-folder's first scan is
+`no repo`, `unresolved`, `git slow`, `git timed out` (#2367), `git wait failed`
+(#2459), or blank while a folder's first scan is
 under 1 s old (#2363, below). The stat of a repo with untracked files needs git
 2.34 or later, for `add --sparse`, which in a sparse checkout adds an untracked
 file outside the cone too. `prefix r`'s review still diffs untracked files in
@@ -907,7 +907,9 @@ Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`
 (`PROBE_WAIT`), and 20 s for all of the diff scan's git together
 (`SCAN_WAIT`). A git past it is killed with its process group, and the folder
 reads `git timed out` in place of its facts, with no `loc` when the `rev-parse`
-timed out, until its next scan. A git that writes, such as the branch picker's
+timed out, until its next scan. A git whose exit cannot be waited for, as when the
+board runs under a parent that ignores SIGCHLD, reads `git wait failed` the same way.
+A git that writes, such as the branch picker's
 switch, has no limit: a kill in the middle of a write can leave `index.lock` or
 a half-written index.
 

@@ -47,6 +47,11 @@ pub const GIT_PENDING: &str = "git pending";
 /// and the next scan comes at the folder's next refetch.
 pub const GIT_TIMED_OUT: &str = "git timed out";
 
+/// The `±` string, and the stat the row shows, of a folder whose git could not be waited for
+/// (#2459), as when the board runs with SIGCHLD ignored: its rev-parse, with no loc, or its diff
+/// scan, with the loc rev-parse found.
+pub const GIT_UNWAITED: &str = "git wait failed";
+
 /// Where rev-parse ([`probe`]) places a folder.
 pub enum Located {
     /// a relative path, or one outside a repo
@@ -56,8 +61,8 @@ pub enum Located {
     Unresolved,
     /// its rev-parse ran past [`PROBE_WAIT`] ([`GIT_TIMED_OUT`])
     TimedOut,
-    /// the wait for its rev-parse failed, in these words (#2459)
-    WaitFailed(String),
+    /// the wait for its rev-parse failed ([`GIT_UNWAITED`], #2459)
+    WaitFailed,
     /// in a repo: its root, its git dir as rev-parse printed it, and the row's
     /// `loc` ([`loc_of`])
     Repo { root: String, gitdir: String, loc: String },
@@ -71,7 +76,7 @@ impl Located {
             Located::Repo { root, loc, .. } => (loc.clone(), pm.into(), root.clone()),
             Located::Unresolved => (String::new(), UNRESOLVED.into(), String::new()),
             Located::TimedOut => (String::new(), GIT_TIMED_OUT.into(), String::new()),
-            Located::WaitFailed(why) => (String::new(), why.clone(), String::new()),
+            Located::WaitFailed => (String::new(), GIT_UNWAITED.into(), String::new()),
             Located::NoRepo => Facts::default(),
         }
     }
@@ -100,13 +105,13 @@ pub fn stat_of(root: &str, gitdir: &str) -> String {
 }
 
 /// A diff count's `±` string: empty when git failed, [`GIT_TIMED_OUT`] when it ran past its
-/// limit (#2367), and why when the wait for it failed (#2459).
+/// limit (#2367), [`GIT_UNWAITED`] when the wait for it failed (#2459).
 fn pm_of(got: Result<Stat, NoStat>) -> String {
     match got {
         Ok(s) => s.3,
         Err(NoStat::Failed) => String::new(),
         Err(NoStat::TimedOut) => GIT_TIMED_OUT.into(),
-        Err(NoStat::WaitFailed(why)) => why,
+        Err(NoStat::WaitFailed(_)) => GIT_UNWAITED.into(),
     }
 }
 
@@ -238,7 +243,7 @@ pub(crate) fn probe(p: &str) -> Located {
     let out = match run_by(p, &[], None, &args, Instant::now() + PROBE_WAIT) {
         Ok((_, out)) => out,
         Err(NotRun::Late) => return Located::TimedOut,
-        Err(NotRun::WaitFailed(why)) => return Located::WaitFailed(why),
+        Err(NotRun::WaitFailed(_)) => return Located::WaitFailed,
     };
     let out = String::from_utf8_lossy(&out);
     let Some([root, gd, common, head, sha]) = parse(&out) else {
@@ -255,9 +260,8 @@ pub(crate) fn probe(p: &str) -> Located {
 }
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
-/// [`UNRESOLVED`], [`GIT_SLOW`], [`GIT_TIMED_OUT`], blank for [`GIT_PENDING`], or `?N new`
-/// when untracked files are all there is. `pm` is `Pane.pm`. With no loc, a `pm` that is none of
-/// those is why git gave none ([`Located::WaitFailed`], #2459), shown as it is.
+/// [`UNRESOLVED`], [`GIT_SLOW`], [`GIT_TIMED_OUT`], [`GIT_UNWAITED`], blank for [`GIT_PENDING`],
+/// or `?N new` when untracked files are all there is. `pm` is `Pane.pm`.
 pub fn stat_text(loc: &str, pm: &str) -> String {
     if pm == UNRESOLVED {
         return UNRESOLVED.into();
@@ -268,11 +272,14 @@ pub fn stat_text(loc: &str, pm: &str) -> String {
     if pm == GIT_SLOW {
         return GIT_SLOW.into();
     }
+    if pm == GIT_UNWAITED {
+        return GIT_UNWAITED.into();
+    }
     if pm == GIT_PENDING {
         return String::new();
     }
     if loc.is_empty() {
-        return if pm.is_empty() { "no repo".into() } else { pm.into() };
+        return "no repo".into();
     }
     if pm.is_empty() || pm == "clean" {
         return if pm.is_empty() { "?".into() } else { pm.into() };
@@ -405,13 +412,17 @@ mod tests {
         assert_eq!(pm_of(Ok((1, 0, 0, s("+1 -0")))), "+1 -0");
     }
 
-    /// #2459: a folder whose rev-parse could not be waited for shows why, not "no repo".
+    /// #2459: a folder whose git could not be waited for says so, with or without a loc, and not
+    /// "no repo"; a folder with no loc and a stale `±` still reads "no repo".
     #[test]
-    fn a_folder_whose_wait_failed_shows_why() {
-        let why = "git could not be waited for: No child processes (os error 10)";
-        let (loc, pm, root) = Located::WaitFailed(why.into()).facts("clean");
-        assert_eq!((stat_text(&loc, &pm), root), (why.to_string(), String::new()));
-        assert_eq!(Located::WaitFailed(why.into()).repo(), None);
+    fn a_folder_whose_wait_failed_reads_git_wait_failed() {
+        let s = String::from;
+        assert_eq!(Located::WaitFailed.facts("clean"), (s(""), s(GIT_UNWAITED), s("")));
+        assert_eq!(stat_text("", GIT_UNWAITED), "git wait failed", "no loc, and not no repo");
+        assert_eq!(stat_text("r⑂main", GIT_UNWAITED), "git wait failed");
+        assert_eq!(Located::WaitFailed.repo(), None);
+        assert_eq!(pm_of(Err(NoStat::WaitFailed(s("git could not be waited for: x")))), GIT_UNWAITED);
+        assert_eq!(stat_text("", "clean"), "no repo");
     }
 
     #[test]
