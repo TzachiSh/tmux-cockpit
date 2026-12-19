@@ -23797,6 +23797,22 @@ is "a session header takes L too" "-r popup=1 client=bly-client" "$(cat "$BLYD/t
 until_cap "$BLY" "$BLYW" '*board · 3 agents*'
 "$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
 bly_gone "$BLYW"
+# No -c and no pin, as when another board's start took this one's: tm's refusals would reach
+# no one, so L leaves a ✕ note and runs no tm (#2552).
+: > "$BLYD/tm.log"
+BLYW=$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
+    "$BLYENV $(tq "$BLYD/p/scripts/cockpit-board") -p ${BLYP[0]}")
+until_cap "$BLY" "$BLYW" '*board · 3 agents*' ||
+    bad "a board with no client opens" "board · 3 agents" "$(bly_cap)"
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" L
+if until_cap "$BLY" "$BLYW" '*opened with no client*' && [ ! -s "$BLYD/tm.log" ]; then
+    ok "with no client L leaves a ✕ note and runs no tm"
+else
+    bad "with no client L leaves a ✕ note and runs no tm" "the note, and no tm.log line" \
+        "$(bly_cap; cat "$BLYD/tm.log" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" Escape q
+bly_gone "$BLYW"
 # tm exits 0 once a restore has switched the client: the board ends there.
 printf 0 > "$BLYD/rc"; : > "$BLYD/tm.log"
 bly_open

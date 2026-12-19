@@ -528,8 +528,10 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   # Words, not the exit status. display-popup waits until the popup closes (tmux 3.8
   # cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
   # popup_free_cb sets this client's retval to the popup command's status, so a picker the person
-  # cancels exits 1 here. tmux's own refusal is a line on stderr (cmdq_error), while a popup that
-  # ran prints nothing here: its command's output goes to the popup (#2552).
+  # cancels exits 1 here. tmux's refusal is mostly a line on stderr (cmdq_error), while a popup
+  # that ran prints nothing here: its command's output goes to the popup (#2552). tmux 3.8 also
+  # refuses with no word and exit 0: with an overlay already up (cmd-display-menu.c:596), and for
+  # a popup under 3 cells or bigger than the client (popup.c:585-591). #2565 tracks that.
   said=$(tmux display-popup -c "$client" -t "$sid" -w "$w" -h "$h" -T "$title" "${tenv[@]}" \
     -E "$(popup_cmd "${words[@]}")" 2>&1)
   [ -z "$said" ] || die "cockpit: tmux opened no popup: $said"

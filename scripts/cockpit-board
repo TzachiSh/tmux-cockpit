@@ -140,8 +140,15 @@ while :; do
         # The saves picker (#1691 task 5): tm -r, in the board's popup. tm exits 0 only once a
         # restore has switched this client to the save's session, which ends the board. A
         # cancel or a refusal comes back to it; TM_POPUP keeps a refusal on screen until a key.
+        # With no client, as when another board's start took this one's pin, tm's refusals
+        # would reach no one: a ✕ note instead, and no guess at a client (#2552).
         layouts)
-            TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
+            if [ -z "$CLIENT" ]; then
+                printf '✕ cockpit: no saves picker: the board was opened with no client; open it again\n' \
+                    > "$note"
+            else
+                TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
+            fi
             ;;
         deliver)
             say "cockpit: replying from the board is not wired up yet" 2>/dev/null
