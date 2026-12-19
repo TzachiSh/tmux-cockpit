@@ -1375,7 +1375,7 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{Way, account_lines, add_args, start_args, switch_args, switch_way};
+    use super::{Way, account_lines, add_args, end_of, start_args, switch_args, switch_way};
     use crate::data::accounts::STRIPPED;
 
     const T: u64 = 1_793_700_000;
