@@ -26325,6 +26325,30 @@ esac
 is "two pastes that are not a setup-token are each refused, neither drawn, and nothing kept (#1817)" \
     "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# An API key pasted first: the retry line names it as token_in does, it is not drawn, and the empty
+# paste after it keeps nothing. The key is made up.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l sk-ant-api03-zzSECRETzz_0001
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 "*so nothing was written; paste it again*Paste 2's*"
+case $(als_text) in
+    *"the input is an API key, not a setup-token, so nothing was written; paste it again"*)
+        alstc=named ;;
+    *) alstc=unnamed ;;
+esac
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzSECRET*) alstc="$alstc|drawn" ;;
+    *) alstc="$alstc|unseen" ;;
+esac
+is "an API key pasted in the window is named on its retry line, not drawn, nothing kept (#1817)" \
+    "named|unseen|no file" "$alstc|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 : > "$alsd/out.stfail"
 als_add
