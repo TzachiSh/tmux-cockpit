@@ -99,7 +99,7 @@ impl Rig<'_> {
             (Field::Path, "/w"),
             (Field::Pid, "100"),
             (Field::Review, "-"),
-            (Field::Spool, "-"),
+            (Field::Queued, "-"),
             (Field::Win, "@1"),
         ]);
         std::fs::write(dir.join("rows"), row + "\n").unwrap();
@@ -1006,7 +1006,7 @@ fn own_pane_stays_no_agent(tag: &str, grandchild: bool, by_ps: bool, hold: Hold)
         (Field::Path, "/w"),
         (Field::Pid, "200"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@2"),
     ]);
     let mut rows = std::fs::read_to_string(r.dir.join("rows")).unwrap();
@@ -1162,7 +1162,7 @@ fn a_walk_while_the_lookup_spawns_waits_for_its_child() {
         (Field::Path, "/w"),
         (Field::Pid, "200"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@2"),
     ]);
     let rows = std::fs::read_to_string(r.dir.join("rows")).unwrap() + &row + "\n";
@@ -1459,7 +1459,7 @@ fn a_real_claude_beside_the_lookup_child_keeps_the_pane_an_agent() {
         (Field::Path, "/w"),
         (Field::Pid, "200"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@2"),
     ]);
     let rows = std::fs::read_to_string(r.dir.join("rows")).unwrap() + &row + "\n";
@@ -1494,7 +1494,7 @@ fn the_ps_walk_still_skips_a_lookup_child_that_has_just_ended() {
         (Field::Path, "/w"),
         (Field::Pid, "200"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@2"),
     ]);
     let rows = std::fs::read_to_string(r.dir.join("rows")).unwrap() + &row + "\n";

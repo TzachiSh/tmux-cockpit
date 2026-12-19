@@ -2154,18 +2154,18 @@ is "no type: the permission text still raises needs-input" "needs-input" "$(sv)"
 tmux set -p -t "$PANE" @panestate running >/dev/null 2>&1
 echo '{"message":"Claude is waiting for your input"}' | stn
 is "no type: the idle text still clears running" "" "$(sv)"
-# A review queued (spool) or sent into an ESC-cancelled pane outlives the idle
+# A review queued (its option) or sent into an ESC-cancelled pane outlives the idle
 # notification about 60 s later; only a session that ends takes it along.
 tmux set -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
-tmux set -p -t "$PANE" @cockpit_review_spool /nonexistent >/dev/null 2>&1
+tmux set -p -t "$PANE" @cockpit_review_queued "cockpit-review-${PANE#%}" >/dev/null 2>&1
 is "idle_prompt on a cancelled pane clears it" "" \
     "$(nt idle_prompt 'Claude is waiting for your input' running)"
 is "but keeps a sent review" "sent" "$(tmux show-option -pqv -t "$PANE" @cockpit_review)"
-is "and a queued one" "/nonexistent" "$(tmux show-option -pqv -t "$PANE" @cockpit_review_spool)"
+is "and a queued one" "cockpit-review-${PANE#%}" "$(tmux show-option -pqv -t "$PANE" @cockpit_review_queued)"
 st request off "$PANE"
 is "while a session end still clears them" "" \
    "$(tmux show-option -pqv -t "$PANE" \
-       @cockpit_review)$(tmux show-option -pqv -t "$PANE" @cockpit_review_spool)"
+       @cockpit_review)$(tmux show-option -pqv -t "$PANE" @cockpit_review_queued)"
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
 fi
 
@@ -2938,6 +2938,10 @@ is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
 lqs nopane '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2521: session for a pane not its own without lib/pane.sh says so" \
     "$LQM session could not load scripts/lib/pane.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
+# #2530: account-auto checks its pane argument with lib/pane.sh's is_pane, so it needs that lib too.
+lqs nopane "" "" account-auto "$LQP"
+is "#2530: account-auto without lib/pane.sh says so" \
+    "$LQM account-auto could not load scripts/lib/pane.sh, so auto mode moved nothing" "$(cat "$LQLOG")"
 # #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
 # whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
 # builds the own part.
@@ -3007,6 +3011,10 @@ lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
     "0|$LGM/tui.sh, so this Stop handed over no queued review|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
+# #2530: a Stop checks TMUX_PANE with lib/pane.sh's is_pane, so it needs that lib too.
+lgr "$LGD/nopane/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2530: a Stop without lib/pane.sh says so, and prints nothing" \
+    "0|$LGM/pane.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 lgr "$LGD/notui/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/tui.sh says it on stderr only, with no client message" \
     "1|review-gate --concede: lib/tui.sh cannot load; nothing recorded|" \
@@ -3039,6 +3047,11 @@ done
 lgw "$LGD/noxdg/scripts"; lgrc=$?
 is "#2255: a Stop under tmux from no pane without lib/xdg.sh says so on stderr and exits 1" \
     "1|review-gate: lib/xdg.sh cannot load; $LGS||0" \
+    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
+# #2530: lib/pane.sh loads before the exit for no pane, so a worker's Stop without it says so too.
+lgw "$LGD/nopane/scripts" "${LGJ[@]}"; lgrc=$?
+is "#2530: a worker's Stop without lib/pane.sh says so on stderr and exits 1" \
+    "1|review-gate: lib/pane.sh cannot load; $LGS||0" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
 LGH="the context gauge, the allowance and the title are not read, and the status line is empty"
 LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
@@ -4039,7 +4052,7 @@ unset rcrc rqp rqv
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
-tmux set-option -p -t "$PANE" @cockpit_review_spool /nonexistent >/dev/null 2>&1
+tmux set-option -p -t "$PANE" @cockpit_review_queued "cockpit-review-${PANE#%}" >/dev/null 2>&1
 tmux set-option -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
 st recount "$PANE"
 case "$(tmux show-option -gqv @cockpit_fleet)" in
@@ -4049,7 +4062,7 @@ case "$(tmux show-option -gqv @cockpit_fleet)" in
 esac
 st request off "$PANE"
 is "off clears the review state" "" "$(tmux show-option -pqv -t "$PANE" @cockpit_review)"
-is "off clears a queued spool" "" "$(tmux show-option -pqv -t "$PANE" @cockpit_review_spool)"
+is "off clears a queued review's option" "" "$(tmux show-option -pqv -t "$PANE" @cockpit_review_queued)"
 case "$(tmux show-option -gqv @cockpit_fleet)" in
     *'◆'*) bad "and the ◆ is gone" "no ◆" "$(tmux show-option -gqv @cockpit_fleet)" ;;
     *) ok "and the ◆ is gone" ;;
@@ -4280,36 +4293,50 @@ is "#315, #2112: a Stop whose first line review-gate cannot read still flags ◆
 rgb_pay '{"id":"c1","type":"teammate","m":{"type":"subagent"}}'; rg_run "$RGB"
 is "#2112: a subagent's type nested in another entry holds nothing: ◆ on the dirty tree" \
     "pending|" "$(rgb_get)"
-# #2112: a queued review is handed over at this Stop, which starts another turn, and the drain's
-# running drops the ◆. So the row sees the end, the review handed over and no ◆, and not the
-# plugin's skip itself, which h1's rg-spool leg and the plugin's unit test hold.
-"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review
-printf 'Code review from the human\n\nRGQ\n' > "$RGSTATE/rgq.md"
-"$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_spool "$RGSTATE/rgq.md"
-rgb_pay ""; rg_run "$RGB"
-is "#2112: a Stop with a queued review hands it over, and the ◆ ends unset" \
-    "|||RGQ" "$(rgb_get)|$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)|$(
-        grep -o RGQ "$RGSTATE/out")"
-# #2112: the plugin takes a queued review by review::queued, and the drain by its own test, a
-# regular file and not a link. This row holds the two equal until S4 of #2112 moves the drain
-# into the hook: a spool option that names a missing file or a link is no queued review to
-# either, so the ◆ is set, nothing is handed over and the option stays.
-rgb_tw() {                    # <spool> -> <mark>|<reason>|<spool option>|<additionalContext lines>
-    "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review
-    "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_spool "$1"
-    rgb_pay ""; rg_run "$RGB"
-    printf '%s|%s|%s' "$(rgb_get)" "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)" \
-        "$(grep -c additionalContext "$RGSTATE/out" || :)"
+# #2112: a queued review waits in the pane's tmux buffer, cockpit-review-N, which
+# @cockpit_review_queued names. It is handed over at this Stop, which starts another turn, and the
+# drain's running drops the ◆. So the row sees the end, the review handed over, the option and the
+# buffer gone and no ◆, and not the plugin's skip itself, which hook.rs's
+# a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain and the plugin's unit
+# test hold.
+RGQB="cockpit-review-${RGAP#%}"
+rgb_q() {                     # -> <queued option>|<buffers by the pane's name>
+    printf '%s|%s' "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_queued)" \
+        "$("$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' | grep -cxF "$RGQB" || :)"
 }
-printf 'Code review from the human\n\nRGL\n' > "$RGSTATE/rgl-file.md"
-ln -s "$RGSTATE/rgl-file.md" "$RGSTATE/rgl.md"
-is "#2112: a spool option naming a missing file or a link queues no review for the hook or the drain" \
-    "pending||$RGSTATE/rgq-gone.md|0;pending||$RGSTATE/rgl.md|0" \
-    "$(rgb_tw "$RGSTATE/rgq-gone.md");$(rgb_tw "$RGSTATE/rgl.md")"
-"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review_spool
-rm -f -- "$RGSTATE/rgl.md" "$RGSTATE/rgl-file.md"
+"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review
+printf 'Code review from the human\n\nRGQ\n' | "$TMUX_REAL" -L "$RG" load-buffer -b "$RGQB" -
+"$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_queued "$RGQB"
+rgb_pay ""; rg_run "$RGB"
+is "#2112: a Stop with a queued review hands it over, the option and the buffer go, and the ◆ ends unset" \
+    "|||0|RGQ" "$(rgb_get)|$(rgb_q)|$(grep -o RGQ "$RGSTATE/out")"
+# #2112: an option whose buffer is gone, as a user's delete-buffer leaves it, or that names no
+# buffer of the pane, is a lost hand-over. The plugin sets the ◆ as with nothing queued and leaves
+# the option alone. The drain, which owns it, unsets it, hands nothing over and says the review
+# lost through hook_fault, which a tmux on PATH logs.
+RGQL=$(mktmpd)
+cat > "$RGQL/tmux" <<RGQEOF
+#!/bin/sh
+case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RGQL/said") ;; esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RGQEOF
+chmod +x "$RGQL/tmux"
+rgb_lost() {                  # <option> -> <mark>|<reason>|<option>|<buffers>|<handed over>|<lost lines>
+    "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review
+    "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_queued "$1"
+    : > "$RGQL/said"; rgb_pay ""; RG_PRE="PATH=$(printf '%q' "$RGQL"):\$PATH " rg_run "$RGB"
+    printf '%s|%s|%s|%s' "$(rgb_get)" "$(rgb_q)" "$(grep -c additionalContext "$RGSTATE/out" || :)" \
+        "$(grep -cF "the review queued for " "$RGQL/said" || :)"
+}
+is "#2112: a queued review whose buffer is gone, or a value no buffer of the pane has, is said lost, its option unset, and the ◆ set" \
+    "pending|||0|0|1;pending|||0|0|1" "$(rgb_lost "$RGQB");$(rgb_lost x)"
+is "#2112: and the line is the drain's, naming the buffer" "1|1" \
+    "$(grep -cF "tmux-cockpit: review-gate: the review queued for " "$RGQL/said")|$(
+        grep -cF "is lost: tmux holds no buffer x for this pane" "$RGQL/said")"
+rm -rf -- "$RGQL"; unset RGQL RGQB
+
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
-rm -rf -- "$RGBH"; unset RGB RGBH RGBT; unset -f rgb_pay rgb_get rgb_tw
+rm -rf -- "$RGBH"; unset RGB RGBH RGBT; unset -f rgb_pay rgb_get rgb_q rgb_lost
 # Dirty tree: ◆.
 printf 'a\nb\n' > "$RGDIR/f"
 rg_run "$RGPAY"; is "a finished, unreviewed diff exits 0" "GRC=0" "$(rg_rc)"
@@ -4570,11 +4597,17 @@ case "$("$TMUX_REAL" -L "$RG" show-option -gqv @cockpit_fleet)" in
     *) bad "the fleet string says ◆1" "◆1" \
             "$("$TMUX_REAL" -L "$RG" show-option -gqv @cockpit_fleet)" ;;
 esac
-# A queued review: handed over as Stop hook feedback on stdout, exit 0, exactly once.
-printf 'Code review from the human\n\n## f:2 (+)\n> b\nDRAIN-MARKER\na "quoted" \\ back\\slash\ttabbed\n\n' \
-    > "$RGSTATE/spool.md"
-"$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_spool \
-    "$RGSTATE/spool.md" >/dev/null 2>&1
+# A queued review: handed over as Stop hook feedback on stdout, exit 0, exactly once. It waits in
+# the pane's buffer, which tmux --deliver's queue arm names (scripts/lib/review-deliver.sh).
+RGQB="cockpit-review-${RGAP#%}"
+rg_queue() {                  # <text>: a review queued for the pane, as --deliver's queue arm leaves it
+    printf '%s' "$1" | "$TMUX_REAL" -L "$RG" load-buffer -b "$RGQB" - \; \
+        set-option -p -t "$RGAP" @cockpit_review_queued "$RGQB" >/dev/null 2>&1
+}
+rg_buf() {                    # -> whether the pane's buffer is there
+    "$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' | grep -qxF "$RGQB" && echo present || echo absent
+}
+rg_queue "$(printf 'Code review from the human\n\n## f:2 (+)\n> b\nDRAIN-MARKER\na "quoted" \\ back\\slash\ttabbed\n')"
 rg_run "$RGPAY"; is "a queued review makes the hook exit 0" "GRC=0" "$(rg_rc)"
 case "$(cat "$RGSTATE/out")" in
     *'"hookSpecificOutput"'*'"hookEventName":"Stop"'*'"additionalContext":"'*DRAIN-MARKER*)
@@ -4600,10 +4633,9 @@ case "$(cat "$RGSTATE/out")" in
 esac
 is 'and the quote, the backslash and the tab are escaped, not raw' "quote backslash tab" "$rg_esc"
 is "and stderr stays empty on a delivery" "" "$(cat "$RGSTATE/err")"
-is "the spool option is cleared before speaking" "" \
-    "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)"
-is "the spool file is consumed" "absent" \
-    "$([ -e "$RGSTATE/spool.md" ] && echo present || echo absent)"
+is "the queued option is cleared before speaking" "" \
+    "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_queued)"
+is "the queued buffer is consumed" "absent" "$(rg_buf)"
 is "the pane reads running again (the agent is about to work)" "running" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @panestate)"
 rg_run "$RGPAY"; is "the same Stop fired again delivers nothing (no rewake loop)" "GRC=0" "$(rg_rc)"
@@ -4762,9 +4794,7 @@ esac
 # A review queued while the agent worked outlives a capping Stop: ending the
 # turn skips the drain, so it is still armed for the Stop after the next prompt.
 rg_run "$RGPAY"
-printf 'Code review from the human\n\nSPOOL-SURVIVES\n' > "$RGSTATE/spool2.md"
-"$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_spool \
-    "$RGSTATE/spool2.md" >/dev/null 2>&1
+rg_queue "$(printf 'Code review from the human\n\nQUEUED-SURVIVES\n')"
 "$TMUX_REAL" -L "$RG" set -g @cockpit_rewake_cap 1 >/dev/null 2>&1
 rg_run "$RGACT"
 case "$(cat "$RGSTATE/out")" in
@@ -4772,15 +4802,14 @@ case "$(cat "$RGSTATE/out")" in
     *) bad "a capping Stop ends the turn with a review still queued" '"continue":false' \
             "$(cat "$RGSTATE/out")" ;;
 esac
-is "and the spool stays armed" "$RGSTATE/spool2.md" \
-    "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)"
-is "and its file is untouched" "present" \
-    "$([ -e "$RGSTATE/spool2.md" ] && echo present || echo absent)"
+is "and the queued option stays armed" "$RGQB" \
+    "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_queued)"
+is "and its buffer is untouched" "present" "$(rg_buf)"
 "$TMUX_REAL" -L "$RG" set -gu @cockpit_rewake_cap >/dev/null 2>&1
 rg_run "$RGPAY"
 case "$(cat "$RGSTATE/out")" in
-    *SPOOL-SURVIVES*) ok "and the Stop after the human's next prompt hands it over" ;;
-    *) bad "and the Stop after the human's next prompt hands it over" "SPOOL-SURVIVES" \
+    *QUEUED-SURVIVES*) ok "and the Stop after the human's next prompt hands it over" ;;
+    *) bad "and the Stop after the human's next prompt hands it over" "QUEUED-SURVIVES" \
             "$(cat "$RGSTATE/out")" ;;
 esac
 # #1992: review-gate asks cockpit-tui's launch first. A stub board answers it with exit 3, a fault
@@ -4796,16 +4825,15 @@ rg_board() {                  # <launch's exit>: the stub answering with it, and
     printf '[ "$4" != launch ] || exit %s\nexit 3\n' "$1" >> "$RGB/tui"
     chmod +x "$RGB/tui"; : > "$RGB/calls"
 }
-rg_marks() {                  # the ◆ and the queued spool on the pane, then the calls
-    printf '◆[%s] spool[%s] %s' \
+rg_marks() {                  # the ◆, the queued option and its buffer on the pane, then the calls
+    printf '◆[%s] queued[%s %s] %s' \
         "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)" \
-        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)" \
+        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_queued)" "$(rg_buf)" \
         "$(paste -sd'|' "$RGB/calls")"
 }
 rg_unmark() {                 # no ◆, a review queued, the cap at 2, no count
-    printf 'Code review from the human\n\nSPOOL-HELD\n' > "$RGB/spool.md"
+    rg_queue "QUEUED-HELD"
     "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review \; \
-        set-option -p -t "$RGAP" @cockpit_review_spool "$RGB/spool.md" \; \
         set -g @cockpit_rewake_cap 2 >/dev/null 2>&1
     rm -f "$RGLOOP" "$RGCF"
 }
@@ -4817,7 +4845,7 @@ case "$(cat "$RGSTATE/out")" in
     *) rg_cap="not capped: $(cat "$RGSTATE/out")" ;;
 esac
 is "a Stop whose launch faults still caps a /goal chain, with no ◆ or session id (#1992)" \
-    "capped ◆[] spool[$RGB/spool.md] $RGS|$RGL|$RGS|$RGL" "$rg_cap $(rg_marks)"
+    "capped ◆[] queued[$RGQB present] $RGS|$RGL|$RGS|$RGL" "$rg_cap $(rg_marks)"
 TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
     'FAULT-CONCEDE' >/dev/null
 rg_run "$RGPAY"
@@ -4829,21 +4857,21 @@ esac
 : > "$RGB/calls"
 rg_run "$RGPAY"
 is "and leaves a queued review armed, with no ◆: a fault runs no drain or flag (#1992)" \
-    "out[] ◆[] spool[$RGB/spool.md] $RGS|$RGL" "out[$(cat "$RGSTATE/out")] $(rg_marks)"
+    "out[] ◆[] queued[$RGQB present] $RGS|$RGL" "out[$(cat "$RGSTATE/out")] $(rg_marks)"
 rg_board 4; rg_unmark
 printf 1 > "$RGLOOP"
 TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
     'NESTED-CONCEDE' >/dev/null
 rg_run "$RGACT"
 is "a nested claude's Stop runs none of it: no count, concession, drain or ◆ (#1992)" \
-    "out[] count[1] concession[kept] ◆[] spool[$RGB/spool.md] $RGS|$RGL" \
+    "out[] count[1] concession[kept] ◆[] queued[$RGQB present] $RGS|$RGL" \
     "out[$(cat "$RGSTATE/out")] count[$(cat "$RGLOOP" 2>/dev/null)] concession[$(
         [ -e "$RGCF" ] && echo kept || echo gone)] $(rg_marks)"
 unset RG_PRE rg_cap RGL RGS
 rm -f "$RGLOOP" "$RGCF"
-"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review_spool \; \
-    set -gu @cockpit_rewake_cap >/dev/null 2>&1
-unset -f rg_board rg_marks rg_unmark
+"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review_queued \; \
+    delete-buffer -b "$RGQB" \; set -gu @cockpit_rewake_cap >/dev/null 2>&1
+unset -f rg_board rg_marks rg_unmark rg_queue rg_buf; unset RGQB
 rg_run "$RGPAY"                 # a fresh turn: resets the count for the stdin cases below
 # The two stdin cases, both driven by a background writer on a FIFO. A pipeline
 # (`sleep N | review-gate`) would measure bash waiting for the WHOLE pipeline,
@@ -4920,6 +4948,24 @@ is "it counts its own" "1" \
 "$TMUX_REAL" -L "$RG" set -gu @cockpit_rewake_cap >/dev/null 2>&1
 "$TMUX_REAL" -L "$RG2" kill-server >/dev/null 2>&1
 unset -f rg_n rg_wait rg_run rg_rc rg2_run
+# #2530: a TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is said on stderr with exit 1,
+# and the Stop hands over nothing and keeps no rewake count, though the payload is a rewake. An
+# empty TMUX_PANE is a worker's Stop: exit 0 and no word. Each Stop has a state folder of its own.
+rgp() {                       # <TMUX_PANE>: one rewake Stop -> rc|stdout|stderr|rewake counts
+    local rgp_st
+    rgp_st=$(mktmpd)
+    printf '%s\n' '{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":true}' |
+        TMUX="$SOCKDIR/$RG,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$rgp_st" \
+        "$DIR/scripts/review-gate" > "$rgp_st/out" 2> "$rgp_st/err"
+    printf '%s|%s|%s|%s' "$?" "$(cat "$rgp_st/out")" "$(cat "$rgp_st/err")" \
+        "$(find "$rgp_st" -name 'loop-*' | wc -l | tr -d ' ')"
+    rm -rf "$rgp_st"
+}
+is "#2530: review-gate with TMUX_PANE=%1x says so on stderr, exits 1 and keeps no rewake count" \
+    "1||review-gate: %1x is no pane id, so this Stop handed over no queued review and kept no rewake count|0" \
+    "$(rgp %1x)"
+is "#2530: review-gate with an empty TMUX_PANE exits 0 and says nothing" "0|||0" "$(rgp '')"
+unset -f rgp
 "$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
 fi
 
@@ -5246,6 +5292,42 @@ chmod +x "$WSD/bin/tmux"
 PATH="$WSD/bin:$PATH" wset "$WSR"
 is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
    "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
+# #2530: the pane goes through lib/pane.sh's is_pane. A value it refuses, %1x too, is said on
+# stderr, exit 0, and no pane's branch moves. With no lib/pane.sh to load, lib/fmt.sh's load_fault
+# says so on the client, as a tmux on PATH logs, and stderr stays empty. The repo pane's HEAD
+# moves first, so a --set that went on would write it.
+printf 'ref: refs/heads/np\n' > "$WSD/repo/.git/HEAD"
+wsn_e="$WSD/wsn.err"
+TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set %1x >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set %1x says so on stderr, exits 0 and sets no branch" \
+    "0|tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
+wsn_d="$WSD/nopane"; mkdir "$wsn_d"; cp -R "$DIR/scripts" "$wsn_d/"; rm "$wsn_d/scripts/lib/pane.sh"
+wsn_l="$WSD/wsn.shown"; : > "$wsn_l"; mkdir "$WSD/dm"
+cat > "$WSD/dm/tmux" <<WSDEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$wsn_l")
+exec $(tq "$SHIM/tmux") "\$@"
+WSDEOF
+chmod +x "$WSD/dm/tmux"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_d/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set without lib/pane.sh says so on the client and sets no branch" \
+    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+# Without lib/fmt.sh as well there is no load_fault to say it with: nothing on stderr or the
+# client, exit 0, and the branch stays.
+wsn_n="$WSD/nolibs"; mkdir "$wsn_n"; cp -R "$DIR/scripts" "$wsn_n/"
+rm "$wsn_n/scripts/lib/pane.sh" "$wsn_n/scripts/lib/fmt.sh"
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
+    "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+unset wsn_e wsn_d wsn_l wsn_n wsnrc
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -9934,6 +10016,75 @@ loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes o
 unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
+
+echo "== a failed filter-config read starts no git that could run a filter (#2538) =="
+# A repo's config can plant a filter driver whose command git runs as the user. Every git that
+# could run one first reads the filter config and blanks each driver it names. git config exits
+# 0 with names and 1 with none; any other end leaves the drivers unknown, so no such git starts.
+# A fake git first on PATH kills itself for config and runs the real git for the rest: the
+# config read is the only failure. The repo's clean filter touches a marker, its file modified.
+CRD=$(mktmpd)
+cr_repo() {   # <name>: a fresh repo at $CRD/<name>, its filter's marker $CRD/<name>.ran
+    local r=$CRD/$1
+    git init -q "$r" && printf 'one\n' > "$r/f" && git -C "$r" add f &&
+        git -C "$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m one &&
+        git -C "$r" config filter.mark.clean "touch $(tq "$r.ran"); cat" &&
+        printf 'f filter=mark\n' > "$r/.gitattributes" && printf 'two\n' > "$r/f"
+}
+mkdir "$CRD/self" "$CRD/parent"
+# self: the config git killed. parent: the shell around it killed too, so git.sh gets no rc.
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && kill -KILL $$; done\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$CRD/self/git"
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && { kill -KILL $PPID; kill -KILL $$; }; done\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$CRD/parent/git"
+chmod +x "$CRD/self/git" "$CRD/parent/git"
+cr_repo ds
+cr_out=$(PATH="$CRD/self:$PATH" "$COCKPIT_TUI_BIN" diffstat "$CRD/ds" 2>&1; echo "rc=$?")
+is "#2538: diffstat on a failed config read runs no filter and fails" \
+   "absent|rc=1" "$([ -e "$CRD/ds.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo gf
+cr_out=$(PATH="$CRD/self:$PATH" "$COCKPIT_TUI_BIN" git-flags --filters "$CRD/gf" 2>&1; echo "rc=$?")
+is "#2538: git-flags --filters on a failed config read refuses, and gives no flags" \
+   "cockpit-tui: refusing: git config could not read the filter drivers (no exit code)|rc=1" \
+   "$(printf '%s\n' "$cr_out" | paste -sd'|')"
+cr_gs() {   # <bin> <repo>: git.sh's git diff there, with <bin> first on PATH
+    ( PATH="$CRD/$1:$PATH"; . "$DIR/scripts/lib/git.sh"; git -C "$CRD/$2" diff > /dev/null; echo "rc=$?" ) 2>&1
+}
+cr_repo gs
+cr_out=$(cr_gs self gs)
+is "#2538: git.sh on a config read that fails runs no filter and refuses" \
+   "absent|git.sh: refusing: git config could not read the filter drivers (rc 137)|rc=1" \
+   "$([ -e "$CRD/gs.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+cr_repo gp
+cr_out=$(cr_gs parent gp)
+is "#2538: git.sh on a config read that leaves no rc runs no filter and refuses" \
+   "absent|git.sh: refusing: git config could not read the filter drivers (rc none)|rc=1" \
+   "$([ -e "$CRD/gp.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# A dir that does not exist holds no config to plant a driver, and git fails on it before it
+# reads one: no flags and no refusal, and the caller's git says why.
+is "#2538: git-flags --filters on a dir that does not exist gives no flags and no refusal" "rc=0" \
+   "$("$COCKPIT_TUI_BIN" git-flags --filters "$CRD/missing" 2>&1; echo "rc=$?")"
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/missing" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh on a dir that does not exist refuses nothing, and git says why" "0|rc=128" \
+   "$(printf '%s\n' "$cr_out" | grep -c 'git.sh: refusing')|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo eq && git -C "$CRD/eq" config 'filter.a=b.clean' 'true'
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/eq" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh's refusal of a driver named a=b stays one line" \
+   "git.sh: refusing: filter driver name contains '='|rc=1" "$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# An empty -C is git's current dir, so a planted driver there is still read and blanked.
+cr_repo ec
+is "#2538: git-flags --filters with an empty dir blanks the current repo's drivers" \
+   "filter.mark.clean=|rc=0" \
+   "$( { cd "$CRD/ec" && "$COCKPIT_TUI_BIN" git-flags --filters "" 2>&1 | grep -x 'filter\.mark\.clean='; echo "rc=${PIPESTATUS[0]}"; } | paste -sd'|')"
+cr_repo eg
+cr_out=$( ( cd "$CRD/eg" && . "$DIR/scripts/lib/git.sh" && git -C "" diff > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh with an empty -C blanks the current repo's drivers" "absent|rc=0" \
+   "$([ -e "$CRD/eg.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo er && git -C "$CRD/er" config 'filter.a=b.clean' 'true'
+is "#2538: git_refused with an empty dir refuses the current repo's a=b driver" "yes" \
+   "$(cd "$CRD/er" && bash -c '. "$1/git.sh"; git_refused "" && echo yes || echo no' _ "$DIR/scripts/lib")"
+unset CRD cr_out
+unset -f cr_repo cr_gs
 
 echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
 # cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (execve(2)), so the kernel
@@ -15895,12 +16046,10 @@ is "a D/F-blocked ref refuses the approve -- the session dir survives" "0" "$srg
 is "and refs/cockpit/reviewed/feat was never written" "" \
    "$(git -C "$SRDIR" rev-parse -q --verify refs/cockpit/reviewed/feat 2>/dev/null)"
 # ^A must not take a review that is already IN FLIGHT. A delivery into a busy
-# pane lives in comments.md.deliver with @cockpit_review_spool armed at it, and
+# pane waits in the pane's tmux buffer with @cockpit_review_queued armed at it, and
 # ^A is allowed then (the guard only refuses PINNED comments, and the store is
-# empty once the batch went out) -- so the old `rm -rf` on the session dir threw
-# the queued review away, left the option pointing at a path that no longer
-# existed, and took delivered.md with it. Named files only now; the dir stands
-# while the spool is in it and review-gate rmdirs it after the drain.
+# empty once the batch went out). ^A ends the session dir by its named files and
+# leaves the queued review to review-gate's drain.
 QSDIR=$(mktmpd)
 (
   cd "$QSDIR" || exit
@@ -15915,31 +16064,25 @@ QSCTL=$(ra_shell)
 "$TMUX_REAL" -L "$RA" send-keys -t "$QSCTL" \
     "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $QSAP" Enter
 review_enter "$RA" "$QSCTL"
-# The picker is up, so review_pane has made the dir: drop into it exactly what a
-# queued delivery leaves behind, then approve.
-printf 'IN-FLIGHT REVIEW\n' > "$QSSESS/comments.md.deliver"
+# The picker is up, so review_pane has made the dir: leave what a queued delivery
+# leaves behind, then approve.
+QSQB="cockpit-review-${QSAP#%}"
 printf 'an earlier batch\n' > "$QSSESS/delivered.md"
-"$TMUX_REAL" -L "$RA" set-option -p -t "$QSAP" @cockpit_review_spool \
-    "$QSSESS/comments.md.deliver" >/dev/null 2>&1
+printf 'IN-FLIGHT REVIEW\n' | "$TMUX_REAL" -L "$RA" load-buffer -b "$QSQB" - \; \
+    set-option -p -t "$QSAP" @cockpit_review_queued "$QSQB" >/dev/null 2>&1
 "$TMUX_REAL" -L "$RA" send-keys -t "$QSCTL" a
 for i in $(seq 1 40); do [ -e "$QSSESS/delivered.md" ] || break; sleep 0.1; done
-is "a leaves a queued review's spool alone" "IN-FLIGHT REVIEW" \
-    "$(cat "$QSSESS/comments.md.deliver" 2>/dev/null)"
-is "and the pane's spool option still points at it" "$QSSESS/comments.md.deliver" \
-   "$("$TMUX_REAL" -L "$RA" show-option -pqv -t "$QSAP" @cockpit_review_spool)"
-is "the session dir stands while the spool is in it" "present" \
-    "$([ -d "$QSSESS" ] && echo present || echo gone)"
+is "a leaves a queued review alone" "IN-FLIGHT REVIEW" \
+    "$("$TMUX_REAL" -L "$RA" show-buffer -b "$QSQB" 2>/dev/null)"
+is "and the pane's queued option still names it" "$QSQB" \
+   "$("$TMUX_REAL" -L "$RA" show-option -pqv -t "$QSAP" @cockpit_review_queued)"
 is "but a took the store and delivered.md" "gone gone" \
    "$([ -e "$QSSESS/comments.md" ] && echo present ||
        echo gone) $([ -e "$QSSESS/delivered.md" ] && echo present || echo gone)"
 is "and it still wrote the checkpoint ref" "tree" \
    "$(git -C "$QSDIR" cat-file -t "$(git -C "$QSDIR" rev-parse -q --verify \
        refs/cockpit/reviewed/main 2>/dev/null)" 2>/dev/null)"
-# review-gate's own rmdir is what finishes the dir off after the drain.
-rm -f "$QSSESS/comments.md.deliver"; rmdir "$QSSESS" 2>/dev/null
-is "and the dir goes once the spool is drained" "gone" \
-    "$([ -d "$QSSESS" ] && echo present || echo gone)"
-unset -f ra_shell
+unset QSQB; unset -f ra_shell
 "$TMUX_REAL" -L "$RA" kill-server >/dev/null 2>&1
 fi
 
@@ -17898,21 +18041,19 @@ for busy in needs-input running; do
                 "no marker on the agent pane" "$(apcap)" ;;
         *) ok "nothing is pasted into a $busy pane" ;;
     esac
-    is "the spool is armed on the pane" "$RDSTORE.deliver" \
-       "$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_spool)"
-    case "$(cat "$RDSTORE.deliver" 2>/dev/null)" in
+    is "the queued option names the pane's buffer" "cockpit-review-${AP#%}" \
+       "$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)"
+    case "$("$TMUX_REAL" -L "$RDS" show-buffer -b "cockpit-review-${AP#%}" 2>/dev/null)" in
         "Code review of your changes"*"QUEUE-MARKER-$busy"*) \
-                ok "and the spool holds the composed review" ;;
-        *) bad "and the spool holds the composed review" "composed header + marker" \
-                "$(cat "$RDSTORE.deliver" 2>/dev/null)" ;;
+                ok "and the buffer holds the composed review" ;;
+        *) bad "and the buffer holds the composed review" "composed header + marker" \
+                "$("$TMUX_REAL" -L "$RDS" show-buffer -b "cockpit-review-${AP#%}" 2>&1)" ;;
     esac
-    is "the spool is born 0600" "600" \
-        "$(stat -c '%a' "$RDSTORE.deliver")"
-    is "no buffer is left behind" "" \
+    # running comes second, so its review replaces needs-input's under the one name
+    is "it is the one cockpit buffer: no staged one is left, and a second replaces the first" \
+        "cockpit-review-${AP#%}" \
         "$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null |
         grep 'cockpit-review')"
-    "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review_spool >/dev/null 2>&1
-    rm -f "$RDSTORE.deliver"
 done
 "$TMUX_REAL" -L "$RDS" set-option -p -t "$AP" @panestate done >/dev/null 2>&1
 rundeliver "$AP" "$RDSTORE"
@@ -17921,13 +18062,82 @@ case "$(apcap)" in
     *) bad "the same review lands as a paste once the pane is done" \
             "marker on the agent pane" "$(apcap)" ;;
 esac
-is "an idle delivery leaves no spool armed" "" \
-    "$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_spool)"
-# The spool is written BEFORE the busy/idle choice tmux makes, so the paste
-# path writes one too and nobody will ever read it. Left behind, it also kept
-# done_store's rmdir from ever emptying the session dir.
-is "and no .deliver file behind" "absent" \
-    "$([ -e "$RDSTORE.deliver" ] && echo present || echo absent)"
+# The review queued while the pane was busy is the same batch's older copy: the
+# paste arm drops it, option first, then its buffer.
+is "an idle delivery drops the queued review: no option, no cockpit buffer" "|" \
+    "$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
+        "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+# #2112: a queue arm that stops before its rename. A tmux on PATH deletes the staged buffers just
+# before --deliver's if-shell, so the busy pane's queue arm sets its option and then fails on
+# set-buffer -n. Nothing is queued: --deliver unsets the option it left, says why and exits 1,
+# so no Stop reads a lost review that was never queued.
+RDF=$(mktmpd)
+cat > "$RDF/tmux" <<RDFEOF
+#!/bin/sh
+if [ "\$1" = if-shell ]; then
+    for b in \$($(printf '%q' "$SHIM/tmux") list-buffers -F '#{buffer_name}'); do
+        case \$b in cockpit-review-*-*) $(printf '%q' "$SHIM/tmux") delete-buffer -b "\$b" ;; esac
+    done
+fi
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RDFEOF
+chmod +x "$RDF/tmux"
+"$TMUX_REAL" -L "$RDS" set-option -p -t "$AP" @panestate running >/dev/null 2>&1
+printf '## src.go:1 (+)\n> foo\nARM-STOPS fix\n\n' > "$RDSTORE"
+rdf_n=$(npcap | grep -c 'RC=[0-9-]')
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+for i in $(seq 1 "$POLLS"); do
+    [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
+    sleep 0.1
+done
+is "#2112: a queue arm that stops before its rename is refused: exit 1, no option left, no cockpit buffer" \
+    "RC=1||" "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
+        "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+# #2112: a check tmux fails cannot tell what the arms did. A tmux on PATH fails the check's call,
+# after the busy pane's queue arm ran: --deliver refuses as one that cannot check, exit 1, and
+# leaves the queued review's option and buffer as they are.
+cat > "$RDF/tmux" <<RDFEOF
+#!/bin/sh
+case "\$*" in *list-buffers*) exit 1 ;; esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RDFEOF
+chmod +x "$RDF/tmux"
+printf '## src.go:1 (+)\n> foo\nCHECK-FAILS fix\n\n' > "$RDSTORE"
+rdf_n=$(npcap | grep -c 'RC=[0-9-]')
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+for i in $(seq 1 "$POLLS"); do
+    [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
+    sleep 0.1
+done
+is "#2112: a check tmux fails is refused as one that cannot check, the queued option and buffer kept" \
+    "RC=1|cockpit-review-${AP#%}|cockpit-review-${AP#%}" \
+    "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
+        "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+"$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review_queued \; \
+    delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
+# #2112: a check tmux fails after neither arm ran leaves nothing --deliver staged. A tmux on PATH
+# runs no arm (its if-shell does nothing) and fails the check's call: --deliver refuses and deletes
+# the buffers it staged, which are never a queued review. The delivery writes its exit status to a
+# file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
+cat > "$RDF/tmux" <<RDFEOF
+#!/bin/sh
+case "\$1" in if-shell) exit 0 ;; list-buffers) exit 1 ;; esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RDFEOF
+chmod +x "$RDF/tmux"
+printf '## src.go:1 (+)\n> foo\nNO-ARM fix\n\n' > "$RDSTORE"
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
+for i in $(seq 1 "$POLLS"); do
+    [ -s "$RDF/rc" ] && break
+    sleep 0.1
+done
+is "#2112: a check tmux fails after no arm ran is refused, and the buffers --deliver staged go" \
+    "RC=1|" "$(cat "$RDF/rc" 2>/dev/null)|$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null |
+        grep "^cockpit-review-${AP#%}-")"
+rm -rf -- "$RDF"; unset RDF rdf_n
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @panestate >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review >/dev/null 2>&1
 
@@ -18087,6 +18297,22 @@ is "and keeps the two newest, and another pane's" "kept kept kept" \
    "$(for f in "${AP#%}-old002" "${AP#%}-old003" 99999-old001; do \
            [ -e "$RUNDIR/tmux-cockpit-review-$f" ] && printf 'kept ' || printf 'gone '; done |
        sed 's/ $//')"
+# #2112: past 2048 bytes the pane gets a pointer, but a review queued for a busy pane is handed
+# over at its next Stop whole, so --deliver stages the whole text in a buffer of its own, and the
+# queue arm renames that one to the pane's name and deletes the pointer's.
+"$TMUX_REAL" -L "$RDS" send-keys -t "$AP" C-u >/dev/null 2>&1
+"$TMUX_REAL" -L "$RDS" set-option -p -t "$AP" @panestate running >/dev/null 2>&1
+rundeliver "$AP" "$BIGSTORE"
+is "#2112: a review past 2048 bytes queued for a busy pane is queued whole, with no pointer" \
+   "$("$DIR/scripts/tmux-review" --compose "$BIGSTORE")" \
+   "$("$TMUX_REAL" -L "$RDS" show-buffer -b "cockpit-review-${AP#%}" 2>&1)"
+is "#2112: and it is the one cockpit buffer, the pointer's gone, and nothing is pasted" \
+   "cockpit-review-${AP#%}|0" \
+   "$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')|$(
+       apcap | grep -c 'Read and address every comment')"
+"$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @panestate \; \
+    set-option -pu -t "$AP" @cockpit_review_queued \; \
+    delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
 rm -f "$RUNDIR"/tmux-cockpit-review-*
 
 "$TMUX_REAL" -L "$RDS" kill-server >/dev/null 2>&1
@@ -18509,16 +18735,16 @@ esac
 rm -rf "$FD_DIRTY" "$FDTMPDIR"
 fi
 
-echo "== tmux-review: a delivery into a busy pane is queued — the store is archived, the spool holds the review, nothing is pasted =="
+echo "== tmux-review: a delivery into a busy pane is queued — the store is archived, the pane's buffer holds the review, nothing is pasted =="
 # The mirror of the block above, now for a busy target. review_pane() chains
 # the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
 # runs AFTER the popup is torn down -- but deliver() no longer refuses a busy
-# pane (needs-input, running): it spools the composed review beside the store
-# and arms @cockpit_review_spool, and review-gate drains that spool at the
-# agent's next Stop. Because deliver() now reports success (rc=0) even though
+# pane (needs-input, running): it queues the composed review in the pane's tmux
+# buffer and arms @cockpit_review_queued, and review-gate drains that buffer at
+# the agent's next Stop. Because deliver() now reports success (rc=0) even though
 # nothing was pasted, review_pane()'s chain still runs --done: the store is
 # archived into delivered.md like any other successful delivery, and only the
-# spool -- not the store -- carries the review onward from here.
+# buffer -- not the store -- carries the review onward from here.
 if need_tmux "tmux-review busy-delivery queue"; then :; else
 RK="cockpit-rk-$$"; SOCKS="$SOCKS $RK"
 RKTMPDIR="$STATE/rk-tmp-$$"
@@ -18630,20 +18856,18 @@ case "$(cat "$rksess/delivered.md" 2>/dev/null)" in
     *) bad "and the archived batch holds the pinned comment" \
          "## src.go:3 (+) / keep me" "$(cat "$rksess/delivered.md" 2>/dev/null)" ;;
 esac
-# The spool: deliver()'s own queue, the only copy of the review that survives
+# The buffer: deliver()'s own queue, the only copy of the review that survives
 # --done archiving the store out from under it. review-gate drains it at
 # RK_AGENT's next Stop.
-rkspool="$rkstore.deliver"
-case "$(cat "$rkspool" 2>/dev/null)" in
+rkbuf="cockpit-review-${RK_AGENT#%}"
+case "$("$TMUX_REAL" -L "$RK" show-buffer -b "$rkbuf" 2>/dev/null)" in
     "Code review of your changes"*"keep me"*) \
-        ok "and the spool holds the composed review with the pinned comment" ;;
-    *) bad "and the spool holds the composed review with the pinned comment" \
-         "composed header + keep me" "$(cat "$rkspool" 2>/dev/null)" ;;
+        ok "and the buffer holds the composed review with the pinned comment" ;;
+    *) bad "and the buffer holds the composed review with the pinned comment" \
+         "composed header + keep me" "$("$TMUX_REAL" -L "$RK" show-buffer -b "$rkbuf" 2>&1)" ;;
 esac
-is "the spool is born 0600" "600" \
-   "$(stat -c '%a' "$rkspool")"
-is "review-gate's handle is armed on the busy pane" "$rkspool" \
-   "$("$TMUX_REAL" -L "$RK" show-option -pqv -t "$RK_AGENT" @cockpit_review_spool)"
+is "review-gate's handle is armed on the busy pane" "$rkbuf" \
+   "$("$TMUX_REAL" -L "$RK" show-option -pqv -t "$RK_AGENT" @cockpit_review_queued)"
 case "$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RK_AGENT")" in
     *"keep me"*) bad "and nothing was pasted into the needs-input pane" \
          "no review text in the agent pane" \
@@ -20084,7 +20308,7 @@ fi
 unset -f chg_ord
 
 echo "== review-gate: a queued review is the Stop's whole additionalContext, once, and drains on a rewake too =="
-if need_tmux "review-gate spool"; then :; else
+if need_tmux "review-gate queued review"; then :; else
 RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHSTATE=$(mktmpd); RHDIR=$(mktmpd)
 ( cd "$RHDIR" || exit
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -20095,7 +20319,6 @@ git init -q -b main .; printf 'a\n' > f; git add -A; git commit -q -m init ) >/d
 RHAP=$("$TMUX_REAL" -L "$RH" list-panes -t t: -F '#{pane_id}')
 RHCTL=$("$TMUX_REAL" -L "$RH" split-window -t t -P -F '#{pane_id}' 'exec bash')
 until_cap "$RH" "$RHCTL" '*$*'
-RHSESS="$RHSTATE/tmux-cockpit/review/${RHAP#%}-$(printf '%s' "$RHDIR" | cksum | cut -d' ' -f1)"
 RHPAY=$(mktmpf)
 printf '{"session_id":"s","transcript_path":"/nonexistent","cwd":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' \
     "$RHDIR" > "$RHPAY"
@@ -20113,22 +20336,113 @@ rh_wait() { local i; for i in $(seq 1 100); do [ "$(rh_n)" -gt "$1" ] && return 
     return 1
 }
 rh_run() { local n0; n0=$(rh_n); rh_start "$1" "${2:-}"; rh_wait "$n0"; }
-rh_queue() {                  # the spool tmux-review --deliver leaves when the agent is busy
-    mkdir -p "$RHSESS"
-    printf 'Code review from the human\n\n## f:1 (+)\n> a\nREVIEW-MARKER\n\n' > "$RHSESS/spool.md"
-    "$TMUX_REAL" -L "$RH" set-option -p -t "$RHAP" @cockpit_review_spool \
-        "$RHSESS/spool.md" >/dev/null 2>&1
+rh_queue() {                  # the buffer tmux-review --deliver leaves when the agent is busy
+    printf 'Code review from the human\n\n## f:1 (+)\n> a\nREVIEW-MARKER\n\n' |
+        "$TMUX_REAL" -L "$RH" load-buffer -b "cockpit-review-${RHAP#%}" - \; \
+        set-option -p -t "$RHAP" @cockpit_review_queued "cockpit-review-${RHAP#%}" >/dev/null 2>&1
 }
 rh_run "$RHPAY"; is "no queued review: the Stop says nothing" "" "$(cat "$RHSTATE/out")"
 rh_queue; rh_run "$RHPAY"
 is "a queued review is the additionalContext, verbatim and alone" \
    '{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"Code review from the human\n\n## f:1 (+)\n> a\nREVIEW-MARKER"}}' \
    "$(cat "$RHSTATE/out")"
-is "the spool option is drained" "" \
-    "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_spool)"
-is "and the spool file consumed" "absent" \
-    "$([ -e "$RHSESS/spool.md" ] && echo present || echo absent)"
+is "the queued option is drained" "" \
+    "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)"
+is "and the buffer consumed" "" \
+    "$("$TMUX_REAL" -L "$RH" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 rh_run "$RHPAY"; is "the next Stop hands over nothing (no replay)" "" "$(cat "$RHSTATE/out")"
+# #2112: a review of 256 KiB is handed over whole: load-buffer streams its stdin, and show-buffer
+# reads the buffer back, with no cap of tmux's own. No Z stands in the JSON around it.
+head -c 262144 /dev/zero | tr '\0' Z |
+    "$TMUX_REAL" -L "$RH" load-buffer -b "cockpit-review-${RHAP#%}" - \; \
+    set-option -p -t "$RHAP" @cockpit_review_queued "cockpit-review-${RHAP#%}" >/dev/null 2>&1
+rh_run "$RHPAY"
+is "#2112: a queued review of 256 KiB is handed over whole" "262144|1" \
+    "$(tr -cd Z < "$RHSTATE/out" | wc -c | tr -d ' ')|$(grep -c additionalContext "$RHSTATE/out")"
+# #2112: the drain owns the option and the word "lost": a Stop's hooks run in parallel, so it may
+# run before the hook's review-gate plugin, or unset the option between the plugin's two reads. A
+# buffer gone before the drain runs, here with no plugin run at all, is said lost by the drain,
+# through hook_fault, which a tmux on PATH logs, and the option goes. So is an option that names
+# another pane's buffer, as a hand-set value does: the drain neither hands that buffer over nor
+# deletes it.
+RHL=$(mktmpd)
+cat > "$RHL/tmux" <<RHLEOF
+#!/bin/sh
+case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RHL/said") ;; esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RHLEOF
+chmod +x "$RHL/tmux"
+rh_lost() {                   # <option> [scripts dir] -> <stdout>|<option after>|<lines saying it lost, naming it>
+    : > "$RHL/said"
+    "$TMUX_REAL" -L "$RH" set-option -p -t "$RHAP" @cockpit_review_queued "$1" >/dev/null 2>&1
+    TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
+        "${2:-$DIR/scripts}/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+    printf '%s|%s|%s' "$(cat "$RHSTATE/out")" \
+        "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)" \
+        "$(grep -cF "tmux-cockpit: review-gate: the review queued for " "$RHL/said" | tr -d ' ')$(
+            grep -cF "is lost: tmux holds no buffer $1 for this pane" "$RHL/said" | tr -d ' ')"
+}
+is "#2112: a buffer gone before the drain runs is said lost by the drain, and its option goes" \
+    "||11" "$(rh_lost "cockpit-review-${RHAP#%}")"
+printf 'OTHER PANE\n' | "$TMUX_REAL" -L "$RH" load-buffer -b cockpit-review-999999 - >/dev/null 2>&1
+is "#2112: an option naming another pane's buffer is said lost, and that buffer is neither handed over nor deleted" \
+    "||11|OTHER PANE" "$(rh_lost cockpit-review-999999)|$("$TMUX_REAL" -L "$RH" show-buffer -b cockpit-review-999999 2>&1)"
+"$TMUX_REAL" -L "$RH" delete-buffer -b cockpit-review-999999 >/dev/null 2>&1
+# #2112: with no lib/label.sh the loss is still said, the pane named by its id and the line saying
+# why. A copy of scripts/ whose label.sh returns 1 stands for one that cannot load.
+RHC2=$(mktmpd); cp -r "$DIR"/scripts/. "$RHC2/"; printf 'return 1\n' > "$RHC2/lib/label.sh"
+rh_lost "cockpit-review-${RHAP#%}" "$RHC2" > /dev/null
+is "#2112: with no lib/label.sh the drain still says the review lost, naming the pane by its id" "1" \
+    "$(grep -cF "the review queued for $RHAP (lib/label.sh cannot load) is lost" "$RHL/said")"
+rm -rf -- "$RHC2"; unset RHC2
+# #2112: the drain's unset, read and delete are one tmux call, so a delivery's queue arm cannot land
+# between them. A tmux on PATH queues a newer review, its buffer and its option, just before any
+# call that reads the buffer. Split into calls, the drain handed the newer review over, deleted it,
+# and left its option set, which the next Stop read as lost. As one call, the newer review lands
+# before the unset: it is handed over, and neither its option nor its buffer is left.
+cat > "$RHL/tmux" <<RHLEOF
+#!/bin/sh
+case "\$*" in
+    *show-buffer*) printf 'INTERLEAVED' | $(printf '%q' "$SHIM/tmux") load-buffer -b $(printf '%q' "cockpit-review-${RHAP#%}") - \; \
+        set-option -p -t $(printf '%q' "$RHAP") @cockpit_review_queued $(printf '%q' "cockpit-review-${RHAP#%}") ;;
+esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RHLEOF
+chmod +x "$RHL/tmux"
+rh_queue
+TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
+    "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+is "#2112: a review queued while the drain runs is handed over, with no option or buffer left behind" \
+    "1||" "$(grep -c INTERLEAVED "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
+        "$TMUX_REAL" -L "$RH" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+"$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
+# #2112: a paste that lands between the drain's first read and its tmux call takes the review, its
+# option and its buffer. A tmux on PATH does what the paste arm does right after that read. The
+# drain decides again inside its one call, finds no option, and says nothing lost: the review was
+# delivered. Split into a read and a call, the drain said it lost.
+cat > "$RHL/tmux" <<RHLEOF
+#!/bin/sh
+case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RHL/said") ;; esac
+case "\$*" in
+    'show-option -pqv -t '*' @cockpit_review_queued')
+        $(printf '%q' "$SHIM/tmux") "\$@"; rc=\$?
+        $(printf '%q' "$SHIM/tmux") set-option -pu -t $(printf '%q' "$RHAP") @cockpit_review_queued \; \
+            delete-buffer -b $(printf '%q' "cockpit-review-${RHAP#%}") 2>/dev/null
+        exit \$rc ;;
+esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RHLEOF
+chmod +x "$RHL/tmux"
+: > "$RHL/said"
+rh_queue
+TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
+    "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+is "#2112: a review a paste took between the drain's read and its call is not said lost" \
+    "||0" "$(cat "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
+        grep -cF "is lost" "$RHL/said" | tr -d ' ')"
+"$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
+rm -rf -- "$RHL"; unset RHL; unset -f rh_lost
+
 # A rewake Stop (stop_hook_active) still drains: the cap only ends a chain.
 rh_queue; rh_run "$RHPAY2"
 case "$(cat "$RHSTATE/out")" in
@@ -20137,7 +20451,7 @@ case "$(cat "$RHSTATE/out")" in
     *) bad "a stop_hook_active Stop delivers a queued review too" \
             "the review as additionalContext" "$(cat "$RHSTATE/out")" ;;
     esac
-is "and drains it" "" "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_spool)"
+is "and drains it" "" "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)"
 # --pretool is retired with no exit of its own (#1369): an older install's PreToolUse
 # hook that still passes it runs the Stop path, so a queued review is handed over.
 RHPRE=$(mktmpf)
@@ -20151,8 +20465,8 @@ case "$(cat "$RHSTATE/out")" in
     *) bad "review-gate --pretool takes the Stop path and hands over the queued review (#1369)" \
             "the review as additionalContext" "$(cat "$RHSTATE/out")" ;;
     esac
-is "and drains the spool option" "" \
-    "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_spool)"
+is "and drains the queued option" "" \
+    "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)"
 # #1403: the drain's running request hands agent-state /dev/null, as cockpit-event does. Its own
 # stdin is the Stop hook's, past the payload review-gate read: a pipe Claude Code may keep
 # open, where a payload read would wait out its 2 s bound. A stub logs what it got.
@@ -25564,6 +25878,14 @@ printf '%s\n' '#!/bin/sh' \
     '    echo "{\"loggedIn\":true}"; exit 0' \
     'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
+    'if [ "$*" = "setup-token" ]; then' \
+    '    env > "$ALSOUT.stenv"' \
+    '    [ ! -e "$ALSOUT.stfail" ] || exit 1' \
+    '    echo zzmark-setup-token-screen; seq -f zzfill%g 40; echo sk-ant-oat01-zzFakeTestValue_0001' \
+    '    n=0' \
+    '    while [ -e "$ALSOUT.sthold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    '    exit 0' \
+    'fi' \
     'if [ -e "$ALSOUT.quick" ]; then' \
     '    [ ! -e "$ALSOUT.cfg" ] || cp "$ALSOUT.cfg" "$CLAUDE_CONFIG_DIR/.claude.json"' \
     '    echo up > "$ALSOUT.up"; exit 0' \
@@ -25712,6 +26034,23 @@ als_cfg() {
 }
 als_both() { [ -d "$alsh/.claude-2" ] && [ -d "$alsh/.claude-3" ] && echo both; }
 als_text() { "$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null; }
+# #1817: a window whose login finished offers a setup-token before its Enter prompt; Enter skips
+# it. A window that never offers one goes straight to the prompt.
+als_skip() {
+    local i c
+    for i in $(seq 1 "$POLLS"); do
+        c=$(als_text)
+        case $c in
+            *"Enter closes this window"*) return 0 ;;
+            *"Enter to skip:"*)
+                "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+                until_cap "$ALS" t:1 '*Enter closes this window*'
+                return ;;
+        esac
+        sleep 0.1
+    done
+    return 1
+}
 rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
 rm -f "$alsd/out.asked"
 : > "$alsd/out.quick"; : > "$alsd/out.yes"; : > "$alsd/out.hold"
@@ -25727,7 +26066,7 @@ esac
 is "Add account's window says it checks the login before claude's auth status answers (#1817)" \
     ok "$alsc"
 rm -f "$alsd/out.hold"
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in as alex@example.com, its folder "*".claude-2"*)
@@ -25739,7 +26078,7 @@ esac
 rm -rf "$alsh/.claude-2"
 printf '%s\n' '{"userID":"x","projects":{}}' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in with no account email (an API key or token login), its folder "*)
@@ -25755,7 +26094,7 @@ mkdir -m 700 "$alsh/.claude-2"
 als_cfg "$alsh/.claude-2/.claude.json" org-1
 als_cfg "$alsd/out.cfg" org-1
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc="$(als_text)|$(als_both)"
 alsr="a login the same as account 2's, email and organization, is said; both folders stay (#1817)"
 alsw="account 2 has the same login (alex@example.com, same organization); both folders stay. If"
@@ -25768,7 +26107,7 @@ esac
 rm -rf "$alsh/.claude-3"
 als_cfg "$alsh/.claude-2/.claude.json" org-2
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc="$(als_text)|$(als_both)"
 case $alsc in
     *"same login"*) ;;
@@ -25784,7 +26123,7 @@ is "the same email in another organization is no warning, and both folders stay 
 rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
 printf '%s\n' '{not json' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"cockpit-tui: accounts: account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
@@ -25796,7 +26135,7 @@ rm -rf "$alsh/.claude-2"
 mkdir -p "$alsh/.claude-2/.claude.json"
 als_cfg "$alsd/out.cfg" org-1
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 3 is logged in as alex@example.com"*"cannot tell whether account 2 has the same login: "*"cannot be read"*)
@@ -25814,7 +26153,7 @@ als_add
 until_file "$alsd/out.asked" asked
 chmod 300 "$alsh"
 rm -f "$alsd/out.hold"
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 chmod "$alsmode" "$alsh"
 case $alsc in
@@ -25827,17 +26166,225 @@ fi
 rm -rf "$alsh/.claude-2"
 printf '%s\n' '{"oauthAccount":{"emailAddress":"alex\u001b[2K@example.com"}}' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in as alex[2K@example.com, its folder "*) alsc=ok ;;
 esac
 is "an email's control character is dropped from the logged-in line (#1817)" ok "$alsc"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# #1817: the setup-token step. Each window's login finishes logged in as alex@example.com. The
+# offer's y runs the stub's setup-token, which records its environment, draws a marker line, 40
+# lines more, so the marker scrolls into the pane's history, then a made-up token, which stays on
+# its screen, and holds while ALSOUT.sthold is there, or ends 1 with ALSOUT.stfail there.
+# ANTHROPIC_API_KEY in tmux's environment must not reach it. The token file goes under
+# XDG_CONFIG_HOME in the block's folder. Two tmux buffers are there before the paste: one that is
+# exactly the token, and one that holds it among other text.
+alstv=sk-ant-oat01-zzFakeTestValue_0001
+alstf="$alsd/xdg/tmux-cockpit/tokens/2"
+als_offer() { until_cap "$ALS" t:1 '*Enter to skip:*'; }
+als_paste() { until_cap "$ALS" t:1 "*Paste 2's setup-token, then press Enter:*"; }
+als_said() {
+    case $(als_text) in
+        *"no setup-token kept; run cockpit-tui accounts token 2 later to keep one"*) echo said ;;
+    esac
+}
+# Each row after the first three starts with the account's folder and the XDG folder gone, so a
+# token file an earlier row wrote cannot pass or fail it.
+als_nofile() { [ -e "$alstf" ] || echo "no file"; }
+"$TMUX_REAL" -L "$ALS" set-environment -g XDG_CONFIG_HOME "$alsd/xdg" \; \
+    set-environment -g ANTHROPIC_API_KEY not-a-token \; set-buffer -b zzexact "$alstv" \; \
+    set-buffer -b zzpart "x $alstv y" >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+rm -f "$alsd/out.stenv"
+als_cfg "$alsd/out.cfg" org-1
+: > "$alsd/out.sthold"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 "*$alstv*"
+alsts=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
+rm -f "$alsd/out.sthold"
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "y and a good paste keep the setup-token, 0600 in a 0700 folder, from a setup-token run under the folder with no API key (#1817)" \
+    "$alstv|600|700|CLAUDE_CONFIG_DIR=$alsh/.claude-2|0" \
+    "$(cat "$alstf" 2>/dev/null)|$(stat -c %a "$alstf" 2>/dev/null)|$(stat -c %a "${alstf%/*}" 2>/dev/null)|$(grep '^CLAUDE_CONFIG_DIR=' "$alsd/out.stenv" 2>/dev/null)|$(grep -c '^ANTHROPIC_API_KEY=' "$alsd/out.stenv" 2>/dev/null)"
+# The marker was in the window's history and the token on its screen while setup-token held: the
+# control.
+case $alsts in *zzmark-setup-token-screen*"$alstv"*) alstc=seen ;; *) alstc=unseen ;; esac
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzmark-setup-token-screen* | *"$alstv"*) alstc="$alstc|kept" ;;
+    *) alstc="$alstc|gone" ;;
+esac
+is "after the setup-token step the window's screen and history hold neither the token nor its screen (#1817)" \
+    "seen|gone" "$alstc"
+case $(als_text) in *"removed 1 tmux buffers that held the token"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "a tmux buffer that is exactly the kept token goes and is counted, one that holds more stays (#1817)" \
+    "said|zzpart" \
+    "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; delete-buffer -b zzpart >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "Enter at the setup-token offer skips it: no setup-token run, no file, and the later line (#1817)" \
+    "said|no run|no file" "$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "an empty paste keeps no setup-token and says how to keep one later (#1817)" \
+    "said|no file" "$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# Two pastes that are not a setup-token: each refused, neither drawn, and nothing kept.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l zzbad-first-input
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 "*not one setup-token, so nothing was written; paste it again*Paste 2's*"
+case $(als_text) in *zzbad-first-input*) alstc=drawn ;; *) alstc=refused ;; esac
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l zzbad-second-input
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzbad-*) alstc="$alstc|drawn" ;;
+    *"nothing was written: the input is not one setup-token"*) alstc="$alstc|refused" ;;
+esac
+is "two pastes that are not a setup-token are each refused, neither drawn, and nothing kept (#1817)" \
+    "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+: > "$alsd/out.stfail"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"claude setup-token ended with exit 1, so no setup-token was asked for"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "a setup-token that ends 1 asks for no paste and keeps nothing (#1817)" "said|no file" \
+    "$alstc|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.stfail"
+# Ctrl-C at the paste prompt: the read takes it as a byte, puts the terminal back and ends the
+# paste, so nothing is kept, and the window goes on to its Enter prompt.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in *"nothing was written: interrupted"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "Ctrl-C at the setup-token paste keeps nothing, says so, and the window reaches its Enter prompt (#1817)" \
+    "said|said|no file" "$alstc|$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A hangup at the paste prompt, a good token typed and no Enter: SIGHUP, sent to the board, the
+# window's own process as its command execs it, by pid_sig once its start time matches. The pane
+# stays open, so the read is not ended by a closed terminal: the signal interrupts it, the retry
+# reads the /dev/null the handler put on stdin, and what was typed comes back as the line. It is not
+# kept, as the window is gone by then. The board still ends, and the folder stays. The half second
+# lets the read take the typed bytes, one at a time with ICANON off, before the signal.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+alstb=$("$TMUX_REAL" -L "$ALS" display -p -t t:1 '#{pane_pid}' 2>/dev/null)
+alstt=$(pid_start "$alstb")
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+sleep 0.5
+alstk=$(pid_sig HUP "$alstb" "$alstt")
+als_bended() { [ -n "$alstt" ] && [ "$(pid_start "$alstb")" != "$alstt" ] && echo ended; }
+until_out ended als_bended
+is "a hangup at the setup-token paste keeps nothing, and the board ends with the folder kept (#1817)" \
+    "|ended|no file|kept" \
+    "$alstk|$(als_bended)|$(als_nofile)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# COCKPIT_READONLY in the window's environment: the board's tmux writes are refused, so after a
+# good paste the token is kept, the buffer that is exactly it stays, the screen is not cleared, and
+# the window says both.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_READONLY 1 \; set-buffer -b zzexact "$alstv" \
+    >/dev/null 2>&1
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alstc=$(als_text)
+alsta=unsaid; alstr=unsaid
+case $alstc in
+    *"the setup-token's screen could not be cleared: COCKPIT_READONLY is set; close this window to drop it"*)
+        alsta=said ;;
+esac
+case $alstc in
+    *"the tmux buffers could not be checked for the token: COCKPIT_READONLY is set"*) alstr=said ;;
+esac
+is "with the board's tmux writes refused the token is kept, and the window says its screen and buffers stay (#1817)" \
+    "said|said|$alstv|zzexact" \
+    "$alsta|$alstr|$(cat "$alstf" 2>/dev/null)|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zzexact)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_READONLY \; \
+    delete-buffer -b zzexact >/dev/null 2>&1
+# A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
+# name, which -t would take as that session's active pane: the add's own window, as tmux makes a
+# new window the current one. The clear is refused and said, and the window keeps the lines it
+# printed before it. setup-token ends 1, so no paste is asked.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+: > "$alsd/out.stfail"
+"$TMUX_REAL" -L "$ALS" set -g @cockpit_tui_cmd "env TMUX_PANE=t $(tq "$COCKPIT_TUI_BIN")" \
+    >/dev/null 2>&1
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"the setup-token's screen could not be cleared: TMUX_PANE \"t\" is no pane id; close this window to drop it"*)
+        alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *"account 2 is logged in as alex@example.com"*) alstc="$alstc|kept" ;;
+    *) alstc="$alstc|cleared" ;;
+esac
+is "a TMUX_PANE that names a session, not a pane, is refused for the clear and said, and the window keeps its lines (#1817)" \
+    "said|kept" "$alstc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" \
+    >/dev/null 2>&1
+rm -f "$alsd/out.stfail"
+# Ctrl-C at the offer: the read the offer waits in ends, no setup-token runs, and the window says so
+# and goes on to its Enter prompt.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in *"the setup-token offer was stopped by Ctrl-C"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "Ctrl-C at the setup-token offer ends it with no setup-token run, says so, and the window reaches its Enter prompt (#1817)" \
+    "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
-unset -f als_add als_gone als_win als_ended als_cfg als_both als_text
-unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode
+unset -f als_add als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
+    als_said als_nofile als_bended
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode alstv alstf alsts alstc \
+    alstb alstt alstk alsta alstr
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
@@ -26343,7 +26890,8 @@ until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''*'$'\n''*limit*'
 is "a Stop held by a shell runs no account-auto (#1561)" limit \
     "$(atc | sed -n '5,$p' | cut -d'|' -f1 | cut -d' ' -f4)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
-# only as the third word, nothing for an argument that is no pane, and 0 and no output each time.
+# only as the third word, nothing run for an argument that is no pane (said on no client out of
+# tmux, #2069), and 0 and no output each time.
 atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
     ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$@" 2>&1; printf '|%s' "$?"; }
 : > "$atd/calls"; atl="$atd/st/tmux-cockpit/tui.log"
@@ -26378,6 +26926,17 @@ atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+# #2530: a pane argument that lib/pane.sh's is_pane refuses, %1x too, runs no verb and is said on
+# the client through hook_fault, with exit 0 and no output.
+: > "$atd/shown"; : > "$atd/calls"
+env -u COCKPIT_LOG PATH="$atd/bin:$PATH" HOME="$atd" XDG_STATE_HOME="$atd/st" \
+    COCKPIT_TUI_BIN="$atd/tui" TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" \
+    "$DIR/scripts/agent-state" account-auto %1x > "$atd/p.out" 2>&1
+atpr=$?
+is "#2530: account-auto %1x says it is no pane id on the client, runs no verb and exits 0" \
+    "0||display-message -d 0 -l tmux-cockpit: agent-state account-auto: %1x is no pane id, so auto mode moved nothing|" \
+    "$atpr|$(cat "$atd/p.out")|$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+unset atpr
 # #2087: account-auto and account-auto-all check the board first, as #1899 asks of a script that
 # runs a verb, and read its answer. A board below TUI_MIN runs no verb. One at TUI_MIN that answers
 # with the accounts usage, as cockpit-tui 0.8.4 does, is older than the plugin, and its fix is make
@@ -30380,9 +30939,9 @@ pi_rs()  { XDG_STATE_HOME="$PISTATE" COCKPIT_TMUX="tmux -L $PI" "$COCKPIT_TUI_BI
         "${1:-$PIAP}" 2>&1
 }
 is "the Rust base row is uncommitted" "base      uncommitted  (HEAD)" "$(pi_rs | grep '^base ')"
-# Every field gather() reads from tmux, the spool and the review dir, as a literal.
-"$TMUX_REAL" -L "$PI" set-option -p -t "$PIAP" @cockpit_review_spool \
-    "$PISTATE/spool.md" >/dev/null 2>&1
+# Every field gather() reads from tmux, the queued review's buffer and the review dir, as a literal.
+"$TMUX_REAL" -L "$PI" set-option -p -t "$PIAP" @cockpit_review_queued \
+    "cockpit-review-${PIAP#%}" >/dev/null 2>&1
 "$TMUX_REAL" -L "$PI" set -g @cockpit_tui_version 9.9.9 >/dev/null 2>&1
 PIOUT=$(pi_rs)
 is "the pane row" "pane      $PIAP  t:0 w  (claude)" "$(printf '%s\n' "$PIOUT" | grep '^pane ')"
@@ -30390,7 +30949,7 @@ is "the cwd row" "cwd       $PIDIR" "$(printf '%s\n' "$PIOUT" | grep '^cwd ')"
 is "the root row" "root      $PIDIR" "$(printf '%s\n' "$PIOUT" | grep '^root ')"
 is "the state row carries the message" "state     needs-input  · run-make" \
     "$(printf '%s\n' "$PIOUT" | grep '^state ')"
-is "the review row names the queued spool" "review    pending  · queued: $PISTATE/spool.md" \
+is "the review row names the queued review's buffer" "review    pending  · queued: cockpit-review-${PIAP#%}" \
     "$(printf '%s\n' "$PIOUT" | grep '^review ' | head -n 1)"
 is "the session row" "session   sid-9" "$(printf '%s\n' "$PIOUT" | grep '^session ')"
 is "the title row" "title     Fix-the-parser" "$(printf '%s\n' "$PIOUT" | grep '^title ')"
@@ -34615,6 +35174,21 @@ done
 sc_clear; sc "$SCD/a"; sc_end; sc "$SCD/a"
 is "after SessionEnd the next hook in the same cwd writes the dir again" "$SCD/a:$SCD/a:=" \
     "$(sc_all)"
+# #2112: a session's end, and a new session's start, delete the buffer a review queued for the
+# pane waits in, after its option, as no drain is left to read it.
+scq() {                       # <queued option>|<buffers by the pane's name>
+    printf '%s|%s' "$(tmux show-option -pqv -t "$SCP" @cockpit_review_queued)" \
+        "$(tmux list-buffers -F '#{buffer_name}' 2>/dev/null | grep -cxF "cockpit-review-${SCP#%}" || :)"
+}
+sc_queue() { tmux set-buffer -b "cockpit-review-${SCP#%}" q \; \
+    set-option -p -t "$SCP" @cockpit_review_queued "cockpit-review-${SCP#%}"; }
+sc_clear; sc "$SCD/a"; sc_queue; sc_end
+is "#2112: SessionEnd deletes the queued review's buffer and its option" "|0|::" "$(scq)|$(sc_all)"
+sc_clear; sc "$SCD/a"; sc_queue
+printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear"}\n' "$SCU1" |
+    sc_raw >/dev/null 2>&1
+is "#2112: and so does SessionStart's off" "|0" "$(scq)"
+unset -f scq sc_queue
 sc_clear; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/semi\\;"; sc "$SCD/a"; sc_end
 is "a hand-set dir ending in ; is recorded and put back whole" "$SCD/semi;::" "$(sc_all)"
 # #2116: with the folder the verb publishes its name, @cockpit_folder, the name of the folder the
@@ -36675,8 +37249,6 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 # lone agent pane as the stock one does.
 if need_tmux "agent-state cut name"; then :; else
 CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
-# A queued review, a regular file, so each walked Stop skips the ◆ (review::queued, #2112).
-printf 'x\n' > "$CQD/spool"
 cqt() { "$TMUX_REAL" -L "$CQ" "$@" 2>/dev/null; }
 cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 300'; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
@@ -36730,12 +37302,14 @@ cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,
 cqF() { cqhook notify "$CQP" "$CQD/idle.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqG() { cqhook notify "$CQP" "$CQD/notice.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
-# swapped formats.
+# swapped formats. A review is queued, its buffer there, so each walked Stop skips the ◆
+# (review_gate.rs's waits, #2112), and a session's end that deletes the buffer finds it.
 cqreset() {
     local k a=(set -p -t "$CQP" @panestate "$1" \; set -w -t "$CQP" @cockpit_win_state "$1"
         \; set -p -t "$CQP" @cockpit_dir_before "$2" \; set -p -t "$CQP" @cockpit_dir /a
         \; set -p -t "$CQP" @cockpit_cwd /a \; set -p -t "$CQP" @cockpit_review pending
-        \; set -p -t "$CQP" @cockpit_review_spool "$CQD/spool" \; set -p -t "$CQP" @cockpit_subs 2
+        \; set-buffer -b "cockpit-review-${CQP#%}" x
+        \; set -p -t "$CQP" @cockpit_review_queued "cockpit-review-${CQP#%}" \; set -p -t "$CQP" @cockpit_subs 2
         \; set -pu -t "$CQP" @panestate_msg \; set -pu -t "$CQP" @panestate_ask
         \; set -pu -t "$CQP" @panestate_since \; set -pu -t "$CQP" @cockpit_fg
         \; set -pu -t "$CQP" @cockpit_cfg \; set -gu @cockpit_cfg_any
@@ -39285,13 +39859,13 @@ ac_deliver() {                # ac_deliver <pane>: one delivery; the store is co
 for p in "$ACU" "$ACL"; do
     ac_deliver "$p"
     is "--deliver to $(ac display -p -t "$p" '#{pane_current_command}'): past the guard" "yes" \
-        "$([ -n "$(ac show -pqv -t "$p" @cockpit_review_spool)" ] \
+        "$([ -n "$(ac show -pqv -t "$p" @cockpit_review_queued)" ] \
             || [ "$(ac show -pqv -t "$p" @cockpit_review)" = sent ] && echo yes)"
     is "and the gate pasted it: marked sent" "sent" "$(ac show -pqv -t "$p" @cockpit_review)"
 done
 ac_deliver "$ACS"
-is "--deliver to snooze is refused: no spool, no mark" "|" \
-    "$(ac show -pqv -t "$ACS" @cockpit_review_spool)|$(ac show -pqv -t "$ACS" @cockpit_review)"
+is "--deliver to snooze is refused: nothing queued, no mark" "|" \
+    "$(ac show -pqv -t "$ACS" @cockpit_review_queued)|$(ac show -pqv -t "$ACS" @cockpit_review)"
 
 # The poller unmarks an agent view whose pane no longer runs an agent: only snooze's goes.
 av_setup
@@ -41520,7 +42094,7 @@ ceo() { "$TMUX_REAL" -L "$CE" show-option -pqv -t "$CEP" "$1"; }
 cev() { ceo @panestate; }
 ceset() {                     # <state>: the pane's state, every mark cleared
     local o
-    for o in @panestate @panestate_msg @panestate_since @cockpit_review @cockpit_review_spool \
+    for o in @panestate @panestate_msg @panestate_since @cockpit_review @cockpit_review_queued \
              @cockpit_subs; do
         "$TMUX_REAL" -L "$CE" set-option -pu -t "$CEP" "$o" >/dev/null 2>&1
     done
@@ -41560,10 +42134,10 @@ ceset running; ce "$(cel turn.end ',"outcome":"error"')" >/dev/null
 is "turn.end error is error" "error" "$(cev)"
 ceset running; ce "$(cel turn.end ',"outcome":"aborted"')" >/dev/null
 is "turn.end aborted is interrupted: no state" "" "$(cev)"
-ceset running; cemark @cockpit_review pending; cemark @cockpit_review_spool 1; cemark @cockpit_subs 2
+ceset running; cemark @cockpit_review pending; cemark @cockpit_review_queued 1; cemark @cockpit_subs 2
 ce "$(cel session.end)" >/dev/null
 is "session.end is off: the state, the review marks and the subs go" "|||" \
-    "$(cev)|$(ceo @cockpit_review)|$(ceo @cockpit_review_spool)|$(ceo @cockpit_subs)"
+    "$(cev)|$(ceo @cockpit_review)|$(ceo @cockpit_review_queued)|$(ceo @cockpit_subs)"
 # #2112: each request writes its state and no fg mark, one row a request: the pane's own part is
 # its hooks', and no request writes it, though the core hands the line's pane as TMUX_PANE. Each
 # row is red at e9e2f8f7, where the core runs the hook verb of the same name on its own pane, and
@@ -41584,8 +42158,8 @@ cefg interrupted running "" "$(cel turn.end ',"outcome":"aborted"')"
 cefg off running "" "$(cel session.end)"
 
 ABT=',"outcome":"aborted"'
-ceset running; cemark @cockpit_review_spool 1; ce "$(cel turn.end "$ABT")" >/dev/null
-is "interrupted keeps the review spool" "|1" "$(cev)|$(ceo @cockpit_review_spool)"
+ceset running; cemark @cockpit_review_queued 1; ce "$(cel turn.end "$ABT")" >/dev/null
+is "interrupted keeps the queued review's option" "|1" "$(cev)|$(ceo @cockpit_review_queued)"
 ceset running; cemark @cockpit_subs 2; ce "$(cel turn.end "$ABT")" >/dev/null
 is "interrupted keeps @cockpit_subs" "|2" "$(cev)|$(ceo @cockpit_subs)"
 ceset running; cemark @cockpit_review pending; ce "$(cel turn.end "$ABT")" >/dev/null
@@ -41639,8 +42213,9 @@ a trailing comma|done|{$CEH,"kind":"tool.start",$CEK,}
 CEBAD
 
 # The pane is the core's one value that agent-state puts into tmux command strings, and
-# agent-state's own check is a glob (%[0-9]*): the schema's pattern is what keeps a pane with a
-# command after it out. Each shape is a JSON string the parse takes, aimed at the real pane.
+# agent-state's hook verbs take it in TMUX_PANE with no check of their own: the schema's pattern
+# is what keeps a pane with a command after it out. Each shape is a JSON string the parse takes,
+# aimed at the real pane.
 for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g @cockpit_ce_pwned 2 }"; do
     ceset running; "$TMUX_REAL" -L "$CE" set-option -gu @cockpit_ce_pwned >/dev/null 2>&1
     ce "{$CEH,\"kind\":\"input.needed\",\"pane\":\"$ce_pane\",$CES,$CEA}" >/dev/null
@@ -41649,7 +42224,7 @@ for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g 
 done
 # The same check without tmux, which may refuse such a pane by itself: the core copied next to
 # a stub agent-state that logs each call (self-location finds the stub). A pane the pattern
-# refuses calls nothing, one that agent-state's glob would take (%1x) included.
+# refuses calls nothing, %1x included.
 CEST=$(mktmpd); cp "$DIR/scripts/cockpit-event" "$CEST/cockpit-event"
 # shellcheck disable=SC2016  # the stub's own $ expand when it runs
 printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$TMUX_PANE" "$*" >> "${0%%/*}/calls"\n' > "$CEST/agent-state"
@@ -41711,7 +42286,7 @@ iehook() {                    # <request> <payload>: one settings hook of the pa
 ieclear() {                   # a running pane with no ask and no mark
     local o
     for o in @panestate @panestate_msg @panestate_ask @panestate_since @cockpit_review \
-             @cockpit_review_spool @cockpit_subs; do
+             @cockpit_review_queued @cockpit_subs; do
         "$TMUX_REAL" -L "$IE" set-option -pu -t "$IEP" "$o" >/dev/null 2>&1
     done
     iehook session '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
@@ -41729,10 +42304,10 @@ ieask ""; ie_b="$(ieo @panestate)|$(ieo @panestate_ask)"; ieend
 is "#1332: input.ended ends a main-thread ask: no state, ask text, key or stamp" \
     "needs-input|/Bash -> |||" \
     "$ie_b -> $(ieo @panestate)|$(ieo @panestate_msg)|$(ieo @panestate_ask)|$(ieo @panestate_since)"
-ieask ""; ieset @cockpit_review pending; ieset @cockpit_review_spool 1; ieset @cockpit_subs 2
+ieask ""; ieset @cockpit_review pending; ieset @cockpit_review_queued 1; ieset @cockpit_subs 2
 ieend
-is "#1332: and keeps the review mark, the review spool and @cockpit_subs" "|pending|1|2" \
-    "$(ieo @panestate)|$(ieo @cockpit_review)|$(ieo @cockpit_review_spool)|$(ieo @cockpit_subs)"
+is "#1332: and keeps the review mark, the queued review's option and @cockpit_subs" "|pending|1|2" \
+    "$(ieo @panestate)|$(ieo @cockpit_review)|$(ieo @cockpit_review_queued)|$(ieo @cockpit_subs)"
 ieask a1; ieend; ie_a="$(ieo @panestate)|$(ieo @panestate_ask)"
 is "#1332: a subagent's ask stays, and a main one after it ends" "needs-input|a1/Bash|" \
     "$ie_a|$(iemain)"
@@ -41798,7 +42373,7 @@ fa() {                        # <word>...: one adapter run on these words, for t
 fao() { "$TMUX_REAL" -L "$FA" show-option -pqv -t "$FAP" "$1"; }
 faset() {                     # <state>: the pane's state, every mark cleared
     local o
-    for o in @panestate @panestate_msg @panestate_since @cockpit_review @cockpit_review_spool \
+    for o in @panestate @panestate_msg @panestate_since @cockpit_review @cockpit_review_queued \
              @cockpit_subs; do
         "$TMUX_REAL" -L "$FA" set-option -pu -t "$FAP" "$o" >/dev/null 2>&1
     done

@@ -45,7 +45,7 @@ fn the_hooks_account_read_opens_no_subagent_file() {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
         (Field::Transcript, t.as_str()),
         (Field::Cfg, cfg.as_str()),
@@ -110,7 +110,7 @@ fn the_hooks_account_read_names_a_claude_with_no_panestate() {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
         (Field::Cfg, cfg.as_str()),
     ]);
@@ -165,7 +165,7 @@ fn the_hooks_account_read_names_a_claude_off_the_agent_list_by_its_tree() {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
         (Field::Cfg, cfg.as_str()),
     ]);

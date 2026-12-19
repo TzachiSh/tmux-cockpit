@@ -68,6 +68,14 @@ gate_lost() {
 . "${d%/*}/lib/xdg.sh" 2>/dev/null || gate_lost xdg.sh
 # shellcheck source=lib/hook.sh
 . "${d%/*}/lib/hook.sh" 2>/dev/null || gate_lost hook.sh
+# shellcheck source=lib/pane.sh
+. "${d%/*}/lib/pane.sh" 2>/dev/null || gate_lost pane.sh
+# No pane is an agent-view worker's Stop (#174, #2255), or one run under tmux from no pane: it exits
+# 0 and says nothing. A TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is no pane to key a
+# count on or to write on: it is said on stderr with exit 1, as gate_lost says a fault with no
+# pane, since no client is known for it (#2530).
+[ -n "$pane" ] || exit 0
+is_pane "$pane" || { pane_refusal review-gate "$pane" "$gate_skip" >&2; exit 1; }
 # The folder in state, or empty with none. Read once the pane is known: under the scrub it asks
 # tmux, and a call from no pane asks nothing.
 gate_state() {
@@ -79,7 +87,6 @@ gate_state() {
 # the two equal until S4 of #2112 moves this Stop into cockpit-tui's hook.
 srv=${TMUX:-}; srv=${srv%%,*}; srv=${srv//_/__}; key="${srv//\//_.}-${pane#%}"
 
-case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
 # A claude -p that the pane's claude runs stops on this pane too (#1992), so cockpit-tui's launch
 # comes first (lib/tui.sh's hook_run). 4 is that nested claude's Stop: it runs nothing here. 1 is a
 # fault, which hook_run shows on each call in tmux: the concession and the /goal cap still run,
@@ -156,16 +163,47 @@ fi
 [ "$own" = 0 ] || exit 0
 
 # --- the drain -----------------------------------------------------------------
-spool=$(tmux show-option -pqv -t "$pane" @cockpit_review_spool 2>/dev/null)
-review=""
-if [ -n "$spool" ] && [ -f "$spool" ] && [ ! -L "$spool" ]; then
+# The queued review waits in a tmux buffer the option names, the pane's one name
+# (scripts/lib/review-deliver.sh, crate::hook::review::queued). The drain alone writes the option
+# and says a review lost: a Stop's hooks run in parallel, so the hook that unsets the option owns
+# what follows, and the hook's review-gate plugin only reads it (#2112).
+queued=$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)
+review="" lost=""
+if [ -n "$queued" ]; then
     # Disarm before speaking: re-emitting on the Stop this caused is a rewake loop
     # (codex-plugin-cc#248). A crash past here loses one review, never repeats one.
-    tmux set-option -pu -t "$pane" @cockpit_review_spool 2>/dev/null
-    review=$(cat -- "$spool")
-    rm -f -- "$spool"
-    rmdir -- "${spool%/*}" 2>/dev/null
+    #
+    # The read above only says whether to look. What the drain does is decided again inside one
+    # tmux call, since a delivery may queue or paste between two calls. tmux runs one client's
+    # commands in order until one waits, and an if-shell -F runs its arm right after itself
+    # (tmux 3.8 cmd-queue.c cmdq_next, cmd-if-shell.c). show-buffer does wait, for this client
+    # to take the text (cmd-save-buffer.c), and other clients run meanwhile. So the arm tests the
+    # option, unsets it and renames the buffer to a name of this drain's own before that wait: a
+    # queue arm landing in it renames its buffer onto the pane's name, which is free again
+    # (paste.c paste_rename), and the drain's show and delete touch only its own copy.
+    # Out: the text, exit 0 (handed over). Nothing, exit 0: no option by then, as a paste that
+    # took the review leaves. Exit 1: the pane's buffer is gone. The marker: another value.
+    own="cockpit-review-${pane#%}" mine="cockpit-review-${pane#%}-drain-$$" mark="cockpit-drain-$$:"
+    review=$(tmux if-shell -F -t "$pane" "#{==:#{@cockpit_review_queued},$own}" \
+        "set-option -pu -t $pane @cockpit_review_queued ; set-buffer -b $own -n $mine ; show-buffer -b $mine ; delete-buffer -b $mine" \
+        "if-shell -F -t $pane '#{@cockpit_review_queued}' { display-message -p -t $pane '$mark#{@cockpit_review_queued}' ; set-option -pu -t $pane @cockpit_review_queued }" \
+        2>/dev/null) || { review=""; lost=$own; }
+    case $review in "$mark"*) lost=${review#"$mark"} review="" ;; esac
+    if [ -n "$lost" ]; then
+        # A buffer gone, as a delete-buffer or a server's restart leaves it, or a value that names
+        # no buffer of the pane: the review is lost, said on the pane's client, named by its label.
+        # lib/fmt.sh holds hook_fault and lib/label.sh the label, loaded for this alone. With no
+        # label.sh the pane is named by its id, and the line says why.
+        # shellcheck source=lib/fmt.sh
+        if . "${d%/*}/lib/fmt.sh" 2>/dev/null; then
+            # shellcheck source=lib/label.sh
+            if . "${d%/*}/lib/label.sh" 2>/dev/null; then who=$(label_ask "$pane")
+            else who="$pane (lib/label.sh cannot load)"; fi
+            hook_fault "review-gate: the review queued for $who is lost: tmux holds no buffer $lost for this pane"
+        fi
+    fi
 fi
+
 if [ -n "$review" ]; then
     # The sibling hook just wrote `done`, but additionalContext starts another turn: running, as a
     # request for the pane (#2112). Muted: stdout is the JSON channel from here on. stdin from

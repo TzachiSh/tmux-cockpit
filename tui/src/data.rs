@@ -633,7 +633,7 @@ pub struct Pane {
     /// the dir the git facts came from, as `workdir::choose` picks it (#452, #1343)
     pub dir: String,
     pub root: String,
-    pub spool: String,
+    pub queued: String,
     pub pid: String,
     pub review: String,
     pub doing: String,
@@ -855,7 +855,7 @@ impl Hash for Pane {
             path,
             dir,
             root,
-            spool,
+            queued,
             pid,
             review,
             doing,
@@ -881,7 +881,7 @@ impl Hash for Pane {
             state_from_transcript,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, path, dir, root, spool, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
+            id, wher, name, cmd, title, msg, sess, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
             model, role,
         ]
         .hash(h);
@@ -1757,7 +1757,7 @@ const FIELDS: &str = concat!(
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{pane_current_path}}}}",
     "\u{1f}#{pane_pid}",
     "\u{1f}#{?#{@cockpit_review},#{@cockpit_review},-}",
-    "\u{1f}#{?#{@cockpit_review_spool},#{@cockpit_review_spool},-}",
+    "\u{1f}#{?#{@cockpit_review_queued},#{@cockpit_review_queued},-}",
     "\u{1f}#{window_id}",
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_dir}}}}",
     // #313: Subs the hook's subagent count, Transcript the session's transcript, for its
@@ -1838,7 +1838,7 @@ pub enum Field {
     Path,
     Pid,
     Review,
-    Spool,
+    Queued,
     Win,
     Dir,
     Subs,
@@ -2028,7 +2028,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         path: f[Field::Path.i()].into(),
         pid: f[Field::Pid.i()].into(),
         review: unsentinel(f[Field::Review.i()]),
-        spool: unsentinel(f[Field::Spool.i()]),
+        queued: unsentinel(f[Field::Queued.i()]),
         win: f[Field::Win.i()].into(),
         ended: want_ended && ended(&raw, live, listed == Some(true)),
         // a pane title, so untrusted: control and bidi characters go
@@ -2768,7 +2768,7 @@ pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@cockpit_fg",
     "@cockpit_agentview",
     "@cockpit_review",
-    "@cockpit_review_spool",
+    "@cockpit_review_queued",
     "@cockpit_review_err",
     "@cockpit_title",
     "@cockpit_bill",

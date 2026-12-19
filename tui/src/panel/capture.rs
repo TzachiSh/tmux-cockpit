@@ -1,7 +1,7 @@
 //! The target pane as the panel sees it, and what a Claude Code session on it
 //! is doing, read off its own UI text.
 use crate::data::agentid::is_claude;
-use crate::data::gitsafe::{FILTER_CONFIG, PATHSPEC, REDIRECT, SAFE, filter_flags};
+use crate::data::gitsafe::{FILTER_CONFIG, PATHSPEC, REDIRECT, SAFE, filters_read};
 use crate::data::tmux;
 use crate::data::workdir::WorkDir;
 use std::io::Read;
@@ -501,9 +501,9 @@ fn section(b: &mut String, head: &str, lines: &[&str], cap: usize) {
 /// [`REPO_BUDGET`]).
 ///
 /// "" when `dir` is not in a work tree, when the root or the filter config is
-/// not read in time or its read fails any other way than git config's "no match" (#2459),
-/// when a filter name holds `=` ([`filter_flags`] gives None,
-/// so no git that could run a filter is started), and when status fails.
+/// not read in time or its read fails any other way than git config's "no match" (#2459,
+/// #2538), when a filter name holds `=` ([`filters_read`] refuses both, so no git that could
+/// run a filter is started), and when status fails.
 /// A late status shows as `status: timed out`. A log or diff stat that is late
 /// or fails (a repo with no commits yet has neither) is left out. A path scan
 /// that runs out of time keeps the paths it checked by then, but one stat that
@@ -527,14 +527,14 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
         &[],
         &["rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir"],
     );
-    // `git config` exits 1 when nothing matches: no filters. Any other end, a timeout, a
-    // signal or a failed wait, leaves the filters unknown, so no git that could run one starts.
-    let cfg = match finish(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
-        Ran::Ok(s) => s,
-        Ran::Failed(Some(1)) => String::new(),
-        Ran::Failed(_) | Ran::TimedOut => return,
+    // A timeout, or any end filters_read does not take as read, leaves the filters unknown, so
+    // no git that could run one starts.
+    let (code, cfg) = match finish(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
+        Ran::Ok(s) => (Some(0), s),
+        Ran::Failed(code) => (code, String::new()),
+        Ran::TimedOut => return,
     };
-    let Some(mut filters) = filter_flags(&cfg) else {
+    let Ok(mut filters) = filters_read(code, &cfg) else {
         return;
     };
     // A diff refreshes the index and writes it back, under the lock, on a

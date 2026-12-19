@@ -18,7 +18,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `TeammateIdle` | `sub-idle`. The subagent log, and the pane-state plugin's wake: a teammate idling wakes its lead with no hook of its own; `done` → `running`, sticky states and a pending `◆` kept (#2112) |
 | `PreToolUse` | `pre-tool`: cockpit-tui's hook marks the pane busy as a tool begins, with the pane's own part. Over an ask with a key, only from the agent that asked (#1403, #2112). `install.sh --hooks` strips the retired `running` line under this event |
 | `Stop` | `sub-reconcile`: in a tmux pane its pane-state plugin writes `done`, with the pane's own part and auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow. Then no state changes (see [how-it-works.md](../how-it-works.md#background-work)). Either way `@cockpit_subs` takes the subagent count and `@cockpit_bg` the count of all four (see [Subagent count](#subagent-count), #2112). Unless such a task runs or a review is queued, its review-gate plugin runs `tmux-review --delta` and flags `◆` when the finished diff is unreviewed, in the same tmux call as `done`, with the recount after it (see [review.md](../review.md#review-the-agents-changes), #2112). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log. An agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
-| `Stop` (2nd) | `review-gate`: hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once). It caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
+| `Stop` (2nd) | `review-gate`: hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once). It caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)). An empty `TMUX_PANE`, an agent-view worker's `Stop`, exits 0 and does nothing; one that `lib/pane.sh`'s `is_pane` refuses is said on stderr with exit 1 (see [Hooks](#hooks)) |
 | `StopFailure` | `error`: a turn killed by an API error fires this, **not** `Stop`. Unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and in the same tmux call auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
 | `Notification` | `notify`: cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561). With no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
 | `WorktreeCreate` | `worktree-create`: `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD. An existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine. Subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
@@ -99,23 +99,27 @@ calls' loads, unsaid while agent-state's running wrote their state (#2051), are 
 state agent-state writes on its own pane, such as `off`, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `sub-reconcile` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
-In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the
-same way (#2055). A `Stop` with no pane says it on stderr instead, as below, while
+In a pane, `review-gate`, `agent-context` (the status line) and `tmux-where branch --set` say a
+lib that fails to load the same way (#2055, #2530). A `Stop` with no pane says it on stderr instead, as below, while
 `agent-state`'s `load_fault` still shows it on a client whenever `TMUX` is set. A `Stop` that
-cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing, and one that cannot load
-`lib/tui.sh` hands over no queued review. The ◆ is not review-gate's to leave: `sub-reconcile`'s
-hook keeps it, whatever review-gate loads.
+cannot load `lib/xdg.sh`, `lib/hook.sh` or `lib/pane.sh` exits at once and does nothing, and one
+that cannot load `lib/tui.sh` hands over no queued review. The ◆ is not review-gate's to leave:
+`sub-reconcile`'s hook keeps it, whatever review-gate loads.
 `agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and `lib/pane.sh`, and then draws no
 status line. The text goes to the client, never to stdout, which is the hook's JSON or the status
 line. Until the install is fixed, each fault comes back: `review-gate`'s on each `Stop` and
 `agent-context`'s on each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays
 unsaid.
-A `Stop` with no pane that cannot load `lib/xdg.sh` or `lib/hook.sh` has no client to show it
-on. That is an agent-view worker's `Stop`, one run under tmux from no pane, or one outside tmux
-(#2255). It writes one line to stderr and exits 1, with or without `lib/fmt.sh`. Claude Code
-takes that as a non-blocking error: the agent still stops, and the hook's "hook failed" notice
-shows the line. Exit 0 would hide it, and exit 2 would block the stop.
+A `Stop` with no pane that cannot load `lib/xdg.sh`, `lib/hook.sh` or `lib/pane.sh` has no client
+to show it on. That is an agent-view worker's `Stop`, one run under tmux from no pane, or one
+outside tmux (#2255). It writes one line to stderr and exits 1, with or without `lib/fmt.sh`.
+Claude Code takes that as a non-blocking error: the agent still stops, and the hook's "hook
+failed" notice shows the line. Exit 0 would hide it, and exit 2 would block the stop.
 `review-gate --concede` is the agent's own call: it keeps its stderr line and exits 1.
+A `Stop` whose `TMUX_PANE` is set to a value that `lib/pane.sh`'s `is_pane` refuses (`%` then
+digits only, so `%1x` too) does nothing and says so the same way, in one stderr line with exit 1:
+`review-gate: <value> is no pane id, so this Stop handed over no queued review and kept no rewake
+count`. No client is known for it, since the value names no pane (#2530).
 
 A hook that runs outside tmux, with no `TMUX`, shows a fault on no tmux client (#2069). A fault
 matters only to a pane cockpit tracks, and such a hook has none and no client, while a bare
@@ -152,12 +156,12 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 | `tool.start` | `running` | Refused when already `running` (`Req::Running`). Entering `running` clears the review mark. |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's. |
 | `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |
-| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (`Req::InputEnded`): it then leaves the pane unset as `interrupted` does (`off_unset`), its ask, key and stamp with it (`ask_unset`, `since_clear`), and keeps the review mark, the review spool and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
+| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (`Req::InputEnded`): it then leaves the pane unset as `interrupted` does (`off_unset`), its ask, key and stamp with it (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
 | `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so no background task holds the pane (a subagent, shell, monitor or workflow): it writes `done`, and it clears `@cockpit_subs` and `@cockpit_bg` first (`subs_clear`). |
 | `turn.end`, `refusal` | `done` | The same as `answer`. |
 | `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (`Req::Error`). The one kind that writes `error`: a failed tool is `running`. |
-| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), no colour: it unsets the state as `off` does (`off_unset`), clears `needs-input`'s ask and stamp (`ask_unset`, `since_clear`), and keeps the review mark, the review spool and `@cockpit_subs`, as the idle body does. |
-| `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the review spool, `@cockpit_subs` and `@cockpit_bg` (`off_unset`, `ended_unset`). |
+| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), no colour: it unsets the state as `off` does (`off_unset`), clears `needs-input`'s ask and stamp (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`, as the idle body does. |
+| `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the queued review's option, `@cockpit_subs` and `@cockpit_bg` (`off_unset`, `ended_unset`). A request leaves the queued review's buffer. The hook's off deletes it too, as it reads its name. |
 
 No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
 config dir and the scrub's note) or starts auto mode: the pane's hooks write those.
@@ -295,12 +299,13 @@ Other projects solve this by polling the process tree from a background daemon.
 tmux already knows the foreground command, so this costs nothing.
 
 The review state is per-pane for the same reason. `@cockpit_review`
-(`pending` or `sent`), `@cockpit_review_spool`, `@cockpit_title` and
+(`pending` or `sent`), `@cockpit_review_queued`, `@cockpit_title` and
 `@cockpit_session` are all pane options, so a killed pane takes them with it
 and no `◆` can outlive the agent it counted. An agent that merely exits leaves
-its pane behind, so the `SessionEnd` hook clears the two review ones itself:
-a queued review nobody can drain, or a pending mark on a pane with no agent in
-it, would otherwise keep counting toward `◆N` forever.
+its pane behind, so the `SessionEnd` hook clears the two review ones itself, and
+deletes the tmux buffer the queued review waits in: a queued review nobody can
+drain, or a pending mark on a pane with no agent in it, would otherwise keep
+counting toward `◆N` forever.
 
 A Stop whose `tmux-review --delta` cannot tell leaves the `◆` as it was and says why in
 the pane option `@cockpit_review_err`, as the poller does in `@cockpit_poll_err`
@@ -1067,8 +1072,10 @@ A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure w
 workflow task, #1561) writes no state, so none of them runs it.
 
 `agent-state account-auto %N [limit]` exits 0 whatever happens, as `run-shell` would show a
-command's output or a failed exit in a pane. A second argument that does not start with `%` and
-a digit runs nothing. It runs the board only after `tui_state` accepts it and `tui_log` names a
+command's output or a failed exit in a pane. A second argument that `lib/pane.sh`'s `is_pane`
+refuses (`%` then digits only, so `%1x` too) runs nothing and says, through `hook_fault`,
+`tmux-cockpit: agent-state account-auto: <value> is no pane id, so auto mode moved nothing`
+(#2530). It runs the board only after `tui_state` accepts it and `tui_log` names a
 log: `COCKPIT_LOG` when it is set, else `tmux-cockpit/tui.log` under the state folder. It runs the
 verb with `COCKPIT_LOG` set to that log and its output dropped. Otherwise it says
 `tmux-cockpit: agent-state account-auto: <reason>, so auto mode moved nothing` through

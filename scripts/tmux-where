@@ -100,7 +100,24 @@ git_label() {
 # this on focus changes and prompts; the write is compare-then-set, since every
 # set-option redraws. The format blanks it for an ssh pane.
 if [ "$mode" = branch ] && [ "$pid" = --set ]; then
-    case "$arg3" in %[0-9]*) ;; *) exit 0 ;; esac
+    # lib/pane.sh's is_pane first (#2530): a value it refuses, %1x too, would reach -t below. The
+    # hooks pass #{pane_id}, which is_pane always takes, so only a call by hand meets the refusal:
+    # it goes to stderr for that caller, and the exit stays 0. A lib/pane.sh that cannot load is
+    # said on the client through lib/fmt.sh's load_fault, as agent-context's ctx_fault says one:
+    # fmt.sh is loaded for that fault alone, so the steady path still loads it only on a change
+    # below, and one without fmt.sh says nothing.
+    lib_dir
+    # shellcheck source=lib/pane.sh
+    . "$lib/lib/pane.sh" 2>/dev/null || {
+        # shellcheck source=lib/fmt.sh
+        . "$lib/lib/fmt.sh" 2>/dev/null &&
+            load_fault "tmux-where branch --set" pane.sh "@cockpit_branch is unchanged"
+        exit 0
+    }
+    is_pane "$arg3" || {
+        pane_refusal "tmux-where branch --set" "$arg3" "@cockpit_branch is unchanged" >&2
+        exit 0
+    }
     # The path last and NUL-read: it may hold a newline.
     IFS= read -r -d '' cur < <(tmux display-message -p -t "$arg3" \
         '#{@cockpit_branch}'$'\037''#{pane_current_path}' 2>/dev/null)
@@ -120,8 +137,7 @@ if [ "$mode" = branch ] && [ "$pid" = --set ]; then
         # lib/fmt.sh's cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
         # command, and the label then never read back the same, so each hook wrote it again
         # (#1908). fmt.sh is loaded here, on a change: a focus hook in the steady state exits
-        # above and pays nothing for it. A failed load writes nothing.
-        lib_dir
+        # above and pays nothing for it. A failed load writes nothing. lib_dir ran above.
         # shellcheck source=lib/fmt.sh
         . "$lib/lib/fmt.sh" 2>/dev/null || exit 0
         tmux set-option -p -t "$arg3" @cockpit_branch "$(cockpit_key_arg "$b")" 2>/dev/null
