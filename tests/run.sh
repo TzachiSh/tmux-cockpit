@@ -25270,6 +25270,7 @@ AKVARS='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN'
 AKVARS="$AKVARS|CLAUDE_CODE_OAUTH_REFRESH_TOKEN|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX"
 AKVARS="$AKVARS|CLAUDE_CODE_USE_FOUNDRY|CLAUDE_CODE_USE_MANTLE|CLAUDE_CODE_USE_ANTHROPIC_AWS"
 AKVARS="$AKVARS|CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD|ANTHROPIC_PROFILE"
+AKVARS="$AKVARS|ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID"
 "$TMUX_REAL" -L "$AK" set-environment -g AKVARS "$AKVARS" >/dev/null 2>&1
 for akv in ${AKVARS//|/ }; do
     "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
@@ -25402,6 +25403,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     akgots="$akgots|CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"
     is "the login and its auth status run without the Mantle, AWS or Google Cloud switch (#1817)" \
         "login:AKVARS status:AKVARS" "$(akgot "$akgots")"
+    akgotf='ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID'
+    is "the login and its auth status run without the federation pair (#1817)" \
+        "login:AKVARS status:AKVARS" "$(akgot "$akgotf")"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
