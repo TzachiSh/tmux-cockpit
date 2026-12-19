@@ -99,8 +99,8 @@ calls' loads, unsaid while agent-state's running wrote their state (#2051), are 
 state agent-state writes on its own pane, such as `off`, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `sub-reconcile` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
-In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the
-same way (#2055). A `Stop` with no pane says it on stderr instead, as below, while
+In a pane, `review-gate`, `agent-context` (the status line) and `tmux-where branch --set` say a
+lib that fails to load the same way (#2055, #2530). A `Stop` with no pane says it on stderr instead, as below, while
 `agent-state`'s `load_fault` still shows it on a client whenever `TMUX` is set. A `Stop` that
 cannot load `lib/xdg.sh`, `lib/hook.sh` or `lib/pane.sh` exits at once and does nothing, and one
 that cannot load `lib/tui.sh` hands over no queued review. The ◆ is not review-gate's to leave:
