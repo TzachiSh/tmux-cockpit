@@ -1466,3 +1466,101 @@ fn with_no_cache_folder_nothing_is_seen_and_no_mark_is_written() {
     assert_eq!(std::fs::read_dir(&store).unwrap().count(), 1, "another file in the seen folder");
     assert_eq!(std::fs::read(store.join(&key)).unwrap(), mark, "the mark was replaced");
 }
+
+/// #2459: a repo whose clean filter touches `marker`, its filtered file modified, so a status or a
+/// diff there would run the filter. The repo is `dir/r`.
+fn filtered_repo(dir: &Path, marker: &Path) -> PathBuf {
+    let r = dir.join("r");
+    git_init(&r);
+    std::fs::write(r.join("f"), "one\n").unwrap();
+    setup_git(&r, &["add", "f"]);
+    setup_git(&r, &["commit", "-q", "-m", "one"]);
+    let clean = format!("touch '{}'; cat", marker.display());
+    setup_git(&r, &["config", "filter.mark.clean", &clean]);
+    std::fs::write(r.join(".gitattributes"), "f filter=mark\n").unwrap();
+    std::fs::write(r.join("f"), "two\n").unwrap();
+    r
+}
+
+/// #2459: this test binary run again as its own child, for [`repo_block_child`] alone, on `repo`.
+/// `path` is the child's PATH. `ignore_chld` sets SIGCHLD to SIG_IGN in the child, which no other
+/// test in this process sees.
+fn block_in_child(repo: &Path, path: Option<&OsStr>, ignore_chld: bool) -> std::process::Output {
+    use std::os::unix::process::CommandExt;
+    let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", "repo_block_child", "--test-threads=1", "--nocapture"])
+        .env("REPO_BLOCK_CHILD", repo)
+        .stdin(std::process::Stdio::null());
+    if let Some(p) = path {
+        c.env("PATH", p);
+    }
+    if ignore_chld {
+        // SAFETY: signal is async-signal-safe and takes no handler here.
+        unsafe {
+            c.pre_exec(|| {
+                libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+                Ok(())
+            })
+        };
+    }
+    c.output().unwrap()
+}
+
+/// #2459: a filter-config read that fails any other way than git config's "no match" exit 1 leaves
+/// the filters unknown, so the block starts no git that could run the repo's own filter. A fake git
+/// first on PATH kills itself for `config`, a signal and no exit code, and runs the real git for
+/// the rest.
+#[test]
+fn a_repo_block_whose_config_read_fails_runs_no_filter() {
+    let e = Env::new("config-killed", &[]);
+    let marker = e.dir.join("filter-ran");
+    let r = filtered_repo(&e.dir, &marker);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path)
+        .map(|d| d.join("git"))
+        .find(|g| g.is_file())
+        .expect("git on PATH");
+    let bin = e.dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let fake = bin.join("git");
+    let body = format!(
+        "#!/bin/sh\nfor a; do [ \"$a\" = config ] && kill -KILL $$; done\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    std::fs::write(&fake, body).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut p = std::ffi::OsString::from(&bin);
+    p.push(":");
+    p.push(&path);
+    let o = block_in_child(&r, Some(&p), false);
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "{:?} {out} {err}", o.status);
+    assert!(!marker.exists(), "the repo's clean filter ran: {out} {err}");
+    assert!(out.contains("block=[]"), "{out}");
+}
+
+/// #2459: under a parent that ignores SIGCHLD, every wait fails with ECHILD (waitpid(2)). The block's
+/// filter-config read then says so, as a failure and not a timeout, and the block is left out.
+#[test]
+fn a_repo_block_whose_config_wait_fails_says_why() {
+    let e = Env::new("unwaited", &[]);
+    let r = filtered_repo(&e.dir, &e.dir.join("filter-ran"));
+    let o = block_in_child(&r, None, true);
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "{:?} {out} {err}", o.status);
+    assert!(out.contains("block=[]"), "{out}");
+    assert!(
+        err.contains("cockpit-tui: repo block: git config could not be waited for: "),
+        "{err}"
+    );
+}
+
+/// The child of the two tests above: the block of `REPO_BLOCK_CHILD`, on stdout. Run alone it does
+/// nothing.
+#[test]
+fn repo_block_child() {
+    let Some(dir) = std::env::var_os("REPO_BLOCK_CHILD") else {
+        return;
+    };
+    println!("block=[{}]", repo_state_within(&dir.to_string_lossy(), "", BUDGET));
+}
