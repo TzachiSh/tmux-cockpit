@@ -8100,11 +8100,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 8 (#2112).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 8 (#2112).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -8115,11 +8115,11 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.2 answers hook --abi 3, and the scripts call ABI 8 (#2112).
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.3 answers hook --abi 4, and the scripts call ABI 8 (#2112).
+# 0.8.3 answers hook --abi 4, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.3" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -8154,10 +8154,17 @@ dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 5, before the trace, is a fail row (#2119)" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
 # A board at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is and each board built before #2112 moved
-# TeammateIdle's wake into the hook, refuses every hook verb of ABI 8: a fail row with the fix.
+# TeammateIdle's wake into the hook, refuses every hook verb of the scripts' ABI: a fail row with
+# the fix.
 dc_abi 7
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is, is a fail row (#2112)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# A board at TUI_MIN on hook ABI 8, as each board built before sub-reconcile's stdout reached
+# Claude Code is, refuses every hook verb of the scripts' ABI: a fail row with the fix (#2112).
+dc_abi 8
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on hook ABI 8, as each board built before sub-reconcile's stdout is, is a fail row with the fix (#2112)" "1|1" \
    "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
 unset dc_am
 unset dc_va
@@ -21060,7 +21067,7 @@ case "$tfout" in
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
 # Unpinned with no binary, the fetch asks for the floor's release. v0.8.4 answers hook ABI 5, and
-# the scripts call ABI 8 (#2112). The floor stays v0.8.4 until the release that carries 8.
+# the scripts call ABI 9 (#2112). The floor stays v0.8.4 until the release that carries 9.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.4, the floor"
@@ -38554,8 +38561,8 @@ tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
 fi
 
 echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
-# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout,
-# reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
+# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout but
+# sub-reconcile's (#2112), reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
 # a nested claude's hook, which shows nothing, and 1 on any fault. Each caller exits 0 whatever it
 # gets: Claude Code reads a hook's exit 2 as a block, and a UserPromptSubmit's stdout as context.
 # An exit but 0 or 4 is shown once, by one display-message, exit 1 from a binary that meets
@@ -38589,6 +38596,8 @@ is "the binary built from this tree: exit 0, no stdout, no tmux call, and the ro
        tr '\t' ' ')"
 is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
+is "#2112: sub-reconcile's stdout reaches hook_run's caller, byte for byte, with no error" \
+    "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" sub-reconcile) $(cat "$HRD/out")"
 # Each case's error names the exit hook_run got from it.
 for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
         'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
@@ -38601,7 +38610,7 @@ is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing 
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
-# ABI 8, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 9, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"
@@ -38637,6 +38646,19 @@ is "one below TUI_MIN whose verb exits 1 keeps the stale fix, which tui-fetch ma
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $(
         . "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")" \
     "$(cat "$HRD/tmux.log")"
+# #2112: a board at TUI_MIN whose sub-reconcile prints its line and fails. hook_run hands the line
+# on and shows the fault, and agent-state still exits 0, so Claude Code reads the line.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\n%s\n' "$hr_min" \
+    "echo '{\"x\":1}'; echo boom >&2; exit 1" > "$HRD/fake/outfail"
+chmod +x "$HRD/fake/outfail"
+is "#2112: a sub-reconcile that prints and exits 1: its line still reaches the caller, and its stderr's first line is the fault shown" \
+    "1 8 1 exited 1: boom" \
+    "$(hr "$HRD/fake/outfail" "$HRD/pay" sub-reconcile) $(grep -o 'exited [0-9]*: .*' "$HRD/tmux.log")"
+is "#2112: agent-state sub-reconcile hands the board's line to Claude Code on stdout and exits 0, though the verb failed" \
+    '0:{"x":1}' "$(env HRLOG="$HRD/tmux.log" PATH="$HRD/bin:$PATH" XDG_STATE_HOME="$HRD/state" \
+        TMUX="$HRD/tt/default,1,0" COCKPIT_TUI_BIN="$HRD/fake/outfail" \
+        "$DIR/scripts/agent-state" sub-reconcile < "$HRD/pay" > "$HRD/out" 2>/dev/null
+    printf '%s:%s' "$?" "$(cat "$HRD/out")")"
 # #2124: from a board at TUI_MIN, an exit 2 gets make tui alone only when tui_stale reads its
 # stderr as an older board's (#1987). One with no such line is shown as exit 1 is, with no
 # advice, and with no stderr the words end at the exit. One that has gone missing is named
