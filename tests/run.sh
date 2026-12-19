@@ -32436,6 +32436,8 @@ echo "== tm --popup: sized to the sessions, the options are ceilings (#245) =="
 TP=$(mktmpd)
 cat > "$TP/tmux" <<'STUB'
 #!/bin/sh
+# the verb, kept before the shifts below
+v=$1
 case "$1" in display-popup|new-window) eval "printf %s \"\${$#}\"" > "$TP_LOG.cmd" ;; esac
 case "$1" in
   display-message) case "$2" in -c) shift; printf '%s\n' "$*" >> "$TP_LOG.msg" ;; *) printf '%s\n' "$TP_ANSWER" ;; esac ;;
@@ -32443,7 +32445,7 @@ case "$1" in
   new-window)      shift; printf 'WINDOW %s\n' "$*" >> "$TP_LOG" ;;
 esac
 # TP_SAY and TP_RC: what a popup or a window call says on stderr, and its exit status (#2552)
-case "$1" in display-popup|new-window) [ -z "${TP_SAY:-}" ] || printf '%s\n' "$TP_SAY" >&2; exit "${TP_RC:-0}" ;; esac
+case "$v" in display-popup|new-window) [ -z "${TP_SAY:-}" ] || printf '%s\n' "$TP_SAY" >&2; exit "${TP_RC:-0}" ;; esac
 exit 0
 STUB
 chmod +x "$TP/tmux"
