@@ -20268,6 +20268,31 @@ is "#2112: a review queued while the drain runs is handed over, with no option o
     "1||" "$(grep -c INTERLEAVED "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RH" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 "$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
+# #2112: a paste that lands between the drain's first read and its tmux call takes the review, its
+# option and its buffer. A tmux on PATH does what the paste arm does right after that read. The
+# drain decides again inside its one call, finds no option, and says nothing lost: the review was
+# delivered. Split into a read and a call, the drain said it lost.
+cat > "$RHL/tmux" <<RHLEOF
+#!/bin/sh
+case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RHL/said") ;; esac
+case "\$*" in
+    'show-option -pqv -t '*' @cockpit_review_queued')
+        $(printf '%q' "$SHIM/tmux") "\$@"; rc=\$?
+        $(printf '%q' "$SHIM/tmux") set-option -pu -t $(printf '%q' "$RHAP") @cockpit_review_queued \; \
+            delete-buffer -b $(printf '%q' "cockpit-review-${RHAP#%}") 2>/dev/null
+        exit \$rc ;;
+esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RHLEOF
+chmod +x "$RHL/tmux"
+: > "$RHL/said"
+rh_queue
+TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
+    "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+is "#2112: a review a paste took between the drain's read and its call is not said lost" \
+    "||0" "$(cat "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
+        grep -cF "is lost" "$RHL/said" | tr -d ' ')"
+"$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
 rm -rf -- "$RHL"; unset RHL; unset -f rh_lost
 
 # A rewake Stop (stop_hook_active) still drains: the cap only ends a chain.

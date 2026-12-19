@@ -286,7 +286,9 @@ pointer to a file, but the queued text is the whole review. It costs no
 keystrokes: no paste, no Enter, no focus change, and the turn boundary is the
 hook itself. A queued review whose buffer is gone by then, as a `delete-buffer`
 or a server's restart leaves it, is lost: the drain says so on the pane's
-client.
+client. The drain checks the option and takes the buffer in one tmux call, so a
+review that a paste or a newer queue takes meanwhile is neither said lost nor
+deleted.
 
 That drain is the hook's job and nothing else does it. Without `review-gate`
 installed (`install.sh --hooks`), a delivery into a busy pane still archives
