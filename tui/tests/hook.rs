@@ -529,7 +529,7 @@ fn acct_note_fails_on_a_pane_that_is_no_pane_id_and_keeps_nothing() {
     let env = acct_rig(&f, "");
     let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     env.push(("TMUX_PANE", "%1x"));
-    let why = "cockpit-tui: hook: TMUX_PANE \"%1x\" is no pane id, so it wrote nothing\n".to_string();
+    let why = "cockpit-tui: hook: %1x is no pane id, so it wrote nothing\n".to_string();
     let note = format!("%5 {}", open_reading());
     assert_eq!(
         verb_said(&state, "acct-note", &note, &env),
@@ -2720,10 +2720,12 @@ fn a_pane_that_is_no_pane_id_fails_the_verb_before_any_tmux_call_or_write() {
     };
     for (v, pay) in [("session", ses), ("sub-start", sub)] {
         for pane in ["main", "%", "%1x"] {
-            let why = format!("cockpit-tui: hook: TMUX_PANE \"{pane}\" is no pane id, so it wrote nothing\n");
+            let why = format!("cockpit-tui: hook: {pane} is no pane id, so it wrote nothing\n");
             assert_eq!(on(v, pay, pane), (Some(1), String::new(), why), "{v} {pane}");
         }
     }
+    let why = "cockpit-tui: hook: %1 x is no pane id, so it wrote nothing\n".to_string();
+    assert_eq!(on("sub-start", sub, "%1\nx"), (Some(1), String::new(), why), "sub-start newline");
     assert!(
         !log.exists(),
         "a pane that is no pane id calls no tmux: {:?}",
