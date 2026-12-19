@@ -9950,6 +9950,75 @@ unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
 
+echo "== a failed filter-config read starts no git that could run a filter (#2538) =="
+# A repo's config can plant a filter driver whose command git runs as the user. Every git that
+# could run one first reads the filter config and blanks each driver it names. git config exits
+# 0 with names and 1 with none; any other end leaves the drivers unknown, so no such git starts.
+# A fake git first on PATH kills itself for config and runs the real git for the rest: the
+# config read is the only failure. The repo's clean filter touches a marker, its file modified.
+CRD=$(mktmpd)
+cr_repo() {   # <name>: a fresh repo at $CRD/<name>, its filter's marker $CRD/<name>.ran
+    local r=$CRD/$1
+    git init -q "$r" && printf 'one\n' > "$r/f" && git -C "$r" add f &&
+        git -C "$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m one &&
+        git -C "$r" config filter.mark.clean "touch $(tq "$r.ran"); cat" &&
+        printf 'f filter=mark\n' > "$r/.gitattributes" && printf 'two\n' > "$r/f"
+}
+mkdir "$CRD/self" "$CRD/parent"
+# self: the config git killed. parent: the shell around it killed too, so git.sh gets no rc.
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && kill -KILL $$; done\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$CRD/self/git"
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && { kill -KILL $PPID; kill -KILL $$; }; done\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$CRD/parent/git"
+chmod +x "$CRD/self/git" "$CRD/parent/git"
+cr_repo ds
+cr_out=$(PATH="$CRD/self:$PATH" "$COCKPIT_TUI_BIN" diffstat "$CRD/ds" 2>&1; echo "rc=$?")
+is "#2538: diffstat on a failed config read runs no filter and fails" \
+   "absent|rc=1" "$([ -e "$CRD/ds.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo gf
+cr_out=$(PATH="$CRD/self:$PATH" "$COCKPIT_TUI_BIN" git-flags --filters "$CRD/gf" 2>&1; echo "rc=$?")
+is "#2538: git-flags --filters on a failed config read refuses, and gives no flags" \
+   "cockpit-tui: refusing: git config could not read the filter drivers (no exit code)|rc=1" \
+   "$(printf '%s\n' "$cr_out" | paste -sd'|')"
+cr_gs() {   # <bin> <repo>: git.sh's git diff there, with <bin> first on PATH
+    ( PATH="$CRD/$1:$PATH"; . "$DIR/scripts/lib/git.sh"; git -C "$CRD/$2" diff > /dev/null; echo "rc=$?" ) 2>&1
+}
+cr_repo gs
+cr_out=$(cr_gs self gs)
+is "#2538: git.sh on a config read that fails runs no filter and refuses" \
+   "absent|git.sh: refusing: git config could not read the filter drivers (rc 137)|rc=1" \
+   "$([ -e "$CRD/gs.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+cr_repo gp
+cr_out=$(cr_gs parent gp)
+is "#2538: git.sh on a config read that leaves no rc runs no filter and refuses" \
+   "absent|git.sh: refusing: git config could not read the filter drivers (rc none)|rc=1" \
+   "$([ -e "$CRD/gp.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# A dir that does not exist holds no config to plant a driver, and git fails on it before it
+# reads one: no flags and no refusal, and the caller's git says why.
+is "#2538: git-flags --filters on a dir that does not exist gives no flags and no refusal" "rc=0" \
+   "$("$COCKPIT_TUI_BIN" git-flags --filters "$CRD/missing" 2>&1; echo "rc=$?")"
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/missing" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh on a dir that does not exist refuses nothing, and git says why" "0|rc=128" \
+   "$(printf '%s\n' "$cr_out" | grep -c 'git.sh: refusing')|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo eq && git -C "$CRD/eq" config 'filter.a=b.clean' 'true'
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/eq" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh's refusal of a driver named a=b stays one line" \
+   "git.sh: refusing: filter driver name contains '='|rc=1" "$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# An empty -C is git's current dir, so a planted driver there is still read and blanked.
+cr_repo ec
+is "#2538: git-flags --filters with an empty dir blanks the current repo's drivers" \
+   "filter.mark.clean=|rc=0" \
+   "$( { cd "$CRD/ec" && "$COCKPIT_TUI_BIN" git-flags --filters "" 2>&1 | grep -x 'filter\.mark\.clean='; echo "rc=${PIPESTATUS[0]}"; } | paste -sd'|')"
+cr_repo eg
+cr_out=$( ( cd "$CRD/eg" && . "$DIR/scripts/lib/git.sh" && git -C "" diff > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh with an empty -C blanks the current repo's drivers" "absent|rc=0" \
+   "$([ -e "$CRD/eg.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo er && git -C "$CRD/er" config 'filter.a=b.clean' 'true'
+is "#2538: git_refused with an empty dir refuses the current repo's a=b driver" "yes" \
+   "$(cd "$CRD/er" && bash -c '. "$1/git.sh"; git_refused "" && echo yes || echo no' _ "$DIR/scripts/lib")"
+unset CRD cr_out
+unset -f cr_repo cr_gs
+
 echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
 # cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (execve(2)), so the kernel
 # reaps every child it starts and each wait fails with ECHILD (waitpid(2)). That failure is said
