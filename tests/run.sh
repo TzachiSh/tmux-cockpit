@@ -21946,9 +21946,12 @@ echo "== the state folder is XDG_STATE_HOME only when absolute, as in store::xdg
 # its cwd. With neither value absolute there is no state folder: each says so, keeps nothing.
 if need_tmux "the state folder"; then :; else
 XS="cockpit-xs-$$"; SOCKS="$SOCKS $XS"; XD=$(mktmpd); XSH="$XD/home/.local/state/tmux-cockpit"
-# the stub board and panel: a line on stderr, the hides the panel was told were dropped
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
+# the stub board and panel: a line on stderr, the hides the panel was told were dropped. Its
+# nested-repos is the suite's real one: --delta's tree_diff asks it which repos to keep out of
+# its add, and refuses to add when it cannot tell (#2585).
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n%s\n'\
 'case "$1" in board|panel) ;; *) exit 1 ;; esac\necho XS-ERR >&2\n%s\n' \
+    "[ \"\$1\" = nested-repos ] && exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" \
     "printf 'D=[%s]' \"\${COCKPIT_PANEL_DROPPED:-}\" > $(tq "$XD/ran")" > "$XD/bin"
 chmod +x "$XD/bin"
 "$TMUX_REAL" -L "$XS" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$XD" \
