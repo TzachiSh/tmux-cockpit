@@ -32491,6 +32491,29 @@ else
     bad "#2547: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
+# #2547: the other three calls of ceiling name their own option: the height with touch off, and
+# the width and the height with @cockpit_touch on. Each answer sets one option to 5²%.
+if TPLOC=$(utf8_loc); then
+    for tpc in "off;height;-w 140 -h 14;7|3|||5²%|" "on;width;-w 200 -h 14;7|3|on|5²%||" \
+        "on;height;-w 200 -h 14;7|3|on||5²%|"; do
+        IFS=';' read -r tpk tpo tps tpa <<< "$tpc"
+        tpt="#2547: with globasciiranges off in en_US.UTF-8, touch $tpk, a $tpo of 5²% is said and not used"
+        if [ "$(env LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+                'case $1 in [0-9]) echo widens ;; esac' _ ²)" != widens ]; then
+            bad "$tpt" "the glob range widens" "it does not"
+            continue
+        fi
+        : > "$TP/log"
+        tperr=$(env -u TMUX LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
+            TP_ANSWER="$(printf '%s' "$tpa" | tr '|' '\037')" \
+            bash +O globasciiranges "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 %7 2>&1 >/dev/null)
+        is "$tpt" \
+            "$tps|cockpit: @cockpit_popup_$tpo is 5²%, not N or N%, so the popup keeps its own size" \
+            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr"
+    done
+else
+    bad "#2547: a UTF-8 locale whose glob [0-9] matches ² loads, for the other three calls" "loaded" "none"
+fi
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
