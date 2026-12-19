@@ -28,7 +28,7 @@ fn a_failed_agent_list_read_is_read_again() {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();

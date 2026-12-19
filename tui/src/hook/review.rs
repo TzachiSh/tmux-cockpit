@@ -1,16 +1,18 @@
 //! review-gate's files in the state folder's `tmux-cockpit/review/` ([`Dir::Review`]): the key a
 //! pane's rewake count and concession are named by, and `cockpit-tui concede`, the write behind
 //! `review-gate --concede` (#52, #2112). review-gate's Stop reads the concession by its own copy of
-//! the key until S4 of #2112 moves that Stop here, and a run.sh row holds the two equal. So it is
-//! with the queued review's file ([`queued`]), which review-gate's drain tests by its own copy.
+//! the key until S4 of #2112 moves that Stop here, and a run.sh row holds the two equal. The
+//! buffer a queued review waits in has one name ([`queued`]), the one scripts/lib/review-deliver.sh
+//! gives it.
 use super::plan::Dir;
 
-/// Whether `spool`, the file `@cockpit_review_spool` names, is a queued review: a regular file and
-/// not a link, as review-gate's drain takes it (`[ -f ] && [ ! -L ]`, #2112). The drain keeps its
-/// own copy of the test until S4 of #2112 moves the drain here, and a run.sh row holds the two
-/// equal. A path that names no such file, as one whose file is gone, is no queued review.
-pub fn queued(spool: &str) -> bool {
-    std::fs::symlink_metadata(spool).is_ok_and(|m| m.file_type().is_file())
+/// The tmux buffer a review queued for `pane` waits in, when `value`, the pane's
+/// `@cockpit_review_queued`, names it: `cockpit-review-N`, N the pane's number, the name
+/// scripts/lib/review-deliver.sh gives it (#2112). Any other value is none, as its readers put the
+/// name in a format and in a command, so no hand-set value reaches tmux there.
+pub fn queued(pane: &str, value: &str) -> Option<String> {
+    let name = format!("cockpit-review-{}", pane.strip_prefix('%').unwrap_or(pane));
+    (value == name).then_some(name)
 }
 
 /// The most of a concession's line kept, in characters, as review-gate kept it (#52).
@@ -91,18 +93,20 @@ mod tests {
         assert_eq!(key("", "%3"), "-3");
     }
 
-    /// #2112: a regular file is a queued review, and a missing path, a link to a regular file, a
-    /// folder and no path are not, as review-gate's drain takes them.
+    /// #2112: the pane's own buffer name is a queued review's, and another pane's, an empty value
+    /// and one that would be a format or a second command are not.
     #[test]
-    fn a_queued_review_is_a_regular_file_and_not_a_link() {
-        let f = fixture("queued");
-        let (file, link, dir) = (f.0.join("spool.md"), f.0.join("link.md"), f.0.join("dir"));
-        std::fs::write(&file, "x").unwrap();
-        std::os::unix::fs::symlink(&file, &link).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-        let at = |p: &std::path::Path| queued(&p.display().to_string());
-        assert!(at(&file));
-        assert!(!at(&f.0.join("gone.md")) && !at(&link) && !at(&dir) && !queued(""));
+    fn a_queued_review_is_named_by_its_pane_alone() {
+        assert_eq!(queued("%7", "cockpit-review-7").as_deref(), Some("cockpit-review-7"));
+        for v in [
+            "",
+            "cockpit-review-8",
+            "cockpit-review-7 ; kill-server",
+            "#{pane_id}",
+            "cockpit-review-",
+        ] {
+            assert_eq!(queued("%7", v), None, "{v:?}");
+        }
     }
 
     /// #52: the line's first 400 characters land under the pane's key in a private review/.
