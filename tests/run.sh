@@ -2938,6 +2938,10 @@ is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
 lqs nopane '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2521: session for a pane not its own without lib/pane.sh says so" \
     "$LQM session could not load scripts/lib/pane.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
+# #2530: account-auto checks its pane argument with lib/pane.sh's is_pane, so it needs that lib too.
+lqs nopane "" "" account-auto "$LQP"
+is "#2530: account-auto without lib/pane.sh says so" \
+    "$LQM account-auto could not load scripts/lib/pane.sh, so auto mode moved nothing" "$(cat "$LQLOG")"
 # #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
 # whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
 # builds the own part.
@@ -3007,6 +3011,10 @@ lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
     "0|$LGM/tui.sh, so this Stop handed over no queued review|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
+# #2530: a Stop checks TMUX_PANE with lib/pane.sh's is_pane, so it needs that lib too.
+lgr "$LGD/nopane/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2530: a Stop without lib/pane.sh says so, and prints nothing" \
+    "0|$LGM/pane.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 lgr "$LGD/notui/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/tui.sh says it on stderr only, with no client message" \
     "1|review-gate --concede: lib/tui.sh cannot load; nothing recorded|" \
@@ -4920,6 +4928,24 @@ is "it counts its own" "1" \
 "$TMUX_REAL" -L "$RG" set -gu @cockpit_rewake_cap >/dev/null 2>&1
 "$TMUX_REAL" -L "$RG2" kill-server >/dev/null 2>&1
 unset -f rg_n rg_wait rg_run rg_rc rg2_run
+# #2530: a TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is said on stderr with exit 1,
+# and the Stop hands over nothing and keeps no rewake count, though the payload is a rewake. An
+# empty TMUX_PANE is a worker's Stop: exit 0 and no word. Each Stop has a state folder of its own.
+rgp() {                       # <TMUX_PANE>: one rewake Stop -> rc|stdout|stderr|rewake counts
+    local rgp_st
+    rgp_st=$(mktmpd)
+    printf '%s\n' '{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":true}' |
+        TMUX="$SOCKDIR/$RG,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$rgp_st" \
+        "$DIR/scripts/review-gate" > "$rgp_st/out" 2> "$rgp_st/err"
+    printf '%s|%s|%s|%s' "$?" "$(cat "$rgp_st/out")" "$(cat "$rgp_st/err")" \
+        "$(find "$rgp_st" -name 'loop-*' | wc -l | tr -d ' ')"
+    rm -rf "$rgp_st"
+}
+is "#2530: review-gate with TMUX_PANE=%1x says so on stderr, exits 1 and keeps no rewake count" \
+    "1||review-gate: %1x is no pane id, so this Stop handed over no queued review and kept no rewake count|0" \
+    "$(rgp %1x)"
+is "#2530: review-gate with an empty TMUX_PANE exits 0 and says nothing" "0|||0" "$(rgp '')"
+unset -f rgp
 "$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
 fi
 
@@ -5246,6 +5272,32 @@ chmod +x "$WSD/bin/tmux"
 PATH="$WSD/bin:$PATH" wset "$WSR"
 is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
    "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
+# #2530: the pane goes through lib/pane.sh's is_pane. A value it refuses, %1x too, is said on
+# stderr, exit 0, and no pane's branch moves. With no lib/pane.sh to load, lib/fmt.sh's load_fault
+# says so on the client, as a tmux on PATH logs, and stderr stays empty. The repo pane's HEAD
+# moves first, so a --set that went on would write it.
+printf 'ref: refs/heads/np\n' > "$WSD/repo/.git/HEAD"
+wsn_e="$WSD/wsn.err"
+TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set %1x >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set %1x says so on stderr, exits 0 and sets no branch" \
+    "0|tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
+wsn_d="$WSD/nopane"; mkdir "$wsn_d"; cp -R "$DIR/scripts" "$wsn_d/"; rm "$wsn_d/scripts/lib/pane.sh"
+wsn_l="$WSD/wsn.shown"; : > "$wsn_l"; mkdir "$WSD/dm"
+cat > "$WSD/dm/tmux" <<WSDEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$wsn_l")
+exec $(tq "$SHIM/tmux") "\$@"
+WSDEOF
+chmod +x "$WSD/dm/tmux"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_d/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set without lib/pane.sh says so on the client and sets no branch" \
+    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+unset wsn_e wsn_d wsn_l wsnrc
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -26343,7 +26395,8 @@ until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''*'$'\n''*limit*'
 is "a Stop held by a shell runs no account-auto (#1561)" limit \
     "$(atc | sed -n '5,$p' | cut -d'|' -f1 | cut -d' ' -f4)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
-# only as the third word, nothing for an argument that is no pane, and 0 and no output each time.
+# only as the third word, nothing run for an argument that is no pane (said on no client out of
+# tmux, #2069), and 0 and no output each time.
 atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
     ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$@" 2>&1; printf '|%s' "$?"; }
 : > "$atd/calls"; atl="$atd/st/tmux-cockpit/tui.log"
@@ -26378,6 +26431,17 @@ atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+# #2530: a pane argument that lib/pane.sh's is_pane refuses, %1x too, runs no verb and is said on
+# the client through hook_fault, with exit 0 and no output.
+: > "$atd/shown"; : > "$atd/calls"
+env -u COCKPIT_LOG PATH="$atd/bin:$PATH" HOME="$atd" XDG_STATE_HOME="$atd/st" \
+    COCKPIT_TUI_BIN="$atd/tui" TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" \
+    "$DIR/scripts/agent-state" account-auto %1x > "$atd/p.out" 2>&1
+atpr=$?
+is "#2530: account-auto %1x says it is no pane id on the client, runs no verb and exits 0" \
+    "0||display-message -d 0 -l tmux-cockpit: agent-state account-auto: %1x is no pane id, so auto mode moved nothing|" \
+    "$atpr|$(cat "$atd/p.out")|$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+unset atpr
 # #2087: account-auto and account-auto-all check the board first, as #1899 asks of a script that
 # runs a verb, and read its answer. A board below TUI_MIN runs no verb. One at TUI_MIN that answers
 # with the accounts usage, as cockpit-tui 0.8.4 does, is older than the plugin, and its fix is make

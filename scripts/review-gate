@@ -68,6 +68,14 @@ gate_lost() {
 . "${d%/*}/lib/xdg.sh" 2>/dev/null || gate_lost xdg.sh
 # shellcheck source=lib/hook.sh
 . "${d%/*}/lib/hook.sh" 2>/dev/null || gate_lost hook.sh
+# shellcheck source=lib/pane.sh
+. "${d%/*}/lib/pane.sh" 2>/dev/null || gate_lost pane.sh
+# No pane is an agent-view worker's Stop (#174, #2255), or one run under tmux from no pane: it exits
+# 0 and says nothing. A TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is no pane to key a
+# count on or to write on: it is said on stderr with exit 1, as gate_lost says a fault with no
+# pane, since no client is known for it (#2530).
+[ -n "$pane" ] || exit 0
+is_pane "$pane" || { pane_refusal review-gate "$pane" "$gate_skip" >&2; exit 1; }
 # The folder in state, or empty with none. Read once the pane is known: under the scrub it asks
 # tmux, and a call from no pane asks nothing.
 gate_state() {
@@ -79,7 +87,6 @@ gate_state() {
 # the two equal until S4 of #2112 moves this Stop into cockpit-tui's hook.
 srv=${TMUX:-}; srv=${srv%%,*}; srv=${srv//_/__}; key="${srv//\//_.}-${pane#%}"
 
-case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
 # A claude -p that the pane's claude runs stops on this pane too (#1992), so cockpit-tui's launch
 # comes first (lib/tui.sh's hook_run). 4 is that nested claude's Stop: it runs nothing here. 1 is a
 # fault, which hook_run shows on each call in tmux: the concession and the /goal cap still run,
