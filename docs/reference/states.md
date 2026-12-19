@@ -895,6 +895,11 @@ unset. An empty, invalid or `0` value, or one past 2^64 - 1, is 10. `@cockpit_bg
 never starts it, and neither does a sweep or notification run with `COCKPIT_NO_AUTOSTART`
 set, the switch for tests and probes
 (docs/contributing/testing.md, #1111). No foreground hook starts it, so a plain `Stop` costs what it did.
+The start runs it with `COCKPIT_LOG` set to the log `tui_log` names (`scripts/lib/xdg.sh`,
+read from `TMUX_COCKPIT_DIR`, the plugin's folder that the config load sets in the server's
+environment), so its lines go where the board's go: `COCKPIT_LOG` when the server's environment
+holds it, else `tmux-cockpit/tui.log` in the server's state folder (#2544). With no lib there,
+or no state folder, it runs no poller and says why in `@cockpit_poll_err` (below).
 The default poller also runs the timed layout save every `@cockpit_layout_interval` minutes
 (docs/layouts.md, "Layout saves"), from the same one tmux read a tick.
 
@@ -991,6 +996,12 @@ its `poller` row while it is set, and points here (#1738).
   guessed interval runs. The next good tick takes it back. A tick's read that tmux refuses ends
   the poller, as when its server goes, and the next start says it. The poller also says it once in
   a message, and gives tmux's words on stderr.
+- `the poller cannot read scripts/lib/xdg.sh in TMUX_COCKPIT_DIR`: a start found no lib to name
+  the poller's log by, as `TMUX_COCKPIT_DIR` is unset in the server's environment or names a
+  folder without it (#2544). No poller runs. It is not said in a message.
+- `no state folder for the poller to log in`: a start found neither an absolute
+  `XDG_STATE_HOME` nor an absolute `HOME` in the server's environment, and no `COCKPIT_LOG`,
+  so `tui_log` names no log (#2544). No poller runs. It is not said in a message.
 - `no wake FIFO for the poller in the state folder`: a poller could not make its wake (below):
   no state folder, or the FIFO could not be made or opened. It does not start, and says so once
   in a message (#2255).
@@ -1034,7 +1045,8 @@ cause end, and only while the option holds that exact text, so no writer takes b
   cause lasts is said again when a pane waits once more.
 - `no wake FIFO for the poller in the state folder`, `tmux gave the poller no server pid`,
   `cockpit-tui could not claim the slot for the poller`, `tmux did not give the poller
-  @cockpit_poll_err` and `tmux gave the poller no panes` stay when their poller leaves. The next
+  @cockpit_poll_err`, `tmux gave the poller no panes` and the start's two texts above, for a lib it
+  cannot read and for no state folder, stay when their poller leaves or none runs. The next
   poller takes any of them on at its start, and takes it back once it has its own slot and wake.
   A poller whose claim or wake fails the same way puts that text back, not said again. One whose
   read of this option or whose tick fails again writes its text and says it again.
