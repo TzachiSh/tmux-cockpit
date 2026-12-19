@@ -56,6 +56,14 @@ LOG=''
 BIN=$COCKPIT_TUI_BIN
 # In a popup a bare display-message picks the most recently active client.
 say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
+# A verb that tells or moves the client needs CLIENT. It is empty when another board's start
+# took this one's pin, and then the verb runs nothing: a ✕ note on the board says so, and no
+# client is guessed (#2552).
+need_client() {               # <what> -> 1, with the ✕ note, when CLIENT is empty
+    [ -n "$CLIENT" ] && return 0
+    printf '✕ cockpit: no %s: the board was opened with no client; open it again\n' "$1" > "$note"
+    return 1
+}
 
 # Required, but a broken install gets a message rather than a dead key: tui_refusal's line for
 # a board that is missing, will not run, gives no --version within TUI_BOUND or is below TUI_MIN,
@@ -140,15 +148,10 @@ while :; do
         # The saves picker (#1691 task 5): tm -r, in the board's popup. tm exits 0 only once a
         # restore has switched this client to the save's session, which ends the board. A
         # cancel or a refusal comes back to it; TM_POPUP keeps a refusal on screen until a key.
-        # With no client, as when another board's start took this one's pin, tm's refusals
-        # would reach no one: a ✕ note instead, and no guess at a client (#2552).
+        # With no client tm's refusals would reach no one, so need_client's note instead.
         layouts)
-            if [ -z "$CLIENT" ]; then
-                printf '✕ cockpit: no saves picker: the board was opened with no client; open it again\n' \
-                    > "$note"
-            else
+            need_client "saves picker" &&
                 TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
-            fi
             ;;
         deliver)
             say "cockpit: replying from the board is not wired up yet" 2>/dev/null
