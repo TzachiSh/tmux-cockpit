@@ -79,6 +79,19 @@ pub fn install() {
     }));
 }
 
+/// Puts SIGCHLD back to its default, so a wait for a child this process starts can reap it
+/// (#2459). An ignored disposition survives exec: "During an execve(2), the dispositions of
+/// handled signals are reset to the default; the dispositions of ignored signals are left
+/// unchanged" (signal(7)), as POSIX asks of exec ("Signals set to be ignored by the calling process
+/// image shall be set to be ignored by the new process image"). With SIGCHLD ignored, children
+/// "do not become zombies" and every wait fails with ECHILD (waitpid(2), NOTES), so a parent that
+/// ignores it would break each wait here. main calls it second, before any child starts, and the
+/// children it starts inherit the default too.
+pub fn sigchld_default() {
+    // SAFETY: SIG_DFL is a disposition signal takes; no handler runs.
+    unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) };
+}
+
 /// Sets `handler` for each signal of `sigs` by sigaction, with an empty mask and no flags: the one
 /// way the poller (#2219) and the login window (#1817) catch a signal. With no SA_RESTART, a call
 /// blocked as one comes, such as ppoll or waitid, returns EINTR, so the caller sees it. exec puts a
