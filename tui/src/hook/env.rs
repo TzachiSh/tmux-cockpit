@@ -21,7 +21,8 @@ pub struct Env {
 }
 
 /// The environment, or why a verb may not run in it: a TMUX_PANE that is set, not empty, and
-/// no pane id ([`pane`]).
+/// no pane id ([`pane`]), said in the one shape lib/pane.sh's `pane_refusal` says it in too
+/// (docs/reference/states.md, Hooks).
 pub fn read() -> Result<Env, String> {
     let var = std::env::var_os;
     Ok(Env {
@@ -41,13 +42,19 @@ pub fn read() -> Result<Env, String> {
 /// TMUX_PANE as the pane the hook runs for (#2358). Unset or empty is no pane: agent-state passes
 /// it empty for a hook that has none. A pane id ([`crate::board::is_pane_id`]) is that pane. Any
 /// other value is the verb's error, so nothing runs for it: `-t` takes a session name too, and
-/// would write on that session's active pane.
+/// would write on that session's active pane. The error is `<value> is no pane id, so it wrote
+/// nothing`, each control character of the value, a newline too, a space, so it stays one line.
+/// [`super::ends`] says it after `cockpit-tui: hook: `: the shape of lib/pane.sh's
+/// `pane_refusal`, which docs/reference/states.md (Hooks) writes once.
 fn pane(v: Option<&OsStr>) -> Result<Option<String>, String> {
     match v.map(OsStr::to_string_lossy) {
         None => Ok(None),
         Some(p) if p.is_empty() => Ok(None),
         Some(p) if crate::board::is_pane_id(&p) => Ok(Some(p.into_owned())),
-        Some(p) => Err(format!("TMUX_PANE {p:?} is no pane id, so it wrote nothing")),
+        Some(p) => {
+            let p: String = p.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+            Err(format!("{p} is no pane id, so it wrote nothing"))
+        }
     }
 }
 
