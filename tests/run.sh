@@ -2928,6 +2928,29 @@ is "#2112: notify whose board has no notify verb says the hook ABI's fix, and wr
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook notify exited 3; $lq_abi|running" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lq_no=""; unset lq_abi
+# The hook refuses a TMUX_PANE that is no pane id with each control character of the value, a
+# newline too, a space (env::read), on the real board, and hook_run shows that one line on the
+# client, whole. The verb writes nothing in its state folder. account-auto's pane_refusal does the
+# same for its pane argument.
+lqp() {                       # <TMUX_PANE>: sub-start on the checkout and its board, its exit status
+    : > "$LQLOG"
+    printf '%s\n' '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' |
+        PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$LQD/pw" \
+        "$DIR/scripts/agent-state" sub-start > "$LQD/out" 2>/dev/null
+}
+LQH="display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1: cockpit-tui: hook:"
+lqp $'%1\001x'; lqrc=$?
+is "a TMUX_PANE holding a control character is said on the client in one line, the control a space" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+lqp $'%1\nx'; lqrc=$?
+is "a TMUX_PANE holding a newline is said on the client in one whole line, the newline a space" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+lqs whole "" "" account-auto $'%1\nx'; lqrc=$?
+is "account-auto with a pane holding a newline says so on the client in one whole line" \
+    "0|1|$LQM account-auto: %1 x is no pane id, so auto mode moved nothing" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")"
 lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2053: session for a pane not its own without lib/tui.sh says so" \
     "$LQM session could not load scripts/lib/tui.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
@@ -2954,7 +2977,7 @@ lqrc=$?
 is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, and exits 0" \
     "0||0" "$lqrc|$(cat "$LQLOG")|$(wc -c < "$LQD/out" | tr -d ' ')"
 "$TMUX_REAL" -L "$LQ" kill-server >/dev/null 2>&1
-unset -f lqs lqo; unset LQ LQD LQLOG LQP LQM lq_f lq_no lqrc
+unset -f lqs lqo lqp; unset LQ LQD LQLOG LQP LQM LQH lq_f lq_no lqrc
 fi
 
 echo "== review-gate and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
@@ -8099,11 +8122,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 8 (#2112).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 8 (#2112).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -8114,11 +8137,11 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.2 answers hook --abi 3, and the scripts call ABI 8 (#2112).
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.3 answers hook --abi 4, and the scripts call ABI 8 (#2112).
+# 0.8.3 answers hook --abi 4, and the scripts call ABI 9 (#2112).
 dshim cockpit-tui "cockpit-tui 0.8.3" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -8153,10 +8176,17 @@ dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 5, before the trace, is a fail row (#2119)" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
 # A board at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is and each board built before #2112 moved
-# TeammateIdle's wake into the hook, refuses every hook verb of ABI 8: a fail row with the fix.
+# TeammateIdle's wake into the hook, refuses every hook verb of the scripts' ABI: a fail row with
+# the fix.
 dc_abi 7
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is, is a fail row (#2112)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# A board at TUI_MIN on hook ABI 8, as each board built before sub-reconcile's stdout reached
+# Claude Code is, refuses every hook verb of the scripts' ABI: a fail row with the fix (#2112).
+dc_abi 8
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on hook ABI 8, as each board built before sub-reconcile's stdout is, is a fail row with the fix (#2112)" "1|1" \
    "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
 unset dc_am
 unset dc_va
@@ -21059,7 +21089,7 @@ case "$tfout" in
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
 # Unpinned with no binary, the fetch asks for the floor's release. v0.8.4 answers hook ABI 5, and
-# the scripts call ABI 8 (#2112). The floor stays v0.8.4 until the release that carries 8.
+# the scripts call ABI 9 (#2112). The floor stays v0.8.4 until the release that carries 9.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.4, the floor"
@@ -38497,8 +38527,8 @@ tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
 fi
 
 echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
-# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout,
-# reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
+# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout but
+# sub-reconcile's (#2112), reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
 # a nested claude's hook, which shows nothing, and 1 on any fault. Each caller exits 0 whatever it
 # gets: Claude Code reads a hook's exit 2 as a block, and a UserPromptSubmit's stdout as context.
 # An exit but 0 or 4 is shown once, by one display-message, exit 1 from a binary that meets
@@ -38532,6 +38562,8 @@ is "the binary built from this tree: exit 0, no stdout, no tmux call, and the ro
        tr '\t' ' ')"
 is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
+is "#2112: sub-reconcile's stdout reaches hook_run's caller, byte for byte, with no error" \
+    "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" sub-reconcile) $(cat "$HRD/out")"
 # Each case's error names the exit hook_run got from it.
 for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
         'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
@@ -38544,7 +38576,7 @@ is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing 
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
-# ABI 8, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 9, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"
@@ -38580,6 +38612,19 @@ is "one below TUI_MIN whose verb exits 1 keeps the stale fix, which tui-fetch ma
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $(
         . "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")" \
     "$(cat "$HRD/tmux.log")"
+# #2112: a board at TUI_MIN whose sub-reconcile prints its line and fails. hook_run hands the line
+# on and shows the fault, and agent-state still exits 0, so Claude Code reads the line.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\n%s\n' "$hr_min" \
+    "echo '{\"x\":1}'; echo boom >&2; exit 1" > "$HRD/fake/outfail"
+chmod +x "$HRD/fake/outfail"
+is "#2112: a sub-reconcile that prints and exits 1: its line still reaches the caller, and its stderr's first line is the fault shown" \
+    "1 8 1 exited 1: boom" \
+    "$(hr "$HRD/fake/outfail" "$HRD/pay" sub-reconcile) $(grep -o 'exited [0-9]*: .*' "$HRD/tmux.log")"
+is "#2112: agent-state sub-reconcile hands the board's line to Claude Code on stdout and exits 0, though the verb failed" \
+    '0:{"x":1}' "$(env HRLOG="$HRD/tmux.log" PATH="$HRD/bin:$PATH" XDG_STATE_HOME="$HRD/state" \
+        TMUX="$HRD/tt/default,1,0" COCKPIT_TUI_BIN="$HRD/fake/outfail" \
+        "$DIR/scripts/agent-state" sub-reconcile < "$HRD/pay" > "$HRD/out" 2>/dev/null
+    printf '%s:%s' "$?" "$(cat "$HRD/out")")"
 # #2124: from a board at TUI_MIN, an exit 2 gets make tui alone only when tui_stale reads its
 # stderr as an older board's (#1987). One with no such line is shown as exit 1 is, with no
 # advice, and with no stderr the words end at the exit. One that has gone missing is named
@@ -41566,6 +41611,88 @@ else
     bad "#2530: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
+# #2536: is_session and is_window spell their digits out as is_pane does, so $12 and @12 are ids
+# and $², $١, @² and @١ are not, whatever the bash. The ASCII id is asked first: a missing function
+# answers no to every value. The row first proves the glob range widens with globasciiranges off.
+if TIDLOC=$(utf8_loc); then
+    for tid_f in 'is_session;$' 'is_window;@'; do
+        tid_n=${tid_f%;*} tid_s=${tid_f#*;}
+        is "#2536: with globasciiranges off in en_US.UTF-8, $tid_n: ${tid_s}12 is an id, ${tid_s}² and ${tid_s}١ are not" \
+           "yes no no" "$(env LOCPATH="$TIDLOC" LC_ALL=en_US.UTF-8 bash -c 'shopt -u globasciiranges
+                case ² in [0-9]) ;; *) echo "the glob range does not widen"; exit ;; esac
+                . "$1"; o=
+                for v in "${3}12" "${3}²" "${3}١"; do
+                    if "$2" "$v"; then o="$o yes"; else o="$o no"; fi
+                done
+                echo "${o# }"' _ "$DIR/scripts/lib/pane.sh" "$tid_n" "$tid_s" 2>/dev/null)"
+    done
+else
+    bad "#2536: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset TIDLOC tid_f tid_n tid_s
+
+echo "== tmux-rename: each kind of id is checked by its own rule in lib/pane.sh (#2536) =="
+# tmux-rename takes a session id by is_session, a window id by is_window and a pane id by is_pane,
+# whose digits are spelled out. Its old glob [0-9] was a range: with globasciiranges off in
+# en_US.UTF-8, as in bash before 5, it took ², so $², @² and %² went on to tmux as ids. Each is
+# now refused with the usage on stderr and exit 2, once the staged name is taken. bash +O
+# globasciiranges runs the script as bash 4 does, and each such row first proves the glob range
+# widens there (#830). An id tmux made is still renamed, kind by kind, which keeps a swapped rule
+# out. Each kind has its own private server, and each row stages its own name before it runs.
+# A copy of scripts/ without lib/pane.sh: the script's own load fails first, bash names the file
+# on stderr, and the script exits 1 before any tmux call.
+RNC=$(mktmpd); cp -R "$DIR/scripts" "$RNC/"; rm "$RNC/scripts/lib/pane.sh"
+rn_err=$(cd "$RNC" && env TMUX="$RNC/none,0,0" bash "$RNC/scripts/tmux-rename" session '$0' \
+    2>&1 >/dev/null)
+rn_rc=$?
+is "#2536: tmux-rename without lib/pane.sh names the file on stderr and exits 1" "1|1" \
+    "$rn_rc|$(case $rn_err in *'/lib/pane.sh: '*) echo 1 ;; *) echo 0 ;; esac)"
+rm -rf "$RNC"
+if need_tmux "tmux-rename ids"; then :
+elif ! RNLOC=$(utf8_loc); then
+    bad "#2536: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+else
+RND=$(mktmpd)
+rn_run() {                    # <server> <kind> <id> <name>: stages <name> on <server>, then runs
+    local sp=""               # tmux-rename there as bash 4 does. Sets RN_RC and RN_ERR, its stderr.
+    "$TMUX_REAL" -L "$1" set -g @cockpit_rename_to "$4" >/dev/null 2>&1
+    sock_path "$1" sp
+    RN_ERR=$(cd "$RND" && env TMUX="$sp,0,0" LOCPATH="$RNLOC" LC_ALL=en_US.UTF-8 \
+        bash +O globasciiranges "$DIR/scripts/tmux-rename" "$2" "$3" 2>&1 >/dev/null)
+    RN_RC=$?
+}
+for rn_k in session window pane; do
+    RN="cockpit-rn-$rn_k-$$"; SOCKS="$SOCKS $RN"
+    "$TMUX_REAL" -L "$RN" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$RND" \
+        'exec sleep 300' >/dev/null 2>&1
+    rn_id=$("$TMUX_REAL" -L "$RN" display-message -p -t t: "#{${rn_k}_id}")
+    rn_run "$RN" "$rn_k" "$rn_id" "rn2536$rn_k"
+    case $rn_k in
+        pane) rn_now=$("$TMUX_REAL" -L "$RN" show-option -pqv -t "$rn_id" @cockpit_role) ;;
+        *) rn_now=$("$TMUX_REAL" -L "$RN" display-message -p -t "$rn_id" "#{${rn_k}_name}") ;;
+    esac
+    is "#2536: tmux-rename $rn_k takes the $rn_k's own id and renames it to the staged name" \
+        "0|rn2536$rn_k|" \
+        "$RN_RC|$rn_now|$("$TMUX_REAL" -L "$RN" show-option -gqv @cockpit_rename_to)"
+    rn_bad="${rn_id:0:1}²"
+    rn_t="#2536: with globasciiranges off in en_US.UTF-8, tmux-rename $rn_k $rn_bad says the usage"
+    rn_t="$rn_t and exits 2, the staged name taken"
+    if [ "$(env LOCPATH="$RNLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+            'case $1 in [0-9]) echo widens ;; esac' _ ²)" != widens ]; then
+        bad "$rn_t" "the glob range widens" "it does not"
+    else
+        rn_run "$RN" "$rn_k" "$rn_bad" "rn2536$rn_k-bad"
+        is "$rn_t" "2|usage|" "$RN_RC|$(case $RN_ERR in 'usage: tmux-rename '*) echo usage ;;
+            *) echo none ;; esac)|$("$TMUX_REAL" -L "$RN" show-option -gqv @cockpit_rename_to)"
+    fi
+    "$TMUX_REAL" -L "$RN" kill-server >/dev/null 2>&1
+done
+rm -rf "$RND"
+unset -f rn_run
+fi
+unset RNC RND RNLOC RN RN_RC RN_ERR rn_err rn_rc rn_k rn_id rn_now rn_bad rn_t
 
 echo "== polls_on: a poller gone in mid-walk is not counted, and nothing reaches stderr (#1137) =="
 # A redirect applies left to right: with 2>/dev/null after `< file`, a pid gone between the
