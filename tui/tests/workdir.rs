@@ -34,7 +34,7 @@ fn row(id: &str, cmd: &str, state: &str, sess: &str, cwd: &str, pid: &str, opt: 
         (Field::Path, cwd),
         (Field::Pid, pid),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
         (Field::Dir, opt),
     ])

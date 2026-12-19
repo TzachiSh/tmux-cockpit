@@ -62,7 +62,7 @@ fn field_14_is_the_count_and_the_subagents_dir_follows_the_transcript_then_the_s
             (Field::Path, cwd),
             (Field::Pid, "100"),
             (Field::Review, "-"),
-            (Field::Spool, "-"),
+            (Field::Queued, "-"),
             (Field::Win, "@1"),
         ];
         f.extend_from_slice(tail);

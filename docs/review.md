@@ -89,8 +89,14 @@ sub-reconcile`, the first `Stop` hook (#2112), at the turn boundary where the ag
 finishes: it sets `@cockpit_review = pending` when `tmux-review --delta` finds the
 pane's tree still differs from its review base, in the same tmux call as the turn's
 `done`, and recounts `◆N` in a tmux call of its own after it, as two sums in one call pass the
-16384 bytes tmux's client takes. A `Stop` that hands a queued review over, one whose
-`@cockpit_review_spool` names a regular file and not a link, flags nothing. The plugin's
+16384 bytes tmux's client takes. A `Stop` that hands a queued review over flags nothing. The
+plugin knows one by `@cockpit_review_queued` and one more tmux call, which looks for the
+buffer it names and reads the option again. A buffer gone while the option is still set is a
+lost hand-over, and the plugin flags the pane as for a `Stop` with nothing queued. It writes
+nothing to the option: `review-gate`'s drain owns it, as a `Stop`'s hooks run in parallel and the
+drain may run first. When the drain unsets the option and finds no buffer of the pane under that
+name, it says the review is lost. Under that race one `Stop` can find the option gone and skip
+the `◆`, and the next `Stop` sets it. The plugin's
 grant is the `Stop`'s, on the pane's options, the sums and the board's wake. When tmux refuses
 the first call, the hook fails with tmux's words and sends no recount, which only reads what
 that call wrote. A `--delta` that cannot tell, or gives no answer within 4 s, leaves the mark
@@ -270,17 +276,23 @@ prompt's hook, which writes `running`), so it never outlives the thing it descri
 
 **A delivery into a busy pane is queued, not refused.** When the target is
 running or sitting on a permission prompt, nothing is pasted: the composed
-review is written beside the comment store and the pane is armed with
-`@cockpit_review_spool`. `review-gate` hands that text to the agent at its next
-turn end as `hookSpecificOutput.additionalContext` on stdout, which the
-transcript shows as Stop hook feedback rather than a hook error, and the spool
-is disarmed before the hook speaks, so a queued review is handed over once and
-never repeated. It costs no keystrokes: no paste, no Enter, no focus change,
-and the turn boundary is the hook itself.
+review waits in a tmux buffer, `cockpit-review-N` for pane `%N`, and the pane is
+armed with `@cockpit_review_queued`, which names it. `review-gate` hands that
+text to the agent at its next turn end as `hookSpecificOutput.additionalContext`
+on stdout, which the transcript shows as Stop hook feedback rather than a hook
+error, and the option is disarmed before the hook speaks, so a queued review is
+handed over once and never repeated. A review of over 2048 bytes is pasted as a
+pointer to a file, but the queued text is the whole review. It costs no
+keystrokes: no paste, no Enter, no focus change, and the turn boundary is the
+hook itself. A queued review whose buffer is gone by then, as a `delete-buffer`
+or a server's restart leaves it, is lost: the drain says so on the pane's
+client. The drain checks the option and takes the buffer in one tmux call, so a
+review that a paste or a newer queue takes meanwhile is neither said lost nor
+deleted.
 
 That drain is the hook's job and nothing else does it. Without `review-gate`
 installed (`install.sh --hooks`), a delivery into a busy pane still archives
-the batch to `delivered.md` and still writes the spool, but nothing ever reads
+the batch to `delivered.md` and still queues the buffer, but nothing ever reads
 it. Install the hook, or deliver again once the pane is idle.
 
 A `Stop` hook does not fire on a user interrupt (Esc). A review queued for an
@@ -290,13 +302,19 @@ has already run. `prefix + r` on that pane does not paste it. It opens a fresh
 review of the same tree.
 
 A second review delivered to the same pane before the agent stops replaces the
-queued one: the spool is a single file, so the agent is handed the newer batch.
+queued one: the pane has one buffer name, so the agent is handed the newer batch.
+A review pasted into the pane once it is idle drops a queued one the same way.
 Both are in `delivered.md`. `a` on a later round ends the review directory but
-leaves a still-queued spool alone. The review you already sent is in flight,
-and it still lands at the agent's next `Stop`.
+leaves a still-queued review alone. The review you already sent is in flight,
+and it still lands at the agent's next `Stop`. A session that ends or starts in
+the pane deletes its queued review. `agent-state request off` unsets the option
+and leaves the buffer.
 
 Delivery can still be **refused**: the target is not an agent pane, or is not a
-pane id at all. A busy one is not a refusal, it is the queue above. A refusal
+pane id at all, or tmux neither pasted nor queued it, as when the queue stops
+before the review is in place, or tmux does not answer whether it did, which
+leaves a queued review in place. A busy one is not a refusal, it is the queue
+above. A refusal
 keeps the batch: the comment store is left on disk, and the message names it
 along with the `--deliver <pane> <store>` that re-sends it, spelled with the
 script's own resolved path, not a bare `tmux-review`, so it pastes back even
@@ -322,7 +340,7 @@ What this deliberately does **not** do, and why:
   `$XDG_STATE_HOME/tmux-cockpit/review/<pane>-<root>/` (`~/.local/state` if not absolute),
   created `0700`, holding `comments.md`, the base `b` chose
   (`comments.md.base`), revdiff's history, the batches already delivered
-  (`delivered.md`) and any queued spool. It exists so a dropped SSH client,
+  (`delivered.md`). It exists so a dropped SSH client,
   which tears down a client-owned popup, cannot take a twenty-comment review
   with it: `prefix + r` on the same pane resumes it, pinned comments and all.
   It lives until `a` approves the review or you discard it with `x`. `x` drops
