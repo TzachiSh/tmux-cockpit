@@ -17966,33 +17966,26 @@ is "#2112: a check tmux fails is refused as one that cannot check, the queued op
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review_queued \; \
     delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
-# #2112: a pane gone after the staging runs no arm, and the check's call fails on it. A tmux on
-# PATH kills a throwaway agent pane just before --deliver's if-shell: --deliver refuses and deletes
-# the buffers it staged, which are never a queued review, so none is left behind. The stand-in
-# writes whether its kill went through, and the delivery its exit status, each to a file: NP's
-# screen is full by now, so a count of RC= lines on it no longer grows.
-RDG=$("$TMUX_REAL" -L "$RDS" new-window -d -t t: -P -F '#{pane_id}' 'exec -a claude bash')
-pane_runs "$RDS" "$RDG" bash claude
+# #2112: a check tmux fails after neither arm ran leaves nothing --deliver staged. A tmux on PATH
+# runs no arm (its if-shell does nothing) and fails the check's call: --deliver refuses and deletes
+# the buffers it staged, which are never a queued review. The delivery writes its exit status to a
+# file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
-if [ "\$1" = if-shell ]; then
-    $(printf '%q' "$SHIM/tmux") kill-pane -t $(printf '%q' "$RDG") && echo killed > $(printf '%q' "$RDF/kill")
-fi
+case "\$1" in if-shell) exit 0 ;; list-buffers) exit 1 ;; esac
 exec $(printf '%q' "$SHIM/tmux") "\$@"
 RDFEOF
 chmod +x "$RDF/tmux"
-printf '## src.go:1 (+)\n> foo\nPANE-GONE fix\n\n' > "$RDSTORE"
+printf '## src.go:1 (+)\n> foo\nNO-ARM fix\n\n' > "$RDSTORE"
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$RDG") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
 for i in $(seq 1 "$POLLS"); do
     [ -s "$RDF/rc" ] && break
     sleep 0.1
 done
-is "#2112: a pane gone before the arms is refused, and the buffers --deliver staged go" \
-    "RC=1|killed|gone|" "$(cat "$RDF/rc" 2>/dev/null)|$(cat "$RDF/kill" 2>/dev/null)|$(
-        "$TMUX_REAL" -L "$RDS" display-message -p -t "$RDG" '#{pane_id}' >/dev/null 2>&1 &&
-        echo there || echo gone)|$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep "^cockpit-review-${RDG#%}-")"
-unset RDG
+is "#2112: a check tmux fails after no arm ran is refused, and the buffers --deliver staged go" \
+    "RC=1|" "$(cat "$RDF/rc" 2>/dev/null)|$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null |
+        grep "^cockpit-review-${AP#%}-")"
 rm -rf -- "$RDF"; unset RDF rdf_n
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @panestate >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review >/dev/null 2>&1
