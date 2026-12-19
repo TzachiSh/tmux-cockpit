@@ -1796,8 +1796,9 @@ const FIELDS: &str = concat!(
     // #1691: AutoRename, 1 when tmux names the window after its program; 0 for a name set by hand,
     // by `rename-window` or `new-window -n`, or with `automatic-rename` off, and for one a program
     // set with `\ek...\e\\` while `allow-rename` is on (tmux's input_exit_rename). A restore
-    // matches a window whose name tmux does not set by its name, one tmux names by its index.
-    // Last, so no reader of Subs to PathOdd moves.
+    // matches a window whose name tmux does not set by its name, and one tmux names by the Claude
+    // sessions its panes ran, or with none by its index (#2453). Last, so no reader of Subs to
+    // PathOdd moves.
     "\u{1f}#{automatic-rename}",
     // #1691: ResumeDir the folder the session started in, which agent-state session writes with a
     // new id and at each launch of claude (#2077). Last, so no reader of Subs to AutoRename moves.
@@ -2292,7 +2293,7 @@ fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
     for row in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
         match layout_pane(&row, &mut procs_t) {
             Some(p) => panes.push(p),
-            None if crate::panel::is_pane(row[Field::Id.i()]) => left_out += 1,
+            None if crate::board::is_pane_id(row[Field::Id.i()]) => left_out += 1,
             None => {}
         }
     }
@@ -2303,7 +2304,7 @@ fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
 /// ([`row_pane`], #2159), whose walk of a tree reads `procs_t` ([`lineage`]).
 fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     // exactly: a \037 printed raw adds a field and moves every later one
-    if f.len() != FIELDS_N || !crate::panel::is_pane(f[Field::Id.i()]) {
+    if f.len() != FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
     }
     // tmux refuses `:` in a session name, so the last one ends it
@@ -2611,7 +2612,7 @@ pub fn pane_dirs() -> Option<Vec<PaneDir>> {
 /// One row's [`PaneDir`], by the board's agent test ([`row_pane`]), whose walk of a tree reads
 /// `procs_t` ([`lineage`]).
 fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs>) -> Option<PaneDir> {
-    if f.len() < FIELDS_N || !crate::panel::is_pane(f[Field::Id.i()]) {
+    if f.len() < FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
     }
     let pane = row_pane(f, procs_t, false).map(|(p, _)| p);

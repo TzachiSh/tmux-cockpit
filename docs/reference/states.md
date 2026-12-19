@@ -26,10 +26,13 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
 cockpit-tui's typed hook verbs (`session`, `pre-tool`, `post-tool`, `needs-input`, `error`,
-`notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE` when it is
-a pane id (`%N`), since tmux's `-t` also takes a session name. `agent-state session` alone takes
-an optional `%N` that replaces it. Out of a tmux pane (`TMUX` unset or `TMUX_PANE` no `%N`), a
-verb reads no option, writes nothing on tmux, and still writes its files. A verb for one event
+`notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE`, a pane id
+(`%N`). Unset or empty, it names no pane. Any other value is exit 1, with
+`cockpit-tui: hook: TMUX_PANE "<value>" is no pane id, so it wrote nothing` on stderr, before any
+tmux call or write, since tmux's `-t` also takes a session name (#2358). `acct-note` fails the
+same way. `agent-state session` alone takes an optional `%N` that replaces it. Out of a tmux pane
+(`TMUX` unset or `TMUX_PANE` unset or empty), a verb reads no option, writes nothing on tmux,
+and still writes its files. A verb for one event
 reads a payload that names no event as that event's. A payload that names another event is exit
 1, with `cockpit-tui: hook: the payload's hook_event_name is <got>, not <want>` on stderr, and
 nothing is written. `session` (three events) and `error` (two) pick the event by the payload's
@@ -102,10 +105,11 @@ same way (#2055). A `Stop` with no pane says it on stderr instead, as below, whi
 cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing, and one that cannot load
 `lib/tui.sh` hands over no queued review. The ◆ is not review-gate's to leave: `sub-reconcile`'s
 hook keeps it, whatever review-gate loads.
-`agent-context` says it for `lib/hook.sh` and `lib/tui.sh`, and then draws no status line. The
-text goes to the client, never to stdout, which is the hook's JSON or the status line. Until the
-install is fixed, each fault comes back: `review-gate`'s on each `Stop` and `agent-context`'s on
-each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.
+`agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and `lib/pane.sh`, and then draws no
+status line. The text goes to the client, never to stdout, which is the hook's JSON or the status
+line. Until the install is fixed, each fault comes back: `review-gate`'s on each `Stop` and
+`agent-context`'s on each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays
+unsaid.
 A `Stop` with no pane that cannot load `lib/xdg.sh` or `lib/hook.sh` has no client to show it
 on. That is an agent-view worker's `Stop`, one run under tmux from no pane, or one outside tmux
 (#2255). It writes one line to stderr and exits 1, with or without `lib/fmt.sh`. Claude Code
@@ -556,7 +560,8 @@ with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log an
 unwritten for 7 days, and the same for the `.live` file below. With
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and take it from the
 tmux server's global environment, the folder a board started in that server reads (#1622). When
-no server answers they write nothing. A payload whose `hook_event_name`
+no server answers they write nothing, print `agent-state <verb>: `, hook.sh's `SCRUB_NO_STATE`
+and what they did not do on stderr, and exit 0 (#2358). A payload whose `hook_event_name`
 names another event than its verb's makes any `sub-*` verb write
 nothing, and `hook_run` shows why on each call in tmux (#2119).
 A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant exits 0 and prints
@@ -910,8 +915,9 @@ server's global environment instead (#1622), so they keep their state where a bo
 popup started in that server keep theirs. With none there they use `~/.local/state`, as that
 board does: the scrub leaves `HOME`, and the hooks and the server run as one user. A session's
 own `XDG_STATE_HOME` (`set-environment` without `-g`) is not read, since a board may start in
-any session. When no server answers they keep none, and `review-gate --concede` says so and
-records nothing.
+any session. When no server answers they keep none: each `agent-state` hook verb runs no hook,
+says so on stderr with hook.sh's `SCRUB_NO_STATE` and exits 0 (#2358), and
+`review-gate --concede` says so and records nothing.
 `tmux-review` takes the folder the same way, so a review an agent asks for with `--request`
 keeps its base where the Stop's ◆ check reads it, and with no server answering it exits 4.
 A hook that sees the scrub on and no dir says so in `@cockpit_poll_err`, but only when that
@@ -1121,7 +1127,12 @@ closes, and nothing otherwise. Its limits are in docs/accounts.md, "Auto mode".
 other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
 (`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
-which `hook_run` shows on the client.
+which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
+reading is kept (#2358). No such value reaches `acct-note` from agent-context: an unset or empty
+`TMUX_PANE` draws no line, and any other value that `lib/pane.sh`'s `is_pane` refuses, `%1x`
+too, is said once on the client through `hook_fault`
+(`agent-context: <value> is no pane id, so ...`), writes nothing on tmux and still draws the line
+(#2521). agent-context drops the verb's exit and prints its status line as before.
 
 The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
 has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process
@@ -1137,7 +1148,8 @@ state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-st
 through `hook_run` with the pane in `TMUX_PANE`. It calls it before its pane checks, as the
 `sub-*` verbs, so it runs out of a pane too, as in an agent-view worker, whose start and prompt
 then wake the poller (#2112, see [Agent view and background jobs](#agent-view-and-background-jobs)).
-A pane argument that is no `%N` id is refused: one line on stderr, exit 0, and no hook runs.
+A pane argument that is no pane id (`%` then digits only, `lib/pane.sh`'s `is_pane`, so `%1x`
+too) is refused: one line on stderr, exit 0, and no hook runs (#2521).
 The hook types the payload by its
 `hook_event_name`. One that names no event, or an event other than these three, is the verb's
 error: it writes nothing, and `hook_run` shows the fault on the client (#2112). The dispatcher

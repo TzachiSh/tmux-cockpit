@@ -2829,7 +2829,7 @@ LQD=$(mktmpd); LQLOG="$LQD/calls"
     'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$LQ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 LQP=$("$TMUX_REAL" -L "$LQ" list-panes -t t -F '#{pane_id}')
-for lq_f in tui hook fmt; do
+for lq_f in tui hook fmt pane; do
     mkdir "$LQD/no$lq_f"; cp -R "$DIR/scripts" "$LQD/no$lq_f/"
     rm "$LQD/no$lq_f/scripts/lib/$lq_f.sh"
 done
@@ -2934,6 +2934,10 @@ is "#2053: session for a pane not its own without lib/tui.sh says so" \
 lqs nohook '{"session_id":"s1","hook_event_name":"SessionStart"}' "$LQP" session
 is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
     "$LQM session could not load scripts/lib/hook.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
+# #2521: session checks its pane argument with lib/pane.sh's is_pane, so it needs that lib too.
+lqs nopane '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
+is "#2521: session for a pane not its own without lib/pane.sh says so" \
+    "$LQM session could not load scripts/lib/pane.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
 # #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
 # whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
 # builds the own part.
@@ -2962,7 +2966,7 @@ LGD=$(mktmpd); LGLOG="$LGD/calls"
 "$TMUX_REAL" -L "$LG" -f /dev/null new-session -d -s t -c "$LGD" -x 80 -y 24 \
     'exec -a claude sleep 300' >/dev/null 2>&1
 LGP=$("$TMUX_REAL" -L "$LG" list-panes -t t -F '#{pane_id}')
-for lg_c in xdg hook tui xdg.fmt hook.fmt; do
+for lg_c in xdg hook tui xdg.fmt hook.fmt pane; do
     mkdir "$LGD/no$lg_c"; cp -R "$DIR/scripts" "$LGD/no$lg_c/"
     for lg_f in ${lg_c//./ }; do rm "$LGD/no$lg_c/scripts/lib/$lg_f.sh"; done
 done
@@ -3053,6 +3057,9 @@ is "#2055: agent-context without lib/hook.sh and lib/fmt.sh says nothing and pri
 lgr "$LGD/notui/scripts" agent-context "$LGPAY"; lgrc=$?
 is "#2055: agent-context without lib/tui.sh says so, and prints no status line" \
     "0|$LGC/tui.sh, so $LGH|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/nopane/scripts" agent-context "$LGPAY"; lgrc=$?
+is "#2521: agent-context without lib/pane.sh says so, and prints no status line" \
+    "0|$LGC/pane.sh, so $LGH|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 if ! command -v jq >/dev/null 2>&1; then
     skip_ "#2055: agent-context whose acct-note fails says only that (no jq)"
 else
@@ -3061,6 +3068,37 @@ else
     lgr "$DIR/scripts" agent-context "$LGPAY"; lgrc=$?
     is "#2055: agent-context whose acct-note fails says only that, not that lib/tui.sh failed" \
         "0|1|0" "$lgrc|$(lgn 'cockpit-tui hook acct-note')|$(lgn 'could not load')"
+fi
+# #2521: a TMUX_PANE that is no pane id is said once on the client, and the run draws its line and
+# writes nothing on tmux, where -t main would reach session main's active pane. Unset or empty is
+# no pane: no line, no word, no write. The two controls run first, so a mutant that writes on main
+# reds only the rows that name a value.
+if ! command -v jq >/dev/null 2>&1; then
+    skip_ "#2521: agent-context with a TMUX_PANE that is no pane id (no jq)"
+else
+    "$TMUX_REAL" -L "$LG" new-session -d -s main -c "$LGD" -x 80 -y 24 'exec sleep 300' \
+        >/dev/null 2>&1
+    LGMP=$("$TMUX_REAL" -L "$LG" list-panes -t main -F '#{pane_id}')
+    lgtp() {                  # [NAME=value...]: agent-context on the checkout, TMUX_PANE as given
+        : > "$LGLOG"
+        printf '%s\n' "$LGPAY" | env -u TMUX_PANE -u CLAUDE_JOB_DIR PATH="$LGD:$PATH" \
+            TMUX="$SOCKDIR/$LG,0,0" COCKPIT_TUI_BIN="$LGD/board" XDG_STATE_HOME="$LGD/state" \
+            "$@" "$DIR/scripts/agent-context" > "$LGD/out" 2> "$LGD/err"
+    }
+    lgmain() { "$TMUX_REAL" -L "$LG" show -pqv -t "$LGMP" "$1"; }   # <option>: main's pane's
+    lgtp; lgrc=$?
+    is "#2521: agent-context with no TMUX_PANE draws no line, says nothing and writes nothing" \
+        "0|0|||" "$lgrc|$(lgb)|$(cat "$LGLOG")|$(lgmain @panestate_ctx)|$(lgmain @cockpit_title)"
+    lgtp TMUX_PANE=; lgrc=$?
+    is "#2521: agent-context with an empty TMUX_PANE draws no line, says nothing and writes nothing" \
+        "0|0|||" "$lgrc|$(lgb)|$(cat "$LGLOG")|$(lgmain @panestate_ctx)|$(lgmain @cockpit_title)"
+    LGNP="the context gauge, the allowance and the title are not written"
+    for lg_v in main %; do
+        lgtp TMUX_PANE="$lg_v"; lgrc=$?
+        is "#2521: agent-context with TMUX_PANE=$lg_v says so once, draws its line and writes nothing on tmux" \
+            "0|M · ctx 42%|display-message -d 0 -l tmux-cockpit: agent-context: $lg_v is no pane id, so $LGNP||" \
+            "$lgrc|$(cat "$LGD/out")|$(cat "$LGLOG")|$(lgmain @panestate_ctx)|$(lgmain @cockpit_title)"
+    done
 fi
 # #2091: agent-context asks the board's launch before it writes on the pane, as the hooks do
 # (#1992), after it reads its payload (#2115). A board whose launch fails leaves the pane's
@@ -3073,7 +3111,8 @@ is "#2091: agent-context whose board fails hook launch writes nothing and draws 
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @panestate_ctx)|$(
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @cockpit_title)"
 "$TMUX_REAL" -L "$LG" kill-server >/dev/null 2>&1
-unset -f lgr lgw lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY LGJ lg_c lg_f lgrc
+unset -f lgr lgw lgb lgn lgtp lgmain
+unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY LGJ lg_c lg_f lgrc LGMP LGNP lg_v
 fi
 
 echo "== a hook outside tmux shows its fault on no client of the default server (#2069) =="
@@ -21653,11 +21692,21 @@ printf '%s\n' "$SSSUB" |
 is "the scrub on and none in the server: HOME's, over a value the scrub left" \
     "home/.local/state/tmux-cockpit/subs/s1.log " "$(ss_all)"
 "$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
+# #2358: with no server answering, a hook verb runs no hook, says so on stderr with hook.sh's
+# SCRUB_NO_STATE and its own lost words, and exits 0. A sub verb and session, each.
+SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
 ss_new
-SSRC=$(printf '%s\n' "$SSSUB" | ss_hook none 1 "$DIR/scripts/agent-state" sub-start 2>&1
-    echo "rc=$?")
-is "the scrub on and no server answering: exit 0, nothing said, no log anywhere" \
-    "rc=0|" "$SSRC|$(ss_all)"
+SSRC=$(printf '%s\n' "$SSSUB" |
+    ss_hook none 1 "$DIR/scripts/agent-state" sub-start 2>&1; echo "rc=$?")
+is "the scrub on and no server answering: sub-start says so on stderr, nothing on stdout, exits 0, no log (#2358)" \
+    "agent-state sub-start: $SSNO server answered, so the subagent log and the pane's state are unchanged
+rc=0|" "$SSRC|$(ss_all)"
+ss_new
+SSRC=$(printf '{"session_id":"s1","hook_event_name":"SessionStart"}\n' |
+    ss_hook none 1 "$DIR/scripts/agent-state" session 2>&1; echo "rc=$?")
+is "the scrub on and no server answering: session says so on stderr, nothing on stdout, exits 0, no state (#2358)" \
+    "agent-state session: $SSNO server answered, so it saved no session id and wrote no state
+rc=0|" "$SSRC|$(ss_all)"
 # #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace and each plugin's switch with
 # one tmux call of its own, after scrub_state's under the scrub. With @cockpit_trace on, each
 # call's line is in the folder the scrub picks. A server that does not answer that read gets no
@@ -21735,7 +21784,6 @@ is "the scrub on: a rewake Stop counts in the server's folder" "srv/tmux-cockpit
         sed 's,/loop-.*,/loop-K,' | sort | tr '\n' ' ')"
 ss_new
 SSRC=$(ss_hook none 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
 is "the scrub on and no server answering: --concede says so and records nothing" \
     "review-gate --concede: $SSNO server answered; nothing recorded
 rc=1|" "$SSRC|$(ss_all)"
@@ -25461,7 +25509,9 @@ echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817)
 # too, auth status takes 20 s, and Ctrl-C during that wait removes the folder. A hangup while
 # stdout and stdin still work, a file and a FIFO held open, ends the board with no Enter wait.
 # `accounts added`, the verb `accounts login` replaced, is a usage error. With ALSOUT.yes there,
-# auth status says the folder is logged in, once ALSOUT.hold is gone, or in 20 s.
+# auth status says the folder is logged in, once ALSOUT.hold is gone, or in 20 s, and the quick
+# login first copies ALSOUT.cfg in as the folder's .claude.json, as a real login writes its
+# global config.
 if need_tmux "Add account's login window"; then :; else
 ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
 alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
@@ -25476,7 +25526,10 @@ printf '%s\n' '#!/bin/sh' \
     '    echo "{\"loggedIn\":true}"; exit 0' \
     'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
-    'if [ -e "$ALSOUT.quick" ]; then echo up > "$ALSOUT.up"; exit 0; fi' \
+    'if [ -e "$ALSOUT.quick" ]; then' \
+    '    [ ! -e "$ALSOUT.cfg" ] || cp "$ALSOUT.cfg" "$CLAUDE_CONFIG_DIR/.claude.json"' \
+    '    echo up > "$ALSOUT.up"; exit 0' \
+    'fi' \
     'trap '\''echo int > "$ALSOUT.int"; kill "$t"; trap - INT; kill -INT $$'\'' INT' \
     'timeout 60 tail --pid="$PPID" -f "$SUITE_IDLE" & t=$!' \
     'echo up > "$ALSOUT.up"' \
@@ -25611,10 +25664,142 @@ is "a window closed while auth status is asked still gets the hooks in, and the 
     "--hooks|$alsh/.claude-2|kept" \
     "$(cat "$alsd/out.hooks" 2>/dev/null)|$([ -d "$alsh/.claude-2" ] && echo kept)"
 "$TMUX_REAL" -L "$ALS" set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
+# A login that finishes. While auth status is held the window says it checks the login, and says
+# no more yet. Then it names the login's email, or says it has none, as an API key or token login
+# leaves no oauthAccount. A login the same as account 2's, its email in the same organization, is
+# said, and both folders stay; the same email in another organization is a login of its own.
+als_cfg() {
+    printf '{"oauthAccount":{"emailAddress":"alex@example.com","organizationUuid":"%s"}}\n' "$2" \
+        > "$1"
+}
+als_both() { [ -d "$alsh/.claude-2" ] && [ -d "$alsh/.claude-3" ] && echo both; }
+als_text() { "$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null; }
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+rm -f "$alsd/out.asked"
+: > "$alsd/out.quick"; : > "$alsd/out.yes"; : > "$alsd/out.hold"
+als_cfg "$alsd/out.cfg" org-1
+als_add
+until_file "$alsd/out.asked" asked
+until_cap "$ALS" t:1 '*checking the login*'
+alsc=$(als_text)
+case $alsc in
+    *"is logged in"*) ;;
+    *"checking the login with claude auth status (up to 30 s; Ctrl-C cancels)"*) alsc=ok ;;
+esac
+is "Add account's window says it checks the login before claude's auth status answers (#1817)" \
+    ok "$alsc"
+rm -f "$alsd/out.hold"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in as alex@example.com, its folder "*".claude-2"*)
+        ok "a login with an email says the account is logged in as that email (#1817)" ;;
+    *) bad "a login with an email says the account is logged in as that email (#1817)" \
+           "account 2 is logged in as alex@example.com, its folder ~/.claude-2" "$alsc" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+printf '%s\n' '{"userID":"x","projects":{}}' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in with no account email (an API key or token login), its folder "*)
+        ok "a login with no account email says so, an API key or token login (#1817)" ;;
+    *) bad "a login with no account email says so, an API key or token login (#1817)" \
+           "account 2 is logged in with no account email (an API key or token login), ..." \
+           "$alsc" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# Account 2 is there, logged in as alex@example.com in org-1, and the add makes .claude-3.
+rm -rf "$alsh/.claude-2"
+mkdir -m 700 "$alsh/.claude-2"
+als_cfg "$alsh/.claude-2/.claude.json" org-1
+als_cfg "$alsd/out.cfg" org-1
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc="$(als_text)|$(als_both)"
+alsr="a login the same as account 2's, email and organization, is said; both folders stay (#1817)"
+alsw="account 2 has the same login (alex@example.com, same organization); both folders stay. If"
+alsw="$alsw you didn't mean to add it twice, remove "
+case $alsc in
+    *"$alsw"*".claude-3."*"|both") ok "$alsr" ;;
+    *) bad "$alsr" "$alsw~/.claude-3.|both" "$alsc" ;;
+esac
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-3"
+als_cfg "$alsh/.claude-2/.claude.json" org-2
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc="$(als_text)|$(als_both)"
+case $alsc in
+    *"same login"*) ;;
+    *"Enter closes this window"*"|both") alsc=ok ;;
+esac
+is "the same email in another organization is no warning, and both folders stay (#1817)" ok \
+    "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A config that cannot be read is said as such, never taken for a login with no email: the new
+# folder's .claude.json that is not JSON, a failed step said on stderr after the board's prefix,
+# then another account's that is a folder, then a HOME the list of accounts cannot be read from,
+# made so while auth status is held.
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+printf '%s\n' '{not json' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"cockpit-tui: accounts: account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
+        alsc=ok ;;
+esac
+is "a config of its own that is not JSON is said, not taken for no email (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+mkdir -p "$alsh/.claude-2/.claude.json"
+als_cfg "$alsd/out.cfg" org-1
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 3 is logged in as alex@example.com"*"cannot tell whether account 2 has the same login: "*"cannot be read"*)
+        alsc=ok ;;
+esac
+is "another account whose config cannot be read is said, a failed step (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+alsr="an account list that cannot be read is said, a failed step (#1817)"
+if [ "$(id -u)" = 0 ]; then skip_ "$alsr (root reads a folder of mode 0300)"; else
+alsmode=$(stat -c %a "$alsh")
+rm -f "$alsd/out.asked"
+: > "$alsd/out.hold"
+als_add
+until_file "$alsd/out.asked" asked
+chmod 300 "$alsh"
+rm -f "$alsd/out.hold"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+chmod "$alsmode" "$alsh"
+case $alsc in
+    *"cannot tell whether another account has the same login: "*"cannot be read"*) alsc=ok ;;
+esac
+is "$alsr" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+fi
+# An email that holds a control character, ESC here, shows with it dropped.
+rm -rf "$alsh/.claude-2"
+printf '%s\n' '{"oauthAccount":{"emailAddress":"alex\u001b[2K@example.com"}}' > "$alsd/out.cfg"
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alsc=$(als_text)
+case $alsc in
+    *"account 2 is logged in as alex[2K@example.com, its folder "*) alsc=ok ;;
+esac
+is "an email's control character is dropped from the logged-in line (#1817)" ok "$alsc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
-unset -f als_add als_gone als_win als_ended
-unset alsd alsh alsp alsl alsm alsfd alsb alss alsk
+unset -f als_add als_gone als_win als_ended als_cfg als_both als_text
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
@@ -28796,11 +28981,16 @@ for hw_e in SessionStart UserPromptSubmit; do
 done
 is "#2112: a worker's CwdChanged through agent-state session exits 0, makes no tmux call and puts none" \
     "0 0|0" "$(hw_hook session "$HW" CwdChanged)|$(hw_bytes)"
-# #2112: a pane argument that is no %N id is refused on stderr before the hook runs, so the prompt
-# pokes nothing. A pane id is the control: out of tmux the hook runs, writes on no pane and pokes.
+# #2112: a pane argument that is no pane id is refused on stderr before the hook runs, so the
+# prompt pokes nothing. %1x is one too (lib/pane.sh's is_pane, #2521): out of tmux the hook's own
+# refusal of it would show nowhere. A pane id is the control: out of tmux the hook runs, writes on
+# no pane and pokes.
 is "#2112: agent-state session with a pane argument that is no pane id says so on stderr, runs no hook and puts no byte" \
     "0 0|agent-state session: main is no pane id, so it saved no session id and wrote no state|0" \
     "$(hw_hook session "$HW" UserPromptSubmit main)|$(cat "$HWE")|$(hw_bytes)"
+is "#2521: agent-state session with a pane argument of % and a digit then a letter says so on stderr, runs no hook and puts no byte" \
+    "0 0|agent-state session: %1x is no pane id, so it saved no session id and wrote no state|0" \
+    "$(hw_hook session "$HW" UserPromptSubmit %1x)|$(cat "$HWE")|$(hw_bytes)"
 is "#2112: agent-state session with a pane id runs the hook and puts one byte" \
     "0 0||1" "$(hw_hook session "$HW" UserPromptSubmit %9)|$(cat "$HWE")|$(hw_bytes)"
 # The pane argument is session's alone: a sub verb ignores a second argument, so a worker's Stop

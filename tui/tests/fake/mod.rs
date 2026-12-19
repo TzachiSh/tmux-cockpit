@@ -16,6 +16,7 @@
 //! reads under ([`env_lock`], #1110), the canary a row holds set under it
 //! beside a child's start ([`beside_a_held_canary`], #1142), and the stream-json
 //! events a stand-in claude prints for a reading call ([`result_event`], #1881).
+use cockpit_tui::data::Field;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1734,16 +1735,37 @@ pub fn assert_gh_is_the_rigs(path: &std::ffi::OsStr, dir: &Path) {
     }
 }
 
-/// A row as tmux prints the board's FIELDS for one pane: `head`'s fields, then empty
-/// ones up to FIELDS' count, joined on US (#1374). The binary passes its own format, so
-/// every row tmux prints has every field, and a fake's row does too.
+/// A row as tmux prints the board's FIELDS for one pane: each field `set` names, by name, and
+/// the rest empty, joined on US (#1374). The binary passes its own format, so every row tmux
+/// prints has every field, and a fake's row does too.
 #[allow(dead_code)]
-pub fn board_row(head: &[&str]) -> String {
-    pad_row(head, cockpit_tui::data::FIELDS_N, "board")
+pub fn board_row_at(set: &[(Field, &str)]) -> String {
+    board_whole(&fields_row(set))
+}
+
+/// The head of a FIELDS row: each field `set` names, by name, the rest empty, up to the last
+/// field it names, joined on US. A test calls it for a head that its rig pads later.
+#[allow(dead_code)]
+pub fn fields_row(set: &[(Field, &str)]) -> String {
+    let n = set.iter().map(|&(k, _)| k.i() + 1).max().unwrap_or(0);
+    let (mut f, mut seen) = (vec![""; n], vec![false; n]);
+    for &(k, v) in set {
+        assert!(!seen[k.i()], "a row names {k:?} twice");
+        (f[k.i()], seen[k.i()]) = (v, true);
+    }
+    f.join("\u{1f}")
+}
+
+/// `row`, the head of a FIELDS row, padded with empty fields up to FIELDS' count, as tmux prints
+/// it (#1374).
+#[allow(dead_code)]
+pub fn board_whole(row: &str) -> String {
+    let head: Vec<&str> = row.split('\u{1f}').collect();
+    pad_row(&head, cockpit_tui::data::FIELDS_N, "board")
 }
 
 /// A row as tmux prints info's own `display-message` format for one pane, padded as
-/// [`board_row`] pads (#1396).
+/// [`board_whole`] pads (#1396).
 #[allow(dead_code)]
 pub fn info_row(head: &[&str]) -> String {
     pad_row(head, cockpit_tui::data::info::FORMAT_N, "info")

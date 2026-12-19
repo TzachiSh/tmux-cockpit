@@ -3296,6 +3296,7 @@ pub struct Opts {
     pub note: Option<std::path::PathBuf>,
 }
 
+/// A tmux pane id as `#{pane_id}` prints it: `%` and digits.
 pub fn is_pane_id(s: &str) -> bool {
     s.strip_prefix('%')
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))

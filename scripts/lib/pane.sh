@@ -5,6 +5,10 @@
 # %<digits> only: the value reaches a tmux target, a command string or a path.
 is_pane() { case "${1-}" in %*) case "${1#%}" in ''|*[!0-9]*) return 1 ;; esac ;; *) return 1 ;; esac; }
 
+# The one line that refuses a value is_pane turns down (#2521): "<who>: <value> is no pane id, so
+# <what was not done>". The caller sends it where its refusals go: stderr, or the hook's client.
+pane_refusal() { printf '%s: %s is no pane id, so %s\n' "$1" "$2" "$3"; }   # <who> <value> <lost>
+
 # Prints a pane option and unsets it, in one tmux call. The popup keys pin the
 # pressing client on the pane this way (#296, #360); taken once, a later press
 # from another client sets a pin of its own instead of this run's (#480).
