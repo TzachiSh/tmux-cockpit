@@ -133,10 +133,10 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// which the verb fails with once the writes are made (#2112). What it says is kept
 /// under a grant of the pane's options, with pane writes planned or none, and is not said under a
 /// grant that holds none or when observed. It also hands back `out`, the one line of Claude Code's
-/// hook JSON for the hook's caller on stdout. That line is kept by the rule of what it says: under a grant
-/// of the pane's options, with pane writes planned or none, and dropped under any other grant or
-/// when observed. The dispatcher prints it once the writes are made, whatever they returned
-/// ([`super::dispatch::sub`]).
+/// hook JSON for the hook's caller on stdout. That line is kept by the rule of what it says: under
+/// a grant of the pane's options, with pane writes planned or none, and dropped under any other
+/// grant or when observed. The dispatcher prints it once the writes are made, whatever they
+/// returned ([`super::dispatch::sub`]).
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,

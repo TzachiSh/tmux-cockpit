@@ -21,9 +21,10 @@ use std::time::{Duration, Instant};
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
-/// plugin's in plugin order, what the plugins granted the pane's options say, the line each plugin
-/// granted the pane's options plans for stdout, with its plugin's name, in plugin order, and one
-/// record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
+/// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
+/// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
+/// dropped), and one record for each plugin that holds a grant for the event, in plugin order, an
+/// `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
@@ -190,10 +191,11 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
-/// state's. Last, what a plugin granted the pane's options says is the verb's error, once the
-/// writes are made (#2112). Before that, the one line a plugin planned for stdout is written to
-/// `out`, once the writes, the states and the poke are done, whatever they returned. A write that
-/// fails, or lines from two plugins, is the verb's error, and then nothing is printed. `start` is
+/// state's. Last, what a plugin granted the pane's options and not observed says is the verb's
+/// error, once the writes are made (#2112). Before that, the one line such a plugin planned for
+/// stdout is written to `out`, once the writes, the states and the poke are done, whatever they
+/// returned. A write that fails, or lines from two plugins, is the verb's error, and then nothing
+/// is printed. `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. The line's `tmux_calls` counts the read, the one call of the pane writes
 /// and the states, each state sent alone, a put back's read and write, and the start's read of its slot, which it is
