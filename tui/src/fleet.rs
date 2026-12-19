@@ -1224,8 +1224,8 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
                 }
                 return (said, true);
             }
-            Err(NotKept::NotOne) if ask < PASTES => {
-                crate::out::line(format_args!("{}, so nothing was written; paste it again", NotKept::NotOne));
+            Err(NotKept::NotOne(why)) if ask < PASTES => {
+                crate::out::line(format_args!("{why}, so nothing was written; paste it again"));
             }
             Err(NotKept::Empty) => return (vec![], false),
             Err(why) => return (vec![format!("nothing was written: {why}")], false),

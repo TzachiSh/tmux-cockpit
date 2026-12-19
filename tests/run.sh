@@ -26326,6 +26326,30 @@ esac
 is "two pastes that are not a setup-token are each refused, neither drawn, and nothing kept (#1817)" \
     "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# An API key pasted first: the retry line names it as token_in does, it is not drawn, and the empty
+# paste after it keeps nothing. The key is made up.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l sk-ant-api03-zzSECRETzz_0001
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 "*so nothing was written; paste it again*Paste 2's*"
+case $(als_text) in
+    *"the input is an API key, not a setup-token, so nothing was written; paste it again"*)
+        alstc=named ;;
+    *) alstc=unnamed ;;
+esac
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzSECRET*) alstc="$alstc|drawn" ;;
+    *) alstc="$alstc|unseen" ;;
+esac
+is "an API key pasted in the window is named on its retry line, not drawn, nothing kept (#1817)" \
+    "named|unseen|no file" "$alstc|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 : > "$alsd/out.stfail"
 als_add
@@ -26942,6 +26966,16 @@ $(tkc_run "$tkcd/c3" 2 "export CLAUDE_CODE_OAUTH_TOKEN=$TKCTOK")
 $(tkc_run "$tkcd/c3" 2 '
 ')
 $([ -e "$tkcd/c3" ] && echo folder made || echo no folder)"
+# An Anthropic API key and a claude.ai browser session key pasted for a setup-token: each its own
+# refusal, the whole of stdout and stderr, so no byte of the key shows, and nothing written.
+is "accounts token refuses a piped API key as an API key and shows none of it (#1817)" \
+    "$tkcn is an API key, not a setup-token|rc=1|no folder" \
+    "$(tkc_run "$tkcd/c8" 2 'sk-ant-api03-zzSECRETapi0123456789_-abc
+')|$([ -e "$tkcd/c8" ] && echo folder made || echo no folder)"
+is "accounts token refuses a piped browser session key as one and shows none of it (#1817)" \
+    "$tkcn is a claude.ai browser session key, not a setup-token|rc=1|no folder" \
+    "$(tkc_run "$tkcd/c9" 2 'sk-ant-sid01-zzSECRETsid0123456789_-abc
+')|$([ -e "$tkcd/c9" ] && echo folder made || echo no folder)"
 is "accounts token refuses a name that is not an account (#1817)" \
     'cockpit-tui: accounts: "9" is not an account|rc=1|no folder' \
     "$(tkc_run "$tkcd/c4" 9 "$TKCTOK")|$([ -e "$tkcd/c4" ] && echo folder made || echo no folder)"
