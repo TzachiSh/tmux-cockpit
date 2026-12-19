@@ -25976,10 +25976,12 @@ case $(als_text) in *"nothing was written: interrupted"*) alstc=said ;; *) alstc
 is "Ctrl-C at the setup-token paste keeps nothing, says so, and the window reaches its Enter prompt (#1817)" \
     "said|said|no file" "$alstc|$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
-# The window closed at the paste prompt, a good token typed and no Enter: the hangup ends the read,
-# and what was read is not kept. The board, the window's own process as its command execs it,
-# still ends, and the folder stays. The half second lets the read take the typed bytes, one at a
-# time with ICANON off, before the hangup.
+# A hangup at the paste prompt, a good token typed and no Enter: SIGHUP, sent to the board, the
+# window's own process as its command execs it, by pid_sig once its start time matches. The pane
+# stays open, so the read is not ended by a closed terminal: the signal interrupts it, the retry
+# reads the /dev/null the handler put on stdin, and what was typed comes back as the line. It is not
+# kept, as the window is gone by then. The board still ends, and the folder stays. The half second
+# lets the read take the typed bytes, one at a time with ICANON off, before the signal.
 rm -rf "$alsh/.claude-2"
 als_add
 als_offer
@@ -25989,17 +25991,19 @@ alstb=$("$TMUX_REAL" -L "$ALS" display -p -t t:1 '#{pane_pid}' 2>/dev/null)
 alstt=$(pid_start "$alstb")
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
 sleep 0.5
-"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+alstk=$(pid_sig HUP "$alstb" "$alstt")
 als_bended() { [ -n "$alstt" ] && [ "$(pid_start "$alstb")" != "$alstt" ] && echo ended; }
 until_out ended als_bended
-is "closing the window at the setup-token paste keeps nothing, and the board ends with the folder kept (#1817)" \
-    "ended|no file|kept" "$(als_bended)|$(als_nofile)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+is "a hangup at the setup-token paste keeps nothing, and the board ends with the folder kept (#1817)" \
+    "|ended|no file|kept" \
+    "$alstk|$(als_bended)|$(als_nofile)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
 unset -f als_add als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
     als_said als_nofile als_bended
 unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode alstv alstf alsts alstc \
-    alstb alstt
+    alstb alstt alstk
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
