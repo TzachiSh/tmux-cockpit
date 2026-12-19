@@ -16,12 +16,15 @@ use super::plan::{Dir, Op};
 use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
 use crate::panestate::alone;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
-/// plugin's in plugin order, what the plugins granted the pane's options say, and one record for
-/// each plugin that holds a grant for the event, in plugin order, an `off` one too.
+/// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
+/// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
+/// dropped), and one record for each plugin that holds a grant for the event, in plugin order, an
+/// `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
@@ -29,6 +32,7 @@ pub struct Run {
     pub wake: bool,
     pub state: Vec<crate::panestate::Req>,
     pub said: Vec<String>,
+    pub out: Vec<(&'static str, serde_json::Value)>,
     pub ran: Vec<Ran>,
 }
 
@@ -65,7 +69,7 @@ pub enum Fault {
 /// the plugin's [`Ctx`]. A state is kept when the grant holds it ([`Grant::states`]) and the call
 /// has a pane, after the states plugins before it kept. Any other state is dropped whole and named
 /// `pane`, `fleet` and `board`. What a plugin says is kept when its grant holds the pane's
-/// options, whether it planned pane writes or none (#2112).
+/// options, whether it planned pane writes or none (#2112). Its stdout line follows what it says.
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], said: &mut dyn FnMut(&str, &str) -> Option<String>) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
@@ -117,6 +121,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 }
                 if g.sets() {
                     run.said.extend(fx.say);
+                    run.out.extend(fx.out.map(|o| (p.name(), o)));
                 }
                 run.wake |= woke;
                 run.state.extend(stated);
@@ -186,9 +191,13 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
-/// state's. Last, what a plugin granted the pane's options says is the verb's error, once the
-/// writes are made (#2112). `start` is when the call began, before its payload read, and `cut` is whether that read
-/// stopped at its bound. The line's `tmux_calls` counts the read, the one call of the pane writes
+/// state's. Last, what a plugin granted the pane's options and not observed says is the verb's
+/// error, once the writes are made (#2112). Before that, the one line such a plugin planned for
+/// stdout is written to `out`, once the writes, the states and the poke are done, whatever they
+/// returned. A write that fails, or lines from two plugins, is the verb's error, and then nothing
+/// is printed. `start` is
+/// when the call began, before its payload read, and `cut` is whether that read stopped at its
+/// bound. The line's `tmux_calls` counts the read, the one call of the pane writes
 /// and the states, each state sent alone, a put back's read and write, and the start's read of its slot, which it is
 /// written before. The calls of a start that runs a poller are not counted, and neither are a
 /// plugin's own reads, as review-gate's label for a new reason ([`crate::data::label_of`]): a
@@ -201,6 +210,7 @@ pub fn sub(
     start: Instant,
     cut: bool,
     read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
+    out: &mut dyn Write,
 ) -> Result<(), String> {
     let at = now_of(super::clock())?;
     let (now, us) = (at.as_secs(), u64::try_from(at.as_micros()).unwrap_or(u64::MAX));
@@ -267,8 +277,18 @@ pub fn sub(
             .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
     });
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
+    let printed = match r.out.as_slice() {
+        [] => Ok(()),
+        [(_, line)] => writeln!(out, "{line}")
+            .and_then(|()| out.flush())
+            .map_err(|e| format!("the hook's stdout took no write: {e}")),
+        many => Err(format!(
+            "{} each planned the hook's stdout, so none is printed",
+            many.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" and ")
+        )),
+    };
     let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
-    sent.and(poked).and(said)
+    sent.and(poked).and(printed).and(said)
 }
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
@@ -335,6 +355,7 @@ mod tests {
     use crate::hook::plugin::{Effects, Scope};
     use crate::hook::trace::tests::SESSION;
     use serde_json::{Value, json};
+    use std::io::sink;
     use std::os::unix::process::ExitStatusExt;
     use std::panic::Location;
     use std::path::Path;
@@ -447,12 +468,17 @@ mod tests {
     }
 
     /// `plugins` through [`sub`] on a SubagentStart of the session [`SESSION`], a UUID, with the
-    /// state folder `dir`, out of a tmux pane.
+    /// state folder `dir`, out of a tmux pane, and no stdout.
     fn subbed(dir: &Path, plugins: &[&dyn Plugin]) -> Result<(), String> {
+        subbed_to(dir, plugins, &mut sink())
+    }
+
+    /// [`subbed`] with the hook's stdout `out`.
+    fn subbed_to(dir: &Path, plugins: &[&dyn Plugin], out: &mut dyn Write) -> Result<(), String> {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::state_home(dir.to_str().expect("a utf-8 temp dir"));
-        sub(&env, &ev, plugins, Instant::now(), false, unread)
+        sub(&env, &ev, plugins, Instant::now(), false, unread, out)
     }
 
     /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `opts` gives.
@@ -460,7 +486,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
-        sub(&env, &ev, plugins, Instant::now(), false, opts)
+        sub(&env, &ev, plugins, Instant::now(), false, opts, &mut sink())
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -809,7 +835,10 @@ mod tests {
             asked = names.iter().map(|n| n.to_string()).collect();
             Ok((vec![String::new(); names.len()], Vec::new()))
         };
-        assert_eq!(sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, opts), Ok(()));
+        assert_eq!(
+            sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, opts, &mut sink()),
+            Ok(())
+        );
         assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_next"]);
         assert!(!Path::new("rel").exists());
     }
@@ -848,7 +877,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let end = read(Verb::SubEnd, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
-        assert_eq!(sub(&env, &end, &[], Instant::now(), false, says(&["off"])), Ok(()));
+        assert_eq!(sub(&env, &end, &[], Instant::now(), false, says(&["off"]), &mut sink()), Ok(()));
         want.retain(|n| !n.starts_with("old."));
         assert_eq!(left(), want);
     }
@@ -1258,5 +1287,161 @@ mod tests {
             stated(&[&second, &first], &on, Some("%5")),
             (vec![Req::Running, Req::Wake], flipped)
         );
+    }
+
+    /// A grant of subs/ and the pane's options on SubagentStart.
+    static PANE_SUBS: &[Grant] = &[Grant {
+        event: Event::SubagentStart,
+        matcher: None,
+        caps: &[Cap::State(Scope::Files(Dir::Subs)), Cap::State(Scope::PaneOpts)],
+    }];
+
+    fn outs_alone() -> Result<Effects, ()> {
+        Ok(Effects {
+            out: Some(json!({"a": 1})),
+            ..Effects::default()
+        })
+    }
+
+    fn sets_and_outs() -> Result<Effects, ()> {
+        Ok(Effects {
+            out: Some(json!({"a": 1})),
+            ..sets()?
+        })
+    }
+
+    fn writes_and_outs() -> Result<Effects, ()> {
+        Ok(Effects {
+            out: Some(json!({"a": 1})),
+            ..a()?
+        })
+    }
+
+    /// A stdout that checks, at its first write, that the call's file is written and the board's
+    /// FIFO poked, then keeps what it is handed.
+    struct After {
+        log: std::path::PathBuf,
+        fifo: std::fs::File,
+        checked: bool,
+        got: Vec<u8>,
+    }
+
+    impl Write for After {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            use std::io::Read;
+            if !self.checked {
+                assert!(self.log.exists(), "the file is written before the print");
+                let mut byte = [0u8; 8];
+                assert_eq!(self.fifo.read(&mut byte).expect("a byte"), 1, "the poke is made before the print");
+                self.checked = true;
+            }
+            self.got.extend_from_slice(b);
+            Ok(b.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// #2112: a plugin's stdout line is printed once, after the files are written and the board's
+    /// FIFOs poked.
+    #[test]
+    fn a_plugins_out_is_printed_once_after_the_writes_and_the_poke() {
+        let f = fixture("dispatch-out");
+        let dir = f.0.join("tmux-cockpit/wake");
+        own(&f.0.join("tmux-cockpit"));
+        own(&dir);
+        let mut out = After {
+            log: f.0.join("tmux-cockpit/subs/s1.log"),
+            fifo: fifo(&dir.join("1.0")),
+            checked: false,
+            got: Vec::new(),
+        };
+        let got = subbed_to(&f.0, &[&P("outs", PANE_SUBS, writes_and_outs), &P("wakes", WAKES, wake)], &mut out);
+        assert_eq!(got, Ok(()));
+        assert!(out.checked);
+        assert_eq!(out.got, b"{\"a\":1}\n");
+    }
+
+    /// #2112: a plugin's stdout line is kept under a grant of the pane's options, with pane writes
+    /// or with none planned, and dropped under a grant of folders alone or when observed.
+    #[test]
+    fn an_out_is_kept_under_a_grant_of_the_panes_options_and_dropped_under_observe_or_one_without() {
+        let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
+        for fx in [outs_alone as fn() -> Result<Effects, ()>, sets_and_outs] {
+            let out = |g: &'static [Grant], s: Switch| run(&ev, &at(), &[&P("outs", g, fx)], &[s], &mut unasked).out;
+            assert_eq!(out(PANE, Switch::On), [("outs", json!({"a": 1}))]);
+            assert!(out(START, Switch::On).is_empty());
+            assert!(out(PANE, Switch::Observe).is_empty());
+        }
+    }
+
+    /// #2112: a kept stdout line is printed though the poke fails, and the poke's words are the
+    /// verb's error.
+    #[test]
+    fn a_kept_out_is_printed_though_the_poke_fails() {
+        let f = fixture("dispatch-out-poke");
+        let root = f.0.join("tmux-cockpit");
+        own(&root);
+        std::fs::write(root.join("wake"), "").expect("a file where the folder goes");
+        let mut out = Vec::new();
+        let got = subbed_to(&f.0, &[&P("outs", PANE, outs_alone), &P("wakes", WAKES, wake)], &mut out);
+        let why = got.expect_err("the poke fails");
+        assert!(why.starts_with(&format!("cannot read {}: ", root.join("wake").display())), "{why}");
+        assert_eq!(out, b"{\"a\":1}\n");
+    }
+
+    /// #2112: Claude Code reads one JSON object, so lines from two plugins are the verb's error,
+    /// with both names, and neither is printed.
+    #[test]
+    fn two_outs_are_the_verbs_error_and_none_is_printed() {
+        let f = fixture("dispatch-two-outs");
+        let mut out = Vec::new();
+        let got = subbed_to(&f.0, &[&P("a", PANE, outs_alone), &P("b", PANE, outs_alone)], &mut out);
+        assert_eq!(got, Err("a and b each planned the hook's stdout, so none is printed".into()));
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    /// A stdout that refuses every write, as a closed pipe does.
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    /// #2112: a stdout that takes no write is the verb's error.
+    #[test]
+    fn an_out_the_stdout_refuses_is_the_verbs_error() {
+        let f = fixture("dispatch-out-closed");
+        let got = subbed_to(&f.0, &[&P("outs", PANE, outs_alone)], &mut Closed);
+        let why = got.expect_err("the write fails");
+        assert!(why.starts_with("the hook's stdout took no write: "), "{why}");
+    }
+
+    fn outs_controls() -> Result<Effects, ()> {
+        Ok(Effects {
+            out: Some(json!({"t": "a\nb\u{1b}c"})),
+            ..Effects::default()
+        })
+    }
+
+    /// #2112: a stdout line is one line of JSON, its newline and control characters escaped.
+    #[test]
+    fn an_out_is_one_line_of_json() {
+        let f = fixture("dispatch-out-line");
+        let mut out = Vec::new();
+        assert_eq!(subbed_to(&f.0, &[&P("outs", PANE, outs_controls)], &mut out), Ok(()));
+        let text = String::from_utf8(out).expect("utf-8");
+        assert_eq!(text.matches('\n').count(), 1, "{text:?}");
+        assert!(text.ends_with('\n'), "{text:?}");
+        let back: Value = serde_json::from_str(&text).expect("the line is JSON");
+        assert_eq!(back, json!({"t": "a\nb\u{1b}c"}));
     }
 }

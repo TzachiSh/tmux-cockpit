@@ -65,11 +65,12 @@ tui_state() {
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 8 since sub-idle writes TeammateIdle's
-# wake through the pane-state plugin, in place of agent-state's wake, gone (#2112), 7 before it
-# since Stop's session id moved from review-gate's session-id, gone, into the session plugin under
-# sub-reconcile (#2112).
-HOOK_ABI=8
+# number, refuses every hook verb the scripts move to it. 9 since hook_run hands sub-reconcile's
+# stdout on to its caller, the one line of hook JSON a plugin plans (#2112), 8 before it since
+# sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of agent-state's
+# wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's session-id,
+# gone, into the session plugin under sub-reconcile (#2112).
+HOOK_ABI=9
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
@@ -106,8 +107,10 @@ pinned_fields() {
 }
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
-# entry: never an exec, the binary's stdout dropped and its stderr read into a variable, so nothing
-# it prints reaches Claude Code. Its return is the contract (#1992): 0 when the verb did its work,
+# entry: never an exec, the binary's stdout dropped, but sub-reconcile's, which goes on to the
+# caller's stdout through fd 3 as the one line of Claude Code's hook JSON a plugin planned
+# (tui/src/hook/dispatch.rs), and its stderr read into a variable. The rule of which verb's stdout
+# passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb did its work,
 # 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
 # fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
 # hook's exit 2 as a block. Any other exit but 0 is shown on the client on each call in tmux: until
@@ -120,13 +123,16 @@ pinned_fields() {
 # that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
 # binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
-# TUI_MIN (0.6.0 to 0.8.3 on ABI 8), which tui-fetch replaces, for one that is missing or whose
+# TUI_MIN (0.6.0 to 0.8.3 on ABI 9), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
 # otherwise.
 hook_run() {
     local rc said err msg sig
-    said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
+    case $1 in
+        sub-reconcile) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
+        *) said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) ;;
+    esac && return 0
     rc=$?
     [ "$rc" != 4 ] || return 4
     err_line "$said"
