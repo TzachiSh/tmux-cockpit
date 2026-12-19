@@ -15,7 +15,7 @@ fn without_z_a_missing_path_is_kept_only_where_an_entry_names_it() {
         oldgit::add(&repo, b, &root.join(format!("{b}\nworktree {}", root.join(d).display())));
     }
     oldgit::shim(&root);
-    let bs = branches::list(repo.to_str().unwrap());
+    let bs = branches::list(repo.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "gone"), Some(gone.display().to_string()), "a real deleted tree");
     assert_eq!(oldgit::held(&bs, "fn"), None, "a forged missing path");

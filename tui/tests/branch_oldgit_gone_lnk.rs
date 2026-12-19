@@ -19,7 +19,7 @@ fn without_z_a_symlink_before_dotdot_in_a_gone_gitdir_is_resolved_as_text() {
     let led = root.join("sub/lw");
     oldgit::add(&repo, "fs", &root.join(format!("fs\nworktree {}", led.display())));
     oldgit::shim(&root);
-    let bs = branches::list(repo.to_str().unwrap());
+    let bs = branches::list(repo.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "lw"), Some(listed), "the gone tree as git lists it");
     assert_eq!(oldgit::held(&bs, "fs"), None, "a forged line naming where lnk/.. leads");

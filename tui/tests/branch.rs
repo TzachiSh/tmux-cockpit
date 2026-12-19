@@ -92,7 +92,7 @@ fn names(bs: &[Branch]) -> Vec<&str> {
 #[test]
 fn list_is_local_by_recency_then_remote_only() {
     let (r, _rm, _wt) = repo();
-    let bs = branches::list(r.s());
+    let bs = branches::list(r.s()).unwrap();
     // main is the newest commit; the rest share a date and git breaks the tie by name
     assert_eq!(names(&bs)[0], "main");
     assert_eq!(names(&bs).last(), Some(&"origin/only-remote"));
@@ -104,7 +104,7 @@ fn list_is_local_by_recency_then_remote_only() {
 #[test]
 fn current_and_other_worktree_are_marked() {
     let (r, _rm, wt) = repo();
-    let bs = branches::list(r.s());
+    let bs = branches::list(r.s()).unwrap();
     let get = |n: &str| bs.iter().find(|b| b.name == n).unwrap();
     assert!(get("main").current);
     assert!(!get("old").current);
@@ -112,7 +112,7 @@ fn current_and_other_worktree_are_marked() {
     assert_eq!(get("held").elsewhere.as_deref(), full.to_str(), "the full path, not its leaf");
     assert_eq!(get("old").elsewhere, None);
     // from inside the linked worktree its own branch is current, and main is the one held elsewhere
-    let inside = branches::list(wt.s());
+    let inside = branches::list(wt.s()).unwrap();
     let main = inside.iter().find(|b| b.name == "main").unwrap();
     assert!(inside.iter().find(|b| b.name == "held").unwrap().current);
     assert!(main.elsewhere.is_some());
@@ -122,7 +122,7 @@ fn current_and_other_worktree_are_marked() {
 #[test]
 fn a_shell_metacharacter_name_is_listed_and_keyed_literally() {
     let (r, _rm, _wt) = repo();
-    let bs = branches::list(r.s());
+    let bs = branches::list(r.s()).unwrap();
     assert!(names(&bs).contains(&"feat/$(touch${IFS}x);`id`"));
     let ui = Ui::new(r.s(), bs, "", &Theme::fixed().g, None);
     let keys: Vec<String> = ui.pick.rows.iter().map(|r| String::from_utf8(r.key.clone()).unwrap()).collect();
@@ -144,19 +144,19 @@ fn valid_name_follows_git() {
         ("end.lock", false),
         ("tab\there", false),
     ] {
-        assert_eq!(branches::valid_name(r.s(), n), want, "{n:?}");
+        assert_eq!(branches::valid_name(r.s(), n), Ok(want), "{n:?}");
     }
 }
 
 #[test]
 fn graph_lists_the_selected_branchs_commits() {
     let (r, _rm, _wt) = repo();
-    let bs = branches::list(r.s());
+    let bs = branches::list(r.s()).unwrap();
     let main = bs.iter().find(|b| b.name == "main").unwrap();
-    let g = branches::graph(r.s(), main);
+    let g = branches::graph(r.s(), main).unwrap();
     assert!(g.contains("second") && g.contains("init"), "{g}");
     let old = bs.iter().find(|b| b.name == "old").unwrap();
-    assert!(!branches::graph(r.s(), old).contains("second"));
+    assert!(!branches::graph(r.s(), old).unwrap().contains("second"));
 }
 
 fn b(name: &str, remote: bool, age: &str) -> Branch {
@@ -247,7 +247,7 @@ fn a_worktree_path_with_a_newline_is_listed_whole_and_gets_a_note() {
         "2020-01-01T00:00:00Z",
         &["worktree", "add", "-q", odd.to_str().unwrap(), "held"],
     );
-    let bs = branches::list(r.s());
+    let bs = branches::list(r.s()).unwrap();
     let held = bs.iter().find(|b| b.name == "held").unwrap();
     assert_eq!(held.elsewhere.as_deref(), std::fs::canonicalize(&odd).unwrap().to_str());
     let mut u = ui(bs);
@@ -260,7 +260,7 @@ fn a_worktree_path_with_a_newline_is_listed_whole_and_gets_a_note() {
 fn the_header_says_detached_head_when_no_branch_is_current() {
     let (r, _rm, _wt) = repo();
     let g = Theme::fixed().g;
-    let on = |r: &Scratch| branch::header(r.s(), &branches::list(r.s()), &g);
+    let on = |r: &Scratch| branch::header(r.s(), &branches::list(r.s()).unwrap(), &g);
     assert!(on(&r).starts_with("on main "), "{}", on(&r));
     git(&r.0, "2020-01-01T00:00:00Z", &["checkout", "-q", "--detach"]);
     assert!(on(&r).starts_with("on detached HEAD "), "{}", on(&r));
@@ -278,7 +278,7 @@ fn golden_detached_head() {
 #[test]
 fn alt_enter_creates_from_the_filter_text_after_git_validates_it() {
     let (r, _rm, _wt) = repo();
-    let mut u = Ui::new(r.s(), branches::list(r.s()), "", &Theme::fixed().g, None);
+    let mut u = Ui::new(r.s(), branches::list(r.s()).unwrap(), "", &Theme::fixed().g, None);
     type_str(&mut u, "brand-new");
     assert_eq!(
         press(&mut u, KeyCode::Enter, KeyModifiers::ALT),
@@ -289,7 +289,7 @@ fn alt_enter_creates_from_the_filter_text_after_git_validates_it() {
 #[test]
 fn alt_enter_refuses_an_empty_or_invalid_name_with_a_note() {
     let (r, _rm, _wt) = repo();
-    let mut u = Ui::new(r.s(), branches::list(r.s()), "", &Theme::fixed().g, None);
+    let mut u = Ui::new(r.s(), branches::list(r.s()).unwrap(), "", &Theme::fixed().g, None);
     assert_eq!(press(&mut u, KeyCode::Enter, KeyModifiers::ALT), Outcome::Continue);
     assert!(u.pick.header.contains("type a name"), "{}", u.pick.header);
     type_str(&mut u, "bad..name");
@@ -327,7 +327,7 @@ fn the_selection_asks_the_worker_once_and_shows_loading_until_it_answers() {
 #[test]
 fn the_worker_answers_with_the_graph_of_the_branch_asked() {
     let (r, _rm, _wt) = repo();
-    let bs = branches::list(r.s());
+    let bs = branches::list(r.s()).unwrap();
     let (tx, rx) = branch::worker(r.s().into(), bs);
     tx.send("main".into()).unwrap();
     // blocks until the answer: a hang is the failure, not a clock
@@ -451,14 +451,14 @@ fn acted(r: &Scratch, line: &[u8]) -> String {
 fn act_switch_checks_out_the_local_branch_and_returns_gits_line() {
     let (r, _rm) = act_repo();
     assert_eq!(acted(&r, b"switch old"), "Switched to branch 'old'");
-    assert_eq!(branches::current(r.s()), "old");
+    assert_eq!(branches::current(r.s()).unwrap(), "old");
 }
 
 #[test]
 fn act_track_makes_a_local_branch_that_tracks_the_remote_one() {
     let (r, _rm) = act_repo();
     acted(&r, b"track origin/only-remote");
-    assert_eq!(branches::current(r.s()), "only-remote");
+    assert_eq!(branches::current(r.s()).unwrap(), "only-remote");
     assert_eq!(out(&r.0, &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/only-remote");
 }
 
@@ -466,7 +466,7 @@ fn act_track_makes_a_local_branch_that_tracks_the_remote_one() {
 fn act_create_makes_the_branch_and_checks_it_out() {
     let (r, _rm) = act_repo();
     acted(&r, b"create fresh");
-    assert_eq!(branches::current(r.s()), "fresh");
+    assert_eq!(branches::current(r.s()).unwrap(), "fresh");
 }
 
 #[test]
@@ -485,7 +485,7 @@ fn act_refuses_what_tmux_branch_refused_and_checks_out_nothing() {
     ] {
         let got = branch::act(r.s(), line.as_bytes());
         assert!(got.as_ref().is_err_and(|e| e.contains(want)), "{row}: {got:?}");
-        assert_eq!(branches::current(r.s()), "main", "{row}: nothing checked out");
+        assert_eq!(branches::current(r.s()).unwrap(), "main", "{row}: nothing checked out");
     }
 }
 
@@ -494,7 +494,7 @@ fn act_switches_to_a_metacharacter_name_literally() {
     let (r, _rm) = act_repo();
     let name = "feat/$(touch${IFS}x);`id`";
     acted(&r, format!("switch {name}").as_bytes());
-    assert_eq!(branches::current(r.s()), name);
+    assert_eq!(branches::current(r.s()).unwrap(), name);
     assert!(!r.0.join("x").exists(), "a command in the name ran");
 }
 
@@ -504,7 +504,7 @@ fn a_dirty_tree_refusal_is_gits_own_words_and_switches_nothing() {
     std::fs::write(r.0.join("a"), "dirty\n").unwrap();
     let got = branch::act(r.s(), b"switch conf");
     assert!(got.as_ref().is_err_and(|e| e.contains("overwritten")), "{got:?}");
-    assert_eq!(branches::current(r.s()), "main");
+    assert_eq!(branches::current(r.s()).unwrap(), "main");
     assert_eq!(std::fs::read_to_string(r.0.join("a")).unwrap(), "dirty\n");
 }
 
@@ -514,7 +514,7 @@ fn a_filter_driver_named_with_an_equals_sign_refuses_the_switch() {
     git(&r.0, "2020-01-01T00:00:00Z", &["config", "filter.a=b.smudge", "true"]);
     let want = Err(cockpit_tui::data::gitsafe::REFUSAL.to_string());
     assert_eq!(branch::act(r.s(), b"switch conf"), want);
-    assert_eq!(branches::current(r.s()), "main");
+    assert_eq!(branches::current(r.s()).unwrap(), "main");
 }
 
 #[test]
@@ -568,7 +568,7 @@ fn the_switch_runs_no_filter_driver_a_submodules_own_config_names() {
     let (r, _rm, _sub, smudged) = sub_repo();
     assert_eq!(out(&r.0.join("sub"), &["log", "-1", "--format=%s"]), "two", "fixture: newer");
     acted(&r, b"switch oldsub");
-    assert_eq!(branches::current(r.s()), "oldsub");
+    assert_eq!(branches::current(r.s()).unwrap(), "oldsub");
     // a smudge that fails silently leaves no marker, but a checkout moves the submodule
     let after = (out(&r.0.join("sub"), &["log", "-1", "--format=%s"]), smudged.exists());
     assert_eq!(after, ("two".to_string(), false), "(the submodule's commit, its smudge ran)");
@@ -582,7 +582,7 @@ fn a_track_runs_no_filter_driver_a_submodules_own_config_names() {
     git(&r.0, d, &[&quiet[..], &["push", "-q", "origin", "oldsub:remote-oldsub"]].concat());
     git(&r.0, d, &[&quiet[..], &["fetch", "-q", "origin"]].concat());
     acted(&r, b"track origin/remote-oldsub");
-    assert_eq!(branches::current(r.s()), "remote-oldsub");
+    assert_eq!(branches::current(r.s()).unwrap(), "remote-oldsub");
     // a smudge that fails silently leaves no marker, but a checkout moves the submodule
     let after = (out(&r.0.join("sub"), &["log", "-1", "--format=%s"]), smudged.exists());
     assert_eq!(after, ("two".to_string(), false), "(the submodule's commit, its smudge ran)");

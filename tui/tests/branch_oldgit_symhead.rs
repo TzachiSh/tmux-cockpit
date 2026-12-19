@@ -15,7 +15,7 @@ fn without_z_a_tree_whose_head_is_a_symlink_keeps_its_branch() {
         oldgit::git(d, &["-c", "core.preferSymlinkRefs=true", "symbolic-ref", "HEAD", b]);
     }
     oldgit::shim(&root);
-    let bs = branches::list(x.to_str().unwrap());
+    let bs = branches::list(x.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "sy"), Some(sy.display().to_string()), "a linked tree");
     assert_eq!(oldgit::held(&bs, "main"), Some(repo.display().to_string()), "the main checkout");

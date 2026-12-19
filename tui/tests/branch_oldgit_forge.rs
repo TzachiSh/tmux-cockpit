@@ -13,7 +13,7 @@ fn without_z_a_forged_worktree_line_is_dropped_and_the_main_checkout_kept() {
     oldgit::add(&repo, "linked", &wt);
     oldgit::add(&repo, "odd", &root.join(format!("inj\nworktree {}", plain.display())));
     oldgit::shim(&root);
-    let bs = branches::list(wt.to_str().unwrap());
+    let bs = branches::list(wt.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "odd"), None, "a plain dir named by a forged line");
     assert_eq!(oldgit::held(&bs, "main"), Some(repo.display().to_string()), ".git dir");

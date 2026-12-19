@@ -15,7 +15,7 @@ fn without_z_a_branch_is_kept_only_where_that_trees_head_names_it() {
     oldgit::add(&repo, "fx", &root.join(format!("fx\nworktree {}", lw.display())));
     oldgit::add(&repo, "fm", &root.join(format!("fm\nworktree {}", repo.display())));
     oldgit::shim(&root);
-    let bs = branches::list(x.to_str().unwrap());
+    let bs = branches::list(x.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "lw"), Some(lw.display().to_string()), "the real tree");
     assert_eq!(oldgit::held(&bs, "main"), Some(repo.display().to_string()), "main");

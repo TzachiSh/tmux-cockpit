@@ -167,11 +167,18 @@ impl Ui {
         if q.is_empty() {
             self.note("type a name before alt-enter");
             Outcome::Continue
-        } else if !branches::valid_name(&self.dir, &q) {
-            self.note(&format!("not a valid branch name: {q}"));
-            Outcome::Continue
         } else {
-            Outcome::Choose(format!("create {q}").into_bytes())
+            match branches::valid_name(&self.dir, &q) {
+                Ok(true) => Outcome::Choose(format!("create {q}").into_bytes()),
+                Ok(false) => {
+                    self.note(&format!("not a valid branch name: {q}"));
+                    Outcome::Continue
+                }
+                Err(e) => {
+                    self.note(&e);
+                    Outcome::Continue
+                }
+            }
         }
     }
 
@@ -181,14 +188,15 @@ impl Ui {
     }
 }
 
-/// Runs git log for each branch asked of it, off the UI thread.
+/// Runs git log for each branch asked of it, off the UI thread. A git past its limit gives
+/// gitsafe's words for it as the branch's text (#2367).
 pub fn worker(dir: String, all: Vec<Branch>) -> (Sender<String>, Receiver<(String, String)>) {
     let (tx, rx) = channel::<String>();
     let (otx, orx) = channel();
     std::thread::spawn(move || {
         while let Ok(name) = rx.recv() {
             let Some(b) = all.iter().find(|b| b.name == name) else { continue };
-            if otx.send((name, branches::graph(&dir, b))).is_err() {
+            if otx.send((name, branches::graph(&dir, b).unwrap_or_else(|e| e))).is_err() {
                 break;
             }
         }
@@ -206,7 +214,8 @@ pub enum Action {
 
 /// An action line read as untrusted text: a verb from `switch track create`, one line, a
 /// name git's own rule accepts, and for switch and track a ref that exists under
-/// `refs/heads` or `refs/remotes`. `Err` is the line the popup shows.
+/// `refs/heads` or `refs/remotes`. `Err` is the line the popup shows, a git past its limit
+/// included (#2367).
 pub fn parse(dir: &str, line: &[u8]) -> Result<Action, String> {
     let owned = String::from_utf8_lossy(line);
     let line: &str = &owned;
@@ -217,10 +226,11 @@ pub fn parse(dir: &str, line: &[u8]) -> Result<Action, String> {
         "create" => "",
         _ => return Err(format!("cockpit: unexpected action: {line}")),
     };
-    if line.contains('\n') || !branches::valid_name(dir, arg) {
+    let said = |e: String| format!("cockpit: {e}");
+    if line.contains('\n') || !branches::valid_name(dir, arg).map_err(said)? {
         return Err(format!("cockpit: not a branch name: {arg}"));
     }
-    if !ns.is_empty() && !branches::has_ref(dir, &format!("refs/{ns}/{arg}")) {
+    if !ns.is_empty() && !branches::has_ref(dir, &format!("refs/{ns}/{arg}")).map_err(said)? {
         return Err(format!("cockpit: no such branch: {arg}"));
     }
     let arg = arg.to_string();
@@ -339,7 +349,7 @@ pub fn owner_of<'a>(dir: &str, trees: &'a [String]) -> Option<&'a str> {
 /// new window needs one tmux can enter ([`folder_fault`], #1796). `Err` is the line the popup
 /// shows.
 pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
-    let trees = branches::worktree_paths(dir);
+    let trees = branches::worktree_paths(dir).map_err(|e| format!("cockpit: {e}"))?;
     if !trees.iter().any(|w| w == path) {
         return Err(format!("cockpit: not a worktree of this repository: {path}"));
     }
@@ -458,8 +468,8 @@ pub fn header(dir: &str, bs: &[Branch], g: &Glyphs) -> String {
 }
 
 /// Exit 0 with nothing on stdout once an action ran (git's own line goes to stderr), 1
-/// for esc, 2 for a bad argument, no repository or no terminal. A failed action is a
-/// note, and the picker stays.
+/// for esc, 2 for a bad argument, no repository, a git past its limit before the picker opens
+/// (#2367) or no terminal. A failed action is a note, and the picker stays.
 pub fn main(args: &[String]) -> i32 {
     let dir = match parse_args(args) {
         Ok(d) => d,
@@ -468,16 +478,23 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if !branches::is_repo(&dir) {
-        crate::out::err_line(format_args!("cockpit-tui: branch: not a git repository: {dir}"));
-        return 2;
-    }
+    let listed = branches::is_repo(&dir).and_then(|repo| repo.then(|| branches::list(&dir)).transpose());
+    let bs = match listed {
+        Ok(Some(bs)) => bs,
+        Ok(None) => {
+            crate::out::err_line(format_args!("cockpit-tui: branch: not a git repository: {dir}"));
+            return 2;
+        }
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui: branch: {e}"));
+            return 2;
+        }
+    };
     let mut term = match pick::open_screen("branch") {
         Ok(t) => t,
         Err(rc) => return rc,
     };
     let th = Theme::load();
-    let bs = branches::list(&dir);
     let head = header(&dir, &bs, &th.g);
     let (tx, rx) = worker(dir.clone(), bs.clone());
     let mut ui = Ui::new(&dir, bs, &head, &th.g, Some(tx));
