@@ -188,7 +188,6 @@ if [ -n "$queued" ]; then
         fi
     fi
 fi
-
 if [ -n "$review" ]; then
     # The sibling hook just wrote `done`, but additionalContext starts another turn: running, as a
     # request for the pane (#2112). Muted: stdout is the JSON channel from here on. stdin from

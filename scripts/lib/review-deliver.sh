@@ -204,12 +204,14 @@ deliver() {
         "$paste_arm" "$queue_arm"
 
     # What the arms left, read in one tmux call so the buffers and the option are one moment's:
-    # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails refuses as
-    # one that cannot tell, and leaves the buffers and the option as they are: the review may be
-    # queued.
+    # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails, as when the
+    # pane is gone and if-shell ran no arm, refuses as one that cannot tell. It deletes the staged
+    # buffers, which are never a queued review, and leaves the pane's buffer and the option as they
+    # are: the review may be queued.
     local seen opt failed='' b
     if ! seen=$(tmux list-buffers -F 'b:#{buffer_name}' \; \
         display-message -p -t "$pane" 'o:#{@cockpit_review_queued}' 2>/dev/null); then
+        for b in "$bufname" ${qbuf:+"$qbuf"}; do tmux delete-buffer -b "$b" 2>/dev/null; done
         dmsg "cockpit: tmux did not answer whether it pasted or queued the review for $where, so it cannot be checked, refusing to deliver$(
             keep_hint "$pane" "$store")" 2>/dev/null
         return 1
@@ -238,5 +240,4 @@ deliver() {
     if [ "$opt" = "$queued" ]; then dmsg -d 0 "$notice_queue" 2>/dev/null
     else dmsg -d 0 "$notice_paste" 2>/dev/null; fi
     return 0
-
 }
