@@ -129,9 +129,10 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// calls it plans on the pane's options, each an argv, whether it asks the board's wake, the
 /// state it writes on the hook's pane, which the dispatcher sends as one guarded call after the
 /// pane writes, in their one tmux call, or in a call of its own after that one for a state sent
-/// alone ([`crate::panestate::send_with`], [`crate::panestate::alone`], #2112), and what it says
-/// with its pane writes, which the verb fails with once they are made (#2112). What it says rides
-/// with its pane writes: dropped with them, it is not said.
+/// alone ([`crate::panestate::send_with`], [`crate::panestate::alone`], #2112), and what it says,
+/// which the verb fails with once the writes are made (#2112). What it says is kept
+/// under a grant of the pane's options, with pane writes planned or none, and is not said under a
+/// grant that holds none or when observed.
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
