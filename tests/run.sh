@@ -9920,6 +9920,29 @@ unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
 
+echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
+# cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (execve(2)), so the kernel
+# reaps every child it starts and each wait fails with ECHILD (waitpid(2)). That failure is said
+# as one, never as a call that ran out of time. A python3 parent sets SIGCHLD to SIG_IGN and
+# execs the board. layout plan's tmux is true, which exits at once: its wait fails, so the
+# refusal names it. diffstat on a clean repo has git's wait fail: it says so and exits 1, never
+# "timed out" (exit 3).
+WFD=$(mktmpd)
+wf_ign() { env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" "$@" python3 -I -c \
+    'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])' \
+    "$COCKPIT_TUI_BIN" "${WF_ARGS[@]}" 2>&1; echo "rc=$?"; }
+WF_ARGS=(layout plan latest)
+wf_out=$(wf_ign COCKPIT_TMUX="$(command -v true)")
+is "#2459: a tmux whose wait fails is named so, not as a tmux that did not answer" \
+   "1|0" "$(printf '%s\n' "$wf_out" | grep -c 'tmux is not reachable: tmux could not be waited for: ')|$(printf '%s\n' "$wf_out" | grep -c 'did not answer')"
+git init -q "$WFD/repo" && git -C "$WFD/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m first
+WF_ARGS=(diffstat "$WFD/repo")
+wf_out=$(wf_ign)
+is "#2459: a git whose wait fails says so and exits 1, not as one that timed out" \
+   "1|rc=1" "$(printf '%s\n' "$wf_out" | grep -c '^cockpit-tui: diffstat: git could not be waited for: ')|$(printf '%s\n' "$wf_out" | tail -n 1)"
+unset WFD WF_ARGS wf_out
+unset -f wf_ign
+
 echo "== layout: an unreachable tmux is told by its kind, not by its words (#2374) =="
 # layout plan's first read asks whether a server runs. When no tmux ran, as for a blank
 # COCKPIT_TMUX, the refusal is "tmux is not reachable" alone. When a tmux ran and failed, its own
