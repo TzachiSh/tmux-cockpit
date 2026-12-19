@@ -9963,6 +9963,13 @@ cr_out=$(cr_gs parent gp)
 is "#2538: git.sh on a config read that leaves no rc runs no filter and refuses" \
    "absent|git.sh: refusing: git config could not read the filter drivers (rc none)|rc=1" \
    "$([ -e "$CRD/gp.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# A dir that does not exist holds no config to plant a driver, and git fails on it before it
+# reads one: no flags and no refusal, and the caller's git says why.
+is "#2538: git-flags --filters on a dir that does not exist gives no flags and no refusal" "rc=0" \
+   "$("$COCKPIT_TUI_BIN" git-flags --filters "$CRD/missing" 2>&1; echo "rc=$?")"
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/missing" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh on a dir that does not exist refuses nothing, and git says why" "0|rc=128" \
+   "$(printf '%s\n' "$cr_out" | grep -c 'git.sh: refusing')|$(printf '%s\n' "$cr_out" | tail -n 1)"
 unset CRD cr_out
 unset -f cr_repo cr_gs
 
