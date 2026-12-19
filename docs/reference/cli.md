@@ -50,7 +50,8 @@ plugin loads a binary that meets `TUI_MIN`, it asks `hook --abi` (`hook_abi_ok`)
 On any other answer it shows `TUI_ABI_MSG`, "cockpit-tui is not on the plugin's
 hook ABI N: run make tui", and `install.sh --check` fails its cockpit-tui row with
 that message as the fix. Unpinned, tui-fetch keeps such a binary, so the fix is a
-build from the tree.
+build from the tree. On ABI 9, a hook verb may print one line of Claude Code's hook
+JSON on stdout, which `hook_run` hands on for `sub-reconcile` alone.
 
 `tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin
 refuses, the reason and then the fix. The fix is `TUI_FIX`, "run make tui, or
