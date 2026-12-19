@@ -369,15 +369,11 @@ pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
         return Err(format!("cockpit: {path} can't be entered"));
     }
     // new-window -t takes a window, not a pane: beside the one the popup came from
-    let is_win = |w: &str| {
-        w.strip_prefix('@')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
     let win = from
         .pane
         .as_deref()
         .and_then(|p| data::tmux(&["display-message", "-p", "-t", p, "#{window_id}"]));
-    let win = win.map(|w| w.trim_end().to_string()).filter(|w| is_win(w));
+    let win = win.map(|w| w.trim_end().to_string()).filter(|w| crate::board::is_window_id(w));
     let at = fesc(path);
     let mut args = vec!["new-window"];
     if let Some(w) = &win {

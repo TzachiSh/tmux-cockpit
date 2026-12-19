@@ -89,12 +89,14 @@ pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
 
 /// #1815: what can log claude in from the caller's environment rather than from a config folder:
 /// an API key or token, a refresh token `claude auth login` exchanges, a cloud provider, a Console
-/// profile (<https://code.claude.com/docs/en/authentication>,
-/// <https://code.claude.com/docs/en/env-vars>). [`auth_status`] runs with none of them, so its
-/// answer is the folder's own. Each claude [`run_under`] starts runs with none of them too
-/// (#1958), as one set in tmux's environment would outrank the folder's login while the tile names
-/// the folder's account.
-const LOGIN_ENV: [&str; 11] = [
+/// profile, or a Workload Identity Federation rule and organization
+/// (<https://code.claude.com/docs/en/authentication>,
+/// <https://code.claude.com/docs/en/env-vars>). The authentication page ranks that pair, both set,
+/// above a `/login`, as it does the profile, so each half is here. [`auth_status`] runs with none
+/// of them, so its answer is the folder's own. Each claude [`run_under`] starts runs with none of
+/// them too (#1958), as one set in tmux's environment would outrank the folder's login while the
+/// tile names the folder's account.
+const LOGIN_ENV: [&str; 13] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -106,6 +108,8 @@ const LOGIN_ENV: [&str; 11] = [
     "CLAUDE_CODE_USE_ANTHROPIC_AWS",
     "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
     "ANTHROPIC_PROFILE",
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "ANTHROPIC_ORGANIZATION_ID",
 ];
 
 /// #1958: the words [`run_under`] puts after `env`, `-u` and each of [`LOGIN_ENV`], for the tests
@@ -114,7 +118,8 @@ const LOGIN_ENV: [&str; 11] = [
 pub(crate) const STRIPPED: &str = "-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \
     -u CLAUDE_CODE_OAUTH_REFRESH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
     -u CLAUDE_CODE_USE_FOUNDRY -u CLAUDE_CODE_USE_MANTLE -u CLAUDE_CODE_USE_ANTHROPIC_AWS \
-    -u CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD -u ANTHROPIC_PROFILE";
+    -u CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD -u ANTHROPIC_PROFILE -u ANTHROPIC_FEDERATION_RULE_ID \
+    -u ANTHROPIC_ORGANIZATION_ID";
 
 /// #1815: how long `accounts login` waits for [`auth_status`]'s answer.
 pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -851,6 +856,8 @@ mod tests {
             [
                 gone("ANTHROPIC_API_KEY"),
                 gone("ANTHROPIC_AUTH_TOKEN"),
+                gone("ANTHROPIC_FEDERATION_RULE_ID"),
+                gone("ANTHROPIC_ORGANIZATION_ID"),
                 gone("ANTHROPIC_PROFILE"),
                 gone("CLAUDE_CODE_OAUTH_REFRESH_TOKEN"),
                 gone("CLAUDE_CODE_OAUTH_TOKEN"),
