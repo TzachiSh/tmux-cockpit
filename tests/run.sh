@@ -33414,6 +33414,16 @@ tpw="cockpit: @cockpit_popup_width is 5%5 and @cockpit_popup_height is %, not N 
 tpw+=" popup keeps its own size"
 is "#2551: both options refused are said in one line, as a second would replace the first" \
     "-w 140 -h 14|$tpw|-c /dev/pts/9 -l $tpw" "$(tpshape '7|3||5%5|%|')"
+# #2565: tmux 3.8 opens no popup under 3 cells, and says nothing and exits 0 (popup.c:585), so tm
+# says it before it asks, and calls no display-popup.
+for tpc in "width;2;7|3||2||;2 by 14" "height;2;7|3|||2|;140 by 2"; do
+    IFS=';' read -r tpo tpv tpa tps <<< "$tpc"
+    tpw="cockpit: tmux opens no popup under 3 cells, and this one would be $tps, so raise"
+    tpw+=" @cockpit_popup_width or @cockpit_popup_height"
+    is "#2565: a $tpo of $tpv is said, and no popup is asked for" "|$tpw|-c /dev/pts/9 -l $tpw" \
+        "$(tpshape "$tpa")"
+done
+is "#2565: a width of 3 opens a popup 3 wide" "-w 3 -h 14||" "$(tpshape '7|3||3||')"
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
