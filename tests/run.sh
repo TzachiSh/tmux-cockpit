@@ -5562,6 +5562,21 @@ mkdir "$TCD/own"
     </dev/null >/dev/null 2>&1 )
 is "with no TM_PANE and no pane of its own, the new session starts in tm's folder (#1885)" \
    "$TCD/own" "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
+# #2530: tm takes TM_PANE through lib/pane.sh's is_pane, ASCII digits alone. In en_US.UTF-8 a
+# regex [0-9] also matches ² (#842), so %² is no pane there either: tm takes no folder from it
+# and starts the session in its own, as with no TM_PANE.
+if tpsqloc=$(utf8_loc); then
+    mkdir "$TCD/sq"
+    ( cd "$TCD/sq" && env -u TMUX_PANE LOCPATH="$tpsqloc" LC_ALL=en_US.UTF-8 TM_PANE='%²' \
+        TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" "$DIR/scripts/tm" tmsq </dev/null >/dev/null 2>&1 )
+    is "#2530: en_US.UTF-8: a TM_PANE of % and a superscript 2 is no pane, tm starts in its folder" \
+       "$TCD/sq" \
+       "$("$TMUX_REAL" -L "$TC" display-message -p -t tmsq: '#{session_path}' 2>/dev/null)"
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset tpsqloc
 # #1795: a name and a folder that end in ;. tmux reads an argument that ends in ; as the end of
 # its command, so tm's -s cut new-session there and no session was made.
 mkdir "$TCD/semi;"
@@ -19983,7 +19998,7 @@ is "a lib edit runs every block that runs its sourcer (sourcer<lib missed) (#734
 # and no file naming pane.sh (#734).
 chg_set() { chg_pick "$1" | tr , '\n' | sort -u; }
 # A file reaches pane.sh by naming it, or by naming a lib that reaches it at any depth, as
-# changed.sh's lib_users follows names (#748): tmux-open-path only through workdir.sh (#1345).
+# changed.sh's lib_users follows names (#748).
 # The libs grow to a fixed point.
 chg_pat=(-e pane.sh) chg_was=()
 while [ "${chg_pat[*]}" != "${chg_was[*]}" ]; do
@@ -25255,6 +25270,7 @@ AKVARS='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN'
 AKVARS="$AKVARS|CLAUDE_CODE_OAUTH_REFRESH_TOKEN|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX"
 AKVARS="$AKVARS|CLAUDE_CODE_USE_FOUNDRY|CLAUDE_CODE_USE_MANTLE|CLAUDE_CODE_USE_ANTHROPIC_AWS"
 AKVARS="$AKVARS|CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD|ANTHROPIC_PROFILE"
+AKVARS="$AKVARS|ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID"
 "$TMUX_REAL" -L "$AK" set-environment -g AKVARS "$AKVARS" >/dev/null 2>&1
 for akv in ${AKVARS//|/ }; do
     "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
@@ -25387,6 +25403,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     akgots="$akgots|CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"
     is "the login and its auth status run without the Mantle, AWS or Google Cloud switch (#1817)" \
         "login:AKVARS status:AKVARS" "$(akgot "$akgots")"
+    akgotf='ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID'
+    is "the login and its auth status run without the federation pair (#1817)" \
+        "login:AKVARS status:AKVARS" "$(akgot "$akgotf")"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
@@ -32521,6 +32540,19 @@ fi
 env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '7\0373\037\037\037')" \
     "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 'x;y' >/dev/null 2>&1
 is "a pane that is not a pane id opens no popup" "" "$(cat "$TP/log")"
+# #2530: the pane goes through lib/pane.sh's is_pane, ASCII digits alone. In en_US.UTF-8 a regex
+# [0-9] also matches ² (#842), so %² is no pane there either, as x;y is not above.
+if tploc=$(utf8_loc); then
+    : > "$TP/log"
+    env -u TMUX LOCPATH="$tploc" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
+        TP_ANSWER="$(printf '7\0373\037\037\037')" \
+        "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 '%²' >/dev/null 2>&1
+    is "#2530: en_US.UTF-8: a pane of % and a superscript 2 opens no popup" "" "$(cat "$TP/log")"
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset tploc
 
 echo "== tm --accounts: it takes no argument, and a board older than the picker is refused (#1724) =="
 # tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
@@ -36374,6 +36406,11 @@ if MVLOC=$(utf8_loc); then
                   cat "$MV/err")"
         done
     done
+    # #2530: the launcher takes the basket's pane through lib/pane.sh's is_pane, ASCII digits
+    # alone, so %² is no pane here either, as x and %1;x are not above
+    is "#2530: en_US.UTF-8: a pane of % and a superscript 2 reaches the viewer as none" \
+       "VIEWPANE []" \
+       "$(MVLC=$MVLOC VIEW_ENV=1 askrun '' --view '%²' "$MV/w/a.md" '' | grep VIEWPANE)"
 else
     bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
@@ -37315,6 +37352,25 @@ rm -f "$FB/basket.args"; fb off "add $FBK\n" 0 LC_ALL=C
 is "add refused for a C1 name under LC_ALL=C: nothing is added" "no" \
     "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
 rm -f "$FBC" "$FBB" "$FBK"
+# #2530: alt-a takes the pane through lib/pane.sh's is_pane, ASCII digits alone. In en_US.UTF-8
+# a regex [0-9] also matches ² (#842). --browse %² stops at pane_workdir before the browser
+# opens, so this row runs browse_act alone, after lib/fmt.sh and lib/pane.sh, as the script does.
+if fbloc=$(utf8_loc); then
+    rm -f "$FB/basket.args"
+    fbaddo=$(env LOCPATH="$fbloc" LC_ALL=en_US.UTF-8 COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" \
+        bash -c '. "$1/scripts/lib/fmt.sh" && . "$1/scripts/lib/pane.sh" || exit 9
+            eval "$(sed -n "/^browse_act() {/,/^}/p" "$1/scripts/tmux-open-path")"
+            note() { printf "%s\n" "$*"; }
+            pane=$2; browse_act "add $3"; echo "rc=$?"' _ "$DIR" '%²' "$FBD/sub/n.txt" 2>&1)
+    is "#2530: en_US.UTF-8: alt-a for a pane of % and a superscript 2 adds nothing" \
+       "cockpit: no pane to add the file for|rc=1|no" \
+       "$(printf '%s' "$fbaddo" | paste -sd'|')|$([ -e "$FB/basket.args" ] && echo yes || echo no)"
+    unset fbaddo
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset fbloc
 "$TMUX_REAL" -L "$FBS" set -gu @cockpit_md_view
 
 # names that are tmux formats: -n and -c expand #(), so term_edit escapes both
@@ -40837,6 +40893,20 @@ if CNLOC=$(utf8_loc); then
     done
 else
     bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+# #2530: is_pane spells its digits out too, so %² and %١ are no pane ids whatever the bash. The row
+# first proves the glob range widens with globasciiranges off, as version_cmd's does.
+if PNLOC=$(utf8_loc); then
+    for pnd in ² ١; do
+        is "#2530: with globasciiranges off in en_US.UTF-8, is_pane: %$pnd is no pane id" \
+           "no" "$(env LOCPATH="$PNLOC" LC_ALL=en_US.UTF-8 bash -c 'shopt -u globasciiranges
+                case $2 in [0-9]) ;; *) echo "the glob range does not widen"; exit ;; esac
+                . "$1"; if is_pane "%$2"; then echo yes; else echo no; fi' _ \
+                "$DIR/scripts/lib/pane.sh" "$pnd" 2>/dev/null)"
+    done
+else
+    bad "#2530: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
 
