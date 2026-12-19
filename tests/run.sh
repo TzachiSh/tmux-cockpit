@@ -26205,28 +26205,31 @@ is "with the board's tmux writes refused the token is kept, and the window says 
     "$alsta|$alstr|$(cat "$alstf" 2>/dev/null)|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zzexact)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_READONLY \; \
     delete-buffer -b zzexact >/dev/null 2>&1
-# A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t:9, a target that
-# names the pane of window 9, a decoy whose first lines scroll into its history. The clear is
-# refused and said, and the decoy keeps its history. setup-token ends 1, so no paste is asked.
+# A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
+# name, which -t would take as that session's active pane: the add's own window, as tmux makes a
+# new window the current one. The clear is refused and said, and the window keeps the lines it
+# printed before it. setup-token ends 1, so no paste is asked.
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 : > "$alsd/out.stfail"
-"$TMUX_REAL" -L "$ALS" new-window -d -t t:9 'seq -f zzdecoy%g 60; exec sleep 600' \; \
-    set -g @cockpit_tui_cmd "env TMUX_PANE=t:9 $(tq "$COCKPIT_TUI_BIN")" >/dev/null 2>&1
-until_cap "$ALS" t:9 '*zzdecoy60*'
+"$TMUX_REAL" -L "$ALS" set -g @cockpit_tui_cmd "env TMUX_PANE=t $(tq "$COCKPIT_TUI_BIN")" \
+    >/dev/null 2>&1
 als_add
 als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
 until_cap "$ALS" t:1 '*Enter closes this window*'
 case $(als_text) in
-    *"the setup-token's screen could not be cleared: TMUX_PANE \"t:9\" is no pane id; close this window to drop it"*)
+    *"the setup-token's screen could not be cleared: TMUX_PANE \"t\" is no pane id; close this window to drop it"*)
         alstc=said ;;
     *) alstc=unsaid ;;
 esac
-is "a TMUX_PANE that is no pane id is refused for the clear and said, and the pane it names keeps its history (#1817)" \
-    "said|1" \
-    "$alstc|$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:9 2>/dev/null | grep -c -x zzdecoy1)"
-"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; kill-window -t t:9 \; \
-    set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" >/dev/null 2>&1
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *"account 2 is logged in as alex@example.com"*) alstc="$alstc|kept" ;;
+    *) alstc="$alstc|cleared" ;;
+esac
+is "a TMUX_PANE that names a session, not a pane, is refused for the clear and said, and the window keeps its lines (#1817)" \
+    "said|kept" "$alstc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" \
+    >/dev/null 2>&1
 rm -f "$alsd/out.stfail"
 # Ctrl-C at the offer: the read the offer waits in ends, no setup-token runs, and the window says so
 # and goes on to its Enter prompt.
