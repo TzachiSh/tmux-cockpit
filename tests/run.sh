@@ -25875,6 +25875,8 @@ als_said() {
         *"no setup-token kept; run cockpit-tui accounts token 2 later to keep one"*) echo said ;;
     esac
 }
+# Each row after the first three starts with the account's folder and the XDG folder gone, so a
+# token file an earlier row wrote cannot pass or fail it.
 als_nofile() { [ -e "$alstf" ] || echo "no file"; }
 "$TMUX_REAL" -L "$ALS" set-environment -g XDG_CONFIG_HOME "$alsd/xdg" \; \
     set-environment -g ANTHROPIC_API_KEY not-a-token \; set-buffer -b zzexact "$alstv" \; \
@@ -25919,7 +25921,7 @@ until_cap "$ALS" t:1 '*Enter closes this window*'
 is "Enter at the setup-token offer skips it: no setup-token run, no file, and the later line (#1817)" \
     "said|no run|no file" "$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
-rm -rf "$alsh/.claude-2"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
@@ -25930,7 +25932,7 @@ is "an empty paste keeps no setup-token and says how to keep one later (#1817)" 
     "said|no file" "$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # Two pastes that are not a setup-token: each refused, neither drawn, and nothing kept.
-rm -rf "$alsh/.claude-2"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
@@ -25949,7 +25951,7 @@ esac
 is "two pastes that are not a setup-token are each refused, neither drawn, and nothing kept (#1817)" \
     "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
-rm -rf "$alsh/.claude-2"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
 : > "$alsd/out.stfail"
 als_add
 als_offer
@@ -25965,7 +25967,7 @@ is "a setup-token that ends 1 asks for no paste and keeps nothing (#1817)" "said
 rm -f "$alsd/out.stfail"
 # Ctrl-C at the paste prompt: the read takes it as a byte, puts the terminal back and ends the
 # paste, so nothing is kept, and the window goes on to its Enter prompt.
-rm -rf "$alsh/.claude-2"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
@@ -25982,7 +25984,7 @@ is "Ctrl-C at the setup-token paste keeps nothing, says so, and the window reach
 # reads the /dev/null the handler put on stdin, and what was typed comes back as the line. It is not
 # kept, as the window is gone by then. The board still ends, and the folder stays. The half second
 # lets the read take the typed bytes, one at a time with ICANON off, before the signal.
-rm -rf "$alsh/.claude-2"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
