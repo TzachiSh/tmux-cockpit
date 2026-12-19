@@ -136,7 +136,7 @@ lib_fault() {
 # is no pane id (lib/pane.sh's is_pane, so %1x too): -t prefix-matches session names, and the hook
 # would take it for a call out of a pane (#2112, #2521). A sub verb, pre-tool, post-tool,
 # needs-input, error and notify ignore a second argument and keep the hook's own TMUX_PANE. Always
-# exit 0.
+# exit 0 (a Stop's line on stdout is read only at exit 0).
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error|notify)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
@@ -171,6 +171,10 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
         printf 'agent-state %s: %s, so %s\n' "$1" "$SCRUB_NO_STATE" "$lost" >&2
         exit 0
     }
+    # sub-reconcile's stdout is Claude Code's: hook_run hands on the one line of hook JSON a plugin
+    # plans (tui/src/hook/dispatch.rs), and nothing else in this arm writes stdout. The arm exits 0
+    # whatever hook_run returns, so Claude Code reads that line even when the verb failed after
+    # printing it (#2112).
     TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;

@@ -69,7 +69,10 @@ retired (`agent-state running`, `done` or `off` under any event, `wake` under Te
 load's hooks hint, with the fix `install.sh --hooks`, also for a file that holds only retired
 lines. The hint names a missing event first, and retired lines only when no event is missing.
 
-`hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout,
+`hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout, but
+`sub-reconcile`'s, which it hands on to agent-state's stdout and so to Claude Code: the one
+line of hook JSON a plugin plans, printed after the call's writes whatever they return, with
+agent-state exiting 0 so Claude Code reads it. No shipped plugin plans one yet. It
 reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, shown nowhere) and 1
 on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
 client as `tmux-cockpit: cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
