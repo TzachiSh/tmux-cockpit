@@ -245,7 +245,7 @@ fn caller(w: &dyn World, given: &str) -> Result<String, String> {
 /// verb, a sub verb or `session`, asks it too ([`crate::hook`], #2119, #2112).
 pub(crate) fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, String> {
     match (tmux, pane) {
-        (Some(t), Some(p)) if !t.is_empty() && crate::panel::is_pane(p) => Ok(p.to_string()),
+        (Some(t), Some(p)) if !t.is_empty() && crate::board::is_pane_id(p) => Ok(p.to_string()),
         _ => Err("not in a tmux pane: TMUX must be set and TMUX_PANE must be %N".into()),
     }
 }

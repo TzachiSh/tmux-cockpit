@@ -1048,7 +1048,7 @@ pub fn main(args: &[String]) -> i32 {
     s.can_ask = can_ask(std::env::var("COCKPIT_VIEW_ASK").ok().as_deref());
     s.back = std::env::var("COCKPIT_VIEW_BACK").as_deref() == Ok("1");
     // the pane whose basket `a` adds to, named by the launcher (#365 child 5)
-    let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::panel::is_pane(p));
+    let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::board::is_pane_id(p));
     s.can_add = pane.is_some();
     let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref(), &crate::backend::copy);
     if let Some(n) = line {

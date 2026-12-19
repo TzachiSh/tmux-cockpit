@@ -148,14 +148,14 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Com
 /// `go` is false it stops waiting, kills it with its group the same way, and says it was stopped
 /// ([`ended_while`](crate::panel::capture::ended_while), #1817).
 pub(crate) fn auth_said(c: std::process::Command, wait: std::time::Duration, go: impl Fn() -> bool) -> Result<bool, String> {
-    use crate::panel::capture::{ErrOut, bounded, ended_while};
+    use crate::panel::capture::{ErrOut, Unended, bounded, ended_while, unwaited};
     let run = format!("{} auth status", c.get_program().to_string_lossy());
     let g = bounded(c, ErrOut::Null).map_err(|e| format!("{run} could not run, {e}"))?;
-    let Some((st, out, _)) = ended_while(g, std::time::Instant::now() + wait, &go) else {
-        if !go() {
-            return Err(format!("{run} was stopped"));
-        }
-        return Err(format!("{run} gave no answer in {wait:?}"));
+    let (st, out, _) = match ended_while(g, std::time::Instant::now() + wait, &go) {
+        Ok(ran) => ran,
+        Err(Unended::WaitFailed(e)) => return Err(unwaited(&run, &e)),
+        Err(Unended::Late) if !go() => return Err(format!("{run} was stopped")),
+        Err(Unended::Late) => return Err(format!("{run} gave no answer in {wait:?}")),
     };
     match st.code() {
         Some(0) => Ok(true),
