@@ -109,9 +109,10 @@ pub fn is_sid(s: &str) -> bool {
 }
 
 /// The sessions in the order tmux listed them. A line that does not split into
-/// its fields is skipped, not guessed at.
+/// its fields is skipped, not guessed at. One whose session id breaks [`is_sid`] is dropped and
+/// counted, in one line for the read ([`super::skipped_rows`], #2544).
 pub fn parse(out: &str) -> Vec<Sess> {
-    let mut v: Vec<Sess> = vec![];
+    let (mut v, mut skipped): (Vec<Sess>, usize) = (vec![], 0);
     for l in out.lines() {
         let f: Vec<&str> = l.splitn(12, US).collect();
         let [id, att, last, widx, wact, _pane, agent, st, msg, since, wname, name] = f[..] else {
@@ -121,6 +122,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
             continue;
         };
         if !is_sid(id) {
+            skipped += 1;
             continue;
         }
         let at = match v.iter().position(|s| s.id == id) {
@@ -175,6 +177,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
             w.since = Some(w.since.map_or(t, |o| o.min(t)));
         }
     }
+    super::skipped_rows("sessions list-panes", skipped);
     v
 }
 
