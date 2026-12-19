@@ -41317,6 +41317,88 @@ else
     bad "#2530: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
+# #2536: is_session and is_window spell their digits out as is_pane does, so $12 and @12 are ids
+# and $², $١, @² and @١ are not, whatever the bash. The ASCII id is asked first: a missing function
+# answers no to every value. The row first proves the glob range widens with globasciiranges off.
+if TIDLOC=$(utf8_loc); then
+    for tid_f in 'is_session;$' 'is_window;@'; do
+        tid_n=${tid_f%;*} tid_s=${tid_f#*;}
+        is "#2536: with globasciiranges off in en_US.UTF-8, $tid_n: ${tid_s}12 is an id, ${tid_s}² and ${tid_s}١ are not" \
+           "yes no no" "$(env LOCPATH="$TIDLOC" LC_ALL=en_US.UTF-8 bash -c 'shopt -u globasciiranges
+                case ² in [0-9]) ;; *) echo "the glob range does not widen"; exit ;; esac
+                . "$1"; o=
+                for v in "${3}12" "${3}²" "${3}١"; do
+                    if "$2" "$v"; then o="$o yes"; else o="$o no"; fi
+                done
+                echo "${o# }"' _ "$DIR/scripts/lib/pane.sh" "$tid_n" "$tid_s" 2>/dev/null)"
+    done
+else
+    bad "#2536: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset TIDLOC tid_f tid_n tid_s
+
+echo "== tmux-rename: each kind of id is checked by its own rule in lib/pane.sh (#2536) =="
+# tmux-rename takes a session id by is_session, a window id by is_window and a pane id by is_pane,
+# whose digits are spelled out. Its old glob [0-9] was a range: with globasciiranges off in
+# en_US.UTF-8, as in bash before 5, it took ², so $², @² and %² went on to tmux as ids. Each is
+# now refused with the usage on stderr and exit 2, once the staged name is taken. bash +O
+# globasciiranges runs the script as bash 4 does, and each such row first proves the glob range
+# widens there (#830). An id tmux made is still renamed, kind by kind, which keeps a swapped rule
+# out. Each kind has its own private server, and each row stages its own name before it runs.
+# A copy of scripts/ without lib/pane.sh: the script's own load fails first, bash names the file
+# on stderr, and the script exits 1 before any tmux call.
+RNC=$(mktmpd); cp -R "$DIR/scripts" "$RNC/"; rm "$RNC/scripts/lib/pane.sh"
+rn_err=$(cd "$RNC" && env TMUX="$RNC/none,0,0" bash "$RNC/scripts/tmux-rename" session '$0' \
+    2>&1 >/dev/null)
+rn_rc=$?
+is "#2536: tmux-rename without lib/pane.sh names the file on stderr and exits 1" "1|1" \
+    "$rn_rc|$(case $rn_err in *'/lib/pane.sh: '*) echo 1 ;; *) echo 0 ;; esac)"
+rm -rf "$RNC"
+if need_tmux "tmux-rename ids"; then :
+elif ! RNLOC=$(utf8_loc); then
+    bad "#2536: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+else
+RND=$(mktmpd)
+rn_run() {                    # <server> <kind> <id> <name>: stages <name> on <server>, then runs
+    local sp=""               # tmux-rename there as bash 4 does. Sets RN_RC and RN_ERR, its stderr.
+    "$TMUX_REAL" -L "$1" set -g @cockpit_rename_to "$4" >/dev/null 2>&1
+    sock_path "$1" sp
+    RN_ERR=$(cd "$RND" && env TMUX="$sp,0,0" LOCPATH="$RNLOC" LC_ALL=en_US.UTF-8 \
+        bash +O globasciiranges "$DIR/scripts/tmux-rename" "$2" "$3" 2>&1 >/dev/null)
+    RN_RC=$?
+}
+for rn_k in session window pane; do
+    RN="cockpit-rn-$rn_k-$$"; SOCKS="$SOCKS $RN"
+    "$TMUX_REAL" -L "$RN" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$RND" \
+        'exec sleep 300' >/dev/null 2>&1
+    rn_id=$("$TMUX_REAL" -L "$RN" display-message -p -t t: "#{${rn_k}_id}")
+    rn_run "$RN" "$rn_k" "$rn_id" "rn2536$rn_k"
+    case $rn_k in
+        pane) rn_now=$("$TMUX_REAL" -L "$RN" show-option -pqv -t "$rn_id" @cockpit_role) ;;
+        *) rn_now=$("$TMUX_REAL" -L "$RN" display-message -p -t "$rn_id" "#{${rn_k}_name}") ;;
+    esac
+    is "#2536: tmux-rename $rn_k takes the $rn_k's own id and renames it to the staged name" \
+        "0|rn2536$rn_k|" \
+        "$RN_RC|$rn_now|$("$TMUX_REAL" -L "$RN" show-option -gqv @cockpit_rename_to)"
+    rn_bad="${rn_id:0:1}²"
+    rn_t="#2536: with globasciiranges off in en_US.UTF-8, tmux-rename $rn_k $rn_bad says the usage"
+    rn_t="$rn_t and exits 2, the staged name taken"
+    if [ "$(env LOCPATH="$RNLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+            'case $1 in [0-9]) echo widens ;; esac' _ ²)" != widens ]; then
+        bad "$rn_t" "the glob range widens" "it does not"
+    else
+        rn_run "$RN" "$rn_k" "$rn_bad" "rn2536$rn_k-bad"
+        is "$rn_t" "2|usage|" "$RN_RC|$(case $RN_ERR in 'usage: tmux-rename '*) echo usage ;;
+            *) echo none ;; esac)|$("$TMUX_REAL" -L "$RN" show-option -gqv @cockpit_rename_to)"
+    fi
+    "$TMUX_REAL" -L "$RN" kill-server >/dev/null 2>&1
+done
+rm -rf "$RND"
+unset -f rn_run
+fi
+unset RNC RND RNLOC RN RN_RC RN_ERR rn_err rn_rc rn_k rn_id rn_now rn_bad rn_t
 
 echo "== polls_on: a poller gone in mid-walk is not counted, and nothing reaches stderr (#1137) =="
 # A redirect applies left to right: with 2>/dev/null after `< file`, a pid gone between the

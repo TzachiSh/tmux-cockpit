@@ -17,6 +17,8 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
 . "$d/lib/fmt.sh" || exit 1
+# shellcheck source=lib/pane.sh
+. "$d/lib/pane.sh" || exit 1
 # shellcheck source=lib/label.sh
 . "$d/lib/label.sh" || exit 1
 
@@ -24,15 +26,14 @@ case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 name=$(tmux show-option -gqv @cockpit_rename_to 2>/dev/null)
 tmux set-option -gu @cockpit_rename_to 2>/dev/null
 kind=${1:-} id=${2:-}
-case "$kind:$id" in
-    session:\$*) n=${id#\$} ;;
-    window:@*)   n=${id#@} ;;
-    pane:%*)     n=${id#%} ;;
-    *) n=x ;;
-esac
-case "$n" in ''|*[!0-9]*)
-    printf 'usage: tmux-rename session <$id> | window <@id> | pane <%%id>\n' >&2; exit 2 ;;
-esac
+case $kind in
+    session) is_session "$id" ;;
+    window) is_window "$id" ;;
+    pane) is_pane "$id" ;;
+    *) false ;;
+esac || {
+    printf 'usage: tmux-rename session <$id> | window <@id> | pane <%%id>\n' >&2; exit 2
+}
 
 # A pane's name (#1408), set on purpose and found again by cockpit-tui pane <name>. It goes on
 # the pane alone (-p): a window's value would show on every pane of it in a format. tmux reads
