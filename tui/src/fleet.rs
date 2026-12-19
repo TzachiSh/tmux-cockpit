@@ -869,7 +869,7 @@ static LOGIN_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// #1817: a Ctrl-C came once the login was over: [`added_steps`] stops its wait for claude's
 /// answer and removes the folder as a login that did not finish, and the setup-token offer
-/// ([`offer_answer`]) ends with no setup-token.
+/// ([`setup_token`]) ends with no setup-token.
 static CTRL_C_AFTER_LOGIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// #1817: an fd open on /dev/null, read and write, that [`accounts_login`] opens before the login
@@ -1117,9 +1117,12 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
 /// exit 0 asks for no paste. Once it ran, the token it drew goes from the screen and the window's
 /// tmux history ([`clear_window`]), and so does each tmux buffer that holds exactly the kept token
 /// ([`drop_token_buffers`]). None of this fails the window: its lines are fixed words, none holds
-/// a byte of the paste, and the token goes to its file alone. Ctrl-C at the offer ends it with no
-/// setup-token run. After a SIGHUP stdin is /dev/null, so the offer reads no `y`, and a paste read
-/// as the window closed writes nothing.
+/// a byte of the paste, and the token goes to its file alone. The offer's answer is read as the
+/// paste is, with echo off ([`secret_line`](crate::backend::secret_line)), so nothing typed there
+/// is drawn, and to the end of its line, so no tail of it is left for the Enter read. Ctrl-C there,
+/// or during the steps before it, ends it with no setup-token run, and a read that fails is said.
+/// A `y` counts only while the window is there ([`HUNG_UP`]): after a SIGHUP the read returns what
+/// was typed, and a paste read as the window closed writes nothing.
 fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
     let later = || {
@@ -1130,16 +1133,30 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     crate::out::print(format_args!(
         "Keep a setup-token for account {name}, for a switch through the account mod? y to start, Enter to skip: "
     ));
-    let Some(answer) = offer_answer() else {
-        // the prompt's line had no newline, and Ctrl-C ended no line
-        crate::out::line("");
-        crate::out::line("the setup-token offer was stopped by Ctrl-C");
-        later();
-        return;
+    // A Ctrl-C during the steps before it, the hooks or the trust copy, stops the offer too.
+    let answer = if CTRL_C_AFTER_LOGIN.load(SeqCst) {
+        Err(crate::backend::INTERRUPTED.to_string())
+    } else {
+        crate::backend::secret_line(libc::STDIN_FILENO, OFFER_CAP)
     };
-    if String::from_utf8_lossy(&answer).trim() != "y" {
-        later();
-        return;
+    // Enter was not echoed, so this ends the prompt's line.
+    crate::out::line("");
+    match answer {
+        Err(why) if why == crate::backend::INTERRUPTED => {
+            crate::out::line("the setup-token offer was stopped by Ctrl-C");
+            later();
+            return;
+        }
+        Err(why) => {
+            crate::out::line(format_args!("the setup-token offer could not be read: {why}"));
+            later();
+            return;
+        }
+        Ok(a) if String::from_utf8_lossy(&a).trim() == "y" && !HUNG_UP.load(SeqCst) => {}
+        Ok(_) => {
+            later();
+            return;
+        }
     }
     let who = email.map_or_else(|| format!("account {name}'s login"), str::to_string);
     crate::out::line(format_args!(
@@ -1170,26 +1187,10 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     }
 }
 
-/// #1817: the answer to the setup-token offer: what one read of stdin gave, or `None` for a Ctrl-C
-/// after the login ([`CTRL_C_AFTER_LOGIN`]), before or during the wait. The read is read(2)'s, as
-/// std's `read_line` retries a read a signal interrupted and so would wait on past the key. End of
-/// input, after a SIGHUP too, and an error give an empty answer, which is no `y`.
-fn offer_answer() -> Option<Vec<u8>> {
-    use std::sync::atomic::Ordering::SeqCst;
-    let mut buf = [0u8; 64];
-    loop {
-        if CTRL_C_AFTER_LOGIN.load(SeqCst) {
-            return None;
-        }
-        // SAFETY: read writes at most buf.len() bytes into buf.
-        let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
-        match usize::try_from(n) {
-            Ok(n) => return Some(buf[..n].to_vec()),
-            Err(_) if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return Some(vec![]),
-        }
-    }
-}
+/// #1817: the cap the setup-token offer gives [`secret_line`](crate::backend::secret_line), which
+/// keeps cap + 1 bytes of a longer line and reads the rest of it and drops it, so none is left for
+/// the window's Enter read.
+const OFFER_CAP: usize = 64;
 
 /// #1817: how a child ended, in a line's words: its exit code, or the signal that ended it.
 fn end_of(st: std::process::ExitStatus) -> String {
