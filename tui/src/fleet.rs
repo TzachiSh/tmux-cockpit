@@ -860,7 +860,7 @@ static HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// #1817: the pid of the window's claude child, its login or its setup-token, while it is
 /// unreaped, which [`on_login_signal`] kills at a SIGHUP; 0 while none runs and from just before
 /// its reap on ([`claude_child`]).
-static LOGIN_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static CHILD_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 /// #1817: the login is over, its child reaped or never started. The two phases of a Ctrl-C:
 /// before this, it is claude's, and ends the login; from this on, it is the user stopping the add,
@@ -868,7 +868,8 @@ static LOGIN_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::n
 static LOGIN_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// #1817: a Ctrl-C came once the login was over: [`added_steps`] stops its wait for claude's
-/// answer and removes the folder as a login that did not finish.
+/// answer and removes the folder as a login that did not finish, and the setup-token offer
+/// ([`offer_answer`]) ends with no setup-token.
 static CTRL_C_AFTER_LOGIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// #1817: an fd open on /dev/null, read and write, that [`accounts_login`] opens before the login
@@ -878,8 +879,8 @@ static NULL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new
 
 /// #1817: [`accounts_login`]'s handler for SIGINT and SIGHUP. A handler and not SIG_IGN: exec
 /// puts a caught signal back to its default in claude, where an ignored one would stay ignored and
-/// Ctrl-C would not reach claude's own handling. A SIGHUP sets [`HUNG_UP`] and kills the login
-/// child with SIGKILL: with no terminal left claude cannot go on, and a SIGTERM it handled slowly
+/// Ctrl-C would not reach claude's own handling. A SIGHUP sets [`HUNG_UP`] and kills the claude
+/// child, the login or the setup-token ([`CHILD_PID`]), with SIGKILL: with no terminal left claude cannot go on, and a SIGTERM it handled slowly
 /// or not at all would keep this process waiting with the folder there, the bug this ends. Its
 /// steps then ask claude itself whether the folder is logged in. A SIGHUP also puts [`NULL_FD`] on
 /// stdin, stdout and stderr, so a line the steps print later, whenever the window closed, goes to
@@ -898,10 +899,11 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
                 unsafe { libc::dup2(null, fd) };
             }
         }
-        let pid = LOGIN_PID.load(SeqCst);
+        let pid = CHILD_PID.load(SeqCst);
         if pid > 0 {
-            // SAFETY: kill takes plain integers and touches no memory. pid is the login child,
-            // unreaped, as login clears it before the reap, so the number is still the child's.
+            // SAFETY: kill takes plain integers and touches no memory. pid is the claude child, the
+            // login or the setup-token, unreaped, as claude_child clears it before the reap, so the
+            // number is still the child's.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
     } else if sig == libc::SIGINT && LOGIN_OVER.load(SeqCst) {
@@ -944,7 +946,7 @@ fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
 
 /// #1817: `claude <verb>` under `dir` by [`run_under`](crate::data::accounts::run_under)'s
 /// words, through `/bin/sh`, which execs it, and a wait for it to end: the window's login, and its
-/// setup-token ([`setup_token`]). Its pid goes in [`LOGIN_PID`], so a SIGHUP, the window gone,
+/// setup-token ([`setup_token`]). Its pid goes in [`CHILD_PID`], so a SIGHUP, the window gone,
 /// kills it from the handler. A SIGHUP that came before the pid was stored is caught by the check
 /// just after the store. The wait is waitid's, which leaves the child unreaped, so the pid stays the
 /// child's while the handler can read it; std's wait reaps it once it has ended and the pid is
@@ -957,7 +959,7 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
         .arg(format!("exec {run} {verb}"))
         .spawn()
         .map_err(|e| format!("{what} could not start: {e}"))?;
-    LOGIN_PID.store(child.id() as libc::pid_t, SeqCst);
+    CHILD_PID.store(child.id() as libc::pid_t, SeqCst);
     if HUNG_UP.load(SeqCst) {
         let _ = child.kill(); // the hangup came before the store
     }
@@ -975,7 +977,7 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
     // Cleared before the reap, never after: the ended child is a zombie until std's wait reaps it,
     // so its pid cannot go to another process, and a kill from the handler reaches only it. Once
     // reaped, the number is free, and a handler that still read it would signal a stranger.
-    LOGIN_PID.store(0, SeqCst);
+    CHILD_PID.store(0, SeqCst);
     child.wait().map_err(|e| format!("{what}'s end cannot be read: {e}"))
 }
 
@@ -1115,8 +1117,9 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
 /// exit 0 asks for no paste. Once it ran, the token it drew goes from the screen and the window's
 /// tmux history ([`clear_window`]), and so does each tmux buffer that holds exactly the kept token
 /// ([`drop_token_buffers`]). None of this fails the window: its lines are fixed words, none holds
-/// a byte of the paste, and the token goes to its file alone. After a SIGHUP stdin is /dev/null, so
-/// the offer reads no `y`, and a paste read as the window closed writes nothing.
+/// a byte of the paste, and the token goes to its file alone. Ctrl-C at the offer ends it with no
+/// setup-token run. After a SIGHUP stdin is /dev/null, so the offer reads no `y`, and a paste read
+/// as the window closed writes nothing.
 fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
     let later = || {
@@ -1127,9 +1130,14 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     crate::out::print(format_args!(
         "Keep a setup-token for account {name}, for a switch through the account mod? y to start, Enter to skip: "
     ));
-    let mut answer = String::new();
-    let _ = std::io::stdin().read_line(&mut answer); // end of input, or an error, is no y
-    if answer.trim() != "y" {
+    let Some(answer) = offer_answer() else {
+        // the prompt's line had no newline, and Ctrl-C ended no line
+        crate::out::line("");
+        crate::out::line("the setup-token offer was stopped by Ctrl-C");
+        later();
+        return;
+    };
+    if String::from_utf8_lossy(&answer).trim() != "y" {
         later();
         return;
     }
@@ -1161,6 +1169,27 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     }
     if !kept {
         later();
+    }
+}
+
+/// #1817: the answer to the setup-token offer: what one read of stdin gave, or `None` for a Ctrl-C
+/// after the login ([`CTRL_C_AFTER_LOGIN`]), before or during the wait. The read is read(2)'s, as
+/// std's `read_line` retries a read a signal interrupted and so would wait on past the key. End of
+/// input, after a SIGHUP too, and an error give an empty answer, which is no `y`.
+fn offer_answer() -> Option<Vec<u8>> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut buf = [0u8; 64];
+    loop {
+        if CTRL_C_AFTER_LOGIN.load(SeqCst) {
+            return None;
+        }
+        // SAFETY: read writes at most buf.len() bytes into buf.
+        let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
+        match usize::try_from(n) {
+            Ok(n) => return Some(buf[..n].to_vec()),
+            Err(_) if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Some(vec![]),
+        }
     }
 }
 
