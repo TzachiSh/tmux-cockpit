@@ -2928,6 +2928,29 @@ is "#2112: notify whose board has no notify verb says the hook ABI's fix, and wr
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook notify exited 3; $lq_abi|running" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lq_no=""; unset lq_abi
+# The hook refuses a TMUX_PANE that is no pane id with each control character of the value, a
+# newline too, a space (env::read), on the real board, and hook_run shows that one line on the
+# client, whole. The verb writes nothing in its state folder. account-auto's pane_refusal does the
+# same for its pane argument.
+lqp() {                       # <TMUX_PANE>: sub-start on the checkout and its board, its exit status
+    : > "$LQLOG"
+    printf '%s\n' '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' |
+        PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$LQD/pw" \
+        "$DIR/scripts/agent-state" sub-start > "$LQD/out" 2>/dev/null
+}
+LQH="display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1: cockpit-tui: hook:"
+lqp $'%1\001x'; lqrc=$?
+is "a TMUX_PANE holding a control character is said on the client in one line, the control a space" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+lqp $'%1\nx'; lqrc=$?
+is "a TMUX_PANE holding a newline is said on the client in one whole line, the newline a space" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+lqs whole "" "" account-auto $'%1\nx'; lqrc=$?
+is "account-auto with a pane holding a newline says so on the client in one whole line" \
+    "0|1|$LQM account-auto: %1 x is no pane id, so auto mode moved nothing" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")"
 lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2053: session for a pane not its own without lib/tui.sh says so" \
     "$LQM session could not load scripts/lib/tui.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
@@ -2954,7 +2977,7 @@ lqrc=$?
 is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, and exits 0" \
     "0||0" "$lqrc|$(cat "$LQLOG")|$(wc -c < "$LQD/out" | tr -d ' ')"
 "$TMUX_REAL" -L "$LQ" kill-server >/dev/null 2>&1
-unset -f lqs lqo; unset LQ LQD LQLOG LQP LQM lq_f lq_no lqrc
+unset -f lqs lqo lqp; unset LQ LQD LQLOG LQP LQM LQH lq_f lq_no lqrc
 fi
 
 echo "== review-gate and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
