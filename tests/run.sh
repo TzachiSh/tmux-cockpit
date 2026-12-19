@@ -26327,7 +26327,8 @@ is "two pastes that are not a setup-token are each refused, neither drawn, and n
     "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # An API key pasted first: the retry line names it as token_in does, it is not drawn, and the empty
-# paste after it keeps nothing. The key is made up.
+# paste after it keeps nothing. The key is made up. The retry line is matched whole, and the screen
+# is read for the key while that line is on it, before the clear that ends the step would wipe it.
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
@@ -26336,11 +26337,14 @@ als_paste
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l sk-ant-api03-zzSECRETzz_0001
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
 until_cap "$ALS" t:1 "*so nothing was written; paste it again*Paste 2's*"
-case $(als_text) in
-    *"the input is an API key, not a setup-token, so nothing was written; paste it again"*)
-        alstc=named ;;
-    *) alstc=unnamed ;;
-esac
+alsts=$(als_text)
+if printf '%s\n' "$alsts" | grep -q -x -F \
+    "the input is an API key, not a setup-token, so nothing was written; paste it again"; then
+    alstc=named
+else
+    alstc=unnamed
+fi
+case $alsts in *zzSECRET*) alstc="$alstc|drawn" ;; *) alstc="$alstc|unseen" ;; esac
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
 until_cap "$ALS" t:1 '*Enter closes this window*'
 case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
@@ -26348,7 +26352,7 @@ case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
     *) alstc="$alstc|unseen" ;;
 esac
 is "an API key pasted in the window is named on its retry line, not drawn, nothing kept (#1817)" \
-    "named|unseen|no file" "$alstc|$(als_nofile)"
+    "named|unseen|unseen|no file" "$alstc|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 : > "$alsd/out.stfail"
