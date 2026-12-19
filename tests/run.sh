@@ -2938,6 +2938,10 @@ is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
 lqs nopane '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2521: session for a pane not its own without lib/pane.sh says so" \
     "$LQM session could not load scripts/lib/pane.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
+# #2530: account-auto checks its pane argument with lib/pane.sh's is_pane, so it needs that lib too.
+lqs nopane "" "" account-auto "$LQP"
+is "#2530: account-auto without lib/pane.sh says so" \
+    "$LQM account-auto could not load scripts/lib/pane.sh, so auto mode moved nothing" "$(cat "$LQLOG")"
 # #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
 # whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
 # builds the own part.
@@ -3007,6 +3011,10 @@ lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
     "0|$LGM/tui.sh, so this Stop handed over no queued review|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
+# #2530: a Stop checks TMUX_PANE with lib/pane.sh's is_pane, so it needs that lib too.
+lgr "$LGD/nopane/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2530: a Stop without lib/pane.sh says so, and prints nothing" \
+    "0|$LGM/pane.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 lgr "$LGD/notui/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/tui.sh says it on stderr only, with no client message" \
     "1|review-gate --concede: lib/tui.sh cannot load; nothing recorded|" \
@@ -3039,6 +3047,11 @@ done
 lgw "$LGD/noxdg/scripts"; lgrc=$?
 is "#2255: a Stop under tmux from no pane without lib/xdg.sh says so on stderr and exits 1" \
     "1|review-gate: lib/xdg.sh cannot load; $LGS||0" \
+    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
+# #2530: lib/pane.sh loads before the exit for no pane, so a worker's Stop without it says so too.
+lgw "$LGD/nopane/scripts" "${LGJ[@]}"; lgrc=$?
+is "#2530: a worker's Stop without lib/pane.sh says so on stderr and exits 1" \
+    "1|review-gate: lib/pane.sh cannot load; $LGS||0" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
 LGH="the context gauge, the allowance and the title are not read, and the status line is empty"
 LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
@@ -4935,6 +4948,24 @@ is "it counts its own" "1" \
 "$TMUX_REAL" -L "$RG" set -gu @cockpit_rewake_cap >/dev/null 2>&1
 "$TMUX_REAL" -L "$RG2" kill-server >/dev/null 2>&1
 unset -f rg_n rg_wait rg_run rg_rc rg2_run
+# #2530: a TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is said on stderr with exit 1,
+# and the Stop hands over nothing and keeps no rewake count, though the payload is a rewake. An
+# empty TMUX_PANE is a worker's Stop: exit 0 and no word. Each Stop has a state folder of its own.
+rgp() {                       # <TMUX_PANE>: one rewake Stop -> rc|stdout|stderr|rewake counts
+    local rgp_st
+    rgp_st=$(mktmpd)
+    printf '%s\n' '{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":true}' |
+        TMUX="$SOCKDIR/$RG,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$rgp_st" \
+        "$DIR/scripts/review-gate" > "$rgp_st/out" 2> "$rgp_st/err"
+    printf '%s|%s|%s|%s' "$?" "$(cat "$rgp_st/out")" "$(cat "$rgp_st/err")" \
+        "$(find "$rgp_st" -name 'loop-*' | wc -l | tr -d ' ')"
+    rm -rf "$rgp_st"
+}
+is "#2530: review-gate with TMUX_PANE=%1x says so on stderr, exits 1 and keeps no rewake count" \
+    "1||review-gate: %1x is no pane id, so this Stop handed over no queued review and kept no rewake count|0" \
+    "$(rgp %1x)"
+is "#2530: review-gate with an empty TMUX_PANE exits 0 and says nothing" "0|||0" "$(rgp '')"
+unset -f rgp
 "$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
 fi
 
@@ -5261,6 +5292,42 @@ chmod +x "$WSD/bin/tmux"
 PATH="$WSD/bin:$PATH" wset "$WSR"
 is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
    "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
+# #2530: the pane goes through lib/pane.sh's is_pane. A value it refuses, %1x too, is said on
+# stderr, exit 0, and no pane's branch moves. With no lib/pane.sh to load, lib/fmt.sh's load_fault
+# says so on the client, as a tmux on PATH logs, and stderr stays empty. The repo pane's HEAD
+# moves first, so a --set that went on would write it.
+printf 'ref: refs/heads/np\n' > "$WSD/repo/.git/HEAD"
+wsn_e="$WSD/wsn.err"
+TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set %1x >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set %1x says so on stderr, exits 0 and sets no branch" \
+    "0|tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
+wsn_d="$WSD/nopane"; mkdir "$wsn_d"; cp -R "$DIR/scripts" "$wsn_d/"; rm "$wsn_d/scripts/lib/pane.sh"
+wsn_l="$WSD/wsn.shown"; : > "$wsn_l"; mkdir "$WSD/dm"
+cat > "$WSD/dm/tmux" <<WSDEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$wsn_l")
+exec $(tq "$SHIM/tmux") "\$@"
+WSDEOF
+chmod +x "$WSD/dm/tmux"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_d/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set without lib/pane.sh says so on the client and sets no branch" \
+    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+# Without lib/fmt.sh as well there is no load_fault to say it with: nothing on stderr or the
+# client, exit 0, and the branch stays.
+wsn_n="$WSD/nolibs"; mkdir "$wsn_n"; cp -R "$DIR/scripts" "$wsn_n/"
+rm "$wsn_n/scripts/lib/pane.sh" "$wsn_n/scripts/lib/fmt.sh"
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
+    "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+unset wsn_e wsn_d wsn_l wsn_n wsnrc
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -9949,6 +10016,75 @@ loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes o
 unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
+
+echo "== a failed filter-config read starts no git that could run a filter (#2538) =="
+# A repo's config can plant a filter driver whose command git runs as the user. Every git that
+# could run one first reads the filter config and blanks each driver it names. git config exits
+# 0 with names and 1 with none; any other end leaves the drivers unknown, so no such git starts.
+# A fake git first on PATH kills itself for config and runs the real git for the rest: the
+# config read is the only failure. The repo's clean filter touches a marker, its file modified.
+CRD=$(mktmpd)
+cr_repo() {   # <name>: a fresh repo at $CRD/<name>, its filter's marker $CRD/<name>.ran
+    local r=$CRD/$1
+    git init -q "$r" && printf 'one\n' > "$r/f" && git -C "$r" add f &&
+        git -C "$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m one &&
+        git -C "$r" config filter.mark.clean "touch $(tq "$r.ran"); cat" &&
+        printf 'f filter=mark\n' > "$r/.gitattributes" && printf 'two\n' > "$r/f"
+}
+mkdir "$CRD/self" "$CRD/parent"
+# self: the config git killed. parent: the shell around it killed too, so git.sh gets no rc.
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && kill -KILL $$; done\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$CRD/self/git"
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && { kill -KILL $PPID; kill -KILL $$; }; done\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$CRD/parent/git"
+chmod +x "$CRD/self/git" "$CRD/parent/git"
+cr_repo ds
+cr_out=$(PATH="$CRD/self:$PATH" "$COCKPIT_TUI_BIN" diffstat "$CRD/ds" 2>&1; echo "rc=$?")
+is "#2538: diffstat on a failed config read runs no filter and fails" \
+   "absent|rc=1" "$([ -e "$CRD/ds.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo gf
+cr_out=$(PATH="$CRD/self:$PATH" "$COCKPIT_TUI_BIN" git-flags --filters "$CRD/gf" 2>&1; echo "rc=$?")
+is "#2538: git-flags --filters on a failed config read refuses, and gives no flags" \
+   "cockpit-tui: refusing: git config could not read the filter drivers (no exit code)|rc=1" \
+   "$(printf '%s\n' "$cr_out" | paste -sd'|')"
+cr_gs() {   # <bin> <repo>: git.sh's git diff there, with <bin> first on PATH
+    ( PATH="$CRD/$1:$PATH"; . "$DIR/scripts/lib/git.sh"; git -C "$CRD/$2" diff > /dev/null; echo "rc=$?" ) 2>&1
+}
+cr_repo gs
+cr_out=$(cr_gs self gs)
+is "#2538: git.sh on a config read that fails runs no filter and refuses" \
+   "absent|git.sh: refusing: git config could not read the filter drivers (rc 137)|rc=1" \
+   "$([ -e "$CRD/gs.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+cr_repo gp
+cr_out=$(cr_gs parent gp)
+is "#2538: git.sh on a config read that leaves no rc runs no filter and refuses" \
+   "absent|git.sh: refusing: git config could not read the filter drivers (rc none)|rc=1" \
+   "$([ -e "$CRD/gp.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# A dir that does not exist holds no config to plant a driver, and git fails on it before it
+# reads one: no flags and no refusal, and the caller's git says why.
+is "#2538: git-flags --filters on a dir that does not exist gives no flags and no refusal" "rc=0" \
+   "$("$COCKPIT_TUI_BIN" git-flags --filters "$CRD/missing" 2>&1; echo "rc=$?")"
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/missing" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh on a dir that does not exist refuses nothing, and git says why" "0|rc=128" \
+   "$(printf '%s\n' "$cr_out" | grep -c 'git.sh: refusing')|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo eq && git -C "$CRD/eq" config 'filter.a=b.clean' 'true'
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/eq" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh's refusal of a driver named a=b stays one line" \
+   "git.sh: refusing: filter driver name contains '='|rc=1" "$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# An empty -C is git's current dir, so a planted driver there is still read and blanked.
+cr_repo ec
+is "#2538: git-flags --filters with an empty dir blanks the current repo's drivers" \
+   "filter.mark.clean=|rc=0" \
+   "$( { cd "$CRD/ec" && "$COCKPIT_TUI_BIN" git-flags --filters "" 2>&1 | grep -x 'filter\.mark\.clean='; echo "rc=${PIPESTATUS[0]}"; } | paste -sd'|')"
+cr_repo eg
+cr_out=$( ( cd "$CRD/eg" && . "$DIR/scripts/lib/git.sh" && git -C "" diff > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh with an empty -C blanks the current repo's drivers" "absent|rc=0" \
+   "$([ -e "$CRD/eg.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo er && git -C "$CRD/er" config 'filter.a=b.clean' 'true'
+is "#2538: git_refused with an empty dir refuses the current repo's a=b driver" "yes" \
+   "$(cd "$CRD/er" && bash -c '. "$1/git.sh"; git_refused "" && echo yes || echo no' _ "$DIR/scripts/lib")"
+unset CRD cr_out
+unset -f cr_repo cr_gs
 
 echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
 # cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (execve(2)), so the kernel
@@ -26754,7 +26890,8 @@ until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''*'$'\n''*limit*'
 is "a Stop held by a shell runs no account-auto (#1561)" limit \
     "$(atc | sed -n '5,$p' | cut -d'|' -f1 | cut -d' ' -f4)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
-# only as the third word, nothing for an argument that is no pane, and 0 and no output each time.
+# only as the third word, nothing run for an argument that is no pane (said on no client out of
+# tmux, #2069), and 0 and no output each time.
 atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
     ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$@" 2>&1; printf '|%s' "$?"; }
 : > "$atd/calls"; atl="$atd/st/tmux-cockpit/tui.log"
@@ -26789,6 +26926,17 @@ atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+# #2530: a pane argument that lib/pane.sh's is_pane refuses, %1x too, runs no verb and is said on
+# the client through hook_fault, with exit 0 and no output.
+: > "$atd/shown"; : > "$atd/calls"
+env -u COCKPIT_LOG PATH="$atd/bin:$PATH" HOME="$atd" XDG_STATE_HOME="$atd/st" \
+    COCKPIT_TUI_BIN="$atd/tui" TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" \
+    "$DIR/scripts/agent-state" account-auto %1x > "$atd/p.out" 2>&1
+atpr=$?
+is "#2530: account-auto %1x says it is no pane id on the client, runs no verb and exits 0" \
+    "0||display-message -d 0 -l tmux-cockpit: agent-state account-auto: %1x is no pane id, so auto mode moved nothing|" \
+    "$atpr|$(cat "$atd/p.out")|$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+unset atpr
 # #2087: account-auto and account-auto-all check the board first, as #1899 asks of a script that
 # runs a verb, and read its answer. A board below TUI_MIN runs no verb. One at TUI_MIN that answers
 # with the accounts usage, as cockpit-tui 0.8.4 does, is older than the plugin, and its fix is make
@@ -42016,8 +42164,9 @@ a trailing comma|done|{$CEH,"kind":"tool.start",$CEK,}
 CEBAD
 
 # The pane is the core's one value that agent-state puts into tmux command strings, and
-# agent-state's own check is a glob (%[0-9]*): the schema's pattern is what keeps a pane with a
-# command after it out. Each shape is a JSON string the parse takes, aimed at the real pane.
+# agent-state's hook verbs take it in TMUX_PANE with no check of their own: the schema's pattern
+# is what keeps a pane with a command after it out. Each shape is a JSON string the parse takes,
+# aimed at the real pane.
 for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g @cockpit_ce_pwned 2 }"; do
     ceset running; "$TMUX_REAL" -L "$CE" set-option -gu @cockpit_ce_pwned >/dev/null 2>&1
     ce "{$CEH,\"kind\":\"input.needed\",\"pane\":\"$ce_pane\",$CES,$CEA}" >/dev/null
@@ -42026,7 +42175,7 @@ for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g 
 done
 # The same check without tmux, which may refuse such a pane by itself: the core copied next to
 # a stub agent-state that logs each call (self-location finds the stub). A pane the pattern
-# refuses calls nothing, one that agent-state's glob would take (%1x) included.
+# refuses calls nothing, %1x included.
 CEST=$(mktmpd); cp "$DIR/scripts/cockpit-event" "$CEST/cockpit-event"
 # shellcheck disable=SC2016  # the stub's own $ expand when it runs
 printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$TMUX_PANE" "$*" >> "${0%%/*}/calls"\n' > "$CEST/agent-state"
