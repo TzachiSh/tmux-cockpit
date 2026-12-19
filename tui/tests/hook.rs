@@ -919,11 +919,11 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 }
 
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
-/// tmux. It answers `%5`'s window and folder, the one `cwd` names (`w/a b'c`, which is there,
-/// #1796), and `%7` with nothing, as tmux does for a pane that is gone; and the board's FIELDS
-/// read with `row` when that file is there. It gives the agent list as `|claude|` (#2056). Each
-/// new-window it gets goes to a file named for it, one argument a line, and fails under
-/// `STUB_FAIL`.
+/// tmux. It answers `%5`'s window, `@3` or `STUB_WIN` when set (#2537), and folder, the one `cwd`
+/// names (`w/a b'c`, which is there, #1796), and `%7` with nothing, as tmux does for a pane that
+/// is gone; and the board's FIELDS read with `row` when that file is there. It gives the agent list
+/// as `|claude|` (#2056). Each new-window it gets goes to a file named for it, one argument a line,
+/// and fails under `STUB_FAIL`.
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
     claude_dir(&f.0, "2");
@@ -934,7 +934,7 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
+           *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' 2>/dev/null ;;\n\
          esac ;;\n\
          show-option) case \"$*\" in\n\
@@ -1854,7 +1854,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
+           *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
               if [ -f '{d}/row-'\"$t\" ]; then cat '{d}/row-'\"$t\"; else cat '{d}/row'; fi ;;\n\
          esac ;;\n\
@@ -1929,6 +1929,23 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     put_row(&f, &row);
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("3")));
     assert!(respawn.exists(), "an error state moves");
+}
+
+/// #2537: a window field that is no window id ([`cockpit_tui::board::is_window_id`]) is refused,
+/// with what it held: `accounts start` opens no window on it, and `accounts switch`, which reads
+/// the same reply for the folder, restarts nothing.
+#[test]
+fn accounts_refuse_a_window_field_that_is_no_window_id() {
+    for (i, field) in ["@", "@1x"].into_iter().enumerate() {
+        let f = fixture(&format!("acct-badwin{i}"));
+        let (mut env, _) = switch_rig(&f);
+        env.push(("STUB_WIN", field.into()));
+        let why = format!("tmux named no window for %5: {field:?}");
+        let (code, out) = accounts_on(&["start", "2", "%5"], &env);
+        assert!(!f.0.join("new-window").exists(), "{field:?}: no window opens");
+        assert_eq!((code, out), (Some(1), format!("cockpit-tui: accounts: {why}\n")), "{field:?}");
+        switch_refused(&f, &env, &why);
+    }
 }
 
 /// #1604: [`auto_rig`]'s closed main and its pane %5, done, with pane %6 running on main before it
