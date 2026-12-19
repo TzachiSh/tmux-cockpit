@@ -3,7 +3,7 @@
 //! fixture is a literal, so a failure names one behaviour and not the box.
 mod fake;
 
-use cockpit_tui::data::gitsafe::{SAFE, no_filters, tree_stat};
+use cockpit_tui::data::gitsafe::{NoFilters, SAFE, no_filters, tree_stat};
 use cockpit_tui::data::{
     Field, Pane, State, git_facts, list_fleet, list_panes, preview, screen, split_cursor, subagents::take_unread, view,
 };
@@ -1063,7 +1063,7 @@ fn the_flag_lists() {
         )
     );
     let r = Repo::new("flags");
-    assert_eq!(no_filters(&r.path()), Some(Vec::new()));
+    assert_eq!(no_filters(&r.path()), Ok(Vec::new()));
     r.git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
     r.git(&["config", "filter.a.b.process", "x"]);
     assert_eq!(
@@ -1087,7 +1087,7 @@ fn a_filter_driver_named_with_an_equals_sign_is_refused() {
     assert!(pwned.exists(), "the plant never fired under a blanked -c, so this proves nothing");
     std::fs::remove_file(&pwned).unwrap();
 
-    assert_eq!(no_filters(&r.path()), None);
+    assert_eq!(no_filters(&r.path()), Err(NoFilters::Planted));
     assert_eq!(stat(&r), None, "a refused driver is a failure, not a count");
     assert_eq!(diffstat(&[&r.path()]), (String::new(), 1));
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
