@@ -1202,9 +1202,10 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
 }
 
 /// #1817: the window's screen, then its tmux history, cleared, so the token `claude setup-token`
-/// drew stays in neither: `send-keys -R`, which resets the pane's terminal and clears its screen,
-/// then `clear-history`, in one tmux call, so tmux runs them in that order. The screen goes first,
-/// as a tmux with `scroll-on-clear` moves a cleared screen into the history. The pane is the
+/// drew stays in neither: `send-keys -R`, which tmux(1) gives as "-R causes the terminal state to
+/// be reset", and which clears the pane's screen, then `clear-history`, in one tmux call, so tmux
+/// runs them in that order. The screen goes first, as a tmux with `scroll-on-clear` moves a
+/// cleared screen into the history. The pane is the
 /// window's own, `TMUX_PANE`, taken only as a pane id ([`is_pane_id`](crate::board::is_pane_id)),
 /// since `-t` takes a session name too and would clear that session's active pane; the call is the
 /// board's tmux write ([`tmux_write_said`](crate::data::tmux_write_said)). Err says why the screen
