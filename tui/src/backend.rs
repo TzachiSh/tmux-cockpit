@@ -316,10 +316,13 @@ pub fn secret_line(fd: libc::c_int, cap: usize) -> Result<Vec<u8>, String> {
         None => {
             // SAFETY: raise sends SIGINT to this process, whose default action ends it.
             unsafe { libc::raise(libc::SIGINT) };
-            Err("interrupted".to_string())
+            Err(INTERRUPTED.to_string())
         }
     }
 }
+
+/// [`secret_line`]'s Err for a Ctrl-C, for a caller whose SIGINT handler keeps the process alive.
+pub const INTERRUPTED: &str = "interrupted";
 
 /// The settings of the terminal on `fd` as they were, put back when this goes.
 struct Saved {

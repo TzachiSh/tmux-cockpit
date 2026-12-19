@@ -26270,8 +26270,8 @@ als_paste
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
 until_cap "$ALS" t:1 '*Enter closes this window*'
 is "y and a good paste keep the setup-token, 0600 in a 0700 folder, from a setup-token run under the folder with no API key (#1817)" \
-    "$alstv|600|700|CLAUDE_CONFIG_DIR=$alsh/.claude-2|0" \
-    "$(cat "$alstf" 2>/dev/null)|$(stat -c %a "$alstf" 2>/dev/null)|$(stat -c %a "${alstf%/*}" 2>/dev/null)|$(grep '^CLAUDE_CONFIG_DIR=' "$alsd/out.stenv" 2>/dev/null)|$(grep -c '^ANTHROPIC_API_KEY=' "$alsd/out.stenv" 2>/dev/null)"
+    "$alstv|600|700|CLAUDE_CONFIG_DIR=$alsh/.claude-2|0|1" \
+    "$(cat "$alstf" 2>/dev/null)|$(stat -c %a "$alstf" 2>/dev/null)|$(stat -c %a "${alstf%/*}" 2>/dev/null)|$(grep '^CLAUDE_CONFIG_DIR=' "$alsd/out.stenv" 2>/dev/null)|$(grep -c '^ANTHROPIC_API_KEY=' "$alsd/out.stenv" 2>/dev/null)|$(printf '%s\n' "$alsts" | grep -c -x -F "claude setup-token opens a sign-in link: open it in a private window, signed in as alex@example.com")"
 # The marker was in the window's history and the token on its screen while setup-token held: the
 # control.
 case $alsts in *zzmark-setup-token-screen*"$alstv"*) alstc=seen ;; *) alstc=unseen ;; esac
@@ -26414,7 +26414,7 @@ als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
 until_cap "$ALS" t:1 '*Enter closes this window*'
 case $(als_text) in
-    *"the setup-token's screen could not be cleared: TMUX_PANE \"t\" is no pane id; close this window to drop it"*)
+    *"t is no pane id, so the setup-token's screen was not cleared; close this window to drop it"*)
         alstc=said ;;
     *) alstc=unsaid ;;
 esac
@@ -26439,6 +26439,101 @@ case $(als_text) in *"the setup-token offer was stopped by Ctrl-C"*) alstc=said 
 is "Ctrl-C at the setup-token offer ends it with no setup-token run, says so, and the window reaches its Enter prompt (#1817)" \
     "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# #1817 PR C: the offer reads its answer as the paste is read, with echo off and to the end of its
+# line, then ends the prompt's line. A token pasted at the offer by mistake is not drawn, and the
+# skip's line starts a line of its own.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alstc=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
+case $alstc in *"$alstv"*) alsta=drawn ;; *) alsta=unseen ;; esac
+is "a token pasted at the setup-token offer is not drawn, and the offer skips on its own line with no run or file (#1817)" \
+    "unseen|1|no run|no file" \
+    "$alsta|$(printf '%s\n' "$alstc" | grep -c -x -F "no setup-token kept; run cockpit-tui accounts token 2 later to keep one")|$([ -e "$alsd/out.stenv" ] || echo "no run")|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A 200-byte line at the offer: read to its end and dropped, so none of it reaches the window's
+# Enter read, and the window still waits there a second later, its board alive.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+alstb=$("$TMUX_REAL" -L "$ALS" display -p -t t:1 '#{pane_pid}' 2>/dev/null)
+alstt=$(pid_start "$alstb")
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$(printf 'z%.0s' $(seq 1 200))"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+sleep 1
+case $(als_text) in *"Enter closes this window"*) alsta=waits ;; *) alsta=gone ;; esac
+is "a 200-byte line at the setup-token offer is dropped whole, and the window still waits at its Enter prompt (#1817)" \
+    "said|waits|alive" \
+    "$(als_said)|$alsta|$([ -n "$alstt" ] && [ "$(pid_start "$alstb")" = "$alstt" ] && echo alive)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# y typed at the offer with no Enter, then a hangup: SIGHUP to the board by pid_sig once its start
+# time matches. The read returns the y, which counts only while the window is there, so the step
+# skips. The window stays on exit, so its lines can be read after: the y path would clear them,
+# and claude setup-token, which claude_child kills at once after a hangup, may not get to record
+# its run, so the kept lines are the proof. The half second lets the read take the y.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" set -w -t t:1 remain-on-exit on >/dev/null 2>&1
+alstb=$("$TMUX_REAL" -L "$ALS" display -p -t t:1 '#{pane_pid}' 2>/dev/null)
+alstt=$(pid_start "$alstb")
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y
+sleep 0.5
+alstk=$(pid_sig HUP "$alstb" "$alstt")
+until_out ended als_bended
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *"account 2 is logged in as alex@example.com"*) alsta=kept ;;
+    *) alsta=cleared ;;
+esac
+is "a y at the setup-token offer read as the window hangs up starts nothing, and the board ends (#1817)" \
+    "|ended|kept|no run|no file" \
+    "$alstk|$(als_bended)|$alsta|$([ -e "$alsd/out.stenv" ] || echo "no run")|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A Ctrl-C during a step before the offer, here the hooks: a stand-in install.sh marks that it is
+# up and waits while ALSOUT.hhold is there, at most 20 s, in the window's process group. The key
+# ends it and is kept by the board, so the offer, once asked, says it was stopped and runs nothing.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv" "$alsd/out.hin"
+mkdir -p "$alsd/plugh"
+printf '%s\n' '#!/bin/sh' 'echo up > "$ALSOUT.hin"' 'n=0' \
+    'while [ -e "$ALSOUT.hhold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    > "$alsd/plugh/install.sh"
+chmod +x "$alsd/plugh/install.sh"
+: > "$alsd/out.hhold"
+"$TMUX_REAL" -L "$ALS" set-environment -g TMUX_COCKPIT_DIR "$alsd/plugh" >/dev/null 2>&1
+als_add
+until_file "$alsd/out.hin" up
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+rm -f "$alsd/out.hhold"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in *"the setup-token offer was stopped by Ctrl-C"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "a Ctrl-C during a step before the setup-token offer stops the offer, with no setup-token run (#1817)" \
+    "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
+# An offer whose read fails: the board runs with stdin on /dev/null, a redirection in
+# @cockpit_tui_cmd, so the echo-off read cannot read the terminal's settings. The window says why,
+# then the line for nothing kept, and runs no setup-token. Its Enter read then ends at once, so
+# the window stays on exit to be read.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+"$TMUX_REAL" -L "$ALS" set -g remain-on-exit on \; \
+    set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN") </dev/null" >/dev/null 2>&1
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"the setup-token offer could not be read: cannot read the terminal's settings"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "an offer whose read fails says why, keeps nothing and runs no setup-token (#1817)" \
+    "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set -g remain-on-exit off \; \
+    set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
 unset -f als_add als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
