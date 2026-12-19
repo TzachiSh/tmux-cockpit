@@ -10019,28 +10019,20 @@ is "#2538: git_refused with an empty dir refuses the current repo's a=b driver" 
 unset CRD cr_out
 unset -f cr_repo cr_gs
 
-echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
-# cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (execve(2)), so the kernel
-# reaps every child it starts and each wait fails with ECHILD (waitpid(2)). That failure is said
-# as one, never as a call that ran out of time. A python3 parent sets SIGCHLD to SIG_IGN and
-# execs the board. layout plan's tmux is true, which exits at once: its wait fails, so the
-# refusal names it. diffstat on a clean repo has git's wait fail: it says so and exits 1, never
-# "timed out" (exit 3).
+echo "== a parent that ignores SIGCHLD does not break the board's waits (#2459) =="
+# cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (signal(7), execve(2)), and
+# with it every wait fails with ECHILD (waitpid(2)). main puts SIGCHLD back to its default first,
+# so the waits work. A python3 parent sets SIGCHLD to SIG_IGN and execs the board: diffstat on a
+# clean repo then counts as it does under any other parent. tui/tests/unwaited.rs holds what a
+# failed wait says, on the lib with no reset.
 WFD=$(mktmpd)
-wf_ign() { env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" "$@" python3 -I -c \
-    'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])' \
-    "$COCKPIT_TUI_BIN" "${WF_ARGS[@]}" 2>&1; echo "rc=$?"; }
-WF_ARGS=(layout plan latest)
-wf_out=$(wf_ign COCKPIT_TMUX="$(command -v true)")
-is "#2459: a tmux whose wait fails is named so, not as a tmux that did not answer" \
-   "1|0" "$(printf '%s\n' "$wf_out" | grep -c 'tmux is not reachable: tmux could not be waited for: ')|$(printf '%s\n' "$wf_out" | grep -c 'did not answer')"
 git init -q "$WFD/repo" && git -C "$WFD/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m first
-WF_ARGS=(diffstat "$WFD/repo")
-wf_out=$(wf_ign)
-is "#2459: a git whose wait fails says so and exits 1, not as one that timed out" \
-   "1|rc=1" "$(printf '%s\n' "$wf_out" | grep -c '^cockpit-tui: diffstat: git could not be waited for: ')|$(printf '%s\n' "$wf_out" | tail -n 1)"
-unset WFD WF_ARGS wf_out
-unset -f wf_ign
+wf_out=$(env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" python3 -I -c \
+    'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])' \
+    "$COCKPIT_TUI_BIN" diffstat "$WFD/repo" 2>&1; echo "rc=$?")
+is "#2459: under a parent that ignores SIGCHLD, diffstat waits for its git and counts" \
+   "$(printf '0\t0\t0\tclean')|rc=0" "$(printf '%s\n' "$wf_out" | paste -sd'|')"
+unset WFD wf_out
 
 echo "== layout: an unreachable tmux is told by its kind, not by its words (#2374) =="
 # layout plan's first read asks whether a server runs. When no tmux ran, as for a blank
