@@ -356,8 +356,8 @@ A list read that drops rows whose tmux ids break their rule (a pane's `%` and di
 `@` and digits, a session's `$` and digits) logs one line for the read, and only when it
 dropped one: `<read>: skipped 1 row whose ids are not tmux ids`, or `<n> rows` for more. The
 reads are the board's fetch (`fleet list-panes`, a pane and a window id), the panes a claude runs
-on for an account (`accounts list-panes`, a pane and a window id), goto's work dirs (`workdir
-list-panes`, a pane id) and the sessions view (`sessions list-panes`, a session id).
+on for an account (`accounts list-panes`, a pane and a window id), the panes' work dirs
+(`workdir list-panes`, a pane id) and the sessions view (`sessions list-panes`, a session id).
 
 ## The agent-event line, v2
 

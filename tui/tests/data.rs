@@ -1241,17 +1241,21 @@ fn a_fleet_read_that_drops_no_row_logs_no_count() {
     assert_eq!(list_counts(&log), Vec::<String>::new(), "no row dropped: no count line");
 }
 
-/// #2544: goto's work dirs drop a row whose pane id (`%1x`) breaks its rule, as they did, and
-/// now log one line that counts it.
+/// #2544: the work dir read drops a row whose pane id (`%1x`) breaks its rule, as it did, and
+/// now logs one line that counts it. A row one field short of FIELDS (`%3x`, #1374) is dropped
+/// uncounted, whatever its ids.
 #[test]
 fn the_work_dir_read_counts_the_row_whose_pane_id_is_not_a_tmux_id() {
     let r = Rig::new("idsdirs");
     let log = r.dir.join("tui.log");
     let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
     r.ps("400 1 claude\n");
-    r.rows(&[
-        row("%1x", "claude", "running", "-", "400"),
-        row("%2", "claude", "running", "-", "400"),
+    let whole = fake::board_whole(&row("%3x", "claude", "running", "-", "400"));
+    let short = whole.rsplit_once('\u{1f}').unwrap().0.to_string();
+    r.rows_as_is(&[
+        fake::board_whole(&row("%1x", "claude", "running", "-", "400")),
+        short,
+        fake::board_whole(&row("%2", "claude", "running", "-", "400")),
     ]);
     let got: Vec<String> = cockpit_tui::data::pane_dirs().unwrap().into_iter().map(|d| d.id).collect();
     assert_eq!(got, ["%2"], "workdir: a row whose pane id is not a tmux id has a work dir");

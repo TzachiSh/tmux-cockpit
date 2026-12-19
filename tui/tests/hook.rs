@@ -1702,7 +1702,8 @@ fn accounts_start_copies_no_trust_while_a_claude_with_no_panestate_runs_on_the_a
 
 /// #2544: the panes a claude runs on for an account leave out a row whose pane id (`%²`) or
 /// window id (`@x`) breaks its rule, and the read logs one line that counts both: only %5 holds
-/// the trust back.
+/// the trust back. A row one field short of FIELDS (`%6x`, #1374) is left out uncounted,
+/// whatever its ids.
 #[test]
 fn accounts_start_names_no_pane_whose_id_is_not_a_tmux_id_and_logs_one_count() {
     let f = fixture("acct-start-ids");
@@ -1718,7 +1719,9 @@ fn accounts_start_names_no_pane_whose_id_is_not_a_tmux_id_and_logs_one_count() {
         r[Field::Win.i()] = win;
         r.join("\u{1f}") + "\n"
     };
-    std::fs::write(f.0.join("rows"), row("%²", "@1") + &row("%4", "@x") + &row("%5", "@1")).unwrap();
+    let whole = row("%6x", "@1");
+    let short = whole.trim_end_matches('\n').rsplit_once('\u{1f}').unwrap().0.to_string() + "\n";
+    std::fs::write(f.0.join("rows"), row("%²", "@1") + &row("%4", "@x") + &short + &row("%5", "@1")).unwrap();
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
     let got = accounts_on(&["start", "2", "%5"], &env);
     assert_eq!(
