@@ -25,10 +25,13 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `WorktreeRemove` | `worktree-remove`: when claude means to remove a tree the hook above made (remove on `ExitWorktree`, as verified on 2.1.246, or a subagent finishing clean, as the docs say), a clean tree on a merged branch goes, tree and branch. A dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind, for `git worktree remove` plus `git branch -d` to clear |
 | `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
-The hooks refuse a value that is no pane id in one line, `<who>: <value> is no pane id, so <what
-was not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit-tui's hook
-verbs through `env::read`. Each ASCII control character of the value, a newline too, becomes a
-space, so the refusal stays one line.
+A value that is no pane id is refused in one line, `<who>: <value> is no pane id, so <what was
+not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit-tui through
+`board::pane_refusal`, which the hook verbs (`env::read`), the setup-token window's clear and the
+basket call. `<who>: ` is left out where the line is a window's or a view's own note: the
+setup-token window's line, and the basket's line from `basket add`, in the file viewer and in the
+panel, which puts it after its own words. Each ASCII control character of the value, a newline
+too, becomes a space, so the refusal stays one line.
 cockpit-tui's typed hook verbs (`session`, `pre-tool`, `post-tool`, `needs-input`, `error`,
 `notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE`, a pane id
 (`%N`). Unset or empty, it names no pane. Any other value is exit 1, with

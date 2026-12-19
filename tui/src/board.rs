@@ -3302,6 +3302,15 @@ pub fn is_pane_id(s: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The refusal of a value [`is_pane_id`] turns down: `<value> is no pane id, so <lost>`, each ASCII
+/// control character of the value, a newline too, a space, so it stays one line. The shape of
+/// lib/pane.sh's `pane_refusal`, which docs/reference/states.md (Hooks) writes once; the caller
+/// puts its `<who>: ` before it where its line has one.
+pub fn pane_refusal(value: &str, lost: &str) -> String {
+    let value: String = value.chars().map(|c| if c.is_ascii_control() { ' ' } else { c }).collect();
+    format!("{value} is no pane id, so {lost}")
+}
+
 pub fn opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut it = args.iter();
@@ -4825,6 +4834,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2564: the pane-id refusal's one shape: each ASCII control character of the value a space,
+    /// then the clause the caller gives.
+    #[test]
+    fn pane_refusal_turns_each_control_into_a_space_and_says_what_was_not_done() {
+        let got = pane_refusal("%1\nx\t\u{7f}y", "it wrote nothing");
+        assert_eq!(got, "%1 x  y is no pane id, so it wrote nothing", "controls to spaces");
+    }
 
     /// A blank COCKPIT_TMUX gives an empty argv. `run_raw` must then spawn
     /// nothing and return `None`, never fall back to some program (#757 row

@@ -25,12 +25,21 @@ fn a_folder_or_a_missing_file_is_refused_before_tmux() {
     assert_eq!((code, line.contains("no such path")), (1, true), "{line}");
 }
 
+/// #2564: the refusal is the one pane-id shape, the value with each ASCII control character a
+/// space and the clause that says the basket was not touched.
 #[test]
 fn a_bad_pane_is_refused() {
     // a file of its own, made and removed here (review-510)
     let f = std::env::temp_dir().join(format!("cockpit-basket-cli-{}.rs", std::process::id()));
     std::fs::write(&f, "x\n").unwrap();
-    let (code, line) = cli(&["add", "x", &f.display().to_string()]);
+    let file = f.display().to_string();
+    let x = cli(&["add", "x", &file]);
+    let nl = cli(&["add", "%1\nx", &file]);
     let _ = std::fs::remove_file(&f);
-    assert_eq!((code, line.contains("pane")), (1, true), "{line}");
+    assert_eq!(x, (1, "x is no pane id, so the basket was not touched".to_string()), "pane x");
+    assert_eq!(
+        nl,
+        (1, "%1 x is no pane id, so the basket was not touched".to_string()),
+        "pane %1 newline x"
+    );
 }
