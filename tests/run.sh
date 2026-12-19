@@ -25549,6 +25549,14 @@ printf '%s\n' '#!/bin/sh' \
     '    echo "{\"loggedIn\":true}"; exit 0' \
     'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
+    'if [ "$*" = "setup-token" ]; then' \
+    '    env > "$ALSOUT.stenv"' \
+    '    [ ! -e "$ALSOUT.stfail" ] || exit 1' \
+    '    echo zzmark-setup-token-screen; seq -f zzfill%g 40; echo sk-ant-oat01-zzFakeTestValue_0001' \
+    '    n=0' \
+    '    while [ -e "$ALSOUT.sthold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    '    exit 0' \
+    'fi' \
     'if [ -e "$ALSOUT.quick" ]; then' \
     '    [ ! -e "$ALSOUT.cfg" ] || cp "$ALSOUT.cfg" "$CLAUDE_CONFIG_DIR/.claude.json"' \
     '    echo up > "$ALSOUT.up"; exit 0' \
@@ -25697,6 +25705,23 @@ als_cfg() {
 }
 als_both() { [ -d "$alsh/.claude-2" ] && [ -d "$alsh/.claude-3" ] && echo both; }
 als_text() { "$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null; }
+# #1817: a window whose login finished offers a setup-token before its Enter prompt; Enter skips
+# it. A window that never offers one goes straight to the prompt.
+als_skip() {
+    local i c
+    for i in $(seq 1 "$POLLS"); do
+        c=$(als_text)
+        case $c in
+            *"Enter closes this window"*) return 0 ;;
+            *"Enter to skip:"*)
+                "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+                until_cap "$ALS" t:1 '*Enter closes this window*'
+                return ;;
+        esac
+        sleep 0.1
+    done
+    return 1
+}
 rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
 rm -f "$alsd/out.asked"
 : > "$alsd/out.quick"; : > "$alsd/out.yes"; : > "$alsd/out.hold"
@@ -25712,7 +25737,7 @@ esac
 is "Add account's window says it checks the login before claude's auth status answers (#1817)" \
     ok "$alsc"
 rm -f "$alsd/out.hold"
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in as alex@example.com, its folder "*".claude-2"*)
@@ -25724,7 +25749,7 @@ esac
 rm -rf "$alsh/.claude-2"
 printf '%s\n' '{"userID":"x","projects":{}}' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in with no account email (an API key or token login), its folder "*)
@@ -25740,7 +25765,7 @@ mkdir -m 700 "$alsh/.claude-2"
 als_cfg "$alsh/.claude-2/.claude.json" org-1
 als_cfg "$alsd/out.cfg" org-1
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc="$(als_text)|$(als_both)"
 alsr="a login the same as account 2's, email and organization, is said; both folders stay (#1817)"
 alsw="account 2 has the same login (alex@example.com, same organization); both folders stay. If"
@@ -25753,7 +25778,7 @@ esac
 rm -rf "$alsh/.claude-3"
 als_cfg "$alsh/.claude-2/.claude.json" org-2
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc="$(als_text)|$(als_both)"
 case $alsc in
     *"same login"*) ;;
@@ -25769,7 +25794,7 @@ is "the same email in another organization is no warning, and both folders stay 
 rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
 printf '%s\n' '{not json' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"cockpit-tui: accounts: account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
@@ -25781,7 +25806,7 @@ rm -rf "$alsh/.claude-2"
 mkdir -p "$alsh/.claude-2/.claude.json"
 als_cfg "$alsd/out.cfg" org-1
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 3 is logged in as alex@example.com"*"cannot tell whether account 2 has the same login: "*"cannot be read"*)
@@ -25799,7 +25824,7 @@ als_add
 until_file "$alsd/out.asked" asked
 chmod 300 "$alsh"
 rm -f "$alsd/out.hold"
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 chmod "$alsmode" "$alsh"
 case $alsc in
@@ -25812,17 +25837,122 @@ fi
 rm -rf "$alsh/.claude-2"
 printf '%s\n' '{"oauthAccount":{"emailAddress":"alex\u001b[2K@example.com"}}' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in as alex[2K@example.com, its folder "*) alsc=ok ;;
 esac
 is "an email's control character is dropped from the logged-in line (#1817)" ok "$alsc"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# #1817: the setup-token step. Each window's login finishes logged in as alex@example.com. The
+# offer's y runs the stub's setup-token, which records its environment, draws a marker line, 40
+# lines more, so the marker scrolls into the pane's history, then a made-up token, which stays on
+# its screen, and holds while ALSOUT.sthold is there, or ends 1 with ALSOUT.stfail there.
+# ANTHROPIC_API_KEY in tmux's environment must not reach it. The token file goes under
+# XDG_CONFIG_HOME in the block's folder. Two tmux buffers are there before the paste: one that is
+# exactly the token, and one that holds it among other text.
+alstv=sk-ant-oat01-zzFakeTestValue_0001
+alstf="$alsd/xdg/tmux-cockpit/tokens/2"
+als_offer() { until_cap "$ALS" t:1 '*Enter to skip:*'; }
+als_paste() { until_cap "$ALS" t:1 "*Paste 2's setup-token, then press Enter:*"; }
+als_said() {
+    case $(als_text) in
+        *"no setup-token kept; run cockpit-tui accounts token 2 later to keep one"*) echo said ;;
+    esac
+}
+als_nofile() { [ -e "$alstf" ] || echo "no file"; }
+"$TMUX_REAL" -L "$ALS" set-environment -g XDG_CONFIG_HOME "$alsd/xdg" \; \
+    set-environment -g ANTHROPIC_API_KEY not-a-token \; set-buffer -b zzexact "$alstv" \; \
+    set-buffer -b zzpart "x $alstv y" >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+rm -f "$alsd/out.stenv"
+als_cfg "$alsd/out.cfg" org-1
+: > "$alsd/out.sthold"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 "*$alstv*"
+alsts=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
+rm -f "$alsd/out.sthold"
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "y and a good paste keep the setup-token, 0600 in a 0700 folder, from a setup-token run under the folder with no API key (#1817)" \
+    "$alstv|600|700|CLAUDE_CONFIG_DIR=$alsh/.claude-2|0" \
+    "$(cat "$alstf" 2>/dev/null)|$(stat -c %a "$alstf" 2>/dev/null)|$(stat -c %a "${alstf%/*}" 2>/dev/null)|$(grep '^CLAUDE_CONFIG_DIR=' "$alsd/out.stenv" 2>/dev/null)|$(grep -c '^ANTHROPIC_API_KEY=' "$alsd/out.stenv" 2>/dev/null)"
+# The marker was in the window's history and the token on its screen while setup-token held: the
+# control.
+case $alsts in *zzmark-setup-token-screen*"$alstv"*) alstc=seen ;; *) alstc=unseen ;; esac
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzmark-setup-token-screen* | *"$alstv"*) alstc="$alstc|kept" ;;
+    *) alstc="$alstc|gone" ;;
+esac
+is "after the setup-token step the window's screen and history hold neither the token nor its screen (#1817)" \
+    "seen|gone" "$alstc"
+case $(als_text) in *"removed 1 tmux buffers that held the token"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "a tmux buffer that is exactly the kept token goes and is counted, one that holds more stays (#1817)" \
+    "said|zzpart" \
+    "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; delete-buffer -b zzpart >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "Enter at the setup-token offer skips it: no setup-token run, no file, and the later line (#1817)" \
+    "said|no run|no file" "$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "an empty paste keeps no setup-token and says how to keep one later (#1817)" \
+    "said|no file" "$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# Two pastes that are not a setup-token: each refused, neither drawn, and nothing kept.
+rm -rf "$alsh/.claude-2"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l zzbad-first-input
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 "*not one setup-token, so nothing was written; paste it again*Paste 2's*"
+case $(als_text) in *zzbad-first-input*) alstc=drawn ;; *) alstc=refused ;; esac
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l zzbad-second-input
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzbad-*) alstc="$alstc|drawn" ;;
+    *"nothing was written: the input is not one setup-token"*) alstc="$alstc|refused" ;;
+esac
+is "two pastes that are not a setup-token are each refused, neither drawn, and nothing kept (#1817)" \
+    "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2"
+: > "$alsd/out.stfail"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"claude setup-token ended with exit 1, so no setup-token was asked for"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "a setup-token that ends 1 asks for no paste and keeps nothing (#1817)" "said|no file" \
+    "$alstc|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.stfail"
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
-unset -f als_add als_gone als_win als_ended als_cfg als_both als_text
-unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode
+unset -f als_add als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
+    als_said als_nofile
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode alstv alstf alsts alstc
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="

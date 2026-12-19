@@ -852,8 +852,9 @@ pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &s
 /// #1817: set by [`on_login_signal`] once a SIGHUP came: the login window is gone.
 static HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// #1817: the login child's pid while it is unreaped, which [`on_login_signal`] kills at a
-/// SIGHUP; 0 before it starts and from just before its reap on ([`login`]).
+/// #1817: the pid of the window's claude child, its login or its setup-token, while it is
+/// unreaped, which [`on_login_signal`] kills at a SIGHUP; 0 while none runs and from just before
+/// its reap on ([`claude_child`]).
 static LOGIN_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 /// #1817: the login is over, its child reaped or never started. The two phases of a Ctrl-C:
@@ -904,10 +905,11 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 }
 
 /// #1815, #1817: what the login window runs, on the folder `accounts add` made and its `mark`.
-/// `claude auth login` runs under the folder ([`login`]) as this process's child, in its terminal
+/// `claude auth login` runs under the folder ([`claude_child`]) as this process's child, in its terminal
 /// and its process group, so Ctrl-C reaches claude while this process, which catches SIGINT and
 /// SIGHUP ([`on_login_signal`]), outlives it. Then each step's line ([`added_steps`]), then
-/// `Enter closes this window` and a wait for it, so the window stays to be read. SIGINT is back at
+/// `Enter closes this window` and a wait for it, so the window stays to be read. A logged-in
+/// account's steps end with the setup-token offer ([`setup_token`]). SIGINT is back at
 /// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed
 /// during the login or during the steps, the steps still run to their end, their lines on
 /// /dev/null ([`NULL_FD`]), and the Enter wait ends at once, as stdin on /dev/null gives end of
@@ -923,7 +925,7 @@ fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
     }
     // login's waitid returns at a SIGHUP
     crate::panics::catch_signals(&[libc::SIGINT, libc::SIGHUP], on_login_signal);
-    if let Err(e) = login(dir) {
+    if let Err(e) = claude_child(dir, "auth login", "the login") {
         stderr_note(&e);
     }
     LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -935,20 +937,21 @@ fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
     i32::from(failed)
 }
 
-/// #1817: `claude auth login` under `dir` by [`run_under`](crate::data::accounts::run_under)'s
-/// words, through `/bin/sh`, which execs it, and a wait for it to end. Its pid goes in
-/// [`LOGIN_PID`], so a SIGHUP, the window gone, kills it from the handler. A SIGHUP that came
-/// before the pid was stored is caught by the check just after the store. The wait is waitid's,
-/// which leaves the child unreaped, so the pid stays the child's while the handler can read it;
-/// std's wait reaps it once it has ended and the pid is cleared. Err when it cannot start.
-fn login(dir: &str) -> Result<(), String> {
+/// #1817: `claude <verb>` under `dir` by [`run_under`](crate::data::accounts::run_under)'s
+/// words, through `/bin/sh`, which execs it, and a wait for it to end: the window's login, and its
+/// setup-token ([`setup_token`]). Its pid goes in [`LOGIN_PID`], so a SIGHUP, the window gone,
+/// kills it from the handler. A SIGHUP that came before the pid was stored is caught by the check
+/// just after the store. The wait is waitid's, which leaves the child unreaped, so the pid stays the
+/// child's while the handler can read it; std's wait reaps it once it has ended and the pid is
+/// cleared. How it ended, or Err, `what` naming it, when it cannot start.
+fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitStatus, String> {
     use std::sync::atomic::Ordering::SeqCst;
     let run = crate::data::accounts::run_under(Some(dir), &crate::panel::request::claude_path())?;
     let mut child = std::process::Command::new("/bin/sh")
         .arg("-c")
-        .arg(format!("exec {run} auth login"))
+        .arg(format!("exec {run} {verb}"))
         .spawn()
-        .map_err(|e| format!("the login could not start: {e}"))?;
+        .map_err(|e| format!("{what} could not start: {e}"))?;
     LOGIN_PID.store(child.id() as libc::pid_t, SeqCst);
     if HUNG_UP.load(SeqCst) {
         let _ = child.kill(); // the hangup came before the store
@@ -968,7 +971,7 @@ fn login(dir: &str) -> Result<(), String> {
     // so its pid cannot go to another process, and a kill from the handler reaches only it. Once
     // reaped, the number is free, and a handler that still read it would signal a stranger.
     LOGIN_PID.store(0, SeqCst);
-    child.wait().map(drop).map_err(|e| format!("the login's end cannot be read: {e}"))
+    child.wait().map_err(|e| format!("{what}'s end cannot be read: {e}"))
 }
 
 /// #1815: `accounts login`'s steps on `dir`, each saying what it did; whether one failed. A path
@@ -1039,10 +1042,12 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     let name = n.to_string();
     let mut failed = false;
     let home = std::path::Path::new(&home);
+    let mut who = None;
     match accounts::login(&accounts::account_config(home, &name, d)) {
         Ok(Some(l)) => {
             let email = crate::pick::clean(&l.email);
             crate::out::line(format_args!("account {n} is logged in as {email}, its folder {shown}"));
+            who = Some(email.clone());
             match same_login(home, &name, &l) {
                 Ok(others) => {
                     for OtherLogin { name: m, same } in others {
@@ -1092,7 +1097,140 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
             failed = true;
         }
     }
+    setup_token(&name, dir, who.as_deref());
     failed
+}
+
+/// #1817: the setup-token step of a window whose account is logged in, offered and skipped by
+/// default. On `y` it says whose sign-in to use, the login's `email` or the account's, runs
+/// `claude setup-token` under the folder `dir` ([`claude_child`]), then takes the paste through
+/// the capture's own flow ([`keep`](accounts_token::keep)) into account `name`'s token file. A
+/// paste that is not one setup-token is asked once more; an empty one, a second refusal or any
+/// other end keeps nothing, and says how to keep one later. A setup-token that does not end with
+/// exit 0 asks for no paste. Once it ran, the token it drew goes from the screen and the window's
+/// tmux history ([`clear_window`]), and so does each tmux buffer that holds exactly the kept token
+/// ([`drop_token_buffers`]). None of this fails the window: its lines are fixed words, none holds
+/// a byte of the paste, and the token goes to its file alone. After a SIGHUP stdin is /dev/null, so
+/// the offer reads no `y`, and a paste read as the window closed writes nothing.
+fn setup_token(name: &str, dir: &str, email: Option<&str>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let later = || {
+        crate::out::line(format_args!(
+            "no setup-token kept; run cockpit-tui accounts token {name} later to keep one"
+        ))
+    };
+    crate::out::print(format_args!(
+        "Keep a setup-token for account {name}, for a switch through the account mod? y to start, Enter to skip: "
+    ));
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer); // end of input, or an error, is no y
+    if answer.trim() != "y" {
+        later();
+        return;
+    }
+    let who = email.map_or_else(|| format!("account {name}'s login"), str::to_string);
+    crate::out::line(format_args!(
+        "claude setup-token opens a sign-in link: open it in a private window, signed in as {who}"
+    ));
+    let (mut said, kept) = match claude_child(dir, "setup-token", "claude setup-token") {
+        Ok(st) if st.success() => match accounts_token::path_for(name) {
+            Ok(path) => paste(name, &path, || !HUNG_UP.load(SeqCst)),
+            Err(why) => (vec![format!("{why}, so no setup-token was asked for")], false),
+        },
+        Ok(st) => (
+            vec![format!(
+                "claude setup-token ended with {}, so no setup-token was asked for",
+                end_of(st)
+            )],
+            false,
+        ),
+        Err(why) => (vec![format!("{why}, so no setup-token was asked for")], false),
+    };
+    if let Err(why) = clear_window() {
+        said.push(format!(
+            "the setup-token's screen could not be cleared: {why}; close this window to drop it"
+        ));
+    }
+    for line in said {
+        crate::out::line(line);
+    }
+    if !kept {
+        later();
+    }
+}
+
+/// #1817: how a child ended, in a line's words: its exit code, or the signal that ended it.
+fn end_of(st: std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match (st.code(), st.signal()) {
+        (Some(code), _) => format!("exit {code}"),
+        (None, Some(sig)) => format!("signal {sig}"),
+        (None, None) => "no exit code".into(),
+    }
+}
+
+/// #1817: how many times [`paste`] asks for the setup-token.
+const PASTES: u32 = 2;
+
+/// #1817: up to [`PASTES`] pastes of account `name`'s setup-token into `path`, each through the capture's
+/// flow ([`keep`](accounts_token::keep)), with `go` asked before anything is written: the lines
+/// to say once the screen is clear, and whether a token was kept. A paste that is not one
+/// setup-token is said at once and asked once more; an empty paste, another end, or a second
+/// refusal keeps nothing. After a keep, each tmux buffer that holds exactly the token goes
+/// ([`drop_token_buffers`]).
+fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<String>, bool) {
+    use accounts_token::NotKept;
+    for ask in 1..=PASTES {
+        match accounts_token::keep(name, path, &go) {
+            Ok(token) => {
+                let mut said = vec![format!("account {name}'s setup-token is kept in {}", crate::store::shown(path))];
+                match drop_token_buffers(&token) {
+                    Ok(0) => {}
+                    Ok(n) => said.push(format!("removed {n} tmux buffers that held the token")),
+                    Err(why) => said.push(format!("the tmux buffers could not be checked for the token: {why}")),
+                }
+                return (said, true);
+            }
+            Err(NotKept::NotOne) if ask < PASTES => {
+                crate::out::line(format_args!("{}, so nothing was written; paste it again", NotKept::NotOne));
+            }
+            Err(NotKept::Empty) => return (vec![], false),
+            Err(why) => return (vec![format!("nothing was written: {why}")], false),
+        }
+    }
+    (vec![], false)
+}
+
+/// #1817: the window's screen, then its tmux history, cleared, so the token `claude setup-token`
+/// drew stays in neither: `send-keys -R`, which resets the pane's terminal and clears its screen,
+/// then `clear-history`, in one tmux call, so tmux runs them in that order. The screen goes first,
+/// as a tmux with `scroll-on-clear` moves a cleared screen into the history. The pane is the
+/// window's own, `TMUX_PANE`, taken only as a pane id ([`is_pane_id`](crate::board::is_pane_id)),
+/// since `-t` takes a session name too and would clear that session's active pane; the call is the
+/// board's tmux write ([`tmux_write_said`](crate::data::tmux_write_said)). Err says why the screen
+/// stays.
+fn clear_window() -> Result<(), String> {
+    let pane = std::env::var("TMUX_PANE").unwrap_or_default();
+    if !crate::board::is_pane_id(&pane) {
+        return Err(format!("TMUX_PANE {pane:?} is no pane id"));
+    }
+    crate::data::tmux_write_said(&["send-keys", "-R", "-t", &pane, ";", "clear-history", "-t", &pane]).map(drop)
+}
+
+/// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
+/// mode leaves it; how many. Each buffer is read into this process and compared here: no text of
+/// one is printed, logged or kept. A buffer that holds the token among other text stays.
+fn drop_token_buffers(token: &str) -> Result<usize, String> {
+    let names = crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]).map_err(String::from)?;
+    let mut gone = 0;
+    for b in names.lines().filter(|b| !b.is_empty()) {
+        let text = crate::data::tmux_said(&["show-buffer", "-b", b]).map_err(String::from)?;
+        if text == token {
+            crate::data::tmux_write_said(&["delete-buffer", "-b", b])?;
+            gone += 1;
+        }
+    }
+    Ok(gone)
 }
 
 /// #1817: another account as [`same_login`] found it: its name, and whether its login is the same,
@@ -1367,5 +1505,15 @@ mod tests {
         assert_eq!(args[6], start[6], "the same line as the account's window");
         let eq = switch_args("%5", "3", "/w", None, "/o=p/claude");
         assert!(eq.is_err_and(|e| e.contains("holds =")), "run_under's refusal");
+    }
+
+    /// #1817: the setup-token step names how claude ended: its exit code, or the signal that
+    /// ended it, a Ctrl-C's SIGINT among them.
+    #[test]
+    fn end_of_names_the_exit_or_the_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        let st = std::process::ExitStatus::from_raw;
+        assert_eq!(end_of(st(1 << 8)), "exit 1");
+        assert_eq!(end_of(st(libc::SIGINT)), "signal 2");
     }
 }
