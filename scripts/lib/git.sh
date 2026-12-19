@@ -31,11 +31,15 @@ git() {
             # git-flags --filters: every key of every driver blanked, and an empty
             # driver is no filter; required=false keeps that legal. A name with `=`
             # cannot be blanked (git splits -c at the first `=`), so it is refused.
-            # Cached for the shell's lifetime per dir, which assumes a single -C.
+            # Cached for the shell's lifetime per dir, which assumes a single -C. git config
+            # exits 0 with names or 1 with none; any other end, or no rc record (the
+            # substitution killed), leaves the drivers unknown, so it refuses (#2538). The rc
+            # rides in the stream, as bash 4 has no wait for a process substitution.
             if [ "${_git_dir-}" != "$dir" ]; then
-                _git_dir=$dir _git_drv=() _git_bad=
+                _git_dir=$dir _git_drv=() _git_bad='' _git_rc=''
                 local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
                 while IFS= read -r -d '' k; do
+                    case $k in rc=*) _git_rc=${k#rc=}; continue ;; esac
                     k=${k#filter.}
                     case $k in *.*) n=${k%.*} ;; *) continue ;; esac
                     case $n in *=*) _git_bad=1; break ;; esac
@@ -43,12 +47,20 @@ git() {
                     seen+=$n$nl
                     _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
                 done < <(GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' command git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
-                             config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null)
+                             config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null
+                             printf 'rc=%d\0' "$?")
             fi
             if [ -n "$_git_bad" ]; then
                 echo "git.sh: refusing: filter driver name contains '='" >&2
                 return 1
             fi
+            case $_git_rc in
+                0|1) ;;
+                *)
+                    _git_dir=   # read again next time
+                    echo "git.sh: refusing: git config could not read the filter drivers (rc ${_git_rc:-none})" >&2
+                    return 1 ;;
+            esac
             drv=(${_git_drv[@]+"${_git_drv[@]}"}) ;;
     esac
     case ${!i-} in
