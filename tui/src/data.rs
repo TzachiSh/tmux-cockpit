@@ -480,6 +480,25 @@ pub fn log(s: &str) {
     let _ = f.write_all(format!("{us} {}\n", crate::layout::restore::escaped(s)).as_bytes());
 }
 
+/// #2544: the one line a list read logs ([`log`]) for the `n` rows it dropped because a tmux id
+/// in them breaks its rule ([`crate::board::is_pane_id`], [`crate::board::is_window_id`],
+/// [`sessions::is_sid`]), and none when it dropped none. `read` names the read, its caller's word
+/// and the tmux command, as `fleet list-panes`.
+pub(crate) fn skipped_rows(read: &str, n: usize) {
+    match n {
+        0 => {}
+        1 => log(&format!("{read}: skipped 1 row whose ids are not tmux ids")),
+        n => log(&format!("{read}: skipped {n} rows whose ids are not tmux ids")),
+    }
+}
+
+/// #2544: whether a FIELDS row's pane id keeps [`crate::board::is_pane_id`]'s rule and its window id
+/// [`crate::board::is_window_id`]'s. A row that breaks either names no pane: the board's fetch
+/// ([`list_fleet`]) and the panes on an account ([`agents_on`]) drop it and count it.
+fn row_ids_ok(f: &[&str]) -> bool {
+    crate::board::is_pane_id(f[Field::Id.i()]) && crate::board::is_window_id(f[Field::Win.i()])
+}
+
 /// A server option that a thread keeps once a read answered (#1709). A read that failed keeps
 /// nothing: inside a [`ReadPass`] the pass's later uses take that failure without asking tmux
 /// again, and the next pass, or any use outside a pass, reads again (#2371). Kept as a value, it
@@ -1937,7 +1956,7 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
         err,
     })?;
     let mut sessions = std::collections::BTreeSet::new();
-    let mut procs_t = None;
+    let (mut procs_t, mut skipped) = (None, 0);
     let (mut ps, mut dirs) = (vec![], vec![]);
     // read once at each fetch, for every pane's name and transcript, so a folder made while the
     // board runs is named at the next (#1814)
@@ -1947,6 +1966,11 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
         if f.len() < FIELDS_N {
+            continue;
+        }
+        // #2544: a row whose pane or window id breaks its rule is no pane's: dropped and counted
+        if !row_ids_ok(&f) {
+            skipped += 1;
             continue;
         }
         // `session:window`; a session name never holds a `:` (tmux swaps it)
@@ -1969,6 +1993,7 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
         fill_subs(&mut p, &f, &roots);
         ps.push(p);
     }
+    skipped_rows("fleet list-panes", skipped);
     // #492: the answer comes later, from a thread of its own; this fetch never waits on it
     agents::flush();
     fill_git(&mut ps, &dirs, wait);
@@ -2604,9 +2629,17 @@ pub fn pane_dirs() -> Option<Vec<PaneDir>> {
     let _pass = ReadPass::begin();
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
     let roots = transcript::roots(&accounts::listed());
-    let mut procs_t = None;
-    let dir = |l: &str| pane_dir(&l.split(SEP).collect::<Vec<_>>(), &roots, &mut procs_t);
-    Some(out.lines().filter_map(dir).collect())
+    let (mut procs_t, mut skipped, mut dirs) = (None, 0, vec![]);
+    for f in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
+        match pane_dir(&f, &roots, &mut procs_t) {
+            Some(d) => dirs.push(d),
+            // a whole row pane_dir refuses holds no pane id (#2544)
+            None if f.len() >= FIELDS_N => skipped += 1,
+            None => {}
+        }
+    }
+    skipped_rows("workdir list-panes", skipped);
+    Some(dirs)
 }
 
 /// One row's [`PaneDir`], by the board's agent test ([`row_pane`]), whose walk of a tree reads
@@ -2816,15 +2849,22 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
             "account {name} is not listed (cockpit-tui accounts says why), so no pane is named for it"
         ));
     }
-    let mut procs_t = None;
-    Ok(out
+    let (mut procs_t, mut skipped) = (None, 0);
+    let on: Vec<String> = out
         .lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split(SEP).collect();
+            // #2544: a whole row whose pane or window id breaks its rule names no pane: dropped and counted
+            if f.len() >= FIELDS_N && !row_ids_ok(&f) {
+                skipped += 1;
+                return None;
+            }
             let (p, _) = row_pane(&f, &mut procs_t, true)?;
             (!p.ended && account_of(&f, &listed).as_deref() == Some(name)).then_some(p.id)
         })
-        .collect())
+        .collect();
+    skipped_rows("accounts list-panes", skipped);
+    Ok(on)
 }
 
 /// A name the board shows, an agent's as Field::AgentName holds it or a folder's as the session

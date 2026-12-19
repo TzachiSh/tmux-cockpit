@@ -1354,6 +1354,7 @@ fn accounts_login_copies_no_trust_while_a_claude_runs_on_the_folder() {
             r[Field::Pid.i()],
             r[Field::Cfg.i()],
         ) = (id, cmd, "idle", "4242", cfg);
+        r[Field::Win.i()] = "@1";
         r.join("\u{1f}") + "\n"
     };
     std::fs::write(f.0.join("rows"), row("%5", "claude", &four) + &row("%6", "claude", &two)).unwrap();
@@ -1543,6 +1544,7 @@ fn accounts_login_copies_no_trust_when_the_accounts_cannot_be_read() {
     let (target, own) = untrusted(&f.0, &four);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
     (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = ("%5", "claude", "idle", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     std::fs::set_permissions(&f.0, std::fs::Permissions::from_mode(0o300)).unwrap();
     let (code, out) = accounts_on(&["login", &dir], &env);
@@ -1663,6 +1665,7 @@ fn accounts_start_copies_no_trust_while_a_claude_runs_on_the_account_and_starts_
     let (target, own) = untrusted(&f.0, &two);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
     (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = ("%5", "claude", "idle", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let nw = f.0.join("new-window");
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
@@ -1690,10 +1693,50 @@ fn accounts_start_copies_no_trust_while_a_claude_with_no_panestate_runs_on_the_a
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
     (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::Sess.i()], r[Field::Cfg.i()]) =
         ("%5", "claude", "11111111-2222-4333-8444-555555555555", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
     assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+}
+
+/// #2544: the panes a claude runs on for an account leave out a row whose pane id (`%²`) or
+/// window id (`@x`) breaks its rule, and the read logs one line that counts both: only %5 holds
+/// the trust back. A row one field short of FIELDS (`%6x`, #1374) is left out uncounted,
+/// whatever its ids.
+#[test]
+fn accounts_start_names_no_pane_whose_id_is_not_a_tmux_id_and_logs_one_count() {
+    let f = fixture("acct-start-ids");
+    let mut env = add_rig(&f);
+    let log = f.0.join("tui.log");
+    env.push(("COCKPIT_LOG", log.display().to_string()));
+    let two = f.0.join(".claude-2");
+    let dir = two.display().to_string();
+    untrusted(&f.0, &two);
+    let row = |id: &str, win: &str| {
+        let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+        (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = (id, "claude", "idle", dir.as_str());
+        r[Field::Win.i()] = win;
+        r.join("\u{1f}") + "\n"
+    };
+    let whole = row("%6x", "@1");
+    let short = whole.trim_end_matches('\n').rsplit_once('\u{1f}').unwrap().0.to_string() + "\n";
+    std::fs::write(f.0.join("rows"), row("%²", "@1") + &row("%4", "@x") + &short + &row("%5", "@1")).unwrap();
+    let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
+    let got = accounts_on(&["start", "2", "%5"], &env);
+    assert_eq!(
+        got,
+        (Some(0), busy.to_string()),
+        "accounts: a row whose ids are not tmux ids is a pane"
+    );
+    let said = text_of(&log).unwrap_or_default();
+    let counts: Vec<&str> = said
+        .lines()
+        .filter(|l| l.contains(" list-panes: skipped "))
+        .map(|l| l.split_once(' ').map_or(l, |(_, t)| t))
+        .collect();
+    let want = ["accounts list-panes: skipped 2 rows whose ids are not tmux ids"];
+    assert_eq!(counts, want, "accounts: one count line");
 }
 
 /// #2056: `accounts start 2` while an idle claude runs on the account: %5 runs `claude`, its
@@ -1723,6 +1766,7 @@ fn start_blind(name: &str, knob: &str, why: &str) {
         r[Field::Pid.i()],
         r[Field::Cfg.i()],
     ) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", "4242", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let line = format!("cockpit-tui: accounts: the board cannot tell whether a claude runs on account 2, so no trust was copied: {why}\n");
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), line));
@@ -1877,6 +1921,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut row = vec![String::new(); cockpit_tui::data::FIELDS_N];
     (row[Field::Id.i()], row[Field::Cmd.i()], row[Field::State.i()], row[Field::Path.i()]) =
         ("%5".into(), "claude".into(), "done".into(), format!("{d}/w/a b'c"));
+    row[Field::Win.i()] = "@1".into();
     put_row(f, &row);
     (env, row)
 }
