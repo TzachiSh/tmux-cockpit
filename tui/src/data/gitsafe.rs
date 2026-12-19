@@ -301,11 +301,12 @@ pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
 
 /// Filter drivers are named in config, so each one the repo defines is blanked
 /// by name; an empty driver is no filter, and `required=false` keeps it legal.
-/// [`filters_read`] of the repo's config read. A `root` that is no directory holds no config to
-/// plant a driver, and git fails on it before it reads one: nothing to blank, and the caller's
-/// git says why, as `scripts/lib/git.sh` does (#2538).
+/// [`filters_read`] of the repo's config read. A `root` that is not empty and no directory holds
+/// no config to plant a driver, and git fails on it before it reads one: nothing to blank, and
+/// the caller's git says why, as `scripts/lib/git.sh` does (#2538). An empty `root` is git's
+/// current dir (git.c chdirs only for a non-empty `-C`), so it is read.
 pub fn no_filters(root: &str) -> Result<Vec<String>, NoFilters> {
-    if !Path::new(root).is_dir() {
+    if !root.is_empty() && !Path::new(root).is_dir() {
         return Ok(vec![]);
     }
     let (code, out) = run_raw(root, &[], None, &FILTER_CONFIG);

@@ -9989,6 +9989,18 @@ cr_repo eq && git -C "$CRD/eq" config 'filter.a=b.clean' 'true'
 cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/eq" status > /dev/null; echo "rc=$?" ) 2>&1)
 is "#2538: git.sh's refusal of a driver named a=b stays one line" \
    "git.sh: refusing: filter driver name contains '='|rc=1" "$(printf '%s\n' "$cr_out" | paste -sd'|')"
+# An empty -C is git's current dir, so a planted driver there is still read and blanked.
+cr_repo ec
+is "#2538: git-flags --filters with an empty dir blanks the current repo's drivers" \
+   "-c|filter.mark.clean=|rc=0" \
+   "$( { cd "$CRD/ec" && "$COCKPIT_TUI_BIN" git-flags --filters "" 2>&1 | head -n 2; echo "rc=${PIPESTATUS[0]}"; } | paste -sd'|')"
+cr_repo eg
+cr_out=$( ( cd "$CRD/eg" && . "$DIR/scripts/lib/git.sh" && git -C "" diff > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh with an empty -C blanks the current repo's drivers" "absent|rc=0" \
+   "$([ -e "$CRD/eg.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo er && git -C "$CRD/er" config 'filter.a=b.clean' 'true'
+is "#2538: git_refused with an empty dir refuses the current repo's a=b driver" "yes" \
+   "$(cd "$CRD/er" && bash -c '. "$1/git.sh"; git_refused "" && echo yes || echo no' _ "$DIR/scripts/lib")"
 unset CRD cr_out
 unset -f cr_repo cr_gs
 

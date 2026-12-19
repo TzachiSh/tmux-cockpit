@@ -35,10 +35,12 @@ git() {
             # exits 0 with names or 1 with none; any other end, or no rc record (the
             # substitution killed), leaves the drivers unknown, so it refuses (#2538). The rc
             # rides in the stream, as bash 4 has no wait for a process substitution.
-            # A -C dir that is no directory holds no config to plant a driver, and git fails on
-            # it before it reads one: nothing to blank, and the git below says why (#2538).
-            # The loop reads to the end, the rc record too, also past a refused name.
-            if [ -d "$dir" ]; then
+            # A -C dir that is not empty and no directory holds no config to plant a driver, and
+            # git fails on it before it reads one: nothing to blank, and the git below says why
+            # (#2538). An empty -C is git's current dir (git.c chdirs only for a non-empty
+            # path), so it is read. The loop reads to the end, the rc record too, also past a
+            # refused name.
+            if [ -z "$dir" ] || [ -d "$dir" ]; then
                 if [ "${_git_dir-}" != "$dir" ]; then
                     _git_dir=$dir _git_drv=() _git_bad='' _git_rc=''
                     local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
