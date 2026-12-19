@@ -33374,6 +33374,27 @@ env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TM_POPUP=1 TM_CLIENT=/dev/pts/9 \
     "$DIR/scripts/tm" --accounts x </dev/null >/dev/null 2>&1
 is "#2552: in the popup a refusal is said on the popup's client's status line too" \
     "-c /dev/pts/9 -l cockpit: tm --accounts takes no argument" "$(cat "$TP/log.msg" 2>/dev/null)"
+# #2551: a size option is one or more digits and at most one trailing %, read as decimal.
+# tpshape <answer> runs tm --popup on the desktop tier, and prints the popup's size, then tm's
+# stderr and what it said on the status line, as tpsaid gives them.
+tpshape() {
+    local s
+    s=$(tpsaid "$1" -- /dev/pts/9 '$3' 200 50 %7)
+    printf '%s|%s' "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")" "$s"
+}
+for tpv in % 5%% 5%5 %5; do
+    tpw="cockpit: @cockpit_popup_width is $tpv, not N or N%, so the popup keeps its own size"
+    is "#2551: a width of $tpv is said and not used" "-w 140 -h 14|$tpw|-c /dev/pts/9 -l $tpw" \
+        "$(tpshape "7|3||$tpv||")"
+done
+is "#2551: a width of 010 is 10 cells, not octal 8" "-w 10 -h 14||" "$(tpshape '7|3||010||')"
+is "#2551: a width of 09% is 9% of the client, not an octal error" "-w 18 -h 14||" \
+    "$(tpshape '7|3||09%||')"
+is "#2551: a height of 08 is 8 lines, not an octal error" "-w 140 -h 8||" "$(tpshape '7|3|||08|')"
+tpw="cockpit: @cockpit_popup_width is 5%5 and @cockpit_popup_height is %, not N or N%, so the"
+tpw+=" popup keeps its own size"
+is "#2551: both options refused are said in one line, as a second would replace the first" \
+    "-w 140 -h 14|$tpw|-c /dev/pts/9 -l $tpw" "$(tpshape '7|3||5%5|%|')"
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
