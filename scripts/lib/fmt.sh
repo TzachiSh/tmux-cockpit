@@ -110,7 +110,8 @@ hook_fault() {                # <text>
 FAULT_BOUND=2
 
 # A lib that cannot load, through hook_fault: "<who> could not load scripts/lib/<file>, so <what>".
-# agent-state's verbs say it (#2046, #2053), and so do review-gate and agent-context (#2055).
+# agent-state's verbs say it (#2046, #2053), and so do review-gate and agent-context (#2055) and
+# tmux-where branch --set (#2530).
 load_fault() {                # <who> <file> <what was not done>
   hook_fault "$1 could not load scripts/lib/$2, so $3"
 }
