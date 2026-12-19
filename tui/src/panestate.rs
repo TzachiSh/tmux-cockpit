@@ -970,11 +970,13 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
 }
 
 /// Whether the state `r` goes as a tmux call of its own after the dispatch's first ([`send_with`]):
-/// [`Req::Recount`] (#2112). Its call ends in [`tail`], as every state's call does, and two tails
-/// in one command pass the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`). It only reads what
-/// the first call wrote, so it comes after it.
+/// [`Req::Recount`], and [`Req::Running`], a Stop's after its done when the review-gate plugin
+/// hands a review over (#2112). Each call ends in [`tail`], as every state's call does, and two
+/// tails in one command pass the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`). Each reads what
+/// the first call wrote, the recount the states and running the done it guards on, so it comes
+/// after it.
 pub fn alone(r: &Req) -> bool {
-    matches!(r, Req::Recount)
+    matches!(r, Req::Recount | Req::Running)
 }
 
 /// One tmux call of [`send_with`]'s, with tmux's words when it refuses it or does not answer.

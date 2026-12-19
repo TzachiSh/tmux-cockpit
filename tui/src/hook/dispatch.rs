@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
 /// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
 /// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
-/// dropped), the tmux calls the plugins made themselves ([`Effects::calls`]), and one record for
-/// each plugin that holds a grant for the event, in plugin order, an `off` one too.
+/// dropped), the tmux calls the plugins made themselves ([`super::plugin::Effects::calls`]), and
+/// one record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
@@ -180,8 +180,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// mode asks for ([`trace::op`]) are made in the hook's folders ([`super::apply`]), and at
 /// SessionEnd the trace's sweep, in every mode ([`trace::sweep`]). Then the pane writes and the
 /// states the grants kept, in plugin order, the one that owns it with the pane's own part, as the
-/// pane is the hook's own, go in one tmux call, and a state sent alone, the recount, in a call of its
-/// own after it ([`crate::panestate::send_with`], #2398, #2112), then
+/// pane is the hook's own, go in one tmux call, and each state sent alone, the recount and a
+/// hand-over's running, in a call of its own after it ([`crate::panestate::send_with`], #2398, #2112), then
 /// at SessionEnd the folder the session
 /// found comes back ([`put_back`]), and after the agent view's relay that marks the pane the
 /// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174), and a call tmux
@@ -818,7 +818,9 @@ mod tests {
     /// observed one. The calls a plugin made itself are counted in the line's `tmux_calls`.
     #[test]
     fn a_plugins_context_holds_the_cap_and_the_fault_and_its_own_calls_are_counted() {
-        static SEEN: std::sync::Mutex<Vec<(String, bool, bool, bool, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+        /// What one plugin call saw: the cap, the fault, whether pane writes are kept, a root, TMUX.
+        type Seen = (String, bool, bool, bool, Option<String>);
+        static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
         struct Sees;
         impl Plugin for Sees {
             fn name(&self) -> &'static str {

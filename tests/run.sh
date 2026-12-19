@@ -14046,6 +14046,18 @@ is "a foreign agent-state off survives --hooks" "1" \
 is "and cockpit's own sub-reconcile was added beside it" "1" \
    "$(jq '[.hooks.Stop[].hooks[].command | select(test("^\"\\$\\{TMUX_COCKPIT_DIR.*/scripts/agent-state sub-reconcile$"))] | length' "$UF/.claude/settings.json")"
 
+# #2112: review-gate's Stop entry is retired and still cockpit's, so --uninstall --hooks takes it
+# out with no --hooks run first, and a user's own Stop hook beside it stays.
+UR=$(mktmpd); mkdir -p "$UR/.claude"
+cat > "$UR/.claude/settings.json" <<'EOF'
+{ "hooks": {
+  "Stop": [ { "hooks": [ { "type": "command", "command": "my-own-tool" },
+                         { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/review-gate" } ] } ] } }
+EOF
+HOME="$UR" XDG_BIN_HOME="$UR/bin" PATH="$UHC:$PATH" "$DIR/install.sh" --uninstall --hooks >/dev/null 2>&1
+is "#2112: --uninstall --hooks removes review-gate's retired Stop entry and keeps the user's own Stop hook" \
+   '["my-own-tool"]' "$(jq -c '[.hooks.Stop[].hooks[].command]' "$UR/.claude/settings.json")"
+
 UB=$(mktmpd); mkdir -p "$UB/.claude"; printf '{ "hooks": [ broken' > "$UB/.claude/settings.json"
 out=$(HOME="$UB" XDG_BIN_HOME="$UB/bin" "$DIR/install.sh" --uninstall --hooks 2>&1); urc=$?
 is "invalid JSON is refused" "1" "$urc"
@@ -20316,7 +20328,7 @@ cat > "$RHL/tmux" <<RHLEOF
 #!/bin/sh
 case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RHL/said") ;; esac
 case "\$*" in
-    'show-options -gq '*'@cockpit_review_queued'*)
+    *'show-options -gq '*'@cockpit_review_queued'*)
         $(printf '%q' "$SHIM/tmux") "\$@"; rc=\$?
         $(printf '%q' "$SHIM/tmux") set-option -pu -t $(printf '%q' "$RHAP") @cockpit_review_queued \; \
             delete-buffer -b $(printf '%q' "cockpit-review-${RHAP#%}") 2>/dev/null
@@ -37167,8 +37179,8 @@ cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,
 cqF() { cqhook notify "$CQP" "$CQD/idle.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqG() { cqhook notify "$CQP" "$CQD/notice.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
-# swapped formats. A review is queued, its buffer there, so each walked Stop skips the ◆
-# (review_gate.rs's waits, #2112), and a session's end that deletes the buffer finds it.
+# swapped formats. A review is queued, its buffer there, so a session's end that deletes the
+# buffer finds it.
 cqreset() {
     local k a=(set -p -t "$CQP" @panestate "$1" \; set -w -t "$CQP" @cockpit_win_state "$1"
         \; set -p -t "$CQP" @cockpit_dir_before "$2" \; set -p -t "$CQP" @cockpit_dir /a
@@ -37210,11 +37222,11 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
 # format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
-# first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
+# first in CQR1 and every one in CQRJ. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
 # the clock calls before it.
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
-    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQKEPT=0
+    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
@@ -37244,7 +37256,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
                 ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then
                 echo "gone pane, nothing said" >> "$CQD/reasons"
             else
-                CQRB=$((CQRB + 1)); [ -n "$CQR1" ] || CQR1="J=$j [$g]"
+                CQRB=$((CQRB + 1)); [ -n "$CQR1" ] || CQR1="J=$j [$g]"; CQRJ="${CQRJ:+$CQRJ }$j"
             fi
             continue
         fi
@@ -37287,12 +37299,21 @@ is "a PermissionRequest's write: the same, and only a cut on the ask key's own n
 is "and a cut in its read writes nothing, the same way" \
     "$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+# The Stop's walk runs with the review-gate plugin off (@cockpit_plugin_review-gate, docs/reference/
+# options.md), so it holds pane-state's done alone, as its row says. On, the plugin hands a queued
+# review over, running in a call of its own after the write (crate::panestate::alone), or with none
+# queued runs the ◆, a tmux-review process between the read and the write. #2528 queued a buffer
+# in cqreset so the walked Stop skipped the ◆ while the plugin waited on it; #2112 drains it
+# instead. The switch is set before the walk, outside every armed run, so no J cuts it. The
+# "review-gate plugin: ..." blocks cover the drain, the hand-over and the ◆.
+cqt set -g @cockpit_plugin_review-gate off
 cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqcut|$cqrw, bad=0" \
-    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
+cqt set -gu @cockpit_plugin_review-gate
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"

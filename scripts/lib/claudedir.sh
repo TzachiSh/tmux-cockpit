@@ -18,7 +18,7 @@ claude_here() {
 }
 
 # cockpit's own root in a command: the shipped ${TMUX_COCKPIT_DIR:-...} form (as a regex)
-# or this checkout's path, so a foreign .../scripts/agent-state is never ours.
+# or this checkout's path, so a foreign .../scripts/review-gate is never ours.
 # shellcheck disable=SC2034  # install.sh hands it to jq
 pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # The jq defs that say what in a settings.json is cockpit's, one copy (#1813, #1740): install.sh's
@@ -56,8 +56,8 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # Stop's turn end, and agent-state off since the pane-state plugin took SessionStart's under session
 # and SessionEnd's under sub-end. review-gate is retired under Stop since the review-gate plugin
 # under sub-reconcile took its concession, rewake cap and queued review, and its script is
-# --concede alone, no hook (#2112). The wake, sub-taskstop and review-gate entries keep their
-# event, so the walk keeps each hook's event.
+# --concede alone, no hook (#2112); mine still names it, so --uninstall --hooks takes it out. The
+# wake, sub-taskstop and review-gate entries keep their event, so the walk keeps each hook's event.
 # each_hook is each hook of hooks_at with its event, {e, h}: olds and ch_n's count walk with it.
 # one_value is the file's one JSON value. jq runs a filter once for each value its inputs hold, so
 # a settings.json of two would be read as its first. Under -n jq reads nothing itself, and inputs
@@ -72,7 +72,7 @@ ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
 def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
 def runs($re): (.command // "") | test($re);
 def ours($tail): runs("^" + root + $tail);
-def mine: ours("/scripts/(agent-state( [a-z-]+)?|worktree-(create|remove))$")
+def mine: ours("/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$")
     or runs("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$");
 def retired($e): ($e == "TeammateIdle" and ours("/scripts/agent-state wake$"))
     or ours("/scripts/agent-state running$")

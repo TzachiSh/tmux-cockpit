@@ -2834,8 +2834,9 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
-    // @cockpit_trace, then one switch for each of the 6 plugins in plugins::ALL (tui/src/hook/plugins.rs)
-    assert_eq!(calls.matches("show-options -gq").count(), 7, "the one read: {calls}");
+    // @cockpit_trace, one switch for each of the 6 plugins in plugins::ALL (tui/src/hook/plugins.rs),
+    // then @cockpit_rewake_cap
+    assert_eq!(calls.matches("show-options -gq").count(), 8, "the one read: {calls}");
     assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "{calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
@@ -3939,8 +3940,8 @@ const DRAIN: &str = "if-shell -F -t %5 #{==:#{@cockpit_review_queued},cockpit-re
 
 /// #2112: a review queued for the pane is drained in one tmux call after the one read, the real
 /// verb prints it on stdout as the Stop's additionalContext, the one line a plugin planned, and the
-/// pane ends running: done then running in one state call, in plugin order. No delta runs and no
-/// mark is written.
+/// pane ends running: done in the state call, then running in a call of its own, as two state
+/// calls' tails in one command pass tmux's 16384 bytes. No delta runs and no mark is written.
 #[test]
 fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
     use cockpit_tui::panestate::{Req, request_call};
@@ -3952,15 +3953,15 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
         "{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"additionalContext\":\"look at x\"}}\n"
     );
     let lines: Vec<&str> = calls.lines().collect();
-    assert_eq!((lines.len(), lines[0]), (3, "show-options"), "{calls}");
+    assert_eq!((lines.len(), lines[0]), (4, "show-options"), "{calls}");
     assert!(lines[1].starts_with(DRAIN), "{calls}");
     let n: u64 = calls
         .split_once("@cockpit_fg ")
         .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
         .expect("the call writes @cockpit_fg's second");
     let running = request_call("%5", Req::Running, Some(n)).join(" ");
-    assert_eq!(lines[2], format!("{} ; {running}", own_state(&calls, Req::Stopped)));
-    assert!(!calls.contains("@cockpit_review "), "{calls}");
+    assert_eq!((lines[2], lines[3]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
+    assert!(!calls.contains("set-option -p -t %5 @cockpit_review "), "no mark written: {calls}");
 }
 
 /// #2112: a review whose buffer is gone, and an option that names another buffer, are said lost by
@@ -3982,9 +3983,16 @@ fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
     assert!(!calls.contains("x ; kill-server"), "the value is in no command: {calls}");
     assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("rq-lost-same-delta");
+    let tool = f.0.join("tmux-review");
+    std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = tool.display().to_string();
     let env = [
         ("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}cockpit-review-5"),
         ("STUB_QUEUED", "fail"),
+        ("COCKPIT_TMUX_REVIEW", path.as_str()),
     ];
     let (code, out, err, calls, ..) = stated_out("rq-lost-same", "sub-reconcile", &p, Some("%5"), "", "", "", false, &env, |_| ());
     assert_eq!((code, out.as_str(), err), (Some(1), "", lost("cockpit-review-5")));

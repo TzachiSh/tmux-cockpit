@@ -153,7 +153,7 @@ impl Files {
 /// turns the cap off, else [`CAP`], as review-gate read it: unset, a word, and 10 digits or more,
 /// which once left the cap off in bash's `[ -gt ]`, all give 10 (#52).
 fn cap(said: &str) -> u64 {
-    if said.is_empty() || said.len() >= 10 || !said.bytes().all(|b| b.is_ascii_digit()) {
+    if said.len() >= 10 || !said.bytes().all(|b| b.is_ascii_digit()) {
         return CAP;
     }
     said.parse().unwrap_or(CAP)
@@ -344,7 +344,12 @@ fn stop(
 /// How a line said names `pane`: its label ([`crate::data::label_of`]), or its id with why tmux
 /// gave no label, so a failed read is said and not passed over (#1407, #2112).
 fn named(pane: &str) -> String {
-    match crate::data::label_of(pane) {
+    named_by(pane, crate::data::label_of(pane))
+}
+
+/// [`named`]'s words for `pane` from the label read `got`.
+fn named_by(pane: &str, got: Result<crate::data::Label, NoLabel>) -> String {
+    match got {
         Ok(l) => l.spelled("·"),
         Err(NoLabel::Gone) => format!("{pane} (tmux has no such pane or did not answer)"),
         Err(NoLabel::ListUnread) => format!("{pane} (tmux did not answer the agent list)"),
@@ -732,8 +737,12 @@ mod tests {
     /// no number starts again, and an unset value, a word or 10 digits are 10.
     #[test]
     fn the_rewake_cap_counts_a_chain_and_ends_it_at_the_cap() {
-        let caps = ["", "3", "0", "x", "-1", "999999999", "9999999999"].map(cap);
-        assert_eq!(caps, [10, 3, 0, 10, 10, 999_999_999, 10]);
+        let caps = ["", "3", "0", "x", "-1", "+3", "\u{663}", "999999999", "9999999999"].map(cap);
+        assert_eq!(
+            caps,
+            [10, 3, 0, 10, 10, 10, 10, 999_999_999, 10],
+            "a sign or a non-ASCII digit is no number"
+        );
         let (_f, fs) = files("rg-cap");
         let count = |n: &str| Op::Replace {
             dir: Dir::Review,
@@ -763,6 +772,13 @@ mod tests {
         assert_eq!(arm(Some(&fs), false, 0, 3).files, [drop]);
         std::fs::remove_file(fs.dir.join(fs.count())).unwrap();
         assert!(arm(Some(&fs), false, 0, 3).files.is_empty(), "no count, nothing removed");
+    }
+
+    /// #2112: a label tmux cannot give is said as the pane's id with why, for either reason.
+    #[test]
+    fn a_label_read_that_fails_names_the_pane_by_its_id_and_why() {
+        assert_eq!(named_by("%5", Err(NoLabel::Gone)), "%5 (tmux has no such pane or did not answer)");
+        assert_eq!(named_by("%5", Err(NoLabel::ListUnread)), "%5 (tmux did not answer the agent list)");
     }
 
     /// #1992, #2112: when the walk faults, a Stop plans its cap alone: no drain call, no delta and
