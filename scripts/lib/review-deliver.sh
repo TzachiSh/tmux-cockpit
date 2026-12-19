@@ -22,9 +22,8 @@ done_store() {                # <store>
     return 0
 }
 
-# What approving (a) ends: the session dir's files by name, not `rm -rf`. The dir may hold
-# comments.md.deliver, a review queued for a busy pane's next Stop
-# (@cockpit_review_spool); review-gate rmdirs the dir after it drains.
+# What approving (a) ends: the session dir's files by name, not `rm -rf`. A review
+# queued for a busy pane's next Stop waits in a tmux buffer, not here.
 clear_sess() {                # <sess dir>
     local s=$1
     [ -d "$s" ] && [ ! -L "$s" ] || return 0
@@ -55,7 +54,8 @@ compose() {
 # The review lands typed-but-unsent in the agent's pane: one bracketed paste
 # (`paste-buffer -p -r`, LF not CR), never an Enter. A pane that is not an agent
 # is refused: a shell would execute the text. A running or prompting agent gets
-# it queued (the spool) for review-gate to hand over at its next Stop.
+# it queued (a tmux buffer, @cockpit_review_queued) for review-gate to hand over at
+# its next Stop.
 # Every refusal names the store: after one, it is the only copy of the review.
 keep_hint() {
     local pane=$1 store=$2
@@ -100,18 +100,12 @@ deliver() {
         return 1
     }
 
-    local payload bytes
+    local payload bytes whole
     payload=$("$SELF" --compose "$store" "$root")
-
-    # The spool, born 0600: the Stop hook's copy if the pane is busy at paste
-    # time. The hook path hands over the whole text, so the 2048-byte pointer
-    # below is paste-only (the harness files hook output past 10,000 chars).
-    local spool="$store.deliver"
-    if ! (umask 077; [ ! -L "$spool" ] && printf '%s' "$payload" > "$spool"); then
-        dmsg "cockpit: could not write the review spool, refusing to deliver$(
-            keep_hint "$pane" "$store")" 2>/dev/null
-        return 1
-    fi
+    # The Stop hook's copy if the pane is busy at paste time is the whole text, so
+    # the 2048-byte pointer below is paste-only (the harness files hook output past
+    # 10,000 chars).
+    whole=$payload
 
     bytes=$(printf '%s' "$payload" | wc -c)
 
@@ -144,19 +138,32 @@ deliver() {
         payload="Read and address every comment in $file — a code review from the human; ?? comments are questions."
     fi
 
-    # Buffers are server-global: a fixed name races between two deliveries.
-    local bufname
-    bufname="cockpit-review-${pane#%}-$$"
+    # Buffers are server-global: a fixed name races between two deliveries. Past
+    # 2048 bytes the Stop hook's whole text gets a buffer of its own, $qbuf, as the
+    # paste buffer holds the pointer.
+    local bufname qbuf='' queued="cockpit-review-${pane#%}"
+    bufname="$queued-$$"
     if ! printf '%s' "$payload" | tmux load-buffer -b "$bufname" -; then
         tmux display-message \
             "cockpit: could not stage the review, refusing to deliver" \
             2>/dev/null
         return 1
     fi
+    if [ "$bytes" -gt 2048 ]; then
+        qbuf="$bufname-q"
+        if ! printf '%s' "$whole" | tmux load-buffer -b "$qbuf" -; then
+            tmux delete-buffer -b "$bufname" 2>/dev/null
+            tmux display-message \
+                "cockpit: could not stage the review, refusing to deliver" \
+                2>/dev/null
+            return 1
+        fi
+    fi
     # The is-agent test above is ~50 ms stale by now; a killed agent left its
     # shell to take the paste. So tmux re-tests it, and @panestate, in the same
-    # command-queue item as the paste (if-shell -F). Both arms consume $bufname;
-    # it survives only if tmux ran neither (the pane vanished), checked below.
+    # command-queue item as the paste (if-shell -F). Both arms consume both
+    # buffers; one survives only if tmux ran neither arm (the pane vanished) or an
+    # arm stopped at a failing command, checked below.
 
     # Where it landed: the pane's label, read now against the target (#1407). The notice
     # carries no -t, so a format left in it would name the reader's window. The notice goes
@@ -164,10 +171,6 @@ deliver() {
     # that fails gives "the pane", which still reads as a sentence.
     local where
     where=$(label_ask "$pane")
-
-    # Armed first, disarmed by the idle arm: never armed on a pane that took the
-    # paste, never missing on one that did not.
-    tmux set-option -p -t "$pane" @cockpit_review_spool "$spool" 2>/dev/null
 
     # The jump key is read, never spelled (#105): the prefix key bound with the note
     # "cockpit: jump", the binding itself. @cockpit_jump_key is read at load, globally,
@@ -183,25 +186,59 @@ deliver() {
     [ -z "$jk" ] || jump=" · prefix $jk jumps"
     local notice_paste="cockpit: review pasted into $where · ↵ sends it$jump"
     local notice_queue="cockpit: review queued for $where · it lands when the agent stops"
-    local paste_arm="set-option -pu -t $pane @cockpit_review_spool"
-    paste_arm="$paste_arm ; set-option -p -t $pane @cockpit_review sent"
+    # A failing command drops the rest of its arm, so each arm's delete-buffer, which
+    # fails on a buffer gone, comes last. The paste arm drops a review still queued
+    # from before: its option first, then its buffer, in an arm of its own.
+    local paste_arm="set-option -p -t $pane @cockpit_review sent"
     paste_arm="$paste_arm ; paste-buffer -p -r -d -b $bufname -t $pane"
+    [ -z "$qbuf" ] || paste_arm="$paste_arm ; delete-buffer -b $qbuf"
+    paste_arm="$paste_arm ; if -F -t $pane '#{@cockpit_review_queued}' 'set-option -pu -t $pane @cockpit_review_queued ; delete-buffer -b $queued'"
+    # The queue arm arms the option the drain reads, then renames the Stop hook's text
+    # to the pane's one name, which frees a review queued before under it. A cut on the
+    # option's name drops the rename, so the staged buffers stay for the check below.
+    local queue_arm="set-option -p -t $pane @cockpit_review_queued $queued"
+    queue_arm="$queue_arm ; set-buffer -b ${qbuf:-$bufname} -n $queued"
+    [ -z "$qbuf" ] || queue_arm="$queue_arm ; delete-buffer -b $bufname"
     tmux if-shell -F -t "$pane" \
         "#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}" \
-        "$paste_arm" "delete-buffer -b $bufname"
+        "$paste_arm" "$queue_arm"
 
-    # An empty option means the paste happened: nobody will read the spool.
-    local spooled
-    spooled=$(tmux show-option -pqv -t "$pane" @cockpit_review_spool 2>/dev/null)
-    [ -n "$spooled" ] || rm -f -- "$spool"
-
-    if tmux list-buffers -F '#{buffer_name}' 2>/dev/null | grep -qxF "$bufname"; then
-        tmux delete-buffer -b "$bufname" 2>/dev/null
+    # What the arms left, read in one tmux call so the buffers and the option are one moment's:
+    # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails refuses as one
+    # that cannot tell. It deletes the staged buffers, which are never a queued review, and leaves
+    # the pane's buffer and the option as they are: the review may be queued. A pane gone by now
+    # fails nothing here: display-message falls back on a target it cannot find (CMD_FIND_CANFAIL,
+    # tmux 3.8 cmd-display-message.c), and the scan below finds the staged buffers left.
+    local seen opt failed='' b
+    if ! seen=$(tmux list-buffers -F 'b:#{buffer_name}' \; \
+        display-message -p -t "$pane" 'o:#{@cockpit_review_queued}' 2>/dev/null); then
+        for b in "$bufname" ${qbuf:+"$qbuf"}; do tmux delete-buffer -b "$b" 2>/dev/null; done
+        dmsg "cockpit: tmux did not answer whether it pasted or queued the review for $where, so it cannot be checked, refusing to deliver$(
+            keep_hint "$pane" "$store")" 2>/dev/null
         return 1
     fi
-    # Which arm ran, told by the spool option the paste arm unset (#1102: the notice is no
-    # longer a format inside the arms, so it is shown here).
-    if [ -n "$spooled" ]; then dmsg -d 0 "$notice_queue" 2>/dev/null
+    opt=$(printf '%s\n' "$seen" | sed -n 's/^o://p')
+    # A staged buffer left over: tmux ran neither arm, or an arm stopped at a failing command.
+    for b in "$bufname" ${qbuf:+"$qbuf"}; do
+        printf '%s\n' "$seen" | grep -qxF "b:$b" || continue
+        tmux delete-buffer -b "$b" 2>/dev/null
+        failed=1
+    done
+    # An option that names the pane's buffer with no such buffer: the queue arm set it and stopped
+    # before the rename, so nothing is queued under it, and it goes, as no Stop may read it as a
+    # lost review. Either way the delivery says so and keeps the store.
+    if [ "$opt" = "$queued" ] && ! printf '%s\n' "$seen" | grep -qxF "b:$queued"; then
+        tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
+        failed=1
+    fi
+    if [ -n "$failed" ]; then
+        dmsg "cockpit: tmux neither pasted nor queued the review for $where, refusing to deliver$(
+            keep_hint "$pane" "$store")" 2>/dev/null
+        return 1
+    fi
+    # Which arm ran, told by the option the queue arm set and the paste arm unset, in the read above
+    # (#1102: the notice is no longer a format inside the arms, so it is shown here).
+    if [ "$opt" = "$queued" ]; then dmsg -d 0 "$notice_queue" 2>/dev/null
     else dmsg -d 0 "$notice_paste" 2>/dev/null; fi
     return 0
 }

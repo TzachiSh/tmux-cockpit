@@ -152,12 +152,12 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 | `tool.start` | `running` | Refused when already `running` (`Req::Running`). Entering `running` clears the review mark. |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's. |
 | `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |
-| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (`Req::InputEnded`): it then leaves the pane unset as `interrupted` does (`off_unset`), its ask, key and stamp with it (`ask_unset`, `since_clear`), and keeps the review mark, the review spool and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
+| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (`Req::InputEnded`): it then leaves the pane unset as `interrupted` does (`off_unset`), its ask, key and stamp with it (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
 | `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so no background task holds the pane (a subagent, shell, monitor or workflow): it writes `done`, and it clears `@cockpit_subs` and `@cockpit_bg` first (`subs_clear`). |
 | `turn.end`, `refusal` | `done` | The same as `answer`. |
 | `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (`Req::Error`). The one kind that writes `error`: a failed tool is `running`. |
-| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), no colour: it unsets the state as `off` does (`off_unset`), clears `needs-input`'s ask and stamp (`ask_unset`, `since_clear`), and keeps the review mark, the review spool and `@cockpit_subs`, as the idle body does. |
-| `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the review spool, `@cockpit_subs` and `@cockpit_bg` (`off_unset`, `ended_unset`). |
+| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), no colour: it unsets the state as `off` does (`off_unset`), clears `needs-input`'s ask and stamp (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`, as the idle body does. |
+| `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the queued review's option, `@cockpit_subs` and `@cockpit_bg` (`off_unset`, `ended_unset`). A request leaves the queued review's buffer. The hook's off deletes it too, as it reads its name. |
 
 No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
 config dir and the scrub's note) or starts auto mode: the pane's hooks write those.
@@ -295,12 +295,13 @@ Other projects solve this by polling the process tree from a background daemon.
 tmux already knows the foreground command, so this costs nothing.
 
 The review state is per-pane for the same reason. `@cockpit_review`
-(`pending` or `sent`), `@cockpit_review_spool`, `@cockpit_title` and
+(`pending` or `sent`), `@cockpit_review_queued`, `@cockpit_title` and
 `@cockpit_session` are all pane options, so a killed pane takes them with it
 and no `◆` can outlive the agent it counted. An agent that merely exits leaves
-its pane behind, so the `SessionEnd` hook clears the two review ones itself:
-a queued review nobody can drain, or a pending mark on a pane with no agent in
-it, would otherwise keep counting toward `◆N` forever.
+its pane behind, so the `SessionEnd` hook clears the two review ones itself, and
+deletes the tmux buffer the queued review waits in: a queued review nobody can
+drain, or a pending mark on a pane with no agent in it, would otherwise keep
+counting toward `◆N` forever.
 
 A Stop whose `tmux-review --delta` cannot tell leaves the `◆` as it was and says why in
 the pane option `@cockpit_review_err`, as the poller does in `@cockpit_poll_err`

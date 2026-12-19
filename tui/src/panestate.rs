@@ -312,11 +312,13 @@ pub enum Req {
     Error,
     Done,
     /// off: a request's, and the pane-state plugin's for a SessionStart, which carries the pane's own
-    /// part (#2112).
-    Off,
+    /// part (#2112). The plugin's names the buffer a review queued for the pane waits in, which the
+    /// call deletes last ([`call_with`]); a request reads none, so it deletes none.
+    Off(Option<String>),
     /// SessionEnd: off's guard and body with the pane's own part, `@cockpit_fg` taken away, and the
-    /// folder the session found put back as [`End`] says ([`end_part`], #323, #1817, #2112).
-    Ended(End),
+    /// folder the session found put back as [`End`] says ([`end_part`], #323, #1817, #2112), then
+    /// the queued review's buffer deleted, as off's.
+    Ended(End, Option<String>),
     Interrupted,
     InputEnded,
     Wake,
@@ -443,7 +445,7 @@ impl Req {
             "needs-input" => Req::NeedsInput,
             "error" => Req::Error,
             "done" => Req::Done,
-            "off" => Req::Off,
+            "off" => Req::Off(None),
             "interrupted" => Req::Interrupted,
             "input-ended" => Req::InputEnded,
             "wake" => Req::Wake,
@@ -470,10 +472,10 @@ pub enum End {
     Unrecorded,
 }
 
-/// The clauses an ended session drops after [`off_unset`]: the review mark and its spool, the
-/// subagent count (#313) and the held count (#1561). An idle body keeps them.
+/// The clauses an ended session drops after [`off_unset`]: the review mark and its queued review's
+/// option, the subagent count (#313) and the held count (#1561). An idle body keeps them.
 pub fn ended_unset(pane: &str) -> String {
-    ["@cockpit_review", "@cockpit_review_spool", "@cockpit_subs", "@cockpit_bg"]
+    ["@cockpit_review", "@cockpit_review_queued", "@cockpit_subs", "@cockpit_bg"]
         .map(|o| format!(" ; set-option -pqu -t {pane} {o}"))
         .concat()
 }
@@ -714,8 +716,8 @@ fn owns(r: &Req) -> bool {
             | Req::Asked(_)
             | Req::Failed(_)
             | Req::Stopped
-            | Req::Off
-            | Req::Ended(_)
+            | Req::Off(_)
+            | Req::Ended(..)
             | Req::Notice(_)
             | Req::Idle
     )
@@ -732,7 +734,7 @@ fn owns(r: &Req) -> bool {
 /// needs-input's call for agent_needs_input, with no own part and no refresh, as the poller owns
 /// the pane from then on (#174).
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own) -> Vec<String> {
-    if let Req::Ended(e) = &r {
+    if let Req::Ended(e, _) = &r {
         return own_part_with(pane, &own.config, own.scrub, &unview(pane), &unfg(pane))
             .into_iter()
             .chain(end_part(pane, e))
@@ -839,7 +841,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
-        Req::Off | Req::Ended(_) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
+        Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
         Req::Idle => (
             "#{?#{||:#{m/r:^(done|needs-input|error)$,#{@panestate}},#{@cockpit_bg}},0,1}".into(),
             off_unset(pane),
@@ -861,6 +863,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
         Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
         Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
+        Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain(buffer_drop(pane, b)).collect(),
         _ => call,
     }
 }
@@ -878,6 +881,15 @@ fn auto_part(pane: &str, limit: bool) -> Vec<String> {
     );
     let on = "#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}";
     [";", "if-shell", "-F", "-t", pane, on, run.as_str()].map(String::from).into()
+}
+
+/// The delete of `name`, the buffer a review queued for `pane` waits in, after off's call
+/// unset its option (#2112). It runs in an `if` body of its own: a buffer the user deleted fails
+/// the command, and tmux drops the rest of the failing command's list, which here is the body
+/// alone, so the writes after it in the call still run.
+fn buffer_drop(pane: &str, name: &str) -> Vec<String> {
+    let drop = format!("delete-buffer -b {name}");
+    [";", "if-shell", "-F", "-t", pane, "1", drop.as_str()].map(String::from).into()
 }
 
 /// Running's body: the state set, and the review mark dropped, as entering running means a turn
@@ -1405,8 +1417,8 @@ mod tests {
             Req::Asked(None),
             Req::Failed(false),
             Req::Stopped,
-            Req::Off,
-            Req::Ended(End::Keep),
+            Req::Off(None),
+            Req::Ended(End::Keep, None),
             Req::Notice(Msg::Kept),
             Req::Idle,
         ] {
@@ -1425,7 +1437,7 @@ mod tests {
         ] {
             assert!(!owns(&r), "{r:?}");
         }
-        let off = request_call("%3", Req::Off, Some(7)).join(" ");
+        let off = request_call("%3", Req::Off(None), Some(7)).join(" ");
         assert!(!off.contains("@cockpit_agentview") && !off.contains("@cockpit_fg"), "{off}");
     }
 
@@ -1437,7 +1449,7 @@ mod tests {
     #[test]
     fn a_session_ends_call_is_its_own_part_its_folder_and_offs_call() {
         let own = Own::default();
-        let call = |e: End| own_call("%3", Req::Ended(e), 7, &own).join(" ");
+        let call = |e: End| own_call("%3", Req::Ended(e, None), 7, &own).join(" ");
         let jobs = ["", "_name", "_state", "_session"]
             .map(|o| format!(" ; set-option -pu -t %3 @cockpit_job{o}"))
             .concat();
@@ -1445,7 +1457,7 @@ mod tests {
         let part = own_part("%3", &own.config, own.scrub, 7).join(" ");
         assert!(part.contains(&refresh), "{part}");
         let part = part.replace(&refresh, "#{@cockpit_fg} set-option -pu -t %3 @cockpit_fg");
-        let off = request_call("%3", Req::Off, Some(7)).join(" ");
+        let off = request_call("%3", Req::Off(None), Some(7)).join(" ");
         let tail = [
             "@cockpit_cwd",
             "@cockpit_dir_before",
@@ -1590,7 +1602,7 @@ mod tests {
             ("needs-input", Req::NeedsInput),
             ("error", Req::Error),
             ("done", Req::Done),
-            ("off", Req::Off),
+            ("off", Req::Off(None)),
             ("interrupted", Req::Interrupted),
             ("input-ended", Req::InputEnded),
             ("wake", Req::Wake),
@@ -1620,12 +1632,22 @@ mod tests {
                 &format!("{idle}{t}")
             )
         );
-        let off = request_call("%3", Req::Off, None);
+        let off = request_call("%3", Req::Off(None), None);
         assert!(off[6].contains(&ended_unset("%3")), "off drops the marks and counts");
+        assert_eq!(off.len(), 7, "a request's off deletes no buffer");
+        // #2112: the plugin's off deletes the queued review's buffer, last in the call
+        let gone = request_call("%3", Req::Off(Some("cockpit-review-3".into())), None);
+        assert_eq!((gone[..7].to_vec(), &gone[7..]), (off, &buffer_drop("%3", "cockpit-review-3")[..]));
+        let ended = own_call("%3", Req::Ended(End::Keep, Some("cockpit-review-3".into())), 7, &Own::default());
+        assert_eq!(ended[ended.len() - 7..], buffer_drop("%3", "cockpit-review-3")[..]);
+        assert_eq!(
+            buffer_drop("%3", "cockpit-review-3"),
+            [";", "if-shell", "-F", "-t", "%3", "1", "delete-buffer -b cockpit-review-3"]
+        );
         // tail()'s fleet sum reads #{@cockpit_subs} in every call, so the test is for the unsets
         for r in [Req::Interrupted, Req::InputEnded] {
             let c = request_call("%3", r.clone(), None);
-            for o in ["@cockpit_subs", "@cockpit_bg", "@cockpit_review", "@cockpit_review_spool"] {
+            for o in ["@cockpit_subs", "@cockpit_bg", "@cockpit_review", "@cockpit_review_queued"] {
                 assert!(!c[6].contains(&format!("set-option -pqu -t %3 {o} ")), "{r:?} keeps {o}");
             }
         }

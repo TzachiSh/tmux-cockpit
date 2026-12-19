@@ -43,7 +43,7 @@ fn facts(tag: &str, state: &str, body: &str) -> (String, String) {
         (Field::Path, "/"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ]);
     std::fs::write(d.join("rows"), board).unwrap();

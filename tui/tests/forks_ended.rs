@@ -27,7 +27,7 @@ fn two_ticks_on_an_ended_row_fork_ps_once() {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();

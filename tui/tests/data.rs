@@ -217,7 +217,7 @@ fn row_at(id: &str, wher: &str, cmd: &str, state: &str, sess: &str, pid: &str, p
         (Field::Path, path),
         (Field::Pid, pid),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ])
 }
@@ -1673,7 +1673,7 @@ fn hooked(id: &str, state: &str, sess: &str) -> String {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ])
 }
@@ -3290,7 +3290,7 @@ fn titled_row(id: &str, wher: &str, pid: &str, title: &str) -> String {
         (Field::Path, "/w"),
         (Field::Pid, pid),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
         (Field::AgentName, title),
     ])

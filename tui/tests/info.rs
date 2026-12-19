@@ -61,7 +61,7 @@ fn facts() -> Facts {
             },
         ],
         review: "pending".into(),
-        spool: "2".into(),
+        queued: "2".into(),
         base: BaseRead::Base(Base {
             rev: "HEAD".into(),
             label: "uncommitted".into(),
