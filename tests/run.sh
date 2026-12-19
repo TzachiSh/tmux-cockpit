@@ -17968,25 +17968,29 @@ is "#2112: a check tmux fails is refused as one that cannot check, the queued op
     delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
 # #2112: a pane gone after the staging runs no arm, and the check's call fails on it. A tmux on
 # PATH kills a throwaway agent pane just before --deliver's if-shell: --deliver refuses and deletes
-# the buffers it staged, which are never a queued review, so none is left behind.
+# the buffers it staged, which are never a queued review, so none is left behind. The stand-in
+# writes whether its kill went through, and the delivery its exit status, each to a file: NP's
+# screen is full by now, so a count of RC= lines on it no longer grows.
 RDG=$("$TMUX_REAL" -L "$RDS" new-window -d -t t: -P -F '#{pane_id}' 'exec -a claude bash')
-until_out claude "$TMUX_REAL" -L "$RDS" display-message -p -t "$RDG" '#{pane_current_command}'
+pane_runs "$RDS" "$RDG" bash claude
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
-[ "\$1" != if-shell ] || $(printf '%q' "$SHIM/tmux") kill-pane -t $(printf '%q' "$RDG")
+if [ "\$1" = if-shell ]; then
+    $(printf '%q' "$SHIM/tmux") kill-pane -t $(printf '%q' "$RDG") && echo killed > $(printf '%q' "$RDF/kill")
+fi
 exec $(printf '%q' "$SHIM/tmux") "\$@"
 RDFEOF
 chmod +x "$RDF/tmux"
 printf '## src.go:1 (+)\n> foo\nPANE-GONE fix\n\n' > "$RDSTORE"
-rdf_n=$(npcap | grep -c 'RC=[0-9-]')
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$RDG") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$RDG") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
 for i in $(seq 1 "$POLLS"); do
-    [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
+    [ -s "$RDF/rc" ] && break
     sleep 0.1
 done
 is "#2112: a pane gone before the arms is refused, and the buffers --deliver staged go" \
-    "RC=1|gone|" "$(lastrc)|$("$TMUX_REAL" -L "$RDS" display-message -p -t "$RDG" '#{pane_id}' >/dev/null 2>&1 &&
+    "RC=1|killed|gone|" "$(cat "$RDF/rc" 2>/dev/null)|$(cat "$RDF/kill" 2>/dev/null)|$(
+        "$TMUX_REAL" -L "$RDS" display-message -p -t "$RDG" '#{pane_id}' >/dev/null 2>&1 &&
         echo there || echo gone)|$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep "^cockpit-review-${RDG#%}-")"
 unset RDG
 rm -rf -- "$RDF"; unset RDF rdf_n
