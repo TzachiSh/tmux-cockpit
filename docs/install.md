@@ -348,8 +348,8 @@ on its `mod` row, read from that `settings.json` without starting `claude`.
 `install.sh --uninstall --hooks` takes out again what `--hooks` added, besides
 removing the links. `install.sh --hooks --remove` removes only that and keeps
 the links (`--remove` needs `--hooks`). It deletes only hook entries whose command
-is one of this plugin's scripts (`agent-state`, `review-gate`, `worktree-create`,
-`worktree-remove`, or the unslop `SKILL.md` injection) at the shipped
+is one of this plugin's scripts (`agent-state`, `worktree-create`, `worktree-remove`, or
+the unslop `SKILL.md` injection) at the shipped
 `${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}` path or this checkout's
 path, matched whole, and a `statusLine` whose command is `scripts/agent-context`
 there. A wrapped `statusLine` gets your own command back, byte for byte. A matcher

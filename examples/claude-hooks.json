@@ -20,6 +20,8 @@
     "and PreToolUse -> pre-tool as a tool call starts. Stop -> sub-reconcile also ends the",
     "turn: done, or only the counts while a subagent, shell, monitor or workflow runs (#1561),",
     "and flags an unreviewed diff (◆) by tmux-review --delta, unless such a task runs (#2112).",
+    "Before the ◆ it ends the turn on a /goal concession or at @cockpit_rewake_cap rewakes,",
+    "and hands over a review queued while the agent was busy, as the Stop's stdout (#52, #2112).",
     "SessionStart -> session also clears the pane's state, review marks and counts on startup,",
     "resume and clear, never on compact or fork, so compaction keeps them (#157, #2112).",
     "SessionEnd -> sub-end also ends the pane's session: off with its marks and counts, and",
@@ -33,9 +35,6 @@
     "file tool's file for the shared-checkout ◆ (#1658, #2112). PermissionRequest -> needs-input",
     "writes the ask, naming the tool and for Bash only its program, and needs-input in",
     "cockpit-tui's hook (#1330, #2112).",
-    "",
-    "Stop also runs review-gate: it hands over a queued review, and caps a /goal rewake",
-    "chain at @cockpit_rewake_cap. It never waits on anything, so 5 s is its timeout.",
     "",
     "WorktreeCreate/WorktreeRemove put claude's worktrees under",
     "~/.cache/cockpit-wt/<name>, so the cockpit reads the tree the agent works in.",
@@ -92,8 +91,7 @@
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state error" } ] }
     ],
     "Stop": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-reconcile" } ] },
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/review-gate", "timeout": 5 } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-reconcile" } ] }
     ],
     "WorktreeCreate": [
       { "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/worktree-create" } ] }

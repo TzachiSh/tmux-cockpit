@@ -54,8 +54,8 @@ compose() {
 # The review lands typed-but-unsent in the agent's pane: one bracketed paste
 # (`paste-buffer -p -r`, LF not CR), never an Enter. A pane that is not an agent
 # is refused: a shell would execute the text. A running or prompting agent gets
-# it queued (a tmux buffer, @cockpit_review_queued) for review-gate to hand over at
-# its next Stop.
+# it queued (a tmux buffer, @cockpit_review_queued) for the review-gate plugin to hand
+# over at its next Stop.
 # Every refusal names the store: after one, it is the only copy of the review.
 keep_hint() {
     local pane=$1 store=$2

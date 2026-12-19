@@ -209,8 +209,9 @@ error's text. The session and the prompt are written as 32 hex, every MCP tool a
 panic's place only when it is under the crate's `src/`. `tmux_calls` counts the read of
 `@cockpit_trace` and the switches with the plugins' pane reads, the one call for pane writes
 and states, each state sent alone in a call of its own after it (a changed ◆'s recount), a
-SessionEnd put-back's read and write, and a poller start's slot read. A plugin's own reads, as
-review-gate's label read for a new reason, are not counted. A call with no
+SessionEnd put-back's read and write, a poller start's slot read, and review-gate's drain, the one
+write a plugin makes itself (#2112). A plugin's own reads, as review-gate's label read for a line
+it says, are not counted. A call with no
 state folder, or whose session id is no UUID, writes no line in any
 mode, and its fault is lost. So is the fault of a call whose `trace/` the store refuses, which
 the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin
@@ -228,7 +229,7 @@ its time, switch, folders and fault. `--json` prints the lines as the file holds
 session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
 in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
 server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
-of this version (`schema_version` 3) is skipped and counted on stderr.
+of this version (`schema_version` 4) is skipped and counted on stderr.
 A session with no trace file prints nothing and
 says so on stderr. It writes nothing.
 
@@ -254,17 +255,17 @@ cockpit-tui trace %3
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are six:
-`subagent-log`, which writes the subagent log (docs/reference/states.md, "Subagent event log"),
-`session`, which keeps a pane's session id, folder and transcript as its options (#2112,
-docs/reference/states.md, "Session identity"), `wake`, which wakes the board's poller when a
-session starts, takes a prompt or stops (#2255, #2112, docs/reference/states.md, "Agent view and
-background jobs"), `pane-state`, which lifts a finished lead to running when a teammate idles
-and writes running at a prompt, a subagent's start or a tool call's start or end (#2112,
-docs/reference/states.md, "Deliberately unwired" and "Hooks"), `review-gate`, which flags a
-finished turn's unreviewed diff with the ◆ (#2112, docs/review.md, "Review the agent's
-changes"), and
-`writes`, which lists the file a file tool wrote in its session's list (#1658, the same section).
+`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are six: `subagent-log`,
+which writes the subagent log (docs/reference/states.md, "Subagent event log"), `session`, which
+keeps a pane's session id, folder and transcript as its options (#2112, docs/reference/states.md,
+"Session identity"), `wake`, which wakes the board's poller when a session starts, takes a prompt or
+stops (#2255, #2112, docs/reference/states.md, "Agent view and background jobs"), `pane-state`,
+which lifts a finished lead to running when a teammate idles and writes running at a prompt, a
+subagent's start or a tool call's start or end (#2112, docs/reference/states.md, "Deliberately
+unwired" and "Hooks"), `review-gate`, which ends a turn on a /goal concession or at the rewake cap,
+hands over a queued review, and flags a finished turn's unreviewed diff with the ◆ (#52, #2112,
+docs/review.md, "Review the agent's changes"), and `writes`, which lists the file a file tool wrote
+in its session's list (#1658, the same section).
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
@@ -273,7 +274,8 @@ changes"), and
   `session` off saves no session id, folder or transcript on the pane. `pane-state` off leaves a
   finished lead on done when a teammate idles, and a pane's state as it is at a prompt, a
   subagent's start or a tool call's start or end. `review-gate` off leaves the ◆ and its reason
-  as they are at each `Stop`. `writes` off lists no file, so a file it
+  as they are at each `Stop`, keeps no rewake count, ends no turn and hands over no queued review,
+  and observed it makes no drain call either. `writes` off lists no file, so a file it
   wrote is in no list and flags every pane on its tree with the ◆. With `@cockpit_trace` `on`, each call's line names
   the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default

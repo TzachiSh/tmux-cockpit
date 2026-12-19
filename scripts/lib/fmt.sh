@@ -87,8 +87,9 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
 }
 
 # A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
-# for a cockpit-tui hook that fails, load_fault's for a lib that cannot load, review-gate's for a
-# ◆ it cannot update (#2053), agent-state account-auto's for a missing state folder (#1604) or
+# for a cockpit-tui hook that fails, among them the review-gate plugin's line for a ◆ it cannot
+# update or a queued review it cannot hand over (#2053, #2112), load_fault's for a lib that cannot
+# load, agent-state account-auto's for a missing state folder (#1604) or
 # a board it cannot use (#2087).
 # Its output is dropped, so nothing reaches Claude Code.
 # A hook with no TMUX runs outside tmux, and says nothing (#2069): a fault matters only to a pane
@@ -110,8 +111,8 @@ hook_fault() {                # <text>
 FAULT_BOUND=2
 
 # A lib that cannot load, through hook_fault: "<who> could not load scripts/lib/<file>, so <what>".
-# agent-state's verbs say it (#2046, #2053), and so do review-gate and agent-context (#2055) and
-# tmux-where branch --set (#2530).
+# agent-state's verbs say it (#2046, #2053), and so do agent-context (#2055) and tmux-where branch
+# --set (#2530).
 load_fault() {                # <who> <file> <what was not done>
   hook_fault "$1 could not load scripts/lib/$2, so $3"
 }

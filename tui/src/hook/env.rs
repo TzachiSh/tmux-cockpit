@@ -114,6 +114,12 @@ impl Env {
         self.pane().filter(|_| self.in_pane())
     }
 
+    /// TMUX's value, whose socket path keys review-gate's files for the pane (#88, #2112): none
+    /// when it is unset.
+    pub fn tmux(&self) -> Option<&str> {
+        self.tmux.as_deref()
+    }
+
     /// Claude Code's config dir by the one rule ([`crate::data::config_dir_for`]): none with no
     /// CLAUDE_CONFIG_DIR and no HOME.
     pub fn config(&self) -> Option<&Path> {

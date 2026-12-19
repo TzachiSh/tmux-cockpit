@@ -1,12 +1,10 @@
 #!/bin/bash
-# review-gate: the second Stop hook, after agent-state sub-reconcile. Hands over a review
-# queued while the agent was busy, and caps a /goal rewake chain. The ◆ of an unreviewed diff is
-# cockpit-tui's review-gate plugin's, under sub-reconcile (#2112).
-#   --concede <line>: end the agent's next turn, giving up the active /goal (#52), through
-#   cockpit-tui concede (#2112).
-# Fail-open everywhere: a hook must never block the agent that fired it.
+# review-gate --concede <line>: end the agent's next turn, giving up the active /goal (#52),
+# through cockpit-tui concede (#2112). The agent runs it from its pane. A Stop's concession, rewake
+# cap, queued review and ◆ are cockpit-tui's review-gate plugin's, under agent-state sub-reconcile
+# (#2112), and this script is no hook: a call without --concede, as a Stop entry of an older
+# install makes it, refuses with one stderr line that names install.sh --hooks, and exit 1.
 set -u
-pane=${TMUX_PANE:-}
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
     while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
@@ -21,198 +19,26 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 # checked first, as #1899 asks of a script that runs a verb: one tui_state refuses runs none, and
 # an answer tui_stale reads as a board older than the plugin, one with no concede, gets stale_fix's
 # line. Each refusal is one stderr line and exit 1. Else concede's stdout, stderr and exit go on.
-if [ "${1:-}" = --concede ]; then
-    cz="review-gate --concede"
-    # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null || { echo "$cz: lib/tui.sh cannot load; nothing recorded" >&2; exit 1; }
-    # shellcheck source=lib/hook.sh
-    . "${d%/*}/lib/hook.sh" 2>/dev/null || { echo "$cz: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
-    [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ] || scrub_state || { echo "$cz: $SCRUB_NO_STATE; nothing recorded" >&2; exit 1; }
-    if ! tui_state; then
-        stale_fix; echo "$cz: $REPLY; nothing recorded" >&2; exit 1
-    fi
-    # stdout goes straight on through fd 3, and stderr alone is read.
-    exec 3>&1
-    err=$("$COCKPIT_TUI_BIN" concede "${2:-}" 2>&1 >&3)
-    rc=$?
-    exec 3>&-
-    if tui_stale "$rc" /dev/stdin <<< "$err"; then
-        stale_fix; echo "$cz: $REPLY; nothing recorded" >&2; exit 1
-    fi
-    [ -z "$err" ] || printf '%s\n' "$err" >&2
-    exit "$rc"
+if [ "${1:-}" != --concede ]; then
+    echo "review-gate: no Stop hook runs this script since cockpit-tui's review-gate plugin took the Stop (#2112); run install.sh --hooks to drop its Stop entry" >&2
+    exit 1
 fi
-# gate_fault <file> <what was not done>: a lib a Stop cannot load, said through load_fault
-# (#2055). lib/fmt.sh holds it and loads here only for such a fault, so a Stop whose libs load pays
-# nothing for it, and one without fmt.sh says nothing.
-gate_fault() {
-    # shellcheck source=lib/fmt.sh
-    . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault review-gate "$@"
-}
-# What a Stop skips when lib/xdg.sh or lib/hook.sh cannot load: it exits at once.
-gate_skip="this Stop handed over no queued review and kept no rewake count"
-# gate_lost <file>: a Stop that cannot load lib/<file> says so and exits. In a pane, through
-# gate_fault, then exit 0. With no pane there is no client to show it on: an agent-view worker's
-# Stop (#174, #2255) or one run under tmux from no pane. It says it on stderr and exits 1, a
-# non-blocking error: the agent stops all the same, and its "hook failed" notice shows the line.
-# Exit 0 would hide the line and exit 2 would block the stop ("Exit code output",
-# https://code.claude.com/docs/en/hooks).
-gate_lost() {
-    [ -z "$pane" ] || { gate_fault "$1" "$gate_skip"; exit 0; }
-    echo "review-gate: lib/$1 cannot load; $gate_skip" >&2; exit 1
-}
-# The state folder (lib/xdg.sh, #1588), the tmux server's under Claude Code's env scrub
-# (lib/hook.sh's scrub_state, #1622). With none, a Stop keeps no rewake count and reads no
-# concession; the drain still runs.
-# shellcheck source=lib/xdg.sh
-. "${d%/*}/lib/xdg.sh" 2>/dev/null || gate_lost xdg.sh
-# shellcheck source=lib/hook.sh
-. "${d%/*}/lib/hook.sh" 2>/dev/null || gate_lost hook.sh
-# shellcheck source=lib/pane.sh
-. "${d%/*}/lib/pane.sh" 2>/dev/null || gate_lost pane.sh
-# No pane is an agent-view worker's Stop (#174, #2255), or one run under tmux from no pane: it exits
-# 0 and says nothing. A TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is no pane to key a
-# count on or to write on: it is said on stderr with exit 1, as gate_lost says a fault with no
-# pane, since no client is known for it (#2530).
-[ -n "$pane" ] || exit 0
-is_pane "$pane" || { pane_refusal review-gate "$pane" "$gate_skip" >&2; exit 1; }
-# The folder in state, or empty with none. Read once the pane is known: under the scrub it asks
-# tmux, and a call from no pane asks nothing.
-gate_state() {
-    state=''
-    if scrub_state && state_home; then state=$REPLY/tmux-cockpit/review; fi
-}
-# Pane ids are per-server, so the socket joins the key (#88). Prefix-free encoding, no fork.
-# cockpit-tui concede names the concession by its own copy, review::key, and a run.sh row holds
-# the two equal until S4 of #2112 moves this Stop into cockpit-tui's hook.
-srv=${TMUX:-}; srv=${srv%%,*}; srv=${srv//_/__}; key="${srv//\//_.}-${pane#%}"
-
-# A claude -p that the pane's claude runs stops on this pane too (#1992), so cockpit-tui's launch
-# comes first (lib/tui.sh's hook_run). 4 is that nested claude's Stop: it runs nothing here. 1 is a
-# fault, which hook_run shows on each call in tmux: the concession and the /goal cap still run,
-# since they need no board and an uncapped /goal chain is the costly failure, and the drain, which
-# writes on the pane, does not. A nested claude -p whose walk faults is then taken for
-# the pane's own by the concession and the cap. A lib/tui.sh that cannot load is a fault too, which
-# gate_fault says.
+cz="review-gate --concede"
 # shellcheck source=lib/tui.sh
-if . "${d%/*}/lib/tui.sh" 2>/dev/null; then hook_run launch < /dev/null; own=$?
-else
-    gate_fault tui.sh "this Stop handed over no queued review"; own=1
+. "${d%/*}/lib/tui.sh" 2>/dev/null || { echo "$cz: lib/tui.sh cannot load; nothing recorded" >&2; exit 1; }
+# shellcheck source=lib/hook.sh
+. "${d%/*}/lib/hook.sh" 2>/dev/null || { echo "$cz: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
+[ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ] || scrub_state || { echo "$cz: $SCRUB_NO_STATE; nothing recorded" >&2; exit 1; }
+if ! tui_state; then
+    stale_fix; echo "$cz: $REPLY; nothing recorded" >&2; exit 1
 fi
-[ "$own" != 4 ] || exit 0
-gate_state
-
-# The whitespace controls become escapes first, so the control-char strip cannot eat them.
-json() {                            # <text> -> the JSON string body
-    local s=$1
-    s=${s//\\/\\\\}
-    s=${s//\"/\\\"}
-    s=${s//$'\n'/\\n}
-    s=${s//$'\r'/\\r}
-    s=${s//$'\t'/\\t}
-    printf '%s' "${s//[$'\001'-$'\037']/}"
-}
-
-# The sibling scripts sit beside the real script: d, resolved above, not a link (#1283).
-here=$(cd -P "$(dirname "$d")" && pwd)
-
-# The payload's first line, 2 s, as read_payload's deadline, inside the hook's own 5 s timeout.
-read_stop 2
-# The fields come from its first 4 KB (#308, #315), so the glob below never walks a long final
-# message.
-# The Stop example puts the fields used here before last_assistant_message. Common fields it
-# does not place (scratchpad_dir and others) may come earlier: if the stop_hook_active token
-# does not end within the first 4096 bytes, it reads false and that Stop resets the rewake
-# count. Bytes, not characters.
-first_bytes() { local LC_ALL=C; payload=${payload:0:$1}; }
-first_bytes 4096
-case "$payload" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) active=true ;; *) active=false ;; esac
-
-# --- the rewake cap ------------------------------------------------------------
-# A chain of stop_hook_active Stops is one turn being sent back again and again.
-# At @cockpit_rewake_cap the turn ends; a queued review stays armed for the next one.
-loop="$state/loop-$key"
-concede="$state/concede-$key"
-end_turn() {                                # <reason>  ends the turn, exit 0
-    rm -f -- "$loop" "$concede"
-    printf '{"continue":false,"stopReason":"%s"}\n' "$(json "cockpit: $1")"
-    exit 0
-}
-if [ -n "$state" ] && [ -f "$concede" ] && [ ! -L "$concede" ]; then
-    if [ -n "$(find "$concede" -mmin -60 2>/dev/null)" ]; then
-        { IFS= read -r why || :; } < "$concede"; why=${why//[$'\001'-$'\037']/}
-        end_turn "the agent conceded the goal: ${why:-no reason given}"
-    fi
-    rm -f -- "$concede"     # stale: a killed agent's, or a reused pane id
+# stdout goes straight on through fd 3, and stderr alone is read.
+exec 3>&1
+err=$("$COCKPIT_TUI_BIN" concede "${2:-}" 2>&1 >&3)
+rc=$?
+exec 3>&-
+if tui_stale "$rc" /dev/stdin <<< "$err"; then
+    stale_fix; echo "$cz: $REPLY; nothing recorded" >&2; exit 1
 fi
-if [ -z "$state" ]; then :      # no state folder: no rewake count (#1588)
-elif [ "$active" = true ]; then
-    n=$(cat -- "$loop" 2>/dev/null); case "$n" in ''|*[!0-9]*) n=0 ;; esac
-    # Made private, as cockpit-tui concede holds review/ to the store's rule (#1921, #2112).
-    n=$((n + 1)); (umask 077; mkdir -p -- "$state") 2>/dev/null; printf '%s' "$n" > "$loop"
-    # 10+ digits fall back too: past intmax `[ -gt ]` errors and would leave the cap off.
-    cap=$(tmux show-option -gqv @cockpit_rewake_cap 2>/dev/null); case "$cap" in ''|*[!0-9]*|??????????*) cap=10 ;; esac
-    [ "$cap" -gt 0 ] && [ "$n" -ge "$cap" ] && \
-        end_turn "$n stop-hook rewakes in one turn (@cockpit_rewake_cap $cap); /goal clear ends the goal, a new prompt resumes it"
-else
-    [ ! -e "$loop" ] || rm -f -- "$loop"
-fi
-
-# A fault stops here: the drain writes on the pane, so it waits for a Stop whose launch answers
-# (#1992).
-[ "$own" = 0 ] || exit 0
-
-# --- the drain -----------------------------------------------------------------
-# The queued review waits in a tmux buffer the option names, the pane's one name
-# (scripts/lib/review-deliver.sh, crate::hook::review::queued). The drain alone writes the option
-# and says a review lost: a Stop's hooks run in parallel, so the hook that unsets the option owns
-# what follows, and the hook's review-gate plugin only reads it (#2112).
-queued=$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)
-review="" lost=""
-if [ -n "$queued" ]; then
-    # Disarm before speaking: re-emitting on the Stop this caused is a rewake loop
-    # (codex-plugin-cc#248). A crash past here loses one review, never repeats one.
-    #
-    # The read above only says whether to look. What the drain does is decided again inside one
-    # tmux call, since a delivery may queue or paste between two calls. tmux runs one client's
-    # commands in order until one waits, and an if-shell -F runs its arm right after itself
-    # (tmux 3.8 cmd-queue.c cmdq_next, cmd-if-shell.c). show-buffer does wait, for this client
-    # to take the text (cmd-save-buffer.c), and other clients run meanwhile. So the arm tests the
-    # option, unsets it and renames the buffer to a name of this drain's own before that wait: a
-    # queue arm landing in it renames its buffer onto the pane's name, which is free again
-    # (paste.c paste_rename), and the drain's show and delete touch only its own copy.
-    # Out: the text, exit 0 (handed over). Nothing, exit 0: no option by then, as a paste that
-    # took the review leaves. Exit 1: the pane's buffer is gone. The marker: another value.
-    own="cockpit-review-${pane#%}" mine="cockpit-review-${pane#%}-drain-$$" mark="cockpit-drain-$$:"
-    review=$(tmux if-shell -F -t "$pane" "#{==:#{@cockpit_review_queued},$own}" \
-        "set-option -pu -t $pane @cockpit_review_queued ; set-buffer -b $own -n $mine ; show-buffer -b $mine ; delete-buffer -b $mine" \
-        "if-shell -F -t $pane '#{@cockpit_review_queued}' { display-message -p -t $pane '$mark#{@cockpit_review_queued}' ; set-option -pu -t $pane @cockpit_review_queued }" \
-        2>/dev/null) || { review=""; lost=$own; }
-    case $review in "$mark"*) lost=${review#"$mark"} review="" ;; esac
-    if [ -n "$lost" ]; then
-        # A buffer gone, as a delete-buffer or a server's restart leaves it, or a value that names
-        # no buffer of the pane: the review is lost, said on the pane's client, named by its label.
-        # lib/fmt.sh holds hook_fault and lib/label.sh the label, loaded for this alone. With no
-        # label.sh the pane is named by its id, and the line says why.
-        # shellcheck source=lib/fmt.sh
-        if . "${d%/*}/lib/fmt.sh" 2>/dev/null; then
-            # shellcheck source=lib/label.sh
-            if . "${d%/*}/lib/label.sh" 2>/dev/null; then who=$(label_ask "$pane")
-            else who="$pane (lib/label.sh cannot load)"; fi
-            hook_fault "review-gate: the review queued for $who is lost: tmux holds no buffer $lost for this pane"
-        fi
-    fi
-fi
-
-if [ -n "$review" ]; then
-    # The sibling hook just wrote `done`, but additionalContext starts another turn: running, as a
-    # request for the pane (#2112). Muted: stdout is the JSON channel from here on. stdin from
-    # /dev/null: this one's stdin, past the payload read above, may stay open (#1403), and no
-    # reader of it may wait there.
-    "$here/agent-state" request running "$pane" < /dev/null >/dev/null 2>&1
-    printf '{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"%s"}}\n' \
-        "$(json "$review")"
-    exit 0
-fi
-
-exit 0
+[ -z "$err" ] || printf '%s\n' "$err" >&2
+exit "$rc"

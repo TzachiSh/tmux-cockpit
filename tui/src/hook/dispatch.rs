@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
 /// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
 /// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
-/// dropped), and one record for each plugin that holds a grant for the event, in plugin order, an
-/// `off` one too.
+/// dropped), the tmux calls the plugins made themselves ([`Effects::calls`]), and one record for
+/// each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
@@ -33,6 +33,7 @@ pub struct Run {
     pub state: Vec<crate::panestate::Req>,
     pub said: Vec<String>,
     pub out: Vec<(&'static str, serde_json::Value)>,
+    pub calls: u32,
     pub ran: Vec<Ran>,
 }
 
@@ -65,11 +66,12 @@ pub enum Fault {
 /// `switches` says. An `off` plugin does not run, and its record holds its name and switch alone.
 /// An observed one runs under a grant of [`Cap::Observe`], which holds no write, so each write it
 /// plans is dropped and named. Before the `on` of a plugin that names a pane read
-/// ([`Plugin::reads`]), in a tmux pane, `said` answers it for that pane, and the answer goes in
-/// the plugin's [`Ctx`]. A state is kept when the grant holds it ([`Grant::states`]) and the call
-/// has a pane, after the states plugins before it kept. Any other state is dropped whole and named
-/// `pane`, `fleet` and `board`. What a plugin says is kept when its grant holds the pane's
-/// options, whether it planned pane writes or none (#2112). Its stdout line follows what it says.
+/// ([`Plugin::reads`]), in a tmux pane, `said` answers it for that pane, and the answer goes in the
+/// plugin's [`Ctx`], with whether its grant keeps pane writes ([`Grant::sets`]). A state is kept
+/// when the grant holds it ([`Grant::states`]) and the call has a pane, after the states plugins
+/// before it kept. Any other state is dropped whole and named `pane`, `fleet` and `board`. What a
+/// plugin says is kept when its grant holds the pane's options, whether it planned pane writes or
+/// none (#2112). Its stdout line follows what it says.
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], said: &mut dyn FnMut(&str, &str) -> Option<String>) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
@@ -100,12 +102,14 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
         let answer = p.reads(ev.body.event()).zip(cx.pane).and_then(|(format, pane)| said(pane, format));
         let cx = Ctx {
             said: answer.as_deref(),
+            sets: g.sets(),
             ..*cx
         };
         let done = crate::panics::in_plugin(|| p.on(ev, &cx));
         let us = trace::micros(clock.elapsed());
         let (kept, dropped, fault) = match done {
             Ok(Ok(fx)) => {
+                run.calls = run.calls.saturating_add(fx.calls);
                 let (kept, beyond): (Vec<Op>, Vec<Op>) = fx.files.into_iter().partition(|op| g.holds(op));
                 let sets = !fx.tmux.is_empty();
                 let set = sets && g.sets();
@@ -197,18 +201,23 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// returned. A write that fails, or lines from two plugins, is the verb's error, and then nothing
 /// is printed. `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
-/// bound. The line's `tmux_calls` counts the read, the one call of the pane writes
-/// and the states, each state sent alone, a put back's read and write, and the start's read of its slot, which it is
-/// written before. The calls of a start that runs a poller are not counted, and neither are a
-/// plugin's own reads, as review-gate's label for a new reason ([`crate::data::label_of`]): a
-/// display-message, and the first time in a process the agent list's show-option.
-#[allow(clippy::type_complexity)]
+/// bound. `faulted` is whether the walk to the claude above the hook faulted, which the plugins'
+/// [`Ctx`] carries (#1992, #2112). The one read also gives `@cockpit_rewake_cap`'s global value
+/// to each plugin's [`Ctx`] ([`super::review::REWAKE_CAP`]). The line's `tmux_calls` counts the
+/// read, the one call of the pane writes and the states, each state sent alone, a put back's read
+/// and write, the start's read of its slot, which it is written before, and the calls a plugin
+/// made itself ([`Run::calls`]), review-gate's drain. The calls of a start that runs a poller are
+/// not counted, and neither are a plugin's own reads, as review-gate's label for a line it says
+/// ([`crate::data::label_of`]): a display-message, and the first time in a process the agent
+/// list's show-option.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sub(
     env: &Env,
     ev: &HookEvent,
     plugins: &[&dyn Plugin],
     start: Instant,
     cut: bool,
+    faulted: bool,
     read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
@@ -223,12 +232,19 @@ pub fn sub(
             .collect(),
         None => Vec::new(),
     };
-    let (mode, switches, answers, tmux_calls) = if env.in_pane() {
-        let (mode, switches, answers) = settings(plugins, pane, &reads, read)?;
-        (mode, switches, answers, 1u32)
+    let (s, tmux_calls) = if env.in_pane() {
+        (settings(plugins, pane, &reads, read)?, 1u32)
     } else {
-        (Mode::Errors, vec![Switch::On; plugins.len()], Vec::new(), 0u32)
+        let s = Settings {
+            mode: Mode::Errors,
+            switches: vec![Switch::On; plugins.len()],
+            cap: String::new(),
+            answers: Vec::new(),
+        };
+        (s, 0u32)
     };
+    let (mode, switches, answers) = (s.mode, s.switches, s.answers);
+    let root = env.root();
     let cx = Ctx {
         now,
         us,
@@ -236,6 +252,11 @@ pub fn sub(
         config: env.config(),
         said: None,
         tmux_review: env.tmux_review(),
+        root: root.as_deref(),
+        tmux: env.tmux(),
+        rewake_cap: &s.cap,
+        sets: false,
+        faulted,
     };
     let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
@@ -251,7 +272,7 @@ pub fn sub(
             .any(|s| matches!(s, crate::panestate::Req::Relayed { view: true, .. }))
         && !crate::poll::no_autostart();
     let mut wake = None;
-    if let Some(root) = env.root() {
+    if let Some(root) = &root {
         // the states sent each in a call of its own, after the first (crate::panestate::send_with)
         let lone = cx.pane.map_or(0, |_| r.state.iter().filter(|s| alone(s)).count());
         let call = Call {
@@ -264,11 +285,12 @@ pub fn sub(
                 .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.len() > lone)))
                 .saturating_add(u32::try_from(lone).unwrap_or(u32::MAX))
                 .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable)))
-                .saturating_add(u32::from(relay)),
+                .saturating_add(u32::from(relay))
+                .saturating_add(r.calls),
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
-        super::apply::apply(&root, &r.ops);
+        super::apply::apply(root, &r.ops);
         wake = r.wake.then(|| root.join("wake"));
     }
     let sent = cx.pane.map_or(Ok(()), |pane| {
@@ -324,26 +346,43 @@ fn now_of(clock: Option<Duration>) -> Result<Duration, String> {
     clock.ok_or_else(|| "the clock is before 1970, so no plugin runs".to_string())
 }
 
-/// The trace's mode, each of `plugins`' switches, in their order, and the answer to each of `reads`
-/// on `pane`, as `read` answers for the options it is handed, `@cockpit_trace`, then each plugin's
-/// ([`super::plugin::option`]), and for those reads. In the binary `read` is
-/// [`crate::data::options_and_reads`], one tmux call (#2112), and its failure is in that
-/// function's words. A value that names no mode or no switch is an error, and then no plugin runs
-/// (ruling 7 on #2119).
+/// What the one read gives ([`settings`]): the trace's mode, each plugin's switch, in plugin
+/// order, `@cockpit_rewake_cap`'s value as tmux holds it, and the answer to each pane read.
+struct Settings {
+    mode: Mode,
+    switches: Vec<Switch>,
+    cap: String,
+    answers: Vec<String>,
+}
+
+/// The trace's mode, each of `plugins`' switches, in their order, `@cockpit_rewake_cap`'s value and
+/// the answer to each of `reads` on `pane`, as `read` answers for the options it is handed,
+/// `@cockpit_trace`, then each plugin's ([`super::plugin::option`]), then the cap
+/// ([`super::review::REWAKE_CAP`]), and for those reads. Each is the global option, so a value set
+/// on a session, a window or the pane is not read, as review-gate's `show-option -g` read none
+/// (#2112). In the binary `read` is [`crate::data::options_and_reads`], one tmux call (#2112), and
+/// its failure is in that function's words. A value that names no mode or no switch is an error,
+/// and then no plugin runs (ruling 7 on #2119). The cap's value is review-gate's to read.
 #[allow(clippy::type_complexity)]
 fn settings(
     plugins: &[&dyn Plugin],
     pane: Option<&str>,
     reads: &[&str],
     read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
-) -> Result<(Mode, Vec<Switch>, Vec<String>), String> {
+) -> Result<Settings, String> {
     let options: Vec<String> = plugins.iter().map(|p| super::plugin::option(p.name())).collect();
     let mut names = vec![trace::OPTION];
     names.extend(options.iter().map(String::as_str));
+    names.push(super::review::REWAKE_CAP);
     let (said, answers) = read(&names, pane, reads)?;
     let mode = trace::named(&said[0])?;
     let switches = plugins.iter().zip(&said[1..]).map(|(p, v)| super::plugin::switch(p.name(), v));
-    Ok((mode, switches.collect::<Result<_, _>>()?, answers))
+    Ok(Settings {
+        mode,
+        switches: switches.collect::<Result<_, _>>()?,
+        cap: said[names.len() - 1].clone(),
+        answers,
+    })
 }
 
 #[cfg(test)]
@@ -421,6 +460,11 @@ mod tests {
             config: None,
             said: None,
             tmux_review: None,
+            root: None,
+            tmux: None,
+            rewake_cap: "",
+            sets: false,
+            faulted: false,
         }
     }
 
@@ -457,13 +501,15 @@ mod tests {
         unreachable!("a call out of a tmux pane reads no mode")
     }
 
-    /// A read that answers `said`, one value for each option it is handed, the trace's first, and
-    /// is asked for no pane read, as no test plugin names one.
+    /// A read that answers `said`, one value for each option it is handed, the trace's first, then
+    /// an unset `@cockpit_rewake_cap`, the last, and is asked for no pane read, as no test plugin
+    /// names one.
     fn says<'a>(said: &'a [&'a str]) -> impl FnOnce(&[&str], Option<&str>, &[&str]) -> Said + 'a {
         move |names, _, reads| {
-            assert_eq!(names.len(), said.len(), "{names:?}");
+            assert_eq!(names.len(), said.len() + 1, "{names:?}");
+            assert_eq!(names.last(), Some(&"@cockpit_rewake_cap"), "{names:?}");
             assert!(reads.is_empty(), "{reads:?}");
-            Ok((said.iter().map(|s| s.to_string()).collect(), Vec::new()))
+            Ok((said.iter().map(|s| s.to_string()).chain([String::new()]).collect(), Vec::new()))
         }
     }
 
@@ -478,7 +524,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::state_home(dir.to_str().expect("a utf-8 temp dir"));
-        sub(&env, &ev, plugins, Instant::now(), false, unread, out)
+        sub(&env, &ev, plugins, Instant::now(), false, false, unread, out)
     }
 
     /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `opts` gives.
@@ -486,7 +532,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
-        sub(&env, &ev, plugins, Instant::now(), false, opts, &mut sink())
+        sub(&env, &ev, plugins, Instant::now(), false, false, opts, &mut sink())
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -767,6 +813,69 @@ mod tests {
         assert_eq!(traced(&root)["plugins"], want);
     }
 
+    /// #2112: the one read's `@cockpit_rewake_cap` and whether the walk faulted reach each plugin's
+    /// context, with the hook's root, TMUX and whether its grant keeps pane writes, false for an
+    /// observed one. The calls a plugin made itself are counted in the line's `tmux_calls`.
+    #[test]
+    fn a_plugins_context_holds_the_cap_and_the_fault_and_its_own_calls_are_counted() {
+        static SEEN: std::sync::Mutex<Vec<(String, bool, bool, bool, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+        struct Sees;
+        impl Plugin for Sees {
+            fn name(&self) -> &'static str {
+                "sees"
+            }
+
+            fn grants(&self) -> &'static [Grant] {
+                PANE_SUBS
+            }
+
+            fn on(&self, _: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
+                let seen = (
+                    cx.rewake_cap.to_string(),
+                    cx.faulted,
+                    cx.sets,
+                    cx.root.is_some(),
+                    cx.tmux.map(String::from),
+                );
+                SEEN.lock().expect("unpoisoned").push(seen);
+                Ok(Effects {
+                    calls: 1,
+                    ..Effects::default()
+                })
+            }
+        }
+        let f = fixture("dispatch-cap");
+        let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
+        let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
+        let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
+        let opts = |names: &[&str], _: Option<&str>, _: &[&str]| -> Said {
+            let mut said = vec![String::new(); names.len()];
+            said[0] = "on".into();
+            said[names.len() - 1] = "7".into();
+            Ok((said, Vec::new()))
+        };
+        assert_eq!(sub(&env, &ev, &[&Sees], Instant::now(), false, true, opts, &mut sink()), Ok(()));
+        let tmux = Some("/zz/default,1,0".to_string());
+        assert_eq!(
+            SEEN.lock().expect("unpoisoned").as_slice(),
+            [("7".to_string(), true, true, true, tmux.clone())]
+        );
+        assert_eq!(
+            line_in(&f.0.join("tmux-cockpit"))["tmux_calls"],
+            json!(2),
+            "the read and the plugin's own call"
+        );
+        let observe = |names: &[&str], _: Option<&str>, _: &[&str]| -> Said {
+            let mut said = vec![String::new(); names.len()];
+            said[1] = "observe".into();
+            Ok((said, Vec::new()))
+        };
+        let f = fixture("dispatch-cap-observed");
+        let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
+        assert_eq!(sub(&env, &ev, &[&Sees], Instant::now(), false, false, observe, &mut sink()), Ok(()));
+        assert_eq!(SEEN.lock().expect("unpoisoned")[1], (String::new(), false, false, true, tmux));
+    }
+
     /// #2112: a clock before 1970 is the verb's error, as no trace line can name it. A clock after
     /// 1970 gives its second.
     #[test]
@@ -775,7 +884,8 @@ mod tests {
         assert_eq!(now_of(None), Err("the clock is before 1970, so no plugin runs".to_string()));
     }
 
-    /// #2119: the one read asks for `@cockpit_trace`, then each plugin's switch, in plugin order.
+    /// #2119, #2112: the one read asks for `@cockpit_trace`, then each plugin's switch, in plugin
+    /// order, then `@cockpit_rewake_cap`.
     #[test]
     fn the_read_names_the_trace_and_each_plugins_switch_in_order() {
         let f = fixture("dispatch-switch-names");
@@ -785,7 +895,15 @@ mod tests {
             Ok((vec![String::new(); names.len()], Vec::new()))
         };
         assert_eq!(paned(&f.0, &[&P("first", START, a), &P("second", START, b)], opts), Ok(()));
-        assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_first", "@cockpit_plugin_second"]);
+        assert_eq!(
+            asked,
+            [
+                "@cockpit_trace",
+                "@cockpit_plugin_first",
+                "@cockpit_plugin_second",
+                "@cockpit_rewake_cap"
+            ]
+        );
     }
 
     /// #2112: a pane read of a plugin that holds a grant for the event rides in the one read, asked
@@ -836,10 +954,10 @@ mod tests {
             Ok((vec![String::new(); names.len()], Vec::new()))
         };
         assert_eq!(
-            sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, opts, &mut sink()),
+            sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, false, opts, &mut sink()),
             Ok(())
         );
-        assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_next"]);
+        assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_next", "@cockpit_rewake_cap"]);
         assert!(!Path::new("rel").exists());
     }
 
@@ -877,7 +995,10 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let end = read(Verb::SubEnd, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
-        assert_eq!(sub(&env, &end, &[], Instant::now(), false, says(&["off"]), &mut sink()), Ok(()));
+        assert_eq!(
+            sub(&env, &end, &[], Instant::now(), false, false, says(&["off"]), &mut sink()),
+            Ok(())
+        );
         want.retain(|n| !n.starts_with("old."));
         assert_eq!(left(), want);
     }
