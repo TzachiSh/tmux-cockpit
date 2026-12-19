@@ -25,10 +25,14 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `WorktreeRemove` | `worktree-remove`: when claude means to remove a tree the hook above made (remove on `ExitWorktree`, as verified on 2.1.246, or a subagent finishing clean, as the docs say), a clean tree on a merged branch goes, tree and branch. A dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind, for `git worktree remove` plus `git branch -d` to clear |
 | `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
+The hooks refuse a value that is no pane id in one line, `<who>: <value> is no pane id, so <what
+was not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit-tui's hook
+verbs through `env::read`. Each ASCII control character of the value, a newline too, becomes a
+space, so the refusal stays one line.
 cockpit-tui's typed hook verbs (`session`, `pre-tool`, `post-tool`, `needs-input`, `error`,
 `notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE`, a pane id
 (`%N`). Unset or empty, it names no pane. Any other value is exit 1, with
-`cockpit-tui: hook: TMUX_PANE "<value>" is no pane id, so it wrote nothing` on stderr, before any
+`cockpit-tui: hook: <value> is no pane id, so it wrote nothing` on stderr, before any
 tmux call or write, since tmux's `-t` also takes a session name (#2358). `acct-note` fails the
 same way. `agent-state session` alone takes an optional `%N` that replaces it. Out of a tmux pane
 (`TMUX` unset or `TMUX_PANE` unset or empty), a verb reads no option, writes nothing on tmux,
@@ -69,7 +73,11 @@ retired (`agent-state running`, `done` or `off` under any event, `wake` under Te
 load's hooks hint, with the fix `install.sh --hooks`, also for a file that holds only retired
 lines. The hint names a missing event first, and retired lines only when no event is missing.
 
-`hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout,
+`hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout, but
+`sub-reconcile`'s, which it hands on to agent-state's stdout and so to Claude Code: the one
+line of hook JSON a plugin plans, printed after the call's writes whatever they return, with
+agent-state exiting 0, the code Claude Code documents for JSON on stdout. No shipped plugin
+plans one yet. It
 reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, shown nowhere) and 1
 on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
 client as `tmux-cockpit: cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
