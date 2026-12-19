@@ -4814,6 +4814,28 @@ case "$(cat "$RGSTATE/out")" in
     *) bad "and falls back to the default of 10, like any other unusable value" \
             'continue:false ... cap 10' "$(cat "$RGSTATE/out")" ;;
 esac
+# #2548: a cap with a non-ASCII digit is no number. With globasciiranges off in en_US.UTF-8, as in
+# bash 4, a glob's [0-9] takes ١, so the cap's glob spells its digits out and ١ is unusable like any
+# other: the default of 10 fires, with no shell error. The gate runs under bash +O globasciiranges
+# there, and the row first proves that range widens, or it says so and fails (#757).
+if RGLOC=$(utf8_loc); then
+    RGW=$(mktmpd)
+    printf '#!/bin/sh\nexec env LOCPATH=%s LC_ALL=en_US.UTF-8 bash +O globasciiranges %s "$@"\n' \
+        "$(tq "$RGLOC")" "$(tq "$DIR/scripts/review-gate")" > "$RGW/review-gate"
+    printf '#!/bin/sh\nexec %s "$@"\n' "$(tq "$DIR/scripts/agent-state")" > "$RGW/agent-state"
+    chmod +x "$RGW/review-gate" "$RGW/agent-state"
+    rgw=$(env LOCPATH="$RGLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+        'case ١ in [0-9]) echo widens ;; *) echo "the glob range does not widen" ;; esac')
+    printf '9' > "$RGLOOP"
+    "$TMUX_REAL" -L "$RG" set -g @cockpit_rewake_cap ١ >/dev/null 2>&1
+    RG_GATE="$RGW/review-gate" rg_run "$RGACT"
+    is "#2548: with globasciiranges off in en_US.UTF-8, a cap of ١ is unusable: the default of 10 fires" \
+       "widens|yes|" "$rgw|$(case "$(cat "$RGSTATE/out")" in
+            *'"continue":false'*'@cockpit_rewake_cap 10'*) echo yes ;; *) echo no ;; esac)|$(cat "$RGSTATE/err")"
+    unset RGW rgw
+else
+    bad "#2548: a UTF-8 locale whose glob [0-9] matches ١ loads (localedef en_US.UTF-8)" "loaded" "none"
+fi
 # A review queued while the agent worked outlives a capping Stop: ending the
 # turn skips the drain, so it is still armed for the Stop after the next prompt.
 rg_run "$RGPAY"
