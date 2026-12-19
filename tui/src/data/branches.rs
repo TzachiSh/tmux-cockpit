@@ -1,6 +1,7 @@
 //! What the branch popup reads from git (#246). Every call goes through
-//! `gitsafe`'s flags, so a repo's own config runs nothing as the user.
-use super::gitsafe::git;
+//! `gitsafe`'s flags, so a repo's own config runs nothing as the user, and under a time limit:
+//! a git past it is killed with its group, and `Err` carries gitsafe's words for it (#2367).
+use super::gitsafe::{PROBE_WAIT, SCAN_WAIT, git};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,29 +22,33 @@ impl Branch {
     }
 }
 
-/// False when `dir` is not inside a git repository.
-pub fn is_repo(dir: &str) -> bool {
-    !git(dir, &[], None, &["rev-parse", "--git-dir"]).trim().is_empty()
+/// Each read here: [`git`] in `dir` within [`PROBE_WAIT`].
+fn read(dir: &str, args: &[&str]) -> Result<String, String> {
+    git(dir, &[], None, args, PROBE_WAIT)
 }
 
-fn refs(dir: &str, ns: &str) -> Vec<(String, String)> {
-    git(
+/// False when `dir` is not inside a git repository.
+pub fn is_repo(dir: &str) -> Result<bool, String> {
+    Ok(!read(dir, &["rev-parse", "--git-dir"])?.trim().is_empty())
+}
+
+fn refs(dir: &str, ns: &str) -> Result<Vec<(String, String)>, String> {
+    let out = read(
         dir,
-        &[],
-        None,
         &[
             "for-each-ref",
             "--sort=-committerdate",
             "--format=%(refname)%09%(committerdate:relative)",
             ns,
         ],
-    )
-    .lines()
-    .filter_map(|l| {
-        let (r, age) = l.split_once('\t')?;
-        Some((r.strip_prefix(ns)?.strip_prefix('/')?.to_string(), age.to_string()))
-    })
-    .collect()
+    )?;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let (r, age) = l.split_once('\t')?;
+            Some((r.strip_prefix(ns)?.strip_prefix('/')?.to_string(), age.to_string()))
+        })
+        .collect())
 }
 
 /// Every worktree as `(path, branch)`. `-z` keeps a path with a newline in one
@@ -57,25 +62,25 @@ fn refs(dir: &str, ns: &str) -> Vec<(String, String)> {
 /// as `<proj>`, or `core.bare` on a normal repo). Either is dropped, whatever sits in it
 /// (#537, #560): [`records`] drops a bare record, `-z` a common dir, and the fallback's
 /// [`ours`] any git dir. A main checkout or a linked tree is neither, wherever listed.
-fn worktrees(dir: &str, top: &str) -> Vec<(String, Option<String>)> {
+fn worktrees(dir: &str, top: &str) -> Result<Vec<(String, Option<String>)>, String> {
     // Asked from the top: before 2.13 the answer was the cwd's prefix plus a path from the top.
     let top = if top.is_empty() { dir } else { top };
-    let common = git(top, &[], None, &["rev-parse", "--git-common-dir"]);
+    let common = read(top, &["rev-parse", "--git-common-dir"])?;
     let common = common.trim_end_matches('\n');
     if common.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let common = Path::new(top).join(common);
-    let z = git(dir, &[], None, &["worktree", "list", "--porcelain", "-z"]);
+    let z = read(dir, &["worktree", "list", "--porcelain", "-z"])?;
     if !z.is_empty() {
         let mut v = records(z.split('\0'), true);
         v.retain(|(p, _)| !same(Path::new(p), &common));
-        return v;
+        return Ok(v);
     }
-    let plain = git(dir, &[], None, &["worktree", "list", "--porcelain"]);
+    let plain = read(dir, &["worktree", "list", "--porcelain"])?;
     let mut v = records(plain.split('\n'), false);
     v.retain(|(p, b)| ours(Path::new(p), b.as_deref(), &common));
-    v
+    Ok(v)
 }
 
 /// True for a worktree of the repo whose common dir is `common`, and holding `branch`
@@ -213,42 +218,40 @@ fn records<'a>(fields: impl Iterator<Item = &'a str>, nul: bool) -> Vec<(String,
 
 /// Branch name to the other worktree's full path, for every linked
 /// worktree that is not `dir`'s own: git refuses to switch to those.
-fn elsewhere(dir: &str) -> Vec<(String, String)> {
-    let top = git(dir, &[], None, &["rev-parse", "--show-toplevel"]);
+fn elsewhere(dir: &str) -> Result<Vec<(String, String)>, String> {
+    let top = read(dir, &["rev-parse", "--show-toplevel"])?;
     let top = top.trim_end_matches('\n');
-    worktrees(dir, top)
+    Ok(worktrees(dir, top)?
         .into_iter()
         .filter_map(|(p, b)| if p == top { None } else { Some((b?, p)) })
-        .collect()
+        .collect())
 }
 
 /// Every worktree path of `dir`'s repo, the main checkout included, as [`worktrees`]
 /// lists them: what goto may go to (#303).
-pub fn worktree_paths(dir: &str) -> Vec<String> {
-    let top = git(dir, &[], None, &["rev-parse", "--show-toplevel"]);
-    worktrees(dir, top.trim_end_matches('\n')).into_iter().map(|(p, _)| p).collect()
+pub fn worktree_paths(dir: &str) -> Result<Vec<String>, String> {
+    let top = read(dir, &["rev-parse", "--show-toplevel"])?;
+    Ok(worktrees(dir, top.trim_end_matches('\n'))?.into_iter().map(|(p, _)| p).collect())
 }
 
 /// The branch checked out in `dir`'s tree, or "" on a detached HEAD.
-pub fn current(dir: &str) -> String {
-    let cur = git(dir, &[], None, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    cur.trim_end_matches('\n').to_string()
+pub fn current(dir: &str) -> Result<String, String> {
+    let cur = read(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+    Ok(cur.trim_end_matches('\n').to_string())
 }
 
 /// True when the full ref `r` (`refs/heads/x`, `refs/remotes/o/x`) exists. A
 /// for-each-ref pattern also matches the refs below it, so the line must be `r` itself.
-pub fn has_ref(dir: &str, r: &str) -> bool {
-    git(dir, &[], None, &["for-each-ref", "--format=%(refname)", r])
-        .lines()
-        .any(|l| l == r)
+pub fn has_ref(dir: &str, r: &str) -> Result<bool, String> {
+    Ok(read(dir, &["for-each-ref", "--format=%(refname)", r])?.lines().any(|l| l == r))
 }
 
 /// Local branches by most recent commit, then remote-only ones the same way.
-pub fn list(dir: &str) -> Vec<Branch> {
-    let cur = current(dir);
+pub fn list(dir: &str) -> Result<Vec<Branch>, String> {
+    let cur = current(dir)?;
     let cur = cur.as_str();
-    let wt = elsewhere(dir);
-    let local = refs(dir, "refs/heads");
+    let wt = elsewhere(dir)?;
+    let local = refs(dir, "refs/heads")?;
     let mut out: Vec<Branch> = local
         .iter()
         .map(|(n, age)| Branch {
@@ -259,7 +262,7 @@ pub fn list(dir: &str) -> Vec<Branch> {
             elsewhere: wt.iter().find(|(b, _)| b == n).map(|(_, d)| d.clone()),
         })
         .collect();
-    for (r, age) in refs(dir, "refs/remotes") {
+    for (r, age) in refs(dir, "refs/remotes")? {
         // origin/HEAD is a pointer, not a branch; and a local branch of that name wins
         let Some((_, short)) = r.split_once('/') else { continue };
         if short == "HEAD" || local.iter().any(|(n, _)| n == short) {
@@ -273,25 +276,25 @@ pub fn list(dir: &str) -> Vec<Branch> {
             elsewhere: None,
         });
     }
-    out
+    Ok(out)
 }
 
-/// `git log --graph` of one branch, as plain text.
-pub fn graph(dir: &str, b: &Branch) -> String {
+/// `git log --graph` of one branch, as plain text, within [`SCAN_WAIT`]: a walk of history,
+/// not a quick read.
+pub fn graph(dir: &str, b: &Branch) -> Result<String, String> {
     let r = b.full_ref();
-    git(
-        dir,
-        &[],
-        None,
-        &["log", "--graph", "--oneline", "--decorate", "--no-color", "-30", &r, "--"],
-    )
+    let args = ["log", "--graph", "--oneline", "--decorate", "--no-color", "-30", r.as_str(), "--"];
+    git(dir, &[], None, &args, SCAN_WAIT)
 }
 
 /// Git's own rule for a new branch name. `--branch` prints the name when it is
 /// valid and nothing when it is not; it also expands `@{-1}`, so an echo that
 /// differs from the input is refused too.
-pub fn valid_name(dir: &str, name: &str) -> bool {
-    !name.is_empty() && git(dir, &[], None, &["check-ref-format", "--branch", name]).trim_end_matches('\n') == name
+pub fn valid_name(dir: &str, name: &str) -> Result<bool, String> {
+    if name.is_empty() {
+        return Ok(false);
+    }
+    Ok(read(dir, &["check-ref-format", "--branch", name])?.trim_end_matches('\n') == name)
 }
 
 #[cfg(test)]
@@ -338,7 +341,7 @@ mod tests {
         git(&d.join("proj"), &["worktree", "add", "-q", "-b", "pw", &s("proj/wa")]);
         git(&d.join("src"), &["worktree", "add", "-q", "-b", "nw", &s("nb-wc")]);
         git(&d.join("src"), &["config", "core.bare", "true"]);
-        let got = [s("proj/wa"), s("nb-wc")].map(|w| worktrees(&w, &w));
+        let got = [s("proj/wa"), s("nb-wc")].map(|w| worktrees(&w, &w).unwrap());
         let _ = std::fs::remove_dir_all(&d);
         let want = [s("proj/wa"), s("nb-wc")].map(|w| vec![w.clone()]);
         assert_eq!(got.map(|v| v.into_iter().map(|(p, _)| p).collect::<Vec<_>>()), want);

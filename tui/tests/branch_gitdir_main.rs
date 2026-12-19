@@ -39,7 +39,7 @@ fn subgit(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
 #[test]
 fn a_main_record_that_names_a_separate_git_dir_is_dropped() {
     let (root, l1, _) = sepgit("sepgit");
-    let bs = branches::list(l1.to_str().unwrap());
+    let bs = branches::list(l1.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "main"), None, "the git dir is not a tree");
 }
@@ -47,7 +47,7 @@ fn a_main_record_that_names_a_separate_git_dir_is_dropped() {
 #[test]
 fn a_linked_tree_beside_a_separate_git_dir_keeps_its_fork() {
     let (root, l1, l2) = sepgit("sepgit2");
-    let bs = branches::list(l1.to_str().unwrap());
+    let bs = branches::list(l1.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "l2"), Some(l2.display().to_string()));
 }
@@ -55,7 +55,7 @@ fn a_linked_tree_beside_a_separate_git_dir_keeps_its_fork() {
 #[test]
 fn a_main_record_that_names_a_submodules_git_dir_is_dropped() {
     let (root, sl1, _) = subgit("subgit");
-    let bs = branches::list(sl1.to_str().unwrap());
+    let bs = branches::list(sl1.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "main"), None, "modules/sm is not a tree");
 }
@@ -63,7 +63,7 @@ fn a_main_record_that_names_a_submodules_git_dir_is_dropped() {
 #[test]
 fn a_linked_tree_beside_a_submodules_git_dir_keeps_its_fork() {
     let (root, sl1, sl2) = subgit("subgit2");
-    let bs = branches::list(sl1.to_str().unwrap());
+    let bs = branches::list(sl1.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "sl2"), Some(sl2.display().to_string()));
 }
