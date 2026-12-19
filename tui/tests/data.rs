@@ -1197,6 +1197,89 @@ fn the_window_id_is_the_thirteenth_field() {
     assert_eq!(ps[0].win, "@1");
 }
 
+/// #2544: the list-panes count lines in `log`, each without its time stamp.
+fn list_counts(log: &Path) -> Vec<String> {
+    let said = std::fs::read_to_string(log).unwrap_or_default();
+    said.lines()
+        .filter(|l| l.contains(" list-panes: skipped "))
+        .map(|l| l.split_once(' ').map_or(l, |(_, t)| t).to_string())
+        .collect()
+}
+
+/// #2544: the board's fetch drops a row whose pane id (`%1x`) or window id (`@x`) breaks its
+/// rule, keeps the good row, and logs one line that counts both.
+#[test]
+fn the_fleet_read_drops_rows_whose_ids_are_not_tmux_ids_and_logs_one_count() {
+    let r = Rig::new("idsfleet");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.ps("400 1 claude\n");
+    let bad_win = set_fields(&row("%3", "claude", "running", "-", "400"), &[(Field::Win.i(), "@x")]);
+    r.rows(&[
+        row("%1x", "claude", "running", "-", "400"),
+        bad_win,
+        row("%1", "claude", "running", "-", "400"),
+    ]);
+    assert_eq!(
+        ids(&list_panes().unwrap()),
+        ["%1"],
+        "fleet: a row whose ids are not tmux ids is a pane"
+    );
+    let want = ["fleet list-panes: skipped 2 rows whose ids are not tmux ids"];
+    assert_eq!(list_counts(&log), want, "fleet: one count line");
+}
+
+/// #2544: a list read that drops no row logs no count, not a count of 0.
+#[test]
+fn a_fleet_read_that_drops_no_row_logs_no_count() {
+    let r = Rig::new("idsnone");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.ps("400 1 claude\n");
+    r.rows(&[row("%1", "claude", "running", "-", "400")]);
+    assert_eq!(ids(&list_panes().unwrap()), ["%1"]);
+    assert_eq!(list_counts(&log), Vec::<String>::new(), "no row dropped: no count line");
+}
+
+/// #2544: the work dir read drops a row whose pane id (`%1x`) breaks its rule, as it did, and
+/// now logs one line that counts it. A row one field short of FIELDS (`%3x`, #1374) is dropped
+/// uncounted, whatever its ids.
+#[test]
+fn the_work_dir_read_counts_the_row_whose_pane_id_is_not_a_tmux_id() {
+    let r = Rig::new("idsdirs");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.ps("400 1 claude\n");
+    let whole = fake::board_whole(&row("%3x", "claude", "running", "-", "400"));
+    let short = whole.rsplit_once('\u{1f}').unwrap().0.to_string();
+    r.rows_as_is(&[
+        fake::board_whole(&row("%1x", "claude", "running", "-", "400")),
+        short,
+        fake::board_whole(&row("%2", "claude", "running", "-", "400")),
+    ]);
+    let got: Vec<String> = cockpit_tui::data::pane_dirs().unwrap().into_iter().map(|d| d.id).collect();
+    assert_eq!(got, ["%2"], "workdir: a row whose pane id is not a tmux id has a work dir");
+    let want = ["workdir list-panes: skipped 1 row whose ids are not tmux ids"];
+    assert_eq!(list_counts(&log), want, "workdir: one count line");
+}
+
+/// #2544: the sessions popup's read drops a row whose session id (`$x`) breaks its rule, as it
+/// did, and now logs one line that counts it.
+#[test]
+fn the_sessions_read_counts_the_row_whose_session_id_is_not_a_tmux_id() {
+    let r = Rig::new("idssess");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    // the sessions format's twelve fields: id, attached, last, window index, active, pane,
+    // agent, state, message, since, window name, session name
+    let sess = |id: &str, name: &str| [id, "1", "100", "0", "1", "%1", "0", "", "", "", "win", name].join("\u{1f}");
+    std::fs::write(r.dir.join("rows"), [sess("$x", "bad"), sess("$1", "main")].join("\n") + "\n").unwrap();
+    let got: Vec<String> = cockpit_tui::data::sessions::fetch().unwrap().into_iter().map(|s| s.id).collect();
+    assert_eq!(got, ["$1"], "sessions: a row whose session id is not a tmux id is a session");
+    let want = ["sessions list-panes: skipped 1 row whose ids are not tmux ids"];
+    assert_eq!(list_counts(&log), want, "sessions: one count line");
+}
+
 /// #291: past `LOG_CAP` the log moves to `.1` and the line starts a new one;
 /// under it the line is appended. One generation is kept: `.1` is replaced.
 #[test]
