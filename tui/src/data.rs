@@ -387,17 +387,20 @@ impl From<TmuxError> for String {
 /// whatever the exit: its status, its stdout and its stderr. The tile previews (board.rs,
 /// #2369) read the stdout of a failed exit too.
 pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
-    use crate::panel::capture::{ErrOut, bounded, ended};
+    use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
     let no_tmux = || TmuxError::Unreachable;
     let Some(prog) = c.first() else { return Err(no_tmux()) };
     let mut cmd = Command::new(prog);
     cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
     let g = bounded(cmd, ErrOut::Piped).map_err(|_| no_tmux())?;
-    let Some(ran) = ended(g, Instant::now() + TMUX_WAIT) else {
-        log(&format!("{}, killed", no_answer(Some(call_word(args)))));
-        return Err(TmuxError::NoAnswer);
-    };
-    Ok(ran)
+    match ended(g, Instant::now() + TMUX_WAIT) {
+        Ok(ran) => Ok(ran),
+        Err(Unended::Late) => {
+            log(&format!("{}, killed", no_answer(Some(call_word(args)))));
+            Err(TmuxError::NoAnswer)
+        }
+        Err(Unended::WaitFailed(e)) => Err(TmuxError::Failed(unwaited("tmux", &e))),
+    }
 }
 
 /// [`tmux_ran`] as text: its stdout when tmux exits 0, else tmux's own words, or its exit.
@@ -2290,7 +2293,7 @@ fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
     for row in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
         match layout_pane(&row, &mut procs_t) {
             Some(p) => panes.push(p),
-            None if crate::panel::is_pane(row[Field::Id.i()]) => left_out += 1,
+            None if crate::board::is_pane_id(row[Field::Id.i()]) => left_out += 1,
             None => {}
         }
     }
@@ -2301,7 +2304,7 @@ fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
 /// ([`row_pane`], #2159), whose walk of a tree reads `procs_t` ([`lineage`]).
 fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     // exactly: a \037 printed raw adds a field and moves every later one
-    if f.len() != FIELDS_N || !crate::panel::is_pane(f[Field::Id.i()]) {
+    if f.len() != FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
     }
     // tmux refuses `:` in a session name, so the last one ends it
@@ -2609,7 +2612,7 @@ pub fn pane_dirs() -> Option<Vec<PaneDir>> {
 /// One row's [`PaneDir`], by the board's agent test ([`row_pane`]), whose walk of a tree reads
 /// `procs_t` ([`lineage`]).
 fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs>) -> Option<PaneDir> {
-    if f.len() < FIELDS_N || !crate::panel::is_pane(f[Field::Id.i()]) {
+    if f.len() < FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
     }
     let pane = row_pane(f, procs_t, false).map(|(p, _)| p);

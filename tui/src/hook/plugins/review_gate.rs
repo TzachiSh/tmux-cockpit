@@ -21,7 +21,7 @@
 use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs;
-use crate::panel::capture::{ErrOut, bounded, ended};
+use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
 use crate::panestate::Req;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -194,8 +194,9 @@ fn delta(review: &str, tool: Option<&Path>, pane: &str) -> (String, String) {
     c.args(["--delta", pane]);
     match bounded(c, ErrOut::Piped).map(|g| ended(g, Instant::now() + BOUND)) {
         Err(e) => of_exit(review, if e.kind() == std::io::ErrorKind::NotFound { 127 } else { 126 }, b""),
-        Ok(None) => keep(format!("tmux-review gave no answer in {} s", BOUND.as_secs())),
-        Ok(Some((st, _, err))) => of_exit(review, st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0)), &err),
+        Ok(Err(Unended::Late)) => keep(format!("tmux-review gave no answer in {} s", BOUND.as_secs())),
+        Ok(Err(Unended::WaitFailed(e))) => keep(unwaited("tmux-review", &e)),
+        Ok(Ok((st, _, err))) => of_exit(review, st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0)), &err),
     }
 }
 

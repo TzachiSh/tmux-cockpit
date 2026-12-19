@@ -5,7 +5,7 @@
 //! The viewer and the browser add to it; the panel shows it, removes from it,
 //! and sends it with a draft. Every write goes through `data::tmux_set`, the
 //! one write path `COCKPIT_READONLY` turns off, and is read back to be sure.
-use crate::panel::is_pane;
+use crate::board::is_pane_id;
 use crate::refs::{self, Ref};
 use std::path::Path;
 
@@ -67,7 +67,7 @@ pub fn with_ref(refs: &[Ref], r: Ref) -> Result<(Vec<Ref>, bool), String> {
 }
 
 fn check(pane: &str) -> Result<(), String> {
-    if is_pane(pane) {
+    if is_pane_id(pane) {
         Ok(())
     } else {
         Err(format!("{pane:?} is no pane id"))
@@ -167,7 +167,7 @@ pub fn shown(pane: Option<&str>, r: &Ref) -> String {
         let at = ["display-message", "-p", "-t", p, "#{pane_current_path}"];
         ask(&at).ok().flatten()
     };
-    let dir = pane.filter(|p| is_pane(p)).and_then(folder);
+    let dir = pane.filter(|p| is_pane_id(p)).and_then(folder);
     let dir = dir.map_or_else(String::new, |d| d.trim_end_matches('\n').to_string());
     if dir.is_empty() {
         line(r)

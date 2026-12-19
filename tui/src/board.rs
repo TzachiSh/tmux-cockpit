@@ -2269,15 +2269,15 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 /// repo goes, then a worktree's name is cut to at least one character, then it
 /// goes, then the branch. A row with no loc,
 /// `no repo`, [`facts::UNRESOLVED`] (#2094), [`facts::GIT_SLOW`] (#2363) while
-/// rev-parse has not answered, or [`facts::GIT_TIMED_OUT`] (#2367) when rev-parse ran past
-/// its limit, has none. A blank stat ([`facts::GIT_PENDING`], a
-/// first scan under `GIT_WAIT` old) takes no cell. The facts come off `Pane`,
+/// rev-parse has not answered, [`facts::GIT_TIMED_OUT`] (#2367) when rev-parse ran past
+/// its limit, or [`facts::GIT_UNWAITED`] (#2459) when its wait failed, has none. A blank
+/// stat ([`facts::GIT_PENDING`], a first scan under `GIT_WAIT` old) takes no cell. The facts come off `Pane`,
 /// filled on the fetch thread by `data::fleet`: nothing here forks.
 pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'static>> {
     let g = &th.g;
     let stat = facts::stat_text(&p.loc, &p.pm);
     let stat_c = match stat.as_str() {
-        "clean" | "no repo" | "?" | facts::UNRESOLVED | facts::GIT_SLOW | facts::GIT_TIMED_OUT => th.meta,
+        "clean" | "no repo" | "?" | facts::UNRESOLVED | facts::GIT_SLOW | facts::GIT_TIMED_OUT | facts::GIT_UNWAITED => th.meta,
         _ => th.running,
     };
     let mut left = room as usize;
@@ -3296,6 +3296,7 @@ pub struct Opts {
     pub note: Option<std::path::PathBuf>,
 }
 
+/// A tmux pane id as `#{pane_id}` prints it: `%` and digits.
 pub fn is_pane_id(s: &str) -> bool {
     s.strip_prefix('%')
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))

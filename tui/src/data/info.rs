@@ -1,7 +1,7 @@
 //! What the info screen shows about one pane (#252): the facts, read once. The
 //! git root and the review base are ports of tmux-review's `git_root` and
 //! `review_base`, so the screen and `prefix r` name the same tree and base.
-use super::gitsafe::{Head, PROBE_WAIT, SCAN_WAIT, TimedOut, head, run_by, timed_out};
+use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, head, run_by, timed_out};
 use super::workdir::{Candidates, Source, choose};
 use crate::pick::clean;
 use std::path::PathBuf;
@@ -34,6 +34,8 @@ pub enum BaseRead {
     Failed,
     /// git did not answer HEAD or the base's reads within this wait, and was killed (#2367)
     TimedOut(Duration),
+    /// the wait for HEAD's or the base's git failed, in these words (#2459)
+    WaitFailed(String),
     Base(Base),
 }
 
@@ -76,8 +78,8 @@ pub struct Facts {
 }
 
 /// tmux-review's `git_root`: the worktree's top, else the dir itself. `Err` when git does not
-/// answer within [`PROBE_WAIT`] (#2367), never the dir then.
-pub fn git_root(dir: &str) -> Result<String, TimedOut> {
+/// answer within [`PROBE_WAIT`] (#2367), or the wait for it failed (#2459), never the dir then.
+pub fn git_root(dir: &str) -> Result<String, NotRun> {
     let (_, out) = run_by(dir, &[], None, &["rev-parse", "--show-toplevel"], Instant::now() + PROBE_WAIT)?;
     let out = String::from_utf8_lossy(&out);
     let out = out.trim_end_matches('\n');
@@ -128,7 +130,7 @@ const REFS: &str = "--format=%(refname)%09%(objectname)%09%(upstream:short)%09%(
 ///
 /// Every git it runs ends by one deadline, [`SCAN_WAIT`] from its start (#2367). `Err` when
 /// one runs past it, killed with its group.
-pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Result<Base, TimedOut> {
+pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Result<Base, NotRun> {
     let end = Instant::now() + SCAN_WAIT;
     let git = |args: &[&str]| run_by(dir, &[], None, args, end).map(|(_, out)| String::from_utf8_lossy(&out).into_owned());
     let mode = if mode.is_empty() { "auto" } else { mode };
@@ -359,8 +361,12 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         w => match git_root(w) {
             Ok(r) => r,
             // #2367: no root, so no base and no review dir to read: the row says why
-            Err(TimedOut) => {
+            Err(NotRun::Late) => {
                 x.root = timed_out(PROBE_WAIT);
+                return Ok(x);
+            }
+            Err(NotRun::WaitFailed(why)) => {
+                x.root = why;
                 return Ok(x);
             }
         },
@@ -368,22 +374,24 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     x.root = clean(&root);
     let sess = session_dir(&x.id, &root);
     if !root.is_empty() {
-        x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT).ok()) {
-            Some(Head::Commit(_)) => {
+        x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT)) {
+            Ok(Head::Commit(_)) => {
                 let chosen = sess
                     .as_ref()
                     .and_then(|s| std::fs::read_to_string(s.join("comments.md.base")).ok())
                     .unwrap_or_default();
                 match review_base(&root, chosen.trim_end_matches('\n'), "", "") {
                     Ok(b) => BaseRead::Base(b),
-                    Err(TimedOut) => BaseRead::TimedOut(SCAN_WAIT),
+                    Err(NotRun::Late) => BaseRead::TimedOut(SCAN_WAIT),
+                    Err(NotRun::WaitFailed(why)) => BaseRead::WaitFailed(why),
                 }
             }
-            Some(Head::Unborn) => BaseRead::Absent,
+            Ok(Head::Unborn) => BaseRead::Absent,
             // an exit 128, no git, or an answer that is no sha: said, never a base
-            Some(Head::Failed) => BaseRead::Failed,
-            // #2367: head's None is its run's None, the read past PROBE_WAIT
-            None => BaseRead::TimedOut(PROBE_WAIT),
+            Ok(Head::Failed) => BaseRead::Failed,
+            // #2367: the read past PROBE_WAIT
+            Err(NotRun::Late) => BaseRead::TimedOut(PROBE_WAIT),
+            Err(NotRun::WaitFailed(why)) => BaseRead::WaitFailed(why),
         };
     }
     if let Some(sess) = sess.filter(|s| s.is_dir()) {

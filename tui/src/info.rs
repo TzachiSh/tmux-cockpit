@@ -87,6 +87,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
         BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev))),
         BaseRead::Failed => r.push(("base", "git: failed to read HEAD".into())),
         BaseRead::TimedOut(wait) => r.push(("base", crate::data::gitsafe::timed_out(*wait))),
+        BaseRead::WaitFailed(why) => r.push(("base", why.clone())),
         BaseRead::Absent => {}
     }
     r.push(("session", if x.sid.is_empty() { dash.into() } else { x.sid.clone() }));
@@ -248,11 +249,7 @@ pub fn main(args: &[String]) -> i32 {
         Some((f, rest)) if f == "--text" || f == "--json" => (f.as_str(), rest),
         _ => ("", args),
     };
-    let Some(pane) = args.first().filter(|p| {
-        args.len() == 1
-            && p.strip_prefix('%')
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    }) else {
+    let Some(pane) = args.first().filter(|p| args.len() == 1 && crate::board::is_pane_id(p)) else {
         crate::out::err_line("cockpit-tui: info needs one pane id like %3, after an optional --text or --json");
         return 2;
     };

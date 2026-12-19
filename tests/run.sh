@@ -9935,6 +9935,29 @@ unset -f lh_home lh_set lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
 
+echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
+# cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (execve(2)), so the kernel
+# reaps every child it starts and each wait fails with ECHILD (waitpid(2)). That failure is said
+# as one, never as a call that ran out of time. A python3 parent sets SIGCHLD to SIG_IGN and
+# execs the board. layout plan's tmux is true, which exits at once: its wait fails, so the
+# refusal names it. diffstat on a clean repo has git's wait fail: it says so and exits 1, never
+# "timed out" (exit 3).
+WFD=$(mktmpd)
+wf_ign() { env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" "$@" python3 -I -c \
+    'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])' \
+    "$COCKPIT_TUI_BIN" "${WF_ARGS[@]}" 2>&1; echo "rc=$?"; }
+WF_ARGS=(layout plan latest)
+wf_out=$(wf_ign COCKPIT_TMUX="$(command -v true)")
+is "#2459: a tmux whose wait fails is named so, not as a tmux that did not answer" \
+   "1|0" "$(printf '%s\n' "$wf_out" | grep -c 'tmux is not reachable: tmux could not be waited for: ')|$(printf '%s\n' "$wf_out" | grep -c 'did not answer')"
+git init -q "$WFD/repo" && git -C "$WFD/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m first
+WF_ARGS=(diffstat "$WFD/repo")
+wf_out=$(wf_ign)
+is "#2459: a git whose wait fails says so and exits 1, not as one that timed out" \
+   "1|rc=1" "$(printf '%s\n' "$wf_out" | grep -c '^cockpit-tui: diffstat: git could not be waited for: ')|$(printf '%s\n' "$wf_out" | tail -n 1)"
+unset WFD WF_ARGS wf_out
+unset -f wf_ign
+
 echo "== layout: an unreachable tmux is told by its kind, not by its words (#2374) =="
 # layout plan's first read asks whether a server runs. When no tmux ran, as for a blank
 # COCKPIT_TMUX, the refusal is "tmux is not reachable" alone. When a tmux ran and failed, its own
@@ -25273,7 +25296,8 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # The server's global environment gives each login variable that outranks a folder's login a fake
 # value, and the stub lists which of them, AKOUT and AKVARS, the list of their names, it got. The
 # start removes the login variables and keeps the other two, so a stub that got no list fails the
-# row too (#1958).
+# row too (#1958). Add account's login and its auth status remove them too (#1817): the login's
+# list goes to AKOUT.env as a start's does, and each auth status's to AKOUT.senv after its folder.
 # The row has no room for why 6's login is unknown, so the picker logs it, in the log tm hands it
 # by lib/xdg.sh's tui_log (#2017): COCKPIT_LOG when the server's environment sets it, else tui.log
 # in the state folder. With no state folder there is no log: prefix y says so and starts no picker.
@@ -25290,6 +25314,8 @@ cp "$DIR/examples/claude-hooks.json" "$akd/one/.claude/settings.json"
 printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ]; then' \
     '    printf "%s\n" "${CLAUDE_CONFIG_DIR-unset}" >> "$AKOUT.auth"' \
+    '    v=$(env | sed -nE "s/^(AKVARS|$AKVARS)=.*/ \1/p" | LC_ALL=C sort | tr -d "\n")' \
+    '    printf "%s:%s\n" "${CLAUDE_CONFIG_DIR-unset}" "$v" >> "$AKOUT.senv"' \
     '    case ${CLAUDE_CONFIG_DIR-} in' \
     '        */.claude-4|*/.claude-5) echo "{\"authMethod\":\"none\"}"; exit 1 ;;' \
     '        */.claude-6) echo "not json"; exit 3 ;;' \
@@ -25307,8 +25333,10 @@ fresh_server -L "$AK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$akd/a b'c"
 "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_CLAUDE "$akd/zzclaude" \; \
     set-environment -g AKOUT "$akd/out" \; set-environment -g XDG_STATE_HOME "$akd/state" \; \
     set-environment -g HOME "$akh" >/dev/null 2>&1
-AKVARS='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK'
-AKVARS="$AKVARS|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY|ANTHROPIC_PROFILE"
+AKVARS='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN'
+AKVARS="$AKVARS|CLAUDE_CODE_OAUTH_REFRESH_TOKEN|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX"
+AKVARS="$AKVARS|CLAUDE_CODE_USE_FOUNDRY|CLAUDE_CODE_USE_MANTLE|CLAUDE_CODE_USE_ANTHROPIC_AWS"
+AKVARS="$AKVARS|CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD|ANTHROPIC_PROFILE"
 "$TMUX_REAL" -L "$AK" set-environment -g AKVARS "$AKVARS" >/dev/null 2>&1
 for akv in ${AKVARS//|/ }; do
     "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
@@ -25411,7 +25439,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
     # waits for Enter.
-    rm -f "$akd/out"
+    rm -f "$akd/out" "$akd/out.env"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*a add*'
     "$TMUX_REAL" -L "$AKO" send-keys -t o a
@@ -25427,6 +25455,20 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         *) bad "a login that did not finish leaves no folder, and says so (#1815)" \
                "the window says the login did not finish, and no .claude-4" "$akl" ;;
     esac
+    # #1817: akgot <names> prints which of those names, and AKVARS, the login and .claude-4's
+    # auth status got, so a stub that listed nothing fails the rows too.
+    akgot() {
+        printf 'login:%s status:%s' \
+            "$(grep -owE "AKVARS|$1" "$akd/out.env" 2>/dev/null | paste -sd' ')" \
+            "$(grep -F "$akh/.claude-4:" "$akd/out.senv" 2>/dev/null | grep -owE "AKVARS|$1" |
+                paste -sd' ')"
+    }
+    is "the login and its auth status run without CLAUDE_CODE_OAUTH_REFRESH_TOKEN (#1817)" \
+        "login:AKVARS status:AKVARS" "$(akgot CLAUDE_CODE_OAUTH_REFRESH_TOKEN)"
+    akgots='CLAUDE_CODE_USE_MANTLE|CLAUDE_CODE_USE_ANTHROPIC_AWS'
+    akgots="$akgots|CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"
+    is "the login and its auth status run without the Mantle, AWS or Google Cloud switch (#1817)" \
+        "login:AKVARS status:AKVARS" "$(akgot "$akgots")"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line

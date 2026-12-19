@@ -497,20 +497,20 @@ impl Collector {
         let url = capture::spawn_git(&top, &[], &["config", "--get", "remote.origin.url"]);
         // HEAD by the one reading of it (#2277), inside the same budget
         let head = gitsafe::head(|a| match capture::wait(capture::spawn_git(&top, &[], a), end) {
-            Ran::Ok(s) => Some((Some(0), s.into_bytes())),
-            Ran::Failed(code) => Some((code, vec![])),
-            Ran::TimedOut => None,
+            Ran::Ok(s) => Ok((Some(0), s.into_bytes())),
+            Ran::Failed(code) => Ok((code, vec![])),
+            Ran::TimedOut => Err(()),
         });
         let wait = |g| capture::wait(g, end);
         let (branch, url) = (wait(branch), wait(url));
         match head {
-            None => c.notes.push(Note::GitTimedOut),
-            Some(Head::Commit(h)) => {
+            Err(()) => c.notes.push(Note::GitTimedOut),
+            Ok(Head::Commit(h)) => {
                 c.head = Some(h);
                 commits(&mut c, &top, end);
             }
-            Some(Head::Unborn) => {} // no commits yet
-            Some(Head::Failed) => c.notes.push(Note::GitFailed),
+            Ok(Head::Unborn) => {} // no commits yet
+            Ok(Head::Failed) => c.notes.push(Note::GitFailed),
         }
         c.key = Some(key.clone());
         let Some(repo) = url.ok().as_deref().and_then(github_repo) else {
