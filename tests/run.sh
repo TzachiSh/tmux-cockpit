@@ -29016,8 +29016,9 @@ is "...after its release empties the slot" "" "$(av_pub)"
 # From here the tick is an hour, so only a signal can end a poller.
 av_tm set-option -g @cockpit_bg_poll 3600
 # A TERM in its wait, the ppoll on its wake FIFO (#2255): the poller dies by it (#2219), after its
-# release has emptied the slot and removed the FIFO. Sent once its first tick is done, its tmux
-# calls logged as the sweeps block counts them, and no child of it runs: a TERM just before the
+# release has emptied the slot and removed the FIFO. Sent once its first tick has started (av_tickn
+# at 2, the start's interval read and that tick's, #2377), its tmux calls logged as the sweeps block
+# counts them, and no child of it runs: a TERM just before the
 # ppoll waits, blocked, for the ppoll to take it.
 AVWS=$(mktmpd); AVWF="$AVWS/tmux-cockpit/wake/$(av_tm display-message -p '#{pid}').0"
 AVWT="$AVREC/wait.trace"; : > "$AVWT"
@@ -29330,6 +29331,7 @@ env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVREC/tick:$AVBIN:$PAT
     AV_TICKLOG="$WKTR" AV_JSON="$AVF/bind.json" "${AVDFL[@]}" \
     "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 WKP=$!; WKPS=$(pid_start "$WKP")
+# wk_ticks at 2, the start's interval read and the first tick's (#2377): that tick has started
 av_wait '[ -p "$WK/$WKSP.0" ] && [ "$(wk_ticks)" -ge 2 ]'
 is "#2255: a starting poller makes its FIFO and drops one whose server is not running" \
     "yes|no|yes|yes" "$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)|$(
