@@ -11,7 +11,7 @@ fn without_z_a_worktree_whose_dir_is_gone_stays_listed() {
     oldgit::add(&repo, "gone", &gone);
     std::fs::remove_dir_all(&gone).unwrap();
     oldgit::shim(&root);
-    let bs = branches::list(repo.to_str().unwrap());
+    let bs = branches::list(repo.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "gone"), Some(gone.display().to_string()));
 }

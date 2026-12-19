@@ -18,7 +18,7 @@ fn without_z_a_gone_tree_whose_gitdir_needs_dots_resolved_stays_listed() {
     std::fs::remove_dir_all(&rel).unwrap();
     std::fs::remove_dir_all(&dots).unwrap();
     oldgit::shim(&root);
-    let bs = branches::list(repo.to_str().unwrap());
+    let bs = branches::list(repo.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "rel"), Some(rel.display().to_string()), "relative");
     assert_eq!(oldgit::held(&bs, "dots"), Some(dots.display().to_string()), ". and ..");

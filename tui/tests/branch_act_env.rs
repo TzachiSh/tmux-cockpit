@@ -53,7 +53,7 @@ fn read(dir: &Path, args: &[&str]) -> String {
 fn state(pane: &str, other: &str) -> String {
     let dirty = |d: &str| read(Path::new(d), &["status", "--porcelain"]).lines().count();
     let a = std::fs::read_to_string(Path::new(pane).join("a")).unwrap_or_default();
-    let (cp, co) = (branches::current(pane), branches::current(other));
+    let (cp, co) = (branches::current(pane).unwrap(), branches::current(other).unwrap());
     format!("{cp} {} {co} {} {}", dirty(pane), dirty(other), a.trim())
 }
 

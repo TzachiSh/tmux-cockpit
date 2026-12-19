@@ -12,7 +12,7 @@ fn without_z_a_line_that_only_starts_with_bare_cuts_the_record() {
     oldgit::add(&repo, "cutb", &root.join("w\nbarex"));
     oldgit::add(&repo, "cutd", &root.join("w\ndetachedx"));
     oldgit::shim(&root);
-    let bs = branches::list(repo.to_str().unwrap());
+    let bs = branches::list(repo.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "w"), Some(w.display().to_string()), "the real tree");
     assert_eq!(oldgit::held(&bs, "cutb"), None, "not w, which only shares the cut prefix");

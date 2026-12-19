@@ -34,7 +34,7 @@ fn without_z_only_this_repos_trees_are_kept() {
         oldgit::add(&repo, b, &root.join(format!("{b}\nworktree {}", d.display())));
     }
     oldgit::shim(&root);
-    let bs = branches::list(repo.to_str().unwrap());
+    let bs = branches::list(repo.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "ours"), Some(ours.display().to_string()), "ours");
     assert_eq!(oldgit::held(&bs, "fo"), None, "another repo's main checkout");

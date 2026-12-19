@@ -13,7 +13,7 @@ fn without_z_on_git_2_12_a_subdirectory_still_finds_the_trees() {
     let w = root.join("w");
     oldgit::add(&repo, "w", &w);
     oldgit::shim_212(&root);
-    let bs = branches::list(deep.to_str().unwrap());
+    let bs = branches::list(deep.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "w"), Some(w.display().to_string()));
 }
