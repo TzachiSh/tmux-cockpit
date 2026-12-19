@@ -60,5 +60,5 @@ fn a_switch_whose_filter_config_read_fails_refuses_and_runs_no_filter() {
     let want = "cockpit: refusing this repo: git config could not read the filter drivers (no exit code)";
     assert_eq!(got, Err(want.to_string()));
     assert!(!marker.exists(), "the planted driver ran");
-    assert_eq!(branches::current(d.to_str().unwrap()), "main");
+    assert_eq!(branches::current(d.to_str().unwrap()).unwrap(), "main");
 }
