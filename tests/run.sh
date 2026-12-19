@@ -4814,6 +4814,28 @@ case "$(cat "$RGSTATE/out")" in
     *) bad "and falls back to the default of 10, like any other unusable value" \
             'continue:false ... cap 10' "$(cat "$RGSTATE/out")" ;;
 esac
+# #2548: a cap with a non-ASCII digit is no number. With globasciiranges off in en_US.UTF-8, as in
+# bash 4, a glob's [0-9] takes ١, so the cap's glob spells its digits out and ١ is unusable like any
+# other: the default of 10 fires, with no shell error. The gate runs under bash +O globasciiranges
+# there, and the row first proves that range widens, or it says so and fails (#757).
+if RGLOC=$(utf8_loc); then
+    RGW=$(mktmpd)
+    printf '#!/bin/sh\nexec env LOCPATH=%s LC_ALL=en_US.UTF-8 bash +O globasciiranges %s "$@"\n' \
+        "$(tq "$RGLOC")" "$(tq "$DIR/scripts/review-gate")" > "$RGW/review-gate"
+    printf '#!/bin/sh\nexec %s "$@"\n' "$(tq "$DIR/scripts/agent-state")" > "$RGW/agent-state"
+    chmod +x "$RGW/review-gate" "$RGW/agent-state"
+    rgw=$(env LOCPATH="$RGLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+        'case ١ in [0-9]) echo widens ;; *) echo "the glob range does not widen" ;; esac')
+    printf '9' > "$RGLOOP"
+    "$TMUX_REAL" -L "$RG" set -g @cockpit_rewake_cap ١ >/dev/null 2>&1
+    RG_GATE="$RGW/review-gate" rg_run "$RGACT"
+    is "#2548: with globasciiranges off in en_US.UTF-8, a cap of ١ is unusable: the default of 10 fires" \
+       "widens|yes|" "$rgw|$(case "$(cat "$RGSTATE/out")" in
+            *'"continue":false'*'@cockpit_rewake_cap 10'*) echo yes ;; *) echo no ;; esac)|$(cat "$RGSTATE/err")"
+    unset RGW rgw
+else
+    bad "#2548: a UTF-8 locale whose glob [0-9] matches ١ loads (localedef en_US.UTF-8)" "loaded" "none"
+fi
 # A review queued while the agent worked outlives a capping Stop: ending the
 # turn skips the drain, so it is still armed for the Stop after the next prompt.
 rg_run "$RGPAY"
@@ -23827,6 +23849,22 @@ is "a session header takes L too" "-r popup=1 client=bly-client" "$(cat "$BLYD/t
 until_cap "$BLY" "$BLYW" '*board · 3 agents*'
 "$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
 bly_gone "$BLYW"
+# No -c and no pin, as when another board's start took this one's: tm's refusals would reach
+# no one, so L leaves a ✕ note and runs no tm (#2552).
+: > "$BLYD/tm.log"
+BLYW=$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
+    "$BLYENV $(tq "$BLYD/p/scripts/cockpit-board") -p ${BLYP[0]}")
+until_cap "$BLY" "$BLYW" '*board · 3 agents*' ||
+    bad "a board with no client opens" "board · 3 agents" "$(bly_cap)"
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" L
+if until_cap "$BLY" "$BLYW" '*opened with no client*' && [ ! -s "$BLYD/tm.log" ]; then
+    ok "with no client L leaves a ✕ note and runs no tm"
+else
+    bad "with no client L leaves a ✕ note and runs no tm" "the note, and no tm.log line" \
+        "$(bly_cap; cat "$BLYD/tm.log" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" Escape q
+bly_gone "$BLYW"
 # tm exits 0 once a restore has switched the client: the board ends there.
 printf 0 > "$BLYD/rc"; : > "$BLYD/tm.log"
 bly_open
@@ -32978,7 +33016,7 @@ is "a name with #{pid} is renamed when .expect is that name" "1" "$(sv_lit plain
 # A refusal names the live session: that text must reach display-message escaped.
 "$TMUX_REAL" -L "$SVS" rename-session -t "$SVG" 'g##(touch${IFS}'"$HOSTF"')h'
 : > "$SVD/args"
-svrun TM_POPUP=1 SV_LINE="kill-session $SVG" SV_EXPECT=gamma
+svrun TM_POPUP=1 TM_CLIENT=/dev/pts/9 SV_LINE="kill-session $SVG" SV_EXPECT=gamma
 sleep 0.5
 is "a refusal naming a #(cmd) session runs nothing" "absent" \
     "$([ -e "$HOSTF" ] && echo present || echo absent)"
@@ -33114,12 +33152,16 @@ echo "== tm --popup: sized to the sessions, the options are ceilings (#245) =="
 TP=$(mktmpd)
 cat > "$TP/tmux" <<'STUB'
 #!/bin/sh
+# the verb, kept before the shifts below
+v=$1
 case "$1" in display-popup|new-window) eval "printf %s \"\${$#}\"" > "$TP_LOG.cmd" ;; esac
 case "$1" in
   display-message) case "$2" in -c) shift; printf '%s\n' "$*" >> "$TP_LOG.msg" ;; *) printf '%s\n' "$TP_ANSWER" ;; esac ;;
   display-popup)   shift; printf '%s\n' "$*" >> "$TP_LOG" ;;
   new-window)      shift; printf 'WINDOW %s\n' "$*" >> "$TP_LOG" ;;
 esac
+# TP_SAY and TP_RC: what a popup or a window call says on stderr, and its exit status (#2552)
+case "$v" in display-popup|new-window) [ -z "${TP_SAY:-}" ] || printf '%s\n' "$TP_SAY" >&2; exit "${TP_RC:-0}" ;; esac
 exit 0
 STUB
 chmod +x "$TP/tmux"
@@ -33192,6 +33234,51 @@ if TPLOC=$(utf8_loc); then
 else
     bad "#2547: a UTF-8 locale whose glob [0-9] matches ² loads, for the other three calls" "loaded" "none"
 fi
+# #2552: tm --popup runs from a run-shell binding with no -E, whose stderr tmux drops, so each
+# refusal of popup() is also said on the binding's client's status line, as die says it whenever
+# tm runs for a client. tpsaid <answer> [VAR=value...] -- <tm --popup args...> prints tm's stderr,
+# then what it said on the status line, as the fake logs a display-message with -c.
+tpsaid() {
+    local x=$1 err
+    local -a ev=()
+    shift
+    while [ "$1" != -- ]; do ev+=("$1"); shift; done
+    shift
+    : > "$TP/log"; rm -f "$TP/log.msg"
+    err=$(env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '%s' "$x" | tr '|' '\037')" \
+        "${ev[@]}" "$DIR/scripts/tm" --popup "$@" 2>&1 >/dev/null)
+    printf '%s|%s' "$err" "$(cat "$TP/log.msg" 2>/dev/null)"
+}
+tpw="cockpit: tm --popup needs the client's width and height"
+is "#2552: a client width that is no number is said on the client's status line too" \
+    "$tpw|-c /dev/pts/9 -l $tpw" "$(tpsaid '7|3||||' -- /dev/pts/9 '$3' x 50 %7)"
+tpw="cockpit: tm --popup takes --needs, --layouts or --accounts, not '--bogus'"
+is "#2552: a mode tm --popup does not know is said on the client's status line too" \
+    "$tpw|-c /dev/pts/9 -l $tpw" "$(tpsaid '7|3||||' -- /dev/pts/9 '$3' 200 50 %7 --bogus)"
+tpw="cockpit: tm --popup takes a pane id, not 'x7'"
+is "#2552: a pane that is no pane id is said on the client's status line too" \
+    "$tpw|-c /dev/pts/9 -l $tpw" "$(tpsaid '7|3||||' -- /dev/pts/9 '$3' 200 50 x7)"
+tpw="cockpit: tm --popup could not count the sessions"
+is "#2552: a session count tmux gives no number for is said on the client's status line too" \
+    "$tpw|-c /dev/pts/9 -l $tpw" "$(tpsaid 'x|3||||' -- /dev/pts/9 '$3' 200 50 %7)"
+tpw="cockpit: tmux opened no popup: no popup for you"
+is "#2552: a popup tmux refuses is said, with tmux's words, on stderr and the status line" \
+    "$tpw|-c /dev/pts/9 -l $tpw" \
+    "$(tpsaid '7|3||||' TP_SAY='no popup for you' TP_RC=1 -- /dev/pts/9 '$3' 200 50 %7)"
+# display-popup exits with the status of the popup's command (popup.c popup_free_cb), so a picker
+# the person cancels exits 1 with no words, and tm says nothing.
+is "#2552: a popup that closes with exit 1 and no words, as a cancel does, says nothing" "|" \
+    "$(tpsaid '7|3||||' TP_RC=1 -- /dev/pts/9 '$3' 200 50 %7)"
+tpw="cockpit: tmux opened no window: no window for you"
+is "#2552: a window tmux refuses for a short client is said, with tmux's words" \
+    "$tpw|-c /dev/pts/9 -l $tpw" \
+    "$(tpsaid '7|3||||' TP_SAY='no window for you' TP_RC=1 -- /dev/pts/9 '$3' 200 12 %7)"
+# In the popup, die waits for a key and says its line on the popup's client, TM_CLIENT, too.
+: > "$TP/log"; rm -f "$TP/log.msg"
+env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TM_POPUP=1 TM_CLIENT=/dev/pts/9 \
+    "$DIR/scripts/tm" --accounts x </dev/null >/dev/null 2>&1
+is "#2552: in the popup a refusal is said on the popup's client's status line too" \
+    "-c /dev/pts/9 -l cockpit: tm --accounts takes no argument" "$(cat "$TP/log.msg" 2>/dev/null)"
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
@@ -34242,7 +34329,7 @@ sd_stub() {
 }
 sd_tm() {     # a pty on stdin so tm takes the picker path
     env -u TMUX PATH="$SD:$PATH" HOME="$SD" SD_ERR="$SD_ERR" SD_LOG="$SD/log" \
-        ${SD_POPUP:+TM_POPUP=1} COCKPIT_TUI_BIN="$SD/ct" \
+        ${SD_POPUP:+TM_POPUP=1} ${SD_POPUP:+TM_CLIENT=/dev/pts/9} COCKPIT_TUI_BIN="$SD/ct" \
         script -qec "$DIR/scripts/tm -k" /dev/null </dev/null 2>&1
 }
 sd_br() { (cd "$SD" &&

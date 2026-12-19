@@ -151,7 +151,7 @@ elif [ "$active" = true ]; then
     # Made private, as cockpit-tui concede holds review/ to the store's rule (#1921, #2112).
     n=$((n + 1)); (umask 077; mkdir -p -- "$state") 2>/dev/null; printf '%s' "$n" > "$loop"
     # 10+ digits fall back too: past intmax `[ -gt ]` errors and would leave the cap off.
-    cap=$(tmux show-option -gqv @cockpit_rewake_cap 2>/dev/null); case "$cap" in ''|*[!0-9]*|??????????*) cap=10 ;; esac
+    cap=$(tmux show-option -gqv @cockpit_rewake_cap 2>/dev/null); case "$cap" in ''|*[!0123456789]*|??????????*) cap=10 ;; esac
     [ "$cap" -gt 0 ] && [ "$n" -ge "$cap" ] && \
         end_turn "$n stop-hook rewakes in one turn (@cockpit_rewake_cap $cap); /goal clear ends the goal, a new prompt resumes it"
 else
