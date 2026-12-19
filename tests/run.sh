@@ -2928,6 +2928,29 @@ is "#2112: notify whose board has no notify verb says the hook ABI's fix, and wr
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook notify exited 3; $lq_abi|running" \
     "$(cat "$LQLOG")|$(lqo @panestate)"
 lq_no=""; unset lq_abi
+# The hook refuses a TMUX_PANE that is no pane id with each control character of the value, a
+# newline too, a space (env::read), on the real board, and hook_run shows that one line on the
+# client, whole. The verb writes nothing in its state folder. account-auto's pane_refusal does the
+# same for its pane argument.
+lqp() {                       # <TMUX_PANE>: sub-start on the checkout and its board, its exit status
+    : > "$LQLOG"
+    printf '%s\n' '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' |
+        PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$LQD/pw" \
+        "$DIR/scripts/agent-state" sub-start > "$LQD/out" 2>/dev/null
+}
+LQH="display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1: cockpit-tui: hook:"
+lqp $'%1\001x'; lqrc=$?
+is "a TMUX_PANE holding a control character is said on the client in one line, the control a space" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+lqp $'%1\nx'; lqrc=$?
+is "a TMUX_PANE holding a newline is said on the client in one whole line, the newline a space" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+lqs whole "" "" account-auto $'%1\nx'; lqrc=$?
+is "account-auto with a pane holding a newline says so on the client in one whole line" \
+    "0|1|$LQM account-auto: %1 x is no pane id, so auto mode moved nothing" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")"
 lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2053: session for a pane not its own without lib/tui.sh says so" \
     "$LQM session could not load scripts/lib/tui.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
@@ -2954,7 +2977,7 @@ lqrc=$?
 is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, and exits 0" \
     "0||0" "$lqrc|$(cat "$LQLOG")|$(wc -c < "$LQD/out" | tr -d ' ')"
 "$TMUX_REAL" -L "$LQ" kill-server >/dev/null 2>&1
-unset -f lqs lqo; unset LQ LQD LQLOG LQP LQM lq_f lq_no lqrc
+unset -f lqs lqo lqp; unset LQ LQD LQLOG LQP LQM LQH lq_f lq_no lqrc
 fi
 
 echo "== review-gate and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
@@ -10086,28 +10109,20 @@ is "#2538: git_refused with an empty dir refuses the current repo's a=b driver" 
 unset CRD cr_out
 unset -f cr_repo cr_gs
 
-echo "== a wait that fails is said as a failure, not as a timeout (#2459) =="
-# cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (execve(2)), so the kernel
-# reaps every child it starts and each wait fails with ECHILD (waitpid(2)). That failure is said
-# as one, never as a call that ran out of time. A python3 parent sets SIGCHLD to SIG_IGN and
-# execs the board. layout plan's tmux is true, which exits at once: its wait fails, so the
-# refusal names it. diffstat on a clean repo has git's wait fail: it says so and exits 1, never
-# "timed out" (exit 3).
+echo "== a parent that ignores SIGCHLD does not break the board's waits (#2459) =="
+# cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (signal(7), execve(2)), and
+# with it every wait fails with ECHILD (waitpid(2)). main puts SIGCHLD back to its default first,
+# so the waits work. A python3 parent sets SIGCHLD to SIG_IGN and execs the board: diffstat on a
+# clean repo then counts as it does under any other parent. tui/tests/unwaited.rs holds what a
+# failed wait says, on the lib with no reset.
 WFD=$(mktmpd)
-wf_ign() { env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" "$@" python3 -I -c \
-    'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])' \
-    "$COCKPIT_TUI_BIN" "${WF_ARGS[@]}" 2>&1; echo "rc=$?"; }
-WF_ARGS=(layout plan latest)
-wf_out=$(wf_ign COCKPIT_TMUX="$(command -v true)")
-is "#2459: a tmux whose wait fails is named so, not as a tmux that did not answer" \
-   "1|0" "$(printf '%s\n' "$wf_out" | grep -c 'tmux is not reachable: tmux could not be waited for: ')|$(printf '%s\n' "$wf_out" | grep -c 'did not answer')"
 git init -q "$WFD/repo" && git -C "$WFD/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m first
-WF_ARGS=(diffstat "$WFD/repo")
-wf_out=$(wf_ign)
-is "#2459: a git whose wait fails says so and exits 1, not as one that timed out" \
-   "1|rc=1" "$(printf '%s\n' "$wf_out" | grep -c '^cockpit-tui: diffstat: git could not be waited for: ')|$(printf '%s\n' "$wf_out" | tail -n 1)"
-unset WFD WF_ARGS wf_out
-unset -f wf_ign
+wf_out=$(env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" python3 -I -c \
+    'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])' \
+    "$COCKPIT_TUI_BIN" diffstat "$WFD/repo" 2>&1; echo "rc=$?")
+is "#2459: under a parent that ignores SIGCHLD, diffstat waits for its git and counts" \
+   "$(printf '0\t0\t0\tclean')|rc=0" "$(printf '%s\n' "$wf_out" | paste -sd'|')"
+unset WFD wf_out
 
 echo "== layout: an unreachable tmux is told by its kind, not by its words (#2374) =="
 # layout plan's first read asks whether a server runs. When no tmux ran, as for a blank
@@ -29080,8 +29095,9 @@ is "...after its release empties the slot" "" "$(av_pub)"
 # From here the tick is an hour, so only a signal can end a poller.
 av_tm set-option -g @cockpit_bg_poll 3600
 # A TERM in its wait, the ppoll on its wake FIFO (#2255): the poller dies by it (#2219), after its
-# release has emptied the slot and removed the FIFO. Sent once its first tick is done, its tmux
-# calls logged as the sweeps block counts them, and no child of it runs: a TERM just before the
+# release has emptied the slot and removed the FIFO. Sent once its first tick has started (av_tickn
+# at 2, the start's interval read and that tick's, #2377), its tmux calls logged as the sweeps block
+# counts them, and no child of it runs: a TERM just before the
 # ppoll waits, blocked, for the ppoll to take it.
 AVWS=$(mktmpd); AVWF="$AVWS/tmux-cockpit/wake/$(av_tm display-message -p '#{pid}').0"
 AVWT="$AVREC/wait.trace"; : > "$AVWT"
@@ -29394,6 +29410,7 @@ env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVREC/tick:$AVBIN:$PAT
     AV_TICKLOG="$WKTR" AV_JSON="$AVF/bind.json" "${AVDFL[@]}" \
     "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
 WKP=$!; WKPS=$(pid_start "$WKP")
+# wk_ticks at 2, the start's interval read and the first tick's (#2377): that tick has started
 av_wait '[ -p "$WK/$WKSP.0" ] && [ "$(wk_ticks)" -ge 2 ]'
 is "#2255: a starting poller makes its FIFO and drops one whose server is not running" \
     "yes|no|yes|yes" "$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)|$(
@@ -41606,6 +41623,88 @@ else
     bad "#2530: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
+# #2536: is_session and is_window spell their digits out as is_pane does, so $12 and @12 are ids
+# and $², $١, @² and @١ are not, whatever the bash. The ASCII id is asked first: a missing function
+# answers no to every value. The row first proves the glob range widens with globasciiranges off.
+if TIDLOC=$(utf8_loc); then
+    for tid_f in 'is_session;$' 'is_window;@'; do
+        tid_n=${tid_f%;*} tid_s=${tid_f#*;}
+        is "#2536: with globasciiranges off in en_US.UTF-8, $tid_n: ${tid_s}12 is an id, ${tid_s}² and ${tid_s}١ are not" \
+           "yes no no" "$(env LOCPATH="$TIDLOC" LC_ALL=en_US.UTF-8 bash -c 'shopt -u globasciiranges
+                case ² in [0-9]) ;; *) echo "the glob range does not widen"; exit ;; esac
+                . "$1"; o=
+                for v in "${3}12" "${3}²" "${3}١"; do
+                    if "$2" "$v"; then o="$o yes"; else o="$o no"; fi
+                done
+                echo "${o# }"' _ "$DIR/scripts/lib/pane.sh" "$tid_n" "$tid_s" 2>/dev/null)"
+    done
+else
+    bad "#2536: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset TIDLOC tid_f tid_n tid_s
+
+echo "== tmux-rename: each kind of id is checked by its own rule in lib/pane.sh (#2536) =="
+# tmux-rename takes a session id by is_session, a window id by is_window and a pane id by is_pane,
+# whose digits are spelled out. Its old glob [0-9] was a range: with globasciiranges off in
+# en_US.UTF-8, as in bash before 5, it took ², so $², @² and %² went on to tmux as ids. Each is
+# now refused with the usage on stderr and exit 2, once the staged name is taken. bash +O
+# globasciiranges runs the script as bash 4 does, and each such row first proves the glob range
+# widens there (#830). An id tmux made is still renamed, kind by kind, which keeps a swapped rule
+# out. Each kind has its own private server, and each row stages its own name before it runs.
+# A copy of scripts/ without lib/pane.sh: the script's own load fails first, bash names the file
+# on stderr, and the script exits 1 before any tmux call.
+RNC=$(mktmpd); cp -R "$DIR/scripts" "$RNC/"; rm "$RNC/scripts/lib/pane.sh"
+rn_err=$(cd "$RNC" && env TMUX="$RNC/none,0,0" bash "$RNC/scripts/tmux-rename" session '$0' \
+    2>&1 >/dev/null)
+rn_rc=$?
+is "#2536: tmux-rename without lib/pane.sh names the file on stderr and exits 1" "1|1" \
+    "$rn_rc|$(case $rn_err in *'/lib/pane.sh: '*) echo 1 ;; *) echo 0 ;; esac)"
+rm -rf "$RNC"
+if need_tmux "tmux-rename ids"; then :
+elif ! RNLOC=$(utf8_loc); then
+    bad "#2536: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+else
+RND=$(mktmpd)
+rn_run() {                    # <server> <kind> <id> <name>: stages <name> on <server>, then runs
+    local sp=""               # tmux-rename there as bash 4 does. Sets RN_RC and RN_ERR, its stderr.
+    "$TMUX_REAL" -L "$1" set -g @cockpit_rename_to "$4" >/dev/null 2>&1
+    sock_path "$1" sp
+    RN_ERR=$(cd "$RND" && env TMUX="$sp,0,0" LOCPATH="$RNLOC" LC_ALL=en_US.UTF-8 \
+        bash +O globasciiranges "$DIR/scripts/tmux-rename" "$2" "$3" 2>&1 >/dev/null)
+    RN_RC=$?
+}
+for rn_k in session window pane; do
+    RN="cockpit-rn-$rn_k-$$"; SOCKS="$SOCKS $RN"
+    "$TMUX_REAL" -L "$RN" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$RND" \
+        'exec sleep 300' >/dev/null 2>&1
+    rn_id=$("$TMUX_REAL" -L "$RN" display-message -p -t t: "#{${rn_k}_id}")
+    rn_run "$RN" "$rn_k" "$rn_id" "rn2536$rn_k"
+    case $rn_k in
+        pane) rn_now=$("$TMUX_REAL" -L "$RN" show-option -pqv -t "$rn_id" @cockpit_role) ;;
+        *) rn_now=$("$TMUX_REAL" -L "$RN" display-message -p -t "$rn_id" "#{${rn_k}_name}") ;;
+    esac
+    is "#2536: tmux-rename $rn_k takes the $rn_k's own id and renames it to the staged name" \
+        "0|rn2536$rn_k|" \
+        "$RN_RC|$rn_now|$("$TMUX_REAL" -L "$RN" show-option -gqv @cockpit_rename_to)"
+    rn_bad="${rn_id:0:1}²"
+    rn_t="#2536: with globasciiranges off in en_US.UTF-8, tmux-rename $rn_k $rn_bad says the usage"
+    rn_t="$rn_t and exits 2, the staged name taken"
+    if [ "$(env LOCPATH="$RNLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+            'case $1 in [0-9]) echo widens ;; esac' _ ²)" != widens ]; then
+        bad "$rn_t" "the glob range widens" "it does not"
+    else
+        rn_run "$RN" "$rn_k" "$rn_bad" "rn2536$rn_k-bad"
+        is "$rn_t" "2|usage|" "$RN_RC|$(case $RN_ERR in 'usage: tmux-rename '*) echo usage ;;
+            *) echo none ;; esac)|$("$TMUX_REAL" -L "$RN" show-option -gqv @cockpit_rename_to)"
+    fi
+    "$TMUX_REAL" -L "$RN" kill-server >/dev/null 2>&1
+done
+rm -rf "$RND"
+unset -f rn_run
+fi
+unset RNC RND RNLOC RN RN_RC RN_ERR rn_err rn_rc rn_k rn_id rn_now rn_bad rn_t
 
 echo "== polls_on: a poller gone in mid-walk is not counted, and nothing reaches stderr (#1137) =="
 # A redirect applies left to right: with 2>/dev/null after `< file`, a pid gone between the
