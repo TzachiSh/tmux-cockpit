@@ -218,20 +218,23 @@ fn an_oat01_and_an_oat02_token_from_a_pipe_are_kept_with_no_prompt() {
 }
 
 /// An input that is not one setup-token, a wrong prefix or text around a token, is refused, and
-/// no byte of it is shown (#1817).
+/// no byte of it is shown (#1817). An API key and a claude.ai browser session key each get their
+/// own refusal.
 #[test]
 fn a_wrong_prefix_or_text_around_a_token_is_refused() {
     let t = fake("cap");
-    for (tag, input) in [
-        ("api", made("sk-ant-api03-", "cap")),
-        ("oat3", made("sk-ant-oat03-", "cap")),
-        ("text", format!("token: {t}")),
+    for (tag, input, why) in [
+        ("api", made("sk-ant-api03-", "cap"), "the input is an API key, not a setup-token"),
+        (
+            "sid",
+            made("sk-ant-sid01-", "cap"),
+            "the input is a claude.ai browser session key, not a setup-token",
+        ),
+        ("oat3", made("sk-ant-oat03-", "cap"), "the input is not one setup-token"),
+        ("text", format!("token: {t}"), "the input is not one setup-token"),
     ] {
-        assert!(hidden(
-            "cockpit-tui: accounts: nothing was written: the input is not one setup-token",
-            &input
-        ));
-        refused(tag, input.as_bytes(), "the input is not one setup-token");
+        assert!(hidden(&format!("cockpit-tui: accounts: nothing was written: {why}"), &input));
+        refused(tag, input.as_bytes(), why);
     }
 }
 

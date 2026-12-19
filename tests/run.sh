@@ -10694,7 +10694,8 @@ is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[
 # then reads "<path> (deleted)": its next due save still runs, by the path.
 mkdir "$LTD/b"; cp "$COCKPIT_TUI_BIN" "$LTD/b/cockpit-tui"
 lt_tm set-environment -gu COCKPIT_TUI_BIN \; set-environment -g HOME "$LTD/h" \; \
-    set-environment -g XDG_STATE_HOME "$LTD/state" \; set -gu @cockpit_layout_last \; \
+    set-environment -g XDG_STATE_HOME "$LTD/state" \; set-environment -g TMUX_COCKPIT_DIR "$DIR" \; \
+    set -gu @cockpit_layout_last \; \
     set -g @cockpit_bg_poll 1
 lt_win
 env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$LTS,0,0" HOME="$LTD/h" \
@@ -26325,6 +26326,30 @@ esac
 is "two pastes that are not a setup-token are each refused, neither drawn, and nothing kept (#1817)" \
     "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# An API key pasted first: the retry line names it as token_in does, it is not drawn, and the empty
+# paste after it keeps nothing. The key is made up.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l sk-ant-api03-zzSECRETzz_0001
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 "*so nothing was written; paste it again*Paste 2's*"
+case $(als_text) in
+    *"the input is an API key, not a setup-token, so nothing was written; paste it again"*)
+        alstc=named ;;
+    *) alstc=unnamed ;;
+esac
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzSECRET*) alstc="$alstc|drawn" ;;
+    *) alstc="$alstc|unseen" ;;
+esac
+is "an API key pasted in the window is named on its retry line, not drawn, nothing kept (#1817)" \
+    "named|unseen|no file" "$alstc|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 : > "$alsd/out.stfail"
 als_add
@@ -26941,6 +26966,16 @@ $(tkc_run "$tkcd/c3" 2 "export CLAUDE_CODE_OAUTH_TOKEN=$TKCTOK")
 $(tkc_run "$tkcd/c3" 2 '
 ')
 $([ -e "$tkcd/c3" ] && echo folder made || echo no folder)"
+# An Anthropic API key and a claude.ai browser session key pasted for a setup-token: each its own
+# refusal, the whole of stdout and stderr, so no byte of the key shows, and nothing written.
+is "accounts token refuses a piped API key as an API key and shows none of it (#1817)" \
+    "$tkcn is an API key, not a setup-token|rc=1|no folder" \
+    "$(tkc_run "$tkcd/c8" 2 'sk-ant-api03-zzSECRETapi0123456789_-abc
+')|$([ -e "$tkcd/c8" ] && echo folder made || echo no folder)"
+is "accounts token refuses a piped browser session key as one and shows none of it (#1817)" \
+    "$tkcn is a claude.ai browser session key, not a setup-token|rc=1|no folder" \
+    "$(tkc_run "$tkcd/c9" 2 'sk-ant-sid01-zzSECRETsid0123456789_-abc
+')|$([ -e "$tkcd/c9" ] && echo folder made || echo no folder)"
 is "accounts token refuses a name that is not an account (#1817)" \
     'cockpit-tui: accounts: "9" is not an account|rc=1|no folder' \
     "$(tkc_run "$tkcd/c4" 9 "$TKCTOK")|$([ -e "$tkcd/c4" ] && echo folder made || echo no folder)"
@@ -28248,6 +28283,8 @@ av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
         'exec -a claude bash' >/dev/null 2>&1
     "$TMUX_REAL" -L "$AV" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
     "$TMUX_REAL" -L "$AV" set-environment -g PATH "$AVBIN:$PATH" >/dev/null 2>&1
+    # The poller's start reads lib/xdg.sh from the plugin's folder, which the suite unsets (#2544).
+    "$TMUX_REAL" -L "$AV" set-environment -g TMUX_COCKPIT_DIR "$DIR" >/dev/null 2>&1
     # show-messages keeps message-limit entries, 1000 by default, and logs each command as one. A
     # row that counts a message (av_said) needs the older ones kept: with the cap reached, a new
     # message pushes the oldest out and the count stays (#2356).
@@ -29605,29 +29642,72 @@ is "#2255: poke in tmux with no state folder exits 1 and says so on the client" 
    "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
 # W11: the sweeps start the poller through run-shell -b (tui/src/poll.rs's start), here a
 # sweep's, and tmux shows a -b job that exits non-zero as "'<cmd>' returned N" on a pane in view
-# mode (#493). A
-# poller with no state folder exits 0 and says why in @cockpit_poll_err, so no pane goes into a
-# mode, and no pane shows "returned". The job's HOME and XDG_STATE_HOME are the server's.
+# mode (#493). A start with no state folder finds no log for the poller by lib/xdg.sh's tui_log
+# (#2544): its job runs no poller, exits 0 and says why in @cockpit_poll_err, so no pane goes into
+# a mode, and no pane shows "returned". The job's HOME and XDG_STATE_HOME are the server's.
+WKNL="no state folder for the poller to log in"
 # shellcheck disable=SC2034  # WKSRV is read by av_wait's eval
 WKSRV=$(av_tm display-message -p '#{pid}')
 av_tm set-option -gu @cockpit_poll_err \; set-environment -g HOME rel \; \
     set-environment -gu XDG_STATE_HOME \; set-environment -g AV_JSON "$AVF/bind.json"
 env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$AVT" \
     "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>&1
-av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$WKE" ] &&
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$WKNL" ] &&
     ! pgrep -P "$WKSRV" -f " poll$" >/dev/null'
 # Three round trips after the job is gone: tmux has handled its exit by then (#493).
 for _ in 1 2 3; do av_tm display-message -p '#{pid}' >/dev/null 2>&1; done
 is "#2255: a poller run-shell -b starts with no state folder puts no pane in a mode" \
-    "$WKE|0|0" "$(av_tm show-option -gqv @cockpit_poll_err)|$(wk_panes)"
+    "$WKNL|0|0" "$(av_tm show-option -gqv @cockpit_poll_err)|$(wk_panes)"
 wk_unmode
 av_tm set-environment -g HOME "$HOME" \; set-environment -gu AV_JSON
 [ -z "${XDG_STATE_HOME+x}" ] || av_tm set-environment -g XDG_STATE_HOME "$XDG_STATE_HOME"
+# #2544: the start's job reads lib/xdg.sh from TMUX_COCKPIT_DIR, the plugin's folder cockpit.tmux
+# sets in the server's environment, for the poller's log. A folder with no such lib runs no
+# poller: the job says why in @cockpit_poll_err and exits 0, so no pane goes into a mode. A poller
+# that started all the same, as master's start runs one, is sent TERM after the row, so it holds
+# no slot for a row below.
+WKLIB="the poller cannot read scripts/lib/xdg.sh in TMUX_COCKPIT_DIR"
+mkdir -p "$WKS/nolib"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
+    set-environment -g TMUX_COCKPIT_DIR "$WKS/nolib" \; set-environment -g AV_JSON "$AVF/bind.json"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$AVT" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>&1
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$WKLIB" ] &&
+    ! pgrep -P "$WKSRV" -f " poll$" >/dev/null'
+for _ in 1 2 3; do av_tm display-message -p '#{pid}' >/dev/null 2>&1; done
+is "#2544: a start whose TMUX_COCKPIT_DIR holds no lib/xdg.sh runs no poller, says why and puts no pane in a mode" \
+    "$WKLIB||0|0" "$(av_tm show-option -gqv @cockpit_poll_err)|$(
+        av_tm show-option -gqv @cockpit_poll_pid)|$(wk_panes)"
+wk_unmode
+WKLP=$(av_tm show-option -gqv @cockpit_poll_pid)
+if [ -n "$WKLP" ]; then
+    av_term "$WKLP" "$AV" >/dev/null
+    av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_pid)" ]'
+fi
+av_tm set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -gu AV_JSON \; \
+    set-option -gu @cockpit_poll_err
+# #2544: a poller the start runs writes its lines to tui.log in the server's state folder, the log
+# lib/xdg.sh's tui_log names when the server's environment holds no COCKPIT_LOG, as here. Its tmux
+# holds the interval read past TMUX_WAIT, so the poller logs the kill and ends at once with E_IVAL.
+WKLD=$(mktmpd); mkdir -p "$WKLD/bin"
+printf '#!/bin/sh\ncase "$*" in *"display-message -p %%s"*) exec sleep 5 ;; esac\n' > "$WKLD/bin/tmux"
+printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$WKLD/bin/tmux"
+chmod +x "$WKLD/bin/tmux"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid \; \
+    set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$WKLD/state" \; \
+    set-environment -g PATH "$WKLD/bin:$AVBIN:$PATH"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$AVT" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>&1
+av_wait '[ -s "$WKLD/state/tmux-cockpit/tui.log" ] && ! pgrep -P "$WKSRV" -f " poll$" >/dev/null'
+is "#2544: a poller the start runs logs to tui.log in the server's state folder" "1" \
+    "$(grep -c ' tmux did not answer display-message in 2 s, killed$' "$WKLD/state/tmux-cockpit/tui.log" 2>/dev/null)"
+av_tm set-environment -gu XDG_STATE_HOME \; set-environment -g PATH "$AVBIN:$PATH" \; \
+    set-option -gu @cockpit_poll_err
 # W13, W14: a poller killed by SIGKILL leaves its FIFO, and its server runs on, so the sweep keeps
-# it. The next poller removes its own name before mkfifo, and starts. It takes back the E_WAKE W7
-# left once its FIFO is made. No tick takes it back: a tick takes on a read error alone, and W15
-# below pins the take-back for a dir poller too.
-av_tm set-option -g @cockpit_agents_glob '|none|'
+# it. The next poller removes its own name before mkfifo, and starts. It takes back an E_WAKE, set
+# here as W7 left it, once its FIFO is made. No tick takes it back: a tick takes on a read error
+# alone, and W15 below pins the take-back for a dir poller too.
+av_tm set-option -g @cockpit_agents_glob '|none|' \; set-option -g @cockpit_poll_err "$WKE"
 wk_mkfifo "$WK/$WKSP.0"
 WKE0=$(av_tm show-option -gqv @cockpit_poll_err)
 wk_start
@@ -29677,6 +29757,20 @@ is "#2255: ...and the next poller takes it back once it has its slot and wake" "
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
+# #2544: the texts the start's job writes when it runs no poller, a lib it cannot read and no state
+# folder for the log, go the same way: each is set here, and a dir poller with no pane of its dir
+# takes it back once it has its slot and wake.
+mkdir -p "$WKS/cfg"
+for wkj in "$WKLIB" "$WKNL"; do
+    av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$wkj" \; \
+        set-option -gu @cockpit_poll_pid_7
+    wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+    av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+    is "#2544: ...and so does the start's [$wkj]" "|yes" \
+        "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+    wk_stop
+    av_tm set-option -gu @cockpit_poll_dir_7 \; set-option -gu @cockpit_poll_err
+done
 # ...but not "a step of the poller gave no state", which only a poller before #2255 wrote, when
 # a run of its tick script gave no state: no poller at this head writes it, so none takes it
 # back, as for "no timeout on PATH" below. A dir poller with no pane of its dir, as above, so
@@ -29702,6 +29796,7 @@ av_tm set-option -gu @cockpit_poll_err
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop wk_unmode wk_panes
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC WKSRV
+unset WKNL WKLIB WKLP WKLD wkj
 fi
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
@@ -33279,6 +33374,27 @@ env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TM_POPUP=1 TM_CLIENT=/dev/pts/9 \
     "$DIR/scripts/tm" --accounts x </dev/null >/dev/null 2>&1
 is "#2552: in the popup a refusal is said on the popup's client's status line too" \
     "-c /dev/pts/9 -l cockpit: tm --accounts takes no argument" "$(cat "$TP/log.msg" 2>/dev/null)"
+# #2551: a size option is one or more digits and at most one trailing %, read as decimal.
+# tpshape <answer> runs tm --popup on the desktop tier, and prints the popup's size, then tm's
+# stderr and what it said on the status line, as tpsaid gives them.
+tpshape() {
+    local s
+    s=$(tpsaid "$1" -- /dev/pts/9 '$3' 200 50 %7)
+    printf '%s|%s' "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")" "$s"
+}
+for tpv in % 5%% 5%5 %5; do
+    tpw="cockpit: @cockpit_popup_width is $tpv, not N or N%, so the popup keeps its own size"
+    is "#2551: a width of $tpv is said and not used" "-w 140 -h 14|$tpw|-c /dev/pts/9 -l $tpw" \
+        "$(tpshape "7|3||$tpv||")"
+done
+is "#2551: a width of 010 is 10 cells, not octal 8" "-w 10 -h 14||" "$(tpshape '7|3||010||')"
+is "#2551: a width of 09% is 9% of the client, not an octal error" "-w 18 -h 14||" \
+    "$(tpshape '7|3||09%||')"
+is "#2551: a height of 08 is 8 lines, not an octal error" "-w 140 -h 8||" "$(tpshape '7|3|||08|')"
+tpw="cockpit: @cockpit_popup_width is 5%5 and @cockpit_popup_height is %, not N or N%, so the"
+tpw+=" popup keeps its own size"
+is "#2551: both options refused are said in one line, as a second would replace the first" \
+    "-w 140 -h 14|$tpw|-c /dev/pts/9 -l $tpw" "$(tpshape '7|3||5%5|%|')"
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
@@ -40507,6 +40623,8 @@ pd_tm set -g @cockpit_bg_poll 1
 pd_tm set-environment -g PATH "$PD/bin:$AVBIN:$PATH"
 # The server's own dir: the default poller must not take it for the panes with none (#194).
 pd_tm set-environment -g CLAUDE_CONFIG_DIR "$PD/S"
+# The start's job reads lib/xdg.sh from the plugin's folder (#2544).
+pd_tm set-environment -g TMUX_COCKPIT_DIR "$DIR"
 PD1=$(pd_tm list-panes -t t -F '#{pane_id}')
 PD2=$(pd_tm new-window -d -P -F '#{pane_id}' -c "$PD" 'exec -a claude bash')
 pd_hook() {                   # pd_hook <pane> [env...]: a relayed agent_needs_input from <pane>
@@ -40850,6 +40968,11 @@ chmod +x "$PF/mv/tmux"
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_cfg_any \; set -gu @cockpit_poll_pid
 PFP=$("$TMUX_REAL" -L "$PFS" list-panes -t t -F '#{pane_id}')
 PFREL='{"session_id":"s1","notification_type":"agent_completed"}' PFABI=$("$COCKPIT_TUI_BIN" hook --abi)
+# The start's lines between the exports and the exec: COCKPIT_LOG by lib/xdg.sh's tui_log (#2544).
+PFLC='lib="$TMUX_COCKPIT_DIR/scripts/lib/xdg.sh"; [ -r "$lib" ] && . "$lib" || { tmux set-option -g'
+PFLC+=" @cockpit_poll_err 'the poller cannot read scripts/lib/xdg.sh in TMUX_COCKPIT_DIR'; exit 0; };"
+PFLC+=" tui_log || { tmux set-option -g @cockpit_poll_err 'no state folder for the poller to log in';"
+PFLC+=' exit 0; }; export COCKPIT_LOG="$REPLY"'
 pf_relay() {                  # <board> [env...]: a relayed agent_completed through that board's hook
     local b=$1; shift
     printf '%s\n' "$PFREL" | env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PFS,0,0" \
@@ -40858,7 +40981,7 @@ pf_relay() {                  # <board> [env...]: a relayed agent_completed thro
 : > "$PFLOG"
 pf_relay "$PFB" COCKPIT_TUI_BIN="$PFB" PATH="$PF/mv:$PATH" 2>/dev/null
 is "#2112: a start after a new board moved over the running one spawns the plugin's path" "yes|1" \
-   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFB'; exec '$PFB' poll" \
+   "$([ -e "$PF/moved" ] && echo yes)|$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFB'; $PFLC; exec '$PFB' poll" \
        "$PFLOG")"
 # ...and with COCKPIT_TUI_BIN empty the start has no board to run: the hook verb fails with why,
 # which hook_run says on the client, and starts nothing.
@@ -41006,8 +41129,8 @@ printf '%s\n' "$PFREL" | env -u COCKPIT_TUI_BIN -u COCKPIT_NO_AUTOSTART -u CLAUD
     >/dev/null 2>&1
 PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
-   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
-unset -f pf_fail pf99 pf_relay pf_said pf_rs; unset PFB PFP PFKE PFREL PFABI PFD pfrc PFRS PFK2 PFK3 PFK4
+   "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; $PFLC; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
+unset -f pf_fail pf99 pf_relay pf_said pf_rs; unset PFB PFP PFKE PFREL PFABI PFD pfrc PFRS PFK2 PFK3 PFK4 PFLC
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
 fi
@@ -41032,6 +41155,8 @@ ep_tm set -g @cockpit_agents_glob '|claude|'
 ep_tm set -g @cockpit_bg_poll 1
 ep_tm set-environment -g PATH "$AVBIN:$PATH"
 ep_tm set-environment -g CLAUDE_CONFIG_DIR "$EPD/S"
+# The start's job reads lib/xdg.sh from the plugin's folder, the copy here (#2544).
+ep_tm set-environment -g TMUX_COCKPIT_DIR "$EPP"
 EPN=$(ep_tm list-panes -t t -F '#{pane_id}')
 EPSP=$(ep_tm display -p '#{pid}')
 # [<config dir>]: a relayed agent_needs_input from the pane, by the copy. Its path holds =, so
@@ -41104,7 +41229,7 @@ for rdbad in "newline:"$'\n' "ESC:"$'\e'; do
     fresh_server -L "$RDS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$RD" 'exec -a claude bash'
     rd_tm set -g @cockpit_agents_glob '|claude|' \; set -g @cockpit_bg_poll 1 \; \
         set-environment -g PATH "$RD/bin:$AVBIN:$PATH" \; \
-        set-environment -g CLAUDE_CONFIG_DIR "$RD/S"
+        set-environment -g CLAUDE_CONFIG_DIR "$RD/S" \; set-environment -g TMUX_COCKPIT_DIR "$DIR"
     RDP=$(rd_tm list-panes -t t -F '#{pane_id}'); : > "$RDLOG"
     # A relayed agent_completed: the view part, and no state of its own on the pane.
     printf '{"notification_type":"agent_completed"}' \
