@@ -26,7 +26,19 @@ SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE
 # A popup closes as tm exits, and takes its lines with it: there, a failure waits for a key, as
 # tmux-branch's does.
 popup_pause() { [ -z "${TM_POPUP:-}" ] || { printf '\n[any key]' >&2; read -rsn1; }; }
-die() { printf '%s\n' "$*" >&2; popup_pause; exit 1; }
+# SAY_TO, the client tm runs for, whose status line its refusals reach through client_say: the
+# popup's, TM_CLIENT, set below once the libs load, or the binding's, which popup() sets from its
+# first argument. Empty when tm runs for no client, as from a shell, and before the libs load:
+# its lines then go to stderr alone (#2552).
+SAY_TO=''
+# TEXT on SAY_TO's status line, where the person sees it: a popup closes and takes its stderr
+# with it, and tm --popup's binding is run-shell with no -E, which sends a job's stderr to
+# /dev/null (tmux 3.8 job.c job_run, cmd-run-shell.c cmd_run_shell_exec) (#2547). Nothing when
+# SAY_TO is empty.
+client_say() {  # client_say TEXT
+  [ -z "$SAY_TO" ] || dmsg -c "$SAY_TO" "$1" 2>/dev/null
+}
+die() { printf '%s\n' "$*" >&2; client_say "$*"; popup_pause; exit 1; }
 command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 
 # tmux for a call that can start the server, with none of one Claude session's variables
@@ -59,6 +71,9 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 . "$tm_d/lib/claudeenv.sh" || die "cockpit: tm could not load lib/claudeenv.sh"
 # shellcheck source=lib/pane.sh
 . "$tm_d/lib/pane.sh" || die "cockpit: tm could not load lib/pane.sh"
+
+# The popup's client, as popup() hands it on with -e (#2552).
+SAY_TO=${TM_CLIENT:-}
 
 # \037 between fields: tab is IFS whitespace and a run of empty fields would
 # collapse.
@@ -361,12 +376,12 @@ enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is t
   if [ -n "${2:-}" ]; then
     tmux set-option -g @cockpit_attach_line "${2//#/##}"
     say=(';' display-message)
-    [ -z "${TM_CLIENT:-}" ] || say+=(-c "$TM_CLIENT")
+    [ -z "$SAY_TO" ] || say+=(-c "$SAY_TO")
     say+=(-d 0 '#{@cockpit_attach_line}' ';' set-option -gu @cockpit_attach_line)
   fi
   if in_client; then
     # -c: the client that pressed prefix+s, not another device on the same session.
-    tmux switch-client ${TM_CLIENT:+-c "$TM_CLIENT"} -t "$1" "${say[@]}"
+    tmux switch-client ${SAY_TO:+-c "$SAY_TO"} -t "$1" "${say[@]}"
   else
     # -d: detach stale clients, which a --no-reap host never removes (#145).
     tmux attach-session -d -t "$1" "${say[@]}"
@@ -464,7 +479,8 @@ own() {
 # the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
-  local n nneed touch pw ph t=0 rows w h hmax
+  local n nneed touch pw ph t=0 rows w h hmax said
+  SAY_TO=$client
   num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
   [ -z "$pane" ] || is_pane "$pane" || die "cockpit: tm --popup takes a pane id, not '$pane'"
@@ -481,13 +497,13 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   # list takes the rows. 14 is the floor: the border takes 2 and the screen needs
   # 12 inside it, or it draws its "too short" card.
   if [ "$t" = 1 ]; then
-    w=$cw; ceiling w "$pw" "$cw" @cockpit_popup_width "$client"
-    h=$((rows + 5)); clamp h 14 "$ch"; ceiling h "$ph" "$ch" @cockpit_popup_height "$client"
+    w=$cw; ceiling w "$pw" "$cw" @cockpit_popup_width
+    h=$((rows + 5)); clamp h 14 "$ch"; ceiling h "$ph" "$ch" @cockpit_popup_height
   else
     w=$((cw * 70 / 100)); [ "$cw" -ge 160 ] || w=$((cw * 90 / 100))
     # The user's size options are ceilings, not sizes.
-    ceiling w "$pw" "$cw" @cockpit_popup_width "$client"
-    hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height "$client"
+    ceiling w "$pw" "$cw" @cockpit_popup_width
+    hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height
     h=$((rows + 5)); clamp h 14 "$hmax"
   fi
   # The four values go in with -e, outside the command: tmux puts each in the environment as
@@ -503,11 +519,20 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   # A client under 14 lines has no room for a popup and its border: a window of
   # the client's session has it all.
   if [ "$ch" -lt 14 ]; then
-    tmux new-window -t "$sid:" -n "$name" "${tenv[@]}" "$(shq_words "${words[@]}")"
+    # new-window returns once the window is there and prints nothing without -P, so a failure
+    # is its status, with tmux's words (#2552)
+    said=$(tmux new-window -t "$sid:" -n "$name" "${tenv[@]}" "$(shq_words "${words[@]}")" 2>&1) ||
+      die "cockpit: tmux opened no window: $said"
     return
   fi
-  tmux display-popup -c "$client" -t "$sid" -w "$w" -h "$h" -T "$title" "${tenv[@]}" \
-    -E "$(popup_cmd "${words[@]}")"
+  # Words, not the exit status. display-popup waits until the popup closes (tmux 3.8
+  # cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
+  # popup_free_cb sets this client's retval to the popup command's status, so a picker the person
+  # cancels exits 1 here. tmux's own refusal is a line on stderr (cmdq_error), while a popup that
+  # ran prints nothing here: its command's output goes to the popup (#2552).
+  said=$(tmux display-popup -c "$client" -t "$sid" -w "$w" -h "$h" -T "$title" "${tenv[@]}" \
+    -E "$(popup_cmd "${words[@]}")" 2>&1)
+  [ -z "$said" ] || die "cockpit: tmux opened no popup: $said"
 }
 
 clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
@@ -517,7 +542,7 @@ clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
   printf -v "$1" '%d' "$_v"
 }
 
-ceiling() {  # ceiling VAR OPTION WHOLE NAME CLIENT -- OPTION, tmux's NAME, as N% of WHOLE or N cells
+ceiling() {  # ceiling VAR OPTION WHOLE NAME -- OPTION, tmux's NAME, as N% of WHOLE or N cells
   local c said
   # [0123456789], not [0-9]: bash 4 widens the range to ² and ١ in a UTF-8 locale (#842, #2547)
   case $2 in
@@ -525,7 +550,7 @@ ceiling() {  # ceiling VAR OPTION WHOLE NAME CLIENT -- OPTION, tmux's NAME, as N
     *[!0123456789%]*)
       said="cockpit: $4 is $2, not N or N%, so the popup keeps its own size"
       printf '%s\n' "$said" >&2
-      client_say "$5" "$said"
+      client_say "$said"
       return 0 ;;
     *%) c=$((${2%\%} * $3 / 100)) ;;
     *)  c=$2 ;;
@@ -533,17 +558,10 @@ ceiling() {  # ceiling VAR OPTION WHOLE NAME CLIENT -- OPTION, tmux's NAME, as N
   [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
 }
 
-# A line on CLIENT's status line, where the person sees it: a popup closes and takes its stderr
-# with it, and tm --popup's binding is run-shell with no -E, which sends a job's stderr to
-# /dev/null (tmux 3.8 job.c job_run, cmd-run-shell.c cmd_run_shell_exec) (#2547).
-client_say() {  # client_say CLIENT TEXT -- CLIENT empty: tmux's current client
-  dmsg ${1:+-c "$1"} "$2" 2>/dev/null
-}
-
 # Says why nothing happened: on stderr, and on the client's status line (client_say).
 refuse() {
   printf '✕ %s\n' "$*" >&2
-  [ -z "${TM_POPUP:-}" ] || client_say "${TM_CLIENT:-}" "cockpit: ✕ $*"
+  client_say "cockpit: ✕ $*"
   return 1
 }
 
