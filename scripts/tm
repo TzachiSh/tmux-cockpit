@@ -481,13 +481,13 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   # list takes the rows. 14 is the floor: the border takes 2 and the screen needs
   # 12 inside it, or it draws its "too short" card.
   if [ "$t" = 1 ]; then
-    w=$cw; ceiling w "$pw" "$cw"
-    h=$((rows + 5)); clamp h 14 "$ch"; ceiling h "$ph" "$ch"
+    w=$cw; ceiling w "$pw" "$cw" @cockpit_popup_width
+    h=$((rows + 5)); clamp h 14 "$ch"; ceiling h "$ph" "$ch" @cockpit_popup_height
   else
     w=$((cw * 70 / 100)); [ "$cw" -ge 160 ] || w=$((cw * 90 / 100))
     # The user's size options are ceilings, not sizes.
-    ceiling w "$pw" "$cw"
-    hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch"
+    ceiling w "$pw" "$cw" @cockpit_popup_width
+    hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height
     h=$((rows + 5)); clamp h 14 "$hmax"
   fi
   # The four values go in with -e, outside the command: tmux puts each in the environment as
@@ -517,10 +517,14 @@ clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
   printf -v "$1" '%d' "$_v"
 }
 
-ceiling() {  # ceiling VAR OPTION WHOLE -- OPTION as N% of WHOLE or N cells
+ceiling() {  # ceiling VAR OPTION WHOLE NAME -- OPTION, tmux's NAME, as N% of WHOLE or N cells
   local c
+  # [0123456789], not [0-9]: bash 4 widens the range to ² and ١ in a UTF-8 locale (#842, #2547)
   case $2 in
-    *[!0-9%]*|'') return 0 ;;
+    '') return 0 ;;
+    *[!0123456789%]*)
+      printf 'cockpit: %s is %s, not N or N%%, so the popup keeps its own size\n' "$4" "$2" >&2
+      return 0 ;;
     *%) c=$((${2%\%} * $3 / 100)) ;;
     *)  c=$2 ;;
   esac
@@ -540,7 +544,7 @@ refuse() {
 # with a reused id could have landed between the print and now.
 confirm() {  # confirm ID EXPECTED -- prints the live name; fails with a note
   local live
-  [[ $1 =~ ^\$[0-9]+$ ]] || { refuse "the picker named '$1', which is not a session id; nothing changed"; return 1; }
+  is_sid "$1" || { refuse "the picker named '$1', which is not a session id; nothing changed"; return 1; }
   live=$(name_tmux display-message -p -t "$1" '#{session_name}' 2>/dev/null)
   [ -n "$live" ] || { refuse "session $1 is gone; nothing changed"; return 1; }
   [ "$live" = "$2" ] || { refuse "session $1 is now called '$live', not '$2'; nothing changed"; return 1; }
@@ -567,7 +571,7 @@ pick() {
     own
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
-    [[ ${TM_SID:-} =~ ^\$[0-9]+$ ]] && a+=(--current "$TM_SID")
+    is_sid "${TM_SID:-}" && a+=(--current "$TM_SID")
     # A subshell sets the variables and execs the binary by its path: as env's command, a path
     # holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293). The picker reads
     # tmux only and starts no Claude Code process, so it leaves one Claude session's variables as
