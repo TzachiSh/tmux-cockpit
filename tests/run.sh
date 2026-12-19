@@ -26941,6 +26941,16 @@ $(tkc_run "$tkcd/c3" 2 "export CLAUDE_CODE_OAUTH_TOKEN=$TKCTOK")
 $(tkc_run "$tkcd/c3" 2 '
 ')
 $([ -e "$tkcd/c3" ] && echo folder made || echo no folder)"
+# An Anthropic API key and a claude.ai browser session key pasted for a setup-token: each its own
+# refusal, the whole of stdout and stderr, so no byte of the key shows, and nothing written.
+is "accounts token refuses a piped API key as an API key and shows none of it (#1817)" \
+    "$tkcn is an API key, not a setup-token|rc=1|no folder" \
+    "$(tkc_run "$tkcd/c8" 2 'sk-ant-api03-zzSECRETapi0123456789_-abc
+')|$([ -e "$tkcd/c8" ] && echo folder made || echo no folder)"
+is "accounts token refuses a piped browser session key as one and shows none of it (#1817)" \
+    "$tkcn is a claude.ai browser session key, not a setup-token|rc=1|no folder" \
+    "$(tkc_run "$tkcd/c9" 2 'sk-ant-sid01-zzSECRETsid0123456789_-abc
+')|$([ -e "$tkcd/c9" ] && echo folder made || echo no folder)"
 is "accounts token refuses a name that is not an account (#1817)" \
     'cockpit-tui: accounts: "9" is not an account|rc=1|no folder' \
     "$(tkc_run "$tkcd/c4" 9 "$TKCTOK")|$([ -e "$tkcd/c4" ] && echo folder made || echo no folder)"
