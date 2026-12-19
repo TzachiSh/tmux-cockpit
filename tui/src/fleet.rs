@@ -117,17 +117,13 @@ fn usage() -> i32 {
 /// for a missing or malformed id. `workdir --set <dir> %N` makes `<dir>` the pane's folder set
 /// by hand ([`workdir_set`], #2118).
 pub fn workdir_main(args: &[String]) -> i32 {
-    let ok = |p: &String| {
-        p.strip_prefix('%')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
     let (source, args) = match args {
-        [flag, dir, pane] if flag == "--set" && ok(pane) => return workdir_set(dir, pane),
+        [flag, dir, pane] if flag == "--set" && crate::board::is_pane_id(pane) => return workdir_set(dir, pane),
         [flag, rest @ ..] if flag == "--source" => (true, rest),
         _ => (false, args),
     };
     let [pane] = args else { return usage() };
-    if !ok(pane) {
+    if !crate::board::is_pane_id(pane) {
         return usage();
     }
     match crate::data::workdir(pane) {
@@ -211,7 +207,7 @@ fn label_usage() -> i32 {
 /// and 2 for a missing or malformed id, or a second argument.
 pub fn label_main(args: &[String]) -> i32 {
     let [pane] = args else { return label_usage() };
-    if !crate::panel::is_pane(pane) {
+    if !crate::board::is_pane_id(pane) {
         return label_usage();
     }
     match crate::data::label_of(pane) {
@@ -252,12 +248,12 @@ pub fn accounts_main(args: &[String]) -> i32 {
         [] => accounts_list(),
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(),
-        ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
-        ["switch", pane] if crate::panel::is_pane(pane) => accounts_switch(pane, &stderr_note).map(|m| stderr_note(&m.said)),
-        ["auto", pane] if crate::panel::is_pane(pane) => auto_logged(pane, false),
-        ["auto", pane, "limit"] if crate::panel::is_pane(pane) => auto_logged(pane, true),
+        ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane),
+        ["switch", pane] if crate::board::is_pane_id(pane) => accounts_switch(pane, &stderr_note).map(|m| stderr_note(&m.said)),
+        ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false),
+        ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true),
         ["auto-all", name] => auto_all_logged(name),
-        ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
+        ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane),
         ["login", dir] => return accounts_login(dir, None),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark)),
         ["token", name] => accounts_token::capture(name),

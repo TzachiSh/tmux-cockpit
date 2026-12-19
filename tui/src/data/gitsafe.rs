@@ -110,8 +110,8 @@ pub(crate) enum Head {
 
 /// Whether a repo has a commit yet, the one reading of it (#2277). `run` runs git
 /// in the repo with the args it is given and hands back its exit code and stdout,
-/// as [`run_raw`] does, or `None` past the caller's budget; `None` back is that
-/// timeout. With -q, git v2.53.0 exits 1 for a HEAD that does not resolve:
+/// as [`run_raw`] does, or why it has none (past the caller's budget, say), which comes
+/// back as it is. With -q, git v2.53.0 exits 1 for a HEAD that does not resolve:
 /// builtin/rev-parse.c:1150-1162 calls die_no_single_rev(quiet), which exits 1
 /// when quiet (:580-586), while die() exits 128 (usage.c:82-87). Checked with git
 /// 2.53.0: an unborn repo gives 1.
@@ -122,11 +122,11 @@ pub(crate) enum Head {
 /// per scan.
 /// capture's `git status --branch` header "No commits yet on X" is only shown as
 /// "X (no commits yet)", and decides nothing.
-pub(crate) fn head(run: impl FnOnce(&[&str]) -> Option<(Option<i32>, Vec<u8>)>) -> Option<Head> {
+pub(crate) fn head<E>(run: impl FnOnce(&[&str]) -> Result<(Option<i32>, Vec<u8>), E>) -> Result<Head, E> {
     let (code, out) = run(&["rev-parse", "--verify", "-q", "HEAD"])?;
     let out = String::from_utf8_lossy(&out);
     let sha = out.trim();
-    Some(match code {
+    Ok(match code {
         Some(0) if is_sha(sha) => Head::Commit(sha.to_string()),
         Some(1) => Head::Unborn,
         _ => Head::Failed,
@@ -175,9 +175,16 @@ pub(crate) const PROBE_WAIT: Duration = Duration::from_secs(2);
 /// fleet's longest life of a dir's facts (`GIT_TTL_MAX`, data.rs).
 pub const SCAN_WAIT: Duration = Duration::from_secs(20);
 
-/// A git that ran past its deadline ([`run_by`]) and was killed with its group.
+/// Why [`run_by`] has no exit to give.
 #[derive(Debug, PartialEq)]
-pub struct TimedOut;
+pub enum NotRun {
+    /// git ran past its deadline and was killed with its group (#2367).
+    Late,
+    /// The wait for git's exit failed, in [`unwaited`]'s words (#2459).
+    ///
+    /// [`unwaited`]: crate::panel::capture::unwaited
+    WaitFailed(String),
+}
 
 /// The words every reader says a git past its limit in (#2367): the board's diff count, the
 /// info screen and `msg who`.
@@ -187,7 +194,8 @@ pub(crate) fn timed_out(wait: Duration) -> String {
 
 /// [`run_raw`] under a deadline (#2367): started by [`bounded`] in a process group of its
 /// own, and killed with that group past `end` ([`ended`]). Its exit code and stdout as
-/// [`run_raw`] gives them, a git that never started being `(None, [])`.
+/// [`run_raw`] gives them, a git that never started being `(None, [])`. A git whose wait
+/// failed is [`NotRun::WaitFailed`], never a timeout (#2459).
 ///
 /// [`bounded`]: crate::panel::capture::bounded
 /// [`ended`]: crate::panel::capture::ended
@@ -197,14 +205,15 @@ pub(crate) fn run_by<S: AsRef<OsStr>>(
     index: Option<&Path>,
     args: &[S],
     end: Instant,
-) -> Result<(Option<i32>, Vec<u8>), TimedOut> {
-    use crate::panel::capture::{ErrOut, bounded, ended};
+) -> Result<(Option<i32>, Vec<u8>), NotRun> {
+    use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
     let Ok(g) = bounded(command(dir, extra, index, args), ErrOut::Null) else {
         return Ok((None, vec![]));
     };
     match ended(g, end) {
-        Some((st, out, _)) => Ok((st.code(), out)),
-        None => Err(TimedOut),
+        Ok((st, out, _)) => Ok((st.code(), out)),
+        Err(Unended::Late) => Err(NotRun::Late),
+        Err(Unended::WaitFailed(e)) => Err(NotRun::WaitFailed(unwaited("git", &e))),
     }
 }
 
@@ -222,13 +231,17 @@ pub(crate) fn git_said(dir: &str, args: &[&str]) -> Said {
 
 /// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
 /// git's words. It runs as [`run_by`] does, and a git past `wait` is killed with its group
-/// and said in [`timed_out`]'s words (#2367).
+/// and said in [`timed_out`]'s words (#2367), and one whose wait failed in [`unwaited`]'s (#2459).
+///
+/// [`unwaited`]: crate::panel::capture::unwaited
 fn said(mut c: Command, wait: Duration) -> Said {
-    use crate::panel::capture::{ErrOut, bounded, ended};
+    use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
     c.env("LC_ALL", "C");
     let g = bounded(c, ErrOut::Piped).map_err(|e| (None, e.to_string()))?;
-    let Some((st, out, err)) = ended(g, Instant::now() + wait) else {
-        return Err((None, timed_out(wait)));
+    let (st, out, err) = match ended(g, Instant::now() + wait) {
+        Ok(ran) => ran,
+        Err(Unended::Late) => return Err((None, timed_out(wait))),
+        Err(Unended::WaitFailed(e)) => return Err((None, unwaited("git", &e))),
     };
     let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
     if st.success() {
@@ -603,11 +616,16 @@ pub enum NoStat {
     Failed,
     /// its git ran past [`SCAN_WAIT`] and was killed (#2367).
     TimedOut,
+    /// the wait for its git failed, in these words (#2459).
+    WaitFailed(String),
 }
 
-impl From<TimedOut> for NoStat {
-    fn from(_: TimedOut) -> NoStat {
-        NoStat::TimedOut
+impl From<NotRun> for NoStat {
+    fn from(e: NotRun) -> NoStat {
+        match e {
+            NotRun::Late => NoStat::TimedOut,
+            NotRun::WaitFailed(why) => NoStat::WaitFailed(why),
+        }
     }
 }
 
@@ -697,11 +715,10 @@ pub fn tree_stat_with(
         .filter(|p| std::fs::metadata(Path::new(root).join(OsStr::from_bytes(p))).is_ok_and(|m| m.is_file() && m.len() > BIGCAP))
         .collect();
     // a HEAD git failed to read is no unborn tree: no count, as a failed diff (#2277)
-    let unborn = match head(|a| run_by(root, &[], None, a, end).ok()) {
-        Some(Head::Commit(_)) => false,
-        Some(Head::Unborn) => true,
-        Some(Head::Failed) => return Err(NoStat::Failed),
-        None => return Err(NoStat::TimedOut),
+    let unborn = match head(|a| run_by(root, &[], None, a, end))? {
+        Head::Commit(_) => false,
+        Head::Unborn => true,
+        Head::Failed => return Err(NoStat::Failed),
     };
     let scratch = Scratch::new().ok_or(NoStat::Failed)?;
     let idx = scratch.dir.join("index");
@@ -965,7 +982,8 @@ pub fn git_flags(args: &[String]) -> i32 {
 
 /// `cockpit-tui diffstat <root>`: `<add>\t<del>\t<new>\t<pm>`, against HEAD.
 /// The git dir comes off `<root>/.git` itself (a dir, or a `gitdir:` file): no fork.
-/// Exit 1 when git fails, 3 with one line on stderr when its git ran past [`SCAN_WAIT`].
+/// Exit 1 when git fails, with one line on stderr when the wait for it failed (#2459), and 3
+/// with one line on stderr when its git ran past [`SCAN_WAIT`].
 pub fn diffstat(args: &[String]) -> i32 {
     let root = match args {
         [r] => r,
@@ -992,6 +1010,10 @@ pub fn diffstat(args: &[String]) -> i32 {
             0
         }
         Err(NoStat::Failed) => 1,
+        Err(NoStat::WaitFailed(why)) => {
+            crate::out::err_line(format_args!("cockpit-tui: diffstat: {why}"));
+            1
+        }
         Err(NoStat::TimedOut) => {
             crate::out::err_line(format_args!("cockpit-tui: diffstat: {}", timed_out(SCAN_WAIT)));
             3
