@@ -41,7 +41,9 @@ git() {
             # path), so it is read. The loop reads to the end, the rc record too, also past a
             # refused name.
             if [ -z "$dir" ] || [ -d "$dir" ]; then
-                if [ "${_git_dir-}" != "$dir" ]; then
+                # The cache key is set or not, apart from its value: an empty -C matches an
+                # unset key read as "", which skipped the read and its flags (#2538).
+                if [ -z "${_git_dir+set}" ] || [ "$_git_dir" != "$dir" ]; then
                     _git_dir=$dir _git_drv=() _git_bad='' _git_rc=''
                     local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
                     while IFS= read -r -d '' k; do
@@ -63,7 +65,7 @@ git() {
                 case $_git_rc in
                     0|1) ;;
                     *)
-                        _git_dir=   # read again next time
+                        unset _git_dir   # read again next time, -C "" too
                         echo "git.sh: refusing: git config could not read the filter drivers (rc ${_git_rc:-none})" >&2
                         return 1 ;;
                 esac
