@@ -17943,6 +17943,29 @@ done
 is "#2112: a queue arm that stops before its rename is refused: exit 1, no option left, no cockpit buffer" \
     "RC=1||" "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+# #2112: a check tmux fails cannot tell what the arms did. A tmux on PATH fails the check's call,
+# after the busy pane's queue arm ran: --deliver refuses as one that cannot check, exit 1, and
+# leaves the queued review's option and buffer as they are.
+cat > "$RDF/tmux" <<RDFEOF
+#!/bin/sh
+case "\$*" in *list-buffers*) exit 1 ;; esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RDFEOF
+chmod +x "$RDF/tmux"
+printf '## src.go:1 (+)\n> foo\nCHECK-FAILS fix\n\n' > "$RDSTORE"
+rdf_n=$(npcap | grep -c 'RC=[0-9-]')
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+for i in $(seq 1 "$POLLS"); do
+    [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
+    sleep 0.1
+done
+is "#2112: a check tmux fails is refused as one that cannot check, the queued option and buffer kept" \
+    "RC=1|cockpit-review-${AP#%}|cockpit-review-${AP#%}" \
+    "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
+        "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+"$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review_queued \; \
+    delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
 rm -rf -- "$RDF"; unset RDF rdf_n
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @panestate >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review >/dev/null 2>&1
@@ -20178,11 +20201,11 @@ case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "
 exec $(printf '%q' "$SHIM/tmux") "\$@"
 RHLEOF
 chmod +x "$RHL/tmux"
-rh_lost() {                   # <option> -> <stdout>|<option after>|<lines saying it lost, naming it>
+rh_lost() {                   # <option> [scripts dir] -> <stdout>|<option after>|<lines saying it lost, naming it>
     : > "$RHL/said"
     "$TMUX_REAL" -L "$RH" set-option -p -t "$RHAP" @cockpit_review_queued "$1" >/dev/null 2>&1
     TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
-        "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+        "${2:-$DIR/scripts}/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
     printf '%s|%s|%s' "$(cat "$RHSTATE/out")" \
         "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)" \
         "$(grep -cF "tmux-cockpit: review-gate: the review queued for " "$RHL/said" | tr -d ' ')$(
@@ -20194,6 +20217,34 @@ printf 'OTHER PANE\n' | "$TMUX_REAL" -L "$RH" load-buffer -b cockpit-review-9999
 is "#2112: an option naming another pane's buffer is said lost, and that buffer is neither handed over nor deleted" \
     "||11|OTHER PANE" "$(rh_lost cockpit-review-999999)|$("$TMUX_REAL" -L "$RH" show-buffer -b cockpit-review-999999 2>&1)"
 "$TMUX_REAL" -L "$RH" delete-buffer -b cockpit-review-999999 >/dev/null 2>&1
+# #2112: with no lib/label.sh the loss is still said, the pane named by its id and the line saying
+# why. A copy of scripts/ whose label.sh returns 1 stands for one that cannot load.
+RHC2=$(mktmpd); cp -r "$DIR"/scripts/. "$RHC2/"; printf 'return 1\n' > "$RHC2/lib/label.sh"
+rh_lost "cockpit-review-${RHAP#%}" "$RHC2" > /dev/null
+is "#2112: with no lib/label.sh the drain still says the review lost, naming the pane by its id" "1" \
+    "$(grep -cF "the review queued for $RHAP (lib/label.sh cannot load) is lost" "$RHL/said")"
+rm -rf -- "$RHC2"; unset RHC2
+# #2112: the drain's unset, read and delete are one tmux call, so a delivery's queue arm cannot land
+# between them. A tmux on PATH queues a newer review, its buffer and its option, just before any
+# call that reads the buffer. Split into calls, the drain handed the newer review over, deleted it,
+# and left its option set, which the next Stop read as lost. As one call, the newer review lands
+# before the unset: it is handed over, and neither its option nor its buffer is left.
+cat > "$RHL/tmux" <<RHLEOF
+#!/bin/sh
+case "\$*" in
+    *show-buffer*) printf 'INTERLEAVED' | $(printf '%q' "$SHIM/tmux") load-buffer -b $(printf '%q' "cockpit-review-${RHAP#%}") - \; \
+        set-option -p -t $(printf '%q' "$RHAP") @cockpit_review_queued $(printf '%q' "cockpit-review-${RHAP#%}") ;;
+esac
+exec $(printf '%q' "$SHIM/tmux") "\$@"
+RHLEOF
+chmod +x "$RHL/tmux"
+rh_queue
+TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
+    "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+is "#2112: a review queued while the drain runs is handed over, with no option or buffer left behind" \
+    "1||" "$(grep -c INTERLEAVED "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
+        "$TMUX_REAL" -L "$RH" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
+"$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
 rm -rf -- "$RHL"; unset RHL; unset -f rh_lost
 
 # A rewake Stop (stop_hook_active) still drains: the cap only ends a chain.

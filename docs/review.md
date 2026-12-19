@@ -310,7 +310,8 @@ and leaves the buffer.
 
 Delivery can still be **refused**: the target is not an agent pane, or is not a
 pane id at all, or tmux neither pasted nor queued it, as when the queue stops
-before the review is in place. A busy one is not a refusal, it is the queue
+before the review is in place, or tmux does not answer whether it did, which
+leaves a queued review in place. A busy one is not a refusal, it is the queue
 above. A refusal
 keeps the batch: the comment store is left on disk, and the message names it
 along with the `--deliver <pane> <store>` that re-sends it, spelled with the

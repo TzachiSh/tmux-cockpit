@@ -203,18 +203,28 @@ deliver() {
         "#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}" \
         "$paste_arm" "$queue_arm"
 
+    # What the arms left, read in one tmux call so the buffers and the option are one moment's:
+    # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails refuses as
+    # one that cannot tell, and leaves the buffers and the option as they are: the review may be
+    # queued.
+    local seen opt failed='' b
+    if ! seen=$(tmux list-buffers -F 'b:#{buffer_name}' \; \
+        display-message -p -t "$pane" 'o:#{@cockpit_review_queued}' 2>/dev/null); then
+        dmsg "cockpit: tmux did not answer whether it pasted or queued the review for $where, so it cannot be checked, refusing to deliver$(
+            keep_hint "$pane" "$store")" 2>/dev/null
+        return 1
+    fi
+    opt=$(printf '%s\n' "$seen" | sed -n 's/^o://p')
     # A staged buffer left over: tmux ran neither arm, or an arm stopped at a failing command.
+    for b in "$bufname" ${qbuf:+"$qbuf"}; do
+        printf '%s\n' "$seen" | grep -qxF "b:$b" || continue
+        tmux delete-buffer -b "$b" 2>/dev/null
+        failed=1
+    done
     # An option that names the pane's buffer with no such buffer: the queue arm set it and stopped
     # before the rename, so nothing is queued under it, and it goes, as no Stop may read it as a
     # lost review. Either way the delivery says so and keeps the store.
-    local left failed=''
-    left=$(tmux list-buffers -F '#{buffer_name}' 2>/dev/null | grep -xF -e "$bufname" -e "${qbuf:-$bufname}")
-    if [ -n "$left" ]; then
-        printf '%s\n' "$left" | while IFS= read -r b; do tmux delete-buffer -b "$b" 2>/dev/null; done
-        failed=1
-    fi
-    if [ "$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)" = "$queued" ] &&
-        ! tmux list-buffers -F '#{buffer_name}' 2>/dev/null | grep -qxF "$queued"; then
+    if [ "$opt" = "$queued" ] && ! printf '%s\n' "$seen" | grep -qxF "b:$queued"; then
         tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
         failed=1
     fi
@@ -223,10 +233,10 @@ deliver() {
             keep_hint "$pane" "$store")" 2>/dev/null
         return 1
     fi
-    # Which arm ran, told by the option the queue arm set and the paste arm unset (#1102:
-    # the notice is no longer a format inside the arms, so it is shown here).
-    if [ "$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)" = "$queued" ]; then
-        dmsg -d 0 "$notice_queue" 2>/dev/null
+    # Which arm ran, told by the option the queue arm set and the paste arm unset, in the read above
+    # (#1102: the notice is no longer a format inside the arms, so it is shown here).
+    if [ "$opt" = "$queued" ]; then dmsg -d 0 "$notice_queue" 2>/dev/null
     else dmsg -d 0 "$notice_paste" 2>/dev/null; fi
     return 0
+
 }

@@ -164,24 +164,31 @@ queued=$(tmux show-option -pqv -t "$pane" @cockpit_review_queued 2>/dev/null)
 review=""
 if [ -n "$queued" ]; then
     # Disarm before speaking: re-emitting on the Stop this caused is a rewake loop
-    # (codex-plugin-cc#248). A crash past here loses one review, never repeats one.
-    tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
-    if [ "$queued" = "cockpit-review-${pane#%}" ] && review=$(tmux show-buffer -b "$queued" 2>/dev/null)
-    then
-        tmux delete-buffer -b "$queued" 2>/dev/null
+    # (codex-plugin-cc#248). A crash past here loses one review, never repeats one. The unset, the
+    # read and the delete are one command list, so no other client's command, as a delivery's queue
+    # arm, lands between them: tmux runs a list's commands in order, and a command that fails ends
+    # the list (tmux(1), COMMAND PARSING AND EXECUTION). A buffer gone stops it after the unset.
+    if [ "$queued" = "cockpit-review-${pane#%}" ]; then
+        review=$(tmux set-option -pu -t "$pane" @cockpit_review_queued \; \
+            show-buffer -b "$queued" \; delete-buffer -b "$queued" 2>/dev/null) || review=""
     else
+        tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
+    fi
+    if [ -z "$review" ]; then
         # A buffer gone, as a delete-buffer or a server's restart leaves it, or a value that names
         # no buffer of the pane: the review is lost, said on the pane's client, named by its label.
-        # lib/fmt.sh holds hook_fault and lib/label.sh the label, loaded for this alone.
-        review=""
+        # lib/fmt.sh holds hook_fault and lib/label.sh the label, loaded for this alone. With no
+        # label.sh the pane is named by its id, and the line says why.
         # shellcheck source=lib/fmt.sh
         if . "${d%/*}/lib/fmt.sh" 2>/dev/null; then
             # shellcheck source=lib/label.sh
-            . "${d%/*}/lib/label.sh" 2>/dev/null &&
-                hook_fault "review-gate: the review queued for $(label_ask "$pane") is lost: tmux holds no buffer $queued for this pane"
+            if . "${d%/*}/lib/label.sh" 2>/dev/null; then who=$(label_ask "$pane")
+            else who="$pane (lib/label.sh cannot load)"; fi
+            hook_fault "review-gate: the review queued for $who is lost: tmux holds no buffer $queued for this pane"
         fi
     fi
 fi
+
 if [ -n "$review" ]; then
     # The sibling hook just wrote `done`, but additionalContext starts another turn: running, as a
     # request for the pane (#2112). Muted: stdout is the JSON channel from here on. stdin from
