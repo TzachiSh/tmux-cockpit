@@ -173,6 +173,13 @@ const DIR_OPT: &str = "@cockpit_poll_dir";
 
 /// Why the poller did not start, or what it left, in @cockpit_poll_err (docs/reference/states.md).
 const E_WAKE: &str = "no wake FIFO for the poller in the state folder";
+/// The start's job found no lib/xdg.sh to read in TMUX_COCKPIT_DIR, the plugin's folder that
+/// cockpit.tmux sets in the server's environment, so it has no rule for the poller's log and runs
+/// no poller ([`start_cmd`], #2544).
+const E_LIB: &str = "the poller cannot read scripts/lib/xdg.sh in TMUX_COCKPIT_DIR";
+/// The start's job found no state folder for the poller's log, as lib/xdg.sh's tui_log says
+/// NO_STATE_HOME, and runs no poller ([`start_cmd`], #2544).
+const E_LOG: &str = "no state folder for the poller to log in";
 /// The wake's read of the tmux server's pid failed (#2364): tmux said why, or gave no answer in
 /// `TMUX_WAIT` (data.rs).
 const E_PID: &str = "tmux gave the poller no server pid";
@@ -185,8 +192,8 @@ const E_HELD: &str = "tmux did not give the poller @cockpit_poll_err";
 /// the poller ends ([`tick`]).
 const E_PANES: &str = "tmux gave the poller no panes";
 /// The texts that outlive their poller, which the next one takes back once its slot and wake are
-/// made ([`Poller::run`]).
-const OWN_ERRS: [&str; 5] = [E_WAKE, E_PID, E_CLAIM, E_HELD, E_PANES];
+/// made ([`Poller::run`]). The start's job writes E_LIB and E_LOG, and no poller runs then.
+const OWN_ERRS: [&str; 7] = [E_WAKE, E_PID, E_CLAIM, E_HELD, E_PANES, E_LIB, E_LOG];
 /// The read errors a tick takes on and takes back ([`tick`]).
 const E_CLAUDE: &str = "no claude on PATH";
 const E_FAIL: &str = "claude agents failed";
@@ -683,13 +690,27 @@ fn board() -> Result<String, String> {
 /// path may hold one (#1762). The export is written out, as POSIX leaves it unspecified whether an
 /// assignment before exec is exported. run-shell expands formats, so a # in the path or the dir is
 /// doubled ([`fesc`]).
+///
+/// COCKPIT_LOG is exported as the log lib/xdg.sh's tui_log names, the one rule for its path, read
+/// from TMUX_COCKPIT_DIR, which cockpit.tmux sets in the server's environment (#2544). The job runs
+/// with that environment, so a COCKPIT_LOG already there is the log by tui_log's own first arm.
+/// With no lib to read the job writes [`E_LIB`] to @cockpit_poll_err, and with no state folder
+/// [`E_LOG`], and runs no poller. It exits 0 then, as the poller does at a fault (#493). The lib
+/// is tested before it is sourced: a `.` that cannot open its file ends sh with 2.
 fn start_cmd(exe: &str, dir: Option<(&str, &str)>) -> String {
     let bin = format!("COCKPIT_TUI_BIN={}", sh_quote(exe));
     let poll = format!("{} poll", sh_quote(exe));
+    let refuse = |why: &str| format!("{{ tmux set-option -g @cockpit_poll_err {}; exit 0; }}", sh_quote(why));
+    let log = format!(
+        "lib=\"$TMUX_COCKPIT_DIR/scripts/lib/xdg.sh\"; [ -r \"$lib\" ] && . \"$lib\" || {}; tui_log || {}; \
+         export COCKPIT_LOG=\"$REPLY\"",
+        refuse(E_LIB),
+        refuse(E_LOG)
+    );
     let cmd = match dir {
-        None => format!("unset CLAUDE_CONFIG_DIR; export {bin}; exec {poll}"),
+        None => format!("unset CLAUDE_CONFIG_DIR; export {bin}; {log}; exec {poll}"),
         Some((d, key)) => format!(
-            "export {bin} CLAUDE_CONFIG_DIR={} COCKPIT_POLL_KEY={}; exec {poll}",
+            "export {bin} CLAUDE_CONFIG_DIR={} COCKPIT_POLL_KEY={}; {log}; exec {poll}",
             sh_quote(d),
             sh_quote(key)
         ),
@@ -811,8 +832,8 @@ impl Poller {
                 return;
             }
         }
-        // The slot and the wake are made: an E_CLAIM, E_WAKE, E_PID, E_HELD or E_PANES taken on
-        // goes, before the first tick's binds. The tick keeps none of them.
+        // The slot and the wake are made: an E_CLAIM, E_WAKE, E_PID, E_HELD, E_PANES, E_LIB or
+        // E_LOG taken on goes, before the first tick's binds. The tick keeps none of them.
         err("", own);
         let me = self.me.clone();
         while !stopped() {
@@ -1029,17 +1050,25 @@ mod tests {
 
     /// The path and the dir are one sh word each, a quote reopened, and each # is doubled for
     /// run-shell's format pass. An = in the path stays, as no env reads it. COCKPIT_TUI_BIN is
-    /// exported as the path, with a dir or none (#2422).
+    /// exported as the path, with a dir or none (#2422). COCKPIT_LOG is exported as lib/xdg.sh's
+    /// tui_log names it, and a lib or a state folder that is not there writes its text and exits
+    /// 0 (#2544).
     #[test]
     fn the_start_quotes_the_path_and_the_dir_for_sh_and_doubles_each_hash() {
+        let log = "lib=\"$TMUX_COCKPIT_DIR/scripts/lib/xdg.sh\"; [ -r \"$lib\" ] && . \"$lib\" || \
+                   { tmux set-option -g @cockpit_poll_err 'the poller cannot read scripts/lib/xdg.sh in TMUX_COCKPIT_DIR'; exit 0; }; \
+                   tui_log || { tmux set-option -g @cockpit_poll_err 'no state folder for the poller to log in'; exit 0; }; \
+                   export COCKPIT_LOG=\"$REPLY\"";
         assert_eq!(
             start_cmd("/a'b/#c=d/cockpit-tui", None),
-            "unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='/a'\\''b/##c=d/cockpit-tui'; \
-             exec '/a'\\''b/##c=d/cockpit-tui' poll"
+            format!(
+                "unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='/a'\\''b/##c=d/cockpit-tui'; {log}; \
+                 exec '/a'\\''b/##c=d/cockpit-tui' poll"
+            )
         );
         assert_eq!(
             start_cmd("/b", Some(("/c #1;", "7"))),
-            "export COCKPIT_TUI_BIN='/b' CLAUDE_CONFIG_DIR='/c ##1;' COCKPIT_POLL_KEY='7'; exec '/b' poll"
+            format!("export COCKPIT_TUI_BIN='/b' CLAUDE_CONFIG_DIR='/c ##1;' COCKPIT_POLL_KEY='7'; {log}; exec '/b' poll")
         );
     }
 

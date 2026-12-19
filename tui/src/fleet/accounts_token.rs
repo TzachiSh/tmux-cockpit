@@ -28,6 +28,11 @@ const PREFIXES: [&str; 2] = ["sk-ant-oat01-", "sk-ant-oat02-"];
 /// Why an input is refused. No refusal holds a byte of the input.
 const EMPTY: &str = "the input is empty";
 const NOT_ONE: &str = "the input is not one setup-token";
+const API_KEY: &str = "the input is an API key, not a setup-token";
+const SESSION_KEY: &str = "the input is a claude.ai browser session key, not a setup-token";
+/// Two keys pasted by mistake for a setup-token, by how they start, each with its own refusal in
+/// place of [`NOT_ONE`]: an Anthropic API key, and a claude.ai browser session key.
+const WRONG_KINDS: &[(&str, &str)] = &[("sk-ant-api", API_KEY), ("sk-ant-sid", SESSION_KEY)];
 const LONG: &str = "the input is longer than a setup-token can be";
 
 /// A character a token is made of after its prefix: ASCII letters, digits, `_` and `-`.
@@ -36,7 +41,8 @@ fn is_piece(c: char) -> bool {
 }
 
 /// The setup-token that `input` is, trimmed of the whitespace around it: one of `PREFIXES`,
-/// then one or more characters of `is_piece`. Each refusal is fixed words.
+/// then one or more characters of `is_piece`. Each refusal is fixed words: one of
+/// [`WRONG_KINDS`] for an input that starts as that key does, else [`NOT_ONE`].
 pub fn token_in(input: &[u8]) -> Result<String, &'static str> {
     let text = std::str::from_utf8(input).map_err(|_| NOT_ONE)?.trim();
     if text.is_empty() {
@@ -44,7 +50,10 @@ pub fn token_in(input: &[u8]) -> Result<String, &'static str> {
     }
     match PREFIXES.iter().find_map(|p| text.strip_prefix(p)) {
         Some(body) if !body.is_empty() && body.chars().all(is_piece) => Ok(text.to_string()),
-        _ => Err(NOT_ONE),
+        _ => Err(WRONG_KINDS
+            .iter()
+            .find(|(start, _)| text.starts_with(start))
+            .map_or(NOT_ONE, |&(_, why)| why)),
     }
 }
 
@@ -222,8 +231,8 @@ pub fn place(path: &Path, token: &str) -> Result<(), String> {
 pub(crate) enum NotKept {
     /// The input was empty, Enter alone.
     Empty,
-    /// The input was not one setup-token ([`token_in`]).
-    NotOne,
+    /// The input was not one setup-token, and [`token_in`]'s refusal of it.
+    NotOne(&'static str),
     /// The input could not be read, was too long, `go` said stop, or [`place`] refused, and why.
     Failed(String),
 }
@@ -232,7 +241,7 @@ impl std::fmt::Display for NotKept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NotKept::Empty => f.write_str(EMPTY),
-            NotKept::NotOne => f.write_str(NOT_ONE),
+            NotKept::NotOne(why) => f.write_str(why),
             NotKept::Failed(why) => f.write_str(why),
         }
     }
@@ -250,7 +259,7 @@ pub(crate) fn keep(account: &str, path: &Path, go: impl Fn() -> bool) -> Result<
     let token = match token_in(&read) {
         Ok(t) => t,
         Err(EMPTY) => return Err(NotKept::Empty),
-        Err(_) => return Err(NotKept::NotOne),
+        Err(why) => return Err(NotKept::NotOne(why)),
     };
     place(path, &token).map_err(NotKept::Failed)?;
     Ok(token)
@@ -291,6 +300,41 @@ mod tests {
         uid: ME,
         ..FILE
     };
+
+    /// #1817: `input`'s refusal by [`token_in`], checked to hold no byte of the secret part.
+    fn refused_without(input: &str) -> &'static str {
+        let why = token_in(input.as_bytes()).unwrap_err();
+        assert!(!why.contains("zzSECRET"), "{why}");
+        why
+    }
+
+    #[test]
+    fn token_in_names_an_api_key() {
+        assert_eq!(refused_without("sk-ant-api03-zzSECRETzz"), API_KEY);
+        assert_eq!(refused_without("  sk-ant-api03-zzSECRETzz\n"), API_KEY);
+    }
+
+    #[test]
+    fn token_in_names_a_browser_session_key() {
+        assert_eq!(refused_without("sk-ant-sid01-zzSECRETzz"), SESSION_KEY);
+        assert_eq!(refused_without("\tsk-ant-sid01-zzSECRETzz \n"), SESSION_KEY);
+    }
+
+    /// Any other input that is no setup-token keeps the one refusal: another prefix, a key with
+    /// text before it, a cut prefix, and bytes that are not UTF-8.
+    #[test]
+    fn token_in_refuses_other_input_as_not_one() {
+        for input in [
+            "sk-ant-oat03-zzSECRETzz",
+            "key: sk-ant-api03-zzSECRETzz",
+            "export X=sk-ant-sid01-zzSECRETzz",
+            "zzSECRET",
+            "sk-ant-ap",
+        ] {
+            assert_eq!(refused_without(input), NOT_ONE, "{input}");
+        }
+        assert_eq!(token_in(b"sk-ant-api03-\xff"), Err(NOT_ONE));
+    }
 
     #[test]
     fn refusal_takes_a_private_file_in_a_private_folder() {
