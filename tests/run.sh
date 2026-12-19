@@ -74,6 +74,33 @@ SHIM=$(mktemp -d)
 # What the prelude itself makes: the suite's own server, its socket, $STATE and $SHIM. The
 # socket path is SOCKDIR's, spelled out: SOCKDIR is set later.
 SUITE_NB=                     # a folder outside TMPDIR for the tmux wrapper, when one is made
+# The run's tmux servers and the agent-state jobs they started, by HOME=$STATE/home in each
+# process's /proc environ: a tmux server (the real tmux's exe) or a command line that runs
+# scripts/agent-state. kill-server returns before its server is gone (#547), and while it goes
+# tmux runs the hooks of each session it closes: session-closed and pane-exited start a sweep
+# through run-shell -b. A sweep that reaches state_log after STATE is removed makes
+# $STATE/home/.local/state/tmux-cockpit again through tui_log's mkdir -p, a folder no cleanup
+# takes away. So STATE goes once none is left, polled at most 5 s. A pid read here is only read,
+# never signalled, and its environ is read again at each poll.
+suite_late() {
+    local i p x tx
+    tx=$(readlink -f -- "$(command -v "$TMUX_REAL")" 2>/dev/null)
+    for i in $(seq 1 50); do
+        x=
+        while IFS= read -r p; do
+            p=${p#/proc/}; p=${p%/environ}
+            [ "$p" != "$$" ] || continue
+            case "$(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline")" in
+                */agent-state*) x=$p; break ;;
+            esac
+            if [ -n "$tx" ] && [ "$(readlink "/proc/$p/exe" 2>/dev/null)" = "$tx" ]; then
+                x=$p; break
+            fi
+        done < <(grep -lzxF -- "HOME=$STATE/home" /proc/[0-9]*/environ 2>/dev/null)
+        [ -n "$x" ] || return 0
+        [ "$i" = 50 ] || sleep 0.1
+    done
+}
 suite_clean() {
     trap '' HUP INT TERM          # nothing ends the cleanup once it runs (#1107)
     # With no socket folder there is no server of the suite's: the one run that has none is
@@ -83,6 +110,7 @@ suite_clean() {
         "$TMUX_REAL" -L "$SUITE_SOCK" kill-server >/dev/null 2>&1
         rm -f "$TMUX_TMPDIR/tmux-$(id -u)/$SUITE_SOCK"
     fi
+    suite_late
     rm -rf -- "$STATE" "$SHIM" ${SUITE_NB:+"$SUITE_NB"}
     [ -z "$SUITE_TT" ] || suite_tt_end
 }
@@ -13523,6 +13551,34 @@ case "$bsrc|$bsout" in
     "1|cockpit-tui state sweep: tmux refused a call: list-sessions: "*"sessions refused"*) ok "#2112: a session list tmux refuses is named, and the sweep exits 1" ;;
     *) bad "#2112: a session list tmux refuses is named, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: list-sessions: ...sessions refused" "$bsrc|$bsout" ;;
 esac
+# A sweep runs cockpit-tui state with state_log's log, tui_log's tui.log in the state folder: tmux
+# runs it through run-shell, whose job gets the server's environment alone, with no COCKPIT_LOG
+# in it. A stand-in board writes its argv to the COCKPIT_LOG it got, and to argv beside it.
+BSL=$(mktmpd); mkdir "$BSL/bin"
+# shellcheck disable=SC2016 # the stand-ins' own words, read when they run
+printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'printf "%s\n" "$*" >> "${0%/*}/argv"' \
+    '[ -z "${COCKPIT_LOG:-}" ] || printf "%s\n" "$*" >> "$COCKPIT_LOG"' 'exit 0' > "$BSL/board"
+# shellcheck disable=SC2016
+printf '%s\n' '#!/bin/sh' '[ "$1" = display-message ] && printf "%s\n" "$*" >> "${0%/*}/shown"' \
+    'exit 0' > "$BSL/bin/tmux"
+chmod +x "$BSL/board" "$BSL/bin/tmux"
+bsout=$(env -u COCKPIT_LOG HOME="$BSL" XDG_STATE_HOME="$BSL/st" TMUX="$SOCKDIR/$BS,0,0" \
+    COCKPIT_TUI_BIN="$BSL/board" "$DIR/scripts/agent-state" sweep 7 2>&1); bsrc=$?
+is "a sweep's board logs to tui.log in the state folder, and the sweep exits 0" \
+    "0||state sweep 7" "$bsrc|$bsout|$(cat "$BSL/st/tmux-cockpit/tui.log" 2>/dev/null)"
+# With no state folder a sweep says so on the hook's client and runs no board, so it writes no
+# sums. The tmux first on PATH keeps each display-message. TMUX is set, as tmux sets it for a
+# run-shell job: with none, hook_fault shows nothing (#2069).
+rm -f "$BSL/argv" "$BSL/bin/shown"
+bsout=$(env -u COCKPIT_LOG -u XDG_STATE_HOME HOME=rel PATH="$BSL/bin:$PATH" \
+    TMUX="$SOCKDIR/$BS,0,0" COCKPIT_TUI_BIN="$BSL/board" "$DIR/scripts/agent-state" sweep 8 2>&1)
+bsrc=$?
+bsns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
+is "with no state folder a sweep says so on the client, runs no board and exits 0" \
+    "0||display-message -d 0 -l tmux-cockpit: agent-state sweep: $bsns, so it wrote no sums|" \
+    "$bsrc|$bsout|$(cat "$BSL/bin/shown" 2>/dev/null)|$(cat "$BSL/argv" 2>/dev/null)"
+unset bsns
 
 "$TMUX_REAL" -L "$BS" kill-server >/dev/null 2>&1
 fi

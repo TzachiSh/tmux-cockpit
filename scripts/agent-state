@@ -86,6 +86,18 @@ verb=${1:-}
 lib_fault() {
     load_fault "agent-state $verb" "$1" "${2:-it wrote no state}"
 }
+# state_log <what was not done>: the log of the cockpit-tui a verb runs, lib/xdg.sh's tui_log,
+# exported as COCKPIT_LOG. tmux runs these verbs through run-shell, whose job gets the server's
+# environment alone, so without it the board's log lines went nowhere. With no state folder it
+# says NO_STATE_HOME through hook_fault and exits 0, so the verb runs nothing. The caller loads
+# lib/xdg.sh first. The account arms call it, and recount, sweep and request.
+state_log() {
+    if ! tui_log; then
+        hook_fault "agent-state $verb: $NO_STATE_HOME, so $1"
+        exit 0
+    fi
+    export COCKPIT_LOG="$REPLY"
+}
 
 # sub-start|sub-stop|sub-idle|sub-end: the documented subagent hooks (SubagentStart,
 # SubagentStop, TeammateIdle, SessionEnd) append to a per-session log the board reads
@@ -182,7 +194,7 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
 # tmux run it at a turn's end, done or error (tui/src/panestate.rs, auto_part), through run-shell
 # -b: outside claude's process tree, so the restart it may make cannot end the hook that asked for
 # it. It runs cockpit-tui's accounts auto
-# with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0: run-shell would show
+# with state_log's log, which gets its answer, and exits 0: run-shell would show
 # its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
 # (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
@@ -213,11 +225,7 @@ account-auto|account-auto-all)
         hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
         exit 0
     fi
-    if ! tui_log; then
-        hook_fault "agent-state $1: $NO_STATE_HOME, so auto mode moved nothing"
-        exit 0
-    fi
-    export COCKPIT_LOG="$REPLY"
+    state_log "auto mode moved nothing"
     err=$("$COCKPIT_TUI_BIN" accounts "${words[@]}" 2>&1 >/dev/null)
     rc=$?
     case $rc in 0|1) exit 0 ;; esac
@@ -340,6 +348,8 @@ token-kept)
 # exits 0: the load hint names both (cockpit.tmux's lhint), and the sweep hooks fire at a
 # server's first start, where a fault would replace that hint on the first client. The poke
 # hook is silent the same way.
+# Each runs the verb with state_log's log, so a run-shell job's board logs to tui.log too. With no
+# state folder, state_log says so and the verb runs nothing, a sweep too: the sums wait for one.
 # request <verb> <pane-id>: the verb's state on the pane, through cockpit-tui state <verb> %N
 # (#2112), which runs the launch gate when TMUX_PANE is the pane. The verbs are running,
 # needs-input, error, done, off, interrupted, input-ended and wake, cockpit-event's, and running
@@ -352,6 +362,9 @@ recount|sweep|request)
     lost="it wrote no sums"; [ "$1" != request ] || lost="it wrote no state"
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "$lost"; exit 0; }
+    # shellcheck source=lib/xdg.sh
+    . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "$lost"; exit 0; }
+    state_log "$lost"
     case $1 in
         recount) set -- recount "${2:-${TMUX_PANE:-}}" ;;
         request) set -- "${2:-}" "${3:-}" ;;

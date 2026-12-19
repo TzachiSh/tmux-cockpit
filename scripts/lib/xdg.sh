@@ -18,7 +18,8 @@ state_home() {                # -> REPLY
 # state folder. It makes the log's folder, and a failure is ignored, as the log's writers ignore
 # one (#2017). With neither, 1 and REPLY empty, and nothing made: each caller says NO_STATE_HOME.
 # The one rule for cockpit-board, cockpit-panel, tm's accounts picker (#2017), agent-state's
-# account-auto (#1604) and the poller's start, cockpit-tui's start_cmd (#2544).
+# state_log, for account-auto (#1604), recount, sweep and request, and the poller's start,
+# cockpit-tui's start_cmd (#2544).
 tui_log() {                   # -> REPLY
     if [ -n "${COCKPIT_LOG:-}" ]; then
         REPLY=$COCKPIT_LOG

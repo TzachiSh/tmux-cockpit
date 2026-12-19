@@ -161,6 +161,14 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 `@panestate`, and its body are `request_call`'s arm for it in
 `tui/src/panestate.rs` (#2112). The names in the table are that file's.
 
+It runs the board with `COCKPIT_LOG` set by `scripts/lib/xdg.sh`'s `tui_log`, as `recount` and
+`sweep` do: a run-shell job gets only the server's environment, so a state verb that tmux runs
+logs to `tui.log` too. Recount, sweep and request refuse with no state folder: the verb runs
+nothing, and `hook_fault` says
+`tmux-cockpit: agent-state <verb>: <the missing state folder>, so it wrote no sums`, or
+`so it wrote no state` for a request. Each exits 0. A sweep that refuses writes no sums and
+starts no poller until a state folder is set.
+
 | kind | request | guard |
 |------|---------|-------|
 | `turn.start` | `wake` | Lifts `done` or an unset state to `running` (`Req::Wake`), and keeps the review mark: only a human prompt clears it, which stays UserPromptSubmit's job. |
