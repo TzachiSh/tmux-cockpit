@@ -48,8 +48,7 @@ pub const GIT_PENDING: &str = "git pending";
 pub const GIT_TIMED_OUT: &str = "git timed out";
 
 /// The `±` string, and the stat the row shows, of a folder whose git could not be waited for
-/// (#2459), as when the board runs with SIGCHLD ignored: its rev-parse, with no loc, or its diff
-/// scan, with the loc rev-parse found.
+/// (#2459): its rev-parse, with no loc, or its diff scan, with the loc rev-parse found.
 pub const GIT_UNWAITED: &str = "git wait failed";
 
 /// Where rev-parse ([`probe`]) places a folder.
