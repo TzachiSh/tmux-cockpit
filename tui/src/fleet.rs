@@ -789,14 +789,19 @@ fn stderr_note(e: &str) {
     crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
 }
 
-/// #1724: the window `pane` is in and tmux's folder for it, or that it is not there.
+/// #1724: the window `pane` is in and tmux's folder for it, or that it is not there. A window
+/// field that is no window id ([`crate::board::is_window_id`]) is refused with what it held (#2537).
 fn pane_at(pane: &str) -> Result<(String, String), String> {
     let at = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{window_id}\u{1f}#{pane_current_path}"]).unwrap_or_default();
-    at.trim_end_matches('\n')
+    let (w, c) = at
+        .trim_end_matches('\n')
         .split_once('\u{1f}')
-        .filter(|(w, _)| w.starts_with('@'))
-        .map(|(w, c)| (w.to_string(), c.to_string()))
-        .ok_or_else(|| format!("{pane} is not there"))
+        .filter(|(w, _)| !w.is_empty())
+        .ok_or_else(|| format!("{pane} is not there"))?;
+    if !crate::board::is_window_id(w) {
+        return Err(format!("tmux named no window for {pane}: {w:?}"));
+    }
+    Ok((w.to_string(), c.to_string()))
 }
 
 /// #1815: a new account. The next `~/.claude-<N>` is made
