@@ -479,7 +479,7 @@ own() {
 # the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
-  local n nneed touch pw ph t=0 rows w h hmax said
+  local n nneed touch pw ph t=0 rows w h hmax said refused=''
   SAY_TO=$client
   num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
@@ -505,6 +505,13 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     ceiling w "$pw" "$cw" @cockpit_popup_width
     hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height
     h=$((rows + 5)); clamp h 14 "$hmax"
+  fi
+  # One line for both options: a second display-message replaces the first, as tmux 3.8's
+  # status_message_set clears the client's message before it sets one (status.c:359) (#2551).
+  if [ -n "$refused" ]; then
+    said="cockpit: $refused, not N or N%, so the popup keeps its own size"
+    printf '%s\n' "$said" >&2
+    client_say "$said"
   fi
   # The four values go in with -e, outside the command: tmux puts each in the environment as
   # it is, and no shell reads it (tmux 3.8 cmd-new-window.c:144-148, cmd-display-menu.c:647-654).
@@ -545,17 +552,18 @@ clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
 }
 
 ceiling() {  # ceiling VAR OPTION WHOLE NAME -- OPTION, tmux's NAME, as N% of WHOLE or N cells
-  local c said
+  # OPTION is one or more digits and at most one trailing %, read as decimal. Any other value
+  # is added to popup()'s refused as "NAME is OPTION", for popup() to say in one line (#2551).
+  local n=${2%\%} c
+  [ -n "$2" ] || return 0
   # [0123456789], not [0-9]: bash 4 widens the range to ² and ١ in a UTF-8 locale (#842, #2547)
+  case $n in
+    '' | *[!0123456789]*) refused+="${refused:+ and }$4 is $2"; return 0 ;;
+  esac
+  # 10#: a leading 0 would read as octal, so 010 would be 8 and 08 an error (#2551)
   case $2 in
-    '') return 0 ;;
-    *[!0123456789%]*)
-      said="cockpit: $4 is $2, not N or N%, so the popup keeps its own size"
-      printf '%s\n' "$said" >&2
-      client_say "$said"
-      return 0 ;;
-    *%) c=$((${2%\%} * $3 / 100)) ;;
-    *)  c=$2 ;;
+    *%) c=$((10#$n * $3 / 100)) ;;
+    *)  c=$((10#$n)) ;;
   esac
   [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
 }
