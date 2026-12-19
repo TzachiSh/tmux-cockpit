@@ -5577,6 +5577,21 @@ mkdir "$TCD/own"
     </dev/null >/dev/null 2>&1 )
 is "with no TM_PANE and no pane of its own, the new session starts in tm's folder (#1885)" \
    "$TCD/own" "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
+# #2530: tm takes TM_PANE through lib/pane.sh's is_pane, ASCII digits alone. In en_US.UTF-8 a
+# regex [0-9] also matches ² (#842), so %² is no pane there either: tm takes no folder from it
+# and starts the session in its own, as with no TM_PANE.
+if tpsqloc=$(utf8_loc); then
+    mkdir "$TCD/sq"
+    ( cd "$TCD/sq" && env -u TMUX_PANE LOCPATH="$tpsqloc" LC_ALL=en_US.UTF-8 TM_PANE='%²' \
+        TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" "$DIR/scripts/tm" tmsq </dev/null >/dev/null 2>&1 )
+    is "#2530: en_US.UTF-8: a TM_PANE of % and a superscript 2 is no pane, tm starts in its folder" \
+       "$TCD/sq" \
+       "$("$TMUX_REAL" -L "$TC" display-message -p -t tmsq: '#{session_path}' 2>/dev/null)"
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset tpsqloc
 # #1795: a name and a folder that end in ;. tmux reads an argument that ends in ; as the end of
 # its command, so tm's -s cut new-session there and no session was made.
 mkdir "$TCD/semi;"
@@ -20071,7 +20086,7 @@ is "a lib edit runs every block that runs its sourcer (sourcer<lib missed) (#734
 # and no file naming pane.sh (#734).
 chg_set() { chg_pick "$1" | tr , '\n' | sort -u; }
 # A file reaches pane.sh by naming it, or by naming a lib that reaches it at any depth, as
-# changed.sh's lib_users follows names (#748): tmux-open-path only through workdir.sh (#1345).
+# changed.sh's lib_users follows names (#748).
 # The libs grow to a fixed point.
 chg_pat=(-e pane.sh) chg_was=()
 while [ "${chg_pat[*]}" != "${chg_was[*]}" ]; do
@@ -32078,6 +32093,7 @@ sv_stub() {
 [ -z "${SV_EXPECT:-}" ] || printf '%s\n' "$SV_EXPECT" > "$COCKPIT_ACTION.expect"
 [ -z "${SV_TEXT:-}" ] || printf '%s\n' "$SV_TEXT" > "$COCKPIT_ACTION.text"
 [ -z "${SV_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS:-}" > "$SV_GLYPHS_OUT"
+[ -z "${SV_PICKARGS:-}" ] || printf '%s\n' "$*" > "$SV_PICKARGS"
 printf '%s\n' "$SV_LINE" > "$COCKPIT_ACTION"
 [ -z "${SV_RENAME:-}" ] || "$SV_TMUX" -L "$SV_SOCK" rename-session -t "$SV_TARGET" "$SV_RENAME"
 STUB
@@ -32309,6 +32325,25 @@ SVG=$("$TMUX_REAL" -L "$SVS" display-message -p -t gamma: '#{session_id}')
 
 svrun SV_LINE="kill-session $SVG"
 is "a kill with no .expect kills nothing" "alpha beta gamma " "$(sv_names)"
+# #2547: tm tests the picker's id and TM_SID with is_sid, whose digits are spelled out: in
+# en_US.UTF-8 a regex [0-9] also takes ², so tm asked tmux for a session $² and handed the picker
+# --current $². utf8_loc proves the regex range widens there.
+if SVLOC=$(utf8_loc); then
+    svrun LOCPATH="$SVLOC" LC_ALL=en_US.UTF-8 SV_LINE='kill-session $²' SV_EXPECT=gamma
+    case "$SVERR" in
+        *"✕ the picker named '\$²', which is not a session id; nothing changed"*) \
+                ok "#2547: in en_US.UTF-8, tm refuses the picker's id \$² as no session id" ;;
+        *) bad "#2547: in en_US.UTF-8, tm refuses the picker's id \$² as no session id" \
+                "✕ the picker named '\$²', which is not a session id" "$SVERR" ;;
+    esac
+    is "#2547: and nothing is killed" "alpha beta gamma " "$(sv_names)"
+    svrun LOCPATH="$SVLOC" LC_ALL=en_US.UTF-8 TM_SID='$²' SV_PICKARGS="$SVD/pickargs" \
+        SV_LINE="kill-session $SVG"
+    is "#2547: in en_US.UTF-8, a TM_SID of \$² gives the picker no --current" "sessions" \
+        "$(cat "$SVD/pickargs" 2>/dev/null)"
+else
+    bad "#2547: a UTF-8 locale whose regex [0-9] matches ² loads (localedef en_US.UTF-8)" "loaded" "none"
+fi
 svrun SV_LINE="rename-session $SVG" SV_EXPECT=gamma SV_TARGET="$SVG" SV_RENAME=other SV_TEXT=zed
 is "a rename races the same way and is refused" "alpha beta other " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" rename-session -t "$SVG" gamma
@@ -32581,7 +32616,7 @@ cat > "$TP/tmux" <<'STUB'
 #!/bin/sh
 case "$1" in display-popup|new-window) eval "printf %s \"\${$#}\"" > "$TP_LOG.cmd" ;; esac
 case "$1" in
-  display-message) printf '%s\n' "$TP_ANSWER" ;;
+  display-message) case "$2" in -c) shift; printf '%s\n' "$*" >> "$TP_LOG.msg" ;; *) printf '%s\n' "$TP_ANSWER" ;; esac ;;
   display-popup)   shift; printf '%s\n' "$*" >> "$TP_LOG" ;;
   new-window)      shift; printf 'WINDOW %s\n' "$*" >> "$TP_LOG" ;;
 esac
@@ -32610,6 +32645,53 @@ is "@cockpit_touch on at a desktop width: full width" "-w 200 -h 14" "$(tpsize '
 is "the size options are ceilings, percent or cells" "-w 120 -h 10" \
     "$(tpsize '7|3||60%|10|' 200 50)"
 is "and never floors" "-w 140 -h 14" "$(tpsize '7|3||90%|40|' 200 50)"
+# #2547: ceiling spells its digits out, so a size option with a non-ASCII digit is said and not
+# used, whatever the bash. bash +O globasciiranges runs tm as bash 4 does, and the row first proves
+# the glob range widens there, as version_cmd's rows do (#830).
+if TPLOC=$(utf8_loc); then
+    for tpd in ² ١; do
+        tpw="5$tpd%"
+        tpt="#2547: with globasciiranges off in en_US.UTF-8, a width of $tpw is said and not used"
+        if [ "$(env LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+                'case $1 in [0-9]) echo widens ;; esac' _ "$tpd")" != widens ]; then
+            bad "$tpt" "the glob range widens" "it does not"
+            continue
+        fi
+        : > "$TP/log"; rm -f "$TP/log.msg"
+        tperr=$(env -u TMUX LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
+            TP_ANSWER="$(printf '7|3||%s||' "$tpw" | tr '|' '\037')" \
+            bash +O globasciiranges "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 %7 2>&1 >/dev/null)
+        tpsaid="cockpit: @cockpit_popup_width is $tpw, not N or N%, so the popup keeps its own size"
+        is "$tpt" "-w 140 -h 14|$tpsaid|-c /dev/pts/9 -l $tpsaid" \
+            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr|$(cat "$TP/log.msg" 2>/dev/null)"
+    done
+else
+    bad "#2547: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+# #2547: the other three calls of ceiling name their own option: the height with touch off, and
+# the width and the height with @cockpit_touch on. Each answer sets one option to 5²%.
+if TPLOC=$(utf8_loc); then
+    for tpc in "off;height;-w 140 -h 14;7|3|||5²%|" "on;width;-w 200 -h 14;7|3|on|5²%||" \
+        "on;height;-w 200 -h 14;7|3|on||5²%|"; do
+        IFS=';' read -r tpk tpo tps tpa <<< "$tpc"
+        tpt="#2547: with globasciiranges off in en_US.UTF-8, touch $tpk, a $tpo of 5²% is said and not used"
+        if [ "$(env LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+                'case $1 in [0-9]) echo widens ;; esac' _ ²)" != widens ]; then
+            bad "$tpt" "the glob range widens" "it does not"
+            continue
+        fi
+        : > "$TP/log"; rm -f "$TP/log.msg"
+        tperr=$(env -u TMUX LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
+            TP_ANSWER="$(printf '%s' "$tpa" | tr '|' '\037')" \
+            bash +O globasciiranges "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 %7 2>&1 >/dev/null)
+        tpsaid="cockpit: @cockpit_popup_$tpo is 5²%, not N or N%, so the popup keeps its own size"
+        is "$tpt" "$tps|$tpsaid|-c /dev/pts/9 -l $tpsaid" \
+            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr|$(cat "$TP/log.msg" 2>/dev/null)"
+    done
+else
+    bad "#2547: a UTF-8 locale whose glob [0-9] matches ² loads, for the other three calls" "loaded" "none"
+fi
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
@@ -32703,6 +32785,19 @@ fi
 env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '7\0373\037\037\037')" \
     "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 'x;y' >/dev/null 2>&1
 is "a pane that is not a pane id opens no popup" "" "$(cat "$TP/log")"
+# #2530: the pane goes through lib/pane.sh's is_pane, ASCII digits alone. In en_US.UTF-8 a regex
+# [0-9] also matches ² (#842), so %² is no pane there either, as x;y is not above.
+if tploc=$(utf8_loc); then
+    : > "$TP/log"
+    env -u TMUX LOCPATH="$tploc" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
+        TP_ANSWER="$(printf '7\0373\037\037\037')" \
+        "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 '%²' >/dev/null 2>&1
+    is "#2530: en_US.UTF-8: a pane of % and a superscript 2 opens no popup" "" "$(cat "$TP/log")"
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset tploc
 
 echo "== tm --accounts: it takes no argument, and a board older than the picker is refused (#1724) =="
 # tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
@@ -36571,6 +36666,11 @@ if MVLOC=$(utf8_loc); then
                   cat "$MV/err")"
         done
     done
+    # #2530: the launcher takes the basket's pane through lib/pane.sh's is_pane, ASCII digits
+    # alone, so %² is no pane here either, as x and %1;x are not above
+    is "#2530: en_US.UTF-8: a pane of % and a superscript 2 reaches the viewer as none" \
+       "VIEWPANE []" \
+       "$(MVLC=$MVLOC VIEW_ENV=1 askrun '' --view '%²' "$MV/w/a.md" '' | grep VIEWPANE)"
 else
     bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
@@ -37512,6 +37612,25 @@ rm -f "$FB/basket.args"; fb off "add $FBK\n" 0 LC_ALL=C
 is "add refused for a C1 name under LC_ALL=C: nothing is added" "no" \
     "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
 rm -f "$FBC" "$FBB" "$FBK"
+# #2530: alt-a takes the pane through lib/pane.sh's is_pane, ASCII digits alone. In en_US.UTF-8
+# a regex [0-9] also matches ² (#842). --browse %² stops at pane_workdir before the browser
+# opens, so this row runs browse_act alone, after lib/fmt.sh and lib/pane.sh, as the script does.
+if fbloc=$(utf8_loc); then
+    rm -f "$FB/basket.args"
+    fbaddo=$(env LOCPATH="$fbloc" LC_ALL=en_US.UTF-8 COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" \
+        bash -c '. "$1/scripts/lib/fmt.sh" && . "$1/scripts/lib/pane.sh" || exit 9
+            eval "$(sed -n "/^browse_act() {/,/^}/p" "$1/scripts/tmux-open-path")"
+            note() { printf "%s\n" "$*"; }
+            pane=$2; browse_act "add $3"; echo "rc=$?"' _ "$DIR" '%²' "$FBD/sub/n.txt" 2>&1)
+    is "#2530: en_US.UTF-8: alt-a for a pane of % and a superscript 2 adds nothing" \
+       "cockpit: no pane to add the file for|rc=1|no" \
+       "$(printf '%s' "$fbaddo" | paste -sd'|')|$([ -e "$FB/basket.args" ] && echo yes || echo no)"
+    unset fbaddo
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+unset fbloc
 "$TMUX_REAL" -L "$FBS" set -gu @cockpit_md_view
 
 # names that are tmux formats: -n and -c expand #(), so term_edit escapes both
@@ -41034,6 +41153,20 @@ if CNLOC=$(utf8_loc); then
     done
 else
     bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+# #2530: is_pane spells its digits out too, so %² and %١ are no pane ids whatever the bash. The row
+# first proves the glob range widens with globasciiranges off, as version_cmd's does.
+if PNLOC=$(utf8_loc); then
+    for pnd in ² ١; do
+        is "#2530: with globasciiranges off in en_US.UTF-8, is_pane: %$pnd is no pane id" \
+           "no" "$(env LOCPATH="$PNLOC" LC_ALL=en_US.UTF-8 bash -c 'shopt -u globasciiranges
+                case $2 in [0-9]) ;; *) echo "the glob range does not widen"; exit ;; esac
+                . "$1"; if is_pane "%$2"; then echo yes; else echo no; fi' _ \
+                "$DIR/scripts/lib/pane.sh" "$pnd" 2>/dev/null)"
+    done
+else
+    bad "#2530: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
 

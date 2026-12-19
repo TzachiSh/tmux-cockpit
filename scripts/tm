@@ -57,6 +57,8 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 . "$tm_d/lib/xdg.sh" || die "cockpit: tm could not load lib/xdg.sh"
 # shellcheck source=lib/claudeenv.sh
 . "$tm_d/lib/claudeenv.sh" || die "cockpit: tm could not load lib/claudeenv.sh"
+# shellcheck source=lib/pane.sh
+. "$tm_d/lib/pane.sh" || die "cockpit: tm could not load lib/pane.sh"
 
 # \037 between fields: tab is IFS whitespace and a run of empty fields would
 # collapse.
@@ -393,8 +395,9 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     # In a popup $PWD is the session's start dir, not the pane's (#41): the key passes its pane
     # as TM_PANE, as on tmux master the popup is the session's active pane (#494). Else the pane
     # tm runs in, never a session's active pane, which can be another pane (#1885). The pane's
-    # folder is pane_workdir's, the one the board shows for it (#1805).
-    if [ -z "$dir" ] && [[ ${TM_PANE:-} =~ ^%[0-9]+$ ]]; then
+    # folder is pane_workdir's, the one the board shows for it (#1805). A TM_PANE that is_pane
+    # refuses (#2530) is no pane, as if unset.
+    if [ -z "$dir" ] && is_pane "${TM_PANE:-}"; then
       pane=$TM_PANE
     elif [ -z "$dir" ]; then
       pane=$(here_pane)
@@ -464,7 +467,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   local n nneed touch pw ph t=0 rows w h hmax
   num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
-  [ -z "$pane" ] || [[ $pane =~ ^%[0-9]+$ ]] || die "cockpit: tm --popup takes a pane id, not '$pane'"
+  [ -z "$pane" ] || is_pane "$pane" || die "cockpit: tm --popup takes a pane id, not '$pane'"
   IFS=$US read -r n nneed touch pw ph < <(tmux display-message -p \
     "#{server_sessions}$US#{n:#{S:#{?#{m:*needs-input*,$st},x,#{?#{m:*error*,$st},x,}}}}$US#{@cockpit_touch}$US#{@cockpit_popup_width}$US#{@cockpit_popup_height}")
   num "$n" && num "$nneed" || die "cockpit: tm --popup could not count the sessions"
@@ -478,13 +481,13 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   # list takes the rows. 14 is the floor: the border takes 2 and the screen needs
   # 12 inside it, or it draws its "too short" card.
   if [ "$t" = 1 ]; then
-    w=$cw; ceiling w "$pw" "$cw"
-    h=$((rows + 5)); clamp h 14 "$ch"; ceiling h "$ph" "$ch"
+    w=$cw; ceiling w "$pw" "$cw" @cockpit_popup_width "$client"
+    h=$((rows + 5)); clamp h 14 "$ch"; ceiling h "$ph" "$ch" @cockpit_popup_height "$client"
   else
     w=$((cw * 70 / 100)); [ "$cw" -ge 160 ] || w=$((cw * 90 / 100))
     # The user's size options are ceilings, not sizes.
-    ceiling w "$pw" "$cw"
-    hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch"
+    ceiling w "$pw" "$cw" @cockpit_popup_width "$client"
+    hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height "$client"
     h=$((rows + 5)); clamp h 14 "$hmax"
   fi
   # The four values go in with -e, outside the command: tmux puts each in the environment as
@@ -514,21 +517,33 @@ clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
   printf -v "$1" '%d' "$_v"
 }
 
-ceiling() {  # ceiling VAR OPTION WHOLE -- OPTION as N% of WHOLE or N cells
-  local c
+ceiling() {  # ceiling VAR OPTION WHOLE NAME CLIENT -- OPTION, tmux's NAME, as N% of WHOLE or N cells
+  local c said
+  # [0123456789], not [0-9]: bash 4 widens the range to ² and ١ in a UTF-8 locale (#842, #2547)
   case $2 in
-    *[!0-9%]*|'') return 0 ;;
+    '') return 0 ;;
+    *[!0123456789%]*)
+      said="cockpit: $4 is $2, not N or N%, so the popup keeps its own size"
+      printf '%s\n' "$said" >&2
+      client_say "$5" "$said"
+      return 0 ;;
     *%) c=$((${2%\%} * $3 / 100)) ;;
     *)  c=$2 ;;
   esac
   [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
 }
 
-# Says why nothing happened: on stderr, and on the client's status line, since a
-# popup closes and takes its stderr with it.
+# A line on CLIENT's status line, where the person sees it: a popup closes and takes its stderr
+# with it, and tm --popup's binding is run-shell with no -E, which sends a job's stderr to
+# /dev/null (tmux 3.8 job.c job_run, cmd-run-shell.c cmd_run_shell_exec) (#2547).
+client_say() {  # client_say CLIENT TEXT -- CLIENT empty: tmux's current client
+  dmsg ${1:+-c "$1"} "$2" 2>/dev/null
+}
+
+# Says why nothing happened: on stderr, and on the client's status line (client_say).
 refuse() {
   printf '✕ %s\n' "$*" >&2
-  [ -z "${TM_POPUP:-}" ] || dmsg ${TM_CLIENT:+-c "$TM_CLIENT"} "cockpit: ✕ $*" 2>/dev/null
+  [ -z "${TM_POPUP:-}" ] || client_say "${TM_CLIENT:-}" "cockpit: ✕ $*"
   return 1
 }
 
@@ -537,7 +552,7 @@ refuse() {
 # with a reused id could have landed between the print and now.
 confirm() {  # confirm ID EXPECTED -- prints the live name; fails with a note
   local live
-  [[ $1 =~ ^\$[0-9]+$ ]] || { refuse "the picker named '$1', which is not a session id; nothing changed"; return 1; }
+  is_sid "$1" || { refuse "the picker named '$1', which is not a session id; nothing changed"; return 1; }
   live=$(name_tmux display-message -p -t "$1" '#{session_name}' 2>/dev/null)
   [ -n "$live" ] || { refuse "session $1 is gone; nothing changed"; return 1; }
   [ "$live" = "$2" ] || { refuse "session $1 is now called '$live', not '$2'; nothing changed"; return 1; }
@@ -564,7 +579,7 @@ pick() {
     own
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
-    [[ ${TM_SID:-} =~ ^\$[0-9]+$ ]] && a+=(--current "$TM_SID")
+    is_sid "${TM_SID:-}" && a+=(--current "$TM_SID")
     # A subshell sets the variables and execs the binary by its path: as env's command, a path
     # holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293). The picker reads
     # tmux only and starts no Claude Code process, so it leaves one Claude session's variables as

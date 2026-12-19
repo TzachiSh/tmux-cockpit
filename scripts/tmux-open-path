@@ -28,6 +28,8 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 . "${d%/*}/lib/fmt.sh" || exit 1   # fesc (#289)
 # shellcheck source=lib/tmpdir.sh
 . "${d%/*}/lib/tmpdir.sh" || exit 1   # own_tmpfile (#1322)
+# shellcheck source=lib/pane.sh
+. "${d%/*}/lib/pane.sh" || exit 1   # is_pane (#2530)
 
 # HOME can be unset (a systemd-launched tmux), and `set -u` would abort on it.
 H=${HOME:-/nonexistent}
@@ -176,9 +178,9 @@ md_view() {
     # the viewer's ? (#365): the panel opens in this popup, then the viewer again
     # digits spelled out: in a UTF-8 locale [1-9] and [0-9] also match ² and ١ (#842)
     local n='([123456789][0123456789]{0,8})'
-    # the basket's pane (#365 child 5): this script's own, and only as `%N`
+    # the basket's pane (#365 child 5): this script's own, and only one is_pane takes (#2530)
     local bp=''
-    [[ $pane =~ ^%[0-9]+$ ]] && bp=$pane
+    is_pane "$pane" && bp=$pane
     while :; do
         tui_err
         # on the viewer alone: this launcher routes its `ask` (#365), and its `a`
@@ -320,10 +322,10 @@ browse_act() {
         note "cockpit: the browser named something that is not a file here"; return 1
     fi
     # alt-a (#365 child 5): a regular file to the basket of this script's own
-    # pane, and only a pane that reads %N
+    # pane, and only one is_pane takes (#2530)
     if [ "$verb" = add ]; then
         local bp='' msg
-        [[ $pane =~ ^%[0-9]+$ ]] && bp=$pane
+        is_pane "$pane" && bp=$pane
         [ -n "$bp" ] || { note "cockpit: no pane to add the file for"; return 1; }
         msg=$("$COCKPIT_TUI_BIN" basket add "$bp" "$path" 2>/dev/null)
         note "cockpit: ${msg:-could not add the file}"; return 0
