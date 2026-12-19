@@ -27,7 +27,7 @@ fn an_empty_agent_list_ends_nothing() {
         (Field::Path, "/w"),
         (Field::Pid, "100"),
         (Field::Review, "-"),
-        (Field::Spool, "-"),
+        (Field::Queued, "-"),
         (Field::Win, "@1"),
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();

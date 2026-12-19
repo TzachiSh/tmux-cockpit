@@ -228,7 +228,7 @@ pub fn sub(
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
     let back = cx.pane.and_then(|_| {
         r.state.iter().find_map(|s| match s {
-            crate::panestate::Req::Ended(crate::panestate::End::Back(d)) => Some(d.clone()),
+            crate::panestate::Req::Ended(crate::panestate::End::Back(d), _) => Some(d.clone()),
             _ => None,
         })
     });

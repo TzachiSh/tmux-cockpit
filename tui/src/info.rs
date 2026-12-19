@@ -77,12 +77,12 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     if x.agent {
         r.push(("ask it", "/btw <question> in the pane (answers while it works)".into()));
     }
-    let spool = if x.spool.is_empty() {
+    let queued = if x.queued.is_empty() {
         String::new()
     } else {
-        format!("  {} queued: {}", g.dot, x.spool)
+        format!("  {} queued: {}", g.dot, x.queued)
     };
-    r.push(("review", format!("{}{spool}", if x.review.is_empty() { dash } else { &x.review })));
+    r.push(("review", format!("{}{queued}", if x.review.is_empty() { dash } else { &x.review })));
     match &x.base {
         BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev))),
         BaseRead::Failed => r.push(("base", "git: failed to read HEAD".into())),
