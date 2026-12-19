@@ -40891,6 +40891,20 @@ else
     bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
+# #2530: is_pane spells its digits out too, so %² and %١ are no pane ids whatever the bash. The row
+# first proves the glob range widens with globasciiranges off, as version_cmd's does.
+if PNLOC=$(utf8_loc); then
+    for pnd in ² ١; do
+        is "#2530: with globasciiranges off in en_US.UTF-8, is_pane: %$pnd is no pane id" \
+           "no" "$(env LOCPATH="$PNLOC" LC_ALL=en_US.UTF-8 bash -c 'shopt -u globasciiranges
+                case $2 in [0-9]) ;; *) echo "the glob range does not widen"; exit ;; esac
+                . "$1"; if is_pane "%$2"; then echo yes; else echo no; fi' _ \
+                "$DIR/scripts/lib/pane.sh" "$pnd" 2>/dev/null)"
+    done
+else
+    bad "#2530: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
 
 echo "== polls_on: a poller gone in mid-walk is not counted, and nothing reaches stderr (#1137) =="
 # A redirect applies left to right: with 2>/dev/null after `< file`, a pid gone between the
