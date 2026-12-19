@@ -3048,6 +3048,11 @@ lgw "$LGD/noxdg/scripts"; lgrc=$?
 is "#2255: a Stop under tmux from no pane without lib/xdg.sh says so on stderr and exits 1" \
     "1|review-gate: lib/xdg.sh cannot load; $LGS||0" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
+# #2530: lib/pane.sh loads before the exit for no pane, so a worker's Stop without it says so too.
+lgw "$LGD/nopane/scripts" "${LGJ[@]}"; lgrc=$?
+is "#2530: a worker's Stop without lib/pane.sh says so on stderr and exits 1" \
+    "1|review-gate: lib/pane.sh cannot load; $LGS||0" \
+    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
 LGH="the context gauge, the allowance and the title are not read, and the status line is empty"
 LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
 LGPAY=$LGPAY'"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":1999999999}}}'
@@ -5297,7 +5302,17 @@ wsnrc=$?
 is "#2530: tmux-where branch --set without lib/pane.sh says so on the client and sets no branch" \
     "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so @cockpit_branch is unchanged|fix;" \
     "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-unset wsn_e wsn_d wsn_l wsnrc
+# Without lib/fmt.sh as well there is no load_fault to say it with: nothing on stderr or the
+# client, exit 0, and the branch stays.
+wsn_n="$WSD/nolibs"; mkdir "$wsn_n"; cp -R "$DIR/scripts" "$wsn_n/"
+rm "$wsn_n/scripts/lib/pane.sh" "$wsn_n/scripts/lib/fmt.sh"
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
+    "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+unset wsn_e wsn_d wsn_l wsn_n wsnrc
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -41587,8 +41602,9 @@ a trailing comma|done|{$CEH,"kind":"tool.start",$CEK,}
 CEBAD
 
 # The pane is the core's one value that agent-state puts into tmux command strings, and
-# agent-state's own check is a glob (%[0-9]*): the schema's pattern is what keeps a pane with a
-# command after it out. Each shape is a JSON string the parse takes, aimed at the real pane.
+# agent-state's hook verbs take it in TMUX_PANE with no check of their own: the schema's pattern
+# is what keeps a pane with a command after it out. Each shape is a JSON string the parse takes,
+# aimed at the real pane.
 for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g @cockpit_ce_pwned 2 }"; do
     ceset running; "$TMUX_REAL" -L "$CE" set-option -gu @cockpit_ce_pwned >/dev/null 2>&1
     ce "{$CEH,\"kind\":\"input.needed\",\"pane\":\"$ce_pane\",$CES,$CEA}" >/dev/null
@@ -41597,7 +41613,7 @@ for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g 
 done
 # The same check without tmux, which may refuse such a pane by itself: the core copied next to
 # a stub agent-state that logs each call (self-location finds the stub). A pane the pattern
-# refuses calls nothing, one that agent-state's glob would take (%1x) included.
+# refuses calls nothing, %1x included.
 CEST=$(mktmpd); cp "$DIR/scripts/cockpit-event" "$CEST/cockpit-event"
 # shellcheck disable=SC2016  # the stub's own $ expand when it runs
 printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$TMUX_PANE" "$*" >> "${0%%/*}/calls"\n' > "$CEST/agent-state"

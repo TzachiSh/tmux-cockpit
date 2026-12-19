@@ -101,11 +101,11 @@ git_label() {
 # set-option redraws. The format blanks it for an ssh pane.
 if [ "$mode" = branch ] && [ "$pid" = --set ]; then
     # lib/pane.sh's is_pane first (#2530): a value it refuses, %1x too, would reach -t below. The
-    # hooks pass #{pane_id} and drop the output, so the refusal goes to stderr for a caller by hand,
-    # and the exit stays 0. A lib/pane.sh that cannot load is said on the client through
-    # lib/fmt.sh's load_fault, as agent-context's ctx_fault says one: fmt.sh is loaded for that
-    # fault alone, so the steady path still loads it only on a change below, and one without
-    # fmt.sh says nothing.
+    # hooks pass #{pane_id}, which is_pane always takes, so only a call by hand meets the refusal:
+    # it goes to stderr for that caller, and the exit stays 0. A lib/pane.sh that cannot load is
+    # said on the client through lib/fmt.sh's load_fault, as agent-context's ctx_fault says one:
+    # fmt.sh is loaded for that fault alone, so the steady path still loads it only on a change
+    # below, and one without fmt.sh says nothing.
     lib_dir
     # shellcheck source=lib/pane.sh
     . "$lib/lib/pane.sh" 2>/dev/null || {
