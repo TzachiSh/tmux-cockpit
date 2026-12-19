@@ -9970,6 +9970,10 @@ is "#2538: git-flags --filters on a dir that does not exist gives no flags and n
 cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/missing" status > /dev/null; echo "rc=$?" ) 2>&1)
 is "#2538: git.sh on a dir that does not exist refuses nothing, and git says why" "0|rc=128" \
    "$(printf '%s\n' "$cr_out" | grep -c 'git.sh: refusing')|$(printf '%s\n' "$cr_out" | tail -n 1)"
+cr_repo eq && git -C "$CRD/eq" config 'filter.a=b.clean' 'true'
+cr_out=$( ( . "$DIR/scripts/lib/git.sh"; git -C "$CRD/eq" status > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh's refusal of a driver named a=b stays one line" \
+   "git.sh: refusing: filter driver name contains '='|rc=1" "$(printf '%s\n' "$cr_out" | paste -sd'|')"
 unset CRD cr_out
 unset -f cr_repo cr_gs
 
