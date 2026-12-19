@@ -26457,6 +26457,45 @@ is "a y at the setup-token offer read as the window hangs up starts nothing, and
     "|ended|kept|no run|no file" \
     "$alstk|$(als_bended)|$alsta|$([ -e "$alsd/out.stenv" ] || echo "no run")|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A Ctrl-C during a step before the offer, here the hooks: a stand-in install.sh marks that it is
+# up and waits while ALSOUT.hhold is there, at most 20 s, in the window's process group. The key
+# ends it and is kept by the board, so the offer, once asked, says it was stopped and runs nothing.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv" "$alsd/out.hin"
+mkdir -p "$alsd/plugh"
+printf '%s\n' '#!/bin/sh' 'echo up > "$ALSOUT.hin"' 'n=0' \
+    'while [ -e "$ALSOUT.hhold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    > "$alsd/plugh/install.sh"
+chmod +x "$alsd/plugh/install.sh"
+: > "$alsd/out.hhold"
+"$TMUX_REAL" -L "$ALS" set-environment -g TMUX_COCKPIT_DIR "$alsd/plugh" >/dev/null 2>&1
+als_add
+until_file "$alsd/out.hin" up
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+rm -f "$alsd/out.hhold"
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in *"the setup-token offer was stopped by Ctrl-C"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "a Ctrl-C during a step before the setup-token offer stops the offer, with no setup-token run (#1817)" \
+    "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu TMUX_COCKPIT_DIR >/dev/null 2>&1
+# An offer whose read fails: the board runs with stdin on /dev/null, a redirection in
+# @cockpit_tui_cmd, so the echo-off read cannot read the terminal's settings. The window says why,
+# then the line for nothing kept, and runs no setup-token. Its Enter read then ends at once, so
+# the window stays on exit to be read.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+"$TMUX_REAL" -L "$ALS" set -g remain-on-exit on \; \
+    set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN") </dev/null" >/dev/null 2>&1
+als_add
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"the setup-token offer could not be read: cannot read the terminal's settings"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "an offer whose read fails says why, keeps nothing and runs no setup-token (#1817)" \
+    "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set -g remain-on-exit off \; \
+    set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
 unset -f als_add als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \

@@ -868,7 +868,8 @@ static CHILD_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::n
 static LOGIN_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// #1817: a Ctrl-C came once the login was over: [`added_steps`] stops its wait for claude's
-/// answer and removes the folder as a login that did not finish.
+/// answer and removes the folder as a login that did not finish, and the setup-token offer
+/// ([`setup_token`]) ends with no setup-token.
 static CTRL_C_AFTER_LOGIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// #1817: an fd open on /dev/null, read and write, that [`accounts_login`] opens before the login
@@ -1118,9 +1119,10 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
 /// ([`drop_token_buffers`]). None of this fails the window: its lines are fixed words, none holds
 /// a byte of the paste, and the token goes to its file alone. The offer's answer is read as the
 /// paste is, with echo off ([`secret_line`](crate::backend::secret_line)), so nothing typed there
-/// is drawn, and to the end of its line, so no tail of it is left for the Enter read. Ctrl-C there
-/// ends it with no setup-token run. A `y` counts only while the window is there ([`HUNG_UP`]): after
-/// a SIGHUP the read returns what was typed, and a paste read as the window closed writes nothing.
+/// is drawn, and to the end of its line, so no tail of it is left for the Enter read. Ctrl-C there,
+/// or during the steps before it, ends it with no setup-token run, and a read that fails is said.
+/// A `y` counts only while the window is there ([`HUNG_UP`]): after a SIGHUP the read returns what
+/// was typed, and a paste read as the window closed writes nothing.
 fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
     let later = || {
@@ -1131,7 +1133,12 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     crate::out::print(format_args!(
         "Keep a setup-token for account {name}, for a switch through the account mod? y to start, Enter to skip: "
     ));
-    let answer = crate::backend::secret_line(libc::STDIN_FILENO, OFFER_CAP);
+    // A Ctrl-C during the steps before it, the hooks or the trust copy, stops the offer too.
+    let answer = if CTRL_C_AFTER_LOGIN.load(SeqCst) {
+        Err(crate::backend::INTERRUPTED.to_string())
+    } else {
+        crate::backend::secret_line(libc::STDIN_FILENO, OFFER_CAP)
+    };
     // Enter was not echoed, so this ends the prompt's line.
     crate::out::line("");
     match answer {
@@ -1140,8 +1147,13 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
             later();
             return;
         }
+        Err(why) => {
+            crate::out::line(format_args!("the setup-token offer could not be read: {why}"));
+            later();
+            return;
+        }
         Ok(a) if String::from_utf8_lossy(&a).trim() == "y" && !HUNG_UP.load(SeqCst) => {}
-        _ => {
+        Ok(_) => {
             later();
             return;
         }
@@ -1177,8 +1189,9 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     }
 }
 
-/// #1817: the most bytes of the setup-token offer's answer kept. [`secret_line`](crate::backend::secret_line)
-/// reads the rest of a longer line and drops it, so none is left for the window's Enter read.
+/// #1817: the cap the setup-token offer gives [`secret_line`](crate::backend::secret_line), which
+/// keeps cap + 1 bytes of a longer line and reads the rest of it and drops it, so none is left for
+/// the window's Enter read.
 const OFFER_CAP: usize = 64;
 
 /// #1817: how a child ended, in a line's words: its exit code, or the signal that ended it.
