@@ -26414,7 +26414,7 @@ als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
 until_cap "$ALS" t:1 '*Enter closes this window*'
 case $(als_text) in
-    *"the setup-token's screen could not be cleared: TMUX_PANE \"t\" is no pane id; close this window to drop it"*)
+    *"t is no pane id, so the setup-token's screen was not cleared; close this window to drop it"*)
         alstc=said ;;
     *) alstc=unsaid ;;
 esac

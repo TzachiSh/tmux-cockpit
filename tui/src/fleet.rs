@@ -1177,9 +1177,7 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
         Err(why) => (vec![format!("{why}, so no setup-token was asked for")], false),
     };
     if let Err(why) = clear_window() {
-        said.push(format!(
-            "the setup-token's screen could not be cleared: {why}; close this window to drop it"
-        ));
+        said.push(format!("{why}; close this window to drop it"));
     }
     for line in said {
         crate::out::line(line);
@@ -1243,14 +1241,17 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
 /// cleared screen into the history. The pane is the
 /// window's own, `TMUX_PANE`, taken only as a pane id ([`is_pane_id`](crate::board::is_pane_id)),
 /// since `-t` takes a session name too and would clear that session's active pane; the call is the
-/// board's tmux write ([`tmux_write_said`](crate::data::tmux_write_said)). Err says why the screen
-/// stays.
+/// board's tmux write ([`tmux_write_said`](crate::data::tmux_write_said)). Err is the line that
+/// says the screen stays: the pane's refusal ([`pane_refusal`](crate::board::pane_refusal)), or
+/// `the setup-token's screen could not be cleared: <why>` when the tmux call fails.
 fn clear_window() -> Result<(), String> {
     let pane = std::env::var("TMUX_PANE").unwrap_or_default();
     if !crate::board::is_pane_id(&pane) {
-        return Err(format!("TMUX_PANE {pane:?} is no pane id"));
+        return Err(crate::board::pane_refusal(&pane, "the setup-token's screen was not cleared"));
     }
-    crate::data::tmux_write_said(&["send-keys", "-R", "-t", &pane, ";", "clear-history", "-t", &pane]).map(drop)
+    crate::data::tmux_write_said(&["send-keys", "-R", "-t", &pane, ";", "clear-history", "-t", &pane])
+        .map(drop)
+        .map_err(|why| format!("the setup-token's screen could not be cleared: {why}"))
 }
 
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
