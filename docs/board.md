@@ -856,7 +856,7 @@ the store and the exit codes.
 **Row cells.** The list draws, between the message and the age: the diff stat
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
-count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
+count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only untracked files changed, `clean`,
 `no repo`, `unresolved`, `git slow`, `git timed out` (#2367), `git wait failed`
 (#2459), or blank while a folder's first scan is
 under 1 s old (#2363, below). The stat of a repo with untracked files needs git

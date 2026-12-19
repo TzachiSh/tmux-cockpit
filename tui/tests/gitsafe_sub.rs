@@ -513,9 +513,9 @@ fn a_plain_mv_past_arg_max_counts_what_git_does() {
 }
 
 /// One status pass lists what the count's add and diff look at. Each case is built
-/// with plain git on five committed files of 20 lines, and wants the count master
-/// gives for it: None for a nested repo with no commit, which git's diff cannot
-/// hash ("does not have a commit checked out").
+/// with plain git on five committed files of 20 lines, and wants its count. An untracked
+/// nested repo, with a commit or none, counts once in `?N new`, beside the parent's own
+/// changes (#2402).
 #[test]
 fn a_status_listed_count_is_the_whole_tree_count() {
     let commit = "git -c user.name=t -c user.email=t@t commit -qam";
@@ -548,9 +548,18 @@ fn a_status_listed_count_is_the_whole_tree_count() {
         (
             "a nested repo with a commit",
             format!("git init -q nest; cd nest; echo z > z; git add z; {commit} z"),
+            Some("+0 -0  ?1 new"),
+        ),
+        (
+            "a nested repo with no commit",
+            "git init -q nest; echo z > nest/z".into(),
+            Some("+0 -0  ?1 new"),
+        ),
+        (
+            "a nested repo with no commit beside an edited file",
+            "git init -q nest; echo z > nest/z; echo e >> f5.txt".into(),
             Some("+1 -0  ?1 new"),
         ),
-        ("a nested repo with no commit", "git init -q nest; echo z > nest/z".into(), None),
         (
             "two untracked files in a new folder",
             "mkdir d; echo a > d/a; echo b > d/b".into(),

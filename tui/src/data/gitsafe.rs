@@ -736,13 +736,25 @@ pub fn tree_stat_with(
     if listing.is_empty() {
         return Ok((0, 0, 0, "clean".into()));
     }
-    let (mut tracked, mut touched, mut dropped, mut fresh) = (vec![], vec![], vec![], vec![]);
+    let (mut tracked, mut touched, mut dropped, mut fresh, mut nested) = (vec![], vec![], vec![], vec![], vec![]);
     for rec in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let (xy, path) = match rec[0] {
             b'1' => xy_path(rec, 8).ok_or(NoStat::Failed)?,
             b'u' => xy_path(rec, 10).ok_or(NoStat::Failed)?,
             b'?' => {
-                fresh.push(rec.strip_prefix(b"? ").ok_or(NoStat::Failed)?);
+                let p = rec.strip_prefix(b"? ").ok_or(NoStat::Failed)?;
+                // #2402: with --untracked-files=all, status shows "individual files in untracked
+                // directories" (git-status(1)), so a path ending in "/" is a folder git would not
+                // go into: a nested repo, which dir.c's treat_directory (git v2.53.0) lists as one
+                // untracked entry. It counts once in `?N new`, as any untracked path (#454), and
+                // goes to neither the add nor the diff: add -N would record it as a gitlink, which
+                // the diff counts as a line under a name without the "/", and with no commit in it
+                // the diff cannot hash it and fails the whole count.
+                if p.ends_with(b"/") {
+                    nested.push(p);
+                } else {
+                    fresh.push(p);
+                }
                 continue;
             }
             _ => return Err(NoStat::Failed), // a record this parse does not know: no guess
@@ -759,7 +771,7 @@ pub fn tree_stat_with(
     // index does not hold is untracked: the intent-to-add below only lets the diff
     // see it, and it counts once, in `?N new`, its lines nowhere. A staged new
     // file is tracked and counts.
-    let untracked: std::collections::HashSet<&[u8]> = fresh.iter().copied().collect();
+    let untracked: std::collections::HashSet<&[u8]> = fresh.iter().chain(&nested).copied().collect();
     let big: std::collections::HashSet<&[u8]> = touched
         .iter()
         .chain(&fresh)
