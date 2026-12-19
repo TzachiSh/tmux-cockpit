@@ -272,10 +272,14 @@ pub const REFUSAL: &str = "cockpit: refusing this repo: a git filter driver name
 /// popup holds. A submodule's own config names drivers [`no_filters`] never reads, and
 /// `submodule.recurse` would have the switch check that submodule out (#1272). Either way
 /// the text is git's own words (stderr, where `switch` says what it did, else
-/// stdout); `Err` may also be [`REFUSAL`]. It has no time limit (#2367): a git killed in
+/// stdout); `Err` may also be [`REFUSAL`], or [`unread`]'s words when the repo's filter config
+/// could not be read (#2538). It has no time limit (#2367): a git killed in
 /// the middle of a write can leave index.lock or a half-written index in the user's repo.
 pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
-    let drv = no_filters(dir).ok_or_else(|| REFUSAL.to_string())?;
+    let drv = no_filters(dir).map_err(|e| match e {
+        NoFilters::Planted => REFUSAL.to_string(),
+        NoFilters::Unread(code) => format!("cockpit: refusing this repo: {}", unread(code)),
+    })?;
     let mut c = Command::new("git");
     for v in REDIRECT.iter().chain(&PATHSPEC) {
         c.env_remove(v);
@@ -297,16 +301,54 @@ pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
 
 /// Filter drivers are named in config, so each one the repo defines is blanked
 /// by name; an empty driver is no filter, and `required=false` keeps it legal.
-/// None when a name holds `=`: git splits `-c` at the first one, so
-/// `filter.a=b.clean=` would set `filter.a` and leave the planted driver live.
-pub fn no_filters(root: &str) -> Option<Vec<String>> {
-    filter_flags(&git(root, &[], None, &FILTER_CONFIG))
+/// [`filters_read`] of the repo's config read. A `root` that is not empty and no directory holds
+/// no config to plant a driver, and git fails on it before it reads one: nothing to blank, and
+/// the caller's git says why, as `scripts/lib/git.sh` does (#2538). An empty `root` is git's
+/// current dir (git.c chdirs only for a non-empty `-C`), so it is read.
+pub fn no_filters(root: &str) -> Result<Vec<String>, NoFilters> {
+    if !root.is_empty() && !Path::new(root).is_dir() {
+        return Ok(vec![]);
+    }
+    let (code, out) = run_raw(root, &[], None, &FILTER_CONFIG);
+    filters_read(code, &String::from_utf8_lossy(&out))
+}
+
+/// Why a repo's filter drivers cannot be blanked, so no git that could run one may start.
+#[derive(Debug, PartialEq)]
+pub enum NoFilters {
+    /// A name holds `=`: git splits `-c` at the first one, so `filter.a=b.clean=` would set
+    /// `filter.a` and leave the planted driver live (#331).
+    Planted,
+    /// The config read ended any other way than exit 0 or 1, with this exit code, `None` for
+    /// a signal or a git that never ran (#2538).
+    Unread(Option<i32>),
+}
+
+/// The words for [`NoFilters::Unread`].
+pub fn unread(code: Option<i32>) -> String {
+    match code {
+        Some(c) => format!("git config could not read the filter drivers (exit {c})"),
+        None => "git config could not read the filter drivers (no exit code)".into(),
+    }
+}
+
+/// The one reading of the repo's filter-config read ([`FILTER_CONFIG`]), from git config's exit
+/// code and stdout (#2538): exit 0 names the drivers to blank ([`filter_flags`]), exit 1 is no
+/// match and so no driver. Any other end leaves the drivers unknown, and the caller starts no
+/// git that could run one: nothing a repo's config plants may run as the user.
+pub fn filters_read(code: Option<i32>, out: &str) -> Result<Vec<String>, NoFilters> {
+    match code {
+        Some(0) => filter_flags(out).ok_or(NoFilters::Planted),
+        Some(1) => Ok(vec![]),
+        _ => Err(NoFilters::Unread(code)),
+    }
 }
 
 /// The config read [`filter_flags`] parses, for a caller that runs git itself.
 pub const FILTER_CONFIG: [&str; 4] = ["config", "-z", "--get-regexp", r"^filter\."];
 
-/// [`no_filters`] on the output of `git config` run with [`FILTER_CONFIG`].
+/// The flags that blank every driver `out`, the output of `git config` run with
+/// [`FILTER_CONFIG`], names, as [`filters_read`] takes it. None when a name holds `=`.
 pub fn filter_flags(out: &str) -> Option<Vec<String>> {
     let mut names: Vec<&str> = out
         .split('\0')
@@ -652,8 +694,8 @@ pub fn tree_stat_with(
     write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
 ) -> Result<Stat, NoStat> {
     let end = Instant::now() + wait;
-    let (_, cfg) = run_by(root, &[], None, &FILTER_CONFIG, end)?;
-    let filters = filter_flags(&String::from_utf8_lossy(&cfg)).ok_or(NoStat::Failed)?;
+    let (code, cfg) = run_by(root, &[], None, &FILTER_CONFIG, end)?;
+    let filters = filters_read(code, &String::from_utf8_lossy(&cfg)).map_err(|_| NoStat::Failed)?;
     // One pass lists every path the count can see change: `1` (changed) and `u`
     // (unmerged) records, and `?` for each untracked file. --no-renames keeps one
     // record per path, and the diff's -M below pairs a rename's two ends. A
@@ -963,9 +1005,13 @@ pub fn git_flags(args: &[String]) -> i32 {
     let words: Vec<String> = match args {
         [] => SAFE.iter().map(|s| s.to_string()).collect(),
         [f, dir] if f == "--filters" => match no_filters(dir) {
-            Some(w) => w,
-            None => {
+            Ok(w) => w,
+            Err(NoFilters::Planted) => {
                 crate::out::err_line("cockpit-tui: refusing: filter driver name contains '='");
+                return 1;
+            }
+            Err(NoFilters::Unread(code)) => {
+                crate::out::err_line(format_args!("cockpit-tui: refusing: {}", unread(code)));
                 return 1;
             }
         },

@@ -182,13 +182,20 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
 # its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
 # (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
+# account-auto's pane goes through lib/pane.sh's is_pane first (#2530): a value it refuses, %1x
+# too, runs nothing and is said through hook_fault with pane_refusal's line.
 # The board is checked first, as #1899 asks of a script that runs a verb: this arm runs at a turn
 # end or a closing edge, never at a render. A board tui_state refuses runs no verb. An answer
 # tui_stale reads as a board older than the plugin, and any exit but 0 and 1, is said through
 # hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087).
 account-auto|account-auto-all)
     if [ "$1" = account-auto ]; then
-        case "${2:-}" in %[0-9]*) ;; *) exit 0 ;; esac
+        # shellcheck source=lib/pane.sh
+        . "${d%/*}/lib/pane.sh" 2>/dev/null || { lib_fault pane.sh "auto mode moved nothing"; exit 0; }
+        is_pane "${2-}" || {
+            hook_fault "$(pane_refusal "agent-state account-auto" "${2-}" "auto mode moved nothing")"
+            exit 0
+        }
         words=(auto "$2"); [ "${3:-}" != limit ] || words+=(limit)
     else
         words=(auto-all "${2:-}")

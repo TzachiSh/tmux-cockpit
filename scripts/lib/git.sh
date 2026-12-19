@@ -31,25 +31,46 @@ git() {
             # git-flags --filters: every key of every driver blanked, and an empty
             # driver is no filter; required=false keeps that legal. A name with `=`
             # cannot be blanked (git splits -c at the first `=`), so it is refused.
-            # Cached for the shell's lifetime per dir, which assumes a single -C.
-            if [ "${_git_dir-}" != "$dir" ]; then
-                _git_dir=$dir _git_drv=() _git_bad=
-                local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
-                while IFS= read -r -d '' k; do
-                    k=${k#filter.}
-                    case $k in *.*) n=${k%.*} ;; *) continue ;; esac
-                    case $n in *=*) _git_bad=1; break ;; esac
-                    case $seen in *"$nl$n$nl"*) continue ;; esac
-                    seen+=$n$nl
-                    _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
-                done < <(GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' command git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
-                             config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null)
-            fi
-            if [ -n "$_git_bad" ]; then
-                echo "git.sh: refusing: filter driver name contains '='" >&2
-                return 1
-            fi
-            drv=(${_git_drv[@]+"${_git_drv[@]}"}) ;;
+            # Cached for the shell's lifetime per dir, which assumes a single -C. git config
+            # exits 0 with names or 1 with none; any other end, or no rc record (the
+            # substitution killed), leaves the drivers unknown, so it refuses (#2538). The rc
+            # rides in the stream, as bash 4 has no wait for a process substitution.
+            # A -C dir that is not empty and no directory holds no config to plant a driver, and
+            # git fails on it before it reads one: nothing to blank, and the git below says why
+            # (#2538). An empty -C is git's current dir (git.c chdirs only for a non-empty
+            # path), so it is read. The loop reads to the end, the rc record too, also past a
+            # refused name.
+            if [ -z "$dir" ] || [ -d "$dir" ]; then
+                # The cache key is set or not, apart from its value: an empty -C matches an
+                # unset key read as "", which skipped the read and its flags (#2538).
+                if [ -z "${_git_dir+set}" ] || [ "$_git_dir" != "$dir" ]; then
+                    _git_dir=$dir _git_drv=() _git_bad='' _git_rc=''
+                    local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
+                    while IFS= read -r -d '' k; do
+                        case $k in rc=*) _git_rc=${k#rc=}; continue ;; esac
+                        k=${k#filter.}
+                        case $k in *.*) n=${k%.*} ;; *) continue ;; esac
+                        case $n in *=*) _git_bad=1; continue ;; esac
+                        case $seen in *"$nl$n$nl"*) continue ;; esac
+                        seen+=$n$nl
+                        _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
+                    done < <(GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' command git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
+                                 config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null
+                                 printf 'rc=%d\0' "$?")
+                fi
+                if [ -n "$_git_bad" ]; then
+                    echo "git.sh: refusing: filter driver name contains '='" >&2
+                    return 1
+                fi
+                case $_git_rc in
+                    0|1) ;;
+                    *)
+                        unset _git_dir   # read again next time, -C "" too
+                        echo "git.sh: refusing: git config could not read the filter drivers (rc ${_git_rc:-none})" >&2
+                        return 1 ;;
+                esac
+                drv=(${_git_drv[@]+"${_git_drv[@]}"})
+            fi ;;
     esac
     case ${!i-} in
         diff|log|show) set -- "${@:1:i}" --no-ext-diff --no-textconv "${@:i+1}" ;;
