@@ -3220,6 +3220,7 @@ fn stated_with(
          {READS} ;;\n\
          list-buffers)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
+         [ \"$STUB_QUEUED\" != fail ] || {{ echo 'no server running' >&2; exit 1; }}\n\
          printf '%s' \"$STUB_QUEUED\" ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
@@ -3894,6 +3895,23 @@ fn queued_stop(name: &str, queued: &str, check: &str) -> (Option<i32>, String, S
     ];
     let (code, err, calls, _, _, _) = stated_with(name, "sub-reconcile", &p, Some("%5"), "", "", "", false, &more);
     (code, err, calls, ran.exists())
+}
+
+/// #2112: a check of the queued review that tmux fails keeps the mark, and the verb says so with
+/// the pane's label and exits 1, though the plugin planned no pane write: what a plugin granted
+/// the pane's options says is said with pane writes or without.
+#[test]
+fn a_queued_review_whose_check_tmux_fails_is_said_with_no_pane_write() {
+    use cockpit_tui::panestate::Req;
+    let (code, err, calls, ran) = queued_stop("rq-unchecked", "cockpit-review-5", "fail");
+    assert_eq!((code, ran), (Some(1), false), "{err}");
+    assert!(
+        err.starts_with("cockpit-tui: hook: the ◆ of the pane cannot be updated: ") && err.contains("no server running"),
+        "{err}"
+    );
+    assert!(calls.lines().any(|l| l.starts_with("list-buffers ")), "{calls}");
+    assert_eq!(calls.lines().last(), Some(own_state(&calls, Req::Stopped).as_str()), "{calls}");
+    assert!(!calls.contains("@cockpit_review "), "{calls}");
 }
 
 /// #2112: a review queued for the pane waits in the buffer its option names. With the buffer there,

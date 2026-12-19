@@ -166,6 +166,8 @@ fn main() {
     // first, so every panic from here on, on any thread, ends the process by SIGABRT, except a hook
     // plugin's, which the dispatcher catches (#2119)
     cockpit_tui::panics::install();
+    // second, before any subcommand starts a child: an inherited SIG_IGN would fail every wait
+    cockpit_tui::panics::sigchld_default();
     let args = utf8_args();
     let action: Option<board::Exit> = match args.first().map(String::as_str) {
         Some("board") => match board::opts(&args[1..]) {

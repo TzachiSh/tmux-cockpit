@@ -907,9 +907,8 @@ Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`
 (`PROBE_WAIT`), and 20 s for all of the diff scan's git together
 (`SCAN_WAIT`). A git past it is killed with its process group, and the folder
 reads `git timed out` in place of its facts, with no `loc` when the `rev-parse`
-timed out, until its next scan. A git whose exit cannot be waited for, as when the
-board runs under a parent that ignores SIGCHLD, reads `git wait failed` the same way.
-A git that writes, such as the branch picker's
+timed out, until its next scan. A git whose exit cannot be waited for reads
+`git wait failed` the same way. A git that writes, such as the branch picker's
 switch, has no limit: a kill in the middle of a write can leave `index.lock` or
 a half-written index.
 
