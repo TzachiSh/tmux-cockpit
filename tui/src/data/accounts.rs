@@ -88,18 +88,23 @@ pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
 }
 
 /// #1815: what can log claude in from the caller's environment rather than from a config folder:
-/// an API key or token, a cloud provider, a Console profile
-/// (<https://code.claude.com/docs/en/authentication>). [`auth_status`] runs with none of them, so
-/// its answer is the folder's own. Each claude [`run_under`] starts runs with none of them too
+/// an API key or token, a refresh token `claude auth login` exchanges, a cloud provider, a Console
+/// profile (<https://code.claude.com/docs/en/authentication>,
+/// <https://code.claude.com/docs/en/env-vars>). [`auth_status`] runs with none of them, so its
+/// answer is the folder's own. Each claude [`run_under`] starts runs with none of them too
 /// (#1958), as one set in tmux's environment would outrank the folder's login while the tile names
 /// the folder's account.
-const LOGIN_ENV: [&str; 7] = [
+const LOGIN_ENV: [&str; 11] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
     "ANTHROPIC_PROFILE",
 ];
 
@@ -107,7 +112,9 @@ const LOGIN_ENV: [&str; 7] = [
 /// that build its command.
 #[cfg(test)]
 pub(crate) const STRIPPED: &str = "-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \
-    -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX -u CLAUDE_CODE_USE_FOUNDRY -u ANTHROPIC_PROFILE";
+    -u CLAUDE_CODE_OAUTH_REFRESH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
+    -u CLAUDE_CODE_USE_FOUNDRY -u CLAUDE_CODE_USE_MANTLE -u CLAUDE_CODE_USE_ANTHROPIC_AWS \
+    -u CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD -u ANTHROPIC_PROFILE";
 
 /// #1815: how long `accounts login` waits for [`auth_status`]'s answer.
 pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -845,9 +852,13 @@ mod tests {
                 gone("ANTHROPIC_API_KEY"),
                 gone("ANTHROPIC_AUTH_TOKEN"),
                 gone("ANTHROPIC_PROFILE"),
+                gone("CLAUDE_CODE_OAUTH_REFRESH_TOKEN"),
                 gone("CLAUDE_CODE_OAUTH_TOKEN"),
+                gone("CLAUDE_CODE_USE_ANTHROPIC_AWS"),
+                gone("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"),
                 gone("CLAUDE_CODE_USE_BEDROCK"),
                 gone("CLAUDE_CODE_USE_FOUNDRY"),
+                gone("CLAUDE_CODE_USE_MANTLE"),
                 gone("CLAUDE_CODE_USE_VERTEX"),
                 ("CLAUDE_CONFIG_DIR".to_string(), Some("/h/.claude-4".to_string())),
             ]
