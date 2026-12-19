@@ -32083,6 +32083,7 @@ sv_stub() {
 [ -z "${SV_EXPECT:-}" ] || printf '%s\n' "$SV_EXPECT" > "$COCKPIT_ACTION.expect"
 [ -z "${SV_TEXT:-}" ] || printf '%s\n' "$SV_TEXT" > "$COCKPIT_ACTION.text"
 [ -z "${SV_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS:-}" > "$SV_GLYPHS_OUT"
+[ -z "${SV_PICKARGS:-}" ] || printf '%s\n' "$*" > "$SV_PICKARGS"
 printf '%s\n' "$SV_LINE" > "$COCKPIT_ACTION"
 [ -z "${SV_RENAME:-}" ] || "$SV_TMUX" -L "$SV_SOCK" rename-session -t "$SV_TARGET" "$SV_RENAME"
 STUB
@@ -32314,6 +32315,25 @@ SVG=$("$TMUX_REAL" -L "$SVS" display-message -p -t gamma: '#{session_id}')
 
 svrun SV_LINE="kill-session $SVG"
 is "a kill with no .expect kills nothing" "alpha beta gamma " "$(sv_names)"
+# #2547: tm tests the picker's id and TM_SID with is_sid, whose digits are spelled out: in
+# en_US.UTF-8 a regex [0-9] also takes ², so tm asked tmux for a session $² and handed the picker
+# --current $². utf8_loc proves the regex range widens there.
+if SVLOC=$(utf8_loc); then
+    svrun LOCPATH="$SVLOC" LC_ALL=en_US.UTF-8 SV_LINE='kill-session $²' SV_EXPECT=gamma
+    case "$SVERR" in
+        *"✕ the picker named '\$²', which is not a session id; nothing changed"*) \
+                ok "#2547: in en_US.UTF-8, tm refuses the picker's id \$² as no session id" ;;
+        *) bad "#2547: in en_US.UTF-8, tm refuses the picker's id \$² as no session id" \
+                "✕ the picker named '\$²', which is not a session id" "$SVERR" ;;
+    esac
+    is "#2547: and nothing is killed" "alpha beta gamma " "$(sv_names)"
+    svrun LOCPATH="$SVLOC" LC_ALL=en_US.UTF-8 TM_SID='$²' SV_PICKARGS="$SVD/pickargs" \
+        SV_LINE="kill-session $SVG"
+    is "#2547: in en_US.UTF-8, a TM_SID of \$² gives the picker no --current" "sessions" \
+        "$(cat "$SVD/pickargs" 2>/dev/null)"
+else
+    bad "#2547: a UTF-8 locale whose regex [0-9] matches ² loads (localedef en_US.UTF-8)" "loaded" "none"
+fi
 svrun SV_LINE="rename-session $SVG" SV_EXPECT=gamma SV_TARGET="$SVG" SV_RENAME=other SV_TEXT=zed
 is "a rename races the same way and is refused" "alpha beta other " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" rename-session -t "$SVG" gamma
@@ -32586,7 +32606,7 @@ cat > "$TP/tmux" <<'STUB'
 #!/bin/sh
 case "$1" in display-popup|new-window) eval "printf %s \"\${$#}\"" > "$TP_LOG.cmd" ;; esac
 case "$1" in
-  display-message) printf '%s\n' "$TP_ANSWER" ;;
+  display-message) case "$2" in -c) shift; printf '%s\n' "$*" >> "$TP_LOG.msg" ;; *) printf '%s\n' "$TP_ANSWER" ;; esac ;;
   display-popup)   shift; printf '%s\n' "$*" >> "$TP_LOG" ;;
   new-window)      shift; printf 'WINDOW %s\n' "$*" >> "$TP_LOG" ;;
 esac
@@ -32615,6 +32635,53 @@ is "@cockpit_touch on at a desktop width: full width" "-w 200 -h 14" "$(tpsize '
 is "the size options are ceilings, percent or cells" "-w 120 -h 10" \
     "$(tpsize '7|3||60%|10|' 200 50)"
 is "and never floors" "-w 140 -h 14" "$(tpsize '7|3||90%|40|' 200 50)"
+# #2547: ceiling spells its digits out, so a size option with a non-ASCII digit is said and not
+# used, whatever the bash. bash +O globasciiranges runs tm as bash 4 does, and the row first proves
+# the glob range widens there, as version_cmd's rows do (#830).
+if TPLOC=$(utf8_loc); then
+    for tpd in ² ١; do
+        tpw="5$tpd%"
+        tpt="#2547: with globasciiranges off in en_US.UTF-8, a width of $tpw is said and not used"
+        if [ "$(env LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+                'case $1 in [0-9]) echo widens ;; esac' _ "$tpd")" != widens ]; then
+            bad "$tpt" "the glob range widens" "it does not"
+            continue
+        fi
+        : > "$TP/log"; rm -f "$TP/log.msg"
+        tperr=$(env -u TMUX LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
+            TP_ANSWER="$(printf '7|3||%s||' "$tpw" | tr '|' '\037')" \
+            bash +O globasciiranges "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 %7 2>&1 >/dev/null)
+        tpsaid="cockpit: @cockpit_popup_width is $tpw, not N or N%, so the popup keeps its own size"
+        is "$tpt" "-w 140 -h 14|$tpsaid|-c /dev/pts/9 -l $tpsaid" \
+            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr|$(cat "$TP/log.msg" 2>/dev/null)"
+    done
+else
+    bad "#2547: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
+# #2547: the other three calls of ceiling name their own option: the height with touch off, and
+# the width and the height with @cockpit_touch on. Each answer sets one option to 5²%.
+if TPLOC=$(utf8_loc); then
+    for tpc in "off;height;-w 140 -h 14;7|3|||5²%|" "on;width;-w 200 -h 14;7|3|on|5²%||" \
+        "on;height;-w 200 -h 14;7|3|on||5²%|"; do
+        IFS=';' read -r tpk tpo tps tpa <<< "$tpc"
+        tpt="#2547: with globasciiranges off in en_US.UTF-8, touch $tpk, a $tpo of 5²% is said and not used"
+        if [ "$(env LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
+                'case $1 in [0-9]) echo widens ;; esac' _ ²)" != widens ]; then
+            bad "$tpt" "the glob range widens" "it does not"
+            continue
+        fi
+        : > "$TP/log"; rm -f "$TP/log.msg"
+        tperr=$(env -u TMUX LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
+            TP_ANSWER="$(printf '%s' "$tpa" | tr '|' '\037')" \
+            bash +O globasciiranges "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 %7 2>&1 >/dev/null)
+        tpsaid="cockpit: @cockpit_popup_$tpo is 5²%, not N or N%, so the popup keeps its own size"
+        is "$tpt" "$tps|$tpsaid|-c /dev/pts/9 -l $tpsaid" \
+            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr|$(cat "$TP/log.msg" 2>/dev/null)"
+    done
+else
+    bad "#2547: a UTF-8 locale whose glob [0-9] matches ² loads, for the other three calls" "loaded" "none"
+fi
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
