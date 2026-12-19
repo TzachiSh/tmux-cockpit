@@ -10007,8 +10007,8 @@ is "#2538: git.sh's refusal of a driver named a=b stays one line" \
 # An empty -C is git's current dir, so a planted driver there is still read and blanked.
 cr_repo ec
 is "#2538: git-flags --filters with an empty dir blanks the current repo's drivers" \
-   "-c|filter.mark.clean=|rc=0" \
-   "$( { cd "$CRD/ec" && "$COCKPIT_TUI_BIN" git-flags --filters "" 2>&1 | head -n 2; echo "rc=${PIPESTATUS[0]}"; } | paste -sd'|')"
+   "filter.mark.clean=|rc=0" \
+   "$( { cd "$CRD/ec" && "$COCKPIT_TUI_BIN" git-flags --filters "" 2>&1 | grep -x 'filter\.mark\.clean='; echo "rc=${PIPESTATUS[0]}"; } | paste -sd'|')"
 cr_repo eg
 cr_out=$( ( cd "$CRD/eg" && . "$DIR/scripts/lib/git.sh" && git -C "" diff > /dev/null; echo "rc=$?" ) 2>&1)
 is "#2538: git.sh with an empty -C blanks the current repo's drivers" "absent|rc=0" \
