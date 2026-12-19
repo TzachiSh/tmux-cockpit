@@ -32438,7 +32438,7 @@ cat > "$TP/tmux" <<'STUB'
 #!/bin/sh
 case "$1" in display-popup|new-window) eval "printf %s \"\${$#}\"" > "$TP_LOG.cmd" ;; esac
 case "$1" in
-  display-message) printf '%s\n' "$TP_ANSWER" ;;
+  display-message) case "$2" in -c) shift; printf '%s\n' "$*" >> "$TP_LOG.msg" ;; *) printf '%s\n' "$TP_ANSWER" ;; esac ;;
   display-popup)   shift; printf '%s\n' "$*" >> "$TP_LOG" ;;
   new-window)      shift; printf 'WINDOW %s\n' "$*" >> "$TP_LOG" ;;
 esac
@@ -32479,13 +32479,13 @@ if TPLOC=$(utf8_loc); then
             bad "$tpt" "the glob range widens" "it does not"
             continue
         fi
-        : > "$TP/log"
+        : > "$TP/log"; rm -f "$TP/log.msg"
         tperr=$(env -u TMUX LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
             TP_ANSWER="$(printf '7|3||%s||' "$tpw" | tr '|' '\037')" \
             bash +O globasciiranges "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 %7 2>&1 >/dev/null)
-        is "$tpt" \
-            "-w 140 -h 14|cockpit: @cockpit_popup_width is $tpw, not N or N%, so the popup keeps its own size" \
-            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr"
+        tpsaid="cockpit: @cockpit_popup_width is $tpw, not N or N%, so the popup keeps its own size"
+        is "$tpt" "-w 140 -h 14|$tpsaid|-c /dev/pts/9 -l $tpsaid" \
+            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr|$(cat "$TP/log.msg" 2>/dev/null)"
     done
 else
     bad "#2547: a UTF-8 locale whose glob [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
@@ -32503,13 +32503,13 @@ if TPLOC=$(utf8_loc); then
             bad "$tpt" "the glob range widens" "it does not"
             continue
         fi
-        : > "$TP/log"
+        : > "$TP/log"; rm -f "$TP/log.msg"
         tperr=$(env -u TMUX LOCPATH="$TPLOC" LC_ALL=en_US.UTF-8 PATH="$TP:$PATH" TP_LOG="$TP/log" \
             TP_ANSWER="$(printf '%s' "$tpa" | tr '|' '\037')" \
             bash +O globasciiranges "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 %7 2>&1 >/dev/null)
-        is "$tpt" \
-            "$tps|cockpit: @cockpit_popup_$tpo is 5²%, not N or N%, so the popup keeps its own size" \
-            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr"
+        tpsaid="cockpit: @cockpit_popup_$tpo is 5²%, not N or N%, so the popup keeps its own size"
+        is "$tpt" "$tps|$tpsaid|-c /dev/pts/9 -l $tpsaid" \
+            "$(sed 's/.*\(-w [0-9]* -h [0-9]*\).*/\1/' "$TP/log")|$tperr|$(cat "$TP/log.msg" 2>/dev/null)"
     done
 else
     bad "#2547: a UTF-8 locale whose glob [0-9] matches ² loads, for the other three calls" "loaded" "none"
