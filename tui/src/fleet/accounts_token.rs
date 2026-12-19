@@ -9,7 +9,8 @@
 //! [`secret_line`](crate::backend::secret_line), which puts the terminal's settings back after
 //! Enter, Ctrl-D, Ctrl-C and a panic. Else it reads stdin to its end. It takes at most [`CAP`]
 //! bytes. The input, trimmed, must be one setup-token ([`token_in`]). No byte of the input is ever
-//! printed: each refusal is fixed words.
+//! printed: each refusal is fixed words. Add account's window takes its paste through the same
+//! flow, [`keep`], after its `claude setup-token` step.
 //!
 //! The token goes to its file and nowhere else: never argv, the environment, a log or a tmux
 //! option. The folder is a private folder ([`own_leaf`](crate::store::own_leaf)), and the file is
@@ -216,18 +217,53 @@ pub fn place(path: &Path, token: &str) -> Result<(), String> {
         .map_err(|(p, e)| format!("cannot write {}: {e}", crate::store::shown(&p)))
 }
 
-/// `cockpit-tui accounts token <account>`: the token from [`input`], checked by [`token_in`],
-/// kept by [`place`] in [`token_path`], and where it went on stdout. Err, with nothing written,
-/// for no config folder and for a name that is no account, both before stdin is read, for an input
-/// that cannot be read, and for each refusal of [`token_in`] and [`place`].
+/// Why [`keep`] wrote nothing. None holds a byte of the input.
+#[derive(Debug, PartialEq)]
+pub(crate) enum NotKept {
+    /// The input was empty, Enter alone.
+    Empty,
+    /// The input was not one setup-token ([`token_in`]).
+    NotOne,
+    /// The input could not be read, was too long, `go` said stop, or [`place`] refused, and why.
+    Failed(String),
+}
+
+impl std::fmt::Display for NotKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotKept::Empty => f.write_str(EMPTY),
+            NotKept::NotOne => f.write_str(NOT_ONE),
+            NotKept::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// One setup-token for `account` into `path`: the token from [`input`], checked by [`token_in`]
+/// and kept by [`place`]; the token kept. `go` is asked once the input is read and before
+/// anything is written: false writes nothing, as for a window closed during the read (#1817). The
+/// one flow of [`capture`] and of Add account's setup-token step.
+pub(crate) fn keep(account: &str, path: &Path, go: impl Fn() -> bool) -> Result<String, NotKept> {
+    let read = input(account).map_err(NotKept::Failed)?;
+    if !go() {
+        return Err(NotKept::Failed("the window was closed".into()));
+    }
+    let token = match token_in(&read) {
+        Ok(t) => t,
+        Err(EMPTY) => return Err(NotKept::Empty),
+        Err(_) => return Err(NotKept::NotOne),
+    };
+    place(path, &token).map_err(NotKept::Failed)?;
+    Ok(token)
+}
+
+/// `cockpit-tui accounts token <account>`: [`keep`] into [`token_path`], and where it went on
+/// stdout. Err, with nothing written, for no config folder and for a name that is no account, both
+/// before stdin is read, and for each refusal of [`keep`].
 pub(crate) fn capture(account: &str) -> Result<(), String> {
     let path = path_for(account)?;
     let listed = crate::data::accounts::read()?.accounts;
     super::account_run(&listed, account)?;
-    let token = input(account)
-        .and_then(|i| token_in(&i).map_err(str::to_string))
-        .map_err(|why| format!("nothing was written: {why}"))?;
-    place(&path, &token).map_err(|why| format!("nothing was written: {why}"))?;
+    keep(account, &path, || true).map_err(|why| format!("nothing was written: {why}"))?;
     crate::out::line(format_args!(
         "cockpit-tui: accounts: {account}'s token is in {}",
         crate::store::shown(&path)

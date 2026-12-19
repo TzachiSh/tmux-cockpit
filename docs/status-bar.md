@@ -235,8 +235,15 @@ Branch and worktree come from reading `.git/HEAD` directly, with **no `git`
 process at all**, since a repo's HEAD is a one-line file. The branch is not read on a
 redraw: hooks run `tmux-where branch --set` on a focus change, a new window or
 split, and a shell prompt (OSC 133), and it writes the pane's `@cockpit_branch`
-only when the branch changed. git is still asked for one case it alone can
-answer: a detached HEAD, whose short-hash width git decides from the size of
+only when the branch changed. A pane id that `lib/pane.sh`'s `is_pane`
+refuses (`%1x` too) writes nothing and says so on stderr, with exit 0: the
+hooks pass `#{pane_id}`, which `is_pane` always takes, so only a call by hand
+sees it. A `lib/pane.sh` that cannot load writes nothing either, and says
+`tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so
+@cockpit_branch is unchanged` on the client through `hook_fault`, held until
+a key; outside tmux, or without `lib/fmt.sh`, it says nothing. git is still
+asked for one case it alone can answer: a detached HEAD, whose short-hash
+width git decides from the size of
 the repo. The path is a native format. Only an ssh pane runs `tmux-where` on a
 redraw, to name its destination.
 

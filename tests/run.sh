@@ -2938,6 +2938,10 @@ is "#2053: session on its own pane without lib/hook.sh says so (#2112)" \
 lqs nopane '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
 is "#2521: session for a pane not its own without lib/pane.sh says so" \
     "$LQM session could not load scripts/lib/pane.sh, so it saved no session id and wrote no state" "$(cat "$LQLOG")"
+# #2530: account-auto checks its pane argument with lib/pane.sh's is_pane, so it needs that lib too.
+lqs nopane "" "" account-auto "$LQP"
+is "#2530: account-auto without lib/pane.sh says so" \
+    "$LQM account-auto could not load scripts/lib/pane.sh, so auto mode moved nothing" "$(cat "$LQLOG")"
 # #2112: sub-end's SessionEnd also ends the pane's session, so its words name the state too. off,
 # whose own part's load of lib/hook.sh the #2051 row here held, is a retired word: no shell verb
 # builds the own part.
@@ -3007,6 +3011,10 @@ lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
     "0|$LGM/tui.sh, so this Stop handed over no queued review|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
+# #2530: a Stop checks TMUX_PANE with lib/pane.sh's is_pane, so it needs that lib too.
+lgr "$LGD/nopane/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2530: a Stop without lib/pane.sh says so, and prints nothing" \
+    "0|$LGM/pane.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 lgr "$LGD/notui/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/tui.sh says it on stderr only, with no client message" \
     "1|review-gate --concede: lib/tui.sh cannot load; nothing recorded|" \
@@ -3039,6 +3047,11 @@ done
 lgw "$LGD/noxdg/scripts"; lgrc=$?
 is "#2255: a Stop under tmux from no pane without lib/xdg.sh says so on stderr and exits 1" \
     "1|review-gate: lib/xdg.sh cannot load; $LGS||0" \
+    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
+# #2530: lib/pane.sh loads before the exit for no pane, so a worker's Stop without it says so too.
+lgw "$LGD/nopane/scripts" "${LGJ[@]}"; lgrc=$?
+is "#2530: a worker's Stop without lib/pane.sh says so on stderr and exits 1" \
+    "1|review-gate: lib/pane.sh cannot load; $LGS||0" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
 LGH="the context gauge, the allowance and the title are not read, and the status line is empty"
 LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
@@ -4935,6 +4948,24 @@ is "it counts its own" "1" \
 "$TMUX_REAL" -L "$RG" set -gu @cockpit_rewake_cap >/dev/null 2>&1
 "$TMUX_REAL" -L "$RG2" kill-server >/dev/null 2>&1
 unset -f rg_n rg_wait rg_run rg_rc rg2_run
+# #2530: a TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is said on stderr with exit 1,
+# and the Stop hands over nothing and keeps no rewake count, though the payload is a rewake. An
+# empty TMUX_PANE is a worker's Stop: exit 0 and no word. Each Stop has a state folder of its own.
+rgp() {                       # <TMUX_PANE>: one rewake Stop -> rc|stdout|stderr|rewake counts
+    local rgp_st
+    rgp_st=$(mktmpd)
+    printf '%s\n' '{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":true}' |
+        TMUX="$SOCKDIR/$RG,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$rgp_st" \
+        "$DIR/scripts/review-gate" > "$rgp_st/out" 2> "$rgp_st/err"
+    printf '%s|%s|%s|%s' "$?" "$(cat "$rgp_st/out")" "$(cat "$rgp_st/err")" \
+        "$(find "$rgp_st" -name 'loop-*' | wc -l | tr -d ' ')"
+    rm -rf "$rgp_st"
+}
+is "#2530: review-gate with TMUX_PANE=%1x says so on stderr, exits 1 and keeps no rewake count" \
+    "1||review-gate: %1x is no pane id, so this Stop handed over no queued review and kept no rewake count|0" \
+    "$(rgp %1x)"
+is "#2530: review-gate with an empty TMUX_PANE exits 0 and says nothing" "0|||0" "$(rgp '')"
+unset -f rgp
 "$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
 fi
 
@@ -5261,6 +5292,42 @@ chmod +x "$WSD/bin/tmux"
 PATH="$WSD/bin:$PATH" wset "$WSR"
 is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
    "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
+# #2530: the pane goes through lib/pane.sh's is_pane. A value it refuses, %1x too, is said on
+# stderr, exit 0, and no pane's branch moves. With no lib/pane.sh to load, lib/fmt.sh's load_fault
+# says so on the client, as a tmux on PATH logs, and stderr stays empty. The repo pane's HEAD
+# moves first, so a --set that went on would write it.
+printf 'ref: refs/heads/np\n' > "$WSD/repo/.git/HEAD"
+wsn_e="$WSD/wsn.err"
+TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set %1x >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set %1x says so on stderr, exits 0 and sets no branch" \
+    "0|tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
+wsn_d="$WSD/nopane"; mkdir "$wsn_d"; cp -R "$DIR/scripts" "$wsn_d/"; rm "$wsn_d/scripts/lib/pane.sh"
+wsn_l="$WSD/wsn.shown"; : > "$wsn_l"; mkdir "$WSD/dm"
+cat > "$WSD/dm/tmux" <<WSDEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$wsn_l")
+exec $(tq "$SHIM/tmux") "\$@"
+WSDEOF
+chmod +x "$WSD/dm/tmux"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_d/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set without lib/pane.sh says so on the client and sets no branch" \
+    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so @cockpit_branch is unchanged|fix;" \
+    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+# Without lib/fmt.sh as well there is no load_fault to say it with: nothing on stderr or the
+# client, exit 0, and the branch stays.
+wsn_n="$WSD/nolibs"; mkdir "$wsn_n"; cp -R "$DIR/scripts" "$wsn_n/"
+rm "$wsn_n/scripts/lib/pane.sh" "$wsn_n/scripts/lib/fmt.sh"
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
+    "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+unset wsn_e wsn_d wsn_l wsn_n wsnrc
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -25803,6 +25870,14 @@ printf '%s\n' '#!/bin/sh' \
     '    echo "{\"loggedIn\":true}"; exit 0' \
     'fi' \
     'if [ "$*" = "auth status" ]; then echo "{\"authMethod\":\"none\"}"; exit 1; fi' \
+    'if [ "$*" = "setup-token" ]; then' \
+    '    env > "$ALSOUT.stenv"' \
+    '    [ ! -e "$ALSOUT.stfail" ] || exit 1' \
+    '    echo zzmark-setup-token-screen; seq -f zzfill%g 40; echo sk-ant-oat01-zzFakeTestValue_0001' \
+    '    n=0' \
+    '    while [ -e "$ALSOUT.sthold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    '    exit 0' \
+    'fi' \
     'if [ -e "$ALSOUT.quick" ]; then' \
     '    [ ! -e "$ALSOUT.cfg" ] || cp "$ALSOUT.cfg" "$CLAUDE_CONFIG_DIR/.claude.json"' \
     '    echo up > "$ALSOUT.up"; exit 0' \
@@ -25951,6 +26026,23 @@ als_cfg() {
 }
 als_both() { [ -d "$alsh/.claude-2" ] && [ -d "$alsh/.claude-3" ] && echo both; }
 als_text() { "$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null; }
+# #1817: a window whose login finished offers a setup-token before its Enter prompt; Enter skips
+# it. A window that never offers one goes straight to the prompt.
+als_skip() {
+    local i c
+    for i in $(seq 1 "$POLLS"); do
+        c=$(als_text)
+        case $c in
+            *"Enter closes this window"*) return 0 ;;
+            *"Enter to skip:"*)
+                "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+                until_cap "$ALS" t:1 '*Enter closes this window*'
+                return ;;
+        esac
+        sleep 0.1
+    done
+    return 1
+}
 rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
 rm -f "$alsd/out.asked"
 : > "$alsd/out.quick"; : > "$alsd/out.yes"; : > "$alsd/out.hold"
@@ -25966,7 +26058,7 @@ esac
 is "Add account's window says it checks the login before claude's auth status answers (#1817)" \
     ok "$alsc"
 rm -f "$alsd/out.hold"
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in as alex@example.com, its folder "*".claude-2"*)
@@ -25978,7 +26070,7 @@ esac
 rm -rf "$alsh/.claude-2"
 printf '%s\n' '{"userID":"x","projects":{}}' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in with no account email (an API key or token login), its folder "*)
@@ -25994,7 +26086,7 @@ mkdir -m 700 "$alsh/.claude-2"
 als_cfg "$alsh/.claude-2/.claude.json" org-1
 als_cfg "$alsd/out.cfg" org-1
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc="$(als_text)|$(als_both)"
 alsr="a login the same as account 2's, email and organization, is said; both folders stay (#1817)"
 alsw="account 2 has the same login (alex@example.com, same organization); both folders stay. If"
@@ -26007,7 +26099,7 @@ esac
 rm -rf "$alsh/.claude-3"
 als_cfg "$alsh/.claude-2/.claude.json" org-2
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc="$(als_text)|$(als_both)"
 case $alsc in
     *"same login"*) ;;
@@ -26023,7 +26115,7 @@ is "the same email in another organization is no warning, and both folders stay 
 rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
 printf '%s\n' '{not json' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"cockpit-tui: accounts: account 2 is logged in, but its config could not be read: "*"it is not a JSON object"*", its folder "*)
@@ -26035,7 +26127,7 @@ rm -rf "$alsh/.claude-2"
 mkdir -p "$alsh/.claude-2/.claude.json"
 als_cfg "$alsd/out.cfg" org-1
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 3 is logged in as alex@example.com"*"cannot tell whether account 2 has the same login: "*"cannot be read"*)
@@ -26053,7 +26145,7 @@ als_add
 until_file "$alsd/out.asked" asked
 chmod 300 "$alsh"
 rm -f "$alsd/out.hold"
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 chmod "$alsmode" "$alsh"
 case $alsc in
@@ -26066,17 +26158,225 @@ fi
 rm -rf "$alsh/.claude-2"
 printf '%s\n' '{"oauthAccount":{"emailAddress":"alex\u001b[2K@example.com"}}' > "$alsd/out.cfg"
 als_add
-until_cap "$ALS" t:1 '*Enter closes this window*'
+als_skip
 alsc=$(als_text)
 case $alsc in
     *"account 2 is logged in as alex[2K@example.com, its folder "*) alsc=ok ;;
 esac
 is "an email's control character is dropped from the logged-in line (#1817)" ok "$alsc"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# #1817: the setup-token step. Each window's login finishes logged in as alex@example.com. The
+# offer's y runs the stub's setup-token, which records its environment, draws a marker line, 40
+# lines more, so the marker scrolls into the pane's history, then a made-up token, which stays on
+# its screen, and holds while ALSOUT.sthold is there, or ends 1 with ALSOUT.stfail there.
+# ANTHROPIC_API_KEY in tmux's environment must not reach it. The token file goes under
+# XDG_CONFIG_HOME in the block's folder. Two tmux buffers are there before the paste: one that is
+# exactly the token, and one that holds it among other text.
+alstv=sk-ant-oat01-zzFakeTestValue_0001
+alstf="$alsd/xdg/tmux-cockpit/tokens/2"
+als_offer() { until_cap "$ALS" t:1 '*Enter to skip:*'; }
+als_paste() { until_cap "$ALS" t:1 "*Paste 2's setup-token, then press Enter:*"; }
+als_said() {
+    case $(als_text) in
+        *"no setup-token kept; run cockpit-tui accounts token 2 later to keep one"*) echo said ;;
+    esac
+}
+# Each row after the first three starts with the account's folder and the XDG folder gone, so a
+# token file an earlier row wrote cannot pass or fail it.
+als_nofile() { [ -e "$alstf" ] || echo "no file"; }
+"$TMUX_REAL" -L "$ALS" set-environment -g XDG_CONFIG_HOME "$alsd/xdg" \; \
+    set-environment -g ANTHROPIC_API_KEY not-a-token \; set-buffer -b zzexact "$alstv" \; \
+    set-buffer -b zzpart "x $alstv y" >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsh/.claude-3"
+rm -f "$alsd/out.stenv"
+als_cfg "$alsd/out.cfg" org-1
+: > "$alsd/out.sthold"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 "*$alstv*"
+alsts=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
+rm -f "$alsd/out.sthold"
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "y and a good paste keep the setup-token, 0600 in a 0700 folder, from a setup-token run under the folder with no API key (#1817)" \
+    "$alstv|600|700|CLAUDE_CONFIG_DIR=$alsh/.claude-2|0" \
+    "$(cat "$alstf" 2>/dev/null)|$(stat -c %a "$alstf" 2>/dev/null)|$(stat -c %a "${alstf%/*}" 2>/dev/null)|$(grep '^CLAUDE_CONFIG_DIR=' "$alsd/out.stenv" 2>/dev/null)|$(grep -c '^ANTHROPIC_API_KEY=' "$alsd/out.stenv" 2>/dev/null)"
+# The marker was in the window's history and the token on its screen while setup-token held: the
+# control.
+case $alsts in *zzmark-setup-token-screen*"$alstv"*) alstc=seen ;; *) alstc=unseen ;; esac
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzmark-setup-token-screen* | *"$alstv"*) alstc="$alstc|kept" ;;
+    *) alstc="$alstc|gone" ;;
+esac
+is "after the setup-token step the window's screen and history hold neither the token nor its screen (#1817)" \
+    "seen|gone" "$alstc"
+case $(als_text) in *"removed 1 tmux buffers that held the token"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "a tmux buffer that is exactly the kept token goes and is counted, one that holds more stays (#1817)" \
+    "said|zzpart" \
+    "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; delete-buffer -b zzpart >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "Enter at the setup-token offer skips it: no setup-token run, no file, and the later line (#1817)" \
+    "said|no run|no file" "$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+is "an empty paste keeps no setup-token and says how to keep one later (#1817)" \
+    "said|no file" "$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# Two pastes that are not a setup-token: each refused, neither drawn, and nothing kept.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l zzbad-first-input
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 "*not one setup-token, so nothing was written; paste it again*Paste 2's*"
+case $(als_text) in *zzbad-first-input*) alstc=drawn ;; *) alstc=refused ;; esac
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l zzbad-second-input
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzbad-*) alstc="$alstc|drawn" ;;
+    *"nothing was written: the input is not one setup-token"*) alstc="$alstc|refused" ;;
+esac
+is "two pastes that are not a setup-token are each refused, neither drawn, and nothing kept (#1817)" \
+    "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+: > "$alsd/out.stfail"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"claude setup-token ended with exit 1, so no setup-token was asked for"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "a setup-token that ends 1 asks for no paste and keeps nothing (#1817)" "said|no file" \
+    "$alstc|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+rm -f "$alsd/out.stfail"
+# Ctrl-C at the paste prompt: the read takes it as a byte, puts the terminal back and ends the
+# paste, so nothing is kept, and the window goes on to its Enter prompt.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in *"nothing was written: interrupted"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "Ctrl-C at the setup-token paste keeps nothing, says so, and the window reaches its Enter prompt (#1817)" \
+    "said|said|no file" "$alstc|$(als_said)|$(als_nofile)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# A hangup at the paste prompt, a good token typed and no Enter: SIGHUP, sent to the board, the
+# window's own process as its command execs it, by pid_sig once its start time matches. The pane
+# stays open, so the read is not ended by a closed terminal: the signal interrupts it, the retry
+# reads the /dev/null the handler put on stdin, and what was typed comes back as the line. It is not
+# kept, as the window is gone by then. The board still ends, and the folder stays. The half second
+# lets the read take the typed bytes, one at a time with ICANON off, before the signal.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+alstb=$("$TMUX_REAL" -L "$ALS" display -p -t t:1 '#{pane_pid}' 2>/dev/null)
+alstt=$(pid_start "$alstb")
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+sleep 0.5
+alstk=$(pid_sig HUP "$alstb" "$alstt")
+als_bended() { [ -n "$alstt" ] && [ "$(pid_start "$alstb")" != "$alstt" ] && echo ended; }
+until_out ended als_bended
+is "a hangup at the setup-token paste keeps nothing, and the board ends with the folder kept (#1817)" \
+    "|ended|no file|kept" \
+    "$alstk|$(als_bended)|$(als_nofile)|$([ -d "$alsh/.claude-2" ] && echo kept)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+# COCKPIT_READONLY in the window's environment: the board's tmux writes are refused, so after a
+# good paste the token is kept, the buffer that is exactly it stays, the screen is not cleared, and
+# the window says both.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_READONLY 1 \; set-buffer -b zzexact "$alstv" \
+    >/dev/null 2>&1
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+alstc=$(als_text)
+alsta=unsaid; alstr=unsaid
+case $alstc in
+    *"the setup-token's screen could not be cleared: COCKPIT_READONLY is set; close this window to drop it"*)
+        alsta=said ;;
+esac
+case $alstc in
+    *"the tmux buffers could not be checked for the token: COCKPIT_READONLY is set"*) alstr=said ;;
+esac
+is "with the board's tmux writes refused the token is kept, and the window says its screen and buffers stay (#1817)" \
+    "said|said|$alstv|zzexact" \
+    "$alsta|$alstr|$(cat "$alstf" 2>/dev/null)|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zzexact)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_READONLY \; \
+    delete-buffer -b zzexact >/dev/null 2>&1
+# A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
+# name, which -t would take as that session's active pane: the add's own window, as tmux makes a
+# new window the current one. The clear is refused and said, and the window keeps the lines it
+# printed before it. setup-token ends 1, so no paste is asked.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+: > "$alsd/out.stfail"
+"$TMUX_REAL" -L "$ALS" set -g @cockpit_tui_cmd "env TMUX_PANE=t $(tq "$COCKPIT_TUI_BIN")" \
+    >/dev/null 2>&1
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"the setup-token's screen could not be cleared: TMUX_PANE \"t\" is no pane id; close this window to drop it"*)
+        alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *"account 2 is logged in as alex@example.com"*) alstc="$alstc|kept" ;;
+    *) alstc="$alstc|cleared" ;;
+esac
+is "a TMUX_PANE that names a session, not a pane, is refused for the clear and said, and the window keeps its lines (#1817)" \
+    "said|kept" "$alstc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" \
+    >/dev/null 2>&1
+rm -f "$alsd/out.stfail"
+# Ctrl-C at the offer: the read the offer waits in ends, no setup-token runs, and the window says so
+# and goes on to its Enter prompt.
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+rm -f "$alsd/out.stenv"
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in *"the setup-token offer was stopped by Ctrl-C"*) alstc=said ;; *) alstc=unsaid ;; esac
+is "Ctrl-C at the setup-token offer ends it with no setup-token run, says so, and the window reaches its Enter prompt (#1817)" \
+    "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
-unset -f als_add als_gone als_win als_ended als_cfg als_both als_text
-unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode
+unset -f als_add als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
+    als_said als_nofile als_bended
+unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode alstv alstf alsts alstc \
+    alstb alstt alstk alsta alstr
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
@@ -26582,7 +26882,8 @@ until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''*'$'\n''*limit*'
 is "a Stop held by a shell runs no account-auto (#1561)" limit \
     "$(atc | sed -n '5,$p' | cut -d'|' -f1 | cut -d' ' -f4)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
-# only as the third word, nothing for an argument that is no pane, and 0 and no output each time.
+# only as the third word, nothing run for an argument that is no pane (said on no client out of
+# tmux, #2069), and 0 and no output each time.
 atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
     ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$@" 2>&1; printf '|%s' "$?"; }
 : > "$atd/calls"; atl="$atd/st/tmux-cockpit/tui.log"
@@ -26617,6 +26918,17 @@ atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+# #2530: a pane argument that lib/pane.sh's is_pane refuses, %1x too, runs no verb and is said on
+# the client through hook_fault, with exit 0 and no output.
+: > "$atd/shown"; : > "$atd/calls"
+env -u COCKPIT_LOG PATH="$atd/bin:$PATH" HOME="$atd" XDG_STATE_HOME="$atd/st" \
+    COCKPIT_TUI_BIN="$atd/tui" TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" \
+    "$DIR/scripts/agent-state" account-auto %1x > "$atd/p.out" 2>&1
+atpr=$?
+is "#2530: account-auto %1x says it is no pane id on the client, runs no verb and exits 0" \
+    "0||display-message -d 0 -l tmux-cockpit: agent-state account-auto: %1x is no pane id, so auto mode moved nothing|" \
+    "$atpr|$(cat "$atd/p.out")|$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+unset atpr
 # #2087: account-auto and account-auto-all check the board first, as #1899 asks of a script that
 # runs a verb, and read its answer. A board below TUI_MIN runs no verb. One at TUI_MIN that answers
 # with the accounts usage, as cockpit-tui 0.8.4 does, is older than the plugin, and its fix is make
@@ -41844,8 +42156,9 @@ a trailing comma|done|{$CEH,"kind":"tool.start",$CEK,}
 CEBAD
 
 # The pane is the core's one value that agent-state puts into tmux command strings, and
-# agent-state's own check is a glob (%[0-9]*): the schema's pattern is what keeps a pane with a
-# command after it out. Each shape is a JSON string the parse takes, aimed at the real pane.
+# agent-state's hook verbs take it in TMUX_PANE with no check of their own: the schema's pattern
+# is what keeps a pane with a command after it out. Each shape is a JSON string the parse takes,
+# aimed at the real pane.
 for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g @cockpit_ce_pwned 2 }"; do
     ceset running; "$TMUX_REAL" -L "$CE" set-option -gu @cockpit_ce_pwned >/dev/null 2>&1
     ce "{$CEH,\"kind\":\"input.needed\",\"pane\":\"$ce_pane\",$CES,$CEA}" >/dev/null
@@ -41854,7 +42167,7 @@ for ce_pane in "$CEP ; set-option -g @cockpit_ce_pwned 1" "$CEP { set-option -g 
 done
 # The same check without tmux, which may refuse such a pane by itself: the core copied next to
 # a stub agent-state that logs each call (self-location finds the stub). A pane the pattern
-# refuses calls nothing, one that agent-state's glob would take (%1x) included.
+# refuses calls nothing, %1x included.
 CEST=$(mktmpd); cp "$DIR/scripts/cockpit-event" "$CEST/cockpit-event"
 # shellcheck disable=SC2016  # the stub's own $ expand when it runs
 printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$TMUX_PANE" "$*" >> "${0%%/*}/calls"\n' > "$CEST/agent-state"
