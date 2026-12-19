@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
-/// plugin's in plugin order, what the plugins whose pane writes were kept say, and one record for
+/// plugin's in plugin order, what the plugins granted the pane's options say, and one record for
 /// each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
@@ -64,7 +64,8 @@ pub enum Fault {
 /// ([`Plugin::reads`]), in a tmux pane, `said` answers it for that pane, and the answer goes in
 /// the plugin's [`Ctx`]. A state is kept when the grant holds it ([`Grant::states`]) and the call
 /// has a pane, after the states plugins before it kept. Any other state is dropped whole and named
-/// `pane`, `fleet` and `board`. What a plugin says is kept with its pane writes.
+/// `pane`, `fleet` and `board`. What a plugin says is kept when its grant holds the pane's
+/// options, whether it planned pane writes or none (#2112).
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], said: &mut dyn FnMut(&str, &str) -> Option<String>) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
@@ -113,6 +114,8 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 run.ops.extend(kept);
                 if set {
                     run.tmux.extend(fx.tmux);
+                }
+                if g.sets() {
                     run.said.extend(fx.say);
                 }
                 run.wake |= woke;
@@ -183,7 +186,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
-/// state's. Last, what a plugin whose pane writes were kept says is the verb's error, once those
+/// state's. Last, what a plugin granted the pane's options says is the verb's error, once the
 /// writes are made (#2112). `start` is when the call began, before its payload read, and `cut` is whether that read
 /// stopped at its bound. The line's `tmux_calls` counts the read, the one call of the pane writes
 /// and the states, each state sent alone, a put back's read and write, and the start's read of its slot, which it is
@@ -1051,15 +1054,24 @@ mod tests {
         })
     }
 
-    /// #2112: what a plugin says rides with its pane writes. Kept with them under a grant of the
-    /// pane's options, and dropped with them under a grant of folders alone or when observed.
+    fn says_alone() -> Result<Effects, ()> {
+        Ok(Effects {
+            say: Some("why".into()),
+            ..Effects::default()
+        })
+    }
+
+    /// #2112: what a plugin says is kept under a grant of the pane's options, with pane writes or
+    /// with none planned, and dropped under a grant of folders alone or when observed.
     #[test]
-    fn what_a_plugin_says_is_kept_with_its_pane_writes() {
+    fn what_a_plugin_says_is_kept_under_a_grant_of_the_panes_options() {
         let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
-        let said = |g: &'static [Grant], s: Switch| run(&ev, &at(), &[&P("says", g, sets_and_says)], &[s], &mut unasked).said;
-        assert_eq!(said(PANE, Switch::On), ["why"]);
-        assert!(said(START, Switch::On).is_empty());
-        assert!(said(PANE, Switch::Observe).is_empty());
+        for fx in [sets_and_says as fn() -> Result<Effects, ()>, says_alone] {
+            let said = |g: &'static [Grant], s: Switch| run(&ev, &at(), &[&P("says", g, fx)], &[s], &mut unasked).said;
+            assert_eq!(said(PANE, Switch::On), ["why"]);
+            assert!(said(START, Switch::On).is_empty());
+            assert!(said(PANE, Switch::Observe).is_empty());
+        }
     }
 
     /// #2112: a plugin's pane writes are kept only under a grant of the pane's options. Under a

@@ -124,6 +124,17 @@ outside tmux, or one in a pane whose cockpit hooks have not run on the folder, s
 started on it before its hooks were installed. The window waits for Enter, so you can read what it
 did.
 
+Before that, the window offers a setup-token for the new account, for a switch through the account
+mod ([An account's setup-token](#an-accounts-setup-token)). Enter skips it, the default, and says
+how to keep one later. `y` names the login to sign in as, runs `claude setup-token` under the new
+folder, then asks for the paste as `cockpit-tui accounts token` does, with echo off, into the
+same file. A paste that is not one setup-token is asked once more. `claude setup-token` draws the
+token on the window's screen, so once it has run the window clears the screen and the pane's tmux
+history, and after a kept token it deletes each tmux paste buffer whose text is exactly the token,
+as a copy in tmux's copy mode leaves it, and says how many. A buffer that holds the token among
+other text stays. Out of its reach: the terminal's own scrollback outside tmux, and a clipboard you
+copied the token into.
+
 The window's copy writes nothing, and says so, when `~/.claude.json` is not there or trusts no
 folder, or when the account's folder has no `.claude.json`, which the copy never makes, or already
 trusts every folder `main` trusts. It writes the new text to a temp file beside that file, renames
