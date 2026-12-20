@@ -714,7 +714,9 @@ until_cap() {                 # <socket> <pane> <pattern>
 optui_setup() {
     [ -n "${OPTUI:-}" ] && [ -x "$OPTUI" ] && return 0
     OPTUI=$(mktmpd)/cockpit-tui
+    # `workdir` has no answer (exit 1), so the pane's cwd stands, whatever PICK_RC is (#2640)
     printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
+'[ "$1" != workdir ] || exit 1\n'\
 'while read -r _; do :; done\nprintf "%%s\\n" "${PICK_KEY-0}"\nexit "${PICK_RC:-0}"\n' > "$OPTUI"
     chmod +x "$OPTUI"
 }
@@ -5400,7 +5402,25 @@ wsnrc=$?
 is "#2247: tmux-where branch --set without lib/workdir.sh says so on the client and sets no branch" \
     "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/workdir.sh, so @cockpit_branch is unchanged|stale" \
     "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-unset wsn_e wsn_d wsn_l wsn_n wsn_w wsnrc
+# #2640: a cockpit-tui workdir past its bound (124) or failing (2) gives no folder: the branch is
+# cleared as for a refused board, and nothing is said. The branch is set first before each.
+for wsn_b in 124 2; do
+    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\nexit %s\n' \
+        "$wsn_b" > "$WSD/x$wsn_b"
+    chmod +x "$WSD/x$wsn_b"
+done
+wsn_o=
+for wsn_b in 124 2; do
+    "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
+    : > "$wsn_l"
+    PATH="$WSD/dm:$PATH" COCKPIT_TUI_BIN="$WSD/x$wsn_b" TMUX="$SOCKDIR/$WS,0,0" \
+        "$DIR/scripts/tmux-where" branch --set "$WSR" >/dev/null 2> "$wsn_e"
+    wsnrc=$?
+    wsn_o="$wsn_o$wsn_b:$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR");"
+done
+is "#2640: a board past its bound or failing clears the branch, says nothing and exits 0" \
+    "124:0|||;2:0|||;" "$wsn_o"
+unset wsn_e wsn_d wsn_l wsn_n wsn_w wsnrc wsn_o wsn_b
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -16719,12 +16739,12 @@ wd() {                        # wd <args...>: tmux-review on the block's server,
     (cd "$WD" && TMUX="$WDSP,0,0" HOME="$WD/home" timeout 20 "$DIR/scripts/tmux-review" "$@" \
         </dev/null 2>/dev/null)
 }
-# With the binary under test: one that has not `workdir` exits 2 (whatever it says on stderr)
-# and leaves the launch dir; any other binary must name the transcript's tree, so a workdir
+# With the binary under test: one that has not `workdir` exits 2 (whatever it says on stderr),
+# which gives no folder (#2640); any other binary must name the transcript's tree, so a workdir
 # that refuses this agent pane (exit 1) fails here (#508). Each run asserts one of them.
 wdrc=0; TMUX="$WDSP,0,0" "$COCKPIT_TUI_BIN" workdir "$WDP" >/dev/null 2>&1 || wdrc=$?
 if [ "$wdrc" = 2 ]; then
-    is "a binary without workdir: a transcript-only pane keeps its launch dir" "$WD/launch" \
+    is "a binary without workdir: a transcript-only pane gets no folder (#2640)" "" \
        "$(wd --dir "$WDP")"
 else
     is "a pane with no @cockpit_dir reviews its transcript's cwd, not its launch dir" \
@@ -16753,6 +16773,8 @@ case \$WD_CT in
     noagent) exit 1 ;;
     stale)   echo "cockpit-tui: unknown screen workdir" >&2; exit 2 ;;
     hang)    exec sleep 30 ;;
+    x124)    exit 124 ;;
+    crash)   exit 139 ;;
 esac
 EOF
 chmod +x "$WD/ct"
@@ -16761,15 +16783,26 @@ wd_ct() {                     # wd_ct <row> <pane> -> "<calls> <dir>" with the s
     local out; out=$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=$1 wd --dir "$2")
     printf '%s %s' "$(grep -c . "$WD/ct.log")" "$out"
 }
+wd5() {                       # wd5 <args...> -> tmux-review's exit|its stderr
+    local e rc
+    e=$(cd "$WD" && TMUX="$WDSP,0,0" HOME="$WD/home" timeout 20 "$DIR/scripts/tmux-review" "$@" \
+        </dev/null 2>&1 >/dev/null); rc=$?
+    printf '%s|%s' "$rc" "$e"
+}
 is "a stub's absolute directory is taken" "1 $WD/other" "$(wd_ct ok "$WDP")"
 is "and it was asked as workdir <pane>" "workdir $WDP" "$(cat "$WD/ct.log")"
-for row in rel gone two empty fail noagent stale; do
+for row in rel gone two empty fail noagent; do
     is "a binary answering $row is asked once, and the launch dir stands" "1 $WD/launch" \
        "$(wd_ct "$row" "$WDP")"
 done
+# #2640: only exit 1 is no answer. Any other exit gives no folder, and --dir says why and exits 4.
+is "#2640: a binary that exits 2 is asked once, gives no folder, and --dir exits 4 saying so" \
+   "1 |4|cockpit: cockpit-tui workdir failed for the pane $WDP" \
+   "$(wd_ct stale "$WDP")|$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=stale wd5 --dir "$WDP")"
 if command -v timeout >/dev/null 2>&1; then
-    is "a binary that hangs is cut off, and the launch dir stands" "1 $WD/launch" \
-       "$(wd_ct hang "$WDP")"
+    is "#2640: a binary that hangs is cut off: no folder, and --dir exits 4 saying it took over 3 s" \
+       "4|cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
+       "$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=hang wd5 --dir "$WDP")"
 else
     skip_ "a binary that hangs is cut off (no timeout)"
 fi
@@ -16777,12 +16810,6 @@ fi
 # and exits 5 in each mode that reads a pane: on stderr, and in a message for --deliver.
 wd_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
 wd_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-wd5() {                       # wd5 <args...> -> tmux-review's exit|its stderr
-    local e rc
-    e=$(cd "$WD" && TMUX="$WDSP,0,0" HOME="$WD/home" timeout 20 "$DIR/scripts/tmux-review" "$@" \
-        </dev/null 2>&1 >/dev/null); rc=$?
-    printf '%s|%s' "$rc" "$e"
-}
 is "with the stub its dir, and with no binary at all no dir: exit 5 and tui_refusal's line" \
    "$WD/other 5|cockpit: no cockpit-tui runs at $WD/none: $wd_fix" \
    "$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=ok wd --dir "$WDP") $(
@@ -16853,6 +16880,33 @@ is "pane_workdir on an agent pane with a refused board: status 3, no folder, pan
        tr '\n' ';' < "$WD/vt.log")"
 is "a shell pane with a refused board: status 3, no folder" "3|" \
    "$(wd_lib "$WD/vt" 'd=$(pane_workdir "$1"); printf "%s|%s" "$?" "$d"' "$WDSH")"
+# #2640: a board past workdir's bound (bound's 124) gives status 4, and one that fails with any
+# other exit but 1 (a crash, a usage error) status 5: no folder, and pane_no_dir says which.
+wd_st() {                     # <row>: pane_workdir's status|folder|pane_no_dir on $WDP
+    WD_CT=$1 wd_lib "$WD/ct" 'd=$(pane_workdir "$1"); rc=$?
+        printf "%s|%s|%s" "$rc" "$d" "$(pane_no_dir "$rc" "$1")"' "$WDP"
+}
+is "#2640: pane_workdir with a board past its bound: status 4, no folder, the line that says so" \
+   "4||cockpit-tui workdir took over 3 s for the pane $WDP" "$(wd_st x124)"
+is "#2640: pane_workdir with a board that crashes: status 5, no folder, the line that says so" \
+   "5||cockpit-tui workdir failed for the pane $WDP" "$(wd_st crash)"
+is "#2640: pane_workdir with a board that exits 2: status 5, no folder, the line that says so" \
+   "5||cockpit-tui workdir failed for the pane $WDP" "$(wd_st stale)"
+is "#2640: tmux-review --dir with a board past its bound prints nothing and exits 4 saying so" \
+   "1 |4|cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
+   "$(wd_ct x124 "$WDP")|$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=x124 wd5 --dir "$WDP")"
+# r on the board and prefix r (main_entry): the message says why and nothing is reviewed. A tmux
+# on PATH logs what display-message shows.
+mkdir -p "$WD/dm"; : > "$WD/dm.log"
+cat > "$WD/dm/tmux" <<WDEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$WD/dm.log")
+exec $(tq "$SHIM/tmux") "\$@"
+WDEOF
+chmod +x "$WD/dm/tmux"
+is "#2640: tmux-review -p with a board past its bound says so in a message and exits 0" \
+   "0||display-message -l cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
+   "$(PATH="$WD/dm:$PATH" COCKPIT_TUI_BIN="$WD/ct" WD_CT=x124 wd5 -p "$WDP")|$(cat "$WD/dm.log")"
 # The board is asked for its version once, as lib/workdir.sh loads, and every subshell after
 # that reads the kept answer.
 printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo "cockpit-tui 9.9.9"\n' \
@@ -16864,7 +16918,7 @@ is "three agent panes asked in one shell: the board's version is asked once" \
    "$(wd_lib "$WD/vc" 'for p; do printf "%s " "$(pane_workdir "$p")"; done' "$WDP" "$WDV" \
        "$WDST")|$(tr '\n' ';' < "$WD/vc.log")"
 "$TMUX_REAL" -L "$WDS" kill-server >/dev/null 2>&1
-unset -f wd wd_ct wd_pane wd5 wd_lib; unset wd_fix wd_min wd_v wd_w wd_m wd_o wd_e
+unset -f wd wd_ct wd_pane wd5 wd_lib wd_st; unset wd_fix wd_min wd_v wd_w wd_m wd_o wd_e
 fi
 
 echo "== tmux-review: a temp git index is removed when the run is killed =="
@@ -37243,6 +37297,8 @@ ok_old() {                    # ok_old <version>: a cockpit-tui at <version> tha
     {   # each --version logged to ovcalls (#2155)
         printf '#!/bin/sh\n[ "$1" != --version ] || { echo x >> %s\n' "$(tq "$OKT/ovcalls")"
         printf '    echo "cockpit-tui %s"; exit 0; }\n' "$1"
+        # `workdir` has no answer (exit 1), so the pane's cwd stands (#2640)
+        printf '[ "$1" != workdir ] || exit 1\n'
         printf 'while read -r _; do :; done\n'
         printf 'echo "cockpit-tui: pick: unknown argument --copy" >&2\nexit 2\n'
     } > "$OKT/old-tui-v"; chmod +x "$OKT/old-tui-v"
@@ -42382,11 +42438,9 @@ nt_run nrg 16 env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_KIND PATH="$NT/w:$
 wait $nt_r
 is "a PATH with no timeout (the rows on it test nothing otherwise)" "" \
    "$(PATH="$NT/bin" command -v timeout)"
-for nt_f in workdir poll; do
-    nt_n=$(case $nt_f in workdir) echo "workdir_ask ends by its 3 s bound" ;;
-        poll) echo "the poller's claude agents read ends by its 5 s bound" ;; esac)
-    is "$nt_n, with timeout" "0" "$(cat "$NT/$nt_f.rc")"
-done
+# #2640: a workdir cut off by its bound is no answer: status 4, not "nothing" with status 0.
+is "workdir_ask ends by its 3 s bound, with timeout: status 4 (#2640)" "4" "$(cat "$NT/workdir.rc")"
+is "the poller's claude agents read ends by its 5 s bound, with timeout" "0" "$(cat "$NT/poll.rc")"
 is "tui_check with no timeout on PATH gives 4, prints nothing and asks the board nothing" \
    "rc=4|0" "$(timeout 8 env PATH="$NT/bin" NT_BLOG="$NT/n1.blog" COCKPIT_TUI_BIN="$NT/fake/tui" \
        bash -c '. "$1/scripts/lib/tui.sh" && tui_check; echo "rc=$?"' _ "$DIR" | paste -sd' ')|$(
@@ -43428,16 +43482,19 @@ WR=$(cd "$(mktmpd)" && pwd -P); WRS="cockpit-wr-$$"; SOCKS="$SOCKS $WRS"
 WRA="$WR/launch a"; WRB="$WR/work b"; mkdir -p "$WR/bin" "$WRA" "$WRB"
 git init -q "$WRA" >/dev/null 2>&1; git init -q "$WRB" >/dev/null 2>&1
 : > "$WRB/x.txt"; : > "$WRB/y.txt"     # in the work folder only: the click line's names
-# `workdir <pane>` answers what $WR/wd.<pane> holds, nothing for a pane without one
+# `workdir <pane>` answers what $WR/wd.<pane> holds, nothing for a pane without one, and exits
+# 124, as past its bound, for a pane with a $WR/x124.<pane>
 cat > "$WR/bin/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+[ "\$1" != workdir ] || [ ! -e "$WR/x124.\$2" ] || exit 124
 [ "\$1" != workdir ] || { cat "$WR/wd.\$2" 2>/dev/null; exit 0; }
 printf '%s\n' "\$*" > "$WR/tui.args"
 exit 1
 STUB
 cat > "$WR/bin/tmux" <<STUB
 #!/bin/sh
+[ "\$1" != display-message ] || [ "\$2" = -p ] || printf '%s\n' "\$*" >> "$WR/shown"
 if [ "\$1" = display-popup ]; then
     while [ \$# -gt 0 ]; do [ "\$1" != -T ] || printf '%s\n' "\$2" > "$WR/title"; shift; done
     exit 0
@@ -43506,6 +43563,15 @@ printf '%s\n' "$WRC" > "$WR/wd.$WRN"
 wr_run tmux-open-path --browse "$WRN"
 is "an agent pane with no declared folder opens the folder cockpit-tui workdir names" \
    "files $WRC" "$(wr_rec tui.args)"
+# #2640: a board past workdir's bound gives no folder: the note says so, and no files browser
+# opens on the launch folder.
+WRX=$("$TMUX_REAL" -L "$WRS" new-window -d -P -F '#{pane_id}' -t t: -c "$WRA" 'exec sleep 300')
+"$TMUX_REAL" -L "$WRS" set -p -t "$WRX" @panestate idle
+: > "$WR/x124.$WRX"; rm -f "$WR/shown"
+wr_run tmux-open-path --browse "$WRX"
+is "#2640: a board past its bound opens no files browser, and the note says it took over 3 s" \
+   "|display-message -l cockpit: cockpit-tui workdir took over 3 s for the pane $WRX" \
+   "$(wr_rec tui.args)|$(wr_rec shown)"
 
 # prefix b's popup title: tmux-branch --title keeps the folder's name on the pane, and the
 # binding's -T reads it back. A format's value is not expanded again, so a # stays text.
