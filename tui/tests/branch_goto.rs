@@ -119,7 +119,7 @@ impl Rig {
 fn sel(id: &str) -> Vec<Vec<String>> {
     let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     vec![
-        v(&["switch-client", "-t", id]),
+        v(&["switch-client", "-c", fake::HERE_CLIENT, "-t", id]),
         v(&["select-window", "-t", id]),
         v(&["select-pane", "-t", id]),
     ]
@@ -131,7 +131,7 @@ fn sel(id: &str) -> Vec<Vec<String>> {
 fn the_pane_scan_skips_cockpits_popups() {
     let r = Rig::new("popup");
     r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", "")]);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     let scans: Vec<Vec<String>> = r.calls().into_iter().filter(|a| a[0] == "list-panes").collect();
     assert_eq!(scans.len(), 1, "{scans:?}");
     assert_eq!(scans[0][1..4], ["-a", "-f", cockpit_tui::data::NOT_POPUP], "{scans:?}");
@@ -144,7 +144,7 @@ fn a_pane_working_in_the_tree_is_selected_and_no_window_opens() {
         row("%1", "bash", "-", "-", &r.p("r"), "101", ""),
         row("%2", "bash", "-", "-", &r.p("w/sub"), "102", ""),
     ]);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%2"));
 }
 
@@ -157,7 +157,7 @@ fn an_agent_pane_in_the_tree_comes_before_a_shell_listed_first() {
             row("%1", "bash", "-", "-", &r.p("w"), "101", ""),
             row("%3", cmd, state, "-", &r.p("w"), "103", ""),
         ]);
-        assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()), "{name}");
+        assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()), "{name}");
         assert_eq!(r.writes(), sel("%3"), "{name}");
     }
 }
@@ -173,7 +173,7 @@ fn a_pane_whose_process_tree_holds_claude_comes_before_a_shell() {
         row("%6", "bash", "-", "-", &r.p("w"), "106", ""),
         row("%4", "node", "-", "-", &r.p("w"), "104", ""),
     ]);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     let ps = std::fs::read_to_string(r.t.join("ps-calls")).unwrap_or_default();
     assert_eq!((r.writes(), ps.as_str()), (sel("%4"), "1\n"), "the pick, and one ps for the list");
 }
@@ -186,9 +186,9 @@ fn at_cockpit_dir_names_the_tree_whatever_the_cwd() {
         row("%7", "claude", "-", "-", &r.p("r"), "107", &r.p("w")),
         row("%8", "bash", "-", "-", &r.p("r"), "108", ""),
     ]);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%7"), "goto w");
-    assert_eq!(r.goto(&r.p("r"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("r"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%8"), "goto main skips it");
 }
 
@@ -218,7 +218,7 @@ fn said(r: &Rig, pad: usize, cwd_last: bool) {
 fn an_agents_transcript_cwd_names_its_tree() {
     let r = Rig::new("said");
     said(&r, 0, true);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%9"));
 }
 
@@ -262,7 +262,7 @@ fn an_agents_fresh_cd_into_the_tree_names_it() {
     f[Field::Cwd.i()] = main.as_str();
     let agent = f.join(&US.to_string());
     r.rows(&[row("%1", "bash", "-", "-", &r.p("w"), "101", ""), agent]);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%9"));
 }
 
@@ -274,7 +274,7 @@ fn a_transcript_is_read_from_its_tail_only() {
     for (name, cwd_last, want) in [("cwd past the window", false, "%1"), ("cwd at the end", true, "%9")] {
         let r = Rig::new(if cwd_last { "tail-in" } else { "tail-out" });
         said(&r, 2200, cwd_last);
-        assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()), "{name}");
+        assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()), "{name}");
         assert_eq!(r.writes(), sel(want), "{name}");
     }
 }
@@ -289,6 +289,20 @@ fn the_pinned_client_is_the_one_switched() {
     };
     assert_eq!(r.goto(&r.p("w"), &from), Ok(String::new()));
     assert_eq!(r.writes()[0], ["switch-client", "-c", "/dev/pts/9", "-t", "%2"]);
+}
+
+/// #2590: with no client a bare switch-client would move the most recently active one, so goto
+/// to a pane in the tree writes nothing and says so, in the shape of the gone-tree note.
+#[test]
+fn with_no_client_a_pane_in_the_tree_is_refused_and_nothing_is_written() {
+    let r = Rig::new("noclient");
+    r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", "")]);
+    let w = r.p("w");
+    assert_eq!(
+        r.goto(&w, &Origin::default()),
+        Err(format!("cockpit: no client to move to {w} · open the popup again"))
+    );
+    assert_eq!(r.writes(), Vec::<Vec<String>>::new());
 }
 
 /// R3-8: no pane in the tree is a new window there, the path escaped as a format, beside
@@ -367,7 +381,7 @@ fn a_pane_in_a_tree_that_cant_be_entered_is_selected() {
     let Some(_shut) = fake::Shut::new(&r.t.join("w")) else {
         return; // root enters every folder
     };
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%2"));
 }
 
@@ -462,7 +476,7 @@ fn without_worktree_list_z_the_tree_is_found_and_a_newline_path_refused() {
     // SAFETY: under the rig's lock
     unsafe { fake::set_var(&r.held, "PATH", path) };
     r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", "")]);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%2"));
     let cut = r.p("nl");
     assert_eq!(
@@ -479,6 +493,6 @@ fn a_row_one_field_short_is_no_pane_to_goto() {
     let agent = row("%3", "claude", "-", "-", &r.p("w"), "103", "");
     let short = agent.rsplit_once('\u{1f}').unwrap().0.to_string();
     r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", ""), short]);
-    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%2"));
 }

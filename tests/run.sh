@@ -158,6 +158,12 @@ cat > "$SHIM/tmux" <<SHIMEOF
 exec "$TMUX_REAL" -L "$SUITE_SOCK" "\$@"
 SHIMEOF
 chmod +x "$SHIM/tmux"
+# The global flags a script puts before tmux's command word: -u (tm's names, cockpit-tui's argv)
+# and -N (a read that starts no server, #2615). A stub tmux that dispatches on its command, or
+# logs it, sources this file first, so a -N list-keys is the read it is. The stubs name it
+# through TMUX_STUB_FLAGS, so a stub written with its heredoc quoted reads it too.
+TMUX_STUB_FLAGS="$SHIM/tmux-flags.sh"; export TMUX_STUB_FLAGS
+printf '%s\n' 'while :; do case ${1-} in -u|-N) shift ;; *) break ;; esac; done' > "$TMUX_STUB_FLAGS"
 # The race of #573, made certain: a new-session that follows kill-server on the
 # same server can reach the dying one and fail "server exited unexpectedly". So
 # "$TMUX_REAL" refuses the first new-session after each kill-server on a server,
@@ -323,7 +329,7 @@ unset TMUX_COCKPIT_DIR
 unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
-unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_POLL_KEY
+unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
 unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
@@ -1404,9 +1410,10 @@ until_cap "$PBO" o '*on beta*' &&
 fi
 
 echo "== prefix i, f and w open on the pane they were pressed in, not one an earlier key stored (#494) =="
-# Each popup key stores #{pane_id} on the session and its popup reads it back. A
-# key that forgot to store it would open on whatever pane the last key left there:
-# live, so nothing complains, but the wrong one. A stub cockpit-tui logs each call.
+# The info and panel keys store #{pane_id} on the session and their popups read it back, and
+# the board key hands it to key-popup (#2566). A key that forgot to store it would open on
+# whatever pane the last key left there: live, so nothing complains, but the wrong one. A stub
+# cockpit-tui logs each call.
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
@@ -5220,7 +5227,28 @@ PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch 
 wsnrc=$?
 is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
     "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-unset wsn_e wsn_d wsn_l wsn_n wsnrc
+# #2247: the folder is lib/workdir.sh's pane_workdir. A board tui_state refuses gives no pane a
+# folder (its status 3), so the branch is cleared and nothing is said: the load hint names the
+# refusal. The branch is set first, apart from the repo's.
+"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" COCKPIT_TUI_BIN="$WSD/none" TMUX="$SOCKDIR/$WS,0,0" \
+    "$DIR/scripts/tmux-where" branch --set "$WSR" >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2247: with a refused board branch --set clears the branch, says nothing and exits 0" \
+    "0|||" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+# Without lib/workdir.sh it says so on the client, as without lib/pane.sh, and the branch stays.
+wsn_w="$WSD/noworkdir"; mkdir "$wsn_w"; cp -R "$DIR/scripts" "$wsn_w/"
+rm "$wsn_w/scripts/lib/workdir.sh"
+"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_w/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2247: tmux-where branch --set without lib/workdir.sh says so on the client and sets no branch" \
+    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/workdir.sh, so @cockpit_branch is unchanged|stale" \
+    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+unset wsn_e wsn_d wsn_l wsn_n wsn_w wsnrc
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -5757,7 +5785,7 @@ is "tm -r with no server starts it from /, and a later window starts in its -c f
 TMF=$(mktmpd)
 cat > "$TMF/tmux" <<'FAKETMUX'
 #!/bin/sh
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TMF_LOG"
 case "$1" in
   list-sessions)   echo '$4 target' ;;   # the session already exists, so go() skips creation
@@ -6376,7 +6404,7 @@ TMS=$(mktmpd)
 for c in readlink bash grep sleep; do ln -s "$(command -v $c)" "$TMS/$c"; done
 cat > "$TMS/tmux" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 case "$1" in
   list-sessions) printf 'alpha\nbeta\n' ;;
   kill-session)  printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
@@ -6399,7 +6427,7 @@ is "and it killed nothing" "" "$(cat "$TMS/log")"
 # could not be created at all -- new-session -s -x is a usage error.
 cat > "$TMS/tmux" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 case "$1" in
   list-sessions)   exit 0 ;;
   has-session)     exit 1 ;;
@@ -6447,7 +6475,7 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
   show-option)    case $* in
@@ -7509,6 +7537,7 @@ scripts/cockpit-event:1
 scripts/cockpit-info:1
 scripts/cockpit-msg:1
 scripts/cockpit-panel:1
+scripts/key-popup:1
 scripts/review-gate:1
 scripts/tm:2
 scripts/tmux-branch:1
@@ -7520,7 +7549,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 23 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -8546,7 +8575,7 @@ cl_load() {                   # <n> [socket n] -> <@cl_from>|<prefix w bindings>
     ( cd "$CL/wd" && exec "$TMUX_REAL" -L "$s" source-file "$h/.tmux.conf" ) >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$s" show-option -gqv @cl_from >/dev/null
     printf '%s|%s' "$("$TMUX_REAL" -L "$s" show-option -gqv @cl_from 2>/dev/null)" \
-        "$("$TMUX_REAL" -L "$s" list-keys -T prefix w 2>/dev/null | grep -c cockpit_board)"
+        "$("$TMUX_REAL" -L "$s" list-keys -T prefix w 2>/dev/null | grep -c cockpit-board)"
     "$TMUX_REAL" -L "$s" kill-server >/dev/null 2>&1
 }
 # A config whose last line sets @cl_done: run-shell with no -b holds the lines after it until
@@ -9717,6 +9746,83 @@ unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
 unset PRED PREL PREO pre_line pre_want
 fi
 
+echo "== a load whose server is killed partway starts no server on its socket (#2615) =="
+# A cockpit.tmux load runs on after its server is gone, and tmux never unlinks a socket. owned's
+# list-keys (cockpit.tmux) and cockpit_noted_key's (scripts/lib/fmt.sh) carry CMD_STARTSERVER:
+# with no server each started one on the old socket, which exited with no session and left the
+# file behind. Both run as tmux -N list-keys, which starts none. Each row kills the server just
+# before one of them: a tmux first on the server's PATH holds that call until the row has run
+# kill-server and removed the socket file, as kill_sock does, then runs it. The run-shell job
+# ignores TERM, which tmux sends to the job's shell as the server exits, so the load runs on past
+# the kill whatever that shell does with it. The owned row has a moved record (@cockpit_jump_bound
+# F12), so the load asks owned, and a board that names no save; the noted row has no record and
+# a board whose layout pinned names a save, so the load's hint line asks cockpit_noted_key.
+if need_tmux "a load whose server is killed partway"; then :
+elif ! ( . "$DIR/scripts/lib/vnum.sh"
+         v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
+    skip_ "a load whose server is killed partway (tmux below 3.8: the plugin loads nothing there)"
+elif [ ! -r /proc/net/unix ]; then
+    skip_ "a load whose server is killed partway (no /proc/net/unix to read a listener from)"
+else
+KLD=$(mktmpd); KL="cockpit-kl-$$"; SOCKS="$SOCKS $KL"
+mkdir "$KLD/b"
+# A cockpit-tui on the scripts' hook ABI whose layout pinned names a save in the noted row alone.
+{ printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
+  cat <<'STUB'
+  layout)
+    [ "$2" = pinned ] || exit 9
+    [ "$(cat "${0%/*}/mode")" != noted ] ||
+      printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+esac
+exit 0
+STUB
+} > "$KLD/ct"
+chmod +x "$KLD/ct"
+# The tmux that holds the row's list-keys: the first one whose words hold its format, owned's
+# ",noted," or cockpit_noted_key's key_string, waits up to 30 s for "go", once.
+{ printf '#!/bin/sh\n_KD=%s _KR=%s\n' "$(tq "$KLD")" "$(tq "$TMUX_BIN")"
+  cat <<'KLEOF'
+case $(cat "$_KD/mode" 2>/dev/null):$* in
+    owned:*list-keys*,noted,*|noted:*list-keys*key_string*)
+        if mkdir "$_KD/at" 2>/dev/null; then
+            i=0
+            until [ -e "$_KD/go" ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i + 1)); done
+        fi ;;
+esac
+exec "$_KR" "$@"
+KLEOF
+} > "$KLD/b/tmux"
+chmod +x "$KLD/b/tmux"
+kl_listen() { grep -c -- "/$KL\$" /proc/net/unix; }
+kl_load() {                   # <owned|noted>: reached|<socket file>|<listeners> after the load
+    local i
+    rm -rf -- "$KLD/at" "$KLD/go" "$KLD/done"
+    printf '%s' "$1" > "$KLD/mode"
+    PATH="$KLD/b:$PATH" COCKPIT_TUI_BIN="$KLD/ct" \
+        fresh_server -L "$KL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$KLD" 'exec sleep 300' ||
+        return 1
+    [ "$1" = noted ] || "$TMUX_REAL" -L "$KL" set-option -g @cockpit_jump_bound F12
+    "$TMUX_REAL" -L "$KL" run-shell -b \
+        "trap '' TERM; $(tq "$DIR/cockpit.tmux"); : > $(tq "$KLD/done")" >/dev/null 2>&1
+    for ((i = 0; i < 300; i++)); do [ -d "$KLD/at" ] && break; sleep 0.1; done
+    "$TMUX_REAL" -L "$KL" kill-server >/dev/null 2>&1
+    rm -f "$SOCKDIR/$KL"
+    : > "$KLD/go"
+    for ((i = 0; i < 300; i++)); do [ -e "$KLD/done" ] && break; sleep 0.1; done
+    until_out 0 kl_listen
+    printf '%s|%s|%s' "$([ -d "$KLD/at" ] && echo reached || echo 'not reached')" \
+        "$([ -e "$SOCKDIR/$KL" ] && echo 'socket file' || echo 'no socket file')" "$(kl_listen)"
+}
+is "a load killed at owned's list-keys leaves no socket file and no server" \
+   "reached|no socket file|0" "$(kl_load owned)"
+is "a load killed at cockpit_noted_key's list-keys leaves no socket file and no server" \
+   "reached|no socket file|0" "$(kl_load noted)"
+"$TMUX_REAL" -L "$KL" kill-server >/dev/null 2>&1
+unset -f kl_listen kl_load
+unset KLD KL
+fi
+
 echo "== a load names the Claude Code hooks cockpit lacks, after every other hint (#1740) =="
 # A load reads the settings.json of Claude Code's config dir against examples/claude-hooks.json
 # (claude_hooks_read in scripts/lib/claudedir.sh) and puts what is not wired in the load hint, the
@@ -10079,9 +10185,11 @@ echo "== layout save: a claude that a wrapper started is saved by the first agen
 # interpreter. The save takes the first agent in the pane's tree, and when that one is Claude Code
 # it keeps its session and flags, with notes on what a direct resume goes without: the wrapper,
 # and the names of the variables it set, never their values. A codex that runs a claude is no
-# Claude pane. The stand-in claude is python3 by a link named claude, so its comm is claude, as
-# Claude Code's is. It sleeps, with a flag after its script. Each pane holds a session id, as its
-# hooks would set it, and no @panestate, so only the tree makes it an agent's.
+# Claude pane. A claude its shell started, as an alias or env VAR=x does, is noted with the names
+# of the variables the shell was not started with (#2512). The stand-in claude is python3 by a
+# link named claude, so its comm is claude, as Claude Code's is. It sleeps, with a flag after its
+# script. Each pane holds a session id, as its hooks would set it, and no @panestate, so only the
+# tree makes it an agent's.
 if need_tmux "layout save of a wrapped claude"; then :; else
 WCD=$(mktmpd); WCS="cockpit-wc-$$"; SOCKS="$SOCKS $WCS"
 mkdir -p "$WCD/bin" "$WCD/w" "$WCD/h" "$WCD/state"
@@ -10094,10 +10202,12 @@ chmod +x "$WCD/wrap-sh" "$WCD/codex" "$WCD/wrap-env" "$WCD/wrap-cfg"
 # Panes 0 to 5: the sh wrapper, the env wrapper, the codex stub, a plain claude, a claude whose
 # argv0 is another name, so tmux names its pane zzrun while the claude is the foreground job, and
 # a wrapper that sets CLAUDE_CONFIG_DIR, whose dir the pane's hooks would record in @cockpit_cfg.
+# Panes 6 to 9: an interactive bash each, where the claude is typed below.
+wc_sh="exec bash --norc --noprofile -i"
 fresh_server -L "$WCS" -f /dev/null -- -d -s s -x 200 -y 60 -c "$WCD/w" "exec $(tq "$WCD/wrap-sh")"
 for wc_c in "exec $(tq "$WCD/wrap-env")" "exec $(tq "$WCD/codex")" "exec $wc_stub" \
     "exec bash -c 'exec -a zzrun \"\$0\" -c \"import time; time.sleep(300)\" --add-dir \"\$1\"' $(tq "$WCD/bin/claude") $(tq "$WCD/w")" \
-    "exec $(tq "$WCD/wrap-cfg")"; do
+    "exec $(tq "$WCD/wrap-cfg")" "$wc_sh" "$wc_sh" "$wc_sh" "$wc_sh"; do
     "$TMUX_REAL" -L "$WCS" split-window -t s: -c "$WCD/w" "$wc_c" \; select-layout -t s: tiled >/dev/null 2>&1
 done
 wc_n=0
@@ -10106,10 +10216,24 @@ for wc_p in $("$TMUX_REAL" -L "$WCS" list-panes -t s: -F '#{pane_id}'); do
     wc_n=$((wc_n + 1))
 done
 "$TMUX_REAL" -L "$WCS" set-option -p -t s:0.5 @cockpit_cfg "$WCD/h/.claude-alt"
+"$TMUX_REAL" -L "$WCS" set-option -p -t s:0.7 @cockpit_cfg "$WCD/h/.claude-alt"
+# Pane 6 runs claude by an alias, pane 7 by env with CLAUDE_CONFIG_DIR among its variables, pane 8
+# as typed, and pane 9 with another TERM, which a restore's tmux sets again. Each line is typed
+# once its bash shows a prompt. No value here may reach the save.
+wc_type() {
+    local t="s:0.$1" l
+    shift
+    until_out '*bash-*' "$TMUX_REAL" -L "$WCS" capture-pane -p -t "$t"
+    for l in "$@"; do "$TMUX_REAL" -L "$WCS" send-keys -t "$t" -l "$l" \; send-keys -t "$t" Enter; done
+}
+wc_type 6 "alias zc=\"ANTHROPIC_BASE_URL=http://zz2512.invalid ZZ2512_OTHER=zz2512v $wc_stub\"" zc
+wc_type 7 "env ANTHROPIC_MODEL=zz2512-model CLAUDE_CONFIG_DIR=$(tq "$WCD/h/.claude-alt") $wc_stub"
+wc_type 8 "$wc_stub"
+wc_type 9 "TERM=zz2512term $wc_stub"
 "$TMUX_REAL" -L "$WCS" set-option -g @cockpit_restore_decided 1 \; \
     set-option -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 wc_ran() { pgrep -c -f "^$WCD/bin/claude -c |^zzrun -c " 2>/dev/null; }
-until_out 6 wc_ran
+until_out 10 wc_ran
 wc_out=$(env -u TMUX -u TMUX_PANE HOME="$WCD/h" XDG_STATE_HOME="$WCD/state" \
     COCKPIT_TMUX="$TMUX_REAL -L $WCS" "$COCKPIT_TUI_BIN" layout save 2>&1)
 wc_f=$(ls "$WCD/state/tmux-cockpit/layouts/"*.json 2>/dev/null | tail -1)
@@ -10124,7 +10248,7 @@ wc_id="21690000-0000-4000-8000-00000000000"
 is "#2169: a claude that a sh wrapper started is saved with its session and flags, and a note naming the wrapper" \
    "${wc_id}0|--add-dir $WCD/w|its wrapper wrap-sh" "$(wc_run 0)"
 is "#2169: a claude whose wrapper set variables is saved with a note naming them, and no value in the save" \
-   "${wc_id}1|--add-dir $WCD/w|its wrapper wrap-env,the env it set: ZZ_WRAP_KEY, ZZ_WRAP_MODEL|0" \
+   "${wc_id}1|--add-dir $WCD/w|its wrapper wrap-env,the env ZZ_WRAP_KEY, ZZ_WRAP_MODEL|0" \
    "$(wc_run 1)|$(grep -c zz2169value "$wc_f")"
 is "#2169: a codex that runs a claude is saved as a shell, as its first agent is not Claude Code" \
    "null|saved" "$(wc_run 2)|${wc_out%% *}"
@@ -10134,6 +10258,15 @@ is "#2169: a claude tmux names by another argv0 is its own foreground job, so no
    "${wc_id}4|--add-dir $WCD/w|" "$(wc_run 4)"
 is "#2169: a wrapper's CLAUDE_CONFIG_DIR is no loss when the save holds the config, so the note leaves it out" \
    "${wc_id}5|--add-dir $WCD/w|its wrapper wrap-cfg" "$(wc_run 5)"
+is "#2512: a claude an alias started is saved with a note naming the variables its shell lacks, and no value in the save" \
+   "${wc_id}6|--add-dir $WCD/w|the env ANTHROPIC_BASE_URL, ZZ2512_OTHER|0" \
+   "$(wc_run 6)|$(grep -c zz2512 "$wc_f")"
+is "#2512: a claude env VAR=x started is noted by name, without CLAUDE_CONFIG_DIR when the save holds the config" \
+   "${wc_id}7|--add-dir $WCD/w|the env ANTHROPIC_MODEL" "$(wc_run 7)"
+is "#2512: a claude typed plainly in its shell gets no note, as the names a shell sets are left out" \
+   "${wc_id}8|--add-dir $WCD/w|" "$(wc_run 8)"
+is "#2512: a claude typed with another TERM gets no note, as tmux sets TERM in each new pane" \
+   "${wc_id}9|--add-dir $WCD/w|" "$(wc_run 9)"
 "$TMUX_REAL" -L "$WCS" kill-server >/dev/null 2>&1
 fi
 
@@ -12375,26 +12508,15 @@ is "#2590: tmux-jump with no client moves none and says why" \
    "A=a B=a |cockpit: tmux-jump needs the client the key was pressed in, so nothing moved rc=1" \
    "$(sc_where)|${scnc//$'\n'/ }"
 sc_home
-# The stub board notes the pin it finds, then plays B pressing the key on the same
-# pane while this board runs, then jumps.
+# The stub board jumps.
 cat > "$SCD/tui" <<SCTUI
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
-tmux show -pqv -t $SCS @cockpit_board_client > "$SCD/seen"
-tmux set -p -t $SCS @cockpit_board_client "$SCB"
 echo "jump $SCT" > "\$COCKPIT_ACTION"
 SCTUI
 chmod +x "$SCD/tui"
-# The popup's key leaves its client on the pane; the board takes it at start.
-"$TMUX_REAL" -L "$SC" set -p -t "$SCS" @cockpit_board_client "$SCA" >/dev/null 2>&1
-sc_run env COCKPIT_TUI_BIN="$SCD/tui" "$DIR/scripts/cockpit-board" -p "$SCS"
-is "the board takes the pin at start, so a later press cannot take its jump" "A=z B=a :" \
-   "$(sc_where):$(cat "$SCD/seen")"
-sc_home
-# B's pin on the pane: -c names A, so A moves and the pin does not override it.
-"$TMUX_REAL" -L "$SC" set -p -t "$SCS" @cockpit_board_client "$SCB" >/dev/null 2>&1
 sc_run env COCKPIT_TUI_BIN="$SCD/tui" "$DIR/scripts/cockpit-board" -p "$SCS" -c "$SCA"
-is "cockpit-board -c moves that client, whatever the pane holds" "A=z B=a " "$(sc_where)"
+is "cockpit-board -c moves that client" "A=z B=a " "$(sc_where)"
 # The bindings hand the pressing client over: run-shell expands it at the press.
 "$TMUX_REAL" -L "$SC" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 sc_keys() { for k in u w r; do "$TMUX_REAL" -L "$SC" list-keys -T prefix "$k" 2>/dev/null \
@@ -13191,8 +13313,8 @@ PG="cockpit-geom-$$"; SOCKS="$SOCKS $PG"
 "$TMUX_REAL" -L "$PG" set -g @cockpit_popup_height 45% >/dev/null 2>&1
 "$TMUX_REAL" -L "$PG" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 case "$("$TMUX_REAL" -L "$PG" list-keys -T prefix | awk '$4=="b"')" in
-    *'-h "45%" -w "55%"'*) ok "a custom size reaches the binding" ;;
-    *) bad "a custom size reaches the binding" '-h 45% -w 55%' \
+    *key-popup*55%*45%*tmux-branch*) ok "a custom size reaches the binding" ;;
+    *) bad "a custom size reaches the binding" "key-popup ... '55%' '45%' ... tmux-branch" \
          "$("$TMUX_REAL" -L "$PG" list-keys -T prefix | awk '$4=="b"')" ;;
 esac
 "$TMUX_REAL" -L "$PG" kill-server >/dev/null 2>&1
@@ -13201,19 +13323,16 @@ fi
 echo "== branch popup passes the source pane id =="
 # Inside a popup $TMUX_PANE is the popup's own pseudo-pane, so tmux-branch
 # must be told which pane the key/click actually fired on rather than
-# resolving it itself. The prefix+b bind stores #{pane_id} on the session and
-# the popup's own sh reads it back by $TMUX's session id (#38): on tmux master the
-# popup is the session's active pane. The branch tap replays that bind; the
-# key-press test above proves the resolution, this one pins the shape.
+# resolving it itself. The prefix+b bind hands #{pane_id} to key-popup, whose run-shell
+# expands it at the press (#2566). The branch tap replays that bind; key-popup's block
+# proves the press, this one pins the shape.
 if need_tmux "branch popup pane id"; then :; else
 BPI="cockpit-bpi-$$"; SOCKS="$SOCKS $BPI"
 "$TMUX_REAL" -L "$BPI" -f /dev/null new-session -d -s t >/dev/null 2>&1
 "$TMUX_REAL" -L "$BPI" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 case "$("$TMUX_REAL" -L "$BPI" list-keys -T prefix 2>/dev/null | awk '$4=="b"')" in
-    *'@cockpit_src_pane "#{pane_id}"'*'-p \"$(tmux show-option -qv -t'*'@cockpit_src_pane)'*) \
-            ok "prefix b passes the source pane id" ;;
-    *) bad \
-            "prefix b passes the source pane id" 'set-option -F @cockpit_src_pane "#{pane_id}", then -p "$(tmux show-option ... @cockpit_src_pane)"' \
+    *key-popup*client_name*pane_id*tmux-branch*) ok "prefix b passes the source pane id" ;;
+    *) bad "prefix b passes the source pane id" "run-shell -b key-popup ... #{pane_id} ... tmux-branch" \
          "$("$TMUX_REAL" -L "$BPI" list-keys -T prefix | awk '$4=="b"')" ;;
 esac
 case "$("$TMUX_REAL" -L "$BPI" list-keys -T root | grep MouseUp1Control3)" in
@@ -13535,7 +13654,7 @@ echo "== tm: a name tmux cannot target, and the popup's own client =="
 TF=$(mktmpd)
 cat > "$TF/tmux" <<'STUB'
 #!/bin/sh
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TF_LOG"
 case "$1" in
   list-sessions)   printf '%s\n' '$7 $5x' '$8 plain' ;;
@@ -15447,6 +15566,83 @@ is "no intent-to-add entry leaked into the real index" "" \
 unset -f ri_stamp
 rm -rf "$RI"
 
+echo "== tree_diff and approve write no shared index into a split-index repo (#2439) =="
+# Every git on scratch_index's index copy runs through git.sh's copy_git, with
+# core.splitIndex=false: with core.splitIndex=true in the repo's config, git split the copy and
+# wrote its shared part, a new sharedindex.<sha>, into the repo's .git. gitsafe.rs's command()
+# does the same for the board's count (#2388). An index split already keeps its own shared
+# index: one new entry in a one-file index is past splitIndex.maxPercentChange, so a split add
+# would write a new one there too.
+tsi_repo() {                  # [split]: one commit, then core.splitIndex=true, f.txt edited, u new
+    local r; r=$(mktmpd)
+    (export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+     cd "$r" && git init -q -b main && printf 'a\n' > f.txt && git add f.txt &&
+         git commit -q -m one && git config core.splitIndex true || exit 1
+     [ "${1-}" != split ] || git update-index --split-index || exit 1
+     printf 'b\n' >> f.txt && printf 'u\n' > u) > /dev/null 2>&1
+    printf '%s' "$r"
+}
+tsi_shared() { (cd "$1/.git" && ls -d sharedindex.* 2> /dev/null | paste -sd' '); }
+tsi_approve() {               # <dir>: approve's status, then the reviewed tree's files
+    printf '%s|' "$(bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; approve "$2"; echo "$?"' \
+        _ "$DIR/scripts/lib" "$1" 2> /dev/null)"
+    git -C "$1" ls-tree -r --name-only refs/cockpit/reviewed/main 2> /dev/null | paste -sd' '
+}
+TSI1=$(tsi_repo)
+is "#2439: tree_diff in a split-index repo diffs the edit and the new file" "1	0	f.txt|1	0	u" \
+   "$(tdiff "$TSI1" --numstat | paste -sd'|')"
+is "#2439: and writes no shared index into .git" "" "$(tsi_shared "$TSI1")"
+is "#2439: approve in a split-index repo records both files" "0|f.txt u" "$(tsi_approve "$TSI1")"
+is "#2439: and writes no shared index into .git either" "" "$(tsi_shared "$TSI1")"
+TSI2=$(tsi_repo split); tsi_was=$(tsi_shared "$TSI2")
+is "#2439: an index split already has its one shared index" "1" "$(printf '%s' "$tsi_was" | wc -w)"
+tdiff "$TSI2" --numstat > /dev/null 2>&1
+is "#2439: tree_diff on it leaves the shared index files as they were" "$tsi_was" "$(tsi_shared "$TSI2")"
+is "#2439: approve on it records both files" "0|f.txt u" "$(tsi_approve "$TSI2")"
+is "#2439: and leaves the shared index files as they were" "$tsi_was" "$(tsi_shared "$TSI2")"
+rm -rf "$TSI1" "$TSI2"
+unset -f tsi_repo tsi_shared tsi_approve; unset TSI1 TSI2 tsi_was
+
+echo "== approve writes the checkpoint in a sparse checkout with an untracked file outside the cone (#2442) =="
+# approve's add -A on the index copy refused an untracked file outside the cone (exit 1) unless
+# given --sparse, so no tree and no refs/cockpit/reviewed/<branch> came out. It takes --sparse, as
+# the board's count does (gitsafe.rs), and the file is in the checkpoint. tree_diff's add -N -A
+# takes it too, so the review shows what approve records (#2636), and an add that fails fails
+# tree_diff instead of diffing what it left.
+tsp_repo() {                  # [sparse-index]: in/a and out/b committed, cone in, in/a edited, out/u new
+    local r; r=$(mktmpd)
+    (export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+     cd "$r" && git init -q -b main && mkdir in out && printf 'a\n' > in/a && printf 'b\n' > out/b &&
+         git add in out && git commit -q -m one || exit 1
+     if [ "${1-}" = sparse-index ]; then git sparse-checkout set --cone --sparse-index in
+     else git sparse-checkout set --cone in; fi || exit 1
+     printf 'a2\n' > in/a && mkdir -p out && printf 'u\n' > out/u) > /dev/null 2>&1
+    printf '%s' "$r"
+}
+tsp_approve() {               # <dir>: approve's status, the reviewed tree's files, and its in/a
+    printf '%s|' "$(bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; approve "$2"; echo "$?"' \
+        _ "$DIR/scripts/lib" "$1" 2> /dev/null)"
+    printf '%s|' "$(git -C "$1" ls-tree -r --name-only refs/cockpit/reviewed/main 2> /dev/null | paste -sd' ')"
+    git -C "$1" cat-file -p refs/cockpit/reviewed/main:in/a 2> /dev/null
+}
+TSP1=$(tsp_repo); TSP2=$(tsp_repo sparse-index)
+is "#2442: the cone repo is sparse, out/u untracked outside it" "true|out/u" \
+   "$(git -C "$TSP1" config core.sparseCheckout)|$(git -C "$TSP1" ls-files -o --exclude-standard)"
+is "#2442: approve in a cone checkout records the edit and the file outside the cone" \
+   "0|in/a out/b out/u|a2" "$(tsp_approve "$TSP1")"
+is "#2442: and in a sparse-index checkout too" "0|in/a out/b out/u|a2" "$(tsp_approve "$TSP2")"
+# a repo approve has not marked: a since-review base would diff against its checkpoint
+TSP3=$(tsp_repo)
+is "#2636: tree_diff in a cone checkout names the edit and the file outside the cone" \
+   "0|1	1	in/a|1	0	out/u" "$(tdiff "$TSP3" --numstat > "$TSP3.out"; printf '%s|' "$?"; paste -sd'|' "$TSP3.out")"
+mkdir -p "$TSP3.bin"
+printf '#!/bin/sh\ncase " $* " in *" add "*) echo "fatal: add refused" >&2; exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$TSP3.bin/git"; chmod +x "$TSP3.bin/git"
+is "#2636: an add that fails makes tree_diff fail, with no diff" "1|" \
+   "$(PATH="$TSP3.bin:$PATH" tdiff "$TSP3" --numstat > "$TSP3.out" 2> /dev/null; printf '%s|' "$?"; cat "$TSP3.out")"
+rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin"
+unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3
+
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)
 (
@@ -16693,9 +16889,14 @@ XT_RM=$(command -v rm)
 cat > "$XT/bin/stand" <<'STAND'
 #!/bin/sh
 n=${0##*/}
+# XT_SKIP: a file the first matching call makes, which then passes on: the poller's start and
+# its claim make the same option read (#2608)
 case "$n $*" in $XT_HOLD)
-    echo held > "$XT_MARK"
-    i=0; while [ ! -e "$XT_GO" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done ;;
+    if [ -n "${XT_SKIP:-}" ] && [ ! -e "$XT_SKIP" ]; then : > "$XT_SKIP"
+    else
+        echo held > "$XT_MARK"
+        i=0; while [ ! -e "$XT_GO" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    fi ;;
 esac
 case $n in
     rm) exec "$XT_RM" "$@" ;;
@@ -16704,6 +16905,9 @@ case $n in
             *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
             *pane_current_path*) printf '%%1\037\037%s\n' "$XT_W" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
+            # an option read gets a record, as tmux always prints some global option: an
+            # answer with none is the read's error (#2608)
+            *'show-options -g -F '*) printf 'status\037on\0371\n' ;;
         esac ;;
     rustc) echo 'rustc 99.0.0' ;;
     curl) exit 22 ;;
@@ -16945,13 +17149,15 @@ else
     # The poller held at its claim's read of the slot, after its handlers are set: a HUP or a TERM
     # to its pid alone ends it by that signal once release has run (#2219), which only its waiter
     # can read. Before #2219 its traps exited 129 and 143. The stand-in marks release's unset.
+    # Every option read is one show-options -g -F with no name (#2608), so the hold skips the
+    # first, the start's read of @cockpit_poll_err, and holds the second, the claim's.
     for xt_s in HUP TERM; do
         xt_n="the poller: a $xt_s to its pid alone during its claim ends it by that signal,"
         xt_n+=" after release"
         case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
         if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
-        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(xt_py "$xt_s" \
-            'tmux -u show-options -gq -F *@cockpit_poll_pid' poll)|$(cat "$XT/done" 2>/dev/null)"
+        else rm -f "$XT/done" "$XT/skip"; is "$xt_n" "held|$xt_w||unset" "$(XT_SKIP=$XT/skip \
+            xt_py "$xt_s" 'tmux -u show-options -g -F *' poll)|$(cat "$XT/done" 2>/dev/null)"
         fi
     done
     # A HUP while mktemp's answer is held inside own_tmpdir or own_tmpfile, before the script's
@@ -17397,7 +17603,7 @@ os_site() {                   # <site> <full|cwd> -> "<kept|gone>|<status or cur
     local s=$1 w=$2 o r
     o=$(mktmpd); mkdir -p "$o/bin" "$o/cwd" "$o/full" "$o/state"; echo keep > "$o/full/canary"
     printf '#!/bin/sh\nprintf "%%s\\n" %s\n' "$(tq "$o/$w")" > "$o/bin/mktemp"
-    { printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase $1 in list-sessions) echo a ;;\n'
+    { printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase $1 in list-sessions) echo a ;;\n'
       printf '    display-message) for a; do l=$a; done; printf "%%s\\n" "$l" >> %s ;;\n' \
           "$(tq "$o/said")"
       printf 'esac\nexit 0\n'; } > "$o/bin/tmux"
@@ -18857,9 +19063,9 @@ RB="cockpit-rb-$$"; SOCKS="$SOCKS $RB"
 "$TMUX_REAL" -L "$RB" -f /dev/null new-session -d -s t 'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$RB" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 case "$("$TMUX_REAL" -L "$RB" list-keys -T prefix 2>/dev/null | awk '$4=="r"')" in
-    *display-popup*cockpit-board*) ok "prefix r opens the board in a popup by default" ;;
+    *key-popup*cockpit-board*) ok "prefix r opens the board in a popup by default" ;;
     *) bad "prefix r opens the board in a popup by default" \
-         "a display-popup running cockpit-board" \
+         "a run-shell -b key-popup running cockpit-board" \
          "$("$TMUX_REAL" -L "$RB" list-keys -T prefix | awk '$4=="r"')" ;;
 esac
 case "$("$TMUX_REAL" -L "$RB" list-keys -T prefix 2>/dev/null | awk '$4=="R"')" in
@@ -21689,7 +21895,7 @@ unset NBS NEST_RC NEST_OUT NEST_PASS NEST_FAIL
 echo "== the suite sees none of its caller's folders, log, editors or switches (#1078) =="
 cvs="XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME COCKPIT_LOG"
 cvs="$cvs VISUAL EDITOR COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE"
-cvs="$cvs COCKPIT_PROC_DIR COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE"
+cvs="$cvs COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE"
 cvs="$cvs CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR COCKPIT_TMUX COCKPIT_CLAUDE COCKPIT_ACTION"
 for cv in $cvs; do
     is "$cv is not in the suite's environment" "unset" "${!cv-unset}"
@@ -21742,7 +21948,8 @@ nest_run "^the suite sees none of its caller|^install\.sh --check: one row|$(:
     XDG_CACHE_HOME="$CW/c/cache" XDG_DATA_HOME="$CW/c/data" COCKPIT_LOG="$CW/c/log" \
     VISUAL="$(tq "$CW/c/visual")" EDITOR="$(tq "$CW/c/editor")" COCKPIT_READONLY=1 \
     COCKPIT_PANEL_NOTE="$CW/c/note" \
-    COCKPIT_REVIEW_BASE=canary COCKPIT_PROC_DIR="$CW/c/proc" COCKPIT_POLL_KEY=canary \
+    COCKPIT_REVIEW_BASE=canary COCKPIT_PROC_DIR="$CW/c/proc" COCKPIT_MANAGED_DIR="$CW/c/managed" \
+    COCKPIT_POLL_KEY=canary \
     REVDIFF_CONFIG="$CW/c/revdiff" REVDIFF_EXCLUDE=canary CLAUDE_CODE_SESSION_KIND=canary \
     CLAUDE_JOB_DIR="$CW/c/job" COCKPIT_TMUX="$cw_ct/tmux" COCKPIT_CLAUDE="$CW/c/claude" \
     COCKPIT_ACTION="$CW/c/act"
@@ -21775,7 +21982,7 @@ is "COCKPIT_CLAUDE: the suite did not see it, and the caller's claude was not ru
    "$(cw_unseen COCKPIT_CLAUDE) $([ -e "$CW/c/claude.ran" ] && echo ran || echo 'not run')"
 is "COCKPIT_ACTION: the suite did not see it, and the caller's file is empty" "1 0" \
    "$(cw_unseen COCKPIT_ACTION) $(wc -c < "$CW/c/act" | tr -d ' ')"
-for cw in COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR \
+for cw in COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR \
         COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR; do
     is "$cw: the suite did not see it" "1" "$(cw_unseen "$cw")"
 done
@@ -23100,32 +23307,32 @@ case "$bw" in *cockpit-board*) ok "prefix w opens the board, with no binary inst
     *) bad "prefix w opens the board, with no binary installed" \
             "a display-popup running cockpit-board" "$bw" ;;
 esac
-case "$bw" in *'"90%"'*) ok "the board popup is 90% wide, not the pickers' 70%" ;;
-    *) bad "the board popup is 90% wide, not the pickers' 70%" "-w 90%" "$bw" ;;
+# key-popup's words: CLIENT PANE WIDTH HEIGHT TITLE SCRIPT VAR=VALUE (#2566).
+case "$bw" in *key-popup*client_name*pane_id*" 90% "*) ok "the board popup is 90% wide, not the pickers' 70%" ;;
+    *) bad "the board popup is 90% wide, not the pickers' 70%" "key-popup ... 90%" "$bw" ;;
 esac
 # Only the WIDTH is the board's own: a 70% popup on a 120-column terminal is
 # one tile column. The height is whatever the other cockpit popups use.
 case "$bw" in
-    *'"70%"'*) ok "and its height is @cockpit_popup_height, like every other cockpit popup" ;;
+    *" 90% "*70%*cockpit-board*) ok "and its height is @cockpit_popup_height, like every other cockpit popup" ;;
     *) bad "and its height is @cockpit_popup_height, like every other cockpit popup" \
-            "-h 70%" "$bw" ;;
+            "key-popup ... 90% 70%" "$bw" ;;
 esac
 # The client's session is not the agent's, so the title names neither (D9 step 2).
-case "$bw" in *'#{session_name}'*) bad "the popup title names no session" '-T " board "' "$bw" ;;
-    *'-T " board "'*) ok "the popup title names no session" ;;
-    *) bad "the popup title names no session" '-T " board "' "$bw" ;;
+case "$bw" in *'#{session_name}'*) bad "the popup title names no session" "' board '" "$bw" ;;
+    *70%*" board "*cockpit-board*) ok "the popup title names no session" ;;
+    *) bad "the popup title names no session" "' board '" "$bw" ;;
 esac
 # One option drives both screens: the board's popup hands the panel's mode on.
-case "$bw" in *'-e COCKPIT_PANEL_MODE=auto'*) ok "the board popup passes -e COCKPIT_PANEL_MODE" ;;
-    *) bad "the board popup passes -e COCKPIT_PANEL_MODE" "-e COCKPIT_PANEL_MODE=auto" "$bw" ;;
+case "$bw" in *cockpit-board*' COCKPIT_PANEL_MODE=auto'*) ok "the board popup passes -e COCKPIT_PANEL_MODE" ;;
+    *) bad "the board popup passes -e COCKPIT_PANEL_MODE" "key-popup ... COCKPIT_PANEL_MODE=auto" "$bw" ;;
 esac
-# display-popup expands only -T and -d, so the pane id cannot be a format here
-# (#38): the key stores it on the session and the popup's own sh reads it back.
+# display-popup expands only -T and -d, so the pane id cannot be a format there (#38):
+# run-shell expands it at the press, and key-popup hands it to the popup (#2566).
 case "$bw" in
-    *'@cockpit_src_pane "#{pane_id}"'*'show-option -qv'*'@cockpit_src_pane'*) \
-            ok "and the binding resolves the source pane itself" ;;
+    *"run-shell -b"*key-popup*client_name*pane_id*) ok "and the binding resolves the source pane itself" ;;
     *) bad "and the binding resolves the source pane itself" \
-            "@cockpit_src_pane set by the key, read by the popup" "$bw" ;;
+            "run-shell -b key-popup '#{client_name}' '#{pane_id}' ..." "$bw" ;;
 esac
 case "$(bkey "$B" r)" in *cockpit-board*) ok "prefix r opens the board, with no binary installed" ;;
     *) bad "prefix r opens the board, with no binary installed" \
@@ -23223,8 +23430,19 @@ PATH="$BD/s3:$PATH" "$TMUX_REAL" -L "$B3" -f /dev/null new-session -d -s t \
 "$TMUX_REAL" -L "$B3" set -g @cockpit_popup_height 44% >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" set -g @cockpit_tui_fetch on >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" run-shell "$(tq "$BD/p/cockpit.tmux")" >/dev/null 2>&1; bloaded "$B3"
-case "$(bkey "$B3" w)" in *'"44%"'*) ok "a set @cockpit_popup_height reaches the board too" ;;
-    *) bad "a set @cockpit_popup_height reaches the board too" "-h 44%" "$(bkey "$B3" w)" ;;
+# The height reaches the popup: a control client presses w, whose key runs key-popup (#2566), and
+# the shim logs key-popup's display-popup. A control client gets no popup, so nothing opens.
+mkfifo "$BD/b3c"
+"$TMUX_REAL" -L "$B3" -C attach -t t <> "$BD/b3c" >/dev/null 2>&1 &
+B3CP=$!
+until_out '?*' "$TMUX_REAL" -L "$B3" list-clients -F '#{client_name}'
+b3c=$("$TMUX_REAL" -L "$B3" list-clients -F '#{client_name}' 2>/dev/null)
+"$TMUX_REAL" -L "$B3" switch-client -c "$b3c" -T prefix \; send-keys -K -c "$b3c" w >/dev/null 2>&1
+until_file "$BD/argv" "*display-popup -c $b3c *"
+case "$(grep -F -- "display-popup -c $b3c " "$BD/argv")" in
+    *" -w 90% -h 44% "*) ok "a set @cockpit_popup_height reaches the board too" ;;
+    *) bad "a set @cockpit_popup_height reaches the board too" "display-popup ... -w 90% -h 44%" \
+           "$(grep -F -- "display-popup -c $b3c " "$BD/argv")" ;;
 esac
 until_file "$BD/fetched" '*ran*'
 is "@cockpit_tui_fetch on runs tui-fetch, exactly once" "1" "$(wc -l < "$BD/fetched" 2>/dev/null)"
@@ -23237,6 +23455,7 @@ case "$(grep 'run-shell -b' "$BD/argv" 2>/dev/null)" in
          "$(grep run-shell "$BD/argv" 2>/dev/null)" ;;
 esac
 "$TMUX_REAL" -L "$B3" kill-server >/dev/null 2>&1
+wait "$B3CP" 2>/dev/null
 
 B6="cockpit-bw6-$$"; SOCKS="$SOCKS $B6"; bshim "$BD/s6" "$B6" ""
 PATH="$BD/s6:$PATH" "$TMUX_REAL" -L "$B6" -f /dev/null new-session -d -s t \
@@ -23286,14 +23505,12 @@ done
 # Every script the wrapper can reach is a stub that records its argv, and tmux
 # only records: the assertion is what ran, in full, not just that the right
 # thing did.
-# The reads the loop makes, @cockpit_board_return (from $BD/ret), @cockpit_glyphs
-# (#293, unset) and a jump's @cockpit_board_client (#296, unset), are not
-# recorded: what is asserted is what ran.
+# The reads the loop makes, @cockpit_board_return (from $BD/ret) and @cockpit_glyphs
+# (#293, unset), are not recorded: what is asserted is what ran.
 cat > "$BD/rec/tmux" <<BDREC
 #!/bin/sh
 case "\$*" in "show-option -gqv @cockpit_board_return") cat "$BD/ret" 2>/dev/null; exit 0 ;; esac
 case "\$*" in "show-option -gqv @cockpit_glyphs") exit 0 ;; esac
-case "\$*" in "show-option -pqv -t "*" @cockpit_board_client ; set-option -pu -t "*) exit 0 ;; esac
 printf '%s\\n' "\$*" >> "$BD/wargv"
 exit 0
 BDREC
@@ -23360,7 +23577,7 @@ is "only the FIRST line of the action file is ever acted on" \
 bruns() { tr '\n' ';' < "$BD/bargv"; }
 wact 'jump %9' >/dev/null
 is "jump ends the loop: the board ran once" "board;" "$(bruns)"
-# #2567: with no -c and no pin the board knows no client, so jump moves none: no tmux call, and
+# #2567: with no -c the board knows no client, so jump moves none: no tmux call, and
 # the board comes back on the pane with need_client's note.
 bwj=$(wact 'jump %9' -)
 case "$bwj|$(bruns)" in
@@ -23403,6 +23620,34 @@ is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1;" "$(
 is "and the board ran once" "board;" "$(bruns)"
 is "@cockpit_board_return off: panel too" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 is "and the board ran once again" "board;" "$(bruns)"
+# #2583: with the option off a ✕ note is still shown: the board comes back once with it, as it is
+# the only place a refusal is said. A plain note (the panel's above), a ✓ note (switch, below)
+# and no note (review) stay one-way.
+wact 'resume %1' >/dev/null
+case "$(bruns)" in
+    "board;board --select %1 --note "*"/note;✕ cockpit: the pane is gone, nothing resumed;")
+        ok "#2583: @cockpit_board_return off: a refused resume comes back once with its ✕ note" ;;
+    *) bad "#2583: @cockpit_board_return off: a refused resume comes back once with its ✕ note" \
+           "board;board --select %1 --note .../note;✕ cockpit: the pane is gone, nothing resumed;" \
+           "$(bruns)" ;;
+esac
+bwj=$(wact 'jump %9' -)
+case "$bwj|$(bruns)" in
+    "|board;board --select %9 --note "*"/note;✕ cockpit: no jump: the board was opened with no client; open it again;")
+        ok "#2583: and with no client a refused jump comes back too" ;;
+    *) bad "#2583: and with no client a refused jump comes back too" \
+           "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
+esac
+# A switch the stand-in binary answers with no line moved the pane: its note is "✓ cockpit: ".
+wact 'switch %1' >/dev/null
+case "$(bruns)" in
+    *"--select"*) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "the board ran once, then the switch" "$(bruns)" ;;
+    "board;"*"accounts switch %1;")
+        ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
+    *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "board;...accounts switch %1;" "$(bruns)" ;;
+esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -23527,9 +23772,11 @@ for i in $(seq 1 40); do
     [ -n "$("$TMUX_REAL" -L "$BW_IN" list-clients -F x 2>/dev/null)" ] && break
     sleep 0.1
 done
+BIC=$("$TMUX_REAL" -L "$BW_IN" list-clients -F '#{client_name}' 2>/dev/null)
 "$TMUX_REAL" -L "$BW_OUT" send-keys -t o C-b w
 until_file "$BI/args" '*-p*'
-is "a plugin directory named like a command substitution still reaches the wrapper" "-p $BIP" \
+# key-popup hands the board the pressing client too (#2566).
+is "a plugin directory named like a command substitution still reaches the wrapper" "-p $BIP -c $BIC" \
    "$(cat "$BI/args" 2>/dev/null)"
 is "and its name never runs" "no" "$([ -e "$BI/OWNED" ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$BW_OUT" kill-server >/dev/null 2>&1
@@ -23741,7 +23988,7 @@ is "a session header takes L too" "-r popup=1 client=bly-client" "$(cat "$BLYD/t
 until_cap "$BLY" "$BLYW" '*board · 3 agents*'
 "$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
 bly_gone "$BLYW"
-# No -c and no pin, as when another board's start took this one's: tm's refusals would reach
+# No -c, as in a run by hand: tm's refusals would reach
 # no one, so L leaves a ✕ note and runs no tm (#2552).
 : > "$BLYD/tm.log"
 BLYW=$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
@@ -24182,6 +24429,90 @@ fi
 chmod 600 "$hf_sub/agent-a.meta.json"
 unset hf_sid hf_cwd hf_slug hf_log hf_sub hf_row
 "$TMUX_REAL" -L "$HF" kill-server >/dev/null 2>&1
+fi
+
+echo "== cockpit-tui board: the header says why the agent view cannot poll (#1738) =="
+# The poller and the hooks keep why the agent view cannot poll in the global @cockpit_poll_err,
+# and the board's header ends with it while it is set (#1738). A private server with one marked
+# claude pane and no plugin, so only these rows write the option. Each row sets the option and
+# opens a board of its own, and the last one reads through a tmux whose list-panes fails while
+# a flag file is there: a failed read keeps the message, beside the stale age, until the lost
+# card covers both after three.
+# The first two rows change the option only once the agent's row reads "no repo": the board's
+# first read waits for no git scan, and the read that takes the scan's landing redraws whatever
+# else it carries. Past it, only the message's own part of the redraw gate brings the change on.
+if need_tmux "the board's poll error part"; then :; else
+VE="cockpit-ve-$$"; SOCKS="$SOCKS $VE"; VED=$(mktmpd)
+cat > "$VED/tmux" <<VEEOF
+#!/bin/sh
+case " \$* " in *" list-panes "*)
+    if [ -e "$VED/fail" ]; then echo 've: list-panes refused' >&2; exit 1; fi ;;
+esac
+exec "$TMUX_REAL" "\$@"
+VEEOF
+chmod +x "$VED/tmux"
+"$TMUX_REAL" -L "$VE" -f /dev/null new-session -d -s t -x 220 -y 30 -c "$VED" \
+    'exec sleep 3600' >/dev/null 2>&1
+VEA=$("$TMUX_REAL" -L "$VE" new-window -d -P -F '#{pane_id}' -t t: -c "$VED" \
+    "exec -a claude sleep 3600")
+"$TMUX_REAL" -L "$VE" set -p -t "$VEA" @panestate running >/dev/null 2>&1
+ve_open() {                   # <COCKPIT_TMUX> <row> -> VEW, a board in its own window and folders
+    VEW=$("$TMUX_REAL" -L "$VE" new-window -d -P -F '#{pane_id}' -t t: -c "$VED" \
+        "env -u COCKPIT_GLYPHS COCKPIT_TMUX=$(tq "$1") XDG_STATE_HOME=$(tq "$VED/state-$2") \
+CLAUDE_CONFIG_DIR=$(tq "$VED/cfg") COCKPIT_LOG=$(tq "$VED/tui-$2.log") $(tq "$COCKPIT_TUI_BIN") board")
+}
+ve_cap() { "$TMUX_REAL" -L "$VE" capture-pane -p -J -t "$VEW" 2>/dev/null | head -n 1; }
+ve_set() { "$TMUX_REAL" -L "$VE" set -g @cockpit_poll_err "$1" >/dev/null 2>&1; }
+ve_unset() { "$TMUX_REAL" -L "$VE" set -gu @cockpit_poll_err >/dev/null 2>&1; }
+ve_shut() {                   # the row's board, flag and option gone
+    "$TMUX_REAL" -L "$VE" kill-pane -t "$VEW" >/dev/null 2>&1
+    rm -f "$VED/fail"
+    ve_unset
+}
+ve_gone() {                   # until the header has its agent and no poll error part
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        case "$(ve_cap)" in
+            *"cannot poll"*) ;;
+            *"board · 1 agent"*) return 0 ;;
+        esac
+        sleep 0.1
+    done
+    return 1
+}
+ve_why='no claude on PATH'
+# the tiles' header, or the list's, which adds the session count after the agent count
+ve_want="* board · 1 agent*· ✕ agent view cannot poll: $ve_why*"
+# the row's stat once the git scan of the pane's folder, in no repo, has landed
+ve_known='*no repo*'
+ve_row="#1738: a @cockpit_poll_err set while the board is open goes on its header"
+ve_unset
+ve_open "$TMUX_REAL -L $VE" a
+if until_cap "$VE" "$VEW" '*board · 1 agent*' && until_cap "$VE" "$VEW" "$ve_known" &&
+    ve_set "$ve_why" &&
+    until_cap "$VE" "$VEW" "$ve_want"; then ok "$ve_row"
+else bad "$ve_row" "$ve_want" "$(ve_cap)"
+fi
+ve_shut
+ve_row="#1738: the header drops the part once @cockpit_poll_err is unset, with the board open"
+ve_set "$ve_why"
+ve_open "$TMUX_REAL -L $VE" b
+if until_cap "$VE" "$VEW" "$ve_want" && until_cap "$VE" "$VEW" "$ve_known" && ve_unset &&
+    ve_gone; then ok "$ve_row"
+else bad "$ve_row" "board · 1 agent and no cannot poll" "$(ve_cap)"
+fi
+ve_shut
+ve_row="#1738: a fleet read that fails keeps the part on the header, beside the stale age"
+ve_stale="* board · 1 agent*· stale *· ✕ agent view cannot poll: $ve_why*"
+ve_set "$ve_why"
+ve_open "$VED/tmux -L $VE" c
+if until_cap "$VE" "$VEW" "$ve_want" && : > "$VED/fail" && until_cap "$VE" "$VEW" "$ve_stale"; then
+    ok "$ve_row"
+else bad "$ve_row" "$ve_stale" "$(ve_cap)"
+fi
+ve_shut
+unset ve_why ve_want ve_known ve_row ve_stale
+"$TMUX_REAL" -L "$VE" kill-server >/dev/null 2>&1
 fi
 
 echo "== cockpit-tui board: a blank first capture replaces reading the screen (#284) =="
@@ -24655,6 +24986,7 @@ cp -r "$DIR/scripts/lib" "$PND/p/scripts/"
 # `display -p` answers what the pane runs now, from a file the case sets.
 cat > "$PND/rec/tmux" <<PNREC
 #!/bin/sh
+. "\$TMUX_STUB_FLAGS"
 [ "\$1" = display ] && { cat "$PND/now"; exit 0; }
 # pane_workdir's read (#2247) is not an action: the pane's row, its id, no @cockpit_dir and the
 # block's folder as its cwd, unrecorded
@@ -25512,6 +25844,7 @@ cp "$DIR/examples/claude-hooks.json" "$akd/one/.claude/settings.json"
 (umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ]; then' \
+    '    printf "%s|%s\n" "${CLAUDE_CONFIG_DIR-unset}" "${ANTHROPIC_CONFIG_DIR-unset}" >> "$AKOUT.acd"' \
     '    printf "%s\n" "${CLAUDE_CONFIG_DIR-unset}" >> "$AKOUT.auth"' \
     '    v=$(env | sed -nE "s/^(AKVARS|$AKVARS)=.*/ \1/p" | LC_ALL=C sort | tr -d "\n")' \
     '    printf "%s:%s\n" "${CLAUDE_CONFIG_DIR-unset}" "$v" >> "$AKOUT.senv"' \
@@ -25541,6 +25874,12 @@ AKVARS="$AKVARS|ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID"
 for akv in ${AKVARS//|/ }; do
     "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
 done
+# #2541: an Anthropic configuration folder in tmux's environment that names an active profile, a
+# made-up one. Each login check reads profiles from the state folder's empty anthropic-none instead.
+mkdir -p "$akd/profile"
+printf '%s\n' made-up > "$akd/profile/active_config"
+"$TMUX_REAL" -L "$AK" set-environment -g ANTHROPIC_CONFIG_DIR "$akd/profile" >/dev/null 2>&1
+aknone="$akd/state/tmux-cockpit/anthropic-none"
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
@@ -25579,6 +25918,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "the picker asks main with no CLAUDE_CONFIG_DIR, each folder under its own (#1846)" \
         "$akh/.claude-2 $akh/.claude-3 $akh/.claude-5 $akh/.claude-6 unset" \
         "$(LC_ALL=C sort "$akd/out.auth" 2>/dev/null | paste -sd' ')"
+    is "each picker check reads profiles from the state folder's empty anthropic-none (#2541)" \
+        "$akh/.claude-2|$aknone $akh/.claude-3|$aknone $akh/.claude-5|$aknone $akh/.claude-6|$aknone unset|$aknone|700|0" \
+        "$(LC_ALL=C sort "$akd/out.acd" 2>/dev/null | paste -sd' ')|$(stat -c %a "$aknone" 2>&1)|$(ls -A "$aknone" 2>&1 | wc -l)"
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
     is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
@@ -25635,6 +25977,36 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     until_out shut akshut
     "$TMUX_REAL" -L "$AK" set-environment -g XDG_STATE_HOME "$akd/state" >/dev/null 2>&1
+    # #2541: akrefused <log> <why> opens the picker with COCKPIT_LOG set to <log>, waits for its
+    # five rows' lines, and prints them sorted, then how many checks ran meanwhile. Each row's line
+    # wants <why>, and no check runs.
+    akrefused() {
+        local n0 n1
+        n0=$(wc -l < "$akd/out.acd")
+        "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_LOG "$1" >/dev/null 2>&1
+        "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+        until_out 5 grep -c 'login unknown' "$1"
+        "$TMUX_REAL" -L "$AKO" send-keys -t o q
+        until_out shut akshut
+        "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
+        n1=$(wc -l < "$akd/out.acd")
+        printf '%s|%s' "$(aklog "$1" | LC_ALL=C sort | paste -sd'#')" "$((n1 - n0))"
+    }
+    akwant() {
+        local a
+        for a in 2 3 5 6 main; do printf 'accounts pick: %s: login unknown: %s\n' "$a" "$1"; done |
+            paste -sd'#'
+    }
+    : > "$aknone/planted"
+    is "an anthropic-none that holds a file is each row's no answer, and no check runs (#2541)" \
+        "$(akwant "$aknone is not empty, so an Anthropic profile could be read from it")|0" \
+        "$(akrefused "$akd/rn.log")"
+    rm -f "$aknone/planted"
+    rmdir "$aknone" && : > "$aknone"
+    is "a file in anthropic-none's place is each row's no answer, and no check runs (#2541)" \
+        "$(akwant "$aknone is not a private folder: it is not a folder: remove it or pick another path")|0" \
+        "$(akrefused "$akd/ra3.log")"
+    rm -f "$aknone"
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
@@ -25672,7 +26044,36 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     akgotf='ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID'
     is "the login and its auth status run without the federation pair (#1817)" \
         "login:AKVARS status:AKVARS" "$(akgot "$akgotf")"
+    is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
+        "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # #2541: with a file in anthropic-none's place, Add account's check has no answer. The window
+    # says why, keeps the folder, puts no hooks in it and runs no auth status.
+    rmdir "$aknone" && : > "$aknone"
+    akn0=$(wc -l < "$akd/out.acd")
+    rm -f "$akd/out"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*a add*'
+    "$TMUX_REAL" -L "$AKO" send-keys -t o a
+    until_file "$akd/out" '?*'
+    until_cap "$AKO" o '*Enter closes this window*'
+    akrw="no word on whether $akh/.claude-4 is logged in, as $aknone is not a private folder: it is"
+    akrw="$akrw not a folder: remove it or pick another path, so it is left as it is and no step ran"
+    akrs=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
+    case $akrs in
+        *"$akrw"*) akr=said ;;
+        *) akr="not said: $akrs" ;;
+    esac
+    if [ -d "$akh/.claude-4" ]; then akr="$akr|kept"; else akr="$akr|removed"; fi
+    case $akrs in
+        *"its hooks are installed"*) akr="$akr|hooks" ;;
+        *) [ -e "$akh/.claude-4/settings.json" ] && akr="$akr|hooks" || akr="$akr|no hooks" ;;
+    esac
+    is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
+        "said|kept|no hooks|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
+    "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    rm -rf "$akh/.claude-4"
+    rm -f "$aknone"
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
     # of 50 than under the default 10. akw prints the escape that colours 2's share.
@@ -26519,6 +26920,56 @@ is "accounts switch leaves a pane that is running a turn (#1725)" \
     "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
 is "the pane it left keeps its process (#1725)" \
     "$aswpid" "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)"
+# #2606: an account whose settings.json sets apiKeyHelper takes no pane, as the helper's key would
+# outrank its sign-in: a switch onto 3 refuses and the pane keeps its process, and accounts start 3
+# opens no window. A settings.json that is no JSON, which could set it, refuses the switch too. The
+# rows use a done pane of their own, and any pane a tree without the refusal restarts or opens here
+# is taken back after them, so the rows below find the block as it was.
+aswk=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
+    "cd \"\$ASWF\" && $SUITE_PANE" 2>/dev/null)
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswk" @panestate done >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswk" '#{pane_current_command}' \
+    >/dev/null
+aswkpid=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)
+aswset="$aswh/.claude-3/settings.json"
+printf '%s\n' '{"apiKeyHelper":"/bin/false"}' > "$aswset"
+aswhelp="$aswset sets apiKeyHelper, whose key outranks the account's sign-in"
+is "a switch onto an account whose settings set apiKeyHelper refuses, and the pane stays (#2606)" \
+    "cockpit-tui: accounts: $aswk was not restarted under 3: $aswhelp|$aswkpid" \
+    "$(asw_run "$aswk")|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
+asw_wins() { "$TMUX_REAL" -L "$ASW" list-windows -a -F x 2>/dev/null | wc -l; }
+aswwin=$(asw_wins)
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswk" 2>&1)
+is "accounts start onto an account whose settings set apiKeyHelper opens no window (#2606)" \
+    "cockpit-tui: accounts: no window opened for 3: $aswhelp|$aswwin" "$aswgot|$(asw_wins)"
+printf '%s\n' 'not json' > "$aswset"
+aswrow="a switch onto an account whose settings.json is no JSON refuses, as it could set apiKeyHelper (#2606)"
+aswgot=$(asw_run "$aswk")
+case $aswgot in
+    "cockpit-tui: accounts: $aswk was not restarted under 3: cannot tell whether $aswset sets apiKeyHelper: not JSON: "*)
+        ok "$aswrow" ;;
+    *) bad "$aswrow" "... cannot tell whether $aswset sets apiKeyHelper: not JSON: <why>" "$aswgot" ;;
+esac
+rm -f "$aswset"
+# A drop-in of the managed settings that sets it refuses the switch too, read under
+# COCKPIT_MANAGED_DIR, the test seam that stands for /etc/claude-code.
+mkdir -p "$aswd/managed/managed-settings.d"
+aswpart="$aswd/managed/managed-settings.d/50-auth.json"
+printf '%s
+' '{"apiKeyHelper":"/bin/false"}' > "$aswpart"
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    COCKPIT_MANAGED_DIR="$aswd/managed" TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswk" 2>&1)
+is "a switch under a managed drop-in that sets apiKeyHelper refuses, and the pane stays (#2606)" \
+    "cockpit-tui: accounts: $aswk was not restarted under 3: $aswpart sets apiKeyHelper, whose key outranks the account's sign-in|$aswkpid" \
+    "$aswgot|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
+rm -rf "$aswd/managed"
+for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
+    [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
+        "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1
+done
+rm -f "$aswd/out"
+unset -f asw_wins
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
 is "a pane whose claude has not loaded the account mod restarts, and stderr says why (#1817)" \
@@ -26579,16 +27030,23 @@ unset -f asw_run
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
-# A pane whose claude has the account mod loaded (@cockpit_bill_mod loaded, as agent-state's
-# account-mod writes it) is not restarted: `accounts switch` writes the next open account and its
-# token file into @cockpit_bill and @cockpit_bill_file, and the mod bills the pane's model
-# requests to it. The pane is a fake claude, done on main, the default folder, in a pool main 2 3
-# with no reading, so 2 is next. A second switch picks main, its own login, and drops the bill. A
-# token the mod refused restarts the pane, naming the refusal. The restart forgets
-# what the mod wrote with the claude it ends, and so does a SessionEnd that ends claude, so a new
-# claude without the mod restarts. Account 2's token file is a fake, as the switch checks only its
-# metadata, by accounts kept's rule, which the mod asks too (#2334). A pick whose token file is
-# missing, empty or not mode 600 restarts and says why in the mod's words.
+# A pane whose claude has the account mod loaded (@cockpit_bill_mod "loaded <pid>:<start>", as
+# agent-state's account-mod writes it, naming the claude the pane runs, #2290) is not restarted:
+# `accounts switch` writes the next open account and its token file into @cockpit_bill and
+# @cockpit_bill_file, and the mod bills the pane's model requests to it. The pane is a fake
+# claude, done on main, the default folder, in a pool main 2 3 with no reading, so 2 is next. A
+# second switch picks main, its own login, and drops the bill. A token the mod refused restarts
+# the pane, naming the refusal. The restart forgets what the mod wrote with the claude it ends,
+# and so does a SessionEnd that ends claude, so a new claude without the mod restarts. Account
+# 2's token file is a fake, as the switch checks only its metadata, by accounts kept's rule, which
+# the mod asks too (#2334). A pick whose token file is missing, empty or not mode 600 restarts and
+# says why in the mod's words.
+# The pane's claude is a stand-in the kernel names claude: python3 through a link named claude, as
+# in the layout rows of #2169, since a process's comm is the name of the path it was started by.
+# The switch finds it in the pane's tree as it finds a real one (#2290). A loaded mark names it by
+# its pid and start time, field 22 of its stat. A claude that crashed fires no SessionEnd, so its
+# mark stays: a new claude in the pane, whose SessionStart names it, restarts on a switch, where it
+# was once billed through a mod it does not have (#2290).
 if need_tmux "accounts switch through the account mod"; then :; else
 AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
 amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
@@ -26596,19 +27054,31 @@ mkdir -p "$amsh/.claude" "$amsh/.claude-2" "$amsh/.claude-3"
 (umask 077; mkdir -p "$amsd/state/tmux-cockpit/accounts")
 amstok="$amsd/cfg/tmux-cockpit/tokens/2"
 (umask 077; mkdir -p "${amstok%/*}" && printf 'sk-ant-oat01-fake\n' > "$amstok")
+mkdir -p "$amsd/bin"
+ln -s "$(command -v python3)" "$amsd/bin/claude"
+AMSPANE="exec -a claude $(tq "$amsd/bin/claude") -c 'import time; time.sleep(14400)'"
 printf '%s\n' '#!/bin/sh' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
     'exec tail --pid="$AMSPID" -f "$SUITE_IDLE"' > "$amsd/zzclaude"
 chmod +x "$amsd/zzclaude"
-SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$AMS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$amsd" \
-    "$SUITE_PANE"
+SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$AMS" -f /dev/null -- -d -s t \
+    -x 120 -y 30 -c "$amsd" "$AMSPANE"
 amsp=$("$TMUX_REAL" -L "$AMS" display -p -t t: '#{pane_id}' 2>/dev/null)
 "$TMUX_REAL" -L "$AMS" set -g @cockpit_statusbar off \; \
     source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
-# <mark>: the pane done with a session id, as its hooks leave it, and the account mod's mark.
+# The pane's claude as a loaded mark names it: its pid and start time.
+ams_proc() {
+    local p
+    p=$("$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{pane_pid}' 2>/dev/null)
+    printf '%s:%s' "$p" "$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null)"
+}
+# <mark>: the pane done with a session id, as its hooks leave it, and the account mod's mark, kept
+# in amsm. loaded names the pane's claude.
 ams_done() {
+    amsm=$1
+    [ "$amsm" != loaded ] || amsm="loaded $(ams_proc)"
     "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done \; \
         set -p -t "$amsp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
-        set -p -t "$amsp" @cockpit_bill_mod "$1" >/dev/null 2>&1
+        set -p -t "$amsp" @cockpit_bill_mod "$amsm" >/dev/null 2>&1
 }
 ams_done loaded
 "$TMUX_REAL" -L "$AMS" set -g @cockpit_pool "main 2 3" \; set -g @cockpit_agents_glob '|claude|' \; \
@@ -26628,14 +27098,14 @@ amso=$(ams_run "$amsp")
 is "accounts switch on a pane with the account mod keeps its claude's process (#1817)" \
     "$amspid" "$(ams_pid)"
 is "it writes the next open account and its token file into the pane's bill options (#1817)" \
-    "2|$amsd/cfg/tmux-cockpit/tokens/2|loaded||cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm||cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
     "$(ams_bill)|$amso"
 "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
 amso=$(ams_run "$amsp")
 is "a switch onto the pane's own login account clears the bill and restarts nothing (#1817)" \
-    "$amspid|||loaded||cockpit-tui: accounts: $amsp is billed to its login account main again" \
+    "$amspid|||$amsm||cockpit-tui: accounts: $amsp is billed to its login account main again" \
     "$(ams_pid)|$(ams_bill)|$amso"
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" \; \
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
     set -p -t "$amsp" @cockpit_bill_said 'refused 2 it was answered 401' >/dev/null 2>&1
 ams_done loaded
@@ -26646,7 +27116,7 @@ is "a pane whose mod refused the token restarts under the next open account, and
     "$(ams_run "$amsp")"
 is "the restart forgets the bill, its file, the mod's mark and what the mod said (#1817)" \
     "|||" "$(ams_bill)"
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 # With no token file for 2 the mod would refuse the bill at the next prompt, and lose it: the
@@ -26658,7 +27128,7 @@ is "a pane whose next account has no token file restarts, and stderr names the f
     "$(ams_run "$amsp");$(ams_bill)"
 mv "$amstok.off" "$amstok"
 # A token file accounts kept refuses restarts the same way, in the mod's words (#2334).
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 chmod 644 "$amstok"
@@ -26667,7 +27137,7 @@ is "a pane whose next account's token file is not mode 600 restarts, and stderr 
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: file mode 644, not 600;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 chmod 600 "$amstok"
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 : > "$amstok"
@@ -26677,7 +27147,7 @@ is "a pane whose next account's token file is empty restarts, and stderr says so
     "$(ams_run "$amsp");$(ams_bill)"
 printf 'sk-ant-oat01-fake\n' > "$amstok"
 # The rows after it start with no bill, whatever this switch wrote.
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" \; \
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
     set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
@@ -26695,14 +27165,14 @@ ams_fail() { AMSFAIL=$1 COCKPIT_TMUX="$amsd/zztmux" ams_run "$amsp"; }
 ams_done loaded
 amsno="cockpit-tui: accounts: tmux did not say whether $amsp's claude has the account mod"
 is "a switch that tmux does not tell whether the mod is loaded moves nothing, and says so (#1817)" \
-    "$amspid|$amsno;$amsno|||loaded|" "$(ams_pid)|$(ams_fail marks);$(ams_fail nous)|$(ams_bill)"
+    "$amspid|$amsno;$amsno|||$amsm|" "$(ams_pid)|$(ams_fail marks);$(ams_fail nous)|$(ams_bill)"
 amso="$(ams_fail bill);$(ams_bill)"
 "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 \; \
     set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
     set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
 amso="$amso;$(ams_fail bill);$(ams_bill)"
 is "a switch whose bill or its drop tmux does not take moves nothing, and says so (#1817)" \
-    "cockpit-tui: accounts: tmux did not bill $amsp to 2;||loaded|;cockpit-tui: accounts: tmux did not bill $amsp to main;2|$amsd/cfg/t|loaded|on 2" \
+    "cockpit-tui: accounts: tmux did not bill $amsp to 2;||$amsm|;cockpit-tui: accounts: tmux did not bill $amsp to main;2|$amsd/cfg/t|$amsm|on 2" \
     "$amso"
 # <reason>: agent-state sub-end at the pane's SessionEnd for that reason, as its claude's hook runs it
 ams_end() {
@@ -26719,14 +27189,44 @@ ams_end clear
 amso=$(ams_bill)
 ams_end prompt_input_exit
 is "a session's end forgets the bill, its file, the mod's mark and what the mod said, and a /clear keeps them (#1817)" \
-    "2|$amsd/cfg/t|loaded|on 2;|||" "$amso;$(ams_bill)"
+    "2|$amsd/cfg/t|$amsm|on 2;|||" "$amso;$(ams_bill)"
 "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
 is "a new claude in the pane after that end restarts on a switch, as it has not loaded the account mod (#1817)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
+# #2290: agent-state session at the claude's SessionStart, with the claude's CLAUDE_PID, as Claude
+# Code runs its hook, names it in @cockpit_claude_pid, and account-mod loaded copies that.
+ams_start() {
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}\n' \
+        3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$amsd" |
+        env -u CLAUDE_CONFIG_DIR HOME="$amsh" TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" \
+            CLAUDE_PID="$(ams_pid)" "$DIR/scripts/agent-state" session >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
+}
+ams_loaded() {
+    env TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" "$DIR/scripts/agent-state" account-mod "$amsp" \
+        loaded >/dev/null 2>&1
+}
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_start
+ams_loaded
+is "a claude whose SessionStart named it and whose account mod marked it loaded is billed through the mod (#2290)" \
+    "cockpit-tui: accounts: $amsp is billed to 2 through the account mod" "$(ams_run "$amsp")"
+"$TMUX_REAL" -L "$AMS" set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
+    set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+# The claude crashes: a new one in the pane, with no SessionEnd between, and its own SessionStart.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_start
+is "a new claude after a crash restarts on a switch, as the loaded mark names the claude before it (#2290)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude is not the one that loaded the account mod" \
+    "$(ams_run "$amsp")"
 # #2331: a mod marked held, as Claude Code's built-in guard keeps the engine's requests from it,
 # would bill nothing: the switch restarts and names the guard, and forgets the mark.
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_done held
@@ -26735,13 +27235,16 @@ is "a pane whose account mod the built-in guard holds off restarts, and stderr n
     "$(ams_run "$amsp");$(ams_bill)"
 "$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
 rm -rf "$amsd"
-unset -f ams_done ams_run ams_pid ams_bill ams_end ams_fail
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
 fi
 
 echo "== agent-state account-mod writes what the account mod said, on its own pane (#1817) =="
 # The account mod (mods/cockpit-events/hooks/account.js) runs agent-state account-mod for its own
 # pane: loaded and held go to @cockpit_bill_mod, on <account> and refused <account> <why> to
 # @cockpit_bill_said, and held also unsets the pane's bill, its file and what the mod said (#2331).
+# loaded copies the pane's @cockpit_claude_pid, "<pid>:<start>", which the session hook writes at
+# SessionStart (#2290). A pane with none, or one of another shape, gets no loaded mark: account-mod
+# says so and exits 1.
 # Two panes, and each write names the first: the second keeps nothing. A word
 # it does not know, a pane that is no pane id, an account name with a character accounts never
 # hold, a why with a control character, and a word with an argument too many or too few write
@@ -26753,9 +27256,9 @@ fresh_server -L "$AMM" -f /dev/null -- -d -s t -x 80 -y 24 -c "$ammd" 'exec slee
 amma=$("$TMUX_REAL" -L "$AMM" display -p -t t: '#{pane_id}' 2>/dev/null)
 ammb=$("$TMUX_REAL" -L "$AMM" split-window -d -P -F '#{pane_id}' -t t: -c "$ammd" \
     'exec sleep 3600' 2>/dev/null)
-amm_run() {
+amm_run() {                   # [AMM_TMUX=<TMUX>] <account-mod args> -> its output, then |rc=<exit>
     local out rc
-    out=$(TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
+    out=$(TMUX="${AMM_TMUX:-$SOCKDIR/$AMM,0,0}" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
     rc=$?
     printf '%s|rc=%s' "$out" "$rc"
 }
@@ -26763,14 +27266,35 @@ amm_opts() {
     "$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_bill_mod}/#{@cockpit_bill_said}' \
         2>/dev/null | paste -sd' '
 }
+"$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid '4242:987654' >/dev/null 2>&1
 ammo="$(amm_run "$amma" loaded) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" on 2) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" refused 2 'it was answered 401') $(amm_opts)"
-is "account-mod writes what the mod said on its own pane alone (#1817)" \
-    "|rc=0 $amma=loaded/ $ammb=/;|rc=0 $amma=loaded/on 2 $ammb=/;|rc=0 $amma=loaded/refused 2 it was answered 401 $ammb=/" \
+is "account-mod writes what the mod said on its own pane alone, loaded naming the pane's claude (#1817, #2290)" \
+    "|rc=0 $amma=loaded 4242:987654/ $ammb=/;|rc=0 $amma=loaded 4242:987654/on 2 $ammb=/;|rc=0 $amma=loaded 4242:987654/refused 2 it was answered 401 $ammb=/" \
     "$ammo"
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
+# #2290: no @cockpit_claude_pid, and one of another shape, give no loaded mark.
+ammn="agent-state account-mod: $amma has no @cockpit_claude_pid, so loaded was not written|rc=1"
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
+ammo="$(amm_run "$amma" loaded)"
+for ammv in 4242 '4242:98x' '4242:987654:1' ' 4242:987654' '4242:987654 ' '4242 987654'; do
+    "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid "$ammv" >/dev/null 2>&1
+    ammo="$ammo $(amm_run "$amma" loaded)"
+done
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
+is "account-mod loaded on a pane with no claude pid, or one of another shape, writes nothing and says so (#2290)" \
+    "$ammn $ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
+# #2290: a tmux read of the claude pid that fails gives no loaded mark, and says the read failed
+# with exit 2. A pane that is gone: display-message answers for another pane and exits 0, so the
+# read is known by the pane it names, with no word from tmux. No server at TMUX: tmux's error
+# comes first.
+ammo=$(amm_run %999 loaded)
+ammx=$(AMM_TMUX="$ammd/no-server,0,0" amm_run "$amma" loaded)
+is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
+    "agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 tmux-said agent-state account-mod: tmux did not read $amma's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo $([ "${ammx%%$'\n'*}" != "$ammx" ] && echo tmux-said) ${ammx##*$'\n'} $(amm_opts)"
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
@@ -29629,9 +30153,12 @@ wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
 # #2255: a claim whose tmux read fails starts no poller, and says why: E_CLAIM, and the read's
 # error on stderr. A dir poller does not read the failure as an empty dir option, another dir's,
-# and write the key clash. The poller's tmux fails its reads of the slot and the dir option alone.
-printf '#!/bin/sh\ncase "$*" in *show-options*@cockpit_poll_???_7*) exit 1 ;; esac\n' \
-    > "$WKS/claimtmux"
+# and write the key clash. The poller's tmux fails its reads of the slot and the dir option alone:
+# every option read is one show-options -g -F with no name (#2608), so it passes the first, the
+# start's read of @cockpit_poll_err, and fails each after it.
+rm -f "$WKS/started"
+printf '#!/bin/sh\ncase "$*" in *"show-options -g -F "*) [ ! -e %s ] || exit 1; : > %s ;; esac\n' \
+    "$(tq "$WKS/started")" "$(tq "$WKS/started")" > "$WKS/claimtmux"
 printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$WKS/claimtmux"
 chmod +x "$WKS/claimtmux"
 WKC="cockpit-tui could not claim the slot for the poller"
@@ -29990,13 +30517,14 @@ is "#2364: a wake whose server pid read answers no pid leaves @cockpit_poll_err 
 av_tm set-option -gu @cockpit_poll_err
 unset AVPWO
 # #2356: two faults the poller once left unsaid. A start whose read of @cockpit_poll_err fails
-# makes no claim, so no call names the slot; it writes and says why, and exits 0. A tick whose
-# list-panes fails, or lists no pane, ends the poller, which writes and says why, lets go of its
-# slot, and leaves the text for the next poller. The first tmux logs its calls and fails that
-# read; the second fails list-panes, and the third answers it with no pane.
+# makes no claim, so its one option read is the only one; it writes and says why, and exits 0. A
+# tick whose list-panes fails, or lists no pane, ends the poller, which writes and says why, lets
+# go of its slot, and leaves the text for the next poller. The first tmux logs its calls and fails
+# every option read, one show-options -g -F with no name (#2608), the start's first; the second
+# fails list-panes, and the third answers it with no pane.
 AVHF=$(mktmpd)
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s
-case "$*" in *show-options*@cockpit_poll_err) echo no option >&2; exit 1 ;; esac
+case "$*" in *"show-options -g -F "*) echo no option >&2; exit 1 ;; esac
 exec %s "$@"\n' "$(tq "$AVHF/calls")" "$(tq "$TMUX_REAL")" > "$AVHF/held"
 printf '#!/bin/sh\ncase " $* " in *" list-panes "*) echo no panes here >&2; exit 1 ;; esac
 exec %s "$@"\n' "$(tq "$TMUX_REAL")" > "$AVHF/fail"
@@ -30015,8 +30543,8 @@ av_nopoll() {                 # <tmux> <text>: a poller on it, "<rc>|<slot>|<opt
         "$(av_tm show-option -gqv @cockpit_poll_err)" "$(($(av_said "$2") - n0))" "$o"
 }
 is "#2356: a start whose read of @cockpit_poll_err fails exits 0 with no claim, and writes and says why" \
-   "0||$AVEH|1|cockpit-tui poll: tmux gave no @cockpit_poll_err: no option|0" \
-   "$(av_nopoll "$AVHF/held" "$AVEH")|$(grep -c @cockpit_poll_pid "$AVHF/calls")"
+   "0||$AVEH|1|cockpit-tui poll: tmux gave no @cockpit_poll_err: no option|1" \
+   "$(av_nopoll "$AVHF/held" "$AVEH")|$(grep -c 'show-options -g -F ' "$AVHF/calls")"
 is "#2356: a tick whose list-panes fails ends the poller: it says why, frees the slot, leaves the text" \
    "0||$AVEP|1|cockpit-tui poll: cannot list the panes: no panes here" \
    "$(av_nopoll "$AVHF/fail" "$AVEP")"
@@ -30120,14 +30648,14 @@ unset avjo
 # interval runs. One tmux refuses ends the poller, as its server going does. At the start a read
 # that fails either way writes E_IVAL and starts no poller. This tmux refuses the interval read
 # (the display-message that names @cockpit_layout_interval) while fail exists, and holds it past
-# the wait while hold exists. While failerr exists it refuses the start's read of
-# @cockpit_poll_err too.
+# the wait while hold exists. While failerr exists it refuses every option read too, one
+# show-options -g -F with no name (#2608), the start's of @cockpit_poll_err first.
 AVIV=$(mktmpd)
 printf '#!/bin/sh
 case " $* " in *@cockpit_layout_interval*)
     [ ! -e %s ] || { echo "iv refused" >&2; exit 1; }
     [ ! -e %s ] || exec sleep 10 ;;
-*"show-options -gq"*@cockpit_poll_err*) [ ! -e %s ] || { echo "err refused" >&2; exit 1; } ;;
+*" show-options -g -F "*) [ ! -e %s ] || { echo "err refused" >&2; exit 1; } ;;
 esac
 exec %s "$@"
 ' "$(tq "$AVIV/fail")" "$(tq "$AVIV/hold")" "$(tq "$AVIV/failerr")" "$(tq "$TMUX_REAL")" > "$AVIV/tmux"
@@ -31149,8 +31677,8 @@ PK="cockpit-pk2-$$"; SOCKS="$SOCKS $PK"
 "$TMUX_REAL" -L "$PK" -f /dev/null new-session -d -s t -x 100 -y 30 'exec bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$PK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 pk_i() { "$TMUX_REAL" -L "$PK" list-keys -T prefix 2>/dev/null | awk '$4=="i"'; }
-# The popup runs scripts/cockpit-info by SRC_RUN, on the pane the key stored, as the board's and
-# the panel's popups run their scripts (#2107).
+# The popup runs scripts/cockpit-info by SRC_RUN, on the pane the key stored, as the panel's
+# popup runs its script (#2107).
 case "$(pk_i)" in
     *display-popup*'\"$1\" -p '*/scripts/cockpit-info*) \
             ok "prefix i is bound to a popup running scripts/cockpit-info on its pane" ;;
@@ -31696,7 +32224,7 @@ is "claude --resume <id> runs in the folder its session started in" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 is "in a new pane beside it, the agent's pane kept" "2 $R" \
    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -x -- "$R")"
-# #2567: with no -c and no pin the board knows no client, so resume splits nothing, runs no
+# #2567: with no -c the board knows no client, so resume splits nothing, runs no
 # claude, and comes back with need_client's note.
 R=$(rs_agent "$SID")
 rs_noc=$(RS_ARGS='' rs_run "resume $R" "$SID")
@@ -33312,6 +33840,28 @@ for tpc in "width;2;7|3||2||;2 by 14" "height;2;7|3|||2|;140 by 2"; do
         "$(tpshape "$tpa")"
 done
 is "#2565: a width of 3 opens a popup 3 wide" "-w 3 -h 14||" "$(tpshape '7|3||3||')"
+# #2589: a second display-message replaces the first (status.c:359), so a refused option goes
+# first in any line tm dies with after it: the under-3 line, and tmux's refusal of a window or a
+# popup. Under 3 cells it is checked before the refusal is said, and the one line names both.
+tpw="cockpit: @cockpit_popup_width is x, not N or N%, and tmux opens no popup under 3 cells, and"
+tpw+=" this one would be 140 by 2, so raise @cockpit_popup_width or @cockpit_popup_height"
+is "#2589: a refused width and a height of 2 are said in one line, and no popup is asked for" \
+    "|$tpw|-c /dev/pts/9 -l $tpw" "$(tpshape '7|3||x|2|')"
+tpw="cockpit: @cockpit_popup_width is x and @cockpit_popup_height is y, not N or N%, and tmux"
+tpw+=" opens no popup under 3 cells, and this one would be 2 by 14, so raise @cockpit_popup_width"
+tpw+=" or @cockpit_popup_height"
+is "#2589: both refused on a client 2 wide are one line too" "$tpw|-c /dev/pts/9 -l $tpw|" \
+    "$(tpsaid '7|3||x|y|' -- /dev/pts/9 '$3' 2 50 %7)|$(cat "$TP/log")"
+# tmux's refusal comes after the popup or window was asked for, so the refusal is said first,
+# and the last line, the one left on the status line, names both.
+tps="cockpit: @cockpit_popup_width is x, not N or N%, so the popup keeps its own size"
+for tpc in "popup;50" "window;12"; do
+    IFS=';' read -r tpo tpv <<< "$tpc"
+    tpw="cockpit: @cockpit_popup_width is x, not N or N%, and tmux opened no $tpo: no $tpo for you"
+    is "#2589: a refused width and a $tpo tmux refuses end on one line naming both" \
+        "$tps"$'\n'"$tpw|-c /dev/pts/9 -l $tps"$'\n'"-c /dev/pts/9 -l $tpw" \
+        "$(tpsaid '7|3||x||' TP_SAY="no $tpo for you" TP_RC=1 -- /dev/pts/9 '$3' 200 "$tpv" %7)"
+done
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
@@ -33326,6 +33876,12 @@ is "a client of 14 lines gets its popup, at the floor and not 70% of 14" "-w 140
 tpsize '7|3||||' 200 13 >/dev/null
 case "$(cat "$TP/log")" in WINDOW*) ok "and 13 lines is still a window" ;;
     *) bad "and 13 lines is still a window" "WINDOW ..." "$(cat "$TP/log")" ;;
+esac
+# #2589: the under-3 check is for a popup only, so a client 2 lines tall still gets its window
+tpsize '7|3||||' 200 2 >/dev/null
+case "$(cat "$TP/log")" in WINDOW*) ok "#2589: and so does a client 2 lines tall, under 3 cells" ;;
+    *) bad "#2589: and so does a client 2 lines tall, under 3 cells" "WINDOW ..." \
+            "$(cat "$TP/log")" ;;
 esac
 is "--needs sizes for the needs-you band" "-w 56 -h 14" "$(tpsize '7|4||||' 56 30 --needs)"
 tpsize '7|3||||' 200 50 >/dev/null
@@ -34025,134 +34581,145 @@ bc_where() {                  # -> "A=<session> B=<session> "
     "$TMUX_REAL" -L "$BCS" list-clients -F '#{client_name} #{client_session}' 2>/dev/null \
         | awk -v a="$BCA" '{ print ($1 == a ? "A" : "B") "=" $2 }' | sort | tr '\n' ' '
 }
-# The key leaves A on the pane it was pressed in; the script takes it at start.
-"$TMUX_REAL" -L "$BCS" set -p -t "$BCO" @cockpit_branch_client "$BCA" >/dev/null 2>&1
-# The script in that pane, with the binary under test: ↵ on held goes to the worktree.
+# The script in that pane, handed A as key-popup hands it the pressing client (#2566), with
+# the binary under test: ↵ on held goes to the worktree.
 "$TMUX_REAL" -L "$BCS" send-keys -t "$BCO" "COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")\
- $(tq "$DIR/scripts/tmux-branch") -p $BCO $(tq "$BCR"); echo BCDONE=\$?" Enter
+ $(tq "$DIR/scripts/tmux-branch") -p $BCO --client $(tq "$BCA") $(tq "$BCR"); echo BCDONE=\$?" Enter
 until_cap "$BCS" "$BCO" '*branch>*'
 "$TMUX_REAL" -L "$BCS" send-keys -t "$BCO" -l held; until_cap "$BCS" "$BCO" '*branch> held*'
 "$TMUX_REAL" -L "$BCS" send-keys -t "$BCO" Enter; until_cap "$BCS" "$BCO" '*BCDONE=[0-9]*'
-is "a goto with the pin moves the client that pressed the key" "A=z B=a " "$(bc_where)"
+is "a goto with --client moves that client" "A=z B=a " "$(bc_where)"
 is "and lands it on the pane in the worktree" "$BCZ" \
    "$("$TMUX_REAL" -L "$BCS" display-message -p -t "$BCA" '#{pane_id}')"
-is "the pin is cleared once taken" "" \
-   "$("$TMUX_REAL" -L "$BCS" show-option -pqv -t "$BCO" @cockpit_branch_client)"
-# The binding sets the pin from #{client_name} before its popup opens.
-"$TMUX_REAL" -L "$BCS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-case "$("$TMUX_REAL" -L "$BCS" list-keys -T prefix b 2>/dev/null)" in
-    *"@cockpit_branch_client"*"#{client_name}"*"display-popup"*) ok \
-            "prefix b pins #{client_name} on the pane before its popup" ;;
-    *) bad "prefix b pins #{client_name} on the pane before its popup" \
-            "set-option -pF @cockpit_branch_client '#{client_name}' ; display-popup" \
-           "$("$TMUX_REAL" -L "$BCS" list-keys -T prefix b 2>/dev/null | cut -c1-200)" ;;
-esac
 "$TMUX_REAL" -L "$BCS" kill-server >/dev/null 2>&1
 unset -f bc_open bc_where
 rm -rf "$BCR" "$BCM" "$BCD"
 fi
 
-echo "== client pins (#480): one take-and-clear helper, taken before the libs load =="
-# The popup keys leave the pressing client on the pane; the script takes it with
-# take_pane_opt (lib/pane.sh) before any other lib loads. That narrows the window
-# to bash start and pane.sh; a press inside it still takes this run's pin.
-if need_tmux "client pin take"; then :; else
-PTS="cockpit-pt480-$$"; SOCKS="$SOCKS $PTS"; PTD=$(mktmpd)
-"$TMUX_REAL" -L "$PTS" -f /dev/null new-session -d -s a -c "$PTD" 'exec sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$PTS" new-session -d -s z -c "$PTD" 'exec -a claude sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$PTS" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
-PTP=$("$TMUX_REAL" -L "$PTS" list-panes -t a -F '#{pane_id}')
-PTZ=$("$TMUX_REAL" -L "$PTS" list-panes -t z -F '#{pane_id}')
-"$TMUX_REAL" -L "$PTS" set -p -t "$PTZ" @panestate needs-input >/dev/null 2>&1
-pt_get() { "$TMUX_REAL" -L "$PTS" show-option -pqv -t "$PTP" "$1" 2>/dev/null; }
-pt_set() { "$TMUX_REAL" -L "$PTS" set -p -t "$PTP" "$1" "$2" >/dev/null 2>&1; }
-# Every tmux the helper runs is logged to $PTD/calls, one line per call.
-mkdir "$PTD/rec"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/calls"\nexec "%s" "$@"\n' "$PTD" "$TMUX_REAL" \
-    > "$PTD/rec/tmux"
-chmod +x "$PTD/rec/tmux"
-pt_take() {                   # -> "<stdout>:<status>:<tmux calls>", stderr in $PTD/err
-    local out rc; : > "$PTD/calls"
-    out=$(export TMUX="$SOCKDIR/$PTS,0,0" PATH="$PTD/rec:$PATH"
-        . "$DIR/scripts/lib/pane.sh"; take_pane_opt "$@" 2>"$PTD/err"); rc=$?
-    printf '%s:%s:%s' "$out" "$rc" "$(grep -c . "$PTD/calls")"
+echo "== key-popup (#2566): each press hands its own client and pane to its popup, and stores none =="
+# The board key and prefix b run scripts/key-popup by run-shell -b, which expands
+# #{client_name} and #{pane_id} at the press, and the launcher hands both to the popup's
+# script as words. Two control clients, A on session a and B on session b, each press the key
+# as its own (send-keys -K -c, tmux 3.8 cmd-send-keys.c:75-92). A shim first on the server's
+# PATH logs every tmux call, then runs the real one: a control client gets no popup
+# (cmd-display-menu.c:594), so the rows read the display-popup argv the shim logged.
+if need_tmux "key-popup"; then :; else
+KPS="cockpit-kp2566-$$"; SOCKS="$SOCKS $KPS"; KPD=$(mktmpd); mkdir "$KPD/bin"
+{ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$KPD/calls")"
+  printf 'case "$1" in display-popup) [ -z "${KP_SAY:-}" ] || { echo "$KP_SAY" >&2; exit 1; } ;; esac\n'
+  printf 'exec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$KPS"
+} > "$KPD/bin/tmux"
+chmod +x "$KPD/bin/tmux"
+PATH="$KPD/bin:$PATH" "$TMUX_REAL" -L "$KPS" -f /dev/null new-session -d -s a -c "$KPD" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$KPS" new-session -d -s b -c "$KPD" 'exec sleep 300' >/dev/null 2>&1
+KPPA=$("$TMUX_REAL" -L "$KPS" list-panes -t a -F '#{pane_id}')
+KPPB=$("$TMUX_REAL" -L "$KPS" list-panes -t b -F '#{pane_id}')
+kp_open() {                   # <fifo> <session>
+    mkfifo "$KPD/$1" && "$TMUX_REAL" -L "$KPS" -C attach -t "$2" <> "$KPD/$1" >/dev/null 2>&1 &
 }
-pt_set @pt_pin client-a
-is "take_pane_opt prints the option's value, in one tmux call" "client-a:0:1" \
-   "$(pt_take "$PTP" @pt_pin)"
-is "and the option is unset after it" "" "$(pt_get @pt_pin)"
-is "an option that is not set prints nothing and succeeds" ":0:1" "$(pt_take "$PTP" @pt_pin)"
-is "with no arguments it fails and runs no tmux" ":1:0" "$(pt_take)"
-for id in '' '%' '%1x' 1 -t; do
-    is "a pane id that is not %<digits> fails and runs no tmux: '$id'" ":1:0" \
-       "$(pt_take "$id" @pt_pin)"
-done
-for opt in '' pt_pin '@'; do
-    is "an option that is not @<name> fails, naming the argument: '$opt'" ":2:0:option" \
-       "$(pt_take "$PTP" "$opt"):$(grep -o option "$PTD/err" | head -1)"
-done
-# A copy of the scripts whose every lib but pane.sh, the helper's own, first
-# notes the pin as it stands on the pane. A pin taken before the libs load
-# leaves each note empty; one taken after shows in the first note.
-mkdir -p "$PTD/p"; cp -r "$DIR/scripts" "$PTD/p/"
-for f in "$PTD"/p/scripts/lib/*.sh; do
-    [ "${f##*/}" = pane.sh ] && continue
-    { printf 'printf "%%s=%%s\\n" "${BASH_SOURCE[0]##*/}" '\
-'"$("%s" -L %s show-option -pqv -t %s "$PT_OPT" 2>/dev/null)" >> "%s/loads"\n' \
-          "$TMUX_REAL" "$PTS" "$PTP" "$PTD"; cat "$f"; } > "$f.new" && mv "$f.new" "$f"
-done
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'exit 0\n' > "$PTD/tui"; chmod +x "$PTD/tui"
-pt_run() {                    # <option> <script> <args...>  -> the libs' notes with a pin set
-    local opt=$1; shift; : > "$PTD/loads"; pt_set "$opt" client-a
-    env TMUX="$SOCKDIR/$PTS,0,0" COCKPIT_LOG="$PTD/log" COCKPIT_TUI_BIN="$PTD/tui" PT_OPT="$opt" \
-        timeout 30 "$@" </dev/null >/dev/null 2>&1
-    printf 'loaded=%s pinned:%s' "$([ -s "$PTD/loads" ] && echo yes)" \
-        "$(grep -v '=$' "$PTD/loads" | tr '\n' ' ')"
+kp_open A a; KPPIDA=$!
+until_out '?*' "$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}'
+KPA=$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}')
+kp_open B b; KPPIDB=$!
+until_out "*"$'\n'"*" "$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}'
+KPB=$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}' | grep -vxF "$KPA")
+"$TMUX_REAL" -L "$KPS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+kp_press() {                  # <client> <key>: the client's own press of prefix then the key
+    "$TMUX_REAL" -L "$KPS" switch-client -c "$1" -T prefix \; send-keys -K -c "$1" "$2" \
+        >/dev/null 2>&1
 }
-is "tmux-branch takes its pin before any lib but pane.sh loads" "loaded=yes pinned:" \
-   "$(pt_run @cockpit_branch_client "$PTD/p/scripts/tmux-branch" -p "$PTP" "$PTD/none")"
-is "cockpit-board takes its pin before any lib but pane.sh loads" "loaded=yes pinned:" \
-   "$(pt_run @cockpit_board_client "$PTD/p/scripts/cockpit-board" -p "$PTP")"
-# Two control clients on a; B attaches last, so a bare switch-client moves B.
-pt_open() {
-    mkfifo "$PTD/$1" && "$TMUX_REAL" -L "$PTS" -C attach -t a <> "$PTD/$1" >/dev/null 2>&1 &
+# <client> <pane> <script> <client flag> -> how many display-popups the shim logged for that
+# client on that pane, running that script with -p <pane> and the client
+kp_popups() {                 # ... [<more argv the line must hold>]
+    grep -F -- "display-popup -c $1 -t $2 " "$KPD/calls" 2>/dev/null |
+        grep -F -- "/$3' '-p' '$2' '$4' '$1'" | grep -F -- "${5-}" | grep -c .
 }
-pt_open A; PTPA=$!
-until_out '?*' "$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name}'
-PTA=$("$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name}')
-pt_open B; PTPB=$!
-until_out "*"$'\n'"*" "$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name}'
-# The stub board jumps once, then quits; it records each run's words and the note it was handed.
-cat > "$PTD/jump" <<PTJ
+kp_pins() {                   # <option> -> the option on A's and B's panes
+    printf '[%s|%s]' "$("$TMUX_REAL" -L "$KPS" show-option -pqv -t "$KPPA" "$1" 2>/dev/null)" \
+        "$("$TMUX_REAL" -L "$KPS" show-option -pqv -t "$KPPB" "$1" 2>/dev/null)"
+}
+# K1: A presses, then B, and each popup's command names its own client and pane, and carries the
+# title and the panel's mode key-popup was handed. The shim logs "$*", so display-popup's
+# -T ' board ' reads with two blanks around the title. Nothing is stored for a popup to read
+# back: before, the key left the client on the pane.
+kpw="-T  board  -e COCKPIT_PANEL_MODE=auto -E "
+loaded_on "$KPS" "#2566: the board key hands each client's popup its own client and pane" && {
+    : > "$KPD/calls"
+    kp_press "$KPA" w; kp_press "$KPB" w
+    until_file "$KPD/calls" "*display-popup -c $KPA *"
+    until_file "$KPD/calls" "*display-popup -c $KPB *"
+    is "#2566: the board key hands each client's popup its own client and pane, and stores none" \
+       "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-board -c "$kpw") \
+$(kp_popups "$KPB" "$KPPB" cockpit-board -c "$kpw") $(kp_pins @cockpit_board_client)"
+}
+# K2: the same for prefix b, whose script takes the client as --client.
+loaded_on "$KPS" "#2566: prefix b hands each client's popup its own client and pane" && {
+    : > "$KPD/calls"
+    kp_press "$KPA" b; kp_press "$KPB" b
+    until_file "$KPD/calls" "*display-popup -c $KPA *"
+    until_file "$KPD/calls" "*display-popup -c $KPB *"
+    is "#2566: prefix b hands each client's popup its own client and pane, and stores none" \
+       "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" tmux-branch --client) \
+$(kp_popups "$KPB" "$KPPB" tmux-branch --client) $(kp_pins @cockpit_branch_client)"
+}
+# K3: run-shell -b drops the launcher's stderr, so a popup tmux refuses is said on the
+# pressing client's status line, with tmux's words.
+: > "$KPD/calls"
+kperr=$(env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" KP_SAY="no popup for you" \
+    "$DIR/scripts/key-popup" "$KPA" "$KPPA" 90% 70% ' board ' "$DIR/scripts/cockpit-board" \
+    2>&1 </dev/null >/dev/null; echo "rc=$?")
+is "#2566: key-popup says a popup tmux refuses on the client's status line, with tmux's words" \
+   "cockpit: tmux opened no popup: no popup for you rc=1|1" \
+   "${kperr//$'\n'/ }|$(grep -cxF -- \
+       "display-message -c $KPA -l cockpit: tmux opened no popup: no popup for you" "$KPD/calls")"
+# K4: key-popup checks its words before it asks tmux: a pane that is no pane id (as tmux-jump
+# checks its own), no client, too few words, or a script it does not build words for. Each is
+# refused with exit 1, and no popup is asked for.
+kp_refuse() {
+    env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$@" \
+        2>&1 </dev/null >/dev/null
+    echo "rc=$?"
+}
+: > "$KPD/calls"
+kpr="$(kp_refuse "$KPA" @1 90% 70% t "$DIR/scripts/cockpit-board")|$(kp_refuse '' "$KPPA" 90% 70% \
+t "$DIR/scripts/cockpit-board")|$(kp_refuse "$KPA" "$KPPA" 90%)|$(kp_refuse "$KPA" "$KPPA" 90% 70% t \
+"$DIR/scripts/tm")|$(grep -c '^display-popup' "$KPD/calls")"
+is "#2566: key-popup refuses a pane that is no pane id, no client, too few words or another script" \
+   "key-popup: @1 is no pane id, so no popup opened
+rc=1|cockpit: key-popup needs the client the key was pressed in, so no popup opened
+rc=1|cockpit: key-popup needs a width, a height, a title and a script
+rc=1|cockpit: key-popup opens cockpit-board or tmux-branch, not $DIR/scripts/tm
+rc=1|0" "$kpr"
+# #2567: with no -c the board knows no client, so its jump moves none, where a bare
+# switch-client moved the last active client before. The board comes back with need_client's
+# note. The stub board jumps once, then quits; it records each run's words and its note.
+cat > "$KPD/jump" <<KPJ
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
-printf '%s\n' "\$*" >> "$PTD/jargv"
-[ -z "\${5:-}" ] || cat "\$5" >> "$PTD/jargv"
-[ -e "$PTD/jonce" ] && exit 0
-: > "$PTD/jonce"
-echo "jump $PTZ" > "\$COCKPIT_ACTION"
-PTJ
-chmod +x "$PTD/jump"
-"$TMUX_REAL" -L "$PTS" set -pu -t "$PTP" @cockpit_board_client >/dev/null 2>&1
-env TMUX="$SOCKDIR/$PTS,0,0" COCKPIT_LOG="$PTD/log" COCKPIT_TUI_BIN="$PTD/jump" \
-    timeout 30 "$DIR/scripts/cockpit-board" -p "$PTP" </dev/null >/dev/null 2>&1
-# #2567: with no pin and no -c the board knows no client, so its jump moves none, where a bare
-# switch-client moved B, the last active, before. The board comes back with need_client's note.
-is "with no pin and no -c the board's jump moves no client, and says so" \
-   "A=a B=a |✕ cockpit: no jump: the board was opened with no client; open it again" \
-   "$("$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name} #{client_session}' 2>/dev/null \
-      | awk -v a="$PTA" '{ print ($1 == a ? "A" : "B") "=" $2 }' | sort | tr '\n' ' ')|$(sed -n 3p \
-      "$PTD/jargv" 2>/dev/null)"
-"$TMUX_REAL" -L "$PTS" kill-server >/dev/null 2>&1
-wait "$PTPA" "$PTPB" 2>/dev/null
-unset -f pt_get pt_set pt_take pt_run pt_open
-rm -rf "$PTD"
+printf '%s\n' "\$*" >> "$KPD/jargv"
+[ -z "\${5:-}" ] || cat "\$5" >> "$KPD/jargv"
+[ -e "$KPD/jonce" ] && exit 0
+: > "$KPD/jonce"
+echo "jump $KPPB" > "\$COCKPIT_ACTION"
+KPJ
+chmod +x "$KPD/jump"
+env TMUX="$SOCKDIR/$KPS,0,0" COCKPIT_LOG="$KPD/log" COCKPIT_TUI_BIN="$KPD/jump" \
+    timeout 30 "$DIR/scripts/cockpit-board" -p "$KPPA" </dev/null >/dev/null 2>&1
+is "with no -c the board's jump moves no client, and says so" \
+   "A=a B=b |✕ cockpit: no jump: the board was opened with no client; open it again" \
+   "$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name} #{client_session}' 2>/dev/null \
+      | awk -v a="$KPA" '{ print ($1 == a ? "A" : "B") "=" $2 }' | sort | tr '\n' ' ')|$(sed -n 3p \
+      "$KPD/jargv" 2>/dev/null)"
+"$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
+wait "$KPPIDA" "$KPPIDB" 2>/dev/null
+unset -f kp_open kp_press kp_popups kp_pins kp_refuse
+rm -rf "$KPD"
 fi
 
 echo "== tmux-branch (#228): the binary goes to another worktree itself =="
 # Since #228 the binary runs goto and prints nothing; a gone tree is its ✕ note, the
-# picker kept. The script hands it the origin pane and the pinned client in the
+# picker kept. The script hands it the origin pane and the client it was given in the
 # environment. The pick itself is tui/tests/branch_goto.rs.
 if need_tmux "branch goto in the binary"; then :; else
 # shellcheck source=../scripts/lib/fmt.sh
@@ -34170,11 +34737,10 @@ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 'printf "%%s|%%s" "$COCKPIT_BRANCH_PANE" "$COCKPIT_BRANCH_CLIENT" > %s\nexit 1\n' \
     "$(tq "$BJD/env")" > "$BJD/rec"
 chmod +x "$BJD/rec"
-"$TMUX_REAL" -L "$BJS" set -p -t "$BJP" @cockpit_branch_client bjclient >/dev/null 2>&1
 rm -f "$BJD/env"
 env TMUX="$BJK,0,0" COCKPIT_TUI_BIN="$BJD/rec" timeout 30 "$DIR/scripts/tmux-branch" \
-    -p "$BJP" "$BJR" </dev/null >/dev/null 2>&1
-is "the binary gets the origin pane and the pinned client in its environment" \
+    -p "$BJP" --client bjclient "$BJR" </dev/null >/dev/null 2>&1
+is "the binary gets the origin pane and the client --client names in its environment" \
    "$BJP|bjclient" "$(cat "$BJD/env" 2>/dev/null)"
 rm -f "$BJD/env"
 env -u TMUX COCKPIT_BRANCH_PANE=%7 COCKPIT_BRANCH_CLIENT=forged COCKPIT_TUI_BIN="$BJD/rec" \
@@ -34192,10 +34758,10 @@ printf '#!/bin/sh\n%s "$@" > %s; r=$?\ncat %s; exit $r\n' "$(tq "$COCKPIT_TUI_BI
     "$(tq "$BJD/out")" "$(tq "$BJD/out")" > "$BJD/ct"
 chmod +x "$BJD/ct"
 BJN=0
-bj_run() {                    # bj_run <filter>  the script in the pane, its picker filtered
+bj_run() {                    # bj_run <filter> [client]  the script in the pane, its picker filtered
     BJN=$((BJN+1)); : > "$BJD/out"
     "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" "COCKPIT_TUI_BIN=$(tq "$BJD/ct")\
- $(tq "$DIR/scripts/tmux-branch") -p $BJP $(tq "$BJR"); echo BJDONE$BJN=\$?" Enter
+ $(tq "$DIR/scripts/tmux-branch") -p $BJP${2:+ --client $(tq "${2-}")} $(tq "$BJR"); echo BJDONE$BJN=\$?" Enter
     until_cap "$BJS" "$BJP" '*branch>*'
     "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" -l "$1"
     until_cap "$BJS" "$BJP" "*branch> $1*"
@@ -34207,7 +34773,9 @@ bj_active() { "$TMUX_REAL" -L "$BJS" display-message -p -t t: '#{pane_id}'; }
 
 BJA=$("$TMUX_REAL" -L "$BJS" new-window -d -P -F '#{pane_id}' -t t: -c "$(fesc "$BJW")" \
     'exec sleep 300')
-bj_run held; "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Enter; bj_done
+# A goto to a pane moves the client it is given, and with none moves nothing (#2590): this
+# client is one the server lacks, so switch-client fails and the selection still runs.
+bj_run held bj-client; "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Enter; bj_done
 is "↵ on a branch another worktree holds selects the pane working there" "$BJA" "$(bj_active)"
 is "and opens no window" "2" "$(bj_wins)"
 is "and the binary printed nothing for the script to act on" "" "$(cat "$BJD/out")"
@@ -34274,10 +34842,10 @@ BXT2=$(bx split-window -P -F '#{pane_id}' -t "$BXT1" -c "$(fesc "$BXW")" 'exec s
 BXTW=$(bx display-message -p -t "$BXT1" '#{window_id}')
 bx select-window -t s2:0
 BXN=0
-bx_run() {                    # bx_run <branch>  the script in d0's pane, ↵ on that branch
+bx_run() {                    # bx_run <branch> [client]  the script in d0's pane, ↵ on that branch
     BXN=$((BXN+1))
     bx send-keys -t "$BXP" "COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")\
- $(tq "$DIR/scripts/tmux-branch") -p $BXO $(tq "$BXR"); echo BXDONE$BXN=\$?" Enter
+ $(tq "$DIR/scripts/tmux-branch") -p $BXO${2:+ --client $(tq "${2-}")} $(tq "$BXR"); echo BXDONE$BXN=\$?" Enter
     until_cap "$BXS" "$BXP" '*branch>*'
     bx send-keys -t "$BXP" -l "$1"; until_cap "$BXS" "$BXP" "*branch> $1*"
     bx send-keys -t "$BXP" Enter; until_cap "$BXS" "$BXP" "*BXDONE$BXN=[0-9]*"
@@ -34286,7 +34854,8 @@ BXFIFO=$(mktmpd)/in; mkfifo "$BXFIFO"
 bx -C attach -t s1 < "$BXFIFO" > /dev/null 2>&1 &
 exec 8> "$BXFIFO"
 until_out '?*' bx list-clients -F '#{client_name}'
-bx_run held
+# The one client, as key-popup would hand it: goto moves the client it is given (#2590).
+bx_run held "$(bx list-clients -F '#{client_name}')"
 is "the client on s1 is switched to the worktree's session" "s2" \
     "$(bx list-clients -F '#{client_session}')"
 is "and the window is the one holding the pane" "$BXTW" \
@@ -34295,11 +34864,27 @@ is "and the pane is the first one in the tree, though the other was active" "$BX
     "$(bx display-message -p -t s2: '#{pane_id}')"
 exec 8>&-
 until_out '' bx list-clients -F '#{client_name}'
-# no client, so only select-window and select-pane can do it
+# #2590: with no client goto moves none and selects nothing: the ✕ note, the picker kept, and
+# s2's window and pane as they were. Before, select-window and select-pane ran without a client.
 bx select-window -t s2:0; bx select-pane -t "$BXT2"
-bx_run held
-is "with no client, the window is selected" "$BXTW" "$(bx display-message -p -t s2: '#{window_id}')"
-is "and so is the pane" "$BXT1" "$(bx display-message -p -t s2: '#{pane_id}')"
+BXW0=$(bx display-message -p -t s2: '#{window_id}'); BXP0=$(bx display-message -p -t s2: '#{pane_id}')
+BXN=$((BXN+1))
+bx send-keys -t "$BXP" "COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")\
+ $(tq "$DIR/scripts/tmux-branch") -p $BXO $(tq "$BXR"); echo BXDONE$BXN=\$?" Enter
+until_cap "$BXS" "$BXP" '*branch>*'
+bx send-keys -t "$BXP" -l held; until_cap "$BXS" "$BXP" "*branch> held*"
+bx send-keys -t "$BXP" Enter
+if until_cap "$BXS" "$BXP" "*✕*no client to move to*"; then
+    ok "#2590: with no client goto to a pane is the ✕ note, the picker kept"
+else
+    bad "#2590: with no client goto to a pane is the ✕ note, the picker kept" \
+        "✕ cockpit: no client to move to …" "$(bx capture-pane -p -J -t "$BXP" | head -8)"
+fi
+is "#2590: and s2's window and pane are as they were" "$BXW0|$BXP0" \
+   "$(bx display-message -p -t s2: '#{window_id}')|$(bx display-message -p -t s2: '#{pane_id}')"
+bx send-keys -t "$BXP" Escape
+until_cap "$BXS" "$BXP" "*BXDONE$BXN=[0-9]*" || {
+    bx send-keys -t "$BXP" Escape; until_cap "$BXS" "$BXP" "*BXDONE$BXN=[0-9]*"; }
 bx_run second303
 is "a new window lands in the session of the pane the popup came from" "2" \
     "$(bx list-windows -t s1 | grep -c .)"
@@ -34317,7 +34902,7 @@ HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
-printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
+printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
 { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
   printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
@@ -34360,7 +34945,7 @@ echo "== a stale cockpit-tui: tm and tmux-branch name the fix, not 'exited 2' (#
 # A binary built before a screen existed prints "unknown screen <name>" and exits 2.
 # The stub prints that line; the wrappers must say the binary is old and what to run.
 SD=$(mktmpd)
-printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in list-sessions) echo alpha ;; display-message) printf "%%s\\n" "$*" >> "$SD_LOG" ;; esac\nexit 0\n' > "$SD/tmux"
+printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase "$1" in list-sessions) echo alpha ;; display-message) printf "%%s\\n" "$*" >> "$SD_LOG" ;; esac\nexit 0\n' > "$SD/tmux"
 chmod +x "$SD/tmux"
 git -C "$SD" init -q . >/dev/null 2>&1
 sd_has() { case $3 in *"$2"*) ok "$1" ;; *) bad "$1" "contains [$2]" "$3" ;; esac; }
@@ -36341,7 +36926,7 @@ il_load() {                   # <n> <HOME's folder name> <example config> -> bin
     until_out '?*' "$TMUX_REAL" -L "$s" show-option -gqv @cockpit_agents >/dev/null
     a=$("$TMUX_REAL" -L "$s" show-option -gqv @cockpit_agents 2>/dev/null)
     printf '%s|%s' "$("$TMUX_REAL" -L "$s" list-keys -T prefix w 2>/dev/null |
-        grep -c cockpit_board)" "${a:+set}"
+        grep -c cockpit-board)" "${a:+set}"
     "$TMUX_REAL" -L "$s" kill-server >/dev/null 2>&1
 }
 is "examples/tmux.conf loads under a HOME with a blank in its path" "1|set" \
@@ -37451,7 +38036,7 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 if need_tmux "agent-state cut name"; then :; else
 CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
 cqt() { "$TMUX_REAL" -L "$CQ" "$@" 2>/dev/null; }
-cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 300'; cqr=$?
+cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600'; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
 elif [ "$cqr" != 0 ]; then
     bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
@@ -37546,8 +38131,27 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
 # format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
-# first in CQR1 and every one in CQRJ. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
-# the clock calls before it.
+# first in CQR1 and every one in CQRJ. CQKEPT counts the Js that left the message as it was.
+# CQCALLS names each call and the clock calls before it.
+# <n> [w]: the Js a walk cuts at, of a run of n clock calls whose write is the w-th (n + 1 with no
+# write), with inv holding the run's calls: every J in each call's first and last 40 clock calls,
+# every 10th J, and every J from w - 5 on. The hook's one read takes every global option with no
+# name (#2608), about 880 clock calls on this server against 29 for the 8 reads by name; a walk
+# over each J took the block past 300 s. A probe on the 3.8 cut server (slot-2608-p3) found the
+# read's cuts in its first 21 Js, the rest of the read being records that each carry their own
+# end. A read joined at a command's end is cut at that call's tail: in SessionEnd's sub-end walk
+# the pane read ends the option read's call, J 936 to 943, and says no answer only at J 938
+# (slot-2608-p5).
+cqjs() {
+    local n=$1 w=${2:-$(($1 + 1))}
+    { seq 1 "$((n + 1))" | awk -v w="$w" '$1 % 10 == 0 || $1 >= w - 5'
+      awk -v n="$n" '{ s[NR] = $1 } END { s[NR + 1] = n + 1
+          for (i = 1; i <= NR; i++) {
+              for (j = s[i] + 1; j <= s[i] + 40 && j <= n + 1; j++) print j
+              for (j = s[i + 1] - 39; j <= s[i + 1]; j++) if (j > s[i]) print j
+          } }' "$CQD/inv"
+    } | sort -nu
+}
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
     CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0
@@ -37559,7 +38163,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
     CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
-    for j in $(seq 1 $((CQN + 1))); do
+    for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
         cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; cqat "$j" "$run"
         g=$(cqt display -p -t "$CQP" "$CQF")
         IFS='|' read -r st win msg since ask <<<"$g"
@@ -37599,6 +38203,12 @@ cqsum() { printf 'bad=%s own=%s%s%s' "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1
 # The stamp, written with the stock formats by one whole run.
 cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
 cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
+# The hook reads every global option in one show-options -g with no name, each record ended like
+# a pane read, and a cut line, which may have lost its name, names every option asked (#2608).
+cqopt="exited 1: cockpit-tui: hook: tmux cut the option read of @cockpit_trace,"
+cqopt+=" @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake,"
+cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes,"
+cqopt+=" @cockpit_rewake_cap"
 cqreset needs-input = ask ""; cqB
 cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
@@ -37606,7 +38216,7 @@ is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes
 is "#2112: SessionEnd's sub-end, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and so does a cut record or pane id (#2414)" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
 is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
@@ -37615,13 +38225,13 @@ cqwalk_hook cqA error needs-input ask running msg
 is "a failed tool's running with a config dir, in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqD needs-input running "" needs-input since
 is "a PermissionRequest's write: the same, and only a cut on the ask key's own name loses the key" \
     "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 # The Stop's walk runs with the review-gate plugin off (@cockpit_plugin_review-gate, docs/reference/
 # options.md), so it holds pane-state's done alone, as its row says. On, the plugin hands a queued
@@ -37635,21 +38245,46 @@ cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
 cqt set -gu @cockpit_plugin_review-gate
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in the idle's read writes nothing, the same way" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqG notify running "" needs-input since
 is "#2112: a Notification's needs-input in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in its read writes nothing, the same way, a cut wait test too (#2414)" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+# #2608: a cut that falls on an option's name in the hook's read is said, and never reads that
+# option as unset. pane-state's switch is set off outside every armed run: on, a Stop's
+# sub-reconcile writes done, as cqE's walk above does; off, it writes nothing and says nothing.
+# Each J must run as off, the state and the window's sum still running, with nothing said, or
+# say a cut read as the read rows above collect it. A J that runs pane-state as on writes done.
+cqt set -g @cockpit_plugin_pane-state off
+cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
+CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
+cqon="" cqsaid=no
+for cqj in $(cqjs "$CQN"); do
+    cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqat "$cqj" cqE
+    cqg=$(cqt display -p -t "$CQP" '#{@panestate}|#{@cockpit_win_state}')
+    cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
+    if [ "$cqg" = "running|running" ] && ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then :
+    elif [ "$cqg" = "running|running" ] && { [ "$cqw" = "$cqopt" ] || [ "$cqw" = "$cqcut" ] ||
+        [ "$cqw" = "$cqrw" ]; }; then
+        [ "$cqw" != "$cqopt" ] || cqsaid=yes
+    else cqon+=" J=$cqj [$cqg] [$cqw]"
+    fi
+done
+cqt set -gu @cockpit_plugin_pane-state
+is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
+    "bad=none, an option cut said" \
+    "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
+unset cqon cqsaid cqj cqg cqw
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
@@ -40934,12 +41569,16 @@ is "#2112: a sweep with COCKPIT_TUI_BIN empty starts nothing and says so on stde
    "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
        'cockpit-tui poll: cannot start a poller: COCKPIT_TUI_BIN names no board' "$PF/nobin-sweep.err")"
 # #2112: a read of the start's that tmux fails is said on stderr, and the start stops there: no
-# empty value takes its place (check 3). This tmux fails each call that PF_FAIL, a glob, matches.
+# empty value takes its place (check 3). This tmux fails each call that PF_FAIL, a glob, matches,
+# but the first when PF_PASS names a file, which that call makes.
 mkdir -p "$PF/fail"
 cat > "$PF/fail/tmux" <<PFFEOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$PFLOG"
-case "\$*" in \$PF_FAIL) echo "pf refused" >&2; exit 1 ;; esac
+case "\$*" in \$PF_FAIL)
+    if [ -n "\${PF_PASS:-}" ] && [ ! -e "\$PF_PASS" ]; then : > "\$PF_PASS"
+    else echo "pf refused" >&2; exit 1; fi ;;
+esac
 [ "\$1 \$2" = "-u run-shell" ] && exit 0
 exec "$TMUX_REAL" "\$@"
 PFFEOF
@@ -40974,12 +41613,15 @@ is "#2112: ...and so does a read of the dir slots that tmux fails" \
 # exited 0 there and said it on stderr alone. No poller start (run-shell -b) is made.
 # The four fields: the poller starts (run-shell -b), the client lines that say the hook exited 1
 # on that read, the pane's state, and agent-state's own exit, 0 as for every fault of a hook verb
-# (lib/tui.sh's hook_run).
+# (lib/tui.sh's hook_run). Every option read is one show-options -g -F with no name (#2608):
+# PFONE matches it alone, not the hook's joined read, whose pane reads follow it. A dir's start
+# reads its slot first, which PF_PASS lets through.
+PFONE="-u show-options -g -F $(printf '#{option_name}\037#{s/\n/\037/:option_value}\037#{pid}')"
 pf_said() {                   # <glob> <option> [env...]: <poller starts>|<client lines>|<state>|<exit>
     local rc g=$1 o=$2
     shift 2
     "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
-    : > "$PFLOG"
+    : > "$PFLOG"; rm -f "$PF/pass"
     printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
         env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
         PF_FAIL="$g" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
@@ -40989,11 +41631,11 @@ pf_said() {                   # <glob> <option> [env...]: <poller starts>|<clien
         "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" "$rc"
 }
 is "#2112: a relay whose slot read tmux fails starts nothing, writes its state and says why on the client" \
-   "0|1|needs-input|0" "$(pf_said '*show-options -gq -F *@cockpit_poll_pid' @cockpit_poll_pid)"
+   "0|1|needs-input|0" "$(pf_said "$PFONE" @cockpit_poll_pid)"
 PFKE=$(printf '%s' "$PF/e" | cksum | cut -d' ' -f1)
 is "#2112: ...and one whose dir option read tmux fails the same way, and publishes no dir" \
    "0|1|needs-input|0|" \
-   "$(pf_said '*show-options -gq -F *@cockpit_poll_dir_*' "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e")|$(
+   "$(pf_said "$PFONE" "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e" PF_PASS="$PF/pass")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
 # #2421: the start reads tmux's answer to its run-shell. One tmux refuses is the start's error, with
 # tmux's words, and the dir option this start published goes back, under an if-shell on the slot
@@ -42285,8 +42927,10 @@ fi
 echo "== every popup key cockpit.tmux binds starts its command with the scans' mark (#1248) =="
 # The scans skip a modal pane whose command starts with lib/fmt.sh's mark, so a popup without it
 # would count as a pane on tmux next-3.9. The six popup keys a default load binds: t, b, f, i, r
-# and w. tmux prints a bound command's argument as #{pane_start_command} prints a pane's: both
-# go through args_escape, which double-quotes a string with a space.
+# and w. t, f and i are display-popups, and tmux prints a bound command's argument as
+# #{pane_start_command} prints a pane's: both go through args_escape, which double-quotes a
+# string with a space. b, r and w run scripts/key-popup (#2566), whose one popup_open call
+# takes its command from popup_cmd.
 # A popup command built anywhere but lib/fmt.sh's popup_cmd could start without the mark, so
 # only fmt.sh names it, by its variable or its text (#1467). fmt.sh's own lines are the
 # pattern's positive control: a pattern that matches nothing lists no file at all.
@@ -42299,8 +42943,10 @@ MPK="cockpit-mpk-$$"; SOCKS="$SOCKS $MPK"; MPKD=$(mktmpd)
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$MPK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 MPKL=$("$TMUX_REAL" -L "$MPK" list-keys -F '#{key_command}' 2>/dev/null)
-is "six keys open a popup, and each popup's command starts with the mark" "6 6" \
-   "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")"
+is "six keys open a popup, and each popup's command starts with the mark" "3 3|3|1 1" \
+   "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")|\
+$(grep -c 'key-popup' <<<"$MPKL")|$(grep -c '^popup_open ' "$DIR/scripts/key-popup") \
+$(sed -n '/^popup_open() {/,/^}/p' "$DIR/scripts/lib/fmt.sh" | grep -c -- '-E "$(popup_cmd ')"
 "$TMUX_REAL" -L "$MPK" kill-server >/dev/null 2>&1
 fi
 
@@ -42822,10 +43468,10 @@ is "tmux shows a # name in the branch title as text and runs nothing" \
    "$(wr_shown "$WRR" ' switch branch · #{@cockpit_branch_title} ')|$(wr_ran)"
 "$TMUX_REAL" -L "$WRS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 case "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null)" in
-    *"run-shell"*"--title"*"display-popup"*"switch branch"*"#{@cockpit_branch_title}"*)
+    *"run-shell"*"--title"*key-popup*"switch branch"*"##{@cockpit_branch_title}"*)
         ok "prefix b sets the title, then titles its popup with the pane's work folder" ;;
     *) bad "prefix b sets the title, then titles its popup with the pane's work folder" \
-           "run-shell --title, display-popup -T '... #{@cockpit_branch_title} '" \
+           "run-shell --title, run-shell -b key-popup ... '... ##{@cockpit_branch_title} '" \
            "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null | cut -c1-300)" ;;
 esac
 # #1887: folder_title names the folder in each popup title: its last part, a trailing / dropped,
@@ -42951,6 +43597,17 @@ ai_tx 30 Bash "$(printf '{"command":"git -C %s log -1"}' "$AIB")"
 is "a fresh git -C names its tree" "$AIB"$'\t'active-in "$(ai_src)"
 ai_tx 30 Edit "$(printf '{"file_path":"%s/src/x.rs","old_string":"a"}' "$AIC")"
 is "a fresh Edit of a file names the tree that holds it" "$AIC"$'\t'active-in "$(ai_src)"
+# #2247: tmux-where branch --set takes the pane's folder from pane_workdir, so the bar's branch
+# is the tree a fresh tool call reached, the one the board's row names, not the launch tree's
+# @cockpit_dir. Each tree gets a branch of its own, and the call is the first cd's.
+printf 'ref: refs/heads/launch-b\n' > "$AIL/.git/HEAD"
+printf 'ref: refs/heads/tree-a\n' > "$AIA/.git/HEAD"
+"$TMUX_REAL" -L "$AIS" set -pu -t "$AIP" @cockpit_branch >/dev/null 2>&1
+ai_tx 30 Bash "$AICD"
+COCKPIT_TUI_BIN="$AI/bin/cockpit-tui" ai_env "$DIR/scripts/tmux-where" branch --set "$AIP" \
+    >/dev/null
+is "#2247: branch --set names the branch of the tree a fresh tool call reached, the board's" \
+   "tree-a" "$("$TMUX_REAL" -L "$AIS" show -pqv -t "$AIP" @cockpit_branch)"
 "$TMUX_REAL" -L "$AIS" kill-server >/dev/null 2>&1
 unset -f ai_ts ai_tx ai_env ai_src
 fi

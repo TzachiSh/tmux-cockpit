@@ -27,6 +27,22 @@ pub struct Seen {
     /// `cwd` is the folder claude was started in, where `claude --resume` found the session.
     /// `compact` runs in a claude that started before it, whose folder may have moved since.
     pub launch: bool,
+    /// #2290: on a SessionStart, the claude process the hook runs under ([`claude_of`]), which
+    /// [`calls`] writes as `@cockpit_claude_pid`, or `Some(None)` for none, which unsets it. `None`
+    /// for any other event, which leaves the option as it is.
+    pub claude: Option<Option<String>>,
+}
+
+/// #2290: the claude process a SessionStart's hook runs under, named by
+/// [`crate::data::agents::proc_mark`] under the proc root `root`: `pid` is the hook's
+/// `CLAUDE_PID`, which Claude Code sets "to its own process ID in the subprocesses it spawns:
+/// Bash and PowerShell tool commands and hook commands" (<https://code.claude.com/docs/en/env-vars>).
+/// `None` when there is none: no `CLAUDE_PID`, as from a Claude Code before 2.1.214, a value that
+/// is no pid, or a pid whose `/proc` stat cannot be read. The hook says nothing then: the user
+/// hears it where it matters, as `agent-state account-mod` exits 1 with `%N has no
+/// @cockpit_claude_pid, so loaded was not written` and the pane's next switch restarts it.
+pub fn claude_of(pid: Option<&str>, root: &Path) -> Option<String> {
+    crate::data::agents::proc_mark(root, pid?)
 }
 
 /// The ids and the folder in `ev`, a typed payload, under the config dir `config`
@@ -51,7 +67,13 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         let root = crate::data::transcript::projects_of(config?);
         crate::data::transcript::under(&root, t)?.to_str().map(str::to_string)
     });
-    Seen { sid, dir, tp, launch }
+    Seen {
+        sid,
+        dir,
+        tp,
+        launch,
+        claude: None,
+    }
 }
 
 /// The one read of the pane's options: the pane's own id, the id saved before, the folder the
@@ -116,6 +138,10 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   the tab, the border and the board show for an agent with no session name. One call, so a
 ///   move makes no more calls than before.
 /// - @cockpit_transcript.
+/// - @cockpit_claude_pid (#2290), the claude process [`Seen::claude`] names, at a SessionStart,
+///   which the account mod's loaded mark copies (agent-state account-mod). With none it is unset,
+///   so the last claude's stays nowhere: a pane whose mark names no claude restarts at its next
+///   switch.
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
@@ -154,6 +180,11 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     }
     if let Some(t) = &seen.tp {
         c.push(set("@cockpit_transcript", t.clone()));
+    }
+    match &seen.claude {
+        Some(Some(p)) => c.push(set("@cockpit_claude_pid", p.clone())),
+        Some(None) => c.push(unset("@cockpit_claude_pid")),
+        None => {}
     }
     c
 }
@@ -265,6 +296,7 @@ mod tests {
             dir: Some("/w;".into()),
             tp: Some("/p/t.jsonl".into()),
             launch: false,
+            claude: None,
         };
         let h = Had {
             cur: "old".into(),
@@ -301,6 +333,7 @@ mod tests {
             dir: Some(d.into()),
             tp: None,
             launch: false,
+            claude: None,
         };
         assert!(calls("%1", &at("/w"), &h, true, &name).is_empty());
         assert_eq!(
@@ -430,5 +463,46 @@ mod tests {
                 "run-shell -C #{@cockpit_layout_bump}",
             ]
         );
+    }
+
+    /// #2290: a SessionStart's claude is `CLAUDE_PID` and that process's start time, field 22 of its
+    /// stat under the proc root. No `CLAUDE_PID`, a value that is no pid, and a pid whose stat is
+    /// not there, are none.
+    #[test]
+    fn the_claude_process_is_claude_pid_and_its_start_time_or_none() {
+        let t = tmp("claude-of");
+        std::fs::create_dir(t.0.join("4242")).unwrap();
+        let stat = "4242 (claude) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 987654 0\n";
+        std::fs::write(t.0.join("4242/stat"), stat).unwrap();
+        assert_eq!(claude_of(Some("4242"), &t.0).as_deref(), Some("4242:987654"));
+        assert_eq!(claude_of(None, &t.0), None);
+        assert_eq!(claude_of(Some("4343"), &t.0), None);
+        assert_eq!(claude_of(Some("42x"), &t.0), None);
+    }
+
+    /// #2290: a SessionStart writes its claude as @cockpit_claude_pid, last, and one with none
+    /// unsets it, so no older claude's stays. Any other event leaves the option alone.
+    #[test]
+    fn a_session_start_writes_its_claude_or_unsets_it() {
+        let h = Had {
+            cur: ID.into(),
+            seen: "/w".into(),
+            was: "/w".into(),
+            rec: true,
+        };
+        let with = |claude| Seen {
+            sid: Some(ID.into()),
+            claude,
+            ..Seen::default()
+        };
+        assert_eq!(
+            argv(&calls("%1", &with(Some(Some("4242:987654".into()))), &h, true, &name)),
+            ["set-option -p -t %1 @cockpit_claude_pid 4242:987654"]
+        );
+        assert_eq!(
+            argv(&calls("%1", &with(Some(None)), &h, true, &name)),
+            ["set-option -pu -t %1 @cockpit_claude_pid"]
+        );
+        assert!(calls("%1", &with(None), &h, true, &name).is_empty());
     }
 }

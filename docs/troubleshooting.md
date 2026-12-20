@@ -116,7 +116,9 @@ A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tm
 call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
 line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call
 (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
-unbind unsets `@cockpit_job` last. These stay as they are:
+unbind unsets `@cockpit_job` last. A `show-options -q` of a cut name prints nothing, as for an
+unset option, so cockpit-tui reads the global options it needs with one `show-options -g` that
+names none, and checks the end of every line (#2608). These stay as they are:
 - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
   `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
   event. The rest of the list still runs.
@@ -147,8 +149,7 @@ unbind unsets `@cockpit_job` last. These stay as they are:
   pick moves that older window. A fix would need a client in its test, and the cut is rare.
 - The `NO_COLOR` block in `cockpit.tmux`, at load: a cut leaves the later slots in colour until
   the next load.
-- In `cockpit.tmux`, the keys, the prompts and the load hint: `prefix b`'s
-  `@cockpit_branch_client`, the board key's `@cockpit_board_client`, the move menu, the full
+- In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
   `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or shows
   the hint once more.
@@ -156,8 +157,8 @@ unbind unsets `@cockpit_job` last. These stay as they are:
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
   roles again without the client's theme, so that board draws dark.
-- `take_pane_opt` in `scripts/lib/pane.sh` and `panes_named` in `tui/src/data.rs` read with
-  `-q`, so a cut name reads as empty for that one call.
+- `panes_named` in `tui/src/data.rs` reads with `-q`, so a cut name reads as empty for that
+  one call.
 
 ## Full screen
 

@@ -227,6 +227,7 @@ fn trace_rig(f: &Fix, stub: (&'static str, &str)) -> Vec<(&'static str, String)>
          for a; do case $a in *\"$us\"*) ;; @*) n=\"$n $a\" ;; esac; done\n\
          printf '%s %s%s\\n' \"$1\" \"$2\" \"$n\" >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no server running on /zz' >&2; exit 1; }}\n\
+         printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_subagent-log\\037%s\\0371\\n' \"$STUB_SWITCH\"\n"
     );
@@ -252,10 +253,7 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
         assert_eq!(verb_on(&state, "sub-stop", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(
-        calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state @cockpit_plugin_review-gate @cockpit_plugin_writes @cockpit_rewake_cap\n".repeat(2)
-    );
+    assert_eq!(calls, "show-options -g\n");
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
     assert_eq!(lines.len(), 2, "{trace}");
@@ -292,7 +290,8 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
 }
 
 /// #2119: subagent-log's switch rides the trace's one read. With `off` two calls of sub-stop make
-/// two tmux calls, each asking for both options, exit 0, and write no subagent log row.
+/// two tmux calls, each one `show-options -g` with no name (#2608), exit 0, and write no subagent
+/// log row.
 #[test]
 fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
     let f = fixture("switch-off");
@@ -304,10 +303,7 @@ fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
         assert_eq!(verb_on(&state, "sub-stop", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(
-        calls,
-        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_session @cockpit_plugin_wake @cockpit_plugin_pane-state @cockpit_plugin_review-gate @cockpit_plugin_writes @cockpit_rewake_cap\n".repeat(2)
-    );
+    assert_eq!(calls, "show-options -g\n");
     assert!(!state.join("tmux-cockpit/subs").exists(), "subagent-log ran");
 }
 
@@ -549,8 +545,9 @@ fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
     let body = format!(
         "case \"$1\" in\n\
          display-message) cat '{d}/row' ;;\n\
-         show-options) case \"$*\" in *@cockpit_switch*) [ ! -f '{d}/switch' ] ||\n\
-           printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;; esac ;;\n\
+         show-options) printf 'status\\037on\\0371\\n'\n\
+           [ ! -f '{d}/switch' ] ||\n\
+           printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          if-shell) printf '%s\\n' \"$@\" > '{d}/if-shell'\n\
            [ -z \"$STUB_IFFAIL\" ] || {{ echo 'zz no pane' >&2; exit 1; }} ;;\n\
          esac\n"
@@ -1093,7 +1090,7 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 /// the board's list-panes with `rows` when that file is there, each list-panes adding a line to
 /// `list-panes` (#1816), the agent list with `claude`, or nothing under `STUB_NOGLOB` (#2056), and
 /// `@cockpit_tui_cmd` with `'/b/c t'` unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
-/// list-panes, under `STUB_OPTFAIL` its show-options of `@cockpit_tui_cmd`, and under
+/// list-panes, under `STUB_OPTFAIL` its show-options, which reads `@cockpit_tui_cmd`, and under
 /// `STUB_GLOBFAIL` its show-option of the agent list, fail with words of their own. It writes
 /// new-window's arguments to `new-window`, and fails it under `STUB_FAIL`. Its
 /// `TMUX_COCKPIT_DIR` is a plugin folder whose install.sh writes its arguments and
@@ -1117,10 +1114,9 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
          list-panes) echo >> '{d}/list-panes'\n\
            [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            cat '{d}/rows' 2>/dev/null || : ;;\n\
-         show-options) case \"$*\" in\n\
-           *@cockpit_tui_cmd*) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
-             [ -n \"$STUB_NOCMD\" ] || printf '@cockpit_tui_cmd\\037%s\\0371\\n' \"'/b/c t'\" ;;\n\
-         esac ;;\n\
+         show-options) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
+           printf 'status\\037on\\0371\\n'\n\
+           [ -n \"$STUB_NOCMD\" ] || printf '@cockpit_tui_cmd\\037%s\\0371\\n' \"'/b/c t'\" ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) [ -z \"$STUB_GLOBFAIL\" ] || {{ echo 'zz no glob' >&2; exit 1; }}\n\
              [ -n \"$STUB_NOGLOB\" ] || printf '|claude|\\n' ;;\n\
@@ -1904,10 +1900,8 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
               if [ -f '{d}/row-'\"$t\" ]; then cat '{d}/row-'\"$t\"; else cat '{d}/row'; fi ;;\n\
          esac ;;\n\
-         show-options) case \"$*\" in\n\
-           *@cockpit_pool*) printf '@cockpit_pool\\037%s\\0371\\n' \"$(cat '{d}/pool')\" ;;\n\
-           *@cockpit_switch*) [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
-         esac ;;\n\
+         show-options) printf '@cockpit_pool\\037%s\\0371\\n' \"$(cat '{d}/pool')\"\n\
+           [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
          esac ;;\n\
@@ -2115,6 +2109,7 @@ fn forgot(pane: &str) -> String {
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
         "@cockpit_bill_said",
+        "@cockpit_claude_pid",
     ]
     .iter()
     .map(|o| format!(";\nset-option\n-pqu\n-t\n{pane}\n{o}\n"))
@@ -2796,7 +2791,10 @@ fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, St
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
     // the pane reads ride in the switches' read under their keys, which tmux prints with the
     // fields after them, here empty as for a pane with no id (#2336)
-    let body = format!("printf '%s\\n' \"$*\" >> '{}'\n{READS}", log.display());
+    let body = format!(
+        "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" != show-options ] || printf 'status\\037on\\0371\\n'\n{READS}",
+        log.display()
+    );
     fake::stub_tmux(&stub, &body);
     let env = [
         ("TMUX", "/zz/default,1,0"),
@@ -2879,9 +2877,9 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
-    // @cockpit_trace, one switch for each of the 6 plugins in plugins::ALL (tui/src/hook/plugins.rs),
-    // then @cockpit_rewake_cap
-    assert_eq!(calls.matches("show-options -gq").count(), 8, "the one read: {calls}");
+    // @cockpit_trace, the switch of each plugin in plugins::ALL (tui/src/hook/plugins.rs), then
+    // @cockpit_rewake_cap, all in one show-options -g with no name (#2608)
+    assert_eq!(calls.matches("show-options -g -F ").count(), 1, "the one read: {calls}");
     assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "{calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
@@ -2890,8 +2888,9 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// #2596: a joined read whose record of a switch comes back with its end cut, the server's pid
 /// empty, as when tmux's format time limit trips inside it, is the verb's error and not the switch
 /// unset. Here review-gate's switch is set off: read as unset it would run as on. The verb exits 1
-/// with the read's words, and no plugin runs, so the one read is the only call and nothing is
-/// written. The other record and the pane reads come back whole ([`READS`]).
+/// with the read's words, which name every option asked ([`SWITCHES`]), as a cut line may have lost
+/// its name (#2608), and no plugin runs, so the one read is the only call and nothing is written.
+/// The other record and the pane reads come back whole ([`READS`]).
 #[test]
 fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-cut-record");
@@ -2911,13 +2910,75 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     ];
     let state = f.0.join("state");
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
-    let why = "cockpit-tui: hook: tmux cut the option read of @cockpit_plugin_review-gate\n".to_string();
+    let why = format!("cockpit-tui: hook: tmux cut the option read of {SWITCHES}\n");
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
 }
+
+/// #2608: a joined read whose answer holds the asked records whole and one empty line, as when
+/// tmux's format time limit trips on a record's name and value, is the verb's error and not an
+/// option unset. Here review-gate's switch is set off, and its record is whole: the empty line could
+/// be any option's, so the verb exits 1 with the read's words and runs no plugin, the one read the
+/// only call and nothing written. The pane reads come back whole ([`READS`]).
+#[test]
+fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
+    let f = fixture("session-empty-record");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    let body = format!(
+        "printf '\\036%s\\n' \"$*\" >> '{}'\n\
+         printf '@cockpit_plugin_session\\037on\\0371\\n\\n@cockpit_plugin_review-gate\\037off\\0371\\n'\n\
+         {READS}",
+        log.display()
+    );
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let state = f.0.join("state");
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
+    let why = format!("cockpit-tui: hook: tmux cut the option read of {SWITCHES}\n");
+    assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
+    assert!(!state.exists(), "no plugin ran");
+}
+
+/// #2608: a joined read whose answer holds no option record at all before the pane reads, which
+/// real tmux never prints for `show-options -g`, is the verb's error and not every option unset:
+/// the verb exits 1 with `tmux gave no <names>: no option record` and runs no plugin. The pane
+/// reads come back whole ([`READS`]).
+#[test]
+fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
+    let f = fixture("session-no-record");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    let body = format!("printf '\\036%s\\n' \"$*\" >> '{}'\n{READS}", log.display());
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let state = f.0.join("state");
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
+    let why = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: no option record\n");
+    assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert!(!state.exists(), "no plugin ran");
+}
+
+/// The options the dispatcher's one read asks for, as its errors join them: `@cockpit_trace`, then
+/// each plugin's switch in plugins::ALL's order (tui/src/hook/plugins.rs), then
+/// `@cockpit_rewake_cap`.
+const SWITCHES: &str = "@cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes, @cockpit_rewake_cap";
 
 /// The stand-in tmux's answer to the pane reads that ride in the dispatcher's one read (#2112):
 /// each `read<N>\x1f<format>\x1f#{pid}` argument gets its key, `\x1f`, a line and the read's end,
@@ -2957,6 +3018,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
          case $1 in\n\
          show-options)\n\
+         printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
          {READS} ;;\n\
@@ -3318,6 +3380,7 @@ fn stated_out(
         "case $1 in\n\
          show-options)\n\
          echo show-options >> '{d}/calls'\n\
+         printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
          [ -z \"${{STUB_RG-}}\" ] || printf '@cockpit_plugin_review-gate\\037%s\\0371\\n' \"$STUB_RG\"\n\
@@ -3695,19 +3758,23 @@ fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
 }
 
 /// The agent view's relay through `notify` from %5 (#174, #2112), by a stub tmux that answers the
-/// one read with `read`, logs every other call on a line, and answers the poller slot's read with
-/// nothing, or fails it with `fail`. The board's path is `bin`. Its exit, stderr and calls.
+/// one read with `read`, logs every other call on a line, and answers the poller slot's read, a
+/// `show-options` with no pane read after it (#2608), with `status`'s record alone, as real tmux
+/// always has global options to print, or fails it with `fail`. The board's path is `bin`. Its
+/// exit, stderr and calls.
 fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Option<i32>, String, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
         "case $* in\n\
-         *@cockpit_poll_pid*)\n\
-         echo slot-read >> '{d}/calls'\n\
-         [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }} ;;\n\
-         show-options*)\n\
+         show-options*display-message*)\n\
          echo show-options >> '{d}/calls'\n\
+         printf 'status\\037on\\0371\\n'\n\
          {READS} ;;\n\
+         show-options*)\n\
+         echo slot-read >> '{d}/calls'\n\
+         [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }}\n\
+         printf 'status\\037on\\0371\\n' ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls' ;;\n\
          esac\n"

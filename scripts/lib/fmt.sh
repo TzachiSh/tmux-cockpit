@@ -150,7 +150,9 @@ cockpit_key_plain() {         # <option value> -> the key
 # lists. tmux compares the note itself, since it prints a note's tab, \037 and newline raw,
 # and no separator splits such a line safely (#1124). It prints no line for a key whose
 # format comes out empty, so no empty key can match an unset record: measured on tmux 3.8,
-# and relied on here. No noted key, or list-keys failing, prints nothing.
+# and relied on here. No noted key, or list-keys failing, prints nothing. -N: list-keys starts
+# a server when none runs, which then binds the socket of one that is gone and leaves its file
+# there (#2615); with -N a read with no server fails as a read.
 cockpit_noted_key() {         # <name> <record option> -> the key
   # The name goes into a tmux format: [a-z0-9-] only, spelled out, since in a UTF-8 locale
   # a range can match more than ASCII (#842). Checked before tmux is asked anything.
@@ -167,7 +169,7 @@ cockpit_noted_key() {         # <name> <record option> -> the key
   while IFS= read -r k; do
     [ "$k" = "$r" ] && { printf '%s' "$k"; return 0; }
     [ -n "$first" ] || first=$k
-  done < <(tmux list-keys -T prefix \
+  done < <(tmux -N list-keys -T prefix \
       -F "#{?#{==:#{key_note},$(cockpit_key_note "$1")},#{key_string},}" 2>/dev/null)
   printf '%s' "$first"
 }
@@ -217,6 +219,46 @@ popup_cmd() {                 # <word>... -> the command
 popup_sh() {                  # <sh script> <arg>... -> the command
   local s=$1; shift
   popup_cmd /bin/sh -c "$s" sh "$@"
+}
+
+# Whether tmux opens a popup W by H (#2565). tmux 3.8 opens none under 3 cells, and says nothing
+# and exits 0 (popup.c:585-586, then cmd-display-menu.c:696-697), so the caller says it before it
+# asks. 1, with the reason in REPLY, for a size under 3 either way.
+popup_fits() {                # <width> <height>
+  { [ "$1" -ge 3 ] && [ "$2" -ge 3 ]; } && return 0
+  REPLY="tmux opens no popup under 3 cells, and this one would be $1 by $2"
+  return 1
+}
+
+# Opens a popup on CLIENT over TARGET and judges it by tmux's words (#2552), as display-popup
+# gives no status that tells a refusal: it waits until the popup closes (tmux 3.8
+# cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
+# popup_free_cb sets this client's retval to the popup command's status, so a picker the person
+# cancels exits 1 here. tmux's refusal is mostly a line on stderr (cmdq_error), while a popup
+# that ran prints nothing here: its command's output goes to the popup. A size over the client
+# is refused in words, as -w and -h are read with the client as their most (cmd-display-menu.c:
+# 602, :612). Each -e pair goes in outside the command: tmux puts the value in the environment
+# as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8 still says nothing,
+# with exit 0, in three cases left to the caller (part of #2565):
+# - A popup already up on the client, which display-popup only modifies (cmd-display-menu.c:
+#   692-694). No format shows an open popup. Only a race reaches it: while a popup is up, its
+#   popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456), and
+#   server_client_handle_key0 returns before the key tables (server-client.c:1792-1799).
+# - Another overlay (cmd-display-menu.c:596). In 3.8 the popup is the only one: popup.c:658 is
+#   the one caller of server_client_set_overlay.
+# - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
+#   no cockpit key is known to come from one.
+# 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
+popup_open() {  # <client> <target> <width> <height> <title> [-e VAR=VALUE]... -- <word>...
+  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5")
+  local said
+  shift 5
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
+  shift
+  said=$(tmux display-popup "${args[@]}" -E "$(popup_cmd "$@")" 2>&1)
+  [ -z "$said" ] && return 0
+  REPLY="tmux opened no popup: $said"
+  return 1
 }
 
 # A file name as a title: no control character (C0, DEL and C1, U+0080-U+009F), no bidi mark,

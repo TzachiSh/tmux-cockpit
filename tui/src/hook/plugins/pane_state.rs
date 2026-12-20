@@ -271,6 +271,7 @@ mod tests {
             rewake_cap: "",
             sets: true,
             faulted: false,
+            claude_pid: None,
         }
     }
 

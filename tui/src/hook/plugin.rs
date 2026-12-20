@@ -153,14 +153,15 @@ pub struct Effects {
 /// the one clock read, the pane the hook runs in when it runs in a tmux pane
 /// ([`super::env::Env::tmux_pane`]), Claude Code's config dir, tmux's answer to the plugin's
 /// pane read ([`Plugin::reads`]), and the tmux-review a Stop's ◆ runs
-/// ([`super::env::Env::tmux_review`]). That answer is none when the plugin names no read, there is
-/// no pane, or tmux did not answer. For review-gate's concession and rewake cap (#52, #2112) it
-/// also reads the hook's root ([`super::env::Env::root`]), none with no state folder, TMUX's value,
-/// which keys the pane's files ([`super::review::key`]), and `@cockpit_rewake_cap`'s global value
-/// from the dispatcher's one read, empty when unset or out of a pane. `sets` is whether the
-/// plugin's grant keeps pane writes ([`Grant::sets`]): false when it is observed, so its own write
-/// is not made either. `faulted` is whether the walk to the claude above the hook faulted, when a
-/// Stop runs review-gate's concession and cap alone ([`super::plugins::FAULTED`]).
+/// ([`super::env::Env::tmux_review`]), and the `CLAUDE_PID` the hook runs under
+/// ([`super::env::Env::claude_pid`], #2290). That answer is none when the plugin names no read,
+/// there is no pane, or tmux did not answer. For review-gate's concession and rewake cap (#52,
+/// #2112) it also reads the hook's root ([`super::env::Env::root`]), none with no state folder,
+/// TMUX's value, which keys the pane's files ([`super::review::key`]), and `@cockpit_rewake_cap`'s
+/// global value from the dispatcher's one read, empty when unset or out of a pane. `sets` is
+/// whether the plugin's grant keeps pane writes ([`Grant::sets`]): false when it is observed, so
+/// its own write is not made either. `faulted` is whether the walk to the claude above the hook
+/// faulted, when a Stop runs review-gate's concession and cap alone ([`super::plugins::FAULTED`]).
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub now: u64,
@@ -174,6 +175,7 @@ pub struct Ctx<'a> {
     pub rewake_cap: &'a str,
     pub sets: bool,
     pub faulted: bool,
+    pub claude_pid: Option<&'a str>,
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans

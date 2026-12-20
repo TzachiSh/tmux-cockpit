@@ -77,7 +77,11 @@ running when the picker exits dies with it. The reason is logged in `tmux-cockpi
 under the state folder, or in the file `COCKPIT_LOG` names, as `accounts pick: <name>: login
 unknown: <reason>`. The reason is, for example, `<claude> auth status gave no answer in 10s`
 for a check that ran out of time, or `the check ended with no answer` when a check ended
-without answering.
+without answering. Each check reads Anthropic profiles from `tmux-cockpit/anthropic-none` under
+the state folder, made 0700 when missing and kept empty, so an active profile in
+`~/.config/anthropic` or `ANTHROPIC_CONFIG_DIR` does not count as a folder's login (#2541). When
+that folder cannot be made, is not a private folder or holds anything, every row says
+`login unknown` with that reason, and no check runs.
 On a narrow client the bars shrink, then go, then the reset times go
 too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
 board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
@@ -92,14 +96,16 @@ and opens no picker. The key is bound with one account or none too.
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
-logged in, with `CLAUDE_CONFIG_DIR` set to it and no API key, token, cloud provider or Console
-profile from your environment. It says `checking the login with claude auth status (up to 30 s;
-Ctrl-C cancels)` while it waits. If the login did not finish, or you press Ctrl-C while the window
-waits for that answer, the window removes the folder it made and says so. When claude gives no
-answer, as when it crashes, the window says what happened and leaves the folder. At the Enter
-prompt, Ctrl-C closes the window too. A window closed at any point, during the login or during these
-steps, does not cut them short: they run to their end with no window to show what they did. That
-needs `/dev/null`, which the window opens before the login; when it cannot, it says so there.
+logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
+profile from your environment, and Anthropic profiles read from the same empty
+`tmux-cockpit/anthropic-none` as the picker's checks (#2541). It says `checking the login with
+claude auth status (up to 30 s; Ctrl-C cancels)` while it waits. If the login did not finish, or you
+press Ctrl-C while the window waits for that answer, the window removes the folder it made and says
+so. When claude gives no answer, as when it crashes, the window says what happened and leaves the
+folder. At the Enter prompt, Ctrl-C closes the window too. A window closed at any point, during the
+login or during these steps, does not cut them short: they run to their end with no window to show
+what they did. That needs `/dev/null`, which the window opens before the login; when it cannot, it
+says so there.
 
 Once logged in, the window says so with the login's email,
 `account <N> is logged in as <email>, its folder <dir>`, or says
@@ -175,12 +181,14 @@ account drops the bill instead. The tile then names `<b>`. While a pane has a bi
 files no reading for any account, as no run has shown whose allowance it reports then.
 
 Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not through the account mod:
-<why>`. The reason is that its claude has not loaded the account mod, that Claude Code's built-in
+<why>`. The reason is that its claude has not loaded the account mod, that the mod's mark names
+another claude than the one the pane runs, that Claude Code's built-in
 guard keeps the pane's model requests from the mod, that the mod would refuse the account's
 setup-token file (`<b>'s setup-token file at <path> is refused: <why>`, as the mod would refuse the
 bill at the next prompt), or that the mod refused the account's token, with the mod's own reason.
 In its words:
 `its claude has not loaded the account mod`,
+`its claude is not the one that loaded the account mod`,
 `Claude Code's built-in guard keeps the account mod off this pane's model requests`, or
 `the account mod refused <b>'s token: <why>`. Before it bills, the switch asks only
 `cockpit-tui accounts kept`, which refuses a missing token file and one its rule in
@@ -195,17 +203,27 @@ resume it. The pane then runs claude directly, as a window from the picker does,
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
 
+A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
+`settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
+(`managed-settings.json` and the `*.json` files in `managed-settings.d/`), set `apiKeyHelper`:
+its key outranks the account's sign-in
+(<https://code.claude.com/docs/en/authentication>, "Authentication precedence"), so that claude
+would run on the helper's key while the tile names the account. The refusal names the file, and so
+does one for a file that cannot be read or is no JSON (#2606). A project's `.claude/settings.json`
+is not read. A switch through the account mod is not refused: the mod sends the bill's token in
+place of the request's own key.
+
 In the tmux call that restarts the pane, right after `respawn-pane`, the switch unsets each pane
 option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@panestate_ask`,
 `@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
 `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
-`@cockpit_title`, `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and
-`@cockpit_bill_said`. tmux stops a command list at a command that fails, so a respawn it refuses
-unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
-`@cockpit_dir_before`, stay, and the new claude starts in that folder. Until the new claude's hooks
-run, the tile shows no state and names no account, and a layout save records no config dir for
-the pane.
+`@cockpit_title`, `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod`,
+`@cockpit_bill_said` and `@cockpit_claude_pid`. tmux stops a command list at a command that fails,
+so a respawn it refuses unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`,
+`@cockpit_folder` and `@cockpit_dir_before`, stay, and the new claude starts in that folder. Until
+the new claude's hooks run, the tile shows no state and names no account, and a layout save records
+no config dir for the pane.
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
 hits its limit ends, and none of whose background subagents still runs, since a restart would
@@ -269,10 +287,19 @@ pane's bill at a turn's end and says so on the transcript, in a line that starts
 
 The bill and the mod's marks go with the claude they were written for. A `SessionEnd` whose reason
 is not `clear` or `resume` unsets them, and so does a switch's restart. A claude killed or crashed
-with no `SessionEnd` leaves them on the pane until one of those runs. In that gap a new claude in
-the pane that has no mod still reads as `loaded`, so a switch bills it, with
-`%N is billed to <b> through the account mod` or `%N is billed to its login account <b> again`,
-while the pane's requests stay on its login.
+with no `SessionEnd` leaves them on the pane until one of those runs. The `loaded` mark names the
+claude it was written for, `loaded <pid>:<start>`: agent-state copies the pane's
+`@cockpit_claude_pid`, which the session hook writes at each `SessionStart` from Claude Code's
+`CLAUDE_PID` and that process's start time (#2290). The switch takes the mod's way only while the
+pane's claude, read from the pane's process tree, is that process. So a new claude in the pane after
+a crash, which has its own pid or start time, restarts on a switch with
+`its claude is not the one that loaded the account mod`. A `/clear` or `/resume` keeps the
+process, and its mark holds. A bare `loaded`, as marks were written before #2290, names no claude,
+and its pane restarts at its next switch. A pane with no `@cockpit_claude_pid`, as under a Claude
+Code that sets no `CLAUDE_PID`, gets no `loaded` mark: `agent-state account-mod` says
+`%N has no @cockpit_claude_pid, so loaded was not written`, and the mod says it as it says a write
+that failed. Until a switch or a `SessionEnd`, the tile still names the bill a crashed claude left
+as the pane's account, and auto mode judges the pane by it.
 
 ### An account's setup-token
 

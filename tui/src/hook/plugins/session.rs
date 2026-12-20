@@ -1,7 +1,8 @@
 //! session (#302, #312, #1624, #2112): the plugin of agent-state's `session` and of Stop's
 //! `sub-reconcile`, which keeps the pane's session id, its folder and its transcript as pane
-//! options. Its grants are the pane's options on SessionStart, UserPromptSubmit, CwdChanged and
-//! Stop, which saves the id alone, as review-gate's Stop did (#1624). It names one pane read,
+//! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are
+//! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
+//! alone, as review-gate's Stop did (#1624). It names one pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
 //! gone, is its fault, so the trace line names it and nothing is written (#2112, S2 plan section
@@ -42,7 +43,12 @@ impl Plugin for Session {
             return Ok(Effects::default());
         };
         let had = cx.said.and_then(|o| session::had(o, pane)).ok_or(())?;
-        let seen = session::seen(ev, cx.config);
+        let mut seen = session::seen(ev, cx.config);
+        // #2290: a SessionStart names the claude its hook runs under, the CLAUDE_PID the verb's
+        // one read of its environment took, for the account mod's loaded mark to copy
+        if matches!(ev.body, Body::SessionStart(_)) {
+            seen.claude = Some(session::claude_of(cx.claude_pid, &crate::data::agents::proc_root()));
+        }
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());
         let full = !matches!(ev.body, Body::Stop(_));
         Ok(Effects {
@@ -80,6 +86,7 @@ mod tests {
             rewake_cap: "",
             sets: true,
             faulted: false,
+            claude_pid: None,
         };
         let fx = Session.on(&ev, &cx).expect("a whole read");
         let got: Vec<String> = fx.tmux.iter().map(|c| c.join(" ")).collect();
@@ -92,5 +99,32 @@ mod tests {
                 "run-shell -C #{@cockpit_layout_bump}",
             ]
         );
+    }
+
+    /// #2290: a SessionStart names the claude whose `CLAUDE_PID` the verb's one read of its
+    /// environment put in [`Ctx::claude_pid`], here this test's own process, named by
+    /// [`crate::data::agents::proc_mark`]. With none in it, the option is unset.
+    #[test]
+    fn a_session_start_names_the_claude_pid_its_ctx_holds() {
+        let p = format!(r#"{{"session_id":"{ID}","cwd":"/w","hook_event_name":"SessionStart","source":"compact"}}"#);
+        let ev = event::read(Verb::Session, p.as_bytes()).expect("the payload types");
+        let me = std::process::id().to_string();
+        let mark = crate::data::agents::proc_mark(&crate::data::agents::proc_root(), &me).expect("this test's start time");
+        let said = format!("%1\u{1f}{ID}\u{1f}/w\u{1f}/w\u{1f}1\n");
+        let last = |claude_pid| {
+            let cx = Ctx {
+                now: 0,
+                us: 0,
+                pane: Some("%1"),
+                config: None,
+                said: Some(said.as_str()),
+                tmux_review: None,
+                claude_pid,
+            };
+            let fx = Session.on(&ev, &cx).expect("a whole read");
+            fx.tmux.iter().map(|c| c.join(" ")).collect::<Vec<_>>()
+        };
+        assert_eq!(last(Some(me.as_str())), [format!("set-option -p -t %1 @cockpit_claude_pid {mark}")]);
+        assert_eq!(last(None), ["set-option -pu -t %1 @cockpit_claude_pid"]);
     }
 }

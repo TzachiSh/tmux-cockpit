@@ -432,17 +432,30 @@ on top.
     `left_out` also says `its wrapper <name>`, the foreground job's own name in
     `/proc/<pid>/comm`, which for a script is its file name. When the wrapper gave the claude
     variables that its own environment does not hold, or holds with another value, it says
-    `the env it set: <names>` too, sorted. It holds names only, never a value, as one can hold
-    a token. The names leave out `_`, `SHLVL`, `PWD` and `OLDPWD`, which a shell sets for each
-    child itself. Both environments are read from `/proc/<pid>/environ`, which holds the
-    environment each process was started with, so a variable that either one changed later is
-    not seen. A wrapper whose name or environment cannot be read gives the `args_fault`
+    `the env <names>` too, sorted. It holds names only, never a value, as one can hold a token.
+    The names leave out `_`, `SHLVL`, `PWD` and `OLDPWD`, which a shell sets for each child
+    itself, and `TERM`, which tmux sets in each new pane from `default-terminal`, so a resumed
+    claude gets its own. Both environments are read from `/proc/<pid>/environ`, which holds
+    the environment each process was started with, so a variable that either one changed later
+    is not seen. A wrapper whose name or environment cannot be read gives the `args_fault`
     `its wrapper could not be read: <why>`. The note leaves out `CLAUDE_CONFIG_DIR` when the
-    save holds a `config`, as a restore sets it again from that. The note covers only a wrapper
-    that stays the foreground job. A claude that
-    an alias, a shell function or `env VAR=x claude` starts is the foreground job itself, so
-    tmux names the pane claude and the save keeps it as before, with no note on the env that
-    such a wrapper set.
+    save holds a `config`, as a restore sets it again from that.
+  - Claude Code that tmux names claude, as one that an alias, a shell function or
+    `env VAR=x claude` starts in the pane's shell (#2512), gets the same `the env <names>`
+    note on the variables its environment holds and the shell's does not, or holds with another
+    value, both as started, with the same names left out. A restore runs `claude --resume`
+    with tmux's environment, so it goes without each one. When claude is the pane's own
+    process, as after `exec claude` or `new-window claude`, there is no shell to compare with
+    and no note, though a variable that `exec env VAR=x claude` set is lost too. A shell whose
+    environment cannot be read gives the `args_fault` `its shell could not be read: <why>`.
+    A variable that must survive a restore goes in the `env` of the `settings.json` in the
+    account's config folder, `CLAUDE_CONFIG_DIR` or else `~/.claude`: "To keep the
+    home-directory files somewhere else, set `CLAUDE_CONFIG_DIR`; Claude Code then stores your
+    settings, session history, and plugins there instead"
+    (<https://code.claude.com/docs/en/settings>), and "Add variables under the `env` key in a
+    `settings.json` file, creating the file if it doesn't exist. Claude Code reads them directly
+    from the file, so they take effect no matter how `claude` was launched"
+    (<https://code.claude.com/docs/en/env-vars#set-variables-in-settings-files>).
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's
@@ -766,7 +779,10 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   <dir>` (missing, or not a folder, after links are followed) and `folder can't be entered:
   <dir>` (no permission to enter it, or to reach it through its parents, #1796).
   Read permission is not needed. A conversation to resume: `account unknown` (the hooks
-  recorded none), `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one)
+  recorded none), `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one),
+  `<file> sets apiKeyHelper, whose key outranks the account's sign-in` or `cannot tell whether
+  <file> sets apiKeyHelper: <why>` (the account's `settings.json` or the managed settings in
+  `/etc/claude-code/`, #2606)
   and `no transcript of <id8> for <dir>` (`claude --resume` finds a session only under the
   folder it started in), then its flags, as "The flags of a conversation to resume" says. ssh:
   `no ssh command saved`. Nothing else takes its place.
@@ -807,6 +823,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   - `--settings <path>: cannot tell which mode it sets: <why>`, for a file
     that cannot be read, is not JSON (comments or a byte order mark included), or is over
     2 MiB, the most Claude Code takes (<https://code.claude.com/docs/en/cli-reference.md>).
+  - `--settings <path>: it sets apiKeyHelper, whose key outranks the account's sign-in`, and
+    `--settings: it sets apiKeyHelper, ...` for JSON typed as the value
+    (<https://code.claude.com/docs/en/authentication>, "Authentication precedence", #2606).
   - `--settings: <why>`, after every path, for JSON typed as the value of `--settings`: the
     same test as a file's (`layout::restore::settings_mode`), with the same reasons, and `cannot
     tell which mode it sets: not JSON: <why>` for JSON that does not parse. The reason never
@@ -1029,9 +1048,11 @@ and the `o` key agree on which sessions run (#1719).
   not read `@panestate`, which the session's end clears. It refuses, exit 1 with one line on
   stderr: a pane that no longer holds the id (`the pane no longer holds session <id>`), one
   whose hooks did not see its dir (`account unknown`), a dir that is not there (`account gone:
-  <dir>`), a claude program `env` cannot run, a pane that is gone (`<pane> is gone`:
-  `display-message` reads a gone pane's fields empty and does not fail), and a tmux that gives
-  no answer (`cannot read <pane>: <tmux's words>`).
+  <dir>`), an account whose `settings.json` or managed settings set `apiKeyHelper` (`<file> sets
+  apiKeyHelper, whose key outranks the account's sign-in`, or `cannot tell whether <file> sets
+  apiKeyHelper: <why>`, #2606), a claude program `env` cannot run, a pane that is gone
+  (`<pane> is gone`: `display-message` reads a gone pane's fields empty and does not fail), and
+  a tmux that gives no answer (`cannot read <pane>: <tmux's words>`).
 - Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), for a
   folder that is not absolute, and for a pane that is no pane id (`%N`).
 

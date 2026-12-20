@@ -564,6 +564,7 @@ mod tests {
                 rewake_cap: "",
                 sets: true,
                 faulted: false,
+                claude_pid: None,
             };
             ReviewGate.on(&ev, &cx).expect("no fault")
         };

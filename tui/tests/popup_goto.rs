@@ -117,7 +117,8 @@ fn a_cockpit_popup_is_no_pane_to_goto_and_a_users_modal_pane_is() {
     let win = s.windows(3);
     assert_eq!((win.len(), win.last()), (3, Some(&format!("2 {w}"))), "{win:?}");
     let mine = s.modal("exec sleep 60", &w);
-    assert_eq!(branch::goto(&r, &w, &Origin::default()), Ok(String::new()), "with a user's");
+    // a pane in the tree moves the client goto is given, and with none it writes nothing (#2590)
+    assert_eq!(branch::goto(&r, &w, &fake::here()), Ok(String::new()), "with a user's");
     let active = s.tmux(&["display-message", "-p", "-t", "t:", "#{pane_id}"]);
     assert_eq!(
         active, mine,

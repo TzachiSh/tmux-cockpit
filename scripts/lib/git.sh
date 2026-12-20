@@ -83,6 +83,17 @@ git() {
     esac
 }
 
+# git() on an index copy, GIT_INDEX_FILE=<copy>, with the copy written whole. A copy git splits
+# (core.splitIndex in the repo's config, or an index split already) gets its shared part, a new
+# sharedindex.<sha>, written into the repo's git dir, not beside the copy (#2439). The real index
+# never gets the flag, so a write leaves a user's split index split. cockpit-tui's half of this
+# rule is command() in tui/src/data/gitsafe.rs (#2388).
+copy_git() {                   # <index copy> <git args...>
+    local idx=$1
+    shift
+    GIT_INDEX_FILE=$idx git -c core.splitIndex=false "$@"
+}
+
 # One line for every caller that would otherwise show an empty or "no changes" result
 # for a repo git() refuses. `version` is not on the allowlist above, so it takes the
 # same driver scan and fails the same way; the scan is cached for the dir.

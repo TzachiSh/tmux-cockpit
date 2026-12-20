@@ -81,7 +81,8 @@ pub enum Exit {
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
     /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), or whose state call
     /// tmux refused or did not answer, after its files and its line are written (#2112), and
-    /// `acct-note` at a closing edge whose `@cockpit_switch`
+    /// `acct-note` with a state folder and a clock before 1970 (#2351), and `acct-note` at a
+    /// closing edge whose `@cockpit_switch`
     /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or
     /// whose `if-shell` tmux refuses (#1604).
     Failed,
@@ -336,7 +337,7 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Strin
         }
         Call::AcctNote => {
             let mut edge = None;
-            files(&env, |root, now| {
+            files(&env, clock(), |root, now| {
                 let kept = |n: &str| crate::data::accounts::reading(root, n);
                 let note = plan::note(&payload, now, &crate::data::note_account_at, &kept);
                 let op = note.map(|n| {
@@ -371,28 +372,39 @@ fn auto_edge(pane: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The writes `ops` plans from the state folder and the clock, made in the hook's folders. No
-/// state folder, or a clock before 1970, writes nothing. `acct-note` also asks tmux for the
+/// The writes `ops` plans from the state folder and `clock`, made in the hook's folders. No
+/// state folder writes nothing, and a clock before 1970 is the verb's error before any write
+/// ([`now`], #2351). `acct-note` also asks tmux for the
 /// pane's account, by the board's rule ([`crate::data::note_account_at`], none for a pane the
 /// account mod bills to another account, #1817), and then reads that
 /// account's file: one it cannot read keeps it from writing. The state folder before it is two
 /// variables read, no file. An `ops` that fails writes nothing, and its error is the verb's: a sub
 /// verb's read of `@cockpit_trace` and the plugins' switches (#2119).
-fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Result<Vec<plan::Op>, String>) -> Result<(), String> {
+fn files(
+    env: &env::Env,
+    clock: Option<Duration>,
+    ops: impl FnOnce(&std::path::Path, u64) -> Result<Vec<plan::Op>, String>,
+) -> Result<(), String> {
     let Some(root) = env.root() else {
         return Ok(());
     };
-    let Some(now) = clock().map(|d| d.as_secs()) else {
-        return Ok(());
-    };
+    let now = now(clock)?.as_secs();
     apply::apply(&root, &ops(&root, now)?);
     Ok(())
 }
 
-/// The time of the call since the unix epoch, or none for a clock before 1970. Then [`files`]
-/// writes nothing and says nothing (#2351), and a dispatched verb fails ([`dispatch::sub`]).
+/// The time of the call since the unix epoch, or none for a clock before 1970, which [`now`]
+/// makes the verb's error.
 fn clock() -> Option<Duration> {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()
+}
+
+/// The call's time since the unix epoch from `clock` ([`clock`]), or the verb's error for a
+/// clock before 1970: a dispatched verb's ([`dispatch::sub`], #2112) and `acct-note`'s
+/// ([`files`], #2351). The trace line's `at` needs its second, so no line can name this fault,
+/// and a value in its place would be a fallback.
+fn now(clock: Option<Duration>) -> Result<Duration, String> {
+    clock.ok_or_else(|| "the clock is before 1970, so the hook writes nothing".to_string())
 }
 
 #[cfg(test)]
@@ -437,5 +449,29 @@ mod tests {
         for c in [Call::Launch, Call::AcctNote, Call::Sub(Verb::Session), Call::Sub(Verb::SubStop)] {
             assert_eq!(edge(c, Some(why.clone()), &mut std::io::sink()), Err(why.clone()), "{c:?}");
         }
+    }
+
+    /// #2351: a clock before 1970 is `acct-note`'s error, in the dispatched verbs' words, and
+    /// no write is planned or made.
+    #[test]
+    fn a_clock_before_1970_is_acct_notes_error_and_writes_nothing() {
+        let f = apply::tests::fixture("files-clock-before");
+        let env = env::Env::state_home(f.0.to_str().unwrap());
+        let got = files(&env, None, |_, _| unreachable!("no write is planned"));
+        assert_eq!(got, Err("the clock is before 1970, so the hook writes nothing".to_string()));
+        assert!(!f.0.join("tmux-cockpit").exists());
+    }
+
+    /// #2351: a clock after 1970 hands its second to the plan.
+    #[test]
+    fn a_clock_after_1970_plans_the_writes_at_its_second() {
+        let f = apply::tests::fixture("files-clock-after");
+        let env = env::Env::state_home(f.0.to_str().unwrap());
+        let mut at = None;
+        let got = files(&env, Some(Duration::from_secs(5)), |_, now| {
+            at = Some(now);
+            Ok(Vec::new())
+        });
+        assert_eq!((got, at), (Ok(()), Some(5)));
     }
 }

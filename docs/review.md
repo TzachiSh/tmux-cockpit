@@ -229,7 +229,16 @@ included, to `refs/cockpit/reviewed/<branch>`, clears the pane's review mark and
 removes the review directory:
 `cockpit: review approved · the next one shows only what changed`. The next
 review of the branch diffs against it, so it shows only what the agent changed
-after you looked. `a` is offered only with nothing
+after you looked. In a sparse checkout the diff and the tree both take an
+untracked file outside the cone, so you never approve a file the diff did not
+show.
+
+The review and `a` need git 2.34 or later, in every repo, sparse or not: both
+add with `--sparse`, as the board's count does. An older git refuses the
+option, so the review says `cockpit: could not read the diff in <dir>` and `a`
+says `cockpit: could not mark the branch reviewed`.
+
+`a` is offered only with nothing
 pinned, since approving a batch nobody sent would throw it away: deliver it with
 `d` or discard it with `x` first. Before the repo's first commit there is
 nothing to approve against, and `a` says so.

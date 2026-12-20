@@ -280,6 +280,14 @@ do not carry it. A pane billed to another account through the account mod (#1817
 pane no account. The switch and auto mode read a pane's account by the same rule. `acct-note`
 files no reading for a pane whose `@cockpit_bill` is set, so such a pane makes no closing edge.
 
+**`poll_err`:** why the agent view cannot poll, `@cockpit_poll_err` (FIELDS' `Field::PollErr`,
+docs/reference/states.md). It is a global option, which a format reads for every pane (tmux's
+`format_find`), so each row holds the same text. `list_fleet` gives it beside the panes and the
+sessions (`Fleet`), not on a `Pane`. The worker keeps the last good read's, as it keeps the
+panes. The header ends with it, `✕ agent view cannot poll: <message>`, its message cut to fit
+beside the stale age, the one part that outlasts it, and the redraw gate takes it, so a change
+to it alone redraws a settled board (#1738).
+
 ### Signatures and the transcript reader
 
 **Signatures.**

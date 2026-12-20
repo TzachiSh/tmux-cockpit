@@ -11,6 +11,10 @@
 # runs. ICASE widens each ':(exclude,literal)'.
 # shellcheck source=git-env.sh
 . "${BASH_SOURCE[0]%/*}/git-env.sh" || return 1
+# copy_git, every git on scratch_index's index copy (#2439), and git() under it. tmux-review
+# sources it first too: it only defines.
+# shellcheck source=git.sh
+. "${BASH_SOURCE[0]%/*}/git.sh" || return 1
 # COCKPIT_TUI_BIN, for scratch_index's nested-repos (#2585).
 # shellcheck source=tui.sh
 . "${BASH_SOURCE[0]%/*}/tui.sh" || return 1
@@ -254,7 +258,11 @@ tree_diff() {
     [ -n "$gd" ] || return 1
     local -a from=()
     scratch_index "$dir" "$gd" || return 1
-    GIT_INDEX_FILE=$idx git -C "$dir" --no-optional-locks add -N -A ${from[@]+"${from[@]}"} 2>/dev/null
+    # --sparse, as approve's add (#2442): an untracked file outside a sparse checkout's cone is
+    # in the diff the user approves, as it is in the checkpoint (#2636). An add that fails runs no
+    # diff: what it left out would read as approved. The callers say the diff could not be read.
+    copy_git "$idx" -C "$dir" --no-optional-locks add -N -A --sparse ${from[@]+"${from[@]}"} 2>/dev/null \
+        || { scratch_done; return 1; }
     local base=""
     if [ -n "$br" ]; then
         base=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}" "$br" "$head")
@@ -281,16 +289,16 @@ tree_diff() {
     if [ -n "$br" ]; then
         # core.quotePath=false, as tui/src/data/gitsafe.rs's diff: literal non-ASCII
         # paths. The nonascii and untracked rows in tests/run.sh pin it.
-        GIT_INDEX_FILE=$idx git -C "$dir" --no-optional-locks -c core.quotePath=false \
+        copy_git "$idx" -C "$dir" --no-optional-locks -c core.quotePath=false \
             diff --no-color --no-ext-diff --ignore-submodules=dirty "$base" "$@" \
             "${ex[@]+"${ex[@]}"}" 2>/dev/null || drc=$?
     else
         local out
-        local -a dg=(git -C "$dir" --no-optional-locks -c core.quotePath=false
+        local -a dg=(-C "$dir" --no-optional-locks -c core.quotePath=false
             diff --no-color --no-ext-diff --ignore-submodules=dirty)
-        out=$(GIT_INDEX_FILE=$idx "${dg[@]}" "$@" "${ex[@]+"${ex[@]}"}" 2>/dev/null) || drc=$?
+        out=$(copy_git "$idx" "${dg[@]}" "$@" "${ex[@]+"${ex[@]}"}" 2>/dev/null) || drc=$?
         [ -n "$out" ] || [ "$drc" -ne 0 ] \
-            || out=$(GIT_INDEX_FILE=$idx "${dg[@]}" --cached "$@" "${ex[@]+"${ex[@]}"}" \
+            || out=$(copy_git "$idx" "${dg[@]}" --cached "$@" "${ex[@]+"${ex[@]}"}" \
                 2>/dev/null) || drc=$?
         printf '%s\n' "$out"
     fi
@@ -328,7 +336,7 @@ scratch_index() {             # <dir> <gitdir>
     idx=$tmp/index
     { (set -C; cat -- "$gd/index" > "$idx") && touch -r "$gd/index" -- "$idx"; } 2>/dev/null \
         || rm -f -- "$idx"
-    (set -C; GIT_INDEX_FILE=$idx git -C "$dir" --no-optional-locks ls-files -s -z --full-name \
+    (set -C; copy_git "$idx" -C "$dir" --no-optional-locks ls-files -s -z --full-name \
         -- ':(top)' > "$tmp/staged") 2>/dev/null || { scratch_done; return 1; }
     # grep's 1: no record holds "160000 ", so there is no gitlink and no loop
     # to run. An error (2) runs the loop all the same.
@@ -504,6 +512,11 @@ approve() {                   # <dir>
     # A failed cat stops the add: it would run without the gitlink excludes.
     # The worktree's big files only: add -A reads no HEAD blob, and excluding a
     # deleted one would keep it in the checkpoint.
+    # --sparse (git 2.34): in a sparse checkout an untracked file outside the cone
+    # is taken in as one inside it is, as the board's count takes it (gitsafe.rs's
+    # count). Without it add exits 1 on that path, and no checkpoint is written
+    # (#2442; git-add(1), --sparse). An older git refuses the option: the approve
+    # fails, as the count does.
     local r nbig=0 lost=0
     {
         [ ! -s "$tmp/pathspec" ] || cat -- "$tmp/pathspec" || lost=1
@@ -513,10 +526,10 @@ approve() {                   # <dir>
     } > "$tmp/addspec" 2>/dev/null && [ "$lost" -eq 0 ] || { scratch_done; return 1; }
     [ "$nbig" -eq 0 ] || from=(--pathspec-from-file="$tmp/addspec" --pathspec-file-nul)
     br=$(git -C "$dir" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
-    tree=$(GIT_INDEX_FILE=$idx git -C "$dir" add -A ${from[@]+"${from[@]}"} 2>/dev/null \
+    tree=$(copy_git "$idx" -C "$dir" add -A --sparse ${from[@]+"${from[@]}"} 2>/dev/null \
            && { [ "${#links[@]}" -eq 0 ] \
-                || GIT_INDEX_FILE=$idx git "${links[@]}" < "$tmp/gitlinks" 2>/dev/null; } \
-           && GIT_INDEX_FILE=$idx git -C "$dir" write-tree 2>/dev/null)
+                || copy_git "$idx" "${links[@]}" < "$tmp/gitlinks" 2>/dev/null; } \
+           && copy_git "$idx" -C "$dir" write-tree 2>/dev/null)
     scratch_done
     [ -n "$tree" ] && git -C "$dir" update-ref "refs/cockpit/reviewed/${br:-HEAD}" "$tree" 2>/dev/null
 }

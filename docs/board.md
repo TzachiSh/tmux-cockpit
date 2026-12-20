@@ -24,8 +24,9 @@ The binary renders and decides. It never acts. It writes one line,
 script the keys already use. After `r` review or `f` panel the board comes
 back on the same pane, with the outcome as a note in its footer. A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the
-board. `@cockpit_board_return off` makes `r`, `f` and a cancelled `L` (the layout saves)
-one-way. The last
+board. `@cockpit_board_return off` makes every action that comes back one-way (review,
+panel, kill, resume, switch and a cancelled `L`, the layout saves), except that a `✕` note
+brings the board back once to show it (#2583). The last
 selection, the folds and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
@@ -76,7 +77,20 @@ columns and over the list shares the body with the [right pane](#the-right-pane)
 The top line is the agent count, the session count, how many need you and
 how many are in error, and `· stale` while reads fail. When it does not fit,
 whole parts drop, never a cut word: the session count first, then the agent
-count, then the error and needs counts.
+count, then the error and needs counts, and `· stale` last.
+
+While `@cockpit_poll_err` is set, the line ends with why the agent view cannot
+poll, in the error colour, as the agent states and jobs may be old
+([what it holds and what clears it](reference/states.md#agent-view-and-background-jobs),
+#1738):
+
+```
+ board · 3 agents · 1 needs you · ✕ agent view cannot poll: no claude on PATH
+```
+
+Its message is cut to fit beside `· stale`, and the part drops before
+`· stale` alone. A failed read keeps the message of the last good one, and
+only `· stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, the title, what the agent asks (`▲`) or is doing, and its
@@ -573,7 +587,8 @@ the board again in the same popup, as
 just acted on, and the footer row shows the note. `jump`, `q`, `deliver` (still
 reserved), a verb the plugin does not know (from an older or a newer binary), a
 board that exits non-zero, and
-`@cockpit_board_return off` end the loop.
+`@cockpit_board_return off` end the loop. With the option off, an action whose note is a `✕`
+line still runs the board once more to show it, and the next action is one-way again.
 
 The note is the action's last line. For `panel` it is what `cockpit-panel`
 would have put in the status line (`cockpit: sent to api:0 · server`, the pane by its

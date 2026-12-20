@@ -117,25 +117,30 @@ pub(crate) fn global_option(name: &str) -> Result<String, String> {
 }
 
 /// The global tmux options `names`, read in one tmux call (#2119), by [`options_and_reads`] with
-/// no pane read.
+/// no pane read: one `show-options -g` with no name, every line's end checked (#2608), and an
+/// answer with no record at all is `tmux gave no <names>: no option record`.
 pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
     Ok(options_and_reads(names, None, &[])?.0)
 }
 
 /// The global tmux options `names` and, on `pane` when there is one, the answer to each format of
-/// `reads`, all in one tmux call (#2119, #2112): for each name `show-options -gq -F` with its
-/// [`option_record`], so each answer names its option, then for each read `display-message -p -t`
-/// with the format after its key ([`READ_KEY`] and its place) and `\x1f`. One value a name, in the
-/// order asked, empty for one that is unset, which prints no record, and one answer a read, as
+/// `reads`, all in one tmux call (#2119, #2112): when there are names, one `show-options -g -F`
+/// with no name argument and the [`option_record`] of `#{option_name}`, so every global option's
+/// record names its option, then for each read `display-message -p -t` with the format after its
+/// key ([`READ_KEY`] and its place) and `\x1f`. No name argument, because tmux expands one as a
+/// format, and a cut there prints no record, which would read as unset (#2608). One value a name,
+/// in the order asked, empty for one that is unset, which has no record, and one answer a read, as
 /// `display-message` prints it, from its key to the next read's key or the end, so a value in it
-/// may hold a newline. When tmux does not answer, or its answer holds a line before the first key
-/// that is no record of a name asked for or a second record of one, the error is
-/// `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). When a read's key is
-/// missing, it is `tmux gave no answer to the pane read of <pane>`. Each read's format and each
-/// option's record end in [`READ_END`], which the answer gives back without: one whose end came back
-/// empty was cut, and the error is `tmux cut the pane read of <pane>` (#2414) or `tmux cut the
-/// option read of <name>` (#2596). Nothing to read makes no call: tmux with no command at all is
-/// new-session.
+/// may hold a newline. When tmux does not answer, or its answer holds a second record of a name
+/// asked for before the first key, the error is `tmux gave no <names>: <tmux's words, or that
+/// line>` ([`tmux_said`]); when it holds no record at all before the first key, which real tmux
+/// never answers to `show-options -g`, it is `tmux gave no <names>: no option record`. When a
+/// read's key is missing, it is `tmux gave no answer to the pane read of <pane>`. Each read's
+/// format and each option's record end in [`READ_END`], which the answer gives back without, and
+/// every line's end is checked: one whose end is not whole was cut, and the error is `tmux cut
+/// the pane read of <pane>` (#2414) or `tmux cut the option read of <names>` (#2596, #2608), all
+/// the names asked, as a cut line may have lost its name. Nothing to read makes no call: tmux with
+/// no command at all is new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -143,16 +148,12 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
     }
     let gave = |e: &str| format!("tmux gave no {}: {e}", names.join(", "));
     let mut argv: Vec<String> = vec![];
-    for name in names {
-        if !argv.is_empty() {
-            argv.push(";".into());
-        }
+    if !names.is_empty() {
         argv.extend([
             "show-options".into(),
-            "-gq".into(),
+            "-g".into(),
             "-F".into(),
-            format!("{}{READ_END}", option_record(name)),
-            (*name).into(),
+            format!("{}{READ_END}", option_record("#{option_name}")),
         ]);
     }
     let keys: Vec<String> = (0..reads.map_or(0, |(_, r)| r.len())).map(|i| format!("{READ_KEY}{i}")).collect();
@@ -182,7 +183,8 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         .ok_or_else(|| format!("tmux cut the pane read of {of}"))?;
     let values = records(head, names).map_err(|fault| match fault {
         RecordFault::Stray(line) => gave(&format!("{line:?}")),
-        RecordFault::Cut(name) => format!("tmux cut the option read of {name}"),
+        RecordFault::Empty => gave("no option record"),
+        RecordFault::Cut => format!("tmux cut the option read of {}", names.join(", ")),
     })?;
     Ok((values, answers))
 }
@@ -245,27 +247,31 @@ fn option_record(key: &str) -> String {
 }
 
 /// The value of each of `names` in `out`, the head of [`options_and_reads`]'s answer before the
-/// first read's key, empty for a name with no record. A record is the name, `\x1f`, and the value
-/// ended like a pane read ([`unended`]). Err is the first fault: a line that is no record of a name
-/// asked for or a second record of one, or a record whose end is not a pid, which was cut.
+/// first read's key: one `show-options -g` with no name, as a name argument cut by tmux prints no
+/// record (#2608). A record is the option's name, `\x1f`, and the value, ended like a pane read
+/// ([`unended`]); a record of a name not asked for is skipped, and a name with no record is empty.
+/// Every line's end is checked, so a cut cannot pass as unset. Err is the first fault: no line at
+/// all when names were asked, as tmux always has global options to print, a line whose end is not
+/// a pid, an empty one too, which was cut, or a second record of a name asked for.
 fn records(out: &str, names: &[&str]) -> Result<Vec<String>, RecordFault> {
     let mut values: Vec<Option<String>> = vec![None; names.len()];
-    let body = out.strip_suffix('\n').unwrap_or(out);
-    if body.is_empty() {
-        return Ok(vec![String::new(); names.len()]);
+    if out.is_empty() {
+        return if names.is_empty() { Ok(vec![]) } else { Err(RecordFault::Empty) };
     }
+    let body = out.strip_suffix('\n').unwrap_or(out);
     // split, not lines: lines would take a value's trailing \r off with the newline
     for line in body.split('\n') {
-        let at = line
+        let record = unended(line).ok_or(RecordFault::Cut)?;
+        let Some((i, v)) = record
             .split_once('\u{1f}')
-            .and_then(|(k, v)| Some((names.iter().position(|n| *n == k)?, v)));
-        match at {
-            Some((i, v)) if values[i].is_none() => {
-                let v = unended(v).ok_or_else(|| RecordFault::Cut(names[i].to_string()))?;
-                values[i] = Some(v.to_string());
-            }
-            _ => return Err(RecordFault::Stray(line.to_string())),
+            .and_then(|(k, v)| Some((names.iter().position(|n| *n == k)?, v)))
+        else {
+            continue;
+        };
+        if values[i].is_some() {
+            return Err(RecordFault::Stray(line.to_string()));
         }
+        values[i] = Some(v.to_string());
     }
     Ok(values.into_iter().map(Option::unwrap_or_default).collect())
 }
@@ -273,10 +279,12 @@ fn records(out: &str, names: &[&str]) -> Result<Vec<String>, RecordFault> {
 /// Why [`records`] read no values.
 #[derive(Debug, PartialEq, Eq)]
 enum RecordFault {
-    /// The line that is no record of a name asked for, or a second record of one.
+    /// The line that is a second record of a name asked for.
     Stray(String),
-    /// The name whose record's end came back cut.
-    Cut(String),
+    /// A line whose end came back cut: it may have lost its name.
+    Cut,
+    /// No line at all when names were asked: real tmux always prints its global options.
+    Empty,
 }
 
 pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
@@ -1848,6 +1856,10 @@ const FIELDS: &str = concat!(
     // #1817: Bill the account the account mod bills the pane's model requests to, which
     // `accounts switch` writes. Last, so no reader of Subs to ResumeDir moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_bill}}}}",
+    // #1738: PollErr why the agent view cannot poll, the global @cockpit_poll_err the poller and
+    // the hooks write; a format reads the global for a pane with none (format_find), so every row
+    // holds the same. Last, so no reader of Subs to Bill moves.
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_poll_err}}}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1899,6 +1911,7 @@ pub enum Field {
     AutoRename,
     ResumeDir,
     Bill,
+    PollErr,
 }
 
 impl Field {
@@ -1908,7 +1921,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Bill.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter. On tmux
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
@@ -1963,15 +1976,26 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 
 /// `None` when the list-panes call itself failed: no tmux, not "no agents".
 pub fn list_panes() -> Option<Vec<Pane>> {
-    list_fleet(GIT_WAIT).ok().map(|(ps, _)| ps)
+    list_fleet(GIT_WAIT).ok().map(|f| f.panes)
 }
 
-/// `list_panes`, plus every tmux session name off the same read, agents or
-/// not: a session always holds a pane, so these are all of them. A list-panes call that
-/// fails gives the [`ReadFail`] that names it, its word off the call's own argv (#2378).
-/// `wait` is how long it waits for the git scans it starts ([`fill_git_at`]): the
-/// board passes none, as its next read takes what lands.
-pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
+/// One fleet read ([`list_fleet`]).
+#[derive(Default)]
+pub struct Fleet {
+    pub panes: Vec<Pane>,
+    /// every tmux session name off the read, agents or not: a session always holds a pane, so
+    /// these are all of them
+    pub sessions: std::collections::BTreeSet<String>,
+    /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
+    /// "" while it is unset
+    pub poll_err: String,
+}
+
+/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]). A
+/// list-panes call that fails gives the [`ReadFail`] that names it, its word off the call's own
+/// argv (#2378). `wait` is how long it waits for the git scans it starts ([`fill_git_at`]):
+/// the board passes none, as its next read takes what lands.
+pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
     let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
     let out = tmux_said(&args).map_err(|err| ReadFail {
@@ -1979,6 +2003,8 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
         err,
     })?;
     let mut sessions = std::collections::BTreeSet::new();
+    // #1738: the global every row holds; none with no row
+    let mut poll_err = "";
     let (mut procs_t, mut skipped) = (None, 0);
     let (mut ps, mut dirs) = (vec![], vec![]);
     // read once at each fetch, for every pane's name and transcript, so a folder made while the
@@ -1996,6 +2022,7 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
             skipped += 1;
             continue;
         }
+        poll_err = f[Field::PollErr.i()];
         // `session:window`; a session name never holds a `:` (tmux swaps it)
         sessions.insert(
             f[Field::Wher.i()]
@@ -2021,7 +2048,11 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
     agents::flush();
     fill_git(&mut ps, &dirs, wait);
     ps.sort_by_key(|p| p.state);
-    Ok((ps, sessions))
+    Ok(Fleet {
+        panes: ps,
+        sessions,
+        poll_err: poll_err.to_string(),
+    })
 }
 
 /// What [`row_pane`] returns: the Pane and what found the agent.
@@ -2305,6 +2336,10 @@ pub struct LayoutPane {
     /// and the claude is the first agent in its tree ([`tree_claude`]). `None` with no wrapper,
     /// `Err` with why it could not be read.
     pub wrapper: Option<Result<Wrapper, String>>,
+    /// #2512: the variables a claude that tmux names the pane by got that its shell was not started
+    /// with, as an alias, a shell function or `env VAR=x claude` gives them ([`shell_env_of`]).
+    /// `None` for any other pane, `Err` with why they could not be read.
+    pub shell_env: Option<Result<Vec<String>, String>>,
     /// The session the pane's claude runs, its `@cockpit_session`. `None` for a pane that runs no
     /// Claude Code or holds no session id: the option outlives its claude. [`session_runs`] decides
     /// it (#2048).
@@ -2362,11 +2397,17 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     let wrapped = (agent && !agentid::claude_cmd(f[Field::Cmd.i()]))
         .then(|| tree_claude(f[Field::Pid.i()], procs_t))
         .flatten();
-    let (runs, wrapper) = match (&wrapped, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
-        (Some(pid), _) => (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid)),
-        (None, "claude") => (Runs::Claude(claude_argv(f[Field::Pid.i()])), None),
-        (None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None),
-        _ => (Runs::Other, None),
+    let (runs, wrapper, shell_env) = match (&wrapped, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
+        (Some(pid), _) => (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid), None),
+        // #1691: the pane's session id was read from tmux before the job, so when a new claude
+        // starts in between, its argv is taken for the old session's
+        (None, "claude") => {
+            let job = fg_job(f[Field::Pid.i()]);
+            let env = shell_env_of(f[Field::Pid.i()], job.as_deref());
+            (Runs::Claude(job.as_deref().and_then(claude_argv_at)), None, Some(env))
+        }
+        (None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None, None),
+        _ => (Runs::Other, None, None),
     };
     let id = unsentinel(f[Field::Sess.i()]);
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
@@ -2387,6 +2428,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         cwd: (f[Field::PathOdd.i()] == "0").then(|| f[Field::Path.i()].to_string()),
         runs,
         wrapper,
+        shell_env,
         claude_session,
         cfg,
         role: role_of(f),
@@ -2436,13 +2478,6 @@ fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
     is_ssh(argv.first()?).then_some(argv)
 }
 
-/// #1691: the foreground job's argv when that job is Claude Code ([`fg_job`],
-/// [`claude_argv_by`]). The pane's session id was read from tmux before it, so when a new claude
-/// starts in between, its argv is taken for the old session's.
-fn claude_argv(pane_pid: &str) -> Option<Vec<String>> {
-    claude_argv_at(&fg_job(pane_pid)?)
-}
-
 /// The argv of process `pid` when it is Claude Code ([`claude_argv_by`]).
 fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
     claude_argv_by(|name, max| proc_file(pid, name, max))
@@ -2456,6 +2491,14 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
     agentid::claude_cmd(&first.1).then_some(first.0)
 }
 
+/// #2290: the claude in the pane whose process is `pane_pid` ([`tree_claude`]), named as
+/// `@cockpit_claude_pid` names one ([`agents::proc_mark`]). A wrapper that execs claude keeps
+/// its pid, and the claude it became is the tree's first process. `None` when the pane's tree
+/// holds no claude, or its start time cannot be read.
+pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
+    agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, &mut None)?)
+}
+
 /// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
 /// under, the pane's foreground job, which tmux names the pane by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2463,17 +2506,17 @@ pub struct Wrapper {
     /// The job's comm. For a script that is the script's file name, where tmux names the pane by
     /// its interpreter (`sh`).
     pub name: String,
-    /// The names of the variables the claude's environment holds and the job's does not, or holds
-    /// with another value, sorted, without [`SHELL_SET`]. Each environment is the one its process
-    /// was started with (`/proc/<pid>/environ`), so a variable that either process changed later
-    /// is not seen. Never a value: one can hold a token.
+    /// The names of the variables the claude has and the job does not ([`env_lost`]).
     pub env: Vec<String>,
 }
 
-/// The variables a shell sets in each child's environment itself, so every shell wrapper would
-/// name them: bash's `_` and `SHLVL`, and `PWD` and `OLDPWD`, which a `cd` sets (bash(1),
-/// "Shell Variables"). A resume starts in the pane's saved folder, so no folder is lost with them.
-const SHELL_SET: [&str; 4] = ["_", "SHLVL", "PWD", "OLDPWD"];
+/// The variables a resumed claude loses none of, so no note names them. A shell sets these in each
+/// child's environment itself, so every shell wrapper would name them: bash's `_` and `SHLVL`,
+/// and `PWD` and `OLDPWD`, which a `cd` sets (bash(1), "Shell Variables"); a resume starts in
+/// the pane's saved folder, so no folder is lost with them. And `TERM`: tmux sets it in each new
+/// pane from `default-terminal`, "the default value of the TERM environment variable" (tmux(1)),
+/// so a resumed claude gets its own TERM.
+const NOT_LOST: [&str; 5] = ["_", "SHLVL", "PWD", "OLDPWD", "TERM"];
 
 /// [`Wrapper`] of the claude `claude` in the pane whose process is `pane_pid`: `None` when the
 /// claude is the foreground job itself.
@@ -2491,26 +2534,49 @@ fn wrapper_of(pane_pid: &str, claude: &str) -> Option<Result<Wrapper, String>> {
 }
 
 /// [`Wrapper`] off the job's comm, the job's environment and the claude's, or why it cannot be
-/// read: a comm that is not there or empty, or an environment that is not there or as long as the
-/// cap, which may be cut.
+/// read: a comm that is not there or empty, or an environment [`env_lost`] cannot read.
 fn wrapper_by(comm: Option<String>, job_env: Option<Vec<u8>>, claude_env: Option<Vec<u8>>) -> Result<Wrapper, String> {
     let name = comm.map(|c| c.trim_end_matches('\n').to_string()).filter(|c| !c.is_empty());
     let name = name.ok_or("its name could not be read")?;
+    Ok(Wrapper {
+        name,
+        env: env_lost(job_env, claude_env)?,
+    })
+}
+
+/// #2512: the variables of the claude the pane's foreground `job` is that the pane's shell, its
+/// process `pane_pid`, was not started with ([`env_lost`]). A restore starts the shell again
+/// with tmux's environment and runs no alias, function or `env VAR=x`, so the claude loses them.
+/// A claude that is the pane's own process is its own base, so it gives none.
+fn shell_env_of(pane_pid: &str, job: Option<&str>) -> Result<Vec<String>, String> {
+    let job = job.ok_or("no foreground job")?;
+    env_lost(
+        proc_bytes(pane_pid, "environ", CMDLINE_MAX),
+        proc_bytes(job, "environ", CMDLINE_MAX),
+    )
+}
+
+/// #2169, #2512: the names of the variables the claude's environment holds and `base`'s does
+/// not, or holds with another value, sorted, without [`NOT_LOST`]; or why they cannot be read,
+/// an environment that is not there or as long as the cap, which may be cut. Each environment is
+/// the one its process was started with (`/proc/<pid>/environ`), so a variable that either
+/// process changed later is not seen. Never a value: one can hold a token.
+fn env_lost(base: Option<Vec<u8>>, claude: Option<Vec<u8>>) -> Result<Vec<String>, String> {
     let whole = |e: Option<Vec<u8>>| e.filter(|e| (e.len() as u64) < CMDLINE_MAX);
-    let (Some(job_env), Some(claude_env)) = (whole(job_env), whole(claude_env)) else {
+    let (Some(base), Some(claude)) = (whole(base), whole(claude)) else {
         return Err("its environment could not be read".into());
     };
-    let had: std::collections::HashSet<&[u8]> = job_env.split(|b| *b == 0).collect();
-    let mut env: Vec<String> = claude_env
+    let had: HashSet<&[u8]> = base.split(|b| *b == 0).collect();
+    let mut env: Vec<String> = claude
         .split(|b| *b == 0)
         .filter(|kv| !kv.is_empty() && !had.contains(kv))
         .filter_map(|kv| kv.split(|b| *b == b'=').next())
         .map(|n| String::from_utf8_lossy(n).into_owned())
-        .filter(|n| !SHELL_SET.contains(&n.as_str()))
+        .filter(|n| !NOT_LOST.contains(&n.as_str()))
         .collect();
     env.sort();
     env.dedup();
-    Ok(Wrapper { name, env })
+    Ok(env)
 }
 
 /// [`claude_argv_of`] a job whose `/proc` files `read` gives, by name and the most to read:
@@ -2831,6 +2897,7 @@ pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@cockpit_bill_file",
     "@cockpit_bill_mod",
     "@cockpit_bill_said",
+    "@cockpit_claude_pid",
 ];
 
 /// #1604: tmux's arguments that unset each of [`CLAUDE_RECORD`] on `pane`, each command after a
@@ -4330,6 +4397,21 @@ mod tests {
         assert_eq!(wrapper_by(Some("w".into()), job, Some(vec![b'A'; CMDLINE_MAX as usize])), no_env);
     }
 
+    /// #2512: a claude its shell started is told by the same diff as a wrapper's, which leaves out
+    /// TERM, as tmux sets it in each new pane. No foreground job, or a shell environment that may
+    /// be cut, is an error, never an empty list.
+    #[test]
+    fn a_shell_claude_is_told_by_the_wrappers_diff_and_an_unread_shell_is_an_error() {
+        let env = |vs: &[&str]| Some(vs.iter().flat_map(|v| [v.as_bytes(), &b"\0"[..]].concat()).collect::<Vec<u8>>());
+        let shell = env(&["TERM=screen", "SHLVL=1", "A=1", "HOME=/h"]);
+        let claude = env(&["TERM=xterm", "SHLVL=2", "_=/bin/claude", "A=2", "B=x", "HOME=/h"]);
+        let lost: Result<Vec<String>, String> = Ok(["A", "B"].map(String::from).to_vec());
+        assert_eq!(env_lost(shell, claude.clone()), lost, "TERM left out");
+        let no_env: Result<Vec<String>, String> = Err("its environment could not be read".into());
+        assert_eq!(env_lost(Some(vec![b'A'; CMDLINE_MAX as usize]), claude), no_env);
+        assert_eq!(shell_env_of("1", None), Err("no foreground job".into()));
+    }
+
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
     /// row, which opens with no pane id, counts for nothing.
     #[test]
@@ -4501,28 +4583,40 @@ mod tests {
         assert_eq!(read_whole("4242\n"), None);
     }
 
-    /// #2119: [`global_options`]'s answer, one record a name, ended with the server's pid (#2596),
-    /// which comes off. Out of order each reads its own, a name with no record is empty, and a value
-    /// whose newlines became `\x1f` stays whole. A line that is no record of a name asked for, or a
-    /// second record of one, is the error's line. A record whose end is empty or missing was cut.
+    /// #2119, #2608: [`global_options`]'s answer, one `show-options -g` with no name, a record for
+    /// every global option, ended with the server's pid (#2596), which comes off. Out of order each
+    /// asked name reads its own, a name not asked for is skipped, a name with no record is empty, and
+    /// a value whose newlines became `\x1f` stays whole. A second record of an asked name is the
+    /// error's line. Any line whose end is empty or missing was cut, an empty line or one of a name
+    /// not asked for too, as a cut can take the name with it. An answer with no line at all is no
+    /// option record when names were asked, as real tmux always prints its global options.
     #[test]
     fn global_options_reads_each_option_from_its_own_record() {
         let names = ["@a", "@b-c", "@d"];
-        let got = records("@d\u{1f}x\u{1f}y\u{1f}4242\n@a\u{1f}on\u{1f}4242\n", &names);
+        let got = records(
+            "@d\u{1f}x\u{1f}y\u{1f}4242\nstatus\u{1f}on\u{1f}4242\n@a\u{1f}on\u{1f}4242\n",
+            &names,
+        );
         assert_eq!(got, Ok(vec!["on".into(), String::new(), "x\u{1f}y".into()]));
         assert_eq!(records("@a\u{1f}\u{1f}1\n", &names), Ok(vec![String::new(); 3]));
-        assert_eq!(records("", &names), Ok(vec![String::new(); 3]));
-        let stray = |l: &str| Err(RecordFault::Stray(l.into()));
-        assert_eq!(records("@b-c\u{1f}off\u{1f}1\nstray\n", &names), stray("stray"));
-        assert_eq!(records("@e\u{1f}on\u{1f}1\n", &names), stray("@e\u{1f}on\u{1f}1"));
+        assert_eq!(records("", &names), Err(RecordFault::Empty));
+        assert_eq!(records("", &[]), Ok(vec![]));
+        assert_eq!(
+            records("@e\u{1f}on\u{1f}1\n@b-c\u{1f}off\u{1f}1\nstray\u{1f}1\n", &names),
+            Ok(vec![String::new(), "off".into(), String::new()])
+        );
         assert_eq!(
             records("@a\u{1f}on\u{1f}1\n@a\u{1f}off\u{1f}1\n", &names),
-            stray("@a\u{1f}off\u{1f}1")
+            Err(RecordFault::Stray("@a\u{1f}off\u{1f}1".into()))
         );
-        let cut = Err(RecordFault::Cut("@a".into()));
+        let cut = Err(RecordFault::Cut);
+        assert_eq!(records("@a\u{1f}on\u{1f}1\n\n@d\u{1f}x\u{1f}1\n", &names), cut);
+        assert_eq!(records("\n", &names), cut);
         assert_eq!(records("@a\u{1f}on\u{1f}\n", &names), cut);
         assert_eq!(records("@a\u{1f}on\n", &names), cut);
         assert_eq!(records("@d\u{1f}x\u{1f}y\u{1f}1\n@a\u{1f}\n", &names), cut);
+        assert_eq!(records("@a\u{1f}on\u{1f}1\nstatus\u{1f}on\n", &names), cut);
+        assert_eq!(records("@a\u{1f}on\u{1f}1\nstray\n", &names), cut);
     }
 
     /// tests/fixtures/transcript-rule.tsv's cfg lines: the dir lib/claudedir.sh finds for
