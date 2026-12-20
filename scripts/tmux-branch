@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tmux-branch — switch the git branch of a directory.
-#   tmux-branch [-c pane_command] [-p pane_id] [dir]   dir defaults to $PWD
+#   tmux-branch [-c pane_command] [-p pane_id] [--client client] [dir]   dir defaults to $PWD
 #   tmux-branch --title pane_id   keeps the popup's folder name on the pane, for prefix b
 set -uo pipefail
 
@@ -19,10 +19,14 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 
 PANE_CMD=""
 PANE_ID=""
+# The client that pressed prefix b, which key-popup passes, so a goto moves it and not the
+# most recently active one (#360, #2566). Empty, a goto to a pane moves nothing (#2590).
+CLIENT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -c) PANE_CMD="${2:-}"; shift 2 || break ;;
         -p) PANE_ID="${2:-}"; shift 2 || break ;;
+        --client) CLIENT="${2:-}"; shift 2 || break ;;
         --title) TITLE_PANE="${2:-}"; shift 2 || break ;;
         -h|--help) sed -n '2,4p' "$0" >&2; exit 0 ;;
         --) shift; break ;;
@@ -48,12 +52,6 @@ if [ -n "${TITLE_PANE+x}" ]; then
         >/dev/null 2>&1
     exit 0
 fi
-
-# The client that pressed prefix b, left on the pane by the key (#360). Taken and
-# cleared at start, before the other libs load (#480). That narrows the window to
-# bash start and pane.sh; a press inside it still takes this run's pin.
-CLIENT=""
-[ -n "${TMUX:-}" ] && CLIENT=$(take_pane_opt "$PANE_ID" @cockpit_branch_client)
 
 # The script's git reads look at the pane's own repo: a popup inherits tmux's
 # environment, where a dotfiles setup's GIT_DIR would point them at another.

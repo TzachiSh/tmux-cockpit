@@ -22,16 +22,3 @@ is_window() {
 # the hook's client. cockpit-tui's hook refuses its TMUX_PANE in the same shape (env::read in
 # tui/src/hook/env.rs), and docs/reference/states.md (Hooks) writes the shape once.
 pane_refusal() { printf '%s: %s is no pane id, so %s\n' "$1" "${2//[[:cntrl:]]/ }" "$3"; }   # <who> <value> <lost>
-
-# Prints a pane option and unsets it, in one tmux call. The popup keys pin the
-# pressing client on the pane this way (#296, #360); taken once, a later press
-# from another client sets a pin of its own instead of this run's (#480).
-# 1: <pane> is not %<digits>, and no tmux runs. 2: <option> is not @<name>.
-take_pane_opt() {             # <pane> <option>
-    is_pane "${1-}" || return 1
-    case ${2-} in
-        @?*) ;;
-        *) printf "take_pane_opt: <option> must be @<name>, got '%s'\n" "${2-}" >&2; return 2 ;;
-    esac
-    tmux show-option -pqv -t "$1" "$2" \; set-option -pu -t "$1" "$2" 2>/dev/null
-}

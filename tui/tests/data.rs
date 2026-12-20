@@ -2576,6 +2576,7 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
         cause: None,
         list: None,
         confirm: None,
+        poll_err: "",
     };
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 8)).unwrap();
     t.draw(|f| board::render(f, f.area(), &v)).unwrap();
@@ -3351,9 +3352,25 @@ fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
     let short = fake::board_whole(&row_at("%2", "lone:0", "claude", "running", "-", "401", "/w"));
     let short = short.rsplit_once('\u{1f}').unwrap().0.to_string();
     r.rows_as_is(&[fake::board_whole(&row("%1", "claude", "running", "-", "400")), short]);
-    let (ps, sessions) = list_fleet(std::time::Duration::ZERO).unwrap();
-    assert_eq!(ids(&ps), ["%1"]);
-    assert_eq!(sessions.into_iter().collect::<Vec<_>>(), ["w"]);
+    let got = list_fleet(std::time::Duration::ZERO).unwrap();
+    assert_eq!(ids(&got.panes), ["%1"]);
+    assert_eq!(got.sessions.into_iter().collect::<Vec<_>>(), ["w"]);
+}
+
+/// #1738: the fleet read gives @cockpit_poll_err, the global every FIELDS row holds, and ""
+/// while it is unset.
+#[test]
+fn the_fleet_read_gives_why_the_agent_view_cannot_poll() {
+    let r = Rig::new("pollerr");
+    r.ps("400 1 claude\n");
+    let pane = row("%1", "claude", "running", "-", "400");
+    let set = |why: &str| r.rows(&[set_fields(&pane, &[(Field::PollErr.i(), why)])]);
+    set("no claude on PATH");
+    let got = list_fleet(std::time::Duration::ZERO).unwrap();
+    assert_eq!((ids(&got.panes), got.poll_err.as_str()), (vec!["%1"], "no claude on PATH"), "set");
+    set("");
+    let got = list_fleet(std::time::Duration::ZERO).unwrap();
+    assert_eq!((ids(&got.panes), got.poll_err.as_str()), (vec!["%1"], ""), "unset");
 }
 
 // ------------------------------------------------ a pane's own name before its title (#1409)
@@ -3411,6 +3428,7 @@ fn drawn_board(ps: &[Pane], sel: Option<&str>, w: u16, h: u16) -> Vec<String> {
         cause: None,
         list: nav.as_ref(),
         confirm: None,
+        poll_err: "",
     };
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     t.draw(|f| board::render(f, f.area(), &v)).unwrap();
