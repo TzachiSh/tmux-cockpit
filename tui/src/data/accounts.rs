@@ -210,6 +210,7 @@ pub(crate) fn api_key_helper(dir: &Path) -> Result<(), String> {
 /// [`api_key_helper`] with the managed folder `managed`: `managed-settings.json`, then each `*.json`
 /// in `managed-settings.d/` in name order, hidden ones left out, the files Claude Code merges
 /// (<https://code.claude.com/docs/en/managed-settings>, "Split a file-based policy across teams").
+/// Any file that sets the key refuses, so the merge order does not matter here.
 fn helper_in(managed: &Path, dir: &Path) -> Result<(), String> {
     let mut files = vec![dir.join("settings.json"), managed.join("managed-settings.json")];
     let drop_in = managed.join("managed-settings.d");

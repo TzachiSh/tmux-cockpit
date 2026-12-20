@@ -281,7 +281,8 @@ mod tests {
 
     /// #1746: a session resumes under the dir its hooks recorded, an empty one being Claude Code's
     /// default under HOME. None recorded is an unknown account, and a dir that is not there, or a
-    /// default with no HOME, is a gone one. #2606: a dir whose settings set apiKeyHelper is refused.
+    /// default with no HOME, is a gone one. #2606: a dir whose settings set apiKeyHelper is refused,
+    /// main's `~/.claude` too.
     #[test]
     fn a_session_resumes_under_the_account_its_hooks_recorded_or_says_why_not() {
         let s = Scratch::new("account");
@@ -304,6 +305,12 @@ mod tests {
             s.at(".claude-2")
         );
         assert_eq!(account(Some(&s.at(".claude-2")), h), Err(why));
+        std::fs::write(s.0.join(".claude/settings.json"), r#"{"apiKeyHelper":"x"}"#).unwrap();
+        let main = format!(
+            "{}/settings.json sets apiKeyHelper, whose key outranks the account's sign-in",
+            s.at(".claude")
+        );
+        assert_eq!(account(Some(""), h), Err(main));
     }
 
     /// #1746: the words `o` resumes with, off the pane's id, session id, unseen mark and config dir,
