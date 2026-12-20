@@ -15,6 +15,13 @@ case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # bare switch-client moves the most recently active one, which may be another (#296).
 cur="${1:-${TMUX_PANE:-}}"
 client="${2:-}"
+# With no client there is no one to address: a display-message or switch-client with no -c
+# would go to the most recently active client (#296). A manual run is the only way in, so its
+# terminal gets the words, and nothing moves (#2590).
+if [ -z "$client" ]; then
+    printf '%s\n' "cockpit: tmux-jump needs the client the key was pressed in, so nothing moved" >&2
+    exit 1
+fi
 blocked=()
 pending=()
 review_pending=()
@@ -42,7 +49,7 @@ blocked+=(${pending[@]+"${pending[@]}"})
 blocked+=(${review_pending[@]+"${review_pending[@]}"})
 
 if [ ${#blocked[@]} -eq 0 ]; then
-    dmsg ${client:+-c "$client"} "cockpit: no agent needs you" 2>/dev/null
+    dmsg -c "$client" "cockpit: no agent needs you" 2>/dev/null
     exit 0
 fi
 
@@ -54,8 +61,7 @@ for i in "${!blocked[@]}"; do
     fi
 done
 
-# switch-client fails without a client; the selection below still applies.
-tmux switch-client ${client:+-c "$client"} -t "$next" 2>/dev/null || true
+tmux switch-client -c "$client" -t "$next" 2>/dev/null || true
 tmux select-window -t "$next" 2>/dev/null
 tmux select-pane   -t "$next" 2>/dev/null
 exit 0
