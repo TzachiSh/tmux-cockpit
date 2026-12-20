@@ -2862,11 +2862,21 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// transcript and start folder, its subagent count, its foreground and agent-view marks, the review
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
-/// mark and what it said (#1817). The folder the pane works in, `@cockpit_dir`,
+/// mark and what it said (#1817), which are [`BILL`], and the claude process its SessionStart
+/// named (#2290). The folder the pane works in, `@cockpit_dir`,
 /// `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it outlives the
 /// claude, and the new one starts in it. Nor are the poller's job binding, which is not about the
 /// pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: &[&str] = &[
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + BILL.len()] = joined(HOOKS_RECORD, &BILL);
+
+/// #2290: the account mod's bill, its token file, its mark and what it said (#1817), which go with
+/// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
+/// does (`panestate`), and a SessionStart of another claude process does
+/// (`hook::session::calls`). The one list of them.
+pub(crate) const BILL: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"];
+
+/// [`CLAUDE_RECORD`] but [`BILL`].
+const HOOKS_RECORD: &[&str] = &[
     "@panestate",
     "@panestate_msg",
     "@panestate_ask",
@@ -2885,12 +2895,24 @@ pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@cockpit_review_queued",
     "@cockpit_review_err",
     "@cockpit_title",
-    "@cockpit_bill",
-    "@cockpit_bill_file",
-    "@cockpit_bill_mod",
-    "@cockpit_bill_said",
     "@cockpit_claude_pid",
 ];
+
+/// `a` then `b`, as one array of `N` names, `N` their two lengths summed, for a `const`.
+const fn joined<const N: usize>(a: &[&'static str], b: &[&'static str]) -> [&'static str; N] {
+    let mut out = [""; N];
+    let mut i = 0;
+    while i < a.len() {
+        out[i] = a[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < b.len() {
+        out[i + j] = b[j];
+        j += 1;
+    }
+    out
+}
 
 /// #1604: tmux's arguments that unset each of [`CLAUDE_RECORD`] on `pane`, each command after a
 /// `;`, for `accounts switch` to put after its `respawn-pane` in the same call. tmux stops a
