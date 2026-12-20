@@ -36,8 +36,10 @@ A defect in the tests, CI or the merge gate is graded by what it does to the
 gate in a normal run of the CI the project runs: if it can make the gate
 flaky, pass when it should fail or hide a regression, it is at least Major,
 though no end user meets it. A leftover or a red row seen in a plain run
-counts, whatever trigger the title names. One that needs an abnormal run (a
-KILL, an odd path or variable) is Not relevant.
+counts, whatever trigger the title names. An agent's run that its tool
+timeout cuts off is a normal run, so what it leaves counts too. One that
+needs an abnormal run (a KILL by hand, an odd path or variable) is Not
+relevant.
 
 Read the whole issue with its comments, since a later measurement outranks the
 first guess. Try to refute each step, and judge the code at the head, not as
