@@ -149,7 +149,9 @@ cockpit_key_plain() {         # <option value> -> the key
 # lists. tmux compares the note itself, since it prints a note's tab, \037 and newline raw,
 # and no separator splits such a line safely (#1124). It prints no line for a key whose
 # format comes out empty, so no empty key can match an unset record: measured on tmux 3.8,
-# and relied on here. No noted key, or list-keys failing, prints nothing.
+# and relied on here. No noted key, or list-keys failing, prints nothing. -N: list-keys starts
+# a server when none runs, which then binds the socket of one that is gone and leaves its file
+# there (#2615); with -N a read with no server fails as a read.
 cockpit_noted_key() {         # <name> <record option> -> the key
   # The name goes into a tmux format: [a-z0-9-] only, spelled out, since in a UTF-8 locale
   # a range can match more than ASCII (#842). Checked before tmux is asked anything.
@@ -166,7 +168,7 @@ cockpit_noted_key() {         # <name> <record option> -> the key
   while IFS= read -r k; do
     [ "$k" = "$r" ] && { printf '%s' "$k"; return 0; }
     [ -n "$first" ] || first=$k
-  done < <(tmux list-keys -T prefix \
+  done < <(tmux -N list-keys -T prefix \
       -F "#{?#{==:#{key_note},$(cockpit_key_note "$1")},#{key_string},}" 2>/dev/null)
   printf '%s' "$first"
 }
