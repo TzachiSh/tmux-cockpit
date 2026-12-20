@@ -249,8 +249,9 @@ impl std::fmt::Display for NotKept {
 
 /// One setup-token for `account` into `path`: the token from [`input`], checked by [`token_in`]
 /// and kept by [`place`]; the token kept. `go` is asked once the input is read and before
-/// anything is written: false writes nothing, as for a window closed during the read (#1817). The
-/// one flow of [`capture`] and of Add account's setup-token step.
+/// anything is written: false writes nothing (#1817). A window closed mid-line ends the read with
+/// its Err first (#2553), so `go` guards a paste that Enter ended just before a hangup, a race no
+/// row can reach. The one flow of [`capture`] and of Add account's setup-token step.
 pub(crate) fn keep(account: &str, path: &Path, go: impl Fn() -> bool) -> Result<String, NotKept> {
     let read = input(account).map_err(NotKept::Failed)?;
     if !go() {

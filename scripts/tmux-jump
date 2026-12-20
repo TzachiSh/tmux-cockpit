@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Jump to the next pane whose agent is waiting on you, across every session.
-#   tmux-jump [<pane> [<client>]]   the pane and the client the key was pressed in
+#   tmux-jump PANE CLIENT   the pane and the client the key was pressed in, both required
 set -u
 
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -10,11 +10,15 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
 . "$d/lib/fmt.sh" || exit 1   # dmsg (#1096)
+# shellcheck source=lib/pane.sh
+. "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal (#2521)
 
 # The bind passes the pane: run-shell sets no $TMUX_PANE (#45). And the client: a
 # bare switch-client moves the most recently active one, which may be another (#296).
-cur="${1:-${TMUX_PANE:-}}"
+cur="${1:-}"
 client="${2:-}"
+# The pane is the first word, so a run with none names it first. Nothing moves (#2591).
+is_pane "$cur" || { pane_refusal tmux-jump "$cur" "nothing moved" >&2; exit 1; }
 # With no client there is no one to address: a display-message or switch-client with no -c
 # would go to the most recently active client (#296). A manual run is the only way in, so its
 # terminal gets the words, and nothing moves (#2590).
