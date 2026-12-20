@@ -837,8 +837,8 @@ fn a_silent_tmux_goes_stale_then_says_so() {
 }
 
 /// #1738: while @cockpit_poll_err is set the header says why the agent view cannot poll, in the
-/// error colour. It is the last part to drop, its message cut to fit beside " board"; an empty
-/// one draws no part.
+/// error colour. With no stale age it is the last part to drop, its message cut to fit beside
+/// " board"; an empty one draws no part.
 #[test]
 fn the_header_says_why_the_agent_view_cannot_poll() {
     let th = Theme::fixed();
@@ -862,6 +862,29 @@ fn the_header_says_why_the_agent_view_cannot_poll() {
         first(40, &v),
         " board · ✕ agent view cannot poll: clau…",
         "the message cut at 40 columns, the counts dropped first"
+    );
+}
+
+/// #1738: a failed read keeps the last good message, and only the stale age
+/// says the read failed, so the stale age outlasts the message: the message is
+/// cut to fit beside it, and drops before it.
+#[test]
+fn a_narrow_header_keeps_the_stale_age_over_the_poll_message() {
+    let th = Theme::fixed();
+    let (ps, pvs) = (fixture(), previews());
+    let mut v = view(&ps, &pvs, &th, 1, 0);
+    v.poll_err = "the poller cannot read scripts/lib/xdg.sh in TMUX_COCKPIT_DIR";
+    v.stale = Some(3);
+    let first = |w: u16| rows(&draw(w, 30, |f| board::render(f, f.area(), &v)))[0].trim_end().to_string();
+    assert_eq!(
+        first(80),
+        " board · stale 3s · ✕ agent view cannot poll: the poller cannot read scripts/li…",
+        "the message cut beside the stale age at 80 columns, the counts dropped first"
+    );
+    assert_eq!(
+        first(40),
+        " board · stale 3s",
+        "the message drops before the stale age at 40 columns"
     );
 }
 

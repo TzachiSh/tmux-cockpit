@@ -233,10 +233,10 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) {
 
 /// `sessions` is the list's: it adds the session and error counts (6.1).
 /// Parts that do not fit drop whole, never cut mid-word: the session count
-/// first, then the agent count, then the error and needs counts, then the stale
-/// age, as it is the one that says the rest may be wrong. Why the agent view
-/// cannot poll (#1738) goes last, as it says why the states may be old: its
-/// message is cut to fit beside " board", so it never has to drop.
+/// first, then the agent count, then the error and needs counts, then why the
+/// agent view cannot poll (#1738), its message cut to fit beside " board" and
+/// the stale age. The stale age goes last, as it is the one that says the rest
+/// may be wrong, and only it says that a read failed.
 fn header(f: &mut Frame, area: Rect, v: &View, g: &Grid, n: usize, sessions: Option<usize>) {
     let th = v.th;
     let needs = v.panes.iter().filter(|p| self::needs(p)).count();
@@ -258,13 +258,15 @@ fn header(f: &mut Frame, area: Rect, v: &View, g: &Grid, n: usize, sessions: Opt
     if sessions.is_some() && errors > 0 {
         parts.push(part(2, format!(" {d} {errors} error{}", plural(errors)), th.error));
     }
-    if let Some(s) = v.stale.filter(|_| !v.never) {
-        parts.push(part(4, format!(" {d} stale {}", fmt_dur(s)), th.error));
+    let stale = v.stale.filter(|_| !v.never).map(|s| format!(" {d} stale {}", fmt_dur(s)));
+    let stale_w = stale.as_ref().map_or(0, |s| s.width());
+    if let Some(s) = stale {
+        parts.push(part(5, s, th.error));
     }
     if !v.poll_err.is_empty() {
         let head = format!(" {d} {} agent view cannot poll: ", th.g.error);
-        let room = (area.width as usize).saturating_sub(" board".width() + head.width());
-        parts.push(part(5, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
+        let room = (area.width as usize).saturating_sub(" board".width() + head.width() + stale_w);
+        parts.push(part(4, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
     }
     while parts.iter().map(|p| p.1.width()).sum::<usize>() > area.width as usize {
         let Some(k) = (0..parts.len()).filter(|&k| parts[k].0 < u8::MAX).min_by_key(|&k| parts[k].0) else {
