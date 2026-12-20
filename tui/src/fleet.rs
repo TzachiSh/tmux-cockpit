@@ -250,15 +250,15 @@ pub fn accounts_main(args: &[String]) -> i32 {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
         ["dirs"] => accounts_dirs(),
-        ["pick"] => return picker(),
+        ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
         ["switch", pane] if crate::board::is_pane_id(pane) => accounts_switch(pane, &stderr_note, &managed).map(|m| stderr_note(&m.said)),
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
         ["auto-all", name] => auto_all_logged(name, &managed),
         ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane),
-        ["login", dir] => return accounts_login(dir, None),
-        ["login", dir, mark] => return accounts_login(dir, Some(*mark)),
+        ["login", dir] => return accounts_login(dir, None, &managed),
+        ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
         _ => {
@@ -355,9 +355,11 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// it opens, each folder's claude is asked whether it is logged in, all at once, each under the
 /// dir its claude runs under ([`account_run`]) and for up to
 /// [`PICK_WAIT`](crate::data::accounts::PICK_WAIT), and the picker fills each row in as its
-/// answer comes. A check still running when the picker exits dies with it
+/// answer comes. #2606: a folder whose settings, or the managed ones under `managed`, set an
+/// `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper)) is not asked, as
+/// claude would answer for the helper's key: that refusal is the row's no answer. A check still running when the picker exits dies with it
 /// ([`bounded`](crate::panel::capture::bounded)'s parent-death signal).
-fn picker() -> i32 {
+fn picker(managed: &Path) -> i32 {
     use crate::data::accounts;
     let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f.accounts)));
     let (root, listed) = match found {
@@ -376,7 +378,11 @@ fn picker() -> i32 {
     let none = accounts::no_profile_dir(&root);
     let dirs: Vec<Result<Option<std::path::PathBuf>, String>> = listed
         .iter()
-        .map(|(name, _)| account_run(&listed, name).map(|(_, set)| set.map(std::path::PathBuf::from)))
+        .map(|(name, _)| {
+            let (dir, set) = account_run(&listed, name)?;
+            accounts::api_key_helper(managed, dir)?;
+            Ok(set.map(std::path::PathBuf::from))
+        })
         .collect();
     let ask = move || {
         let (tx, answers) = std::sync::mpsc::channel();
@@ -932,7 +938,7 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 /// file. /dev/null is opened first, while the terminal works: when it cannot be, the window says
 /// so before the login, and a closed window can then still cut the steps short at their next line.
 /// 1 when a step failed.
-fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
+fn accounts_login(dir: &str, mark: Option<&str>, managed: &Path) -> i32 {
     match std::fs::File::options().read(true).write(true).open("/dev/null") {
         Ok(null) => NULL_FD.store(std::os::fd::IntoRawFd::into_raw_fd(null), std::sync::atomic::Ordering::SeqCst),
         Err(e) => stderr_note(&format!(
@@ -945,7 +951,7 @@ fn accounts_login(dir: &str, mark: Option<&str>) -> i32 {
         stderr_note(&e);
     }
     LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
-    let failed = added_steps(dir, mark);
+    let failed = added_steps(dir, mark, managed);
     // SAFETY: SIG_DFL, no handler. Ctrl-C at the prompt closes the window, as the login is over.
     unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
     crate::out::line("Enter closes this window");
@@ -997,7 +1003,9 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
 /// It says it checks the login, and for how long, before it waits for that answer (#1817). With no
-/// answer it stays and no step runs. A Ctrl-C while it waits for that answer
+/// answer it stays and no step runs. #2606: settings in the folder, or the managed ones under
+/// `managed`, that set an `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper))
+/// are no answer, as claude would answer for the helper's key, and no `auth status` runs. A Ctrl-C while it waits for that answer
 /// ([`CTRL_C_AFTER_LOGIN`]) stops the wait and removes the folder on the same terms as a login
 /// that did not finish. Logged in, it says so with the login's email, or that it has none
 /// ([`login`](crate::data::accounts::login)), and names each other account with the same login
@@ -1005,7 +1013,7 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
 /// read is said, and is a failed step, as the same-login check could not be made. Then it gets
 /// the plugin's hooks, then main's trust values
 /// ([`trust_from_main`]), with each line that says what that did.
-fn added_steps(dir: &str, mark: Option<&str>) -> bool {
+fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
     use crate::data::accounts;
     let say = |e: &str| crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
     let shown = crate::store::shown(std::path::Path::new(dir));
@@ -1026,6 +1034,7 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     // reason there is none, which is the check's no answer
     let status = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())
         .and_then(|root| accounts::no_profile_dir(&root))
+        .and_then(|none| accounts::api_key_helper(managed, d).map(|()| none))
         .map(|none| accounts::auth_status(Some(d), &crate::panel::request::claude_path(), &none));
     let stopped = || CTRL_C_AFTER_LOGIN.load(std::sync::atomic::Ordering::SeqCst);
     let made_here = || mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m));
