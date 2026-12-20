@@ -707,9 +707,12 @@ Explain draws it (#935, "Explain shows it" below).
   (its exit 4), a timeout (the whole process group killed), gh printing
   nothing, and gh printing something that is not a JSON array each leave the
   GitHub items out and add one note saying why. A detached HEAD has no branch
-  for the CI call, which is skipped with its own note. Nothing is printed and nothing
-  panics. `collect` blocks for at most the two budgets, so the wiring calls it
-  off the drawing thread.
+  for the CI call, which is skipped with its own note. A branch read that fails
+  or runs past the git budget skips it too, with `git: failed, CI left out` or
+  `git: took too long, CI left out`, never the detached note: the read is
+  gitsafe's `branch_said`, as `msg who` and the branch popup read it (#2605).
+  Nothing is printed and nothing panics. `collect` blocks for at most the two
+  budgets, so the wiring calls it off the drawing thread.
 
 Explain shows it (`panel::look`):
 

@@ -703,6 +703,7 @@ fn list_view<'a>(ps: &'a [Pane], th: &'a Theme, nav: &'a Nav) -> View<'a> {
         cause: None,
         list: Some(nav),
         confirm: None,
+        poll_err: "",
     }
 }
 

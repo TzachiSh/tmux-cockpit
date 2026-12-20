@@ -314,6 +314,7 @@ fn snap_of(fresh: bool, fail: Option<ReadFail>) -> Snapshot {
         took: ms(40),
         fail,
         sessions,
+        poll_err: String::new(),
         fresh,
         unread: None,
     }

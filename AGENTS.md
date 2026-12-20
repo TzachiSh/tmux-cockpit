@@ -113,10 +113,12 @@ number in the verdict:
    option set to it, or a function that prints it (`SLOT` and `slot_of` in
    tui/src/poll.rs hold `@cockpit_poll_pid`). Literal and held uses are
    counted apart, and a "none" names the holders checked.
-3. **No new fallback.** When the first way to get a value fails, the code
-   errors or says so. A second path that quietly takes over (an older value,
-   a cached copy, another source) is a fallback, even when a comment documents
-   it, and even when it sits in a helper the PR newly calls. It stays only if
+3. **No new fallback.** When the first way to get a value fails on a path a
+   user reaches, the code errors or says so. An error the language forces
+   on a path no user reaches goes up with `?` and needs no row of its own.
+   A second path that quietly takes over (an older value, a cached copy,
+   another source) is a fallback, even when a comment documents it, and
+   even when it sits in a helper the PR newly calls. It stays only if
    the issue or this file allows that exact path.
 4. **One flow, one place.** A rule (which folder a pane works in, whether a
    pane runs Claude Code, how a path is quoted) lives in one function, and the
@@ -132,3 +134,12 @@ number in the verdict:
    rename.
 7. **Small.** The reviewer can read the whole diff in one sitting. If not, it
    is split before review.
+
+## Triage an issue before you work on it
+
+The first time you pick up an issue, have the `issue-triager` agent grade
+it, unless its newest `Triage:` comment is still true at the head. Run it
+as that agent, not by loading the `issue-triage` skill yourself, so the
+issue's wording stays out of your own context. Work only on what it grades
+Critical, Major or Enabling. Every finding you report or file names its
+scenario, harm and grade as that skill defines them.

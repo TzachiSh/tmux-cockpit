@@ -123,9 +123,10 @@ pub(crate) fn command(id: &str, run: &str, flags: &[String]) -> Option<String> {
 /// #1746: the config dir of the account a session ran under, `config` as its pane's hooks
 /// recorded it: `@cockpit_cfg`, empty for Claude Code's default under `home`. `Err` says why the
 /// session can't resume under it: `account unknown` for `None`, the hooks having recorded no dir,
-/// and `account gone` for a dir that is not there. The one rule for the board's `o` and a layout
-/// restore (#1691).
-pub(crate) fn account(config: Option<&str>, home: Option<&str>) -> Result<std::path::PathBuf, String> {
+/// and `account gone` for a dir that is not there, and a settings file that would put an
+/// `apiKeyHelper`'s key over the account's sign-in, `managed` holding the managed settings
+/// ([`api_key_helper`](data::accounts::api_key_helper), #2606). The one rule for the board's `o` and a layout restore (#1691).
+pub(crate) fn account(config: Option<&str>, home: Option<&str>, managed: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let config = config.ok_or("account unknown")?;
     let Some(dir) = data::account_dir(config, home) else {
         return Err(format!("account gone: no HOME for the {} account", data::accounts::MAIN));
@@ -133,6 +134,7 @@ pub(crate) fn account(config: Option<&str>, home: Option<&str>) -> Result<std::p
     if !dir.is_dir() {
         return Err(format!("account gone: {}", dir.display()));
     }
+    data::accounts::api_key_helper(managed, &dir)?;
     Ok(dir)
 }
 
@@ -155,16 +157,17 @@ const ACCOUNT: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cfg_u
 fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
     let read = data::tmux_said(&["display-message", "-p", "-t", pane, ACCOUNT]).map_err(|said| format!("cannot read {pane}: {said}"))?;
     let home = std::env::var("HOME").ok();
-    let words = pane_words(id, pane, &read, home.as_deref(), &crate::panel::request::claude_path())?;
+    let managed = data::accounts::managed_root();
+    let words = pane_words(id, pane, &read, home.as_deref(), &managed, &crate::panel::request::claude_path())?;
     let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
     Ok(in_folder(folder, &why, &words))
 }
 
 /// #1746: the words that resume session `id` off `read`, `pane`'s [`ACCOUNT`]: under the account
 /// its hooks recorded for the session, [`data::session_cfg`] (#2003), by [`account`] and
-/// [`run_as`], with `claude` the program. `Err` when `pane` is gone, when it no longer holds
+/// [`run_as`], with `claude` the program and `managed` the managed settings' folder. `Err` when `pane` is gone, when it no longer holds
 /// `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`] refuse.
-fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str) -> Result<String, String> {
+fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, managed: &std::path::Path, claude: &str) -> Result<String, String> {
     let Some(rest) = data::pane_answer(pane, read) else {
         return Err(format!("{pane} is gone"));
     };
@@ -177,7 +180,7 @@ fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str
     if session != id {
         return Err(format!("the pane no longer holds session {id}"));
     }
-    account(data::session_cfg(session, unseen, cfg), home)?;
+    account(data::session_cfg(session, unseen, cfg), home, managed)?;
     let run = run_as(cfg, claude)?;
     command(id, &run, &[]).ok_or_else(|| format!("{id:?} is no session id"))
 }
@@ -279,23 +282,46 @@ mod tests {
 
     /// #1746: a session resumes under the dir its hooks recorded, an empty one being Claude Code's
     /// default under HOME. None recorded is an unknown account, and a dir that is not there, or a
-    /// default with no HOME, is a gone one.
+    /// default with no HOME, is a gone one. #2606: a dir whose settings set apiKeyHelper is refused,
+    /// main's `~/.claude` too, and so is any account under a managed drop-in that sets it.
     #[test]
     fn a_session_resumes_under_the_account_its_hooks_recorded_or_says_why_not() {
         let s = Scratch::new("account");
         let home = s.0.display().to_string();
         let h = Some(home.as_str());
-        assert_eq!(account(Some(""), h), Ok(s.0.join(".claude")));
-        assert_eq!(account(Some(&s.at(".claude-2")), h), Ok(s.0.join(".claude-2")));
-        assert_eq!(account(None, h), Err("account unknown".into()));
+        let m = &s.0.join("managed");
+        assert_eq!(account(Some(""), h, m), Ok(s.0.join(".claude")));
+        assert_eq!(account(Some(&s.at(".claude-2")), h, m), Ok(s.0.join(".claude-2")));
+        assert_eq!(account(None, h, m), Err("account unknown".into()));
         assert_eq!(
-            account(Some(&s.at(".claude-9")), h),
+            account(Some(&s.at(".claude-9")), h, m),
             Err(format!("account gone: {}", s.at(".claude-9")))
         );
-        assert_eq!(account(Some(""), None), Err("account gone: no HOME for the main account".into()));
+        assert_eq!(account(Some(""), None, m), Err("account gone: no HOME for the main account".into()));
         let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2' 'claude'");
         assert_eq!(run_as("/h/.claude-2", "claude"), Ok(set));
         assert_eq!(run_as("", "claude"), Ok(format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'")));
+        std::fs::write(s.0.join(".claude-2/settings.json"), r#"{"apiKeyHelper":"x"}"#).unwrap();
+        let why = format!(
+            "{}/settings.json sets apiKeyHelper, whose key outranks the account's sign-in",
+            s.at(".claude-2")
+        );
+        assert_eq!(account(Some(&s.at(".claude-2")), h, m), Err(why));
+        std::fs::write(s.0.join(".claude/settings.json"), r#"{"apiKeyHelper":"x"}"#).unwrap();
+        let main = format!(
+            "{}/settings.json sets apiKeyHelper, whose key outranks the account's sign-in",
+            s.at(".claude")
+        );
+        assert_eq!(account(Some(""), h, m), Err(main));
+        std::fs::remove_file(s.0.join(".claude/settings.json")).unwrap();
+        std::fs::create_dir_all(m.join("managed-settings.d")).unwrap();
+        let part = m.join("managed-settings.d/50-auth.json");
+        std::fs::write(&part, r#"{"apiKeyHelper":"x"}"#).unwrap();
+        let managed = format!(
+            "{} sets apiKeyHelper, whose key outranks the account's sign-in",
+            crate::store::shown(&part)
+        );
+        assert_eq!(account(Some(""), h, m), Err(managed));
     }
 
     /// #1746: the words `o` resumes with, off the pane's id, session id, unseen mark and config dir,
@@ -306,7 +332,8 @@ mod tests {
         let s = Scratch::new("pane");
         let home = s.0.display().to_string();
         let read = |session: &str, unseen: &str, cfg: &str| format!("%5\u{1f}{session}\u{1f}{unseen}\u{1f}{cfg}\n");
-        let words = |r: &str, claude: &str| pane_words(ID, "%5", r, Some(&home), claude);
+        let m = s.0.join("managed");
+        let words = |r: &str, claude: &str| pane_words(ID, "%5", r, Some(&home), &m, claude);
         let resume = format!("--resume '{ID}'");
         let main = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude' {resume}");
         assert_eq!(words(&read(ID, "", ""), "claude"), Ok(main));
@@ -328,7 +355,7 @@ mod tests {
         assert_eq!(words(&read(ID, "", ""), "/o=p/claude"), Err(bad.into()));
         // #2039: "x" is no session id, so session_cfg gives it no dir and its account is unknown
         assert_eq!(
-            pane_words("x", "%5", &read("x", "", ""), Some(&home), "claude"),
+            pane_words("x", "%5", &read("x", "", ""), Some(&home), &m, "claude"),
             Err("account unknown".into())
         );
     }
