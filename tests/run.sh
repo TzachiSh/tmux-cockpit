@@ -14703,7 +14703,22 @@ is "#2590: tmux-jump with no client selects nothing and says why" \
    "0|cockpit: tmux-jump needs the client the key was pressed in, so nothing moved rc=1" \
    "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')|${jjnc//$'\n'/ }"
 "$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
-"$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' '' jj-client" Enter
+# #2591: the pane is a required word, checked by lib/pane.sh's is_pane: $TMUX_PANE no longer
+# stands in for it, and a value that is no pane id is refused. Each is said on stderr through
+# pane_refusal, with exit 1, and nothing is selected.
+jjnp=$(env TMUX="$SOCKDIR/$JJ,0,0" TMUX_PANE="$JP1" "$DIR/scripts/tmux-jump" '' jj-client 2>&1 \
+    </dev/null >/dev/null; echo "rc=$?")
+is "#2591: tmux-jump with no pane takes none from TMUX_PANE, and says why" \
+   "0|tmux-jump:  is no pane id, so nothing moved rc=1" \
+   "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')|${jjnp//$'\n'/ }"
+"$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
+jjnp=$(env TMUX="$SOCKDIR/$JJ,0,0" "$DIR/scripts/tmux-jump" x7 jj-client 2>&1 </dev/null >/dev/null
+    echo "rc=$?")
+is "#2591: tmux-jump with a pane that is no pane id selects nothing and says why" \
+   "0|tmux-jump: x7 is no pane id, so nothing moved rc=1" \
+   "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')|${jjnp//$'\n'/ }"
+"$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
+"$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' $JP1 jj-client" Enter
 for i in $(seq 1 40); do
     [ "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')" = 2 ] && break
     sleep 0.1
@@ -14712,7 +14727,7 @@ is "jump lands on the blocked window" "2" \
    "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')"
 # A second blocked pane: pressing again from the first cycles to the next.
 "$TMUX_REAL" -L "$JJ" set-option -p -t "$JP2" @panestate needs-input >/dev/null 2>&1
-"$TMUX_REAL" -L "$JJ" send-keys -t "$JP3" "'$DIR/scripts/tmux-jump' '' jj-client" Enter
+"$TMUX_REAL" -L "$JJ" send-keys -t "$JP3" "'$DIR/scripts/tmux-jump' $JP3 jj-client" Enter
 until_out 1 "$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}'
 is "a second press cycles to the next blocked pane" "1" \
    "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')"
@@ -14723,7 +14738,7 @@ is "a second press cycles to the next blocked pane" "1" \
 # with the fix it wraps back to the first real agent pane instead.
 JP4=$("$TMUX_REAL" -L "$JJ" new-window -t t: -P -F '#{pane_id}' 'sleep 300' 2>/dev/null)
 "$TMUX_REAL" -L "$JJ" set-option -p -t "$JP4" @panestate needs-input >/dev/null 2>&1
-"$TMUX_REAL" -L "$JJ" send-keys -t "$JP3" "'$DIR/scripts/tmux-jump' '' jj-client" Enter
+"$TMUX_REAL" -L "$JJ" send-keys -t "$JP3" "'$DIR/scripts/tmux-jump' $JP3 jj-client" Enter
 until_out 1 "$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}'
 is "a shell holding stale state is never jumped to" "1" \
    "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')"
@@ -14736,7 +14751,7 @@ is "a shell holding stale state is never jumped to" "1" \
 "$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
 # The marker poll, not a fixed sleep: the typed line's own "JPR=$?" has no
 # digit after the =, so only the finished command's output matches.
-"$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' '' jj-client; echo JPR=\$?" Enter
+"$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' $JP1 jj-client; echo JPR=\$?" Enter
 until_cap "$JJ" "$JP1" '*JPR=[0-9]*'
 is "prefix u walks to a pane with a pending review when nothing is blocked" "1" \
    "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')"
@@ -14745,7 +14760,7 @@ is "prefix u walks to a pane with a pending review when nothing is blocked" "1" 
 "$TMUX_REAL" -L "$JJ" set-option -p -t "$JP2" @panestate running >/dev/null 2>&1
 "$TMUX_REAL" -L "$JJ" set-option -p -t "$JP3" @panestate running >/dev/null 2>&1
 "$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
-"$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' '' jj-client; echo JRC=\$?" Enter
+"$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' $JP1 jj-client; echo JRC=\$?" Enter
 until_cap "$JJ" "$JP1" '*JRC=[0-9]*'
 case "$("$TMUX_REAL" -L "$JJ" capture-pane -p -t "$JP1")" in
     *JRC=0*) ok "no blocked pane exits 0 and stays put" ;;
@@ -18079,7 +18094,7 @@ is "the mark clears when the agent starts working" "" \
 # mark, not from the blocked-pane path the earlier tmux-jump block covers.
 "$TMUX_REAL" -L "$RDS" set-option -p -t "$AP" @cockpit_review sent >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" select-pane -t "$NP" >/dev/null 2>&1
-"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" "$(shq_test "$DIR/scripts/tmux-jump") '' rd-client" Enter
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" "$(shq_test "$DIR/scripts/tmux-jump") $NP rd-client" Enter
 for i in $(seq 1 20); do
     [ "$("$TMUX_REAL" -L "$RDS" display-message -p -t t: '#{pane_id}')" = "$AP" ] && break
     sleep 0.1
