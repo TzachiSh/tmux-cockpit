@@ -26260,9 +26260,10 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     rm -f "$aknone"
     # #2606: the login leaves a settings.json that sets apiKeyHelper in the new folder (AKHELPER
     # tells the stub to). Add account's check then has no answer: the window names the file, keeps
-    # the folder and runs no auth status.
+    # the folder and runs no auth status under it. The picker's own checks of the other folders, as
+    # it opens, are not counted.
     "$TMUX_REAL" -L "$AK" set-environment -g AKHELPER 1 >/dev/null 2>&1
-    akn0=$(wc -l < "$akd/out.acd")
+    akn0=$(grep -c -F "$akh/.claude-4|" "$akd/out.acd")
     rm -f "$akd/out"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*a add*'
@@ -26278,7 +26279,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     esac
     if [ -d "$akh/.claude-4" ]; then akr="$akr|kept"; else akr="$akr|removed"; fi
     is "Add account whose new folder's settings set apiKeyHelper says why and keeps it, no check run (#2606)" \
-        "said|kept|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
+        "said|kept|0" "$akr|$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - akn0 ))"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     "$TMUX_REAL" -L "$AK" set-environment -g -u AKHELPER >/dev/null 2>&1
     rm -rf "$akh/.claude-4"
