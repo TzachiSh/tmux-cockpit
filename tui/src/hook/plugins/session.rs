@@ -1,6 +1,6 @@
 //! session (#302, #312, #1624, #2112): the plugin of agent-state's `session` and of Stop's
 //! `sub-reconcile`, which keeps the pane's session id, its folder and its transcript as pane
-//! options. Its grants are the pane's options on SessionStart, UserPromptSubmit, CwdChanged and
+//! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are the pane's options on SessionStart, UserPromptSubmit, CwdChanged and
 //! Stop, which saves the id alone, as review-gate's Stop did (#1624). It names one pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
@@ -42,7 +42,13 @@ impl Plugin for Session {
             return Ok(Effects::default());
         };
         let had = cx.said.and_then(|o| session::had(o, pane)).ok_or(())?;
-        let seen = session::seen(ev, cx.config);
+        let mut seen = session::seen(ev, cx.config);
+        // #2290: a SessionStart names the claude its hook runs under, from the hook's own
+        // environment, for the account mod's loaded mark to copy
+        if matches!(ev.body, Body::SessionStart(_)) {
+            let pid = std::env::var("CLAUDE_PID").ok();
+            seen.claude = Some(session::claude_of(pid.as_deref(), &crate::data::agents::proc_root()));
+        }
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());
         let full = !matches!(ev.body, Body::Stop(_));
         Ok(Effects {

@@ -2456,6 +2456,14 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
     agentid::claude_cmd(&first.1).then_some(first.0)
 }
 
+/// #2290: the claude in the pane whose process is `pane_pid` ([`tree_claude`]), named as
+/// `@cockpit_claude_pid` names one ([`agents::proc_mark`]). A wrapper that execs claude keeps
+/// its pid, and the claude it became is the tree's first process. `None` when the pane's tree
+/// holds no claude, or its start time cannot be read.
+pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
+    agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, &mut None)?)
+}
+
 /// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
 /// under, the pane's foreground job, which tmux names the pane by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2831,6 +2839,7 @@ pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@cockpit_bill_file",
     "@cockpit_bill_mod",
     "@cockpit_bill_said",
+    "@cockpit_claude_pid",
 ];
 
 /// #1604: tmux's arguments that unset each of [`CLAUDE_RECORD`] on `pane`, each command after a

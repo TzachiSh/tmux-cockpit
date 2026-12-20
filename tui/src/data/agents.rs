@@ -199,6 +199,13 @@ pub fn start_of(root: &Path, pid: &str) -> Option<String> {
     stat_field(&s, 19).filter(|t| all_digits(t)).map(String::from)
 }
 
+/// #2290: process `pid` under `root` as `@cockpit_claude_pid` and the account mod's loaded mark
+/// name it: the pid and its start time ([`start_of`]), a space between, so a later process the
+/// kernel hands the same pid is another. `None` as [`start_of`].
+pub fn proc_mark(root: &Path, pid: &str) -> Option<String> {
+    Some(format!("{pid} {}", start_of(root, pid)?))
+}
+
 /// Word `n` of a `/proc/<pid>/stat` line counted from field 3, the first after the comm in
 /// field 2, which may hold spaces and parens, so the count starts at the last `)`: 0 the
 /// state, 1 the parent pid, 5 the terminal's foreground process group, 19 the start time.
