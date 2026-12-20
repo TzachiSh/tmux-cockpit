@@ -247,17 +247,12 @@ popup_fits() {                # <width> <height>
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
-# 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal. 2,
-# with the usage in REPLY, for a call with no -- before the words.
+# 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <title> [-e VAR=VALUE]... -- <word>...
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5")
   local said
   shift 5
   while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
-  [ "${1-}" = -- ] || {
-    REPLY="usage: popup_open CLIENT TARGET WIDTH HEIGHT TITLE [-e VAR=VALUE]... -- WORD..."
-    return 2
-  }
   shift
   said=$(tmux display-popup "${args[@]}" -E "$(popup_cmd "$@")" 2>&1)
   [ -z "$said" ] && return 0
