@@ -3,7 +3,7 @@
 //! tmux, no clock); `run` is the only impure entry.
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
-use crate::data::{Allowance, Pane, ReadFail, State, Window, fmt_dur, hash_rows, list_fleet, log};
+use crate::data::{Allowance, Fleet, Pane, ReadFail, State, Window, fmt_dur, hash_rows, list_fleet, log};
 use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -53,6 +53,8 @@ pub struct View<'a> {
     pub list: Option<&'a Nav>,
     /// the confirm over either layout, which then owns the keys (D18)
     pub confirm: Option<&'a Confirm>,
+    /// #1738: why the agent view cannot poll, `@cockpit_poll_err` at the last good read; "" for none
+    pub poll_err: &'a str,
 }
 
 /// Three missed 1 s ticks: a read that hangs is as stale as three that failed.
@@ -231,8 +233,10 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) {
 
 /// `sessions` is the list's: it adds the session and error counts (6.1).
 /// Parts that do not fit drop whole, never cut mid-word: the session count
-/// first, then the agent count, then the error and needs counts; the stale
-/// age goes last, as it is the one that says the rest may be wrong.
+/// first, then the agent count, then the error and needs counts, then the stale
+/// age, as it is the one that says the rest may be wrong. Why the agent view
+/// cannot poll (#1738) goes last, as it says why the states may be old: its
+/// message is cut to fit beside " board", so it never has to drop.
 fn header(f: &mut Frame, area: Rect, v: &View, g: &Grid, n: usize, sessions: Option<usize>) {
     let th = v.th;
     let needs = v.panes.iter().filter(|p| self::needs(p)).count();
@@ -256,6 +260,11 @@ fn header(f: &mut Frame, area: Rect, v: &View, g: &Grid, n: usize, sessions: Opt
     }
     if let Some(s) = v.stale.filter(|_| !v.never) {
         parts.push(part(4, format!(" {d} stale {}", fmt_dur(s)), th.error));
+    }
+    if !v.poll_err.is_empty() {
+        let head = format!(" {d} {} agent view cannot poll: ", th.g.error);
+        let room = (area.width as usize).saturating_sub(" board".width() + head.width());
+        parts.push(part(5, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
     }
     while parts.iter().map(|p| p.1.width()).sum::<usize>() > area.width as usize {
         let Some(k) = (0..parts.len()).filter(|&k| parts[k].0 < u8::MAX).min_by_key(|&k| parts[k].0) else {
@@ -3976,6 +3985,9 @@ pub struct Snapshot {
     pub fail: Option<ReadFail>,
     /// every tmux session, agents or not, off the last good read
     pub sessions: BTreeSet<String>,
+    /// #1738: `@cockpit_poll_err` off the last good read, as `panes`: a failed read keeps it, and
+    /// the header's stale age says the read failed
+    pub poll_err: String,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
     /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or
@@ -4233,7 +4245,7 @@ pub fn turn(pushed: bool, resize: Option<Rect>, sized: &mut Rect) -> Turn {
 /// The fetch is fork-heavy, so it runs here and never on the key thread. Asks
 /// during a job or a wait collapse; see [`Pace`] for when each runs.
 fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
-    let (mut panes, mut sessions): (Vec<Pane>, BTreeSet<String>) = Default::default();
+    let mut fleet = Fleet::default();
     // the first job is a fetch (Sched::start), so no capture reads this before one sets it
     let mut fail: Option<ReadFail> = None;
     work(&mut rx, want, |fresh, want| {
@@ -4243,13 +4255,13 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             // rather than blanking the board on one failed read
             // the board waits for no git scan: the next read takes what lands
             match list_fleet(Duration::ZERO) {
-                Ok(got) => ((panes, sessions), fail) = (got, None),
+                Ok(got) => (fleet, fail) = (got, None),
                 Err(e) => fail = Some(e),
             }
         }
         // the tiles take each pane's newest rows, all in one tmux call; the
         // list's pane its visible screen, cursor-aware (#284)
-        let caps = captures(&panes, fail.is_none(), want);
+        let caps = captures(&fleet.panes, fail.is_none(), want);
         let pvs = if want.tiles {
             previews(&crate::data::tmux_argv(), &caps)
         } else {
@@ -4258,11 +4270,12 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
                 .collect()
         };
         let snap = Snapshot {
-            panes: panes.clone(),
+            panes: fleet.panes.clone(),
             pvs,
             took: t0.elapsed(),
             fail: fail.clone(),
-            sessions: sessions.clone(),
+            sessions: fleet.sessions.clone(),
+            poll_err: fleet.poll_err.clone(),
             fresh,
             unread: crate::data::subagents::take_unread(),
         };
@@ -4380,6 +4393,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (mut panes, mut pvs) = (Vec::<Pane>::new(), Vec::<Option<String>>::new());
     // every tmux session at the last good read, for which folds to keep
     let mut sessions = BTreeSet::<String>::new();
+    // #1738: @cockpit_poll_err at the last good read, which the header shows
+    let mut poll_err = String::new();
     // previews survive between snapshots, so a tile scrolled into view shows
     // its last capture instead of a false "capture failed"
     let mut seen: HashMap<String, Option<String>> = HashMap::new();
@@ -4449,6 +4464,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 if ok {
                     sessions = s.sessions;
                 }
+                poll_err = s.poll_err;
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &panes, &s.panes)) {
                     None => panes = s.panes,
@@ -4488,6 +4504,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     ask(Kind::Look, here, sel, top, list, &pick);
                 }
                 let mut extra = gate_extra(&panes, &pvs);
+                // #1738: a message that comes or goes with the tiles the same redraws too
+                extra.push_str("\u{2}poll");
+                extra.push_str(&poll_err);
                 if list {
                     extra.push_str(&nav.tree_gate(&panes));
                     extra.push_str(read_gate(pick.as_deref(), &seen));
@@ -4559,6 +4578,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 cause: reads.fail.as_ref(),
                 list: list.then_some(&nav),
                 confirm: confirm.as_ref(),
+                poll_err: &poll_err,
             };
             // size() errno can name its tput fallback rather than the terminal,
             // so count failures instead of printing them

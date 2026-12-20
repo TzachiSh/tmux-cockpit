@@ -122,6 +122,7 @@ fn view<'a>(ps: &'a [Pane], pvs: &'a [Option<String>], th: &'a Theme, sel: usize
         cause: None,
         list: None,
         confirm: None,
+        poll_err: "",
     }
 }
 
@@ -833,6 +834,35 @@ fn a_silent_tmux_goes_stale_then_says_so() {
     ] {
         assert!(out.contains(s), "{s}:\n{out}");
     }
+}
+
+/// #1738: while @cockpit_poll_err is set the header says why the agent view cannot poll, in the
+/// error colour. It is the last part to drop, its message cut to fit beside " board"; an empty
+/// one draws no part.
+#[test]
+fn the_header_says_why_the_agent_view_cannot_poll() {
+    let th = Theme::fixed();
+    let (ps, pvs) = (fixture(), previews());
+    let mut v = view(&ps, &pvs, &th, 1, 0);
+    let first = |w: u16, v: &View| rows(&draw(w, 30, |f| board::render(f, f.area(), v)))[0].to_string();
+    let none = first(100, &v);
+    assert!(!none.contains("cannot poll"), "no message, no part: {none}");
+
+    v.poll_err = "claude agents failed";
+    let wide = first(100, &v);
+    let part = "✕ agent view cannot poll: claude agents failed";
+    assert!(
+        wide.starts_with(&format!(" board · 5 agents · 1 needs you · {part}")),
+        "the part at 100 columns: {wide}"
+    );
+    let b = render_to_buffer(100, 30, |f| board::render(f, f.area(), &v));
+    let x = wide.chars().position(|c| c == '✕').unwrap() as u16;
+    assert_eq!(b[(x, 0)].fg, th.error, "the part in the error colour: {wide}");
+    assert_eq!(
+        first(40, &v),
+        " board · ✕ agent view cannot poll: clau…",
+        "the message cut at 40 columns, the counts dropped first"
+    );
 }
 
 /// Each legend glyph means one thing, in both tiers: the ascii pane mark once

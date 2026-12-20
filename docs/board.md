@@ -79,6 +79,18 @@ how many are in error, and `· stale` while reads fail. When it does not fit,
 whole parts drop, never a cut word: the session count first, then the agent
 count, then the error and needs counts.
 
+While `@cockpit_poll_err` is set, the line ends with why the agent view cannot
+poll, in the error colour, as the agent states and jobs may be old
+([what it holds and what clears it](reference/states.md#agent-view-and-background-jobs),
+#1738):
+
+```
+ board · 3 agents · 1 needs you · ✕ agent view cannot poll: no claude on PATH
+```
+
+It is the last part to drop, and its message is cut to fit. A failed read keeps
+the message of the last good one, beside `· stale`.
+
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, the title, what the agent asks (`▲`) or is doing, and its
 age. An idle agent says `idle`. An ended agent's state glyph is `◌` (`~` under

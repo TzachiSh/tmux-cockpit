@@ -24478,6 +24478,83 @@ unset hf_sid hf_cwd hf_slug hf_log hf_sub hf_row
 "$TMUX_REAL" -L "$HF" kill-server >/dev/null 2>&1
 fi
 
+echo "== cockpit-tui board: the header says why the agent view cannot poll (#1738) =="
+# The poller and the hooks keep why the agent view cannot poll in the global @cockpit_poll_err,
+# and the board's header ends with it while it is set (#1738). A private server with one marked
+# claude pane and no plugin, so only these rows write the option. Each row sets the option and
+# opens a board of its own, and the last one reads through a tmux whose list-panes fails while
+# a flag file is there: a failed read keeps the message, beside the stale age, until the lost
+# card covers both after three.
+if need_tmux "the board's poll error part"; then :; else
+VE="cockpit-ve-$$"; SOCKS="$SOCKS $VE"; VED=$(mktmpd)
+cat > "$VED/tmux" <<VEEOF
+#!/bin/sh
+case " \$* " in *" list-panes "*)
+    if [ -e "$VED/fail" ]; then echo 've: list-panes refused' >&2; exit 1; fi ;;
+esac
+exec "$TMUX_REAL" "\$@"
+VEEOF
+chmod +x "$VED/tmux"
+"$TMUX_REAL" -L "$VE" -f /dev/null new-session -d -s t -x 220 -y 30 -c "$VED" \
+    'exec sleep 3600' >/dev/null 2>&1
+VEA=$("$TMUX_REAL" -L "$VE" new-window -d -P -F '#{pane_id}' -t t: -c "$VED" \
+    "exec -a claude sleep 3600")
+"$TMUX_REAL" -L "$VE" set -p -t "$VEA" @panestate running >/dev/null 2>&1
+ve_open() {                   # <COCKPIT_TMUX> <row> -> VEW, a board in its own window and folders
+    VEW=$("$TMUX_REAL" -L "$VE" new-window -d -P -F '#{pane_id}' -t t: -c "$VED" \
+        "env -u COCKPIT_GLYPHS COCKPIT_TMUX=$(tq "$1") XDG_STATE_HOME=$(tq "$VED/state-$2") \
+CLAUDE_CONFIG_DIR=$(tq "$VED/cfg") COCKPIT_LOG=$(tq "$VED/tui-$2.log") $(tq "$COCKPIT_TUI_BIN") board")
+}
+ve_cap() { "$TMUX_REAL" -L "$VE" capture-pane -p -J -t "$VEW" 2>/dev/null | head -n 1; }
+ve_set() { "$TMUX_REAL" -L "$VE" set -g @cockpit_poll_err "$1" >/dev/null 2>&1; }
+ve_unset() { "$TMUX_REAL" -L "$VE" set -gu @cockpit_poll_err >/dev/null 2>&1; }
+ve_shut() {                   # the row's board, flag and option gone
+    "$TMUX_REAL" -L "$VE" kill-pane -t "$VEW" >/dev/null 2>&1
+    rm -f "$VED/fail"
+    ve_unset
+}
+ve_gone() {                   # until the header has its agent and no poll error part
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        case "$(ve_cap)" in
+            *"cannot poll"*) ;;
+            *"board · 1 agent"*) return 0 ;;
+        esac
+        sleep 0.1
+    done
+    return 1
+}
+ve_why='no claude on PATH'
+# the tiles' header, or the list's, which adds the session count after the agent count
+ve_want="* board · 1 agent*· ✕ agent view cannot poll: $ve_why*"
+ve_row="#1738: a @cockpit_poll_err set while the board is open goes on its header"
+ve_unset
+ve_open "$TMUX_REAL -L $VE" a
+if until_cap "$VE" "$VEW" '*board · 1 agent*' && ve_set "$ve_why" &&
+    until_cap "$VE" "$VEW" "$ve_want"; then ok "$ve_row"
+else bad "$ve_row" "$ve_want" "$(ve_cap)"
+fi
+ve_shut
+ve_row="#1738: the header drops the part once @cockpit_poll_err is unset, with the board open"
+ve_set "$ve_why"
+ve_open "$TMUX_REAL -L $VE" b
+if until_cap "$VE" "$VEW" "$ve_want" && ve_unset && ve_gone; then ok "$ve_row"
+else bad "$ve_row" "board · 1 agent and no cannot poll" "$(ve_cap)"
+fi
+ve_shut
+ve_row="#1738: a fleet read that fails keeps the part on the header, beside the stale age"
+ve_stale="* board · 1 agent*· stale *· ✕ agent view cannot poll: $ve_why*"
+ve_set "$ve_why"
+ve_open "$VED/tmux -L $VE" c
+if until_cap "$VE" "$VEW" "$ve_want" && : > "$VED/fail" && until_cap "$VE" "$VEW" "$ve_stale"; then
+    ok "$ve_row"
+else bad "$ve_row" "$ve_stale" "$(ve_cap)"
+fi
+ve_shut
+unset ve_why ve_want ve_row ve_stale
+"$TMUX_REAL" -L "$VE" kill-server >/dev/null 2>&1
+fi
+
 echo "== cockpit-tui board: a blank first capture replaces reading the screen (#284) =="
 # A pane no capture has reached and a blank capture both draw as empty, so the
 # redraw gate must carry whether the pick was read (read_gate). Its own fresh

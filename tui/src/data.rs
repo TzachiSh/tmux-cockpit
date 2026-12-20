@@ -1848,6 +1848,10 @@ const FIELDS: &str = concat!(
     // #1817: Bill the account the account mod bills the pane's model requests to, which
     // `accounts switch` writes. Last, so no reader of Subs to ResumeDir moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_bill}}}}",
+    // #1738: PollErr why the agent view cannot poll, the global @cockpit_poll_err the poller and
+    // the hooks write; a format reads the global for a pane with none (format_find), so every row
+    // holds the same. Last, so no reader of Subs to Bill moves.
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_poll_err}}}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1899,6 +1903,7 @@ pub enum Field {
     AutoRename,
     ResumeDir,
     Bill,
+    PollErr,
 }
 
 impl Field {
@@ -1908,7 +1913,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Bill.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter. On tmux
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
@@ -1963,15 +1968,26 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 
 /// `None` when the list-panes call itself failed: no tmux, not "no agents".
 pub fn list_panes() -> Option<Vec<Pane>> {
-    list_fleet(GIT_WAIT).ok().map(|(ps, _)| ps)
+    list_fleet(GIT_WAIT).ok().map(|f| f.panes)
 }
 
-/// `list_panes`, plus every tmux session name off the same read, agents or
-/// not: a session always holds a pane, so these are all of them. A list-panes call that
-/// fails gives the [`ReadFail`] that names it, its word off the call's own argv (#2378).
-/// `wait` is how long it waits for the git scans it starts ([`fill_git_at`]): the
-/// board passes none, as its next read takes what lands.
-pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeSet<String>), ReadFail> {
+/// One fleet read ([`list_fleet`]).
+#[derive(Default)]
+pub struct Fleet {
+    pub panes: Vec<Pane>,
+    /// every tmux session name off the read, agents or not: a session always holds a pane, so
+    /// these are all of them
+    pub sessions: std::collections::BTreeSet<String>,
+    /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
+    /// "" while it is unset
+    pub poll_err: String,
+}
+
+/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]). A
+/// list-panes call that fails gives the [`ReadFail`] that names it, its word off the call's own
+/// argv (#2378). `wait` is how long it waits for the git scans it starts ([`fill_git_at`]):
+/// the board passes none, as its next read takes what lands.
+pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
     let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
     let out = tmux_said(&args).map_err(|err| ReadFail {
@@ -1979,6 +1995,8 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
         err,
     })?;
     let mut sessions = std::collections::BTreeSet::new();
+    // #1738: the global every row holds; none with no row
+    let mut poll_err = "";
     let (mut procs_t, mut skipped) = (None, 0);
     let (mut ps, mut dirs) = (vec![], vec![]);
     // read once at each fetch, for every pane's name and transcript, so a folder made while the
@@ -1996,6 +2014,7 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
             skipped += 1;
             continue;
         }
+        poll_err = f[Field::PollErr.i()];
         // `session:window`; a session name never holds a `:` (tmux swaps it)
         sessions.insert(
             f[Field::Wher.i()]
@@ -2021,7 +2040,11 @@ pub fn list_fleet(wait: Duration) -> Result<(Vec<Pane>, std::collections::BTreeS
     agents::flush();
     fill_git(&mut ps, &dirs, wait);
     ps.sort_by_key(|p| p.state);
-    Ok((ps, sessions))
+    Ok(Fleet {
+        panes: ps,
+        sessions,
+        poll_err: poll_err.to_string(),
+    })
 }
 
 /// What [`row_pane`] returns: the Pane and what found the agent.
