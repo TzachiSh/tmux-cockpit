@@ -1200,9 +1200,12 @@ when that id is the pane asked for: tmux answers that read for a pane it cannot 
 pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
 cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
 end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`, where an empty
-id with the pid whole is a pane that is gone, and stays unsaid (#2414). Each option record in that
-read (`@cockpit_trace`, each plugin's switch) ends in the pid too, and one cut is the verb's error
-`tmux cut the option read of <name>`, so no plugin runs (#2596). A read that fails or is of
+id with the pid whole is a pane that is gone, and stays unsaid (#2414). The options in that read
+(`@cockpit_trace`, each plugin's switch) come from one `show-options -g` that names no option,
+a record for every global option: tmux expands a name as a format, and a cut there prints no
+record, which would read as unset (#2608). Each record ends in the pid too, and any line without
+it, an empty one too, is the verb's error `tmux cut the option read of <names>`, every option
+asked, so no plugin runs (#2596, #2608). A read that fails or is of
 no pane writes nothing and is the plugin's fault, which the trace line names. It reads these
 fields of the hook payload and writes them with `set-option -p`, which does not expand formats:
 
