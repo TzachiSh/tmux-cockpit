@@ -779,7 +779,10 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   <dir>` (missing, or not a folder, after links are followed) and `folder can't be entered:
   <dir>` (no permission to enter it, or to reach it through its parents, #1796).
   Read permission is not needed. A conversation to resume: `account unknown` (the hooks
-  recorded none), `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one)
+  recorded none), `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one),
+  `<file> sets apiKeyHelper, whose key outranks the account's sign-in` or `cannot tell whether
+  <file> sets apiKeyHelper: <why>` (the account's `settings.json` or the managed settings in
+  `/etc/claude-code/`, #2606)
   and `no transcript of <id8> for <dir>` (`claude --resume` finds a session only under the
   folder it started in), then its flags, as "The flags of a conversation to resume" says. ssh:
   `no ssh command saved`. Nothing else takes its place.
@@ -820,6 +823,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   - `--settings <path>: cannot tell which mode it sets: <why>`, for a file
     that cannot be read, is not JSON (comments or a byte order mark included), or is over
     2 MiB, the most Claude Code takes (<https://code.claude.com/docs/en/cli-reference.md>).
+  - `--settings <path>: it sets apiKeyHelper, whose key outranks the account's sign-in`, and
+    `--settings: it sets apiKeyHelper, ...` for JSON typed as the value
+    (<https://code.claude.com/docs/en/authentication>, "Authentication precedence", #2606).
   - `--settings: <why>`, after every path, for JSON typed as the value of `--settings`: the
     same test as a file's (`layout::restore::settings_mode`), with the same reasons, and `cannot
     tell which mode it sets: not JSON: <why>` for JSON that does not parse. The reason never
@@ -1042,9 +1048,11 @@ and the `o` key agree on which sessions run (#1719).
   not read `@panestate`, which the session's end clears. It refuses, exit 1 with one line on
   stderr: a pane that no longer holds the id (`the pane no longer holds session <id>`), one
   whose hooks did not see its dir (`account unknown`), a dir that is not there (`account gone:
-  <dir>`), a claude program `env` cannot run, a pane that is gone (`<pane> is gone`:
-  `display-message` reads a gone pane's fields empty and does not fail), and a tmux that gives
-  no answer (`cannot read <pane>: <tmux's words>`).
+  <dir>`), an account whose `settings.json` or managed settings set `apiKeyHelper` (`<file> sets
+  apiKeyHelper, whose key outranks the account's sign-in`, or `cannot tell whether <file> sets
+  apiKeyHelper: <why>`, #2606), a claude program `env` cannot run, a pane that is gone
+  (`<pane> is gone`: `display-message` reads a gone pane's fields empty and does not fail), and
+  a tmux that gives no answer (`cannot read <pane>: <tmux's words>`).
 - Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), for a
   folder that is not absolute, and for a pane that is no pane id (`%N`).
 

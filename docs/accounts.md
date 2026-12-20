@@ -201,6 +201,16 @@ resume it. The pane then runs claude directly, as a window from the picker does,
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
 
+A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
+`settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
+(`managed-settings.json` and the `*.json` files in `managed-settings.d/`), set `apiKeyHelper`:
+its key outranks the account's sign-in
+(<https://code.claude.com/docs/en/authentication>, "Authentication precedence"), so that claude
+would run on the helper's key while the tile names the account. The refusal names the file, and so
+does one for a file that cannot be read or is no JSON (#2606). A project's `.claude/settings.json`
+is not read. A switch through the account mod is not refused: the mod sends the bill's token in
+place of the request's own key.
+
 In the tmux call that restarts the pane, right after `respawn-pane`, the switch unsets each pane
 option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@panestate_ask`,
 `@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,

@@ -87,8 +87,8 @@ The suite drops what its caller's environment could hand to a script under test
 (#1078). It drops the folders `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_BIN_HOME`,
 `XDG_CACHE_HOME` and `XDG_DATA_HOME`, and the file `COCKPIT_LOG`. It drops the editors
 `VISUAL` and `EDITOR`, and the switches `COCKPIT_READONLY`, `COCKPIT_PANEL_NOTE`,
-`COCKPIT_REVIEW_BASE`, `COCKPIT_PROC_DIR`, `COCKPIT_POLL_KEY`,
-`REVDIFF_CONFIG`, `REVDIFF_EXCLUDE`, `CLAUDE_CODE_SESSION_KIND`,
+`COCKPIT_REVIEW_BASE`, `COCKPIT_PROC_DIR`, `COCKPIT_MANAGED_DIR`,
+`COCKPIT_POLL_KEY`, `REVDIFF_CONFIG`, `REVDIFF_EXCLUDE`, `CLAUDE_CODE_SESSION_KIND`,
 `CLAUDE_JOB_DIR` and `COCKPIT_ACTION`. It drops the programs `COCKPIT_TMUX` and
 `COCKPIT_CLAUDE`. A block that needs one sets it itself.
 
