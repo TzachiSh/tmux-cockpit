@@ -23210,8 +23210,9 @@ elif need_tmux "an exit mid-scan"; then :; else
 # (gitsafe's tree_stat makes it first, and adds only when the repo has an untracked file, so
 # the repo has one). Each exit then finds that scan in flight. Every run gets
 # a TMPDIR of its own, where the folder would be left. A run whose scan never reached the add
-# proves nothing: --json is tried up to 3 times for one that did. Only a pid whose comm reads
-# sleep, or cockpit-tui for the boards, is signalled.
+# proves nothing: --json is tried up to 3 times for one that did. Only a board is signalled,
+# once its comm reads cockpit-tui. The stand-in's sleep ends with its reader, and the block
+# waits for it with no signal (#2456).
 GX="cockpit-gx-$$"; SOCKS="$SOCKS $GX"; GXD=$(cd "$(mktmpd)" && pwd -P); GXGIT=$(command -v git)
 mkdir -p "$GXD/bin" "$GXD/repo"
 git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo" add f &&
