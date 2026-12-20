@@ -310,18 +310,25 @@ pub fn graph(dir: &str, b: &Branch) -> Result<String, String> {
 
 /// Git's own rule for a new branch name. `--branch` prints the name when it is
 /// valid and nothing when it is not; it also expands `@{-1}`, so an echo that
-/// differs from the input is refused too. A bad name makes git die, exit 128: any exit but 0 is
-/// an invalid name, so a git that dies with a code for another reason reads as one too. A git
-/// that did not exit by itself is said (#2582).
+/// differs from the input is refused too. A bad name makes git die with
+/// `die("'%s' is not a valid branch name", arg)` (builtin/check-ref-format.c, the same in git
+/// v2.25.0 and v2.53.0), untranslated, so exit 128 with that line is an invalid name. Any other
+/// failure is said in [`said_why`]'s words (#2582).
 pub fn valid_name(dir: &str, name: &str) -> Result<bool, String> {
     if name.is_empty() {
         return Ok(false);
     }
     match said(dir, &["check-ref-format", "--branch", name]) {
         Ok(out) => Ok(out.trim_end_matches('\n') == name),
-        Err((Some(_), _)) => Ok(false),
-        Err((None, why)) => Err(why),
+        Err((Some(128), err)) if bad_name(&err, name) => Ok(false),
+        Err((code, err)) => Err(said_why(code, &err)),
     }
+}
+
+/// Whether git's stderr holds its die line for `name` as a bad branch name, at the start of a
+/// line. Matched as a whole, since a bad name may itself hold a newline.
+fn bad_name(err: &str, name: &str) -> bool {
+    format!("\n{err}").contains(&format!("\nfatal: '{name}' is not a valid branch name\n"))
 }
 
 #[cfg(test)]

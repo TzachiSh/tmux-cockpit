@@ -26,7 +26,6 @@ const SUMMARY_READ: u64 = 202;
 /// The calling pane's id and session in one display-message: a pane that is not there
 /// answers with no id, or with another one.
 const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
-/// The read of a folder's branch: a detached HEAD exits 1 and says nothing.
 /// What who prints in place of a branch. A ref name holds no space (git check-ref-format), so
 /// no branch reads as one of these.
 const DETACHED: &str = "(no branch)";
