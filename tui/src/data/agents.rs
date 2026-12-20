@@ -199,6 +199,19 @@ pub fn start_of(root: &Path, pid: &str) -> Option<String> {
     stat_field(&s, 19).filter(|t| all_digits(t)).map(String::from)
 }
 
+/// #2290: process `pid` under `root` as `@cockpit_claude_pid` and the account mod's loaded mark
+/// name it: [`mark_of`] its pid and its start time ([`start_of`]), so a later process the kernel
+/// hands the same pid is another. `None` as [`start_of`].
+pub fn proc_mark(root: &Path, pid: &str) -> Option<String> {
+    Some(mark_of(pid, &start_of(root, pid)?))
+}
+
+/// The one shape that names a process, `pid:start`: the cache's keys on disk, which [`split_key`]
+/// reads back, and [`proc_mark`]'s mark (#2290).
+fn mark_of(pid: &str, start: &str) -> String {
+    format!("{pid}:{start}")
+}
+
 /// Word `n` of a `/proc/<pid>/stat` line counted from field 3, the first after the comm in
 /// field 2, which may hold spaces and parens, so the count starts at the last `)`: 0 the
 /// state, 1 the parent pid, 5 the terminal's foreground process group, 19 the start time.
@@ -380,16 +393,12 @@ impl State {
             .filter_map(|(k, p)| {
                 let e = &p.entry;
                 Some((
-                    format!("{k}:{}", p.start.as_ref()?),
+                    mark_of(k, p.start.as_ref()?),
                     json!({"session": e.session, "cwd": e.cwd, "kind": e.kind}),
                 ))
             })
             .collect();
-        let none: Vec<String> = self
-            .neg
-            .iter()
-            .filter_map(|(k, (s, _))| Some(format!("{k}:{}", s.as_ref()?)))
-            .collect();
+        let none: Vec<String> = self.neg.iter().filter_map(|(k, (s, _))| Some(mark_of(k, s.as_ref()?))).collect();
         json!({"v": 1, "at": epoch(), "by_pid": by_pid, "none": none})
     }
 }
