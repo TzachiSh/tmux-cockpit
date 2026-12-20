@@ -77,7 +77,11 @@ running when the picker exits dies with it. The reason is logged in `tmux-cockpi
 under the state folder, or in the file `COCKPIT_LOG` names, as `accounts pick: <name>: login
 unknown: <reason>`. The reason is, for example, `<claude> auth status gave no answer in 10s`
 for a check that ran out of time, or `the check ended with no answer` when a check ended
-without answering.
+without answering. Each check reads Anthropic profiles from `tmux-cockpit/anthropic-none` under
+the state folder, made 0700 when missing and kept empty, so an active profile in
+`~/.config/anthropic` or `ANTHROPIC_CONFIG_DIR` does not count as a folder's login (#2541). When
+that folder cannot be made, is not a private folder or holds anything, every row says
+`login unknown` with that reason, and no check runs.
 On a narrow client the bars shrink, then go, then the reset times go
 too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
 board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
@@ -92,8 +96,9 @@ and opens no picker. The key is bound with one account or none too.
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
-logged in, with `CLAUDE_CONFIG_DIR` set to it and no API key, token, cloud provider or Console
-profile from your environment. It says `checking the login with claude auth status (up to 30 s;
+logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
+profile from your environment, and Anthropic profiles read from the same empty
+`tmux-cockpit/anthropic-none` as the picker's checks (#2541). It says `checking the login with claude auth status (up to 30 s;
 Ctrl-C cancels)` while it waits. If the login did not finish, or you press Ctrl-C while the window
 waits for that answer, the window removes the folder it made and says so. When claude gives no
 answer, as when it crashes, the window says what happened and leaves the folder. At the Enter

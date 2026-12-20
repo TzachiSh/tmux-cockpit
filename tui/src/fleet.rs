@@ -369,6 +369,8 @@ fn picker() -> i32 {
         return 2;
     }
     let claude = crate::panel::request::claude_path();
+    // #2541: one folder for every check; a refusal is each row's no answer
+    let none = accounts::no_profile_dir(&root);
     let dirs: Vec<Result<Option<std::path::PathBuf>, String>> = listed
         .iter()
         .map(|(name, _)| account_run(&listed, name).map(|(_, set)| set.map(std::path::PathBuf::from)))
@@ -376,13 +378,13 @@ fn picker() -> i32 {
     let ask = move || {
         let (tx, answers) = std::sync::mpsc::channel();
         for (i, set) in dirs.into_iter().enumerate() {
-            let (tx, claude) = (tx.clone(), claude.clone());
+            let (tx, claude, none) = (tx.clone(), claude.clone(), none.clone());
             std::thread::spawn(move || {
-                let status = |set: Option<std::path::PathBuf>| accounts::auth_status(set.as_deref(), &claude);
-                let _ = tx.send((
-                    i,
-                    set.and_then(|set| accounts::auth_said(status(set), accounts::PICK_WAIT, || true)),
-                ));
+                let said = set.and_then(|set| {
+                    let status = accounts::auth_status(set.as_deref(), &claude, &none?);
+                    accounts::auth_said(status, accounts::PICK_WAIT, || true)
+                });
+                let _ = tx.send((i, said));
             });
         }
         answers
@@ -1012,7 +1014,12 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
         return true;
     };
     let d = std::path::Path::new(dir);
-    let status = accounts::auth_status(Some(d), &crate::panel::request::claude_path());
+    let var = |k: &str| std::env::var(k).ok();
+    // #2541: a state folder, and in it the empty folder the check reads profiles from, or the
+    // reason there is none, which is the check's no answer
+    let status = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())
+        .and_then(|root| accounts::no_profile_dir(&root))
+        .map(|none| accounts::auth_status(Some(d), &crate::panel::request::claude_path(), &none));
     let stopped = || CTRL_C_AFTER_LOGIN.load(std::sync::atomic::Ordering::SeqCst);
     let made_here = || mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m));
     let removed = |why: &str| match std::fs::remove_dir_all(d) {
@@ -1023,7 +1030,7 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
         "checking the login with claude auth status (up to {} s; Ctrl-C cancels)",
         accounts::STATUS_WAIT.as_secs()
     ));
-    match accounts::auth_said(status, accounts::STATUS_WAIT, || !stopped()) {
+    match status.and_then(|s| accounts::auth_said(s, accounts::STATUS_WAIT, || !stopped())) {
         Ok(true) => {}
         Ok(false) if made_here() => {
             removed("the login did not finish");

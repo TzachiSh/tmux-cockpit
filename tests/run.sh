@@ -25695,6 +25695,7 @@ cp "$DIR/examples/claude-hooks.json" "$akd/one/.claude/settings.json"
 (umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ]; then' \
+    '    printf "%s|%s\n" "${CLAUDE_CONFIG_DIR-unset}" "${ANTHROPIC_CONFIG_DIR-unset}" >> "$AKOUT.acd"' \
     '    printf "%s\n" "${CLAUDE_CONFIG_DIR-unset}" >> "$AKOUT.auth"' \
     '    v=$(env | sed -nE "s/^(AKVARS|$AKVARS)=.*/ \1/p" | LC_ALL=C sort | tr -d "\n")' \
     '    printf "%s:%s\n" "${CLAUDE_CONFIG_DIR-unset}" "$v" >> "$AKOUT.senv"' \
@@ -25724,6 +25725,12 @@ AKVARS="$AKVARS|ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID"
 for akv in ${AKVARS//|/ }; do
     "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
 done
+# #2541: an Anthropic configuration folder in tmux's environment that names an active profile, a
+# made-up one. Each login check reads profiles from the state folder's empty anthropic-none instead.
+mkdir -p "$akd/profile"
+printf '%s\n' made-up > "$akd/profile/active_config"
+"$TMUX_REAL" -L "$AK" set-environment -g ANTHROPIC_CONFIG_DIR "$akd/profile" >/dev/null 2>&1
+aknone="$akd/state/tmux-cockpit/anthropic-none"
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
@@ -25762,6 +25769,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "the picker asks main with no CLAUDE_CONFIG_DIR, each folder under its own (#1846)" \
         "$akh/.claude-2 $akh/.claude-3 $akh/.claude-5 $akh/.claude-6 unset" \
         "$(LC_ALL=C sort "$akd/out.auth" 2>/dev/null | paste -sd' ')"
+    is "each picker check reads profiles from the state folder's empty anthropic-none (#2541)" \
+        "$akh/.claude-2|$aknone $akh/.claude-3|$aknone $akh/.claude-5|$aknone $akh/.claude-6|$aknone unset|$aknone|700|0" \
+        "$(LC_ALL=C sort "$akd/out.acd" 2>/dev/null | paste -sd' ')|$(stat -c %a "$aknone" 2>&1)|$(ls -A "$aknone" 2>&1 | wc -l)"
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
     is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
@@ -25818,6 +25828,36 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     until_out shut akshut
     "$TMUX_REAL" -L "$AK" set-environment -g XDG_STATE_HOME "$akd/state" >/dev/null 2>&1
+    # #2541: akrefused <log> <why> opens the picker with COCKPIT_LOG set to <log>, waits for its
+    # five rows' lines, and prints them sorted, then how many checks ran meanwhile. Each row's line
+    # wants <why>, and no check runs.
+    akrefused() {
+        local n0 n1
+        n0=$(wc -l < "$akd/out.acd")
+        "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_LOG "$1" >/dev/null 2>&1
+        "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+        until_out 5 grep -c 'login unknown' "$1"
+        "$TMUX_REAL" -L "$AKO" send-keys -t o q
+        until_out shut akshut
+        "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
+        n1=$(wc -l < "$akd/out.acd")
+        printf '%s|%s' "$(aklog "$1" | LC_ALL=C sort | paste -sd'#')" "$((n1 - n0))"
+    }
+    akwant() {
+        local a
+        for a in 2 3 5 6 main; do printf 'accounts pick: %s: login unknown: %s\n' "$a" "$1"; done |
+            paste -sd'#'
+    }
+    : > "$aknone/planted"
+    is "an anthropic-none that holds a file is each row's no answer, and no check runs (#2541)" \
+        "$(akwant "$aknone is not empty, so an Anthropic profile could be read from it")|0" \
+        "$(akrefused "$akd/rn.log")"
+    rm -f "$aknone/planted"
+    rmdir "$aknone" && : > "$aknone"
+    is "a file in anthropic-none's place is each row's no answer, and no check runs (#2541)" \
+        "$(akwant "$aknone is not a private folder: it is not a folder: remove it or pick another path")|0" \
+        "$(akrefused "$akd/ra3.log")"
+    rm -f "$aknone"
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
@@ -25855,6 +25895,8 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     akgotf='ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID'
     is "the login and its auth status run without the federation pair (#1817)" \
         "login:AKVARS status:AKVARS" "$(akgot "$akgotf")"
+    is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
+        "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line

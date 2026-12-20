@@ -93,7 +93,8 @@ pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
 /// (<https://code.claude.com/docs/en/authentication>,
 /// <https://code.claude.com/docs/en/env-vars>). The authentication page ranks that pair, both set,
 /// above a `/login`, as it does the profile, so each half is here. [`auth_status`] runs with none
-/// of them, so its answer is the folder's own. Each claude [`run_under`] starts runs with none of
+/// of them, and with an empty Anthropic configuration folder ([`no_profile_dir`], #2541), so its
+/// answer is the folder's own. Each claude [`run_under`] starts runs with none of
 /// them too (#1958), as one set in tmux's environment would outrank the folder's login while the
 /// tile names the folder's account.
 const LOGIN_ENV: [&str; 13] = [
@@ -131,8 +132,10 @@ pub(crate) const PICK_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// #1815, #1846: `claude auth status` for the folder `dir`, the documented login check
 /// (<https://code.claude.com/docs/en/cli-reference>): `claude` the program the login window
 /// runs, with `CLAUDE_CONFIG_DIR` set to `dir`, or removed for `None`, Claude Code's default
-/// `~/.claude`, as that account's claude runs, and none of [`LOGIN_ENV`].
-pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Command {
+/// `~/.claude`, as that account's claude runs, and none of [`LOGIN_ENV`]. #2541:
+/// `ANTHROPIC_CONFIG_DIR` is set to `none`, the empty folder of [`no_profile_dir`], so no
+/// Anthropic profile answers for a folder with no login of its own.
+pub(crate) fn auth_status(dir: Option<&Path>, claude: &str, none: &Path) -> std::process::Command {
     let mut c = std::process::Command::new(claude);
     c.args(["auth", "status"]);
     match dir {
@@ -142,7 +145,29 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Com
     for v in LOGIN_ENV {
         c.env_remove(v);
     }
+    c.env("ANTHROPIC_CONFIG_DIR", none);
     c
+}
+
+/// #2541: the name of [`no_profile_dir`]'s folder in the state folder's `tmux-cockpit/`.
+const NO_PROFILE: &str = "anthropic-none";
+
+/// #2541: the folder the login checks ([`auth_status`]) read Anthropic profiles from,
+/// [`NO_PROFILE`] under `root`, the state folder's `tmux-cockpit/`. Claude Code reads the
+/// active profile from `ANTHROPIC_CONFIG_DIR`, or by default from `~/.config/anthropic`
+/// (<https://code.claude.com/docs/en/authentication>), and an active profile there answers
+/// `auth status` as logged in for a folder that has no login of its own. The folder is made
+/// private when missing ([`own_leaf`](crate::store::own_leaf)). One that cannot be made, is not
+/// private, cannot be read or holds anything is the error, and no check runs.
+pub(crate) fn no_profile_dir(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join(NO_PROFILE);
+    crate::store::own_leaf(&dir, crate::store::euid())?;
+    let shown = crate::store::shown(&dir);
+    let mut held = std::fs::read_dir(&dir).map_err(|e| format!("cannot read {shown}: {e}"))?;
+    if held.next().is_some() {
+        return Err(format!("{shown} is not empty, so an Anthropic profile could be read from it"));
+    }
+    Ok(dir)
 }
 
 /// #1815: what [`auth_status`]'s command `c` says, as the docs give it: exit 0 is logged in,
@@ -836,13 +861,14 @@ mod tests {
 
     /// #1815: the login check is `claude auth status`, the program given, under the folder, with
     /// no login the caller's environment holds: each of those variables is removed. #1846: for
-    /// Claude Code's default, `None`, `CLAUDE_CONFIG_DIR` is removed too.
+    /// Claude Code's default, `None`, `CLAUDE_CONFIG_DIR` is removed too. #2541: profiles are read
+    /// from the empty folder it is handed.
     #[test]
     fn claude_auth_status_runs_under_the_folder_with_no_login_from_the_env() {
-        let main = auth_status(None, "claude");
+        let main = auth_status(None, "claude", Path::new("/s/anthropic-none"));
         let cfg = main.get_envs().find(|(k, _)| *k == "CLAUDE_CONFIG_DIR").map(|(_, v)| v);
         assert_eq!(cfg, Some(None), "removed for Claude Code's default");
-        let c = auth_status(Some(Path::new("/h/.claude-4")), "/o p/claude");
+        let c = auth_status(Some(Path::new("/h/.claude-4")), "/o p/claude", Path::new("/s/anthropic-none"));
         assert_eq!(c.get_program(), "/o p/claude");
         assert_eq!(c.get_args().collect::<Vec<_>>(), ["auth", "status"]);
         let mut envs: Vec<(String, Option<String>)> = c
@@ -856,6 +882,7 @@ mod tests {
             [
                 gone("ANTHROPIC_API_KEY"),
                 gone("ANTHROPIC_AUTH_TOKEN"),
+                ("ANTHROPIC_CONFIG_DIR".to_string(), Some("/s/anthropic-none".to_string())),
                 gone("ANTHROPIC_FEDERATION_RULE_ID"),
                 gone("ANTHROPIC_ORGANIZATION_ID"),
                 gone("ANTHROPIC_PROFILE"),
@@ -870,6 +897,29 @@ mod tests {
                 ("CLAUDE_CONFIG_DIR".to_string(), Some("/h/.claude-4".to_string())),
             ]
         );
+    }
+
+    /// #2541: the checks' profile folder is made 0700 and empty under the root it is handed. One
+    /// that holds a file, or a file in its place, is the error, and the file stays.
+    #[test]
+    fn the_profile_folder_is_made_private_and_must_be_empty() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = home("noprofile");
+        let root = h.0.join("tmux-cockpit");
+        let dir = no_profile_dir(&root).unwrap();
+        assert_eq!(dir, root.join("anthropic-none"));
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o7777;
+        assert_eq!((mode, std::fs::read_dir(&dir).unwrap().count()), (0o700, 0));
+        assert_eq!(no_profile_dir(&root), Ok(dir.clone()), "found again, as it is");
+        std::fs::write(dir.join("active_config"), "x").unwrap();
+        let shown = crate::store::shown(&dir);
+        let full = format!("{shown} is not empty, so an Anthropic profile could be read from it");
+        assert_eq!(no_profile_dir(&root), Err(full));
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        let file = format!("{shown} is not a private folder: it is not a folder: remove it or pick another path");
+        assert_eq!(no_profile_dir(&root), Err(file));
+        assert!(std::fs::metadata(&dir).unwrap().is_file());
     }
 
     /// `sh -c <script>`, a stand-in for `claude auth status`.
