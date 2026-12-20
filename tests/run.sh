@@ -158,6 +158,12 @@ cat > "$SHIM/tmux" <<SHIMEOF
 exec "$TMUX_REAL" -L "$SUITE_SOCK" "\$@"
 SHIMEOF
 chmod +x "$SHIM/tmux"
+# The global flags a script puts before tmux's command word: -u (tm's names, cockpit-tui's argv)
+# and -N (a read that starts no server, #2615). A stub tmux that dispatches on its command, or
+# logs it, sources this file first, so a -N list-keys is the read it is. The stubs name it
+# through TMUX_STUB_FLAGS, so a stub written with its heredoc quoted reads it too.
+TMUX_STUB_FLAGS="$SHIM/tmux-flags.sh"; export TMUX_STUB_FLAGS
+printf '%s\n' 'while :; do case ${1-} in -u|-N) shift ;; *) break ;; esac; done' > "$TMUX_STUB_FLAGS"
 # The race of #573, made certain: a new-session that follows kill-server on the
 # same server can reach the dying one and fail "server exited unexpectedly". So
 # "$TMUX_REAL" refuses the first new-session after each kill-server on a server,
@@ -5909,7 +5915,7 @@ is "tm -r with no server starts it from /, and a later window starts in its -c f
 TMF=$(mktmpd)
 cat > "$TMF/tmux" <<'FAKETMUX'
 #!/bin/sh
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TMF_LOG"
 case "$1" in
   list-sessions)   echo '$4 target' ;;   # the session already exists, so go() skips creation
@@ -6528,7 +6534,7 @@ TMS=$(mktmpd)
 for c in readlink bash grep sleep; do ln -s "$(command -v $c)" "$TMS/$c"; done
 cat > "$TMS/tmux" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 case "$1" in
   list-sessions) printf 'alpha\nbeta\n' ;;
   kill-session)  printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
@@ -6551,7 +6557,7 @@ is "and it killed nothing" "" "$(cat "$TMS/log")"
 # could not be created at all -- new-session -s -x is a usage error.
 cat > "$TMS/tmux" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 case "$1" in
   list-sessions)   exit 0 ;;
   has-session)     exit 1 ;;
@@ -6599,7 +6605,7 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
   show-option)    case $* in
@@ -9867,6 +9873,83 @@ fi
 "$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
 unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
 unset PRED PREL PREO pre_line pre_want
+fi
+
+echo "== a load whose server is killed partway starts no server on its socket (#2615) =="
+# A cockpit.tmux load runs on after its server is gone, and tmux never unlinks a socket. owned's
+# list-keys (cockpit.tmux) and cockpit_noted_key's (scripts/lib/fmt.sh) carry CMD_STARTSERVER:
+# with no server each started one on the old socket, which exited with no session and left the
+# file behind. Both run as tmux -N list-keys, which starts none. Each row kills the server just
+# before one of them: a tmux first on the server's PATH holds that call until the row has run
+# kill-server and removed the socket file, as kill_sock does, then runs it. The run-shell job
+# ignores TERM, which tmux sends to the job's shell as the server exits, so the load runs on past
+# the kill whatever that shell does with it. The owned row has a moved record (@cockpit_jump_bound
+# F12), so the load asks owned, and a board that names no save; the noted row has no record and
+# a board whose layout pinned names a save, so the load's hint line asks cockpit_noted_key.
+if need_tmux "a load whose server is killed partway"; then :
+elif ! ( . "$DIR/scripts/lib/vnum.sh"
+         v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
+    skip_ "a load whose server is killed partway (tmux below 3.8: the plugin loads nothing there)"
+elif [ ! -r /proc/net/unix ]; then
+    skip_ "a load whose server is killed partway (no /proc/net/unix to read a listener from)"
+else
+KLD=$(mktmpd); KL="cockpit-kl-$$"; SOCKS="$SOCKS $KL"
+mkdir "$KLD/b"
+# A cockpit-tui on the scripts' hook ABI whose layout pinned names a save in the noted row alone.
+{ printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
+  cat <<'STUB'
+  layout)
+    [ "$2" = pinned ] || exit 9
+    [ "$(cat "${0%/*}/mode")" != noted ] ||
+      printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+esac
+exit 0
+STUB
+} > "$KLD/ct"
+chmod +x "$KLD/ct"
+# The tmux that holds the row's list-keys: the first one whose words hold its format, owned's
+# ",noted," or cockpit_noted_key's key_string, waits up to 30 s for "go", once.
+{ printf '#!/bin/sh\n_KD=%s _KR=%s\n' "$(tq "$KLD")" "$(tq "$TMUX_BIN")"
+  cat <<'KLEOF'
+case $(cat "$_KD/mode" 2>/dev/null):$* in
+    owned:*list-keys*,noted,*|noted:*list-keys*key_string*)
+        if mkdir "$_KD/at" 2>/dev/null; then
+            i=0
+            until [ -e "$_KD/go" ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i + 1)); done
+        fi ;;
+esac
+exec "$_KR" "$@"
+KLEOF
+} > "$KLD/b/tmux"
+chmod +x "$KLD/b/tmux"
+kl_listen() { grep -c -- "/$KL\$" /proc/net/unix; }
+kl_load() {                   # <owned|noted>: reached|<socket file>|<listeners> after the load
+    local i
+    rm -rf -- "$KLD/at" "$KLD/go" "$KLD/done"
+    printf '%s' "$1" > "$KLD/mode"
+    PATH="$KLD/b:$PATH" COCKPIT_TUI_BIN="$KLD/ct" \
+        fresh_server -L "$KL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$KLD" 'exec sleep 300' ||
+        return 1
+    [ "$1" = noted ] || "$TMUX_REAL" -L "$KL" set-option -g @cockpit_jump_bound F12
+    "$TMUX_REAL" -L "$KL" run-shell -b \
+        "trap '' TERM; $(tq "$DIR/cockpit.tmux"); : > $(tq "$KLD/done")" >/dev/null 2>&1
+    for ((i = 0; i < 300; i++)); do [ -d "$KLD/at" ] && break; sleep 0.1; done
+    "$TMUX_REAL" -L "$KL" kill-server >/dev/null 2>&1
+    rm -f "$SOCKDIR/$KL"
+    : > "$KLD/go"
+    for ((i = 0; i < 300; i++)); do [ -e "$KLD/done" ] && break; sleep 0.1; done
+    until_out 0 kl_listen
+    printf '%s|%s|%s' "$([ -d "$KLD/at" ] && echo reached || echo 'not reached')" \
+        "$([ -e "$SOCKDIR/$KL" ] && echo 'socket file' || echo 'no socket file')" "$(kl_listen)"
+}
+is "a load killed at owned's list-keys leaves no socket file and no server" \
+   "reached|no socket file|0" "$(kl_load owned)"
+is "a load killed at cockpit_noted_key's list-keys leaves no socket file and no server" \
+   "reached|no socket file|0" "$(kl_load noted)"
+"$TMUX_REAL" -L "$KL" kill-server >/dev/null 2>&1
+unset -f kl_listen kl_load
+unset KLD KL
 fi
 
 echo "== a load names the Claude Code hooks cockpit lacks, after every other hint (#1740) =="
@@ -13679,7 +13762,7 @@ echo "== tm: a name tmux cannot target, and the popup's own client =="
 TF=$(mktmpd)
 cat > "$TF/tmux" <<'STUB'
 #!/bin/sh
-[ "$1" != -u ] || shift
+. "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TF_LOG"
 case "$1" in
   list-sessions)   printf '%s\n' '$7 $5x' '$8 plain' ;;
@@ -17530,7 +17613,7 @@ os_site() {                   # <site> <full|cwd> -> "<kept|gone>|<status or cur
     local s=$1 w=$2 o r
     o=$(mktmpd); mkdir -p "$o/bin" "$o/cwd" "$o/full" "$o/state"; echo keep > "$o/full/canary"
     printf '#!/bin/sh\nprintf "%%s\\n" %s\n' "$(tq "$o/$w")" > "$o/bin/mktemp"
-    { printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase $1 in list-sessions) echo a ;;\n'
+    { printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase $1 in list-sessions) echo a ;;\n'
       printf '    display-message) for a; do l=$a; done; printf "%%s\\n" "$l" >> %s ;;\n' \
           "$(tq "$o/said")"
       printf 'esac\nexit 0\n'; } > "$o/bin/tmux"
@@ -23586,6 +23669,34 @@ is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1;" "$(
 is "and the board ran once" "board;" "$(bruns)"
 is "@cockpit_board_return off: panel too" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 is "and the board ran once again" "board;" "$(bruns)"
+# #2583: with the option off a ✕ note is still shown: the board comes back once with it, as it is
+# the only place a refusal is said. A plain note (the panel's above), a ✓ note (switch, below)
+# and no note (review) stay one-way.
+wact 'resume %1' >/dev/null
+case "$(bruns)" in
+    "board;board --select %1 --note "*"/note;✕ cockpit: the pane is gone, nothing resumed;")
+        ok "#2583: @cockpit_board_return off: a refused resume comes back once with its ✕ note" ;;
+    *) bad "#2583: @cockpit_board_return off: a refused resume comes back once with its ✕ note" \
+           "board;board --select %1 --note .../note;✕ cockpit: the pane is gone, nothing resumed;" \
+           "$(bruns)" ;;
+esac
+bwj=$(wact 'jump %9' -)
+case "$bwj|$(bruns)" in
+    "|board;board --select %9 --note "*"/note;✕ cockpit: no jump: the board was opened with no client; open it again;")
+        ok "#2583: and with no client a refused jump comes back too" ;;
+    *) bad "#2583: and with no client a refused jump comes back too" \
+           "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
+esac
+# A switch the stand-in binary answers with no line moved the pane: its note is "✓ cockpit: ".
+wact 'switch %1' >/dev/null
+case "$(bruns)" in
+    *"--select"*) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "the board ran once, then the switch" "$(bruns)" ;;
+    "board;"*"accounts switch %1;")
+        ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
+    *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "board;...accounts switch %1;" "$(bruns)" ;;
+esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -24838,6 +24949,7 @@ cp -r "$DIR/scripts/lib" "$PND/p/scripts/"
 # `display -p` answers what the pane runs now, from a file the case sets.
 cat > "$PND/rec/tmux" <<PNREC
 #!/bin/sh
+. "\$TMUX_STUB_FLAGS"
 [ "\$1" = display ] && { cat "$PND/now"; exit 0; }
 # pane_workdir's read (#2247) is not an action: the pane's row, its id, no @cockpit_dir and the
 # block's folder as its cwd, unrecorded
@@ -34613,7 +34725,7 @@ HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
-printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
+printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
 { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
   printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
@@ -34656,7 +34768,7 @@ echo "== a stale cockpit-tui: tm and tmux-branch name the fix, not 'exited 2' (#
 # A binary built before a screen existed prints "unknown screen <name>" and exits 2.
 # The stub prints that line; the wrappers must say the binary is old and what to run.
 SD=$(mktmpd)
-printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in list-sessions) echo alpha ;; display-message) printf "%%s\\n" "$*" >> "$SD_LOG" ;; esac\nexit 0\n' > "$SD/tmux"
+printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase "$1" in list-sessions) echo alpha ;; display-message) printf "%%s\\n" "$*" >> "$SD_LOG" ;; esac\nexit 0\n' > "$SD/tmux"
 chmod +x "$SD/tmux"
 git -C "$SD" init -q . >/dev/null 2>&1
 sd_has() { case $3 in *"$2"*) ok "$1" ;; *) bad "$1" "contains [$2]" "$3" ;; esac; }
