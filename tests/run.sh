@@ -7657,7 +7657,7 @@ fi
 # beside the sub-* verbs, where the top's is still fresh. #2255 took agent-poll's with the script.
 # #2112 dropped the sweep's own site in agent-state, as its arm moved up with recount's, and
 # notify's, as its routing to cockpit-tui's hook reads lib/hook.sh from the top's site, which no
-# arm before it changes.
+# arm before it changes. #2247 added tmux-move.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
@@ -7673,6 +7673,7 @@ scripts/review-gate:1
 scripts/tm:2
 scripts/tmux-branch:1
 scripts/tmux-jump:1
+scripts/tmux-move:1
 scripts/tmux-open-path:2
 scripts/tmux-rename:1
 scripts/tmux-review:1
@@ -7680,7 +7681,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 25 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -13223,6 +13224,12 @@ mv_until() {                  # <pattern> against the client's session:window
     done
     return 1
 }
+# The client's queue has run dry: a key's command waits behind the list before it in that
+# queue, so the menu opens only once the list is through, its run-shell and what follows it.
+mv_sync() {
+    mv_open "$OP"
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" Escape
+}
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" C-b M
 # The menu's own title, as mv_open waits for: a bare "agents" is on screen before the menu
 # whenever the status line shows a branch named *agents* (fix/608-agents-dir-leak did).
@@ -13260,6 +13267,10 @@ case "$("$TMUX_REAL" -L "$MV" list-sessions -F '#{session_name}' 2>/dev/null | t
          "$("$TMUX_REAL" -L "$MV" list-sessions -F '#{session_name}' | tr '\n' ' ')" ;;
 esac
 # the last window out: work now holds only keeper; move it into a NEW session
+# #2247: keeper's work folder is set apart from its cwd, MVD. pane_workdir gives @cockpit_dir
+# for a shell pane, which the suite's board answers none for, and the new session starts there.
+MVW=$(mktmpd)
+"$TMUX_REAL" -L "$MV" set-option -p -t work:keeper @cockpit_dir "$MVW" >/dev/null 2>&1
 "$TMUX_REAL" -L "$MV" switch-client -t work: >/dev/null 2>&1
 mv_until 'work:*'
 mv_open "$OP"
@@ -13270,8 +13281,8 @@ if mv_until 'solo:keeper'; then ok "the last window out lands in the new session
 else
     bad "the last window out lands in the new session, client attached" "solo:keeper" "$(mv_client)"
 fi
-is "the new session starts in the moved pane's directory, not the old session's (#45)" "$MVD" \
-   "$("$TMUX_REAL" -L "$MV" display-message -p -t solo: '#{session_path}' 2>/dev/null)"
+is "#2247: a new session starts in the moved pane's work folder, not its cwd (#45)" \
+   "$MVW" "$("$TMUX_REAL" -L "$MV" display-message -p -t solo: '#{session_path}' 2>/dev/null)"
 is "the new session holds only the moved window (no placeholder shell)" "keeper:1" \
    "$("$TMUX_REAL" -L "$MV" list-windows -t solo -F '#{window_name}:#{window_panes}' 2>/dev/null |
        tr '\n' ' ' | sed 's/ $//')"
@@ -13285,10 +13296,12 @@ mv_open "$OP"
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
 until_cap "$MVO" "$OP" '*new session:*'
 # @cockpit_move_dst is the first command the prompt runs, and the create is the
-# rest of the same list: once a later query sees the new value, that list is
-# through the queue. The value here is the typed name, "agents".
+# rest of the same list, after tmux-move's run-shell: once a later query sees the
+# new value and mv_sync's menu has opened, that list is through the queue. The
+# value here is the typed name, "agents".
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" agents Enter
 until_out agents "$TMUX_REAL" -L "$MV" show-option -gqv @cockpit_move_dst
+mv_sync
 is "a taken name creates and moves nothing" "solo:keeper" "$(mv_client)"
 mv_open "$OP"
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
@@ -13326,6 +13339,36 @@ for hn in 'x:y' 'p"q' '#(touch pwned)'; do
 done
 [ -e "$DIR/pwned" ] && { bad "and #( in the name never runs" "no file" "pwned created"
     rm -f "$DIR/pwned"; } || ok "and #( in the name never runs"
+# #2247: a pick with no folder makes no session and moves nothing, and the client says why.
+# Each case puts a folder in @cockpit_move_cwd first, as an earlier move leaves one: the key
+# unsets it, so it never starts the session.
+mv_nosession() {              # <name> <the client's line> <row>
+    local before said has
+    before=$(mv_client)
+    "$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cwd "$MVD" >/dev/null 2>&1
+    mv_open "$OP"
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
+    until_cap "$MVO" "$OP" '*new session:*'
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" "$1" Enter
+    if until_cap "$MVO" "$OP" "*$2*"; then said=said
+    else said=$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$OP" | tail -1); fi
+    mv_sync
+    if "$TMUX_REAL" -L "$MV" has-session -t "=$1" 2>/dev/null; then has=$1; else has=none; fi
+    is "$3" "none|$before|said" "$has|$(mv_client)|$said"
+}
+# A board tui_state refuses: pane_workdir's status 3, said in tm's words.
+"$TMUX_REAL" -L "$MV" set-environment -g COCKPIT_TUI_BIN "$MVD/none" >/dev/null 2>&1
+mv_nosession nb "could not create session 'nb'" \
+    "#2247: with a refused board new session... makes no session, moves nothing and says why"
+"$TMUX_REAL" -L "$MV" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" >/dev/null 2>&1
+# A scripts copy without lib/workdir.sh: said through load_fault.
+MVL=$(mktmpd); cp -R "$DIR/scripts" "$MVL/" && rm "$MVL/scripts/lib/workdir.sh"
+mvc=$("$TMUX_REAL" -L "$MV" show-option -gqv @cockpit_move_cmd)
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cmd "$(tq "$MVL/scripts/tmux-move")" \
+    >/dev/null 2>&1
+mv_nosession nc "tmux-move could not load scripts/lib/workdir.sh" \
+    "#2247: without lib/workdir.sh new session... makes no session, moves nothing and says so"
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cmd "$mvc" >/dev/null 2>&1
 "$TMUX_REAL" -L "$MVO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MV" kill-server >/dev/null 2>&1
 fi
