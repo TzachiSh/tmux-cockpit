@@ -214,25 +214,15 @@ pub(crate) fn api_key_helper(dir: &Path) -> Result<(), String> {
 fn helper_in(managed: &Path, dir: &Path) -> Result<(), String> {
     let mut files = vec![dir.join("settings.json"), managed.join("managed-settings.json")];
     let drop_in = managed.join("managed-settings.d");
-    match std::fs::read_dir(&drop_in) {
-        Ok(entries) => {
-            let mut more: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    let name = p.file_name().and_then(|n| n.to_str());
-                    name.is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
-                })
-                .collect();
-            more.sort();
-            files.extend(more);
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            let shown = crate::store::shown(&drop_in);
-            return Err(format!("cannot tell whether {shown} holds a file that sets apiKeyHelper: {e}"));
-        }
-    }
+    let listed = match std::fs::read_dir(&drop_in) {
+        Ok(entries) => drop_ins(entries.map(|e| e.map(|e| e.path()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    };
+    files.extend(listed.map_err(|e| {
+        let shown = crate::store::shown(&drop_in);
+        format!("cannot tell whether {shown} holds a file that sets apiKeyHelper: {e}")
+    })?);
     for file in files {
         let shown = crate::store::shown(&file);
         let cannot = |why: String| format!("cannot tell whether {shown} sets apiKeyHelper: {why}");
@@ -244,6 +234,21 @@ fn helper_in(managed: &Path, dir: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The `*.json` among `listed`, the entries of `managed-settings.d/`, in name order, hidden ones
+/// left out. An entry that could not be read is the error, as it could be one that sets the key.
+fn drop_ins(listed: impl Iterator<Item = std::io::Result<PathBuf>>) -> std::io::Result<Vec<PathBuf>> {
+    let mut json: Vec<PathBuf> = listed
+        .collect::<std::io::Result<Vec<PathBuf>>>()?
+        .into_iter()
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str());
+            name.is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
+        })
+        .collect();
+    json.sort();
+    Ok(json)
 }
 
 /// #1815: what [`auth_status`]'s command `c` says, as the docs give it: exit 0 is logged in,
@@ -656,7 +661,7 @@ impl Said {
 #[cfg(test)]
 mod tests {
     use super::{
-        DIR, Login, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, find, global_config, helper_in, login_in,
+        DIR, Login, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, drop_ins, find, global_config, helper_in, login_in,
         made_mark, made_number, next_folder, no_profile_dir, reading, run_under,
     };
 
@@ -1021,6 +1026,23 @@ mod tests {
             crate::store::shown(&drop_in)
         );
         assert!(got.as_ref().is_err_and(|e| e.starts_with(&want)), "{got:?}");
+    }
+
+    /// #2606: the drop-ins are the `*.json` entries in name order, hidden ones left out, and an
+    /// entry that fails to read is the error, as it could be one that sets the key.
+    #[test]
+    fn a_drop_in_entry_that_fails_to_read_is_the_error() {
+        let d = std::path::Path::new("/managed-settings.d");
+        let listed: [std::io::Result<std::path::PathBuf>; 4] = [
+            Ok(d.join("b.json")),
+            Ok(d.join(".h.json")),
+            Ok(d.join("a.json")),
+            Ok(d.join("c.txt")),
+        ];
+        assert_eq!(drop_ins(listed.into_iter()).unwrap(), [d.join("a.json"), d.join("b.json")]);
+        let broken = [Ok(d.join("a.json")), Err(std::io::Error::other("entry unread"))];
+        let got = drop_ins(broken.into_iter()).map_err(|e| e.to_string());
+        assert_eq!(got, Err("entry unread".to_string()));
     }
 
     /// #2541: the checks' profile folder is made 0700 and empty under the root it is handed. One
