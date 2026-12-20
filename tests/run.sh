@@ -7662,6 +7662,7 @@ scripts/cockpit-event:1
 scripts/cockpit-info:1
 scripts/cockpit-msg:1
 scripts/cockpit-panel:1
+scripts/key-popup:1
 scripts/review-gate:1
 scripts/tm:2
 scripts/tmux-branch:1
@@ -7673,7 +7674,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 23 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -23393,8 +23394,19 @@ PATH="$BD/s3:$PATH" "$TMUX_REAL" -L "$B3" -f /dev/null new-session -d -s t \
 "$TMUX_REAL" -L "$B3" set -g @cockpit_popup_height 44% >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" set -g @cockpit_tui_fetch on >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" run-shell "$(tq "$BD/p/cockpit.tmux")" >/dev/null 2>&1; bloaded "$B3"
-case "$(bkey "$B3" w)" in *'"44%"'*) ok "a set @cockpit_popup_height reaches the board too" ;;
-    *) bad "a set @cockpit_popup_height reaches the board too" "-h 44%" "$(bkey "$B3" w)" ;;
+# The height reaches the popup: a control client presses w, whose key runs key-popup (#2566), and
+# the shim logs key-popup's display-popup. A control client gets no popup, so nothing opens.
+mkfifo "$BD/b3c"
+"$TMUX_REAL" -L "$B3" -C attach -t t <> "$BD/b3c" >/dev/null 2>&1 &
+B3CP=$!
+until_out '?*' "$TMUX_REAL" -L "$B3" list-clients -F '#{client_name}'
+b3c=$("$TMUX_REAL" -L "$B3" list-clients -F '#{client_name}' 2>/dev/null)
+"$TMUX_REAL" -L "$B3" switch-client -c "$b3c" -T prefix \; send-keys -K -c "$b3c" w >/dev/null 2>&1
+until_file "$BD/argv" "*display-popup -c $b3c *"
+case "$(grep -F -- "display-popup -c $b3c " "$BD/argv")" in
+    *" -w 90% -h 44% "*) ok "a set @cockpit_popup_height reaches the board too" ;;
+    *) bad "a set @cockpit_popup_height reaches the board too" "display-popup ... -w 90% -h 44%" \
+           "$(grep -F -- "display-popup -c $b3c " "$BD/argv")" ;;
 esac
 until_file "$BD/fetched" '*ran*'
 is "@cockpit_tui_fetch on runs tui-fetch, exactly once" "1" "$(wc -l < "$BD/fetched" 2>/dev/null)"
@@ -23407,6 +23419,7 @@ case "$(grep 'run-shell -b' "$BD/argv" 2>/dev/null)" in
          "$(grep run-shell "$BD/argv" 2>/dev/null)" ;;
 esac
 "$TMUX_REAL" -L "$B3" kill-server >/dev/null 2>&1
+wait "$B3CP" 2>/dev/null
 
 B6="cockpit-bw6-$$"; SOCKS="$SOCKS $B6"; bshim "$BD/s6" "$B6" ""
 PATH="$BD/s6:$PATH" "$TMUX_REAL" -L "$B6" -f /dev/null new-session -d -s t \
@@ -23723,9 +23736,11 @@ for i in $(seq 1 40); do
     [ -n "$("$TMUX_REAL" -L "$BW_IN" list-clients -F x 2>/dev/null)" ] && break
     sleep 0.1
 done
+BIC=$("$TMUX_REAL" -L "$BW_IN" list-clients -F '#{client_name}' 2>/dev/null)
 "$TMUX_REAL" -L "$BW_OUT" send-keys -t o C-b w
 until_file "$BI/args" '*-p*'
-is "a plugin directory named like a command substitution still reaches the wrapper" "-p $BIP" \
+# key-popup hands the board the pressing client too (#2566).
+is "a plugin directory named like a command substitution still reaches the wrapper" "-p $BIP -c $BIC" \
    "$(cat "$BI/args" 2>/dev/null)"
 is "and its name never runs" "no" "$([ -e "$BI/OWNED" ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$BW_OUT" kill-server >/dev/null 2>&1
@@ -42549,8 +42564,10 @@ fi
 echo "== every popup key cockpit.tmux binds starts its command with the scans' mark (#1248) =="
 # The scans skip a modal pane whose command starts with lib/fmt.sh's mark, so a popup without it
 # would count as a pane on tmux next-3.9. The six popup keys a default load binds: t, b, f, i, r
-# and w. tmux prints a bound command's argument as #{pane_start_command} prints a pane's: both
-# go through args_escape, which double-quotes a string with a space.
+# and w. t, f and i are display-popups, and tmux prints a bound command's argument as
+# #{pane_start_command} prints a pane's: both go through args_escape, which double-quotes a
+# string with a space. b, r and w run scripts/key-popup (#2566), whose one display-popup takes
+# its command from popup_cmd.
 # A popup command built anywhere but lib/fmt.sh's popup_cmd could start without the mark, so
 # only fmt.sh names it, by its variable or its text (#1467). fmt.sh's own lines are the
 # pattern's positive control: a pattern that matches nothing lists no file at all.
@@ -42563,8 +42580,10 @@ MPK="cockpit-mpk-$$"; SOCKS="$SOCKS $MPK"; MPKD=$(mktmpd)
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$MPK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 MPKL=$("$TMUX_REAL" -L "$MPK" list-keys -F '#{key_command}' 2>/dev/null)
-is "six keys open a popup, and each popup's command starts with the mark" "6 6" \
-   "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")"
+is "six keys open a popup, and each popup's command starts with the mark" "3 3|3|1 1" \
+   "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")|\
+$(grep -c 'key-popup' <<<"$MPKL")|$(grep -c 'tmux display-popup' "$DIR/scripts/key-popup") \
+$(grep -c -- '-E "$(popup_cmd ' "$DIR/scripts/key-popup")"
 "$TMUX_REAL" -L "$MPK" kill-server >/dev/null 2>&1
 fi
 
