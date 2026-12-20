@@ -34777,9 +34777,10 @@ rm -rf "$BCR" "$BCM" "$BCD"
 fi
 
 echo "== key-popup (#2566): each press hands its own client and pane to its popup, and stores none =="
-# The board key and prefix b run scripts/key-popup by run-shell -b, which expands
-# #{client_name} and #{pane_id} at the press, and the launcher hands both to the popup's
-# script as words. Two control clients, A on session a and B on session b, each press the key
+# The board, review, branch, info and panel keys run scripts/key-popup by run-shell -b, which
+# expands #{client_name} and #{pane_id} at the press. The launcher opens the popup on that client
+# and pane, and hands the popup's script the pane, and the client to the board and the branch
+# picker, as words. Two control clients, A on session a and B on session b, each press the key
 # as its own (send-keys -K -c, tmux 3.8 cmd-send-keys.c:75-92). A shim first on the server's
 # PATH logs every tmux call, then runs the real one: a control client gets no popup
 # (cmd-display-menu.c:594), so the rows read the display-popup argv the shim logged.
@@ -34862,6 +34863,15 @@ loaded_on "$KPS" "#2566: prefix i hands each client's popup its own pane" && {
     is "#2566: prefix i hands each client's popup its own pane, and stores none" \
        "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-info '' "-T  info  -E ") \
 $(kp_popups "$KPB" "$KPPB" cockpit-info '' "-T  info  -E ") $(kp_src)"
+}
+# K7: prefix i's popup is @cockpit_popup_width by @cockpit_popup_height, 70% by 70% with
+# neither set, as key-popup hands both to display-popup's -w and -h.
+loaded_on "$KPS" "#2566: prefix i's popup is 70% by 70% with no popup size set" && {
+    : > "$KPD/calls"
+    kp_press "$KPA" i
+    until_file "$KPD/calls" "*display-popup -c $KPA *"
+    is "#2566: prefix i's popup is 70% by 70% with no popup size set" "1" \
+       "$(kp_popups "$KPA" "$KPPA" cockpit-info '' " -w 70% -h 70% -T  info  -E ")"
 }
 # K6: the same for prefix f, which also hands the panel's mode.
 kpw="-T  panel  -e COCKPIT_PANEL_MODE=auto -E "
