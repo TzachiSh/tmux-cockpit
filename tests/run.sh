@@ -25926,6 +25926,33 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
         "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # #2541: with a file in anthropic-none's place, Add account's check has no answer. The window
+    # says why, keeps the folder, puts no hooks in it and runs no auth status.
+    rmdir "$aknone" && : > "$aknone"
+    akn0=$(wc -l < "$akd/out.acd")
+    rm -f "$akd/out"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*a add*'
+    "$TMUX_REAL" -L "$AKO" send-keys -t o a
+    until_file "$akd/out" '?*'
+    until_cap "$AKO" o '*Enter closes this window*'
+    akrw="no word on whether $akh/.claude-4 is logged in, as $aknone is not a private folder: it is"
+    akrw="$akrw not a folder: remove it or pick another path, so it is left as it is and no step ran"
+    akrs=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
+    case $akrs in
+        *"$akrw"*) akr=said ;;
+        *) akr="not said: $akrs" ;;
+    esac
+    if [ -d "$akh/.claude-4" ]; then akr="$akr|kept"; else akr="$akr|removed"; fi
+    case $akrs in
+        *"its hooks are installed"*) akr="$akr|hooks" ;;
+        *) [ -e "$akh/.claude-4/settings.json" ] && akr="$akr|hooks" || akr="$akr|no hooks" ;;
+    esac
+    is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
+        "said|kept|no hooks|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
+    "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    rm -rf "$akh/.claude-4"
+    rm -f "$aknone"
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
     # of 50 than under the default 10. akw prints the escape that colours 2's share.
