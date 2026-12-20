@@ -1,7 +1,9 @@
 //! What the branch popup reads from git (#246). Every call goes through
 //! `gitsafe`'s flags, so a repo's own config runs nothing as the user, and under a time limit:
 //! a git past it is killed with its group, and `Err` carries gitsafe's words for it (#2367).
-use super::gitsafe::{PROBE_WAIT, SCAN_WAIT, git};
+//! A git that fails is said, never read as empty output: each reader takes as an answer only the
+//! exits its command gives one (#2582).
+use super::gitsafe::{BRANCH, OnBranch, PROBE_WAIT, SCAN_WAIT, Said, branch_said, git_said_within, no_repo, said_why};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,14 +24,24 @@ impl Branch {
     }
 }
 
-/// Each read here: [`git`] in `dir` within [`PROBE_WAIT`].
-fn read(dir: &str, args: &[&str]) -> Result<String, String> {
-    git(dir, &[], None, args, PROBE_WAIT)
+/// Each git here: [`git_said_within`] in `dir` within [`PROBE_WAIT`].
+fn said(dir: &str, args: &[&str]) -> Said {
+    git_said_within(dir, args, PROBE_WAIT)
 }
 
-/// False when `dir` is not inside a git repository.
+/// [`said`]'s stdout when git exits 0; any other end in [`said_why`]'s words.
+fn read(dir: &str, args: &[&str]) -> Result<String, String> {
+    said(dir, args).map_err(|(code, err)| said_why(code, &err))
+}
+
+/// False when `dir` is not inside a git repository: git says so ([`no_repo`]). Any other
+/// failure, a repo git refuses (safe.directory) or a git that cannot start, is said.
 pub fn is_repo(dir: &str) -> Result<bool, String> {
-    Ok(!read(dir, &["rev-parse", "--git-dir"])?.trim().is_empty())
+    match said(dir, &["rev-parse", "--git-dir"]) {
+        Ok(out) => Ok(!out.trim().is_empty()),
+        Err((code, err)) if no_repo(code, &err) => Ok(false),
+        Err((code, err)) => Err(said_why(code, &err)),
+    }
 }
 
 fn refs(dir: &str, ns: &str) -> Result<Vec<(String, String)>, String> {
@@ -71,7 +83,13 @@ fn worktrees(dir: &str, top: &str) -> Result<Vec<(String, Option<String>)>, Stri
         return Ok(Vec::new());
     }
     let common = Path::new(top).join(common);
-    let z = read(dir, &["worktree", "list", "--porcelain", "-z"])?;
+    // git before 2.36 has no -z and exits non-zero: the plain listing below, as before (#2582
+    // keeps this path as it was). A git that did not exit by itself is said.
+    let z = match said(dir, &["worktree", "list", "--porcelain", "-z"]) {
+        Ok(z) => z,
+        Err((Some(_), _)) => String::new(),
+        Err((None, why)) => return Err(why),
+    };
     if !z.is_empty() {
         let mut v = records(z.split('\0'), true);
         v.retain(|(p, _)| !same(Path::new(p), &common));
@@ -234,10 +252,13 @@ pub fn worktree_paths(dir: &str) -> Result<Vec<String>, String> {
     Ok(worktrees(dir, top.trim_end_matches('\n'))?.into_iter().map(|(p, _)| p).collect())
 }
 
-/// The branch checked out in `dir`'s tree, or "" on a detached HEAD.
+/// The branch checked out in `dir`'s tree, or "" on a detached HEAD, as [`branch_said`] reads it.
 pub fn current(dir: &str) -> Result<String, String> {
-    let cur = read(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
-    Ok(cur.trim_end_matches('\n').to_string())
+    match branch_said(said(dir, &BRANCH))? {
+        OnBranch::Named(b) => Ok(b),
+        OnBranch::Detached => Ok(String::new()),
+        OnBranch::NoRepo => Err(format!("{dir} is in no git repository")),
+    }
 }
 
 /// True when the full ref `r` (`refs/heads/x`, `refs/remotes/o/x`) exists. A
@@ -284,17 +305,23 @@ pub fn list(dir: &str) -> Result<Vec<Branch>, String> {
 pub fn graph(dir: &str, b: &Branch) -> Result<String, String> {
     let r = b.full_ref();
     let args = ["log", "--graph", "--oneline", "--decorate", "--no-color", "-30", r.as_str(), "--"];
-    git(dir, &[], None, &args, SCAN_WAIT)
+    git_said_within(dir, &args, SCAN_WAIT).map_err(|(code, err)| said_why(code, &err))
 }
 
 /// Git's own rule for a new branch name. `--branch` prints the name when it is
 /// valid and nothing when it is not; it also expands `@{-1}`, so an echo that
-/// differs from the input is refused too.
+/// differs from the input is refused too. A bad name makes git die, exit 128: any exit but 0 is
+/// an invalid name, so a git that dies with a code for another reason reads as one too. A git
+/// that did not exit by itself is said (#2582).
 pub fn valid_name(dir: &str, name: &str) -> Result<bool, String> {
     if name.is_empty() {
         return Ok(false);
     }
-    Ok(read(dir, &["check-ref-format", "--branch", name])?.trim_end_matches('\n') == name)
+    match said(dir, &["check-ref-format", "--branch", name]) {
+        Ok(out) => Ok(out.trim_end_matches('\n') == name),
+        Err((Some(_), _)) => Ok(false),
+        Err((None, why)) => Err(why),
+    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! kept in a private store under XDG state, and the sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
-use crate::data::gitsafe::Said;
+use crate::data::gitsafe::{BRANCH, OnBranch, Said, branch_said};
 use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -27,14 +27,11 @@ const SUMMARY_READ: u64 = 202;
 /// answers with no id, or with another one.
 const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
 /// The read of a folder's branch: a detached HEAD exits 1 and says nothing.
-const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEAD"];
 /// What who prints in place of a branch. A ref name holds no space (git check-ref-format), so
 /// no branch reads as one of these.
 const DETACHED: &str = "(no branch)";
 const NO_REPO: &str = "(no repo)";
 const NO_FOLDER: &str = "(no folder)";
-/// git's words, in C, for a folder in no repository.
-const NOT_A_REPO: &str = "fatal: not a git repository";
 
 /// What a command reads from outside. [`main`] hands it the real ones, a test its own.
 trait World {
@@ -200,26 +197,19 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     said.map_err(|e| format!("cannot print the list: {e}"))
 }
 
-/// The branch `dir` is on, from git's answer to [`BRANCH`]. The exit code decides, so a trace
-/// variable that writes on stderr changes no answer. git-symbolic-ref(1) says of --quiet: "Do not
-/// issue an error message if the `<name>` is not a symbolic ref but a detached HEAD; instead exit
-/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c, and
-/// gitsafe's git_said test on real git), and git's fatal errors exit 128. So exit 1 is
-/// [`DETACHED`], and exit 128 with a line that opens with [`NOT_A_REPO`] is [`NO_REPO`]. Any
-/// other failure is a refusal with git's first line, or with its exit code when that line is empty.
+/// The branch `dir` is on, as gitsafe's [`branch_said`] reads git's answer to [`BRANCH`]: a
+/// detached HEAD is [`DETACHED`], a folder in no repository [`NO_REPO`], and any other failure a
+/// refusal with its line.
 fn branch_of(dir: &str, said: Said) -> Result<String, String> {
-    let why = match said {
-        Ok(out) => return Ok(out.strip_suffix('\n').unwrap_or(&out).to_string()),
-        Err((Some(1), _)) => return Ok(DETACHED.into()),
-        Err((Some(128), err)) if err.lines().any(|l| l.starts_with(NOT_A_REPO)) => return Ok(NO_REPO.into()),
-        Err((Some(code), err)) => {
-            let first = err.lines().next().filter(|l| !l.is_empty());
-            first.map_or_else(|| format!("git exited {code}"), str::to_string)
+    match branch_said(said) {
+        Ok(OnBranch::Named(b)) => Ok(b),
+        Ok(OnBranch::Detached) => Ok(DETACHED.into()),
+        Ok(OnBranch::NoRepo) => Ok(NO_REPO.into()),
+        Err(why) => {
+            let clean = crate::pick::clean;
+            Err(format!("cannot read the branch of {}: {}", clean(dir), clean(&why)))
         }
-        Err((None, why)) => why,
-    };
-    let clean = crate::pick::clean;
-    Err(format!("cannot read the branch of {}: {}", clean(dir), clean(&why)))
+    }
 }
 
 /// One line of who, `<session>\t<branch>\t<folder>`. [`crate::pick::clean`] makes a tab in a
