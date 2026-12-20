@@ -357,8 +357,9 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// [`PICK_WAIT`](crate::data::accounts::PICK_WAIT), and the picker fills each row in as its
 /// answer comes. #2606: a folder whose settings, or the managed ones under `managed`, set an
 /// `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper)) is not asked, as
-/// claude would answer for the helper's key: that refusal is the row's no answer. A check still running when the picker exits dies with it
-/// ([`bounded`](crate::panel::capture::bounded)'s parent-death signal).
+/// claude would answer for the helper's key: that refusal is the row's no answer. A check still
+/// running when the picker exits dies with it ([`bounded`](crate::panel::capture::bounded)'s
+/// parent-death signal).
 fn picker(managed: &Path) -> i32 {
     use crate::data::accounts;
     let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f.accounts)));
@@ -1031,10 +1032,11 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
 /// answer ([`auth_status`](crate::data::accounts::auth_status)), whatever kind of login it is. Not
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
-/// It says it checks the login, and for how long, before it waits for that answer (#1817). With no
-/// answer it stays and no step runs. #2606: settings in the folder, or the managed ones under
-/// `managed`, that set an `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper))
-/// are no answer, as claude would answer for the helper's key, and no `auth status` runs. A Ctrl-C while it waits for that answer
+/// It says it checks the login, and for how long, before it waits for that answer (#1817), and
+/// only when the check runs. With no answer it stays and no step runs. #2606: settings in the
+/// folder, or the managed ones under `managed`, that set an `apiKeyHelper`
+/// ([`api_key_helper`](crate::data::accounts::api_key_helper)) are no answer, as claude would
+/// answer for the helper's key, and no `auth status` runs. A Ctrl-C while it waits for that answer
 /// ([`CTRL_C_AFTER_LOGIN`]) stops the wait and removes the folder on the same terms as a login
 /// that did not finish. Logged in, it says so with the login's email, or that it has none
 /// ([`login`](crate::data::accounts::login)), and names each other account with the same login
@@ -1071,10 +1073,12 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
         Ok(()) => say(&format!("{why}, so no account was added and {shown} is removed")),
         Err(e) => say(&format!("{why}, and {shown} cannot be removed: {e}")),
     };
-    crate::out::line(format_args!(
-        "checking the login with claude auth status (up to {} s; Ctrl-C cancels)",
-        accounts::STATUS_WAIT.as_secs()
-    ));
+    if status.is_ok() {
+        crate::out::line(format_args!(
+            "checking the login with claude auth status (up to {} s; Ctrl-C cancels)",
+            accounts::STATUS_WAIT.as_secs()
+        ));
+    }
     match status.and_then(|s| accounts::auth_said(s, accounts::STATUS_WAIT, || !stopped())) {
         Ok(true) => {}
         Ok(false) if made_here() => {

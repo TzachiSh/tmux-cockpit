@@ -26321,36 +26321,61 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         *"its hooks are installed"*) akr="$akr|hooks" ;;
         *) [ -e "$akh/.claude-4/settings.json" ] && akr="$akr|hooks" || akr="$akr|no hooks" ;;
     esac
+    # #2606: with no check to run, the window does not say it checks the login.
+    case $akrs in
+        *"checking the login with claude auth status"*) akr="$akr|check line" ;;
+        *) akr="$akr|no check line" ;;
+    esac
     is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
-        "said|kept|no hooks|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
+        "said|kept|no hooks|no check line|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     rm -rf "$akh/.claude-4"
     rm -f "$aknone"
+    # #2606: akadd <why> runs Add account and prints whether the window said there is no word on
+    # .claude-4's login as <why>, whether the folder stayed, whether the window said it checks the
+    # login, and how many auth status checks ran under .claude-4: the picker's own checks of the
+    # other folders, as it opens, are not counted. Then it closes the window and removes the folder.
+    akadd() {
+        local n0 s r
+        n0=$(grep -c -F "$akh/.claude-4|" "$akd/out.acd")
+        rm -f "$akd/out"
+        "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+        until_cap "$AKO" o '*a add*'
+        "$TMUX_REAL" -L "$AKO" send-keys -t o a
+        until_file "$akd/out" '?*'
+        until_cap "$AKO" o '*Enter closes this window*'
+        s=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
+        case $s in
+            *"no word on whether $akh/.claude-4 is logged in, as $1, so it is left as it is and no step ran"*)
+                r=said ;;
+            *) r="not said: $s" ;;
+        esac
+        if [ -d "$akh/.claude-4" ]; then r="$r|kept"; else r="$r|removed"; fi
+        case $s in
+            *"checking the login with claude auth status"*) r="$r|check line" ;;
+            *) r="$r|no check line" ;;
+        esac
+        printf '%s|%s' "$r" "$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - n0 ))"
+        "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+        rm -rf "$akh/.claude-4"
+    }
     # #2606: the login leaves a settings.json that sets apiKeyHelper in the new folder (AKHELPER
     # tells the stub to). Add account's check then has no answer: the window names the file, keeps
-    # the folder and runs no auth status under it. The picker's own checks of the other folders, as
-    # it opens, are not counted.
+    # the folder, does not say it checks the login and runs no auth status under it.
     "$TMUX_REAL" -L "$AK" set-environment -g AKHELPER 1 >/dev/null 2>&1
-    akn0=$(grep -c -F "$akh/.claude-4|" "$akd/out.acd")
-    rm -f "$akd/out"
-    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*a add*'
-    "$TMUX_REAL" -L "$AKO" send-keys -t o a
-    until_file "$akd/out" '?*'
-    until_cap "$AKO" o '*Enter closes this window*'
-    akrw="no word on whether $akh/.claude-4 is logged in, as $akh/.claude-4/settings.json"
-    akrw="$akrw sets apiKeyHelper, whose key outranks the account's sign-in, so it is left as it is and no step ran"
-    akrs=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
-    case $akrs in
-        *"$akrw"*) akr=said ;;
-        *) akr="not said: $akrs" ;;
-    esac
-    if [ -d "$akh/.claude-4" ]; then akr="$akr|kept"; else akr="$akr|removed"; fi
     is "Add account whose new folder's settings set apiKeyHelper says why and keeps it, no check run (#2606)" \
-        "said|kept|0" "$akr|$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - akn0 ))"
-    "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+        "said|kept|no check line|0" "$(akadd "$akh/.claude-4/settings.json sets apiKeyHelper, whose key outranks the account's sign-in")"
     "$TMUX_REAL" -L "$AK" set-environment -g -u AKHELPER >/dev/null 2>&1
-    rm -rf "$akh/.claude-4"
+    # A managed drop-in that sets it, under COCKPIT_MANAGED_DIR, the test seam for /etc/claude-code,
+    # refuses the same way, through the managed folder the window's accounts login reads.
+    mkdir -p "$akd/managed/managed-settings.d"
+    printf '%s\n' '{"apiKeyHelper":"/bin/false"}' > "$akd/managed/managed-settings.d/50-auth.json"
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_MANAGED_DIR "$akd/managed" >/dev/null 2>&1
+    is "Add account under a managed drop-in that sets apiKeyHelper says why and keeps it, no check run (#2606)" \
+        "said|kept|no check line|0" "$(akadd "$akd/managed/managed-settings.d/50-auth.json sets apiKeyHelper, whose key outranks the account's sign-in")"
+    "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_MANAGED_DIR >/dev/null 2>&1
+    rm -rf "$akd/managed"
+    unset -f akadd
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
     # of 50 than under the default 10. akw prints the escape that colours 2's share.
