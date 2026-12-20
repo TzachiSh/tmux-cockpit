@@ -642,7 +642,7 @@ const NOT_ITS: &str = "its claude is not the one that loaded the account mod";
 /// built-in guard keeps them from it, and it restarts and says so (#2331). No mark is a claude
 /// without the mod, and it restarts.
 ///
-/// #2290: a loaded mark names the claude it was written for, `loaded <pid> <start>`, copied from
+/// #2290: a loaded mark names the claude it was written for, `loaded <pid>:<start>`, copied from
 /// `@cockpit_claude_pid`, and holds only while `live`, the pane's claude now
 /// ([`claude_proc`](crate::data::claude_proc)), is that one. A claude that crashed fires no
 /// SessionEnd, so its mark stays, and a new claude in the pane is another process: it restarts
@@ -1455,14 +1455,14 @@ mod tests {
 
     /// The pane's claude now, as [`crate::data::claude_proc`] names it.
     fn live() -> Result<String, String> {
-        Ok("4242 987654".into())
+        Ok("4242:987654".into())
     }
 
     /// #1817, #2290: a claude whose account mod is loaded, its mark naming the claude the pane runs,
     /// moves by its bill, and a pick that is its own login drops the bill. Neither restarts it.
     #[test]
     fn a_loaded_account_mod_takes_the_switch_or_drops_the_bill() {
-        let mark = "loaded 4242 987654";
+        let mark = "loaded 4242:987654";
         assert_eq!(switch_way("3", Some("main"), mark, "", live), Ok(Way::Mod));
         assert_eq!(switch_way("3", Some("main"), mark, "on 2", live), Ok(Way::Mod));
         assert_eq!(switch_way("main", Some("main"), mark, "on 2", live), Ok(Way::Clear));
@@ -1485,7 +1485,7 @@ mod tests {
     fn a_loaded_mark_whose_claude_cannot_be_read_is_an_error() {
         let gone = || Err("claude process cannot be read".to_string());
         assert_eq!(
-            switch_way("3", Some("main"), "loaded 4242 987654", "", gone),
+            switch_way("3", Some("main"), "loaded 4242:987654", "", gone),
             Err("claude process cannot be read".into())
         );
     }
@@ -1515,11 +1515,11 @@ mod tests {
         let said = "refused 2 it was answered 401";
         let why = "the account mod refused 2's token: it was answered 401";
         assert_eq!(
-            switch_way("3", Some("main"), "loaded 4242 987654", said, unread),
+            switch_way("3", Some("main"), "loaded 4242:987654", said, unread),
             Ok(Way::Restart(why.into()))
         );
         assert_eq!(
-            switch_way("main", Some("main"), "loaded 4242 987654", said, unread),
+            switch_way("main", Some("main"), "loaded 4242:987654", said, unread),
             Ok(Way::Restart(why.into()))
         );
     }
@@ -1530,7 +1530,7 @@ mod tests {
     fn a_refusal_that_names_no_reason_is_an_error() {
         for said in ["refused 2", "refused 2 "] {
             let e = format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason");
-            assert_eq!(switch_way("3", Some("main"), "loaded 4242 987654", said, unread), Err(e));
+            assert_eq!(switch_way("3", Some("main"), "loaded 4242:987654", said, unread), Err(e));
         }
     }
 

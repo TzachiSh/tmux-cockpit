@@ -26874,7 +26874,7 @@ unset -f asw_run
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
-# A pane whose claude has the account mod loaded (@cockpit_bill_mod "loaded <pid> <start>", as
+# A pane whose claude has the account mod loaded (@cockpit_bill_mod "loaded <pid>:<start>", as
 # agent-state's account-mod writes it, naming the claude the pane runs, #2290) is not restarted:
 # `accounts switch` writes the next open account and its token file into @cockpit_bill and
 # @cockpit_bill_file, and the mod bills the pane's model requests to it. The pane is a fake
@@ -26913,7 +26913,7 @@ amsp=$("$TMUX_REAL" -L "$AMS" display -p -t t: '#{pane_id}' 2>/dev/null)
 ams_proc() {
     local p
     p=$("$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{pane_pid}' 2>/dev/null)
-    printf '%s %s' "$p" "$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null)"
+    printf '%s:%s' "$p" "$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null)"
 }
 # <mark>: the pane done with a session id, as its hooks leave it, and the account mod's mark, kept
 # in amsm. loaded names the pane's claude.
@@ -27086,7 +27086,7 @@ echo "== agent-state account-mod writes what the account mod said, on its own pa
 # The account mod (mods/cockpit-events/hooks/account.js) runs agent-state account-mod for its own
 # pane: loaded and held go to @cockpit_bill_mod, on <account> and refused <account> <why> to
 # @cockpit_bill_said, and held also unsets the pane's bill, its file and what the mod said (#2331).
-# loaded copies the pane's @cockpit_claude_pid, "<pid> <start>", which the session hook writes at
+# loaded copies the pane's @cockpit_claude_pid, "<pid>:<start>", which the session hook writes at
 # SessionStart (#2290). A pane with none, or one of another shape, gets no loaded mark: account-mod
 # says so and exits 1.
 # Two panes, and each write names the first: the second keeps nothing. A word
@@ -27110,12 +27110,12 @@ amm_opts() {
     "$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_bill_mod}/#{@cockpit_bill_said}' \
         2>/dev/null | paste -sd' '
 }
-"$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid '4242 987654' >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid '4242:987654' >/dev/null 2>&1
 ammo="$(amm_run "$amma" loaded) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" on 2) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" refused 2 'it was answered 401') $(amm_opts)"
 is "account-mod writes what the mod said on its own pane alone, loaded naming the pane's claude (#1817, #2290)" \
-    "|rc=0 $amma=loaded 4242 987654/ $ammb=/;|rc=0 $amma=loaded 4242 987654/on 2 $ammb=/;|rc=0 $amma=loaded 4242 987654/refused 2 it was answered 401 $ammb=/" \
+    "|rc=0 $amma=loaded 4242:987654/ $ammb=/;|rc=0 $amma=loaded 4242:987654/on 2 $ammb=/;|rc=0 $amma=loaded 4242:987654/refused 2 it was answered 401 $ammb=/" \
     "$ammo"
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
@@ -27123,13 +27123,19 @@ is "account-mod writes what the mod said on its own pane alone, loaded naming th
 ammn="agent-state account-mod: $amma has no @cockpit_claude_pid, so loaded was not written|rc=1"
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
 ammo="$(amm_run "$amma" loaded)"
-for ammv in 4242 '4242 98x' '4242 987654 1' ' 4242 987654' '4242 987654 '; do
+for ammv in 4242 '4242:98x' '4242:987654:1' ' 4242:987654' '4242:987654 ' '4242 987654'; do
     "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid "$ammv" >/dev/null 2>&1
     ammo="$ammo $(amm_run "$amma" loaded)"
 done
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
 is "account-mod loaded on a pane with no claude pid, or one of another shape, writes nothing and says so (#2290)" \
-    "$ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
+    "$ammn $ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
+# #2290: a tmux read of the claude pid that fails, as of a pane that is gone, gives no loaded
+# mark: tmux's error first, then the line that says the read failed, and exit 2.
+ammo=$(amm_run %999 loaded)
+is "account-mod loaded whose tmux read of the claude pid fails says so after tmux's error, and exits 2 (#2290)" \
+    "tmux-said agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$([ "${ammo%%$'\n'*}" != "$ammo" ] && echo tmux-said) ${ammo##*$'\n'} $(amm_opts)"
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"

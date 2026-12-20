@@ -272,7 +272,7 @@ pane's bill at a turn's end and says so on the transcript, in a line that starts
 The bill and the mod's marks go with the claude they were written for. A `SessionEnd` whose reason
 is not `clear` or `resume` unsets them, and so does a switch's restart. A claude killed or crashed
 with no `SessionEnd` leaves them on the pane until one of those runs. The `loaded` mark names the
-claude it was written for, `loaded <pid> <start>`: agent-state copies the pane's
+claude it was written for, `loaded <pid>:<start>`: agent-state copies the pane's
 `@cockpit_claude_pid`, which the session hook writes at each `SessionStart` from Claude Code's
 `CLAUDE_PID` and that process's start time (#2290). The switch takes the mod's way only while the
 pane's claude, read from the pane's process tree, is that process. So a new claude in the pane after

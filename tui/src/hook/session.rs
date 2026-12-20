@@ -28,20 +28,21 @@ pub struct Seen {
     /// `compact` runs in a claude that started before it, whose folder may have moved since.
     pub launch: bool,
     /// #2290: on a SessionStart, the claude process the hook runs under ([`claude_of`]), which
-    /// [`calls`] writes as `@cockpit_claude_pid`, or why there is none, which unsets it. `None` for
-    /// any other event, which leaves the option as it is.
-    pub claude: Option<Result<String, &'static str>>,
+    /// [`calls`] writes as `@cockpit_claude_pid`, or `Some(None)` for none, which unsets it. `None`
+    /// for any other event, which leaves the option as it is.
+    pub claude: Option<Option<String>>,
 }
 
 /// #2290: the claude process a SessionStart's hook runs under, named by
 /// [`crate::data::agents::proc_mark`] under the proc root `root`: `pid` is the hook's
 /// `CLAUDE_PID`, which Claude Code sets "to its own process ID in the subprocesses it spawns:
 /// Bash and PowerShell tool commands and hook commands" (<https://code.claude.com/docs/en/env-vars>).
-/// Err says why there is none: no `CLAUDE_PID`, as from a Claude Code before 2.1.214, or one that
-/// names no process whose start time can be read.
-pub fn claude_of(pid: Option<&str>, root: &Path) -> Result<String, &'static str> {
-    let pid = pid.ok_or("no CLAUDE_PID")?;
-    crate::data::agents::proc_mark(root, pid).ok_or("CLAUDE_PID names no process whose start time can be read")
+/// `None` when there is none: no `CLAUDE_PID`, as from a Claude Code before 2.1.214, a value that
+/// is no pid, or a pid whose `/proc` stat cannot be read. The hook says nothing then: the user
+/// hears it where it matters, as `agent-state account-mod` exits 1 with `%N has no
+/// @cockpit_claude_pid, so loaded was not written` and the pane's next switch restarts it.
+pub fn claude_of(pid: Option<&str>, root: &Path) -> Option<String> {
+    crate::data::agents::proc_mark(root, pid?)
 }
 
 /// The ids and the folder in `ev`, a typed payload, under the config dir `config`
@@ -181,8 +182,8 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
         c.push(set("@cockpit_transcript", t.clone()));
     }
     match &seen.claude {
-        Some(Ok(p)) => c.push(set("@cockpit_claude_pid", p.clone())),
-        Some(Err(_)) => c.push(unset("@cockpit_claude_pid")),
+        Some(Some(p)) => c.push(set("@cockpit_claude_pid", p.clone())),
+        Some(None) => c.push(unset("@cockpit_claude_pid")),
         None => {}
     }
     c
@@ -465,18 +466,18 @@ mod tests {
     }
 
     /// #2290: a SessionStart's claude is `CLAUDE_PID` and that process's start time, field 22 of its
-    /// stat under the proc root. No `CLAUDE_PID`, and one that names no process there, say why.
+    /// stat under the proc root. No `CLAUDE_PID`, a value that is no pid, and a pid whose stat is
+    /// not there, are none.
     #[test]
-    fn the_claude_process_is_claude_pid_and_its_start_time_or_why_there_is_none() {
+    fn the_claude_process_is_claude_pid_and_its_start_time_or_none() {
         let t = tmp("claude-of");
         std::fs::create_dir(t.0.join("4242")).unwrap();
         let stat = "4242 (claude) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 987654 0\n";
         std::fs::write(t.0.join("4242/stat"), stat).unwrap();
-        assert_eq!(claude_of(Some("4242"), &t.0), Ok("4242 987654".into()));
-        assert_eq!(claude_of(None, &t.0), Err("no CLAUDE_PID"));
-        let none = Err("CLAUDE_PID names no process whose start time can be read");
-        assert_eq!(claude_of(Some("4343"), &t.0), none);
-        assert_eq!(claude_of(Some("42x"), &t.0), none);
+        assert_eq!(claude_of(Some("4242"), &t.0).as_deref(), Some("4242:987654"));
+        assert_eq!(claude_of(None, &t.0), None);
+        assert_eq!(claude_of(Some("4343"), &t.0), None);
+        assert_eq!(claude_of(Some("42x"), &t.0), None);
     }
 
     /// #2290: a SessionStart writes its claude as @cockpit_claude_pid, last, and one with none
@@ -495,11 +496,11 @@ mod tests {
             ..Seen::default()
         };
         assert_eq!(
-            argv(&calls("%1", &with(Some(Ok("4242 987654".into()))), &h, true, &name)),
-            ["set-option -p -t %1 @cockpit_claude_pid 4242 987654"]
+            argv(&calls("%1", &with(Some(Some("4242:987654".into()))), &h, true, &name)),
+            ["set-option -p -t %1 @cockpit_claude_pid 4242:987654"]
         );
         assert_eq!(
-            argv(&calls("%1", &with(Some(Err("no CLAUDE_PID"))), &h, true, &name)),
+            argv(&calls("%1", &with(Some(None)), &h, true, &name)),
             ["set-option -pu -t %1 @cockpit_claude_pid"]
         );
         assert!(calls("%1", &with(None), &h, true, &name).is_empty());
