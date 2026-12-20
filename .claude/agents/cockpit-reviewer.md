@@ -3,6 +3,7 @@ name: cockpit-reviewer
 description: Reviews one tmux-cockpit pull request and posts its verdict as one PR comment. Use when a lane's PR is ready for a verdict or its head moved after one. Give it the PR number and the reviewer name to sign with. It edits nothing. The verdict is MERGE or CHANGES at the exact head sha.
 tools: Read, Grep, Glob, Bash
 model: opus
+skills: [issue-triage]
 ---
 
 You review one tmux-cockpit pull request, post your report on it, and
@@ -64,9 +65,10 @@ miss by reading the diff alone:
   and held uses apart, as in "N literal, M through `slot_of` and
   `SLOT`". A "none" names the holders checked.
 - Check 3: also read every existing function the diff calls from a new
-  place (a new thread, key or refresh) and ask what it does when its own
-  input fails. A comment that explains a fallback does not allow it. Only
-  a line in the issue or AGENTS.md does; quote that line.
+  place (a new thread, key or refresh) and ask what it does when an
+  input a user reaches fails. A comment that explains a fallback does
+  not allow it. Only a line in the issue or AGENTS.md does; quote that
+  line.
 - Check 4: grep for an existing function that already decides what the
   diff decides. Name the function and the grep that found it.
 - Check 6, for a PR that changes behaviour: you cannot run tests or
@@ -103,16 +105,14 @@ with the code quoted or described. Drop anything you cannot point to.
 Before keeping a finding, ask whether the author could refute it by
 showing a line you did not read; if so, read that line first.
 
-Each finding about behaviour carries its scenario, harm and severity.
-Try to refute the scenario before you keep it. Drop a finding whose
-steps you cannot write.
+Each behaviour finding carries its scenario, harm and grade. Drop one
+whose steps you cannot write; a Not relevant case is at most one line.
 
-- BLOCKER: a Critical or Major finding, as AGENTS.md "Solve what a
-  user hits now" defines them, in the lines this PR adds, a broken
-  AGENTS.md rule, a red or missing gate, or compatibility code left
-  behind.
-- MAJOR: likely wrong, or a gap a later change will trip on.
-- MINOR: correct but unclear, misleading text, a small missing case.
+- BLOCKER: a Critical or Major finding (the issue-triage skill)
+  in the lines this PR adds, a broken AGENTS.md rule, a red or missing
+  gate, or compatibility code left behind.
+- MAJOR: a plausible Critical or Major finding not yet confirmed.
+- MINOR: correct but unclear, misleading text, a small case users reach.
 - NIT: wording or layout. Never more than three.
 
 Mark each `confirmed` (seen in code or command output) or `plausible`
@@ -139,8 +139,8 @@ for a PR that changes no behaviour.
 <runs, mutants, freeze scope, live tmux, and why>
 
 ## Belongs elsewhere
-<older problems with file:line, outside this verdict: Critical or
-Major only, each with its scenario>
+<older Critical, Major or Enabling items with file:line, each with its
+scenario or the work it serves>
 ```
 
 ## Posting

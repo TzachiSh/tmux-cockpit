@@ -113,10 +113,12 @@ number in the verdict:
    option set to it, or a function that prints it (`SLOT` and `slot_of` in
    tui/src/poll.rs hold `@cockpit_poll_pid`). Literal and held uses are
    counted apart, and a "none" names the holders checked.
-3. **No new fallback.** When the first way to get a value fails, the code
-   errors or says so. A second path that quietly takes over (an older value,
-   a cached copy, another source) is a fallback, even when a comment documents
-   it, and even when it sits in a helper the PR newly calls. It stays only if
+3. **No new fallback.** When the first way to get a value fails on a path a
+   user reaches, the code errors or says so. An error the language forces
+   on a path no user reaches goes up with `?` and needs no row of its own.
+   A second path that quietly takes over (an older value, a cached copy,
+   another source) is a fallback, even when a comment documents it, and
+   even when it sits in a helper the PR newly calls. It stays only if
    the issue or this file allows that exact path.
 4. **One flow, one place.** A rule (which folder a pane works in, whether a
    pane runs Claude Code, how a path is quoted) lives in one function, and the
@@ -133,57 +135,10 @@ number in the verdict:
 7. **Small.** The reviewer can read the whole diff in one sitting. If not, it
    is split before review.
 
-## Solve what a user hits now, not what might happen
+## Triage an issue before you work on it
 
-Fix the problem a user has now, not one you can only imagine. Every
-finding, in a review, an issue or a PR, states three things:
-
-1. Scenario: the steps by which a user reaches it. Each step is one
-   that users really take or really have: a key, a click, a crash, two
-   devices on one session, a slow or network drive, a setting that git,
-   Claude Code or tmux documents (core.splitIndex, sparse-index,
-   apiKeyHelper, a profile), a cockpit option that its docs describe
-   (`@cockpit_*`, docs/reference/options.md), or a tmux, git or Claude
-   Code release the project will run on. A scenario made of such steps counts even if no
-   one has seen it yet.
-2. Harm: what that user loses. A bad experience is a loss too, even
-   when no data or account is hurt: the user is confused, misled, or
-   left without feedback where they expect it. So is UI that breaks or
-   shows something other than the project's own UI rules say
-   (README's state table, docs/status-bar.md, docs/reference/states.md,
-   docs/contributing/tui-code.md): a wrong state glyph or colour, a
-   line cut or misaligned, two marks that overlap, a border, tab or bar
-   that shows wrong information, or a glyph outside the tier the user
-   picked. So is a cost the user pays in speed or resources: a slow
-   board, poller or hook, CPU that spins, memory that grows, or a
-   process, pane, temp file or handle left behind each time.
-3. Severity:
-   - Critical: a write into the user's repo or .git that they did not
-     ask for, a pane run or billed on an account other than the one
-     shown, an agent's state left wrong or stuck, a freeze of the tmux
-     session or a leak that grows until it runs out, or a screen that
-     misleads the user into a wrong action (it moves another device's
-     client, or shows a state that is not true and that they act on).
-   - Major: it costs time or trust, or makes the experience worse: a
-     hang, a wrong, confusing or missing message, a key or popup that
-     seems to do nothing, flicker, focus that lands on the wrong pane,
-     UI that draws broken or against those rules, a slowdown the user
-     feels, or a leak that does not grow without end.
-   - Not relevant: one step of the scenario is not one users really
-     take, or nothing is lost.
-
-Only Critical and Major become an issue or a fix, and a fix goes where
-the bad value starts. A Not relevant case is one line under "Not
-reached" in the PR body, with its scenario question, and nothing more.
-
-Before you keep a finding, try to refute each step of its scenario.
-Drop it when one step is not one users really take. Usually Not
-relevant: a cockpit script run by hand, a value written by hand
-into an option that cockpit itself writes, an invalid value the user
-typed, two mistakes at once, an odd file or folder name, a clock
-before 1970, a non-ASCII digit, a trigger that only a test stub or a
-fault-injection walk makes, or a window closed mid-step that the user
-just does again.
-
-Checks 3 and 4 hold for every line a PR adds. They are no reason for
-a PR that reworks older code for a Not relevant case.
+The first time you pick up an issue, run the `issue-triage` skill on it
+(`/issue-triage <N>`, or the `issue-triager` agent), unless its newest
+`Triage:` comment is still true at the head. Work only on what it grades
+Critical, Major or Enabling. Every finding you report or file names its
+scenario, harm and grade as that skill defines them.
