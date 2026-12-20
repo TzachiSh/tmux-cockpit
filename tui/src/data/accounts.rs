@@ -193,25 +193,25 @@ pub(crate) fn sets_api_key_helper(text: &str) -> Result<bool, String> {
 /// #2606: the folder of Claude Code's managed settings on Linux and WSL, which holds
 /// `managed-settings.json` and an optional `managed-settings.d/`
 /// (<https://code.claude.com/docs/en/managed-settings>, "Where each mechanism stores the policy").
-const MANAGED: &str = "/etc/claude-code";
+/// #2606: the folder of Claude Code's managed settings, `/etc/claude-code` on Linux
+/// (<https://code.claude.com/docs/en/managed-settings>), or `COCKPIT_MANAGED_DIR`, a test seam. The
+/// one reader of that variable: each command reads it once and hands it to [`api_key_helper`].
+pub(crate) fn managed_root() -> PathBuf {
+    std::env::var_os("COCKPIT_MANAGED_DIR").map_or_else(|| "/etc/claude-code".into(), PathBuf::from)
+}
 
 /// #2606: why claude started under the account folder `dir` would not run on that account's
 /// sign-in, or `Ok`. An `apiKeyHelper` outranks a setup-token and a `/login`
 /// (<https://code.claude.com/docs/en/authentication>, "Authentication precedence", item 4), and any
 /// settings file may set it. Read here: the account's own `settings.json`, then the managed
-/// settings ([`MANAGED`]). A project's settings are left out, by the owner's call on #2606. A
-/// missing file sets nothing. One that sets the key is the error that names it, and so is one that
-/// cannot be read or is no JSON. The one rule for `accounts start`, the switch's restart, the
-/// board's `o` and a layout restore.
-pub(crate) fn api_key_helper(dir: &Path) -> Result<(), String> {
-    helper_in(Path::new(MANAGED), dir)
-}
-
-/// [`api_key_helper`] with the managed folder `managed`: `managed-settings.json`, then each `*.json`
-/// in `managed-settings.d/` in name order, hidden ones left out, the files Claude Code merges
+/// settings under `managed` ([`managed_root`]): `managed-settings.json`, then each `*.json` in
+/// `managed-settings.d/` in name order, hidden ones left out, the files Claude Code merges
 /// (<https://code.claude.com/docs/en/managed-settings>, "Split a file-based policy across teams").
-/// Any file that sets the key refuses, so the merge order does not matter here.
-fn helper_in(managed: &Path, dir: &Path) -> Result<(), String> {
+/// Any file that sets the key refuses, so the merge order does not matter here. A project's
+/// settings are left out, by the owner's call on #2606. A missing file sets nothing. One that sets
+/// the key is the error that names it, and so is one that cannot be read or is no JSON. The one
+/// rule for `accounts start`, the switch's restart, the board's `o` and a layout restore.
+pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), String> {
     let mut files = vec![dir.join("settings.json"), managed.join("managed-settings.json")];
     let drop_in = managed.join("managed-settings.d");
     let listed = match std::fs::read_dir(&drop_in) {
@@ -661,8 +661,8 @@ impl Said {
 #[cfg(test)]
 mod tests {
     use super::{
-        DIR, Login, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, drop_ins, find, global_config, helper_in, login_in,
-        made_mark, made_number, next_folder, no_profile_dir, reading, run_under,
+        DIR, Login, MAIN, STRIPPED, account_config, api_key_helper, auth_said, auth_status, closed_for, drop_ins, find, global_config,
+        login_in, made_mark, made_number, next_folder, no_profile_dir, reading, run_under,
     };
 
     /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
@@ -995,32 +995,36 @@ mod tests {
             let shown = crate::store::shown(p);
             Err(format!("{shown} sets apiKeyHelper, whose key outranks the account's sign-in"))
         };
-        assert_eq!(helper_in(&managed, &dir), Ok(()), "no file");
+        assert_eq!(api_key_helper(&managed, &dir), Ok(()), "no file");
         let user = dir.join("settings.json");
         set(&user, r#"{"model":"x"}"#);
-        assert_eq!(helper_in(&managed, &dir), Ok(()), "a file without the key");
+        assert_eq!(api_key_helper(&managed, &dir), Ok(()), "a file without the key");
         set(&user, r#"{"apiKeyHelper":"/bin/false"}"#);
-        assert_eq!(helper_in(&managed, &dir), said(&user));
+        assert_eq!(api_key_helper(&managed, &dir), said(&user));
         std::fs::remove_file(&user).unwrap();
         let top = managed.join("managed-settings.json");
         set(&top, r#"{"apiKeyHelper":"/bin/false"}"#);
-        assert_eq!(helper_in(&managed, &dir), said(&top));
+        assert_eq!(api_key_helper(&managed, &dir), said(&top));
         std::fs::remove_file(&top).unwrap();
         set(&drop_in.join(".10-hidden.json"), r#"{"apiKeyHelper":"x"}"#);
         set(&drop_in.join("20-notes.txt"), r#"{"apiKeyHelper":"x"}"#);
-        assert_eq!(helper_in(&managed, &dir), Ok(()), "a hidden file and one not .json are left out");
+        assert_eq!(
+            api_key_helper(&managed, &dir),
+            Ok(()),
+            "a hidden file and one not .json are left out"
+        );
         let part = drop_in.join("30-auth.json");
         set(&part, r#"{"apiKeyHelper":"x"}"#);
-        assert_eq!(helper_in(&managed, &dir), said(&part));
+        assert_eq!(api_key_helper(&managed, &dir), said(&part));
         std::fs::remove_file(&part).unwrap();
         set(&user, "not json");
-        let got = helper_in(&managed, &dir);
+        let got = api_key_helper(&managed, &dir);
         let want = format!("cannot tell whether {} sets apiKeyHelper: not JSON: ", crate::store::shown(&user));
         assert!(got.as_ref().is_err_and(|e| e.starts_with(&want)), "{got:?}");
         std::fs::remove_file(&user).unwrap();
         std::fs::remove_dir_all(&drop_in).unwrap();
         set(&drop_in, "");
-        let got = helper_in(&managed, &dir);
+        let got = api_key_helper(&managed, &dir);
         let want = format!(
             "cannot tell whether {} holds a file that sets apiKeyHelper: ",
             crate::store::shown(&drop_in)

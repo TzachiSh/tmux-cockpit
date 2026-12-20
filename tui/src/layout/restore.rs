@@ -127,6 +127,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
     }
     let mut windows = windows(&v, &live)?;
     let home = w.var("HOME");
+    let managed = w.managed();
     // the conversations this restore starts, and the pane each starts in
     let mut started: Vec<(String, String)> = Vec::new();
     for win in &mut windows {
@@ -141,7 +142,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
             WindowFate::Add { .. } => {
                 for p in &mut win.panes {
                     let target = place(&win.session, win.saved_index, p.saved_index);
-                    p.fate = pane_fate(w, p, home.as_deref(), &live, &mut started, target)?;
+                    p.fate = pane_fate(w, p, home.as_deref(), &managed, &live, &mut started, target)?;
                 }
             }
         }
@@ -209,6 +210,7 @@ fn pane_fate(
     w: &dyn super::World,
     p: &mut PanePlan,
     home: Option<&str>,
+    managed: &Path,
     live: &[LayoutPane],
     started: &mut Vec<(String, String)>,
     target: String,
@@ -239,7 +241,7 @@ fn pane_fate(
         ) => match dir {
             Some(dir) => dir.clone(),
             None => {
-                let read = crate::resume::account(config.as_deref(), home).and_then(|cfg| {
+                let read = crate::resume::account(config.as_deref(), home, managed).and_then(|cfg| {
                     crate::data::transcript::first_cwd(&cfg, id).map_err(|why| format!("no start folder for {}: {why}", short(id)))
                 });
                 match read {
@@ -272,7 +274,7 @@ fn pane_fate(
                 ..
             },
         ) => {
-            let dir = match crate::resume::account(config.as_deref(), home) {
+            let dir = match crate::resume::account(config.as_deref(), home, managed) {
                 Ok(dir) => dir,
                 Err(why) => return fail(why),
             };
@@ -3404,7 +3406,7 @@ mod tests {
         // the main account with no HOME to find it under
         let mut p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))).unwrap();
         assert_eq!(
-            pane_fate(&w, &mut p, None, &[], &mut Vec::new(), "s:0.0".into()),
+            pane_fate(&w, &mut p, None, &w.managed(), &[], &mut Vec::new(), "s:0.0".into()),
             Ok(PaneFate::Fail("account gone: no HOME for the main account".into()))
         );
     }
@@ -3972,7 +3974,8 @@ mod tests {
     }
 
     /// #2606: a `--settings` file, or JSON typed as its value, that sets apiKeyHelper fails its pane,
-    /// as the helper's key would outrank the account's sign-in. The reason never holds the JSON.
+    /// as the helper's key would outrank the account's sign-in. The reason never holds the JSON. So
+    /// does a drop-in in the managed settings' folder the world names.
     #[test]
     fn settings_that_set_an_api_key_helper_fail_the_pane() {
         let (t, w, r) = rig("helpersettings", &[ID]);
@@ -3990,6 +3993,13 @@ mod tests {
         );
         let want = format!("s:0.0  fail: --settings: {why} (claude 0b5e7c1a ({acct}) --settings {{...}})");
         assert_eq!(first_line(&w, pane_json(0, Some(&b), "", run)), want);
+        let part = t.0.join("managed/managed-settings.d/50-auth.json");
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        std::fs::write(&part, helper).unwrap();
+        let shown = crate::store::shown(&part);
+        let want = format!("s:0.0  fail: {shown} sets apiKeyHelper, whose key outranks the account's sign-in (");
+        let line = first_line(&w, pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))));
+        assert!(line.starts_with(&want), "{line}");
     }
 
     /// #1691: a shell standing in for a conversation that runs, and a window that is there, use

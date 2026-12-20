@@ -329,7 +329,7 @@ unset TMUX_COCKPIT_DIR
 unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
-unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_POLL_KEY
+unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
 unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
@@ -21995,7 +21995,7 @@ unset NBS NEST_RC NEST_OUT NEST_PASS NEST_FAIL
 echo "== the suite sees none of its caller's folders, log, editors or switches (#1078) =="
 cvs="XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME COCKPIT_LOG"
 cvs="$cvs VISUAL EDITOR COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE"
-cvs="$cvs COCKPIT_PROC_DIR COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE"
+cvs="$cvs COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE"
 cvs="$cvs CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR COCKPIT_TMUX COCKPIT_CLAUDE COCKPIT_ACTION"
 for cv in $cvs; do
     is "$cv is not in the suite's environment" "unset" "${!cv-unset}"
@@ -22048,7 +22048,8 @@ nest_run "^the suite sees none of its caller|^install\.sh --check: one row|$(:
     XDG_CACHE_HOME="$CW/c/cache" XDG_DATA_HOME="$CW/c/data" COCKPIT_LOG="$CW/c/log" \
     VISUAL="$(tq "$CW/c/visual")" EDITOR="$(tq "$CW/c/editor")" COCKPIT_READONLY=1 \
     COCKPIT_PANEL_NOTE="$CW/c/note" \
-    COCKPIT_REVIEW_BASE=canary COCKPIT_PROC_DIR="$CW/c/proc" COCKPIT_POLL_KEY=canary \
+    COCKPIT_REVIEW_BASE=canary COCKPIT_PROC_DIR="$CW/c/proc" COCKPIT_MANAGED_DIR="$CW/c/managed" \
+    COCKPIT_POLL_KEY=canary \
     REVDIFF_CONFIG="$CW/c/revdiff" REVDIFF_EXCLUDE=canary CLAUDE_CODE_SESSION_KIND=canary \
     CLAUDE_JOB_DIR="$CW/c/job" COCKPIT_TMUX="$cw_ct/tmux" COCKPIT_CLAUDE="$CW/c/claude" \
     COCKPIT_ACTION="$CW/c/act"
@@ -22081,7 +22082,7 @@ is "COCKPIT_CLAUDE: the suite did not see it, and the caller's claude was not ru
    "$(cw_unseen COCKPIT_CLAUDE) $([ -e "$CW/c/claude.ran" ] && echo ran || echo 'not run')"
 is "COCKPIT_ACTION: the suite did not see it, and the caller's file is empty" "1 0" \
    "$(cw_unseen COCKPIT_ACTION) $(wc -c < "$CW/c/act" | tr -d ' ')"
-for cw in COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR \
+for cw in COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR \
         COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR; do
     is "$cw: the suite did not see it" "1" "$(cw_unseen "$cw")"
 done
@@ -26952,6 +26953,18 @@ case $aswgot in
     *) bad "$aswrow" "... cannot tell whether $aswset sets apiKeyHelper: not JSON: <why>" "$aswgot" ;;
 esac
 rm -f "$aswset"
+# A drop-in of the managed settings that sets it refuses the switch too, read under
+# COCKPIT_MANAGED_DIR, the test seam that stands for /etc/claude-code.
+mkdir -p "$aswd/managed/managed-settings.d"
+aswpart="$aswd/managed/managed-settings.d/50-auth.json"
+printf '%s
+' '{"apiKeyHelper":"/bin/false"}' > "$aswpart"
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    COCKPIT_MANAGED_DIR="$aswd/managed" TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswk" 2>&1)
+is "a switch under a managed drop-in that sets apiKeyHelper refuses, and the pane stays (#2606)" \
+    "cockpit-tui: accounts: $aswk was not restarted under 3: $aswpart sets apiKeyHelper, whose key outranks the account's sign-in|$aswkpid" \
+    "$aswgot|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
+rm -rf "$aswd/managed"
 for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
     [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
         "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1

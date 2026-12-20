@@ -3,6 +3,7 @@
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::{Pane, State, fmt_dur};
 use crate::theme::Theme;
+use std::path::Path;
 
 pub mod accounts_pick;
 pub mod accounts_token;
@@ -245,15 +246,16 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
 /// `accounts login` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
+    let managed = crate::data::accounts::managed_root();
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(),
-        ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane),
-        ["switch", pane] if crate::board::is_pane_id(pane) => accounts_switch(pane, &stderr_note).map(|m| stderr_note(&m.said)),
-        ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false),
-        ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true),
-        ["auto-all", name] => auto_all_logged(name),
+        ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
+        ["switch", pane] if crate::board::is_pane_id(pane) => accounts_switch(pane, &stderr_note, &managed).map(|m| stderr_note(&m.said)),
+        ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
+        ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
+        ["auto-all", name] => auto_all_logged(name, &managed),
         ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane),
         ["login", dir] => return accounts_login(dir, None),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark)),
@@ -421,10 +423,10 @@ fn picker() -> i32 {
 /// it refuses. An account whose settings set an `apiKeyHelper`
 /// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606) and a folder tmux could not
 /// enter ([`folder_refused`], #1796) are refused. [`launch`] opens the window.
-fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
+fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> {
     let listed = crate::data::accounts::read()?.accounts;
     let (dir, set) = account_run(&listed, name)?;
-    crate::data::accounts::api_key_helper(dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
+    crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let (win, cwd) = pane_at(pane)?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
@@ -466,7 +468,7 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
 /// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. What it
 /// did, with the account it moved to and the pane's label.
-fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
+fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
     let listed = accounts::read()?.accounts;
@@ -575,7 +577,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
         Way::Restart(why) => why,
     };
     let (dir, set) = account_run(&listed, &next)?;
-    accounts::api_key_helper(dir).map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
+    accounts::api_key_helper(managed, dir).map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("{pane} was not restarted under {next}: {why}"));
@@ -659,24 +661,24 @@ fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Result
 /// its output dropped: tmux's `run-shell` would show that in a pane. Exit 1 for an
 /// `@cockpit_switch` it does not know or that tmux does not answer, and for accounts it cannot
 /// read.
-fn auto_logged(pane: &str, limit: bool) -> Result<(), String> {
-    accounts_auto(pane, limit).inspect_err(|e| crate::data::log(&format!("accounts auto {pane}: {e}")))
+fn auto_logged(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
+    accounts_auto(pane, limit, managed).inspect_err(|e| crate::data::log(&format!("accounts auto {pane}: {e}")))
 }
 
 /// #1604: [`accounts_auto_all`], its error also logged, as agent-state's `account-auto-all` runs
 /// it with its output dropped. Exit 1 as for [`auto_logged`], and when the board cannot name the
 /// account's panes ([`agents_on`](crate::data::agents_on)).
-fn auto_all_logged(name: &str) -> Result<(), String> {
-    accounts_auto_all(name).inspect_err(|e| crate::data::log(&format!("accounts auto-all {name}: {e}")))
+fn auto_all_logged(name: &str, managed: &Path) -> Result<(), String> {
+    accounts_auto_all(name, managed).inspect_err(|e| crate::data::log(&format!("accounts auto-all {name}: {e}")))
 }
 
 /// #1604: auto mode at a turn's end: [`auto_pane`] for `pane` while `@cockpit_switch` is `auto`
 /// ([`switch_mode`](crate::data::accounts::switch_mode)). agent-state runs this at each end of a
 /// turn of the pane's own claude, `done` or `error`, through `account-auto`. Unset or `key`, the
 /// switch is the board's `m` alone, and nothing happens here.
-fn accounts_auto(pane: &str, limit: bool) -> Result<(), String> {
+fn accounts_auto(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
     if crate::data::accounts::switch_mode()? {
-        auto_pane(pane, limit)?;
+        auto_pane(pane, limit, managed)?;
     }
     Ok(())
 }
@@ -687,10 +689,10 @@ fn accounts_auto(pane: &str, limit: bool) -> Result<(), String> {
 /// through [`auto_pane`], as at a turn's end: an idle one moves, and the switch's gate refuses a
 /// busy one, which its own turn end moves later. An error of [`auto_pane`] is the accounts' or
 /// the kept readings', the same for every pane, so the first one ends the run.
-fn accounts_auto_all(name: &str) -> Result<(), String> {
+fn accounts_auto_all(name: &str, managed: &Path) -> Result<(), String> {
     if crate::data::accounts::switch_mode()? {
         for pane in crate::data::agents_on(name)? {
-            auto_pane(&pane, false)?;
+            auto_pane(&pane, false, managed)?;
         }
     }
     Ok(())
@@ -710,7 +712,7 @@ fn accounts_auto_all(name: &str) -> Result<(), String> {
 /// after it when the move took the restart, each `#` doubled for tmux
 /// ([`shown_text`](crate::pick::shown_text)), and why it copied no trust is logged. A refusal logs
 /// the switch's reason. Neither is an error.
-fn auto_pane(pane: &str, limit: bool) -> Result<(), String> {
+fn auto_pane(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
     use crate::data::{Lines, accounts, accounts::Said, log};
     let Some(on) = crate::data::account_at(pane).filter(|n| n != accounts::UNSEEN) else {
         return Ok(());
@@ -738,7 +740,7 @@ fn auto_pane(pane: &str, limit: bool) -> Result<(), String> {
     };
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
-    match accounts_switch(pane, &note) {
+    match accounts_switch(pane, &note, managed) {
         Ok(Moved { to, label, restart, .. }) => {
             let how = restart.map(|why| format!(", restarted: {why}")).unwrap_or_default();
             let said = format!("cockpit: {label} moved from {on} to {to}: {closed}{how}");
