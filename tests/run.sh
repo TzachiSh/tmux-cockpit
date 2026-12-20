@@ -27100,9 +27100,9 @@ fresh_server -L "$AMM" -f /dev/null -- -d -s t -x 80 -y 24 -c "$ammd" 'exec slee
 amma=$("$TMUX_REAL" -L "$AMM" display -p -t t: '#{pane_id}' 2>/dev/null)
 ammb=$("$TMUX_REAL" -L "$AMM" split-window -d -P -F '#{pane_id}' -t t: -c "$ammd" \
     'exec sleep 3600' 2>/dev/null)
-amm_run() {
+amm_run() {                   # [AMM_TMUX=<TMUX>] <account-mod args> -> its output, then |rc=<exit>
     local out rc
-    out=$(TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
+    out=$(TMUX="${AMM_TMUX:-$SOCKDIR/$AMM,0,0}" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
     rc=$?
     printf '%s|rc=%s' "$out" "$rc"
 }
@@ -27135,8 +27135,7 @@ is "account-mod loaded on a pane with no claude pid, or one of another shape, wr
 # read is known by the pane it names, with no word from tmux. No server at TMUX: tmux's error
 # comes first.
 ammo=$(amm_run %999 loaded)
-ammx=$(TMUX="$ammd/no-server,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$amma" \
-    loaded 2>&1; printf '|rc=%s' "$?")
+ammx=$(AMM_TMUX="$ammd/no-server,0,0" amm_run "$amma" loaded)
 is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
     "agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 tmux-said agent-state account-mod: tmux did not read $amma's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $([ "${ammx%%$'\n'*}" != "$ammx" ] && echo tmux-said) ${ammx##*$'\n'} $(amm_opts)"
