@@ -23586,6 +23586,34 @@ is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1;" "$(
 is "and the board ran once" "board;" "$(bruns)"
 is "@cockpit_board_return off: panel too" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 is "and the board ran once again" "board;" "$(bruns)"
+# #2583: with the option off a ✕ note is still shown: the board comes back once with it, as it is
+# the only place a refusal is said. A plain note (the panel's above), a ✓ note (switch, below)
+# and no note (review) stay one-way.
+wact 'resume %1' >/dev/null
+case "$(bruns)" in
+    "board;board --select %1 --note "*"/note;✕ cockpit: the pane is gone, nothing resumed;")
+        ok "#2583: @cockpit_board_return off: a refused resume comes back once with its ✕ note" ;;
+    *) bad "#2583: @cockpit_board_return off: a refused resume comes back once with its ✕ note" \
+           "board;board --select %1 --note .../note;✕ cockpit: the pane is gone, nothing resumed;" \
+           "$(bruns)" ;;
+esac
+bwj=$(wact 'jump %9' -)
+case "$bwj|$(bruns)" in
+    "|board;board --select %9 --note "*"/note;✕ cockpit: no jump: the board was opened with no client; open it again;")
+        ok "#2583: and with no client a refused jump comes back too" ;;
+    *) bad "#2583: and with no client a refused jump comes back too" \
+           "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
+esac
+# A switch the stand-in binary answers with no line moved the pane: its note is "✓ cockpit: ".
+wact 'switch %1' >/dev/null
+case "$(bruns)" in
+    *"--select"*) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "the board ran once, then the switch" "$(bruns)" ;;
+    "board;"*"accounts switch %1;")
+        ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
+    *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "board;...accounts switch %1;" "$(bruns)" ;;
+esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
