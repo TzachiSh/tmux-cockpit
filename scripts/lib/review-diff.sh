@@ -258,7 +258,11 @@ tree_diff() {
     [ -n "$gd" ] || return 1
     local -a from=()
     scratch_index "$dir" "$gd" || return 1
-    copy_git "$idx" -C "$dir" --no-optional-locks add -N -A ${from[@]+"${from[@]}"} 2>/dev/null
+    # --sparse, as approve's add (#2442): an untracked file outside a sparse checkout's cone is
+    # in the diff the user approves, as it is in the checkpoint (#2636). An add that fails runs no
+    # diff: what it left out would read as approved. The callers say the diff could not be read.
+    copy_git "$idx" -C "$dir" --no-optional-locks add -N -A --sparse ${from[@]+"${from[@]}"} 2>/dev/null \
+        || { scratch_done; return 1; }
     local base=""
     if [ -n "$br" ]; then
         base=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}" "$br" "$head")
