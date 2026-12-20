@@ -2949,6 +2949,31 @@ fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
     assert!(!state.exists(), "no plugin ran");
 }
 
+/// #2608: a joined read whose answer holds no option record at all before the pane reads, which
+/// real tmux never prints for `show-options -g`, is the verb's error and not every option unset:
+/// the verb exits 1 with `tmux gave no <names>: no option record` and runs no plugin. The pane
+/// reads come back whole ([`READS`]).
+#[test]
+fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
+    let f = fixture("session-no-record");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    let body = format!("printf '\\036%s\\n' \"$*\" >> '{}'\n{READS}", log.display());
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let state = f.0.join("state");
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
+    let why = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: no option record\n");
+    assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert!(!state.exists(), "no plugin ran");
+}
+
 /// The options the dispatcher's one read asks for, as its errors join them: `@cockpit_trace`, then
 /// each plugin's switch in plugins::ALL's order (tui/src/hook/plugins.rs).
 const SWITCHES: &str = "@cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes";
