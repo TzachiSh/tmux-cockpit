@@ -581,7 +581,7 @@ impl Said {
 mod tests {
     use super::{
         DIR, Login, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, find, global_config, login_in, made_mark,
-        made_number, next_folder, reading, run_under,
+        made_number, next_folder, no_profile_dir, reading, run_under,
     };
 
     /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
