@@ -779,6 +779,32 @@ pid_kid() {                   # <pid> <parent> -> its start time, only while <pa
     s=${s##*) }; read -ra a <<<"$s"
     [ "${a[1]:-}" = "$2" ] && printf '%s' "${a[19]:-}"
 }
+# <file> <seconds> <comm...>: wait, at most <seconds>, until no pid listed in <file> (the first
+# word of each line) is a live process whose comm is one of <comm...>: gone, a zombie, or a number
+# another program now holds. Sends no signal. A stand-in started under a board or a --json read
+# ends by that reader's own teardown (its group kill past a wait, PR_SET_PDEATHSIG at its death)
+# or by its own end, and a kill after a comm check raced that teardown: kill found no such
+# process and printed so into the block's output (#2456). Prints the pids still there,
+# space-joined, and returns 1 then.
+pids_gone() {
+    local f=$1 secs=$2 i p c st left
+    shift 2
+    for i in $(seq 1 $((secs * 10))); do
+        left=
+        while IFS= read -r p; do
+            case $p in ''|*[!0-9]*) continue ;; esac
+            read -r c 2>/dev/null < "/proc/$p/comm" || continue
+            case " $* " in *" $c "*) ;; *) continue ;; esac
+            st=$(cat "/proc/$p/stat" 2>/dev/null) || continue
+            st=${st##*) }
+            [ "${st%% *}" = Z ] || left="$left${left:+ }$p"
+        done < <(cut -d' ' -f1 "$f" 2>/dev/null)
+        [ -z "$left" ] && return 0
+        [ "$i" -lt $((secs * 10)) ] && sleep 0.1
+    done
+    printf '%s' "$left"
+    return 1
+}
 # A pane's start, waited for on the pane's own process, never on #{pane_current_command}
 # (#1079). tmux names a pane from its foreground group's /proc cmdline. Where that read
 # fails or is empty, before the pane's process takes its tty and inside each exec, tmux
@@ -22975,6 +23001,28 @@ is "an unreachable tmux is exit 1 with empty stdout" "1 empty" \
 "$TMUX_REAL" -L "$TJ" kill-server >/dev/null 2>&1
 fi
 
+echo "== pids_gone: waits for a stand-in's sleep to go, and signals none (#2456) =="
+# The board blocks below wait with pids_gone for the sleeps their stand-ins started, where they
+# once read each pid's comm and killed it: the reader's own teardown could end the sleep in
+# between, and kill printed "No such process" into the block (#2456). One sleep ends by itself
+# mid-wait and its own exit status shows no signal reached it. One outlives the bound, and is
+# named; pid_sig then ends it, checked by its start time.
+PGD=$(mktmpd)
+sleep 0.5 & pg_p=$!
+printf '%s\n' "$pg_p" > "$PGD/one"
+pg_out=$(pids_gone "$PGD/one" 5 sleep); pg_rc=$?
+wait "$pg_p"; pg_ex=$?
+is "#2456: pids_gone waits for a sleep that ends mid-wait, and sends it no signal" "0||0" \
+   "$pg_rc|$pg_out|$pg_ex"
+sleep 30 & pg_p=$!
+pg_s=$(pid_start "$pg_p")
+printf '%s\n' "$pg_p" > "$PGD/two"
+pg_out=$(pids_gone "$PGD/two" 1 sleep); pg_rc=$?
+is "#2456: past its bound pids_gone names the pid still there" "1|$pg_p" "$pg_rc|$pg_out"
+pid_sig TERM "$pg_p" "$pg_s" > /dev/null
+wait "$pg_p" 2> /dev/null
+rm -rf "$PGD"; unset PGD pg_p pg_s pg_out pg_rc pg_ex
+
 echo "== cockpit-tui --json: one slow repo's git scan holds up no read (#2363) =="
 if need_tmux "cockpit-tui --json git wait"; then :; else
 # Two agent panes in two repos, and a git first on PATH that sleeps 4 s for b's alone: first for
@@ -22989,7 +23037,8 @@ for gw_r in a b; do
     git -C "$GWD/$gw_r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
         commit -q --allow-empty -m one
 done
-# The stand-in's sleep is its own pid, logged, so the row kills it rather than leave it behind.
+# The stand-in's sleep is its own pid, logged, so the row waits for it to go: the read's group
+# kill past its wait ends it, and nothing here signals it (#2456).
 gw_git=$(command -v git)
 cat > "$GWD/bin/git" <<GWEOF
 #!/bin/sh
@@ -23012,7 +23061,7 @@ for gw_p in "$GWA a" "$GWB b"; do
     "$TMUX_REAL" -L "$GW" set -p -t "${gw_p%% *}" @cockpit_dir "$GWD/${gw_p#* }" >/dev/null 2>&1
 done
 # <mode>: one read with the stand-in in that mode, all or counts. Sets gw_ms, gw_rows (id|diff|loc
-# per pane) and gw_ran: ran or none, then the pids of its sleeps a kill did not end.
+# per pane) and gw_ran: ran or none, then the pids of its sleeps still there after 3 s.
 gw_read() {
     printf '%s\n' "$1" > "$GWD/mode"
     rm -f "$GWD/slow.pids"
@@ -23024,11 +23073,7 @@ gw_read() {
         /^    "diff":/ { print id "|" $4 "|" loc }')
     gw_left=
     if [ -s "$GWD/slow.pids" ]; then
-        while IFS= read -r gw_pid; do kill "$gw_pid" 2>/dev/null; done < "$GWD/slow.pids"
-        sleep 0.2
-        while IFS= read -r gw_pid; do
-            ! kill -0 "$gw_pid" 2>/dev/null || gw_left="$gw_left $gw_pid"
-        done < "$GWD/slow.pids"
+        gw_left=$(pids_gone "$GWD/slow.pids" 3 sleep)
     fi
     gw_ran="$([ -s "$GWD/slow.pids" ] && echo ran || echo none)|$gw_left"
 }
@@ -23078,25 +23123,10 @@ is "#2364: it fails as for an unreachable server: exit 1, no output, the one lin
 is "#2364: tui.log names the command that timed out, and no more of its argv" "1|1" \
    "$(grep -c '^[0-9]* tmux did not answer list-panes in 2 s, killed$' "$XWD/tui.log" \
        2>/dev/null)|$(grep -c 'list-panes' "$XWD/tui.log" 2>/dev/null)"
-# Up to 1 s for the two to go: the sleep is reaped by whoever adopted it. A pid counts as left
-# only while its /proc comm is the stand-in's or sleep's and it is no zombie.
-xw_left=
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    xw_left=
-    while IFS=' ' read -r xw_pid xw_name; do
-        read -r xw_comm 2>/dev/null < "/proc/$xw_pid/comm" || continue
-        [ "$xw_comm" = "$xw_name" ] || continue
-        xw_st=$(cat "/proc/$xw_pid/stat" 2>/dev/null) || continue
-        xw_st=${xw_st##*) }
-        [ "${xw_st%% *}" = Z ] || xw_left="$xw_left $xw_pid"
-    done < <(paste -d' ' "$XWD/pids" <(printf 'tmux\nsleep\n') 2>/dev/null)
-    [ -z "$xw_left" ] && break
-    sleep 0.1
-done
-# only a pid whose comm reads sleep just before the kill is signalled
-for xw_pid in $xw_left; do
-    read -r xw_comm 2>/dev/null < "/proc/$xw_pid/comm" && [ "$xw_comm" = sleep ] && kill "$xw_pid"
-done
+# Up to 2 s for the two to go: the read's group kill takes the stand-in and its sleep, and the
+# sleep is reaped by whoever adopted it. A pid counts as left only while its /proc comm is the
+# stand-in's or sleep's and it is no zombie. Nothing here signals them (#2456).
+xw_left=$(pids_gone "$XWD/pids" 2 tmux sleep)
 is "#2364: the stand-in ran, and neither it nor its sleep is left" "2|" \
    "$(grep -c . "$XWD/pids" 2>/dev/null)|$xw_left"
 "$TMUX_REAL" -L "$XW" kill-server >/dev/null 2>&1
@@ -23121,7 +23151,7 @@ git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo"
 cat > "$GXD/bin/git" <<GXEOF
 #!/bin/sh
 case " \$* " in *" add -N "*)
-    : > "$GXD/in-add"; sleep 30 & printf '%s\n' "\$!" >> "$GXD/pids"; wait; exit 0 ;;
+    : > "$GXD/in-add"; printf '%s\n' "\$\$" >> "$GXD/pids"; exec sleep 30 ;;
 esac
 exec $(tq "$GXGIT") "\$@"
 GXEOF
@@ -23196,9 +23226,9 @@ is "#2387: a board ended by a hangup with no signal mid-scan leaves no scratch f
    "$(TMPDIR="$GXD/tmp" PATH="$GXD/bin:$PATH" COCKPIT_TMUX="$TMUX_REAL -L $GX" python3 -I "$GXPY" "$TMUX_REAL" "$GX" "$GXD/in-add" \
         "$COCKPIT_TUI_BIN" board 2>&1) $(gx_left)"
 "$TMUX_REAL" -L "$GX" kill-server >/dev/null 2>&1
-while IFS= read -r gx_pid; do
-    read -r gx_comm 2>/dev/null < "/proc/$gx_pid/comm" && [ "$gx_comm" = sleep ] && kill "$gx_pid"
-done < <(cat "$GXD/pids" 2>/dev/null)
+# the stand-in execs its sleep, so each reader's teardown ends it: none is signalled here (#2456)
+is "#2456: no stand-in sleep outlives the reads and boards that started it" "" \
+   "$(pids_gone "$GXD/pids" 3 sleep)"
 fi
 
 echo "== cockpit-tui board: the lost card names the tmux call that failed (#2378) =="
@@ -23208,12 +23238,13 @@ if need_tmux "the board's lost card"; then :; else
 # killed at its wait (TMUX_WAIT, 2 s), for a stand-in that sleeps 5 s on list-panes and runs the
 # real tmux for any other call, or failed in tmux's words, for a socket name with no socket
 # file, which tmux's client reports as "error connecting to <path> (No such file or directory)".
-# The stand-in logs its own pid and its sleep's, and only a pid whose comm reads sleep is signalled.
+# The stand-in logs its pid and execs its sleep, so the board's own teardown ends it, and the
+# block waits for that with no signal (#2456).
 LC="cockpit-lc-$$"; LCN="cockpit-lcnone-$$"; SOCKS="$SOCKS $LC $LCN"; LCD=$(mktmpd)
 cat > "$LCD/tmux" <<LCEOF
 #!/bin/sh
 case " \$* " in *" list-panes "*)
-    printf '%s\n' "\$\$" >> "$LCD/pids"; sleep 5 & printf '%s\n' "\$!" >> "$LCD/pids"; wait; exit 0 ;;
+    printf '%s\n' "\$\$" >> "$LCD/pids"; exec sleep 5 ;;
 esac
 exec "$TMUX_REAL" "\$@"
 LCEOF
@@ -23239,9 +23270,7 @@ else bad "#2378: a list-panes tmux refuses is named on the card, in tmux's words
     "tmux list-panes failed: error connecting to" "$(lc_cap "$LCF")"
 fi
 "$TMUX_REAL" -L "$LC" kill-server >/dev/null 2>&1
-while IFS= read -r lc_pid; do
-    read -r lc_comm 2>/dev/null < "/proc/$lc_pid/comm" && [ "$lc_comm" = sleep ] && kill "$lc_pid"
-done < <(cat "$LCD/pids" 2>/dev/null)
+is "#2456: no stand-in sleep outlives the boards that started it" "" "$(pids_gone "$LCD/pids" 3 sleep)"
 fi
 
 echo "== cockpit-tui board: the first paint does not wait on git (#2363) =="
@@ -23254,8 +23283,8 @@ if need_tmux "the board's first paint"; then :; else
 # for no git scan, so its first fetch, always in tui.log as "board tick N tiles fetch <took>",
 # ends under SLOW_TICK (500 ms), where a read that waits for git takes 1 s (GIT_WAIT). fp-beta's
 # row has a blank diff while its scan is under 1 s old, then reads git slow, and fp-alpha's
-# counts land: clean. The stand-in logs its sleep's pid, and only a pid whose comm reads sleep is
-# signalled.
+# counts land: clean. The stand-in logs its sleep's pid, and the block waits for it to go with no
+# signal: the board's death ends it (#2456).
 FP="cockpit-fp-$$"; SOCKS="$SOCKS $FP"; FPD=$(cd "$(mktmpd)" && pwd -P)
 mkdir -p "$FPD/fp-alpha" "$FPD/fp-beta" "$FPD/bin"
 for fp_r in fp-alpha fp-beta; do
@@ -23324,9 +23353,7 @@ else bad "#2363: fp-alpha's counts reach the board at a later tick" "fp-alpha â€
     "$(fp_row alpha)"
 fi
 "$TMUX_REAL" -L "$FP" kill-server >/dev/null 2>&1
-while IFS= read -r fp_pid; do
-    read -r fp_comm 2>/dev/null < "/proc/$fp_pid/comm" && [ "$fp_comm" = sleep ] && kill "$fp_pid"
-done < <(cat "$FPD/slow.pids" 2>/dev/null)
+is "#2456: no stand-in sleep outlives the board" "" "$(pids_gone "$FPD/slow.pids" 3 sleep)"
 fi
 
 echo "== cockpit-tui board: a row names its repo beside the branch =="
