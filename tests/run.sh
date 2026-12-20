@@ -26386,7 +26386,8 @@ is "two pastes that are not a setup-token are each refused, neither drawn, and n
     "refused|refused|said|no file" "$alstc|$(als_said)|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # An API key pasted first: the retry line names it as token_in does, it is not drawn, and the empty
-# paste after it keeps nothing. The key is made up.
+# paste after it keeps nothing. The key is made up. The retry line is matched whole, and the screen
+# is read for the key while that line is on it, before the clear that ends the step would wipe it.
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
@@ -26395,11 +26396,14 @@ als_paste
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l sk-ant-api03-zzSECRETzz_0001
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
 until_cap "$ALS" t:1 "*so nothing was written; paste it again*Paste 2's*"
-case $(als_text) in
-    *"the input is an API key, not a setup-token, so nothing was written; paste it again"*)
-        alstc=named ;;
-    *) alstc=unnamed ;;
-esac
+alsts=$(als_text)
+if printf '%s\n' "$alsts" | grep -q -x -F \
+    "the input is an API key, not a setup-token, so nothing was written; paste it again"; then
+    alstc=named
+else
+    alstc=unnamed
+fi
+case $alsts in *zzSECRET*) alstc="$alstc|drawn" ;; *) alstc="$alstc|unseen" ;; esac
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
 until_cap "$ALS" t:1 '*Enter closes this window*'
 case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
@@ -26407,7 +26411,7 @@ case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
     *) alstc="$alstc|unseen" ;;
 esac
 is "an API key pasted in the window is named on its retry line, not drawn, nothing kept (#1817)" \
-    "named|unseen|no file" "$alstc|$(als_nofile)"
+    "named|unseen|unseen|no file" "$alstc|$(als_nofile)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 : > "$alsd/out.stfail"
@@ -26438,10 +26442,12 @@ is "Ctrl-C at the setup-token paste keeps nothing, says so, and the window reach
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # A hangup at the paste prompt, a good token typed and no Enter: SIGHUP, sent to the board, the
 # window's own process as its command execs it, by pid_sig once its start time matches. The pane
-# stays open, so the read is not ended by a closed terminal: the signal interrupts it, the retry
-# reads the /dev/null the handler put on stdin, and what was typed comes back as the line. It is not
-# kept, as the window is gone by then. The board still ends, and the folder stays. The half second
-# lets the read take the typed bytes, one at a time with ICANON off, before the signal.
+# stays open, so the read is not ended by a closed terminal: the signal interrupts it, and the retry
+# reads end of file from the /dev/null the handler put on stdin, after the typed bytes, so the read
+# gives the closed-terminal Err and keep writes nothing. Were the bytes given back as a line, keep's
+# check that the window is still there would refuse them. The board still ends, and the folder
+# stays. The half second lets the read take the typed bytes, one at a time with ICANON off, before
+# the signal.
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
@@ -26556,10 +26562,12 @@ is "a 200-byte line at the setup-token offer is dropped whole, and the window st
     "$(als_said)|$alsta|$([ -n "$alstt" ] && [ "$(pid_start "$alstb")" = "$alstt" ] && echo alive)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # y typed at the offer with no Enter, then a hangup: SIGHUP to the board by pid_sig once its start
-# time matches. The read returns the y, which counts only while the window is there, so the step
-# skips. The window stays on exit, so its lines can be read after: the y path would clear them,
-# and claude setup-token, which claude_child kills at once after a hangup, may not get to record
-# its run, so the kept lines are the proof. The half second lets the read take the y.
+# time matches. The retry of the interrupted read gets end of file from /dev/null after the y, so
+# the read gives the closed-terminal Err and the step skips; were the y given back, the offer's
+# HUNG_UP check would skip it too. The window stays on exit, so its lines can be read after: the y
+# path would clear them, and claude setup-token, which claude_child kills at once after a hangup,
+# may not get to record its run, so the kept lines are the proof. The half second lets the read
+# take the y.
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 rm -f "$alsd/out.stenv"
 als_add
