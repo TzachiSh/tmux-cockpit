@@ -15703,7 +15703,9 @@ unset -f tsi_repo tsi_shared tsi_approve; unset TSI1 TSI2 tsi_was
 echo "== approve writes the checkpoint in a sparse checkout with an untracked file outside the cone (#2442) =="
 # approve's add -A on the index copy refused an untracked file outside the cone (exit 1) unless
 # given --sparse, so no tree and no refs/cockpit/reviewed/<branch> came out. It takes --sparse, as
-# the board's count does (gitsafe.rs), and the file is in the checkpoint.
+# the board's count does (gitsafe.rs), and the file is in the checkpoint. tree_diff's add -N -A
+# takes it too, so the review shows what approve records (#2636), and an add that fails fails
+# tree_diff instead of diffing what it left.
 tsp_repo() {                  # [sparse-index]: in/a and out/b committed, cone in, in/a edited, out/u new
     local r; r=$(mktmpd)
     (export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -15726,8 +15728,17 @@ is "#2442: the cone repo is sparse, out/u untracked outside it" "true|out/u" \
 is "#2442: approve in a cone checkout records the edit and the file outside the cone" \
    "0|in/a out/b out/u|a2" "$(tsp_approve "$TSP1")"
 is "#2442: and in a sparse-index checkout too" "0|in/a out/b out/u|a2" "$(tsp_approve "$TSP2")"
-rm -rf "$TSP1" "$TSP2"
-unset -f tsp_repo tsp_approve; unset TSP1 TSP2
+# a repo approve has not marked: a since-review base would diff against its checkpoint
+TSP3=$(tsp_repo)
+is "#2636: tree_diff in a cone checkout names the edit and the file outside the cone" \
+   "0|1	1	in/a|1	0	out/u" "$(tdiff "$TSP3" --numstat > "$TSP3.out"; printf '%s|' "$?"; paste -sd'|' "$TSP3.out")"
+mkdir -p "$TSP3.bin"
+printf '#!/bin/sh\ncase " $* " in *" add "*) echo "fatal: add refused" >&2; exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$TSP3.bin/git"; chmod +x "$TSP3.bin/git"
+is "#2636: an add that fails makes tree_diff fail, with no diff" "1|" \
+   "$(PATH="$TSP3.bin:$PATH" tdiff "$TSP3" --numstat > "$TSP3.out" 2> /dev/null; printf '%s|' "$?"; cat "$TSP3.out")"
+rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin"
+unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3
 
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)
