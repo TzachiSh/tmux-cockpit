@@ -24485,6 +24485,9 @@ echo "== cockpit-tui board: the header says why the agent view cannot poll (#173
 # opens a board of its own, and the last one reads through a tmux whose list-panes fails while
 # a flag file is there: a failed read keeps the message, beside the stale age, until the lost
 # card covers both after three.
+# The first two rows change the option only once the agent's row reads "no repo": the board's
+# first read waits for no git scan, and the read that takes the scan's landing redraws whatever
+# else it carries. Past it, only the message's own part of the redraw gate brings the change on.
 if need_tmux "the board's poll error part"; then :; else
 VE="cockpit-ve-$$"; SOCKS="$SOCKS $VE"; VED=$(mktmpd)
 cat > "$VED/tmux" <<VEEOF
@@ -24527,10 +24530,13 @@ ve_gone() {                   # until the header has its agent and no poll error
 ve_why='no claude on PATH'
 # the tiles' header, or the list's, which adds the session count after the agent count
 ve_want="* board · 1 agent*· ✕ agent view cannot poll: $ve_why*"
+# the row's stat once the git scan of the pane's folder, in no repo, has landed
+ve_known='*no repo*'
 ve_row="#1738: a @cockpit_poll_err set while the board is open goes on its header"
 ve_unset
 ve_open "$TMUX_REAL -L $VE" a
-if until_cap "$VE" "$VEW" '*board · 1 agent*' && ve_set "$ve_why" &&
+if until_cap "$VE" "$VEW" '*board · 1 agent*' && until_cap "$VE" "$VEW" "$ve_known" &&
+    ve_set "$ve_why" &&
     until_cap "$VE" "$VEW" "$ve_want"; then ok "$ve_row"
 else bad "$ve_row" "$ve_want" "$(ve_cap)"
 fi
@@ -24538,7 +24544,8 @@ ve_shut
 ve_row="#1738: the header drops the part once @cockpit_poll_err is unset, with the board open"
 ve_set "$ve_why"
 ve_open "$TMUX_REAL -L $VE" b
-if until_cap "$VE" "$VEW" "$ve_want" && ve_unset && ve_gone; then ok "$ve_row"
+if until_cap "$VE" "$VEW" "$ve_want" && until_cap "$VE" "$VEW" "$ve_known" && ve_unset &&
+    ve_gone; then ok "$ve_row"
 else bad "$ve_row" "board · 1 agent and no cannot poll" "$(ve_cap)"
 fi
 ve_shut
@@ -24551,7 +24558,7 @@ if until_cap "$VE" "$VEW" "$ve_want" && : > "$VED/fail" && until_cap "$VE" "$VEW
 else bad "$ve_row" "$ve_stale" "$(ve_cap)"
 fi
 ve_shut
-unset ve_why ve_want ve_row ve_stale
+unset ve_why ve_want ve_known ve_row ve_stale
 "$TMUX_REAL" -L "$VE" kill-server >/dev/null 2>&1
 fi
 
