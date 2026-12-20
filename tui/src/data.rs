@@ -131,10 +131,11 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// may hold a newline. When tmux does not answer, or its answer holds a line before the first key
 /// that is no record of a name asked for or a second record of one, the error is
 /// `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). When a read's key is
-/// missing, it is `tmux gave no answer to the pane read of <pane>`. Each read's format ends in
-/// [`READ_END`], which the answer gives back without: a read whose end came back empty was cut, and
-/// the error is `tmux cut the pane read of <pane>` (#2414). Nothing to read makes no call: tmux with
-/// no command at all is new-session.
+/// missing, it is `tmux gave no answer to the pane read of <pane>`. Each read's format and each
+/// option's record end in [`READ_END`], which the answer gives back without: one whose end came back
+/// empty was cut, and the error is `tmux cut the pane read of <pane>` (#2414) or `tmux cut the
+/// option read of <name>` (#2596). Nothing to read makes no call: tmux with no command at all is
+/// new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -150,7 +151,7 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
             "show-options".into(),
             "-gq".into(),
             "-F".into(),
-            option_record(name),
+            format!("{}{READ_END}", option_record(name)),
             (*name).into(),
         ]);
     }
@@ -179,24 +180,33 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         .map(read_whole)
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| format!("tmux cut the pane read of {of}"))?;
-    Ok((records(head, names).map_err(|line| gave(&format!("{line:?}")))?, answers))
+    let values = records(head, names).map_err(|fault| match fault {
+        RecordFault::Stray(line) => gave(&format!("{line:?}")),
+        RecordFault::Cut(name) => format!("tmux cut the option read of {name}"),
+    })?;
+    Ok((values, answers))
 }
 
-/// The end of each pane read's format in [`options_and_reads`] (#2414): `\x1f` and the server's
-/// pid, a global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane
-/// that is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time
-/// limit (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
-/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
-/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty.
+/// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
+/// #2596): `\x1f` and the server's pid, a global format (`format_cb_pid` in tmux's format.c) that
+/// tmux fills for any target, a pane that is gone too, as display-message takes `-t` with
+/// CMD_FIND_CANFAIL. Once tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms,
+/// `format_check_time`) trips, the rest of the read is lost: the answer stops short, or what is left
+/// of it comes back empty (#707, #1450). Either way a read cut anywhere ends with no pid, where a
+/// gone pane leaves only the pane's own fields empty.
 const READ_END: &str = "\u{1f}#{pid}";
 
-/// A pane read's answer from [`split_reads`] without its [`READ_END`]: the line's text up to its
-/// last `\x1f`, and the line's newline. None when what follows that `\x1f` is not a pid, all
-/// digits, as a cut read leaves it empty.
+/// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
+/// line's newline. None for a cut read.
 fn read_whole(answer: &str) -> Option<String> {
-    let line = answer.strip_suffix('\n').unwrap_or(answer);
-    let (body, pid) = line.rsplit_once('\u{1f}')?;
-    (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{body}\n"))
+    unended(answer.strip_suffix('\n').unwrap_or(answer)).map(|body| format!("{body}\n"))
+}
+
+/// `text` without its [`READ_END`]: up to its last `\x1f`. None when what follows that `\x1f` is
+/// not a pid, all digits, as a cut read or record leaves it empty, or when there is no `\x1f`.
+fn unended(text: &str) -> Option<&str> {
+    let (body, pid) = text.rsplit_once('\u{1f}')?;
+    (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(body)
 }
 
 /// The key a pane read's answer starts with in [`options_and_reads`]'s answer, before its place and
@@ -235,9 +245,10 @@ fn option_record(key: &str) -> String {
 }
 
 /// The value of each of `names` in `out`, the head of [`options_and_reads`]'s answer before the
-/// first read's key, empty for a name with no record. Err holds the first line that is no record of
-/// a name asked for, or a second record of one.
-fn records(out: &str, names: &[&str]) -> Result<Vec<String>, String> {
+/// first read's key, empty for a name with no record. A record is the name, `\x1f`, and the value
+/// ended like a pane read ([`unended`]). Err is the first fault: a line that is no record of a name
+/// asked for or a second record of one, or a record whose end is not a pid, which was cut.
+fn records(out: &str, names: &[&str]) -> Result<Vec<String>, RecordFault> {
     let mut values: Vec<Option<String>> = vec![None; names.len()];
     let body = out.strip_suffix('\n').unwrap_or(out);
     if body.is_empty() {
@@ -249,11 +260,23 @@ fn records(out: &str, names: &[&str]) -> Result<Vec<String>, String> {
             .split_once('\u{1f}')
             .and_then(|(k, v)| Some((names.iter().position(|n| *n == k)?, v)));
         match at {
-            Some((i, v)) if values[i].is_none() => values[i] = Some(v.to_string()),
-            _ => return Err(line.to_string()),
+            Some((i, v)) if values[i].is_none() => {
+                let v = unended(v).ok_or_else(|| RecordFault::Cut(names[i].to_string()))?;
+                values[i] = Some(v.to_string());
+            }
+            _ => return Err(RecordFault::Stray(line.to_string())),
         }
     }
     Ok(values.into_iter().map(Option::unwrap_or_default).collect())
+}
+
+/// Why [`records`] read no values.
+#[derive(Debug, PartialEq, Eq)]
+enum RecordFault {
+    /// The line that is no record of a name asked for, or a second record of one.
+    Stray(String),
+    /// The name whose record's end came back cut.
+    Cut(String),
 }
 
 pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
@@ -4454,13 +4477,13 @@ mod tests {
     #[test]
     fn a_joined_read_splits_its_answers_at_each_key() {
         let keys = ["read0".to_string(), "read1".to_string()];
-        let out = "@a\u{1f}on\nread0\u{1f}%5\u{1f}x\ny read1\u{1f}\nread1\u{1f}%5\u{1f}z\n";
+        let out = "@a\u{1f}on\u{1f}1\nread0\u{1f}%5\u{1f}x\ny read1\u{1f}\nread1\u{1f}%5\u{1f}z\n";
         let (head, answers) = split_reads(out, &keys).expect("both keys");
-        assert_eq!(head, "@a\u{1f}on\n");
+        assert_eq!(head, "@a\u{1f}on\u{1f}1\n");
         assert_eq!(answers, ["%5\u{1f}x\ny read1\u{1f}\n", "%5\u{1f}z\n"]);
         assert_eq!(split_reads("read0\u{1f}%5\n", &keys[..1]), Some(("", vec!["%5\n".to_string()])));
-        assert_eq!(split_reads("@a\u{1f}on\n", &keys[..1]), None);
-        assert_eq!(split_reads("@a\u{1f}on\n", &[]), Some(("@a\u{1f}on\n", vec![])));
+        assert_eq!(split_reads("@a\u{1f}on\u{1f}1\n", &keys[..1]), None);
+        assert_eq!(split_reads("@a\u{1f}on\u{1f}1\n", &[]), Some(("@a\u{1f}on\u{1f}1\n", vec![])));
     }
 
     /// #2414: a pane read's answer ends in its [`READ_END`], the server's pid, which comes off. A
@@ -4478,18 +4501,28 @@ mod tests {
         assert_eq!(read_whole("4242\n"), None);
     }
 
-    /// #2119: [`global_options`]'s answer, one record a name. Out of order each reads its own, a
-    /// name with no record is empty, and a value whose newlines became `\x1f` stays whole. A line
-    /// that is no record of a name asked for, or a second record of one, is the error's line.
+    /// #2119: [`global_options`]'s answer, one record a name, ended with the server's pid (#2596),
+    /// which comes off. Out of order each reads its own, a name with no record is empty, and a value
+    /// whose newlines became `\x1f` stays whole. A line that is no record of a name asked for, or a
+    /// second record of one, is the error's line. A record whose end is empty or missing was cut.
     #[test]
     fn global_options_reads_each_option_from_its_own_record() {
         let names = ["@a", "@b-c", "@d"];
-        let got = records("@d\u{1f}x\u{1f}y\n@a\u{1f}on\n", &names);
+        let got = records("@d\u{1f}x\u{1f}y\u{1f}4242\n@a\u{1f}on\u{1f}4242\n", &names);
         assert_eq!(got, Ok(vec!["on".into(), String::new(), "x\u{1f}y".into()]));
+        assert_eq!(records("@a\u{1f}\u{1f}1\n", &names), Ok(vec![String::new(); 3]));
         assert_eq!(records("", &names), Ok(vec![String::new(); 3]));
-        assert_eq!(records("@b-c\u{1f}off\nstray\n", &names), Err("stray".into()));
-        assert_eq!(records("@e\u{1f}on\n", &names), Err("@e\u{1f}on".into()));
-        assert_eq!(records("@a\u{1f}on\n@a\u{1f}off\n", &names), Err("@a\u{1f}off".into()));
+        let stray = |l: &str| Err(RecordFault::Stray(l.into()));
+        assert_eq!(records("@b-c\u{1f}off\u{1f}1\nstray\n", &names), stray("stray"));
+        assert_eq!(records("@e\u{1f}on\u{1f}1\n", &names), stray("@e\u{1f}on\u{1f}1"));
+        assert_eq!(
+            records("@a\u{1f}on\u{1f}1\n@a\u{1f}off\u{1f}1\n", &names),
+            stray("@a\u{1f}off\u{1f}1")
+        );
+        let cut = Err(RecordFault::Cut("@a".into()));
+        assert_eq!(records("@a\u{1f}on\u{1f}\n", &names), cut);
+        assert_eq!(records("@a\u{1f}on\n", &names), cut);
+        assert_eq!(records("@d\u{1f}x\u{1f}y\u{1f}1\n@a\u{1f}\n", &names), cut);
     }
 
     /// tests/fixtures/transcript-rule.tsv's cfg lines: the dir lib/claudedir.sh finds for

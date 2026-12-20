@@ -1158,7 +1158,9 @@ other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
 (`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
-reading is kept (#2358). No such value reaches `acct-note` from agent-context: an unset or empty
+reading is kept (#2358), and a clock before 1970, with
+`the clock is before 1970, so the hook writes nothing`, the dispatched verbs' line, before the
+reading is kept (#2351). No such value reaches `acct-note` from agent-context: an unset or empty
 `TMUX_PANE` draws no line, and any other value that `lib/pane.sh`'s `is_pane` refuses, `%1x`
 too, is said once on the client through `hook_fault`
 (`agent-context: <value> is no pane id, so ...`), writes nothing on tmux and still draws the line
@@ -1196,7 +1198,9 @@ when that id is the pane asked for: tmux answers that read for a pane it cannot 
 pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
 cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
 end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`, where an empty
-id with the pid whole is a pane that is gone, and stays unsaid (#2414). A read that fails or is of
+id with the pid whole is a pane that is gone, and stays unsaid (#2414). Each option record in that
+read (`@cockpit_trace`, each plugin's switch) ends in the pid too, and one cut is the verb's error
+`tmux cut the option read of <name>`, so no plugin runs (#2596). A read that fails or is of
 no pane writes nothing and is the plugin's fault, which the trace line names. It reads these
 fields of the hook payload and writes them with `set-option -p`, which does not expand formats:
 
