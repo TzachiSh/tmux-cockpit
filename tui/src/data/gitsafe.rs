@@ -149,7 +149,7 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
 }
 
 /// #2367: how long one quick read waits for git: the fleet's rev-parse ([`probe`]), the branch
-/// popup's reads ([`git`]) and the filter-config read before a write ([`no_filters`]). The hook
+/// popup's reads ([`git_said`]) and the filter-config read before a write ([`no_filters`]). The hook
 /// path's rev-parse took about 18 ms on a repo on a Windows drive under WSL2 (#2367). Past 2 s,
 /// as for tmux ([`TMUX_WAIT`]), git is stuck, not slow.
 ///
@@ -215,7 +215,61 @@ pub(crate) type Said = Result<String, (Option<i32>, String)>;
 /// `args` in `dir` as every read here runs them ([`command`]), with git's own words when it
 /// fails (#1575), within [`PROBE_WAIT`] (#2367).
 pub(crate) fn git_said(dir: &str, args: &[&str]) -> Said {
-    said(command(dir, &[], None, args), PROBE_WAIT)
+    git_said_within(dir, args, PROBE_WAIT)
+}
+
+/// [`git_said`] within `wait`: the branch popup's graph waits [`SCAN_WAIT`] (#2582).
+pub(crate) fn git_said_within(dir: &str, args: &[&str], wait: Duration) -> Said {
+    said(command(dir, &[], None, args), wait)
+}
+
+/// git's words, in C, for a folder in no repository.
+const NOT_A_REPO: &str = "fatal: not a git repository";
+
+/// Whether a failed [`Said`] git said its folder is in no repository: git's fatal errors exit
+/// 128, and this one opens a line with [`NOT_A_REPO`].
+pub(crate) fn no_repo(code: Option<i32>, err: &str) -> bool {
+    code == Some(128) && err.lines().any(|l| l.starts_with(NOT_A_REPO))
+}
+
+/// A failed [`Said`] git in one line: git's first line, or its exit code when that line is
+/// empty, or the words of a git that did not exit by itself (#1575, #2582).
+pub(crate) fn said_why(code: Option<i32>, err: &str) -> String {
+    match code {
+        Some(c) => err
+            .lines()
+            .next()
+            .filter(|l| !l.is_empty())
+            .map_or_else(|| format!("git exited {c}"), str::to_string),
+        None => err.to_string(),
+    }
+}
+
+/// The branch a folder's HEAD is on, as git answers [`BRANCH`].
+#[derive(Debug, PartialEq)]
+pub(crate) enum OnBranch {
+    Named(String),
+    Detached,
+    NoRepo,
+}
+
+/// What `msg who` and the branch popup ask for the branch: HEAD's short name, quietly.
+pub(crate) const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+
+/// The one reading of git's answer to [`BRANCH`] (#2582). The exit code decides, so a trace
+/// variable that writes on stderr changes no answer. git-symbolic-ref(1) says of --quiet: "Do not
+/// issue an error message if the `<name>` is not a symbolic ref but a detached HEAD; instead exit
+/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c, and this file's
+/// git_said test on real git), and git's fatal errors exit 128. So exit 1 is
+/// [`OnBranch::Detached`], and [`no_repo`] is [`OnBranch::NoRepo`]. Any other failure is
+/// [`said_why`]'s line.
+pub(crate) fn branch_said(said: Said) -> Result<OnBranch, String> {
+    match said {
+        Ok(out) => Ok(OnBranch::Named(out.strip_suffix('\n').unwrap_or(&out).to_string())),
+        Err((Some(1), _)) => Ok(OnBranch::Detached),
+        Err((code, err)) if no_repo(code, &err) => Ok(OnBranch::NoRepo),
+        Err((code, err)) => Err(said_why(code, &err)),
+    }
 }
 
 /// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
@@ -251,13 +305,6 @@ fn not_run(e: NotRun, wait: Duration) -> String {
         NotRun::Late => timed_out(wait),
         NotRun::WaitFailed(why) => why,
     }
-}
-
-/// [`run_by`] within `wait`: git's stdout as text, whatever its exit. `Err` is [`not_run`]'s
-/// words (#2367).
-pub(crate) fn git(dir: &str, extra: &[String], index: Option<&Path>, args: &[&str], wait: Duration) -> Result<String, String> {
-    let (_, out) = run_by(dir, extra, index, args, Instant::now() + wait).map_err(|e| not_run(e, wait))?;
-    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// How many of [`SAFE`]'s entries a git that writes the work tree takes: all but the
@@ -1642,7 +1689,7 @@ mod tests {
         assert_eq!(del, (FILES * (FILES + 1) / 2) as u64, "every file's lines, each once");
     }
 
-    const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+    use super::BRANCH;
 
     #[test]
     fn git_said_gives_what_git_prints_and_how_it_failed() {
