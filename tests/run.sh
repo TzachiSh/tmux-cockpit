@@ -42759,8 +42759,8 @@ echo "== every popup key cockpit.tmux binds starts its command with the scans' m
 # would count as a pane on tmux next-3.9. The six popup keys a default load binds: t, b, f, i, r
 # and w. t, f and i are display-popups, and tmux prints a bound command's argument as
 # #{pane_start_command} prints a pane's: both go through args_escape, which double-quotes a
-# string with a space. b, r and w run scripts/key-popup (#2566), whose one display-popup takes
-# its command from popup_cmd.
+# string with a space. b, r and w run scripts/key-popup (#2566), whose one popup_open call
+# takes its command from popup_cmd.
 # A popup command built anywhere but lib/fmt.sh's popup_cmd could start without the mark, so
 # only fmt.sh names it, by its variable or its text (#1467). fmt.sh's own lines are the
 # pattern's positive control: a pattern that matches nothing lists no file at all.
@@ -42775,8 +42775,8 @@ MPK="cockpit-mpk-$$"; SOCKS="$SOCKS $MPK"; MPKD=$(mktmpd)
 MPKL=$("$TMUX_REAL" -L "$MPK" list-keys -F '#{key_command}' 2>/dev/null)
 is "six keys open a popup, and each popup's command starts with the mark" "3 3|3|1 1" \
    "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")|\
-$(grep -c 'key-popup' <<<"$MPKL")|$(grep -c 'tmux display-popup' "$DIR/scripts/key-popup") \
-$(grep -c -- '-E "$(popup_cmd ' "$DIR/scripts/key-popup")"
+$(grep -c 'key-popup' <<<"$MPKL")|$(grep -c '^popup_open ' "$DIR/scripts/key-popup") \
+$(sed -n '/^popup_open() {/,/^}/p' "$DIR/scripts/lib/fmt.sh" | grep -c -- '-E "$(popup_cmd ')"
 "$TMUX_REAL" -L "$MPK" kill-server >/dev/null 2>&1
 fi
 

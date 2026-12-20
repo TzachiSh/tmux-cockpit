@@ -15,7 +15,7 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$d/lib/fmt.sh" || exit 1   # dmsg, popup_cmd
+. "$d/lib/fmt.sh" || exit 1   # dmsg, popup_open
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal
 
@@ -41,9 +41,5 @@ case ${script##*/} in
 esac
 tenv=()
 for e in "$@"; do tenv+=(-e "$e"); done
-# Words, not the exit status, as tm --popup judges its popup: display-popup waits until the popup
-# closes and then exits with its command's status, so a cancel is 1 with no words, while tmux's
-# refusal is a line on stderr (#2552).
-said=$(tmux display-popup -c "$client" -t "$pane" -w "$w" -h "$h" -T "$title" \
-    ${tenv[@]+"${tenv[@]}"} -E "$(popup_cmd "${words[@]}")" 2>&1)
-[ -z "$said" ] || { say "cockpit: tmux opened no popup: $said"; exit 1; }
+popup_open "$client" "$pane" "$w" "$h" "$title" ${tenv[@]+"${tenv[@]}"} -- "${words[@]}" ||
+    { say "cockpit: $REPLY"; exit 1; }
