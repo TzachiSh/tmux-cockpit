@@ -400,7 +400,7 @@ poller and the hooks keep the reason there, and only the poller's failed reads a
 once, in a message. While it is set the row warns with it, and the fix names the docs that say
 what each one means and what clears it ([Agent view and background
 jobs](reference/states.md#agent-view-and-background-jobs)). With none it is `ok`, and with no
-server `skip`.
+server `skip`. The board's header shows the same text while it is set.
 
 The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hooks' subagent
 logs (#407, #1946): `ok` with the sessions it read, `warn` when a session's newest `Stop`

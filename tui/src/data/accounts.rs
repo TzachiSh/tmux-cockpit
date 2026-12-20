@@ -93,7 +93,8 @@ pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
 /// (<https://code.claude.com/docs/en/authentication>,
 /// <https://code.claude.com/docs/en/env-vars>). The authentication page ranks that pair, both set,
 /// above a `/login`, as it does the profile, so each half is here. [`auth_status`] runs with none
-/// of them, so its answer is the folder's own. Each claude [`run_under`] starts runs with none of
+/// of them, and with an empty Anthropic configuration folder ([`no_profile_dir`], #2541), so its
+/// answer is the folder's own. Each claude [`run_under`] starts runs with none of
 /// them too (#1958), as one set in tmux's environment would outrank the folder's login while the
 /// tile names the folder's account.
 const LOGIN_ENV: [&str; 13] = [
@@ -131,8 +132,10 @@ pub(crate) const PICK_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// #1815, #1846: `claude auth status` for the folder `dir`, the documented login check
 /// (<https://code.claude.com/docs/en/cli-reference>): `claude` the program the login window
 /// runs, with `CLAUDE_CONFIG_DIR` set to `dir`, or removed for `None`, Claude Code's default
-/// `~/.claude`, as that account's claude runs, and none of [`LOGIN_ENV`].
-pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Command {
+/// `~/.claude`, as that account's claude runs, and none of [`LOGIN_ENV`]. #2541:
+/// `ANTHROPIC_CONFIG_DIR` is set to `none`, the empty folder of [`no_profile_dir`], so no
+/// Anthropic profile answers for a folder with no login of its own.
+pub(crate) fn auth_status(dir: Option<&Path>, claude: &str, none: &Path) -> std::process::Command {
     let mut c = std::process::Command::new(claude);
     c.args(["auth", "status"]);
     match dir {
@@ -142,7 +145,110 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Com
     for v in LOGIN_ENV {
         c.env_remove(v);
     }
+    c.env("ANTHROPIC_CONFIG_DIR", none);
     c
+}
+
+/// #2541: the name of [`no_profile_dir`]'s folder in the state folder's `tmux-cockpit/`.
+const NO_PROFILE: &str = "anthropic-none";
+
+/// #2541: the folder the login checks ([`auth_status`]) read Anthropic profiles from,
+/// [`NO_PROFILE`] under `root`, the state folder's `tmux-cockpit/`. Claude Code reads the
+/// active profile from `ANTHROPIC_CONFIG_DIR`, or by default from `~/.config/anthropic`
+/// (<https://code.claude.com/docs/en/authentication>), and an active profile there answers
+/// `auth status` as logged in for a folder that has no login of its own. The folder is made
+/// private when missing ([`own_leaf`](crate::store::own_leaf)). One that cannot be made, is not
+/// private, cannot be read or holds anything is the error, and no check runs.
+pub(crate) fn no_profile_dir(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join(NO_PROFILE);
+    crate::store::own_leaf(&dir, crate::store::euid())?;
+    let shown = crate::store::shown(&dir);
+    let mut held = std::fs::read_dir(&dir).map_err(|e| format!("cannot read {shown}: {e}"))?;
+    if held.next().is_some() {
+        return Err(format!("{shown} is not empty, so an Anthropic profile could be read from it"));
+    }
+    Ok(dir)
+}
+
+/// The largest settings file Claude Code takes
+/// (<https://code.claude.com/docs/en/cli-reference.md>, `--settings`).
+const SETTINGS_MAX: u64 = 2 << 20;
+
+/// The text of the settings file at `path`, or why it cannot be read: it cannot be opened, is no
+/// regular file or is over [`SETTINGS_MAX`]. A link counts as the file it leads to. The one reader
+/// of Claude Code's settings files: a layout restore's `--settings` and [`api_key_helper`]'s files.
+pub(crate) fn read_settings(path: &Path) -> Result<String, String> {
+    // `read_small` refuses a link, so it gets the file the link leads to
+    let file = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    crate::board::read_small(&file, SETTINGS_MAX)
+}
+
+/// #2606: whether the settings `text` sets `apiKeyHelper`, or why that cannot be told: it is no
+/// JSON. JSON that is no object sets nothing.
+pub(crate) fn sets_api_key_helper(text: &str) -> Result<bool, String> {
+    let settings: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    Ok(settings.get("apiKeyHelper").is_some())
+}
+
+/// #2606: the folder of Claude Code's managed settings on Linux and WSL, which holds
+/// `managed-settings.json` and an optional `managed-settings.d/`
+/// (<https://code.claude.com/docs/en/managed-settings>, "Where each mechanism stores the policy").
+/// #2606: the folder of Claude Code's managed settings, `/etc/claude-code` on Linux
+/// (<https://code.claude.com/docs/en/managed-settings>), or `COCKPIT_MANAGED_DIR`, a test seam. The
+/// one reader of that variable: each command reads it once and hands it to [`api_key_helper`].
+pub(crate) fn managed_root() -> PathBuf {
+    std::env::var_os("COCKPIT_MANAGED_DIR").map_or_else(|| "/etc/claude-code".into(), PathBuf::from)
+}
+
+/// #2606: why claude started under the account folder `dir` would not run on that account's
+/// sign-in, or `Ok`. An `apiKeyHelper` outranks a setup-token and a `/login`
+/// (<https://code.claude.com/docs/en/authentication>, "Authentication precedence", item 4), and any
+/// settings file may set it. Read here: the account's own `settings.json`, then the managed
+/// settings under `managed` ([`managed_root`]): `managed-settings.json`, then each `*.json` in
+/// `managed-settings.d/` in name order, hidden ones left out, the files Claude Code merges
+/// (<https://code.claude.com/docs/en/managed-settings>, "Split a file-based policy across teams").
+/// Any file that sets the key refuses, so the merge order does not matter here. A project's
+/// settings are left out, by the owner's call on #2606. A missing file sets nothing. One that sets
+/// the key is the error that names it, and so is one that cannot be read or is no JSON. The one
+/// rule for `accounts start`, the switch's restart, the board's `o` and a layout restore.
+pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), String> {
+    let mut files = vec![dir.join("settings.json"), managed.join("managed-settings.json")];
+    let drop_in = managed.join("managed-settings.d");
+    let listed = match std::fs::read_dir(&drop_in) {
+        Ok(entries) => drop_ins(entries.map(|e| e.map(|e| e.path()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    };
+    files.extend(listed.map_err(|e| {
+        let shown = crate::store::shown(&drop_in);
+        format!("cannot tell whether {shown} holds a file that sets apiKeyHelper: {e}")
+    })?);
+    for file in files {
+        let shown = crate::store::shown(&file);
+        let cannot = |why: String| format!("cannot tell whether {shown} sets apiKeyHelper: {why}");
+        if !file.try_exists().map_err(|e| cannot(e.to_string()))? {
+            continue;
+        }
+        if read_settings(&file).and_then(|text| sets_api_key_helper(&text)).map_err(cannot)? {
+            return Err(format!("{shown} sets apiKeyHelper, whose key outranks the account's sign-in"));
+        }
+    }
+    Ok(())
+}
+
+/// The `*.json` among `listed`, the entries of `managed-settings.d/`, in name order, hidden ones
+/// left out. An entry that could not be read is the error, as it could be one that sets the key.
+fn drop_ins(listed: impl Iterator<Item = std::io::Result<PathBuf>>) -> std::io::Result<Vec<PathBuf>> {
+    let mut json: Vec<PathBuf> = listed
+        .collect::<std::io::Result<Vec<PathBuf>>>()?
+        .into_iter()
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str());
+            name.is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
+        })
+        .collect();
+    json.sort();
+    Ok(json)
 }
 
 /// #1815: what [`auth_status`]'s command `c` says, as the docs give it: exit 0 is logged in,
@@ -555,8 +661,8 @@ impl Said {
 #[cfg(test)]
 mod tests {
     use super::{
-        DIR, Login, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, find, global_config, login_in, made_mark,
-        made_number, next_folder, reading, run_under,
+        DIR, Login, MAIN, STRIPPED, account_config, api_key_helper, auth_said, auth_status, closed_for, drop_ins, find, global_config,
+        login_in, made_mark, made_number, next_folder, no_profile_dir, reading, run_under,
     };
 
     /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
@@ -836,13 +942,14 @@ mod tests {
 
     /// #1815: the login check is `claude auth status`, the program given, under the folder, with
     /// no login the caller's environment holds: each of those variables is removed. #1846: for
-    /// Claude Code's default, `None`, `CLAUDE_CONFIG_DIR` is removed too.
+    /// Claude Code's default, `None`, `CLAUDE_CONFIG_DIR` is removed too. #2541: profiles are read
+    /// from the empty folder it is handed.
     #[test]
     fn claude_auth_status_runs_under_the_folder_with_no_login_from_the_env() {
-        let main = auth_status(None, "claude");
+        let main = auth_status(None, "claude", Path::new("/s/anthropic-none"));
         let cfg = main.get_envs().find(|(k, _)| *k == "CLAUDE_CONFIG_DIR").map(|(_, v)| v);
         assert_eq!(cfg, Some(None), "removed for Claude Code's default");
-        let c = auth_status(Some(Path::new("/h/.claude-4")), "/o p/claude");
+        let c = auth_status(Some(Path::new("/h/.claude-4")), "/o p/claude", Path::new("/s/anthropic-none"));
         assert_eq!(c.get_program(), "/o p/claude");
         assert_eq!(c.get_args().collect::<Vec<_>>(), ["auth", "status"]);
         let mut envs: Vec<(String, Option<String>)> = c
@@ -856,6 +963,7 @@ mod tests {
             [
                 gone("ANTHROPIC_API_KEY"),
                 gone("ANTHROPIC_AUTH_TOKEN"),
+                ("ANTHROPIC_CONFIG_DIR".to_string(), Some("/s/anthropic-none".to_string())),
                 gone("ANTHROPIC_FEDERATION_RULE_ID"),
                 gone("ANTHROPIC_ORGANIZATION_ID"),
                 gone("ANTHROPIC_PROFILE"),
@@ -870,6 +978,98 @@ mod tests {
                 ("CLAUDE_CONFIG_DIR".to_string(), Some("/h/.claude-4".to_string())),
             ]
         );
+    }
+
+    /// #2606: the account's settings.json, then managed-settings.json and each *.json in
+    /// managed-settings.d, are read for apiKeyHelper. A hidden file and one that is not .json are
+    /// left out, a missing file sets nothing, and one that is no JSON is the error.
+    #[test]
+    fn an_api_key_helper_in_the_accounts_or_the_managed_settings_is_the_error() {
+        let h = home("helper");
+        let (dir, managed) = (h.0.join(".claude-2"), h.0.join("managed"));
+        let drop_in = managed.join("managed-settings.d");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&drop_in).unwrap();
+        let set = |p: &Path, text: &str| std::fs::write(p, text).unwrap();
+        let said = |p: &Path| {
+            let shown = crate::store::shown(p);
+            Err(format!("{shown} sets apiKeyHelper, whose key outranks the account's sign-in"))
+        };
+        assert_eq!(api_key_helper(&managed, &dir), Ok(()), "no file");
+        let user = dir.join("settings.json");
+        set(&user, r#"{"model":"x"}"#);
+        assert_eq!(api_key_helper(&managed, &dir), Ok(()), "a file without the key");
+        set(&user, r#"{"apiKeyHelper":"/bin/false"}"#);
+        assert_eq!(api_key_helper(&managed, &dir), said(&user));
+        std::fs::remove_file(&user).unwrap();
+        let top = managed.join("managed-settings.json");
+        set(&top, r#"{"apiKeyHelper":"/bin/false"}"#);
+        assert_eq!(api_key_helper(&managed, &dir), said(&top));
+        std::fs::remove_file(&top).unwrap();
+        set(&drop_in.join(".10-hidden.json"), r#"{"apiKeyHelper":"x"}"#);
+        set(&drop_in.join("20-notes.txt"), r#"{"apiKeyHelper":"x"}"#);
+        assert_eq!(
+            api_key_helper(&managed, &dir),
+            Ok(()),
+            "a hidden file and one not .json are left out"
+        );
+        let part = drop_in.join("30-auth.json");
+        set(&part, r#"{"apiKeyHelper":"x"}"#);
+        assert_eq!(api_key_helper(&managed, &dir), said(&part));
+        std::fs::remove_file(&part).unwrap();
+        set(&user, "not json");
+        let got = api_key_helper(&managed, &dir);
+        let want = format!("cannot tell whether {} sets apiKeyHelper: not JSON: ", crate::store::shown(&user));
+        assert!(got.as_ref().is_err_and(|e| e.starts_with(&want)), "{got:?}");
+        std::fs::remove_file(&user).unwrap();
+        std::fs::remove_dir_all(&drop_in).unwrap();
+        set(&drop_in, "");
+        let got = api_key_helper(&managed, &dir);
+        let want = format!(
+            "cannot tell whether {} holds a file that sets apiKeyHelper: ",
+            crate::store::shown(&drop_in)
+        );
+        assert!(got.as_ref().is_err_and(|e| e.starts_with(&want)), "{got:?}");
+    }
+
+    /// #2606: the drop-ins are the `*.json` entries in name order, hidden ones left out, and an
+    /// entry that fails to read is the error, as it could be one that sets the key.
+    #[test]
+    fn a_drop_in_entry_that_fails_to_read_is_the_error() {
+        let d = std::path::Path::new("/managed-settings.d");
+        let listed: [std::io::Result<std::path::PathBuf>; 4] = [
+            Ok(d.join("b.json")),
+            Ok(d.join(".h.json")),
+            Ok(d.join("a.json")),
+            Ok(d.join("c.txt")),
+        ];
+        assert_eq!(drop_ins(listed.into_iter()).unwrap(), [d.join("a.json"), d.join("b.json")]);
+        let broken = [Ok(d.join("a.json")), Err(std::io::Error::other("entry unread"))];
+        let got = drop_ins(broken.into_iter()).map_err(|e| e.to_string());
+        assert_eq!(got, Err("entry unread".to_string()));
+    }
+
+    /// #2541: the checks' profile folder is made 0700 and empty under the root it is handed. One
+    /// that holds a file, or a file in its place, is the error, and the file stays.
+    #[test]
+    fn the_profile_folder_is_made_private_and_must_be_empty() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = home("noprofile");
+        let root = h.0.join("tmux-cockpit");
+        let dir = no_profile_dir(&root).unwrap();
+        assert_eq!(dir, root.join("anthropic-none"));
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o7777;
+        assert_eq!((mode, std::fs::read_dir(&dir).unwrap().count()), (0o700, 0));
+        assert_eq!(no_profile_dir(&root), Ok(dir.clone()), "found again, as it is");
+        std::fs::write(dir.join("active_config"), "x").unwrap();
+        let shown = crate::store::shown(&dir);
+        let full = format!("{shown} is not empty, so an Anthropic profile could be read from it");
+        assert_eq!(no_profile_dir(&root), Err(full));
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        let file = format!("{shown} is not a private folder: it is not a folder: remove it or pick another path");
+        assert_eq!(no_profile_dir(&root), Err(file));
+        assert!(std::fs::metadata(&dir).unwrap().is_file());
     }
 
     /// `sh -c <script>`, a stand-in for `claude auth status`.

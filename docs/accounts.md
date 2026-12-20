@@ -77,7 +77,11 @@ running when the picker exits dies with it. The reason is logged in `tmux-cockpi
 under the state folder, or in the file `COCKPIT_LOG` names, as `accounts pick: <name>: login
 unknown: <reason>`. The reason is, for example, `<claude> auth status gave no answer in 10s`
 for a check that ran out of time, or `the check ended with no answer` when a check ended
-without answering.
+without answering. Each check reads Anthropic profiles from `tmux-cockpit/anthropic-none` under
+the state folder, made 0700 when missing and kept empty, so an active profile in
+`~/.config/anthropic` or `ANTHROPIC_CONFIG_DIR` does not count as a folder's login (#2541). When
+that folder cannot be made, is not a private folder or holds anything, every row says
+`login unknown` with that reason, and no check runs.
 On a narrow client the bars shrink, then go, then the reset times go
 too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
 board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
@@ -92,14 +96,16 @@ and opens no picker. The key is bound with one account or none too.
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
-logged in, with `CLAUDE_CONFIG_DIR` set to it and no API key, token, cloud provider or Console
-profile from your environment. It says `checking the login with claude auth status (up to 30 s;
-Ctrl-C cancels)` while it waits. If the login did not finish, or you press Ctrl-C while the window
-waits for that answer, the window removes the folder it made and says so. When claude gives no
-answer, as when it crashes, the window says what happened and leaves the folder. At the Enter
-prompt, Ctrl-C closes the window too. A window closed at any point, during the login or during these
-steps, does not cut them short: they run to their end with no window to show what they did. That
-needs `/dev/null`, which the window opens before the login; when it cannot, it says so there.
+logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
+profile from your environment, and Anthropic profiles read from the same empty
+`tmux-cockpit/anthropic-none` as the picker's checks (#2541). It says `checking the login with
+claude auth status (up to 30 s; Ctrl-C cancels)` while it waits. If the login did not finish, or you
+press Ctrl-C while the window waits for that answer, the window removes the folder it made and says
+so. When claude gives no answer, as when it crashes, the window says what happened and leaves the
+folder. At the Enter prompt, Ctrl-C closes the window too. A window closed at any point, during the
+login or during these steps, does not cut them short: they run to their end with no window to show
+what they did. That needs `/dev/null`, which the window opens before the login; when it cannot, it
+says so there.
 
 Once logged in, the window says so with the login's email,
 `account <N> is logged in as <email>, its folder <dir>`, or says
@@ -196,6 +202,16 @@ pane either way. The old conversation stays in the old account's folder, and the
 resume it. The pane then runs claude directly, as a window from the picker does, so a shell you had
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
+
+A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
+`settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
+(`managed-settings.json` and the `*.json` files in `managed-settings.d/`), set `apiKeyHelper`:
+its key outranks the account's sign-in
+(<https://code.claude.com/docs/en/authentication>, "Authentication precedence"), so that claude
+would run on the helper's key while the tile names the account. The refusal names the file, and so
+does one for a file that cannot be read or is no JSON (#2606). A project's `.claude/settings.json`
+is not read. A switch through the account mod is not refused: the mod sends the bill's token in
+place of the request's own key.
 
 In the tmux call that restarts the pane, right after `respawn-pane`, the switch unsets each pane
 option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@panestate_ask`,
