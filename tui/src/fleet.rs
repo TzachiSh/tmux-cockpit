@@ -1473,7 +1473,13 @@ mod tests {
     #[test]
     fn a_loaded_mark_of_another_claude_restarts_and_says_so() {
         let why = Ok(Way::Restart("its claude is not the one that loaded the account mod".into()));
-        for mark in ["loaded 4243 987654", "loaded 4242 987655", "loaded 4242", "loaded "] {
+        for mark in [
+            "loaded 4243:987654",
+            "loaded 4242:987655",
+            "loaded 4242 987654",
+            "loaded 4242",
+            "loaded ",
+        ] {
             assert_eq!(switch_way("3", Some("main"), mark, "", live), why, "{mark}");
             assert_eq!(switch_way("main", Some("main"), mark, "", live), why, "{mark}");
         }
