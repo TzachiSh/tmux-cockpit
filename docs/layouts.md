@@ -432,17 +432,30 @@ on top.
     `left_out` also says `its wrapper <name>`, the foreground job's own name in
     `/proc/<pid>/comm`, which for a script is its file name. When the wrapper gave the claude
     variables that its own environment does not hold, or holds with another value, it says
-    `the env it set: <names>` too, sorted. It holds names only, never a value, as one can hold
-    a token. The names leave out `_`, `SHLVL`, `PWD` and `OLDPWD`, which a shell sets for each
-    child itself. Both environments are read from `/proc/<pid>/environ`, which holds the
-    environment each process was started with, so a variable that either one changed later is
-    not seen. A wrapper whose name or environment cannot be read gives the `args_fault`
+    `the env <names>` too, sorted. It holds names only, never a value, as one can hold a token.
+    The names leave out `_`, `SHLVL`, `PWD` and `OLDPWD`, which a shell sets for each child
+    itself, and `TERM`, which tmux sets in each new pane from `default-terminal`, so a resumed
+    claude gets its own. Both environments are read from `/proc/<pid>/environ`, which holds
+    the environment each process was started with, so a variable that either one changed later
+    is not seen. A wrapper whose name or environment cannot be read gives the `args_fault`
     `its wrapper could not be read: <why>`. The note leaves out `CLAUDE_CONFIG_DIR` when the
-    save holds a `config`, as a restore sets it again from that. The note covers only a wrapper
-    that stays the foreground job. A claude that
-    an alias, a shell function or `env VAR=x claude` starts is the foreground job itself, so
-    tmux names the pane claude and the save keeps it as before, with no note on the env that
-    such a wrapper set.
+    save holds a `config`, as a restore sets it again from that.
+  - Claude Code that tmux names claude, as one that an alias, a shell function or
+    `env VAR=x claude` starts in the pane's shell (#2512), gets the same `the env <names>`
+    note on the variables its environment holds and the shell's does not, or holds with another
+    value, both as started, with the same names left out. A restore runs `claude --resume`
+    with tmux's environment, so it goes without each one. When claude is the pane's own
+    process, as after `exec claude` or `new-window claude`, there is no shell to compare with
+    and no note, though a variable that `exec env VAR=x claude` set is lost too. A shell whose
+    environment cannot be read gives the `args_fault` `its shell could not be read: <why>`.
+    A variable that must survive a restore goes in the `env` of the `settings.json` in the
+    account's config folder, `CLAUDE_CONFIG_DIR` or else `~/.claude`: "To keep the
+    home-directory files somewhere else, set `CLAUDE_CONFIG_DIR`; Claude Code then stores your
+    settings, session history, and plugins there instead"
+    (<https://code.claude.com/docs/en/settings>), and "Add variables under the `env` key in a
+    `settings.json` file, creating the file if it doesn't exist. Claude Code reads them directly
+    from the file, so they take effect no matter how `claude` was launched"
+    (<https://code.claude.com/docs/en/env-vars#set-variables-in-settings-files>).
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's

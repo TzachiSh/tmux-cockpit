@@ -192,6 +192,7 @@ fn list<'a>(ps: &'a [Pane], pvs: &'a [Option<String>], th: &'a Theme, nav: &'a N
         cause: None,
         list: Some(nav),
         confirm: None,
+        poll_err: "",
     }
 }
 

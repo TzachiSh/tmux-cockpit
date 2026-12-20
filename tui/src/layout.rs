@@ -531,12 +531,15 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 /// `null` when the hooks recorded none ([`LayoutPane::cfg`]). With them the folder the session
 /// started in, `null` when none was recorded, and either `args`, the flags to pass again, or
 /// `args_fault`, why a restore cannot pass them ([`flags_to_save`]). The other one is `null`.
-/// `left_out` notes what `args` leave out, and the wrapper a resume goes without
-/// ([`with_wrapper`]), and is empty with a fault.
+/// `left_out` notes what `args` leave out, the wrapper a resume goes without
+/// ([`with_wrapper`]) and the variables its shell did not give the claude ([`with_shell_env`]),
+/// and is empty with a fault.
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude(argv) => {
-            let saved = flags_to_save(argv.as_deref()).and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()));
+            let saved = flags_to_save(argv.as_deref())
+                .and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()))
+                .and_then(|pass| with_shell_env(pass, p.shell_env.as_ref(), p.cfg.is_some()));
             let (args, fault, left_out) = match saved {
                 Ok(pass) => (Some(pass.args), None, pass.left_out),
                 Err(why) => (None, Some(why), Vec::new()),
@@ -556,8 +559,7 @@ fn run_of(p: &LayoutPane) -> Value {
 }
 
 /// #2169: `pass` with the notes on the wrapper the claude ran under, which a resume does not run
-/// again: its name, and the names of the variables it set, never their values ([`Wrapper`]), but
-/// `CLAUDE_CONFIG_DIR` when `config_saved`, as a restore sets it again from the saved `config`.
+/// again: its name, and the [`env_note`] on the variables it set ([`Wrapper`]).
 /// A wrapper that could not be read is the pane's fault, as a restore cannot say what it drops.
 fn with_wrapper<'a>(
     mut pass: PassAgain<'a>,
@@ -569,18 +571,39 @@ fn with_wrapper<'a>(
         Some(Err(why)) => return Err(format!("its wrapper could not be read: {why}")),
         Some(Ok(w)) => {
             pass.left_out.push(format!("its wrapper {}", w.name));
-            let lost: Vec<&str> = w
-                .env
-                .iter()
-                .map(String::as_str)
-                .filter(|n| !(config_saved && *n == "CLAUDE_CONFIG_DIR"))
-                .collect();
-            if !lost.is_empty() {
-                pass.left_out.push(format!("the env it set: {}", lost.join(", ")));
-            }
+            pass.left_out.extend(env_note(&w.env, config_saved));
         }
     }
     Ok(pass)
+}
+
+/// #2512: `pass` with the [`env_note`] on the variables the claude got that its pane's shell was
+/// not started with, as an alias, a shell function or `env VAR=x claude` gives them, which a
+/// restore does not run again. A shell that could not be read is the pane's fault, as a restore
+/// cannot say what it drops.
+fn with_shell_env<'a>(
+    mut pass: PassAgain<'a>,
+    names: Option<&Result<Vec<String>, String>>,
+    config_saved: bool,
+) -> Result<PassAgain<'a>, String> {
+    match names {
+        None => {}
+        Some(Err(why)) => return Err(format!("its shell could not be read: {why}")),
+        Some(Ok(names)) => pass.left_out.extend(env_note(names, config_saved)),
+    }
+    Ok(pass)
+}
+
+/// #2169, #2512: the one note on the variables a resume goes without, by their `names`, never
+/// their values, but `CLAUDE_CONFIG_DIR` when `config_saved`, as a restore sets it again from
+/// the saved `config`. `None` when no name is left.
+fn env_note(names: &[String], config_saved: bool) -> Option<String> {
+    let lost: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !(config_saved && *n == "CLAUDE_CONFIG_DIR"))
+        .collect();
+    (!lost.is_empty()).then(|| format!("the env {}", lost.join(", ")))
 }
 
 /// The note for a launch that bypassed permissions, which a resume does not restore.
@@ -1533,6 +1556,7 @@ mod tests {
             cwd: Some(cwd.into()),
             runs,
             wrapper: None,
+            shell_env: None,
             claude_session: None,
             cfg: None,
             role: String::new(),
@@ -1870,7 +1894,7 @@ mod tests {
             name: "wrap-env".into(),
             env: vec!["A".into(), "B".into()],
         }));
-        let want = json!(["its wrapper wrap-env", "the env it set: A, B"]);
+        let want = json!(["its wrapper wrap-env", "the env A, B"]);
         assert_eq!(notes(&p), [args.clone(), Value::Null, want]);
         p.wrapper = Some(Ok(Wrapper {
             name: "wrap-sh".into(),
@@ -1882,13 +1906,35 @@ mod tests {
             name: "wrap-cfg".into(),
             env: vec!["A".into(), "CLAUDE_CONFIG_DIR".into()],
         }));
-        let saved = json!(["its wrapper wrap-cfg", "the env it set: A"]);
+        let saved = json!(["its wrapper wrap-cfg", "the env A"]);
         assert_eq!(notes(&p)[2], saved);
         p.cfg = None;
-        let unsaved = json!(["its wrapper wrap-cfg", "the env it set: A, CLAUDE_CONFIG_DIR"]);
+        let unsaved = json!(["its wrapper wrap-cfg", "the env A, CLAUDE_CONFIG_DIR"]);
         assert_eq!(notes(&p)[2], unsaved);
         p.wrapper = Some(Err("no foreground job".into()));
         let fault = json!("its wrapper could not be read: no foreground job");
+        assert_eq!(notes(&p), [Value::Null, fault, json!([])]);
+    }
+
+    /// #2512: a claude its shell started notes the variables the shell was not started with, in
+    /// the wrapper's wording, without CLAUDE_CONFIG_DIR when the config is saved, and a shell that
+    /// could not be read is the pane's fault, with no note.
+    #[test]
+    fn a_shell_claude_notes_the_env_its_shell_lacks_and_an_unread_shell_is_its_fault() {
+        let mut p = claude("s", 0, 0, "/a");
+        let notes = |p: &LayoutPane| {
+            let c = run_of(p)["claude"].clone();
+            ["args", "args_fault", "left_out"].map(|k| c[k].clone())
+        };
+        let args = json!(["--add-dir", "/d"]);
+        p.shell_env = Some(Ok(vec![]));
+        assert_eq!(notes(&p), [args.clone(), Value::Null, json!([])]);
+        p.shell_env = Some(Ok(vec!["A".into(), "CLAUDE_CONFIG_DIR".into()]));
+        assert_eq!(notes(&p), [args, Value::Null, json!(["the env A"])]);
+        p.cfg = None;
+        assert_eq!(notes(&p)[2], json!(["the env A, CLAUDE_CONFIG_DIR"]));
+        p.shell_env = Some(Err("no foreground job".into()));
+        let fault = json!("its shell could not be read: no foreground job");
         assert_eq!(notes(&p), [Value::Null, fault, json!([])]);
     }
 
