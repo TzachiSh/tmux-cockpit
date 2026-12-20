@@ -69,6 +69,7 @@ mod tests {
             config: None,
             said: None,
             tmux_review: None,
+            claude_pid: None,
         }
     }
 

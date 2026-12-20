@@ -512,6 +512,23 @@ after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
 agent-state takes no such name and writes nothing.
 
+agent-state writes `loaded` as `loaded <pid>:<start>`, the pane's
+`@cockpit_claude_pid` copied after it: the claude process the session hook named
+at its `SessionStart`, from Claude Code's `CLAUDE_PID`, which the env-vars page
+gives as set "to its own process ID in the subprocesses it spawns: Bash and
+PowerShell tool commands and hook commands", and that process's start time
+(#2290). The mod sends the bare word, and its own record of the mark keeps it. A
+pane with no `@cockpit_claude_pid`, or one that is not two numbers joined by a
+colon, gets no `loaded` mark: `account-mod` prints
+`agent-state account-mod: %N has no @cockpit_claude_pid, so loaded was not written`
+and exits 1. A tmux read of the option that fails, or that answers for another
+pane, as `display-message` does for a pane that is gone, writes no mark either:
+tmux's error when it gave one, then
+`agent-state account-mod: tmux did not read %N's @cockpit_claude_pid, so loaded was not written`,
+and exit 2. The mod says either as it says any write that failed. The switch
+takes the mod's way only while the pane's claude is the process the mark names
+(docs/accounts.md).
+
 `account-mod` writes on the named pane alone. For a pane that is not
 `%<digits>`, an account with a character other than letters, digits, `_` and
 `-`, a `refused` with an empty why or one holding a control character, or any
@@ -576,8 +593,10 @@ names the mark's first word and its option, never the account or the why:
   exit.
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
   <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
-  account-mod writes only its fixed usage line, tmux's error, or bash's own
-  error when its source of `lib/pane.sh` fails.
+  account-mod writes only its fixed usage line, its line for a pane with no
+  `@cockpit_claude_pid` (#2290), tmux's error, which comes first when its read
+  of that option fails with one (#2290), or bash's own error when its
+  source of `lib/pane.sh` fails.
 - A line that `$.session.redact` rejects: `... was not written on %N: its why
   could not be masked`, with no stderr in it.
 

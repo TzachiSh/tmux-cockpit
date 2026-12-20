@@ -967,8 +967,9 @@ reads, one `capture-pane` call when it has `claude` panes, and nothing else. The
 the poller's own (tui/src/poll/tick.rs): it runs `claude agents --json --all` under a
 5 s deadline and applies the bind rule, so the poller needs no `jq` and no `timeout` (#2255). A
 read nobody waits on that cannot run, with no `claude` on the server's PATH, says nothing. One a
-marked pane waits on is said once in `@cockpit_poll_err`. `install.sh --check` warns with it on
-its `poller` row while it is set, and points here (#1738).
+marked pane waits on is said once in `@cockpit_poll_err`. While it is set, `install.sh --check`
+warns with it on its `poller` row and points here, and the board's header ends with
+`✕ agent view cannot poll: <message>` (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
 
@@ -1063,8 +1064,9 @@ cause end, and only while the option holds that exact text, so no writer takes b
   back leaves the message to that sweep. The scrub message also goes when a later hook in any
   pane sees the scrub off or a dir (above).
 
-Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`. A read error
-whose cause lasts comes back at its poller's next failing tick.
+Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`, and the
+board's header part goes with it at the board's next good read. A read error whose cause lasts
+comes back at its poller's next failing tick.
 
 **The wake.** The poller waits on a FIFO of its own, `<server pid>.<key or 0>` in
 `tmux-cockpit/wake` in the state folder, with its tick as the timeout (#2255). `cockpit-tui
@@ -1198,9 +1200,12 @@ when that id is the pane asked for: tmux answers that read for a pane it cannot 
 pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
 cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
 end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`, where an empty
-id with the pid whole is a pane that is gone, and stays unsaid (#2414). Each option record in that
-read (`@cockpit_trace`, each plugin's switch) ends in the pid too, and one cut is the verb's error
-`tmux cut the option read of <name>`, so no plugin runs (#2596). A read that fails or is of
+id with the pid whole is a pane that is gone, and stays unsaid (#2414). The options in that read
+(`@cockpit_trace`, each plugin's switch) come from one `show-options -g` that names no option,
+a record for every global option: tmux expands a name as a format, and a cut there prints no
+record, which would read as unset (#2608). Each record ends in the pid too, and any line without
+it, an empty one too, is the verb's error `tmux cut the option read of <names>`, every option
+asked, so no plugin runs (#2596, #2608). A read that fails or is of
 no pane writes nothing and is the plugin's fault, which the trace line names. It reads these
 fields of the hook payload and writes them with `set-option -p`, which does not expand formats:
 
@@ -1209,6 +1214,7 @@ fields of the hook payload and writes them with `set-option -p`, which does not 
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
 | `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `CwdChanged`'s `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
+| `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart`. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. The account mod's `loaded` mark copies it (#2290) |
 | `@cockpit_resume_dir` | `CwdChanged`'s `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
