@@ -681,7 +681,9 @@ impl From<NotRun> for NoStat {
     }
 }
 
-/// tmux-review's `tree_diff`, so `prefix r` and the board agree. The index copy
+/// tmux-review's `tree_diff`, so `prefix r` and the board agree: both keep an untracked nested
+/// repo out of their add ([`nested_repo`], #2585), which the board counts once in `?N new` and the
+/// review cannot diff. The index copy
 /// keeps its mtime, or git's racy check trusts a same-second edit as clean.
 /// The count is against HEAD, all of its git within [`SCAN_WAIT`].
 pub fn tree_stat(root: &str, gitdir: &str) -> Result<Stat, NoStat> {
@@ -693,17 +695,10 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     File::options().write(true).create_new(true).mode(0o600).open(p)?.write_all(bytes)
 }
 
-/// [`tree_stat`] with every git it runs within `wait` of its start, one deadline for them all
-/// (#2367), and the untracked paths' pathspec file written by `write_pathspec`: a test makes
-/// that one write fail, or panic, and nothing else.
-#[doc(hidden)]
-pub fn tree_stat_with(
-    root: &str,
-    gitdir: &str,
-    wait: Duration,
-    write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
-) -> Result<Stat, NoStat> {
-    let end = Instant::now() + wait;
+/// The count's list of what changed (#2585): the repo's filter drivers, blanked, and the one
+/// `git status` record per path, all of its git before `end`. [`tree_stat_with`] counts from it,
+/// and `cockpit-tui nested-repos` reads its nested repos ([`nested_repo`]).
+fn listed(root: &str, end: Instant) -> Result<(Vec<String>, Vec<u8>), NoStat> {
     let (code, cfg) = run_by(root, &[], None, &FILTER_CONFIG, end)?;
     let filters = filters_read(code, &String::from_utf8_lossy(&cfg)).map_err(|_| NoStat::Failed)?;
     // One pass lists every path the count can see change: `1` (changed) and `u`
@@ -733,16 +728,49 @@ pub fn tree_stat_with(
     if code != Some(0) {
         return Err(NoStat::Failed);
     }
+    Ok((filters, listing))
+}
+
+/// #2402, #2585: whether a `?` path of [`listed`] is an untracked nested repo. With
+/// --untracked-files=all, status shows "individual files in untracked directories"
+/// (git-status(1)), so a path ending in "/" is a folder git would not go into: a nested repo,
+/// which dir.c's treat_directory (git v2.53.0) lists as one untracked entry. The board's count
+/// and tmux-review's add (`cockpit-tui nested-repos`, scripts/lib/review-diff.sh) both keep it
+/// out of `git add -N`, which would record it as a gitlink: the diff counts that as a line, and
+/// with no commit in it cannot hash it at all.
+pub(crate) fn nested_repo(p: &[u8]) -> bool {
+    p.ends_with(b"/")
+}
+
+/// [`tree_stat`] with every git it runs within `wait` of its start, one deadline for them all
+/// (#2367), and the untracked paths' pathspec file written by `write_pathspec`: a test makes
+/// that one write fail, or panic, and nothing else.
+#[doc(hidden)]
+pub fn tree_stat_with(
+    root: &str,
+    gitdir: &str,
+    wait: Duration,
+    write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<Stat, NoStat> {
+    let end = Instant::now() + wait;
+    let (filters, listing) = listed(root, end)?;
     if listing.is_empty() {
         return Ok((0, 0, 0, "clean".into()));
     }
-    let (mut tracked, mut touched, mut dropped, mut fresh) = (vec![], vec![], vec![], vec![]);
+    let (mut tracked, mut touched, mut dropped, mut fresh, mut nested) = (vec![], vec![], vec![], vec![], vec![]);
     for rec in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let (xy, path) = match rec[0] {
             b'1' => xy_path(rec, 8).ok_or(NoStat::Failed)?,
             b'u' => xy_path(rec, 10).ok_or(NoStat::Failed)?,
             b'?' => {
-                fresh.push(rec.strip_prefix(b"? ").ok_or(NoStat::Failed)?);
+                let p = rec.strip_prefix(b"? ").ok_or(NoStat::Failed)?;
+                // a nested repo counts once in `?N new`, as any untracked path (#454), and goes
+                // to neither the add nor the diff
+                if nested_repo(p) {
+                    nested.push(p);
+                } else {
+                    fresh.push(p);
+                }
                 continue;
             }
             _ => return Err(NoStat::Failed), // a record this parse does not know: no guess
@@ -759,7 +787,7 @@ pub fn tree_stat_with(
     // index does not hold is untracked: the intent-to-add below only lets the diff
     // see it, and it counts once, in `?N new`, its lines nowhere. A staged new
     // file is tracked and counts.
-    let untracked: std::collections::HashSet<&[u8]> = fresh.iter().copied().collect();
+    let untracked: std::collections::HashSet<&[u8]> = fresh.iter().chain(&nested).copied().collect();
     let big: std::collections::HashSet<&[u8]> = touched
         .iter()
         .chain(&fresh)
@@ -1079,6 +1107,46 @@ pub fn diffstat(args: &[String]) -> i32 {
             3
         }
     }
+}
+
+/// `cockpit-tui nested-repos <dir>` (#2585): one `:(top,exclude,literal)<path>` record per
+/// untracked nested repo in `<dir>`'s repo ([`nested_repo`]), the path from the root without its
+/// "/", each ended by a NUL: the excludes tmux-review's add takes (scripts/lib/review-diff.sh's
+/// `scratch_index`). Nothing for a repo with none. Exit 1 when git fails, with one line on stderr
+/// when the wait for it failed, and 3 with one line on stderr when its git ran past
+/// [`SCAN_WAIT`].
+pub fn nested_repos(args: &[String]) -> i32 {
+    let dir = match args {
+        [d] => d,
+        _ => {
+            crate::out::err_line("usage: cockpit-tui nested-repos <dir>");
+            return 2;
+        }
+    };
+    let listing = match listed(dir, Instant::now() + SCAN_WAIT) {
+        Ok((_, l)) => l,
+        Err(NoStat::Failed) => return 1,
+        Err(NoStat::WaitFailed(why)) => {
+            crate::out::err_line(format_args!("cockpit-tui: nested-repos: {why}"));
+            return 1;
+        }
+        Err(NoStat::TimedOut) => {
+            crate::out::err_line(format_args!("cockpit-tui: nested-repos: {}", timed_out(SCAN_WAIT)));
+            return 3;
+        }
+    };
+    let mut out = vec![];
+    for p in listing
+        .split(|b| *b == 0)
+        .filter_map(|r| r.strip_prefix(b"? "))
+        .filter(|p| nested_repo(p))
+    {
+        out.extend_from_slice(b":(top,exclude,literal)");
+        out.extend_from_slice(&p[..p.len() - 1]);
+        out.push(0);
+    }
+    crate::out::bytes(&out);
+    0
 }
 
 #[cfg(test)]

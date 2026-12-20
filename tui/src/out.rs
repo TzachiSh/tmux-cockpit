@@ -30,6 +30,12 @@ pub fn print(text: impl Display) {
     put(format_args!("{text}"));
 }
 
+/// `b` on stdout as it is, for bytes that need not be UTF-8: `nested-repos`' NUL-ended paths
+/// (#2585). Written and flushed as [`print()`] writes.
+pub fn bytes(b: &[u8]) {
+    write_then(|s| s.write_all(b));
+}
+
 /// `text` and a newline on stderr, in place of std's eprintln macro. A failed write is dropped: the
 /// line is lost and the caller goes on to its own exit code, where std's macro panics and the panic
 /// hook turns that panic into SIGABRT. stderr is not buffered, so there is nothing to flush, and
@@ -42,8 +48,13 @@ pub fn err_line(text: impl Display) {
 /// exit, where std drops the error. A reader that has gone ends the process with exit 0 and no
 /// line. Any other error ends it with exit 1 after the line that says why, through [`err_line()`].
 fn put(text: fmt::Arguments<'_>) {
+    write_then(|s| s.write_fmt(text));
+}
+
+/// [`put()`]'s write, `w` on the locked stdout, then its flush and its ends.
+fn write_then(w: impl FnOnce(&mut io::StdoutLock<'static>) -> io::Result<()>) {
     let mut stdout = io::stdout().lock();
-    match stdout.write_fmt(text).and_then(|()| stdout.flush()) {
+    match w(&mut stdout).and_then(|()| stdout.flush()) {
         Ok(()) => {}
         // --json and --rows print with scans still running, and an exit runs no Drop (#2387)
         Err(e) if e.kind() == ErrorKind::BrokenPipe => {

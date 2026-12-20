@@ -287,16 +287,20 @@ cockpit-tui accounts token 2
 ```
 
 On a terminal it reads one line with echo off, so the paste does not show, and gives the terminal
-its settings back after Enter, Ctrl-D, Ctrl-C and a panic. A SIGINT, SIGTERM or SIGHUP sent from
-outside while it reads ends it with echo still off: run `stty sane` to get echo back. Else it
-reads its whole stdin, as in
+its settings back after Enter, Ctrl-D, Ctrl-C and a panic. A terminal that closes before Enter, its
+window closed with part of a paste typed, writes nothing: the part typed is no line. A SIGINT,
+SIGTERM or SIGHUP sent from outside while it reads ends it with echo still off: run `stty sane` to
+get echo back. Else it reads its whole stdin, as in
 `cockpit-tui accounts token 2 < token.txt`. The input, blanks around it aside, must be one token:
 `sk-ant-oat01-` or `sk-ant-oat02-`, then letters, digits, `_` and `-`. It writes the token to
 `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, or under `~/.config` when that is unset or
 not an absolute path: a 0600 file in a 0700 folder. Run it again to replace the token. It writes
 nothing, and says why, when the name is no account, when the input is empty, is not one token or
 is over 4096 bytes, and when the folder is there but is a link, is not yours, or is open to your
-group or others. It never prints a byte of its input, and the token is never logged, put in a
+group or others. An Anthropic API key (`sk-ant-api...`) and a claude.ai browser session key
+(`sk-ant-sid...`) pasted by mistake each get their own refusal, `the input is an API key, not a
+setup-token` and `the input is a claude.ai browser session key, not a setup-token`. It never
+prints a byte of its input, and the token is never logged, put in a
 tmux option or passed on a command line. The account mod reads the file at each model request
 of a pane billed to that account, and refuses the request, sending nothing, for a why listed in
 [Switch through the account mod](#switch-through-the-account-mod).

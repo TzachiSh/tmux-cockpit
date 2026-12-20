@@ -11,6 +11,9 @@
 # runs. ICASE widens each ':(exclude,literal)'.
 # shellcheck source=git-env.sh
 . "${BASH_SOURCE[0]%/*}/git-env.sh" || return 1
+# COCKPIT_TUI_BIN, for scratch_index's nested-repos (#2585).
+# shellcheck source=tui.sh
+. "${BASH_SOURCE[0]%/*}/tui.sh" || return 1
 # scratch_index's temp dir, taken only when it is a fresh one of the user's own (#943).
 # shellcheck source=tmpdir.sh
 . "${BASH_SOURCE[0]%/*}/tmpdir.sh" || return 1
@@ -307,11 +310,11 @@ scratch_rm() { rm -rf -- "$tmp"; }
 # The private dir and what goes in it, for a caller that adds to a copy of
 # the index. Sets the caller's tmp (the dir), idx (the copy, $tmp/index, absent
 # when there is no index yet), and from (the add's pathspec options, empty when
-# no gitlink is staged), with the traps scratch_done clears. $tmp/staged
+# no gitlink is staged and no nested repo is untracked), with the traps scratch_done clears. $tmp/staged
 # holds the copy's staged entries: read from the copy the add runs on, never
 # from the agent's index, which can drop a gitlink in between and with it
-# its exclude. Status 1 when the list or the excludes do not land: the dir is
-# gone, and the caller must run no add.
+# its exclude. Status 1 when the list or the excludes do not land, or when cockpit-tui
+# cannot list the nested repos: the dir is gone, and the caller must run no add.
 scratch_index() {             # <dir> <gitdir>
     local dir=$1 gd=$2
     # rm -rf is armed only on an empty dir of the user's own (#943): an empty answer once
@@ -333,8 +336,13 @@ scratch_index() {             # <dir> <gitdir>
     if [ $? -ne 1 ]; then
         (set -C; gitlink_excludes "$tmp/staged" "$tmp/pathspec") 2>/dev/null \
             || { scratch_done; return 1; }
-        [ ! -s "$tmp/pathspec" ] || from=(--pathspec-from-file="$tmp/pathspec" --pathspec-file-nul)
     fi
+    # An untracked nested repo stays out of the add (#2585), as out of the board's count: add
+    # would record it as a gitlink, which the diff shows as a changed submodule, or, with no
+    # commit in it, cannot hash. cockpit-tui holds the one rule (gitsafe.rs's nested_repo) and
+    # prints an exclude per repo. When it fails no add runs, as it would take them in.
+    "$COCKPIT_TUI_BIN" nested-repos "$dir" >> "$tmp/pathspec" || { scratch_done; return 1; }
+    [ ! -s "$tmp/pathspec" ] || from=(--pathspec-from-file="$tmp/pathspec" --pathspec-file-nul)
 }
 
 # --- which base ---------------------------------------------------------------

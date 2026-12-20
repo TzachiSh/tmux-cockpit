@@ -479,7 +479,7 @@ own() {
 # the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
-  local n nneed touch pw ph t=0 rows w h hmax said
+  local n nneed touch pw ph t=0 rows w h hmax said refused=''
   SAY_TO=$client
   num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
@@ -506,6 +506,13 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height
     h=$((rows + 5)); clamp h 14 "$hmax"
   fi
+  # One line for both options: a second display-message replaces the first, as tmux 3.8's
+  # status_message_set clears the client's message before it sets one (status.c:359) (#2551).
+  if [ -n "$refused" ]; then
+    said="cockpit: $refused, not N or N%, so the popup keeps its own size"
+    printf '%s\n' "$said" >&2
+    client_say "$said"
+  fi
   # The four values go in with -e, outside the command: tmux puts each in the environment as
   # it is, and no shell reads it (tmux 3.8 cmd-new-window.c:144-148, cmd-display-menu.c:647-654).
   local -a words=("$SELF") tenv=(-e TM_POPUP=1 -e "TM_SID=$sid" -e "TM_CLIENT=$client"
@@ -525,13 +532,26 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
       die "cockpit: tmux opened no window: $said"
     return
   fi
+  # tmux 3.8 opens no popup under 3 cells, and says nothing and exits 0 (popup.c:585-586, then
+  # cmd-display-menu.c:696-697), so tm says it before it asks (#2565).
+  [ "$w" -ge 3 ] && [ "$h" -ge 3 ] || die "cockpit: tmux opens no popup under 3 cells, and this" \
+    "one would be $w by $h, so raise @cockpit_popup_width or @cockpit_popup_height"
   # Words, not the exit status. display-popup waits until the popup closes (tmux 3.8
   # cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
   # popup_free_cb sets this client's retval to the popup command's status, so a picker the person
   # cancels exits 1 here. tmux's refusal is mostly a line on stderr (cmdq_error), while a popup
-  # that ran prints nothing here: its command's output goes to the popup (#2552). tmux 3.8 also
-  # refuses with no word and exit 0: with an overlay already up (cmd-display-menu.c:596), and for
-  # a popup under 3 cells or bigger than the client (popup.c:585-591). #2565 tracks that.
+  # that ran prints nothing here: its command's output goes to the popup (#2552). A size over the
+  # client is refused in words, as -w and -h are read with the client as their most
+  # (cmd-display-menu.c:602, :612). tmux 3.8 still says nothing, with exit 0, in three cases that
+  # tm leaves (part of #2565):
+  # - A popup already up on the client, which display-popup only modifies (cmd-display-menu.c:
+  #   692-694). No format shows an open popup. Only a race reaches it: while a popup is up, its
+  #   popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456), and
+  #   server_client_handle_key0 returns before the key tables (server-client.c:1792-1799).
+  # - Another overlay (cmd-display-menu.c:596). In 3.8 the popup is the only one: popup.c:658 is
+  #   the one caller of server_client_set_overlay.
+  # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
+  #   tm leaves it, as no cockpit key is known to come from one.
   said=$(tmux display-popup -c "$client" -t "$sid" -w "$w" -h "$h" -T "$title" "${tenv[@]}" \
     -E "$(popup_cmd "${words[@]}")" 2>&1)
   [ -z "$said" ] || die "cockpit: tmux opened no popup: $said"
@@ -545,17 +565,15 @@ clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
 }
 
 ceiling() {  # ceiling VAR OPTION WHOLE NAME -- OPTION, tmux's NAME, as N% of WHOLE or N cells
-  local c said
-  # [0123456789], not [0-9]: bash 4 widens the range to ² and ١ in a UTF-8 locale (#842, #2547)
+  # OPTION is one or more digits and at most one trailing %, read as decimal. Any other value
+  # is added to popup()'s refused as "NAME is OPTION", for popup() to say in one line (#2551).
+  local n=${2%\%} c
+  [ -n "$2" ] || return 0
+  num "$n" || { refused+="${refused:+ and }$4 is $2"; return 0; }
+  # 10#: a leading 0 would read as octal, so 010 would be 8 and 08 an error (#2551)
   case $2 in
-    '') return 0 ;;
-    *[!0123456789%]*)
-      said="cockpit: $4 is $2, not N or N%, so the popup keeps its own size"
-      printf '%s\n' "$said" >&2
-      client_say "$said"
-      return 0 ;;
-    *%) c=$((${2%\%} * $3 / 100)) ;;
-    *)  c=$2 ;;
+    *%) c=$((10#$n * $3 / 100)) ;;
+    *)  c=$((10#$n)) ;;
   esac
   [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
 }

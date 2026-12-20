@@ -1121,8 +1121,11 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
 /// paste is, with echo off ([`secret_line`](crate::backend::secret_line)), so nothing typed there
 /// is drawn, and to the end of its line, so no tail of it is left for the Enter read. Ctrl-C there,
 /// or during the steps before it, ends it with no setup-token run, and a read that fails is said.
-/// A `y` counts only while the window is there ([`HUNG_UP`]): after a SIGHUP the read returns what
-/// was typed, and a paste read as the window closed writes nothing.
+/// A hangup mid-line is no answer: the read gives its Err, said as `could not be read: the terminal
+/// closed before Enter`. A `y` that Enter ended counts only while the window is there ([`HUNG_UP`]),
+/// for a hangup that lands between that read and this check, where the `y` path would print its
+/// sign-in line and clear a closing window. [`claude_child`] kills a setup-token started after a
+/// hangup, and a paste read as the window closed writes nothing.
 fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
     let later = || {
@@ -1224,8 +1227,8 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
                 }
                 return (said, true);
             }
-            Err(NotKept::NotOne) if ask < PASTES => {
-                crate::out::line(format_args!("{}, so nothing was written; paste it again", NotKept::NotOne));
+            Err(NotKept::NotOne(why)) if ask < PASTES => {
+                crate::out::line(format_args!("{why}, so nothing was written; paste it again"));
             }
             Err(NotKept::Empty) => return (vec![], false),
             Err(why) => return (vec![format!("nothing was written: {why}")], false),
