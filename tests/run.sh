@@ -27130,12 +27130,16 @@ done
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
 is "account-mod loaded on a pane with no claude pid, or one of another shape, writes nothing and says so (#2290)" \
     "$ammn $ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
-# #2290: a tmux read of the claude pid that fails, as of a pane that is gone, gives no loaded
-# mark: tmux's error first, then the line that says the read failed, and exit 2.
+# #2290: a tmux read of the claude pid that fails gives no loaded mark, and says the read failed
+# with exit 2. A pane that is gone: display-message answers for another pane and exits 0, so the
+# read is known by the pane it names, with no word from tmux. No server at TMUX: tmux's error
+# comes first.
 ammo=$(amm_run %999 loaded)
-is "account-mod loaded whose tmux read of the claude pid fails says so after tmux's error, and exits 2 (#2290)" \
-    "tmux-said agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
-    "$([ "${ammo%%$'\n'*}" != "$ammo" ] && echo tmux-said) ${ammo##*$'\n'} $(amm_opts)"
+ammx=$(TMUX="$ammd/no-server,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$amma" \
+    loaded 2>&1; printf '|rc=%s' "$?")
+is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
+    "agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 tmux-said agent-state account-mod: tmux did not read $amma's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo $([ "${ammx%%$'\n'*}" != "$ammx" ] && echo tmux-said) ${ammx##*$'\n'} $(amm_opts)"
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"

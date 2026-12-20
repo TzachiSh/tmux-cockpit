@@ -248,10 +248,11 @@ account-auto|account-auto-all)
 # "loaded <pid>:<start>", and accounts switch takes the mod's way only while the pane runs that
 # claude. A pane with no such value, or one of another shape, gets no loaded mark: it exits 1 and
 # says so, and the switch restarts the pane, whose mark names no claude. A tmux read of the value
-# that fails writes no mark either: tmux's error, then a line that says the read failed, and exit 2. held also unsets the
-# pane's bill, its file and what the mod said, as no request goes out on that bill. on and refused
-# are @cockpit_bill_said: a request went out on the account's token, or the mod refused that token
-# and why.
+# that fails, or that answers for another pane as tmux does for a pane that is gone, writes no
+# mark either: tmux's error when it gave one, then a line that says the read failed, and exit 2
+# (lib/pane.sh's pane_read). held also unsets the pane's bill, its file and what the mod said, as
+# no request goes out on that bill. on and refused are @cockpit_bill_said: a request went out on
+# the account's token, or the mod refused that token and why.
 # A word it does not know, a pane that is no pane id, an account name with a character accounts
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
 account-mod)
@@ -272,7 +273,7 @@ account-mod)
         exit 1
     fi
     if [ "$am_val" = loaded ]; then
-        if ! am_cl=$(tmux display-message -p -t "$pane" '#{@cockpit_claude_pid}'); then
+        if ! am_cl=$(pane_read "$pane" '#{@cockpit_claude_pid}'); then
             printf "agent-state account-mod: tmux did not read %s's @cockpit_claude_pid, so loaded was not written\n" "$pane" >&2
             exit 2
         fi

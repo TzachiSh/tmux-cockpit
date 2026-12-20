@@ -521,8 +521,9 @@ PowerShell tool commands and hook commands", and that process's start time
 pane with no `@cockpit_claude_pid`, or one that is not two numbers joined by a
 colon, gets no `loaded` mark: `account-mod` prints
 `agent-state account-mod: %N has no @cockpit_claude_pid, so loaded was not written`
-and exits 1. A tmux read of the option that fails writes no mark either: tmux's
-error, then
+and exits 1. A tmux read of the option that fails, or that answers for another
+pane, as `display-message` does for a pane that is gone, writes no mark either:
+tmux's error when it gave one, then
 `agent-state account-mod: tmux did not read %N's @cockpit_claude_pid, so loaded was not written`,
 and exit 2. The mod says either as it says any write that failed. The switch
 takes the mod's way only while the pane's claude is the process the mark names
@@ -594,7 +595,7 @@ names the mark's first word and its option, never the account or the why:
   <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
   account-mod writes only its fixed usage line, its line for a pane with no
   `@cockpit_claude_pid` (#2290), tmux's error, which comes first when its read
-  of that option fails (#2290), or bash's own error when its
+  of that option fails with one (#2290), or bash's own error when its
   source of `lib/pane.sh` fails.
 - A line that `$.session.redact` rejects: `... was not written on %N: its why
   could not be masked`, with no stderr in it.
