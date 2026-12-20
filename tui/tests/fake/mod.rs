@@ -1801,3 +1801,17 @@ pub fn tool_result(id: &str, refused: bool) -> String {
 pub fn result_event(text: &str) -> String {
     serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": text}).to_string()
 }
+
+/// The client a goto test hands [`cockpit_tui::branch::goto`] (#2590): goto moves only a client
+/// it is given, and with none it writes nothing.
+#[allow(dead_code)]
+pub const HERE_CLIENT: &str = "/dev/pts/1";
+
+/// An origin with [`HERE_CLIENT`] and no pane, for a goto that reaches a pane in the tree.
+#[allow(dead_code)]
+pub fn here() -> cockpit_tui::branch::Origin {
+    cockpit_tui::branch::Origin {
+        pane: None,
+        client: Some(HERE_CLIENT.into()),
+    }
+}

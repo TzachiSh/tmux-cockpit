@@ -727,7 +727,7 @@ fn owns(r: &Req) -> bool {
 /// Notification's text ([`msg_writes`]), then
 /// [`own_part`], then [`request_call`] for `r` with `@cockpit_fg` set to `now` inside the guard, as
 /// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
-/// already made the verb's error (crate::hook::dispatch's now_of), so there is no second to stand
+/// already made the verb's error (crate::hook's now), so there is no second to stand
 /// in for it. A SessionEnd's [`Req::Ended`] is its own part with `@cockpit_fg` unset when set, then
 /// its folder clauses ([`end_part`]), then off's call, with no refresh: the session is over. A
 /// relay's [`Req::Relayed`] is its text, then the view part when it marks ([`view_part`]), then

@@ -1158,7 +1158,9 @@ other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
 (`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
-reading is kept (#2358). No such value reaches `acct-note` from agent-context: an unset or empty
+reading is kept (#2358), and a clock before 1970, with
+`the clock is before 1970, so the hook writes nothing`, the dispatched verbs' line, before the
+reading is kept (#2351). No such value reaches `acct-note` from agent-context: an unset or empty
 `TMUX_PANE` draws no line, and any other value that `lib/pane.sh`'s `is_pane` refuses, `%1x`
 too, is said once on the client through `hook_fault`
 (`agent-context: <value> is no pane id, so ...`), writes nothing on tmux and still draws the line

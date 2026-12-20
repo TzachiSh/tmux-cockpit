@@ -34390,6 +34390,9 @@ bj_active() { "$TMUX_REAL" -L "$BJS" display-message -p -t t: '#{pane_id}'; }
 
 BJA=$("$TMUX_REAL" -L "$BJS" new-window -d -P -F '#{pane_id}' -t t: -c "$(fesc "$BJW")" \
     'exec sleep 300')
+# A goto to a pane moves the pinned client, and with none moves nothing (#2590): the pin names
+# a client this server lacks, so switch-client fails and the selection still runs.
+"$TMUX_REAL" -L "$BJS" set -p -t "$BJP" @cockpit_branch_client bj-client >/dev/null 2>&1
 bj_run held; "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Enter; bj_done
 is "↵ on a branch another worktree holds selects the pane working there" "$BJA" "$(bj_active)"
 is "and opens no window" "2" "$(bj_wins)"
@@ -34469,6 +34472,8 @@ BXFIFO=$(mktmpd)/in; mkfifo "$BXFIFO"
 bx -C attach -t s1 < "$BXFIFO" > /dev/null 2>&1 &
 exec 8> "$BXFIFO"
 until_out '?*' bx list-clients -F '#{client_name}'
+# The key's pin, naming the one client: goto moves the client it is given (#2590).
+bx set -p -t "$BXO" @cockpit_branch_client "$(bx list-clients -F '#{client_name}')"
 bx_run held
 is "the client on s1 is switched to the worktree's session" "s2" \
     "$(bx list-clients -F '#{client_session}')"
@@ -34478,11 +34483,27 @@ is "and the pane is the first one in the tree, though the other was active" "$BX
     "$(bx display-message -p -t s2: '#{pane_id}')"
 exec 8>&-
 until_out '' bx list-clients -F '#{client_name}'
-# no client, so only select-window and select-pane can do it
+# #2590: with no client goto moves none and selects nothing: the ✕ note, the picker kept, and
+# s2's window and pane as they were. Before, select-window and select-pane ran without a client.
 bx select-window -t s2:0; bx select-pane -t "$BXT2"
-bx_run held
-is "with no client, the window is selected" "$BXTW" "$(bx display-message -p -t s2: '#{window_id}')"
-is "and so is the pane" "$BXT1" "$(bx display-message -p -t s2: '#{pane_id}')"
+BXW0=$(bx display-message -p -t s2: '#{window_id}'); BXP0=$(bx display-message -p -t s2: '#{pane_id}')
+BXN=$((BXN+1))
+bx send-keys -t "$BXP" "COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")\
+ $(tq "$DIR/scripts/tmux-branch") -p $BXO $(tq "$BXR"); echo BXDONE$BXN=\$?" Enter
+until_cap "$BXS" "$BXP" '*branch>*'
+bx send-keys -t "$BXP" -l held; until_cap "$BXS" "$BXP" "*branch> held*"
+bx send-keys -t "$BXP" Enter
+if until_cap "$BXS" "$BXP" "*✕*no client to move to*"; then
+    ok "#2590: with no client goto to a pane is the ✕ note, the picker kept"
+else
+    bad "#2590: with no client goto to a pane is the ✕ note, the picker kept" \
+        "✕ cockpit: no client to move to …" "$(bx capture-pane -p -J -t "$BXP" | head -8)"
+fi
+is "#2590: and s2's window and pane are as they were" "$BXW0|$BXP0" \
+   "$(bx display-message -p -t s2: '#{window_id}')|$(bx display-message -p -t s2: '#{pane_id}')"
+bx send-keys -t "$BXP" Escape
+until_cap "$BXS" "$BXP" "*BXDONE$BXN=[0-9]*" || {
+    bx send-keys -t "$BXP" Escape; until_cap "$BXS" "$BXP" "*BXDONE$BXN=[0-9]*"; }
 bx_run second303
 is "a new window lands in the session of the pane the popup came from" "2" \
     "$(bx list-windows -t s1 | grep -c .)"
