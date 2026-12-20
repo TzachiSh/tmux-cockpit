@@ -11,14 +11,15 @@ use std::path::Path;
 fn a_failed_start_read_or_pane_list_is_written_and_said() {
     let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("poll-said-{}", std::process::id())));
     let d = s.display().to_string();
-    // Each call's words go to calls. The read of @cockpit_poll_err fails while held-fails is
-    // there, and every list-panes fails, with tmux's words on stderr.
+    // Each call's words go to calls. Every option read, one show-options -g -F with no name
+    // (#2608), fails while held-fails is there, so the start's first, of @cockpit_poll_err, fails,
+    // and every list-panes fails, with tmux's words on stderr.
     fake::stub_tmux(
         &s.join("tmux"),
         &format!(
             "printf '%s\\n' \"$*\" >> {d}/calls\n\
              case \"$*\" in\n\
-             *show-options*@cockpit_poll_err) [ ! -e {d}/held-fails ] || {{ echo no option >&2; exit 1; }} ;;\n\
+             'show-options -g -F '*) [ ! -e {d}/held-fails ] || {{ echo no option >&2; exit 1; }} ;;\n\
              *list-panes*) echo no panes here >&2; exit 1 ;;\n\
              esac\n"
         ),
