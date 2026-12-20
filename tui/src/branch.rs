@@ -346,8 +346,8 @@ pub fn owner_of<'a>(dir: &str, trees: &'a [String]) -> Option<&'a str> {
 /// Goes to the worktree at `path` (#303): the agent pane working in it if there is one,
 /// any pane in it, else a new window there beside the origin pane. Never a cd of an
 /// existing pane. `path` must be a tree git lists for `dir`'s repo and must not be gone, and a
-/// new window needs one tmux can enter ([`folder_fault`], #1796). `Err` is the line the popup
-/// shows.
+/// new window needs one tmux can enter ([`folder_fault`], #1796). A pane there needs the client
+/// to move, and with none goto writes nothing (#2590). `Err` is the line the popup shows.
 pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
     let trees = branches::worktree_paths(dir).map_err(|e| format!("cockpit: {e}"))?;
     if !trees.iter().any(|w| w == path) {
@@ -365,12 +365,12 @@ pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
     let found = panes.iter().filter(mine).find(|p| p.agent).or_else(|| panes.iter().find(mine));
     if let Some(p) = found {
         let id = p.id.as_str();
-        // fails without a client; the selection below still applies. Bare, tmux would move
-        // the most recently active client (#360)
-        match &from.client {
-            Some(c) => data::tmux_write(&["switch-client", "-c", c, "-t", id]),
-            None => data::tmux_write(&["switch-client", "-t", id]),
+        // A bare switch-client would move the most recently active client (#360): with no client
+        // goto writes nothing and says so, as cockpit-board's need_client does (#2590)
+        let Some(c) = &from.client else {
+            return Err(format!("cockpit: no client to move to {path} · open the popup again"));
         };
+        data::tmux_write(&["switch-client", "-c", c, "-t", id]);
         data::tmux_write(&["select-window", "-t", id]);
         data::tmux_write(&["select-pane", "-t", id]);
         return Ok(String::new());
