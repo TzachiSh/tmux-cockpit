@@ -2305,6 +2305,10 @@ pub struct LayoutPane {
     /// and the claude is the first agent in its tree ([`tree_claude`]). `None` with no wrapper,
     /// `Err` with why it could not be read.
     pub wrapper: Option<Result<Wrapper, String>>,
+    /// #2512: the variables a claude that tmux names the pane by got that its shell was not started
+    /// with, as an alias, a shell function or `env VAR=x claude` gives them ([`shell_env_of`]).
+    /// `None` for any other pane, `Err` with why they could not be read.
+    pub shell_env: Option<Result<Vec<String>, String>>,
     /// The session the pane's claude runs, its `@cockpit_session`. `None` for a pane that runs no
     /// Claude Code or holds no session id: the option outlives its claude. [`session_runs`] decides
     /// it (#2048).
@@ -2362,11 +2366,17 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     let wrapped = (agent && !agentid::claude_cmd(f[Field::Cmd.i()]))
         .then(|| tree_claude(f[Field::Pid.i()], procs_t))
         .flatten();
-    let (runs, wrapper) = match (&wrapped, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
-        (Some(pid), _) => (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid)),
-        (None, "claude") => (Runs::Claude(claude_argv(f[Field::Pid.i()])), None),
-        (None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None),
-        _ => (Runs::Other, None),
+    let (runs, wrapper, shell_env) = match (&wrapped, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
+        (Some(pid), _) => (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid), None),
+        // #1691: the pane's session id was read from tmux before the job, so when a new claude
+        // starts in between, its argv is taken for the old session's
+        (None, "claude") => {
+            let job = fg_job(f[Field::Pid.i()]);
+            let env = shell_env_of(f[Field::Pid.i()], job.as_deref());
+            (Runs::Claude(job.as_deref().and_then(claude_argv_at)), None, Some(env))
+        }
+        (None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None, None),
+        _ => (Runs::Other, None, None),
     };
     let id = unsentinel(f[Field::Sess.i()]);
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
@@ -2387,6 +2397,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         cwd: (f[Field::PathOdd.i()] == "0").then(|| f[Field::Path.i()].to_string()),
         runs,
         wrapper,
+        shell_env,
         claude_session,
         cfg,
         role: role_of(f),
@@ -2436,13 +2447,6 @@ fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
     is_ssh(argv.first()?).then_some(argv)
 }
 
-/// #1691: the foreground job's argv when that job is Claude Code ([`fg_job`],
-/// [`claude_argv_by`]). The pane's session id was read from tmux before it, so when a new claude
-/// starts in between, its argv is taken for the old session's.
-fn claude_argv(pane_pid: &str) -> Option<Vec<String>> {
-    claude_argv_at(&fg_job(pane_pid)?)
-}
-
 /// The argv of process `pid` when it is Claude Code ([`claude_argv_by`]).
 fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
     claude_argv_by(|name, max| proc_file(pid, name, max))
@@ -2463,17 +2467,17 @@ pub struct Wrapper {
     /// The job's comm. For a script that is the script's file name, where tmux names the pane by
     /// its interpreter (`sh`).
     pub name: String,
-    /// The names of the variables the claude's environment holds and the job's does not, or holds
-    /// with another value, sorted, without [`SHELL_SET`]. Each environment is the one its process
-    /// was started with (`/proc/<pid>/environ`), so a variable that either process changed later
-    /// is not seen. Never a value: one can hold a token.
+    /// The names of the variables the claude has and the job does not ([`env_lost`]).
     pub env: Vec<String>,
 }
 
-/// The variables a shell sets in each child's environment itself, so every shell wrapper would
-/// name them: bash's `_` and `SHLVL`, and `PWD` and `OLDPWD`, which a `cd` sets (bash(1),
-/// "Shell Variables"). A resume starts in the pane's saved folder, so no folder is lost with them.
-const SHELL_SET: [&str; 4] = ["_", "SHLVL", "PWD", "OLDPWD"];
+/// The variables a resumed claude loses none of, so no note names them. A shell sets these in each
+/// child's environment itself, so every shell wrapper would name them: bash's `_` and `SHLVL`,
+/// and `PWD` and `OLDPWD`, which a `cd` sets (bash(1), "Shell Variables"); a resume starts in
+/// the pane's saved folder, so no folder is lost with them. And `TERM`: tmux sets it in each new
+/// pane from `default-terminal`, "the default value of the TERM environment variable" (tmux(1)),
+/// so a resumed claude gets its own TERM.
+const NOT_LOST: [&str; 5] = ["_", "SHLVL", "PWD", "OLDPWD", "TERM"];
 
 /// [`Wrapper`] of the claude `claude` in the pane whose process is `pane_pid`: `None` when the
 /// claude is the foreground job itself.
@@ -2491,26 +2495,49 @@ fn wrapper_of(pane_pid: &str, claude: &str) -> Option<Result<Wrapper, String>> {
 }
 
 /// [`Wrapper`] off the job's comm, the job's environment and the claude's, or why it cannot be
-/// read: a comm that is not there or empty, or an environment that is not there or as long as the
-/// cap, which may be cut.
+/// read: a comm that is not there or empty, or an environment [`env_lost`] cannot read.
 fn wrapper_by(comm: Option<String>, job_env: Option<Vec<u8>>, claude_env: Option<Vec<u8>>) -> Result<Wrapper, String> {
     let name = comm.map(|c| c.trim_end_matches('\n').to_string()).filter(|c| !c.is_empty());
     let name = name.ok_or("its name could not be read")?;
+    Ok(Wrapper {
+        name,
+        env: env_lost(job_env, claude_env)?,
+    })
+}
+
+/// #2512: the variables of the claude the pane's foreground `job` is that the pane's shell, its
+/// process `pane_pid`, was not started with ([`env_lost`]). A restore starts the shell again
+/// with tmux's environment and runs no alias, function or `env VAR=x`, so the claude loses them.
+/// A claude that is the pane's own process is its own base, so it gives none.
+fn shell_env_of(pane_pid: &str, job: Option<&str>) -> Result<Vec<String>, String> {
+    let job = job.ok_or("no foreground job")?;
+    env_lost(
+        proc_bytes(pane_pid, "environ", CMDLINE_MAX),
+        proc_bytes(job, "environ", CMDLINE_MAX),
+    )
+}
+
+/// #2169, #2512: the names of the variables the claude's environment holds and `base`'s does
+/// not, or holds with another value, sorted, without [`NOT_LOST`]; or why they cannot be read,
+/// an environment that is not there or as long as the cap, which may be cut. Each environment is
+/// the one its process was started with (`/proc/<pid>/environ`), so a variable that either
+/// process changed later is not seen. Never a value: one can hold a token.
+fn env_lost(base: Option<Vec<u8>>, claude: Option<Vec<u8>>) -> Result<Vec<String>, String> {
     let whole = |e: Option<Vec<u8>>| e.filter(|e| (e.len() as u64) < CMDLINE_MAX);
-    let (Some(job_env), Some(claude_env)) = (whole(job_env), whole(claude_env)) else {
+    let (Some(base), Some(claude)) = (whole(base), whole(claude)) else {
         return Err("its environment could not be read".into());
     };
-    let had: std::collections::HashSet<&[u8]> = job_env.split(|b| *b == 0).collect();
-    let mut env: Vec<String> = claude_env
+    let had: HashSet<&[u8]> = base.split(|b| *b == 0).collect();
+    let mut env: Vec<String> = claude
         .split(|b| *b == 0)
         .filter(|kv| !kv.is_empty() && !had.contains(kv))
         .filter_map(|kv| kv.split(|b| *b == b'=').next())
         .map(|n| String::from_utf8_lossy(n).into_owned())
-        .filter(|n| !SHELL_SET.contains(&n.as_str()))
+        .filter(|n| !NOT_LOST.contains(&n.as_str()))
         .collect();
     env.sort();
     env.dedup();
-    Ok(Wrapper { name, env })
+    Ok(env)
 }
 
 /// [`claude_argv_of`] a job whose `/proc` files `read` gives, by name and the most to read:
@@ -4328,6 +4355,21 @@ mod tests {
         assert_eq!(wrapper_by(Some("\n".into()), job.clone(), claude.clone()), no_name);
         assert_eq!(wrapper_by(Some("w".into()), None, claude.clone()), no_env);
         assert_eq!(wrapper_by(Some("w".into()), job, Some(vec![b'A'; CMDLINE_MAX as usize])), no_env);
+    }
+
+    /// #2512: a claude its shell started is told by the same diff as a wrapper's, which leaves out
+    /// TERM, as tmux sets it in each new pane. No foreground job, or a shell environment that may
+    /// be cut, is an error, never an empty list.
+    #[test]
+    fn a_shell_claude_is_told_by_the_wrappers_diff_and_an_unread_shell_is_an_error() {
+        let env = |vs: &[&str]| Some(vs.iter().flat_map(|v| [v.as_bytes(), &b"\0"[..]].concat()).collect::<Vec<u8>>());
+        let shell = env(&["TERM=screen", "SHLVL=1", "A=1", "HOME=/h"]);
+        let claude = env(&["TERM=xterm", "SHLVL=2", "_=/bin/claude", "A=2", "B=x", "HOME=/h"]);
+        let lost: Result<Vec<String>, String> = Ok(["A", "B"].map(String::from).to_vec());
+        assert_eq!(env_lost(shell, claude.clone()), lost, "TERM left out");
+        let no_env: Result<Vec<String>, String> = Err("its environment could not be read".into());
+        assert_eq!(env_lost(Some(vec![b'A'; CMDLINE_MAX as usize]), claude), no_env);
+        assert_eq!(shell_env_of("1", None), Err("no foreground job".into()));
     }
 
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
