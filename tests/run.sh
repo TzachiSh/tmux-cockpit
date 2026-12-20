@@ -15715,6 +15715,46 @@ is "#2439: and leaves the shared index files as they were" "$tsi_was" "$(tsi_sha
 rm -rf "$TSI1" "$TSI2"
 unset -f tsi_repo tsi_shared tsi_approve; unset TSI1 TSI2 tsi_was
 
+echo "== approve writes the checkpoint in a sparse checkout with an untracked file outside the cone (#2442) =="
+# approve's add -A on the index copy refused an untracked file outside the cone (exit 1) unless
+# given --sparse, so no tree and no refs/cockpit/reviewed/<branch> came out. It takes --sparse, as
+# the board's count does (gitsafe.rs), and the file is in the checkpoint. tree_diff's add -N -A
+# takes it too, so the review shows what approve records (#2636), and an add that fails fails
+# tree_diff instead of diffing what it left.
+tsp_repo() {                  # [sparse-index]: in/a and out/b committed, cone in, in/a edited, out/u new
+    local r; r=$(mktmpd)
+    (export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+     cd "$r" && git init -q -b main && mkdir in out && printf 'a\n' > in/a && printf 'b\n' > out/b &&
+         git add in out && git commit -q -m one || exit 1
+     if [ "${1-}" = sparse-index ]; then git sparse-checkout set --cone --sparse-index in
+     else git sparse-checkout set --cone in; fi || exit 1
+     printf 'a2\n' > in/a && mkdir -p out && printf 'u\n' > out/u) > /dev/null 2>&1
+    printf '%s' "$r"
+}
+tsp_approve() {               # <dir>: approve's status, the reviewed tree's files, and its in/a
+    printf '%s|' "$(bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; approve "$2"; echo "$?"' \
+        _ "$DIR/scripts/lib" "$1" 2> /dev/null)"
+    printf '%s|' "$(git -C "$1" ls-tree -r --name-only refs/cockpit/reviewed/main 2> /dev/null | paste -sd' ')"
+    git -C "$1" cat-file -p refs/cockpit/reviewed/main:in/a 2> /dev/null
+}
+TSP1=$(tsp_repo); TSP2=$(tsp_repo sparse-index)
+is "#2442: the cone repo is sparse, out/u untracked outside it" "true|out/u" \
+   "$(git -C "$TSP1" config core.sparseCheckout)|$(git -C "$TSP1" ls-files -o --exclude-standard)"
+is "#2442: approve in a cone checkout records the edit and the file outside the cone" \
+   "0|in/a out/b out/u|a2" "$(tsp_approve "$TSP1")"
+is "#2442: and in a sparse-index checkout too" "0|in/a out/b out/u|a2" "$(tsp_approve "$TSP2")"
+# a repo approve has not marked: a since-review base would diff against its checkpoint
+TSP3=$(tsp_repo)
+is "#2636: tree_diff in a cone checkout names the edit and the file outside the cone" \
+   "0|1	1	in/a|1	0	out/u" "$(tdiff "$TSP3" --numstat > "$TSP3.out"; printf '%s|' "$?"; paste -sd'|' "$TSP3.out")"
+mkdir -p "$TSP3.bin"
+printf '#!/bin/sh\ncase " $* " in *" add "*) echo "fatal: add refused" >&2; exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$TSP3.bin/git"; chmod +x "$TSP3.bin/git"
+is "#2636: an add that fails makes tree_diff fail, with no diff" "1|" \
+   "$(PATH="$TSP3.bin:$PATH" tdiff "$TSP3" --numstat > "$TSP3.out" 2> /dev/null; printf '%s|' "$?"; cat "$TSP3.out")"
+rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin"
+unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3
+
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)
 (
