@@ -13443,19 +13443,24 @@ is "esc closes the popup" "" \
 fi
 
 echo "== popup geometry is configurable =="
-# One pair of options sizes both popups; set before the run-shell line, same
-# pattern as @cockpit_agents. The path picker re-reads them at click time.
+# One pair of options sizes the popups; set before the run-shell line, same
+# pattern as @cockpit_agents. The path picker re-reads them at click time. prefix b
+# and prefix i hand both to key-popup, which gives them to display-popup's -w and -h.
 if need_tmux "popup geometry"; then :; else
 PG="cockpit-geom-$$"; SOCKS="$SOCKS $PG"
 "$TMUX_REAL" -L "$PG" -f /dev/null new-session -d -s t >/dev/null 2>&1
 "$TMUX_REAL" -L "$PG" set -g @cockpit_popup_width 55% >/dev/null 2>&1
 "$TMUX_REAL" -L "$PG" set -g @cockpit_popup_height 45% >/dev/null 2>&1
 "$TMUX_REAL" -L "$PG" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-case "$("$TMUX_REAL" -L "$PG" list-keys -T prefix | awk '$4=="b"')" in
-    *key-popup*55%*45%*tmux-branch*) ok "a custom size reaches the binding" ;;
-    *) bad "a custom size reaches the binding" "key-popup ... '55%' '45%' ... tmux-branch" \
-         "$("$TMUX_REAL" -L "$PG" list-keys -T prefix | awk '$4=="b"')" ;;
+pg_key() { "$TMUX_REAL" -L "$PG" list-keys -T prefix | awk -v k="$1" '$4==k'; }
+case "$(pg_key b)|$(pg_key i)" in
+    *key-popup*55%*45%*tmux-branch*\|*key-popup*55%*45%*cockpit-info*)
+        ok "a custom size reaches the binding" ;;
+    *) bad "a custom size reaches the binding" \
+         "key-popup ... '55%' '45%' ... tmux-branch|key-popup ... '55%' '45%' ... cockpit-info" \
+         "$(pg_key b)|$(pg_key i)" ;;
 esac
+unset -f pg_key
 "$TMUX_REAL" -L "$PG" kill-server >/dev/null 2>&1
 fi
 
@@ -34863,15 +34868,6 @@ loaded_on "$KPS" "#2566: prefix i hands each client's popup its own pane" && {
     is "#2566: prefix i hands each client's popup its own pane, and stores none" \
        "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-info '' "-T  info  -E ") \
 $(kp_popups "$KPB" "$KPPB" cockpit-info '' "-T  info  -E ") $(kp_src)"
-}
-# K7: prefix i's popup is @cockpit_popup_width by @cockpit_popup_height, 70% by 70% with
-# neither set, as key-popup hands both to display-popup's -w and -h.
-loaded_on "$KPS" "#2566: prefix i's popup is 70% by 70% with no popup size set" && {
-    : > "$KPD/calls"
-    kp_press "$KPA" i
-    until_file "$KPD/calls" "*display-popup -c $KPA *"
-    is "#2566: prefix i's popup is 70% by 70% with no popup size set" "1" \
-       "$(kp_popups "$KPA" "$KPPA" cockpit-info '' " -w 70% -h 70% -T  info  -E ")"
 }
 # K6: the same for prefix f, which also hands the panel's mode.
 kpw="-T  panel  -e COCKPIT_PANEL_MODE=auto -E "
