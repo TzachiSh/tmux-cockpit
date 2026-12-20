@@ -23587,7 +23587,8 @@ is "and the board ran once" "board;" "$(bruns)"
 is "@cockpit_board_return off: panel too" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 is "and the board ran once again" "board;" "$(bruns)"
 # #2583: with the option off a ✕ note is still shown: the board comes back once with it, as it is
-# the only place a refusal is said. A ✓ note (the panel's above) and no note (review) stay one-way.
+# the only place a refusal is said. A plain note (the panel's above), a ✓ note (switch, below)
+# and no note (review) stay one-way.
 wact 'resume %1' >/dev/null
 case "$(bruns)" in
     "board;board --select %1 --note "*"/note;✕ cockpit: the pane is gone, nothing resumed;")
@@ -23602,6 +23603,16 @@ case "$bwj|$(bruns)" in
         ok "#2583: and with no client a refused jump comes back too" ;;
     *) bad "#2583: and with no client a refused jump comes back too" \
            "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
+esac
+# A switch the stand-in binary answers with no line moved the pane: its note is "✓ cockpit: ".
+wact 'switch %1' >/dev/null
+case "$(bruns)" in
+    *"--select"*) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "the board ran once, then the switch" "$(bruns)" ;;
+    "board;"*"accounts switch %1;")
+        ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
+    *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
+           "board;...accounts switch %1;" "$(bruns)" ;;
 esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
