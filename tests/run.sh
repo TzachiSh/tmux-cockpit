@@ -15105,6 +15105,35 @@ for td_row in 'mixed|1	0	staged.txt' 'mixed|1	0	unstaged.txt' \
     rm -rf "$TDF"
 done
 
+echo "== tree_diff and approve leave an untracked nested repo out of their add (#2585) =="
+# The board counts an untracked nested repo once in ?N new and adds none of its lines (#2402).
+# prefix r's add took it in: with a commit in it the diff showed a changed submodule, and with
+# none it could not hash it and the diff failed. cockpit-tui nested-repos names the nested repos
+# by the board's own rule, and tree_diff's and approve's add leave them out.
+tdn_repo() {                  # <with-commit|no-commit>: a repo with one commit, f.txt edited, and nest
+    local r; r=$(mktmpd)
+    (export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+     cd "$r" && git init -q -b main && printf 'a\n' > f.txt && git add f.txt &&
+         git commit -q -m one && printf 'b\n' >> f.txt && git init -q nest &&
+         printf 'z\n' > nest/z || exit 1
+     [ "$1" = no-commit ] || { git -C nest add z && git -C nest commit -q -m z; }) >/dev/null 2>&1
+    printf '%s' "$r"
+}
+TDN1=$(tdn_repo with-commit); TDN2=$(tdn_repo no-commit)
+is "#2585: tree_diff leaves out an untracked nested repo with a commit: only the edit" \
+   "0|1	0	f.txt" "$(tdiff "$TDN1" --numstat > "$TDN1.out"; printf '%s|' "$?"; cat "$TDN1.out")"
+is "#2585: tree_diff leaves out one with no commit, and its diff does not fail" \
+   "0|1	0	f.txt" "$(tdiff "$TDN2" --numstat > "$TDN2.out"; printf '%s|' "$?"; cat "$TDN2.out")"
+is "#2585: approve records no gitlink for an untracked nested repo, and the edit" \
+   "0|f.txt" "$(bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; approve "$2"; echo "$?"' \
+       _ "$DIR/scripts/lib" "$TDN1" 2>/dev/null)|$(git -C "$TDN1" ls-tree -r --name-only refs/cockpit/reviewed/main | paste -sd' ')"
+# A nested-repos that fails runs no add: the repo would be taken in. tree_diff says it cannot
+# tell (1), and prints nothing.
+is "#2585: a nested-repos that fails makes tree_diff fail, with no diff" "1|" \
+   "$(COCKPIT_TUI_BIN=/bin/false tdiff "$TDN1" --numstat > "$TDN1.out" 2>/dev/null; printf '%s|' "$?"; cat "$TDN1.out")"
+rm -rf "$TDN1" "$TDN2" "$TDN1.out" "$TDN2.out"
+unset -f tdn_repo; unset TDN1 TDN2
+
 echo "== tree_diff: an inherited GIT_DIR or its kin never reviews another repo (#475) =="
 # A dotfiles setup can export GIT_DIR into tmux's environment, and every popup
 # inherits it. FAIL-first: on the old code each variable below turned the diff
@@ -21933,9 +21962,12 @@ echo "== the state folder is XDG_STATE_HOME only when absolute, as in store::xdg
 # its cwd. With neither value absolute there is no state folder: each says so, keeps nothing.
 if need_tmux "the state folder"; then :; else
 XS="cockpit-xs-$$"; SOCKS="$SOCKS $XS"; XD=$(mktmpd); XSH="$XD/home/.local/state/tmux-cockpit"
-# the stub board and panel: a line on stderr, the hides the panel was told were dropped
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
+# the stub board and panel: a line on stderr, the hides the panel was told were dropped. Its
+# nested-repos is the suite's real one: --delta's tree_diff asks it which repos to keep out of
+# its add, and refuses to add when it cannot tell (#2585).
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n%s\n'\
 'case "$1" in board|panel) ;; *) exit 1 ;; esac\necho XS-ERR >&2\n%s\n' \
+    "[ \"\$1\" = nested-repos ] && exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" \
     "printf 'D=[%s]' \"\${COCKPIT_PANEL_DROPPED:-}\" > $(tq "$XD/ran")" > "$XD/bin"
 chmod +x "$XD/bin"
 "$TMUX_REAL" -L "$XS" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$XD" \

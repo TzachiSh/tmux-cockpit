@@ -22,8 +22,8 @@ file and the shell scripts. An argument that is not UTF-8 is refused before any 
 2 and no usage, in one line that names its place (1 for the first after `cockpit-tui`) and shows its
 bad bytes escaped: `cockpit-tui: argument 1 is not UTF-8: "\xFF"`.
 
-The usage line leaves out `hook`, `git-flags` and `diffstat`, which only the
-plugin's scripts call.
+The usage line leaves out `hook`, `git-flags`, `diffstat` and `nested-repos`, which only
+the plugin's scripts call.
 
 | verb | arguments | exit |
 |------|-----------|------|
@@ -44,6 +44,7 @@ plugin's scripts call.
 | `concede <line>` | the line | 0 after it prints what it did. It checks the pane (`TMUX` set and `TMUX_PANE` a pane id), then the line, then the state folder, and keeps the line's first 400 characters in `review/concede-<key>`, replaced whole through a temp file. 1 with `cockpit-tui concede: <why>; nothing recorded` on stderr |
 | `git-flags [--filters <dir>]` | none | 0, with the fixed git safety flags one word per line, and without starting git. With `--filters <dir>`, the `-c` overrides that blank every filter driver `<dir>`'s config names. 1 with `cockpit-tui: refusing: filter driver name contains '='` on stderr, and 1 with `cockpit-tui: refusing: git config could not read the filter drivers (exit <n>)`, or `(no exit code)`, when git config ends any other way than 0 or 1, and 1 with `cockpit-tui: refusing: git timed out after 2 s` when it does not answer in 2 s (#2367), its process group killed. 2 with `usage: cockpit-tui git-flags [--filters <dir>]` for any other argument |
 | `diffstat <root>` | none | 0, with `<add>\t<del>\t<new>\t<pm>`, the board's diff count against HEAD: an unborn HEAD counts the tree as new, and `+a -d` are tracked lines only, as on the board. 1 when `<root>` is not a repo, git config cannot read its filter drivers, git fails to read HEAD or the diff fails, and when the wait for its git fails, with `cockpit-tui: diffstat: git could not be waited for: <why>` on stderr. 2 with `usage: cockpit-tui diffstat <root>` for anything but one argument. 3 when its git runs past 20 s, with `cockpit-tui: diffstat: git timed out after 20 s` on stderr |
+| `nested-repos <dir>` | none | 0, with one `:(top,exclude,literal)<path>` record per untracked nested repo in `<dir>`'s repo, each ended by a NUL, the path from the root: the excludes `tmux-review`'s add takes, so a nested repo stays out of `prefix r`'s diff as it stays out of the board's count (#2585). Nothing for a repo with none. 1 when git fails, with `cockpit-tui: nested-repos: <why>` on stderr when the wait for git failed, 3 with `cockpit-tui: nested-repos: git timed out after 20 s` when its git runs past 20 s, and 2 with `usage: cockpit-tui nested-repos <dir>` for any other argument |
 
 `HOOK_ABI` in `scripts/lib/tui.sh` holds the hook ABI the plugin expects. When the
 plugin loads a binary that meets `TUI_MIN`, it asks `hook --abi` (`hook_abi_ok`).

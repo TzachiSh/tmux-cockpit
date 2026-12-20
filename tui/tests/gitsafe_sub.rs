@@ -556,6 +556,13 @@ fn a_status_listed_count_is_the_whole_tree_count() {
             Some("+0 -0  ?1 new"),
         ),
         (
+            "a gitlink taken out with rm --cached, its repo left in the tree",
+            format!(
+                "git init -q nest; cd nest; echo z > z; git add z; {commit} z; cd ..; git add nest; {commit} n; git rm -q --cached nest"
+            ),
+            Some("+0 -1  ?1 new"),
+        ),
+        (
             "a nested repo with no commit beside an edited file",
             "git init -q nest; echo z > nest/z; echo e >> f5.txt".into(),
             Some("+1 -0  ?1 new"),
@@ -767,8 +774,13 @@ impl SlowGit {
 
     /// `cockpit-tui diffstat` on the repo, under the stand-in.
     fn diffstat(&self) -> std::process::Child {
+        self.verb("diffstat")
+    }
+
+    /// `cockpit-tui <verb> <repo>` under the stand-in, its output piped.
+    fn verb(&self, verb: &str) -> std::process::Child {
         Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-            .args(["diffstat", &self.repo.dir()])
+            .args([verb, &self.repo.dir()])
             .env("PATH", &self.path)
             .env("TMPDIR", &self.tmp.0)
             .stdin(std::process::Stdio::null())
@@ -906,4 +918,50 @@ fn a_diff_count_killed_mid_scan_leaves_no_git_behind() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(SlowGit::gone(pid), "the stand-in git {pid} outlived cockpit-tui diffstat");
+}
+
+/// #2585: `cockpit-tui nested-repos` names each untracked nested repo, with a commit or none,
+/// as an exclude from the root, NUL-ended, and nothing else: not a plain untracked file, not a
+/// tracked one.
+#[test]
+fn nested_repos_names_each_untracked_nested_repo_as_an_exclude() {
+    let r = Repo::new("nested-verb");
+    r.commit("a.txt", "a\n", "first");
+    r.sh("git init -q inner; cd inner; echo z > z; git add z; git -c user.name=t -c user.email=t@t commit -qm z");
+    r.sh("mkdir -p sub; git init -q sub/empty; echo y > sub/empty/y; echo n > plain.txt; echo b >> a.txt");
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["nested-repos", &r.dir()])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        (o.status.code(), o.stdout.as_slice(), String::from_utf8_lossy(&o.stderr).as_ref()),
+        (
+            Some(0),
+            b":(top,exclude,literal)inner\0:(top,exclude,literal)sub/empty\0".as_slice(),
+            ""
+        )
+    );
+}
+
+/// #2585: `nested-repos` whose status outlives the scan's 20 s is killed with its group and
+/// says so: exit 3, one line on stderr, nothing on stdout.
+#[test]
+fn nested_repos_past_its_limit_is_killed_and_says_so() {
+    let s = SlowGit::new("nested-limit", &format!("echo $$ > pid; exec sleep {NAP}"));
+    let t = std::time::Instant::now();
+    let child = s.verb("nested-repos");
+    let pid = s.pid("pid");
+    SlowGit::became(pid);
+    let (code, out, err, took) = waited(child, t, Duration::from_secs(45));
+    assert_eq!(code, Some(3), "exit after {took:?}, stderr {err:?}");
+    assert_eq!(
+        (out.as_str(), err.as_str()),
+        ("", "cockpit-tui: nested-repos: git timed out after 20 s\n")
+    );
+    assert!(
+        took >= Duration::from_secs(20) && took < Duration::from_secs(30),
+        "it ended after {took:?}"
+    );
+    assert!(SlowGit::gone(pid), "the stand-in git {pid} outlived the kill");
 }
