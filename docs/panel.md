@@ -693,7 +693,10 @@ Explain draws it (#935, "Explain shows it" below).
   latest run, each with `-R github.com/<owner>/<repo>` and started from `/`, so
   gh never runs git in the repo. The three start at once and share 5 s. A repo
   is refreshed at most once every 60 s, the answer kept in between, and all
-  repos together search at most 30 times a minute. Both limits are held by the
+  repos together search at most 30 times a minute. The kept answer is shown
+  only for the last-seen time and branch read it was asked with: after a
+  checkout, or a branch read that answers after one that failed, the GitHub
+  part waits out the 60 s with the floor note. Both limits are held by the
   `Collector` the panel keeps, so they last as long as the panel process.
 - **Citations.** An item without its citation (a 12-digit sha, `#N` or a run
   id) is dropped, never shown.
