@@ -97,6 +97,8 @@ trait World {
     /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
     /// ([`crate::panel::request::claude_path`]).
     fn claude(&self) -> String;
+    /// The folder of Claude Code's managed settings ([`crate::data::accounts::managed_root`], #2606).
+    fn managed(&self) -> PathBuf;
     /// Pane `pane`'s `@cockpit_session`, which Claude Code's SessionStart hook sets
     /// (`cockpit-tui hook session`); `None` when the pane is not there ([`pane_answer`]),
     /// `Err` tmux's words when it answered nothing.
@@ -147,6 +149,10 @@ impl World for Os {
 
     fn claude(&self) -> String {
         crate::panel::request::claude_path()
+    }
+
+    fn managed(&self) -> PathBuf {
+        crate::data::accounts::managed_root()
     }
 
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String> {
@@ -221,6 +227,9 @@ impl World for Serverless<'_> {
     }
     fn claude(&self) -> String {
         self.0.claude()
+    }
+    fn managed(&self) -> PathBuf {
+        self.0.managed()
     }
     fn pane_session(&self, _pane: &str) -> Result<Option<String>, String> {
         Ok(None)
@@ -1485,6 +1494,10 @@ mod tests {
         }
         fn claude(&self) -> String {
             self.claude.borrow().clone()
+        }
+        /// `managed` under the fake's home, empty unless a test makes it
+        fn managed(&self) -> PathBuf {
+            self.home.join("managed")
         }
         /// The scripted answer, else the id the pane's command resumes, as its SessionStart
         /// hook would set it.
