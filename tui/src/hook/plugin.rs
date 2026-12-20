@@ -151,8 +151,9 @@ pub struct Effects {
 /// the one clock read, the pane the hook runs in when it runs in a tmux pane
 /// ([`super::env::Env::tmux_pane`]), Claude Code's config dir, tmux's answer to the plugin's
 /// pane read ([`Plugin::reads`]), and the tmux-review a Stop's ◆ runs
-/// ([`super::env::Env::tmux_review`]). That answer is none when the plugin names no read, there is
-/// no pane, or tmux did not answer.
+/// ([`super::env::Env::tmux_review`]), and the `CLAUDE_PID` the hook runs under
+/// ([`super::env::Env::claude_pid`], #2290). That answer is none when the plugin names no read,
+/// there is no pane, or tmux did not answer.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub now: u64,
@@ -161,6 +162,7 @@ pub struct Ctx<'a> {
     pub config: Option<&'a Path>,
     pub said: Option<&'a str>,
     pub tmux_review: Option<&'a Path>,
+    pub claude_pid: Option<&'a str>,
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans

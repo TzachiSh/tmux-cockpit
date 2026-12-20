@@ -44,7 +44,9 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
-`@cockpit_resume_dir` (the folder the session started in, which a layout save keeps), `@thm_*`.
+`@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
+`@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`, which
+the account mod's `loaded` mark copies), `@thm_*`.
 
 Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
 `@cockpit_folder`. The session hook verb (`hook session`) sets both from the payload's folder,

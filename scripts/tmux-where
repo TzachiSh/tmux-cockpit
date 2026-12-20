@@ -4,7 +4,8 @@
 #   tmux-where branch <pane_pid> <path> -              -- cockpit.tmux's #() job, non-ssh panes
 #   tmux-where path   <pane_pid> <path> <command>      -- direct call: tests, manual use
 #   tmux-where branch <pane_pid> <path> <command>
-#   tmux-where branch --set <pane_id>                  -- the hooks' push into @cockpit_branch
+#   tmux-where branch --set <pane_id>                  -- the hooks' push into @cockpit_branch: the
+#                                                         branch of the pane's work folder (#2247)
 set -u
 
 mode="${1:-path}"
@@ -98,14 +99,14 @@ git_label() {
 
 # The bar reads the branch from a pane option, so no redraw runs a shell. Hooks call
 # this on focus changes and prompts; the write is compare-then-set, since every
-# set-option redraws. The format blanks it for an ssh pane.
+# set-option redraws. The format blanks it for an ssh pane. The folder is the pane's work
+# folder, the one the board's row names: lib/workdir.sh's pane_workdir (#2247).
 if [ "$mode" = branch ] && [ "$pid" = --set ]; then
     # lib/pane.sh's is_pane first (#2530): a value it refuses, %1x too, would reach -t below. The
     # hooks pass #{pane_id}, which is_pane always takes, so only a call by hand meets the refusal:
     # it goes to stderr for that caller, and the exit stays 0. A lib/pane.sh that cannot load is
     # said on the client through lib/fmt.sh's load_fault, as agent-context's ctx_fault says one:
-    # fmt.sh is loaded for that fault alone, so the steady path still loads it only on a change
-    # below, and one without fmt.sh says nothing.
+    # fmt.sh is loaded for that fault alone, and one without fmt.sh says nothing.
     lib_dir
     # shellcheck source=lib/pane.sh
     . "$lib/lib/pane.sh" 2>/dev/null || {
@@ -118,17 +119,27 @@ if [ "$mode" = branch ] && [ "$pid" = --set ]; then
         pane_refusal "tmux-where branch --set" "$arg3" "@cockpit_branch is unchanged" >&2
         exit 0
     }
-    # The path last and NUL-read: it may hold a newline.
-    IFS= read -r -d '' cur < <(tmux display-message -p -t "$arg3" \
-        '#{@cockpit_branch}'$'\037''#{pane_current_path}' 2>/dev/null)
-    path=${cur#*$'\037'}; path=${path%$'\n'}; cur=${cur%%$'\037'*}
-    # #452: a worktree made by hand leaves the process in the main checkout, so
-    # @cockpit_dir names the tree when it is one. Only an absolute path counts:
-    # a relative one would be resolved against this hook's cwd, not the pane's.
-    # NUL-read like the path above.
-    IFS= read -r -d '' wdir < <(tmux show-option -pqv -t "$arg3" @cockpit_dir 2>/dev/null)
-    wdir=${wdir%$'\n'}
-    case "$wdir" in /*) [ -d "$wdir" ] && path=$wdir ;; esac
+    # lib/workdir.sh after is_pane, so a refused id forks no board. One that cannot load is said
+    # on the client as pane.sh's is. Its lib/tui.sh loads lib/fmt.sh, which the write below needs.
+    # shellcheck source=lib/workdir.sh
+    . "$lib/lib/workdir.sh" 2>/dev/null || {
+        # shellcheck source=lib/fmt.sh
+        . "$lib/lib/fmt.sh" 2>/dev/null &&
+            load_fault "tmux-where branch --set" workdir.sh "@cockpit_branch is unchanged"
+        exit 0
+    }
+    # NUL-read: a worktree's name in the label may hold a newline.
+    IFS= read -r -d '' cur < <(tmux display-message -p -t "$arg3" '#{@cockpit_branch}' 2>/dev/null)
+    cur=${cur%$'\n'}
+    path=$(pane_workdir "$arg3"); rc=$?
+    case $rc in
+        0) ;;
+        # A board tui_state refuses gives no pane a folder: the branch is cleared, compare-then-set,
+        # and nothing is said, since the load hint names the refusal (#2247).
+        3) [ -z "$cur" ] || tmux set-option -pu -t "$arg3" @cockpit_branch 2>/dev/null; exit 0 ;;
+        # The pane went between the hook and the read, or tmux failed the read: nothing is written.
+        *) exit 0 ;;
+    esac
     [ -n "$path" ] || exit 0
     b=$(git_label); b=${b# }
     [ "$b" = "$cur" ] && exit 0
@@ -136,10 +147,7 @@ if [ "$mode" = branch ] && [ "$pid" = --set ]; then
         # A label that ends in ; (a branch cut at 24, a worktree name at 14) keeps it through
         # lib/fmt.sh's cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
         # command, and the label then never read back the same, so each hook wrote it again
-        # (#1908). fmt.sh is loaded here, on a change: a focus hook in the steady state exits
-        # above and pays nothing for it. A failed load writes nothing. lib_dir ran above.
-        # shellcheck source=lib/fmt.sh
-        . "$lib/lib/fmt.sh" 2>/dev/null || exit 0
+        # (#1908).
         tmux set-option -p -t "$arg3" @cockpit_branch "$(cockpit_key_arg "$b")" 2>/dev/null
     else tmux set-option -pu -t "$arg3" @cockpit_branch 2>/dev/null; fi
     exit 0
