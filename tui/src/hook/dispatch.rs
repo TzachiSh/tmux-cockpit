@@ -17,7 +17,7 @@ use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
 use crate::panestate::alone;
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// What one event's dispatch made: the writes and the pane writes the plugins returned within
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
@@ -188,7 +188,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// fails, or names no mode or no switch, is the verb's error before any plugin runs, and nothing is
 /// written (ruling 7 on #2119). With no state folder the plugins still run and the pane writes are
 /// made, as they need no folder, and no file and no line is written (Q11 of #2112's S2 plan). A
-/// clock before 1970 is the verb's error before any read ([`now_of`]), and nothing is written.
+/// clock before 1970 is the verb's error before any read ([`super::now`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
 /// state's. Last, what a plugin granted the pane's options and not observed says is the verb's
@@ -212,7 +212,7 @@ pub fn sub(
     read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let at = now_of(super::clock())?;
+    let at = super::now(super::clock())?;
     let (now, us) = (at.as_secs(), u64::try_from(at.as_micros()).unwrap_or(u64::MAX));
     let pane = env.tmux_pane();
     let reads: Vec<&'static str> = match pane {
@@ -315,13 +315,6 @@ fn put_back(pane: &str, dir: &str) -> Result<(), String> {
         ));
     }
     crate::data::set_workdir(pane, dir).map_err(|e| format!("{e}, {not}"))
-}
-
-/// The call's time since the unix epoch from `clock` ([`super::clock`]), or the verb's error for a
-/// clock before 1970. The trace line's `at` needs its second, so no line can name this fault, and a
-/// value in its place would be a fallback (#2112).
-fn now_of(clock: Option<Duration>) -> Result<Duration, String> {
-    clock.ok_or_else(|| "the clock is before 1970, so no plugin runs".to_string())
 }
 
 /// The trace's mode, each of `plugins`' switches, in their order, and the answer to each of `reads`
@@ -771,8 +764,10 @@ mod tests {
     /// 1970 gives its second.
     #[test]
     fn a_clock_before_1970_is_the_verbs_error() {
-        assert_eq!(now_of(Some(Duration::from_secs(5))), Ok(Duration::from_secs(5)));
-        assert_eq!(now_of(None), Err("the clock is before 1970, so no plugin runs".to_string()));
+        use crate::hook::now;
+        use std::time::Duration;
+        assert_eq!(now(Some(Duration::from_secs(5))), Ok(Duration::from_secs(5)));
+        assert_eq!(now(None), Err("the clock is before 1970, so the hook writes nothing".to_string()));
     }
 
     /// #2119: the one read asks for `@cockpit_trace`, then each plugin's switch, in plugin order.
