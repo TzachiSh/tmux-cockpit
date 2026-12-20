@@ -23006,7 +23006,7 @@ echo "== pids_gone: waits for a stand-in's sleep to go, and signals none (#2456)
 # once read each pid's comm and killed it: the reader's own teardown could end the sleep in
 # between, and kill printed "No such process" into the block (#2456). One sleep ends by itself
 # mid-wait and its own exit status shows no signal reached it. One outlives the bound, and is
-# named; pid_sig then ends it, checked by its start time.
+# named; pid_sig then ends it, checked by its start time. One ends as a zombie no parent reaps.
 PGD=$(mktmpd)
 sleep 0.5 & pg_p=$!
 printf '%s\n' "$pg_p" > "$PGD/one"
@@ -23021,7 +23021,16 @@ pg_out=$(pids_gone "$PGD/two" 1 sleep); pg_rc=$?
 is "#2456: past its bound pids_gone names the pid still there" "1|$pg_p" "$pg_rc|$pg_out"
 pid_sig TERM "$pg_p" "$pg_s" > /dev/null
 wait "$pg_p" 2> /dev/null
-rm -rf "$PGD"; unset PGD pg_p pg_s pg_out pg_rc pg_ex
+# A sleep whose parent never waits for it: sh starts it, then execs a sleep 3 in its place, so
+# the ended sleep sits as a zombie until the sleep 3 ends. pids_gone counts it gone, and its
+# state shows it was a zombie, not a process reaped before the read.
+sh -c 'sleep 0.5 & printf "%s\n" "$!" > "$1"; exec sleep 3' sh "$PGD/zed" & pg_o=$!
+for _ in $(seq 1 "$POLLS"); do [ -s "$PGD/zed" ] && break; sleep 0.1; done
+pg_out=$(pids_gone "$PGD/zed" 2 sleep); pg_rc=$?
+read -r pg_z < "$PGD/zed"; pg_st=$(cat "/proc/$pg_z/stat" 2>/dev/null); pg_st=${pg_st##*) }
+is "#2456: pids_gone counts a zombie sleep as gone" "0||Z" "$pg_rc|$pg_out|${pg_st%% *}"
+wait "$pg_o"
+rm -rf "$PGD"; unset PGD pg_p pg_s pg_out pg_rc pg_ex pg_o pg_z pg_st
 
 echo "== cockpit-tui --json: one slow repo's git scan holds up no read (#2363) =="
 if need_tmux "cockpit-tui --json git wait"; then :; else
