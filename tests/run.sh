@@ -37769,16 +37769,22 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
 # the clock calls before it.
 # <n> [w]: the Js a walk cuts at, of a run of n clock calls whose write is the w-th (n + 1 with no
-# write), with inv holding the run's calls: every J in each call's first 40 clock calls, every
-# 10th J, and every J from w - 5 on. The hook's one read takes every global option with no name
-# (#2608), about 880 clock calls on this server against 29 for the 8 reads by name; a walk over
-# each J took the block past 300 s. A probe on the 3.8 cut server (slot-2608-p3) found the
+# write), with inv holding the run's calls: every J in each call's first and last 40 clock calls,
+# every 10th J, and every J from w - 5 on. The hook's one read takes every global option with no
+# name (#2608), about 880 clock calls on this server against 29 for the 8 reads by name; a walk
+# over each J took the block past 300 s. A probe on the 3.8 cut server (slot-2608-p3) found the
 # read's cuts in its first 21 Js, the rest of the read being records that each carry their own
-# end; a read cut before its first record, which says no answer, is at its call's start too.
+# end. A read joined at a command's end is cut at that call's tail: in SessionEnd's sub-end walk
+# the pane read ends the option read's call, J 936 to 943, and says no answer only at J 938
+# (slot-2608-p5).
 cqjs() {
     local n=$1 w=${2:-$(($1 + 1))}
     { seq 1 "$((n + 1))" | awk -v w="$w" '$1 % 10 == 0 || $1 >= w - 5'
-      awk -v n="$n" '{ for (j = $1 + 1; j <= $1 + 40 && j <= n + 1; j++) print j }' "$CQD/inv"
+      awk -v n="$n" '{ s[NR] = $1 } END { s[NR + 1] = n + 1
+          for (i = 1; i <= NR; i++) {
+              for (j = s[i] + 1; j <= s[i] + 40 && j <= n + 1; j++) print j
+              for (j = s[i + 1] - 39; j <= s[i + 1]; j++) if (j > s[i]) print j
+          } }' "$CQD/inv"
     } | sort -nu
 }
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
