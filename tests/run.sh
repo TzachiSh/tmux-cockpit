@@ -26394,10 +26394,12 @@ is "Ctrl-C at the setup-token paste keeps nothing, says so, and the window reach
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # A hangup at the paste prompt, a good token typed and no Enter: SIGHUP, sent to the board, the
 # window's own process as its command execs it, by pid_sig once its start time matches. The pane
-# stays open, so the read is not ended by a closed terminal: the signal interrupts it, the retry
-# reads the /dev/null the handler put on stdin, and what was typed comes back as the line. It is not
-# kept, as the window is gone by then. The board still ends, and the folder stays. The half second
-# lets the read take the typed bytes, one at a time with ICANON off, before the signal.
+# stays open, so the read is not ended by a closed terminal: the signal interrupts it, and the retry
+# reads end of file from the /dev/null the handler put on stdin, after the typed bytes, so the read
+# gives the closed-terminal Err and keep writes nothing. Were the bytes given back as a line, keep's
+# check that the window is still there would refuse them. The board still ends, and the folder
+# stays. The half second lets the read take the typed bytes, one at a time with ICANON off, before
+# the signal.
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 als_add
 als_offer
@@ -26512,10 +26514,12 @@ is "a 200-byte line at the setup-token offer is dropped whole, and the window st
     "$(als_said)|$alsta|$([ -n "$alstt" ] && [ "$(pid_start "$alstb")" = "$alstt" ] && echo alive)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 # y typed at the offer with no Enter, then a hangup: SIGHUP to the board by pid_sig once its start
-# time matches. The read returns the y, which counts only while the window is there, so the step
-# skips. The window stays on exit, so its lines can be read after: the y path would clear them,
-# and claude setup-token, which claude_child kills at once after a hangup, may not get to record
-# its run, so the kept lines are the proof. The half second lets the read take the y.
+# time matches. The retry of the interrupted read gets end of file from /dev/null after the y, so
+# the read gives the closed-terminal Err and the step skips; were the y given back, the offer's
+# HUNG_UP check would skip it too. The window stays on exit, so its lines can be read after: the y
+# path would clear them, and claude setup-token, which claude_child kills at once after a hangup,
+# may not get to record its run, so the kept lines are the proof. The half second lets the read
+# take the y.
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
 rm -f "$alsd/out.stenv"
 als_add

@@ -305,12 +305,13 @@ fn leave(w: &mut impl Write, paste: bool) -> io::Result<()> {
 /// a secret typed or pasted there is never drawn. Enter ends it, and so does Ctrl-D on an empty
 /// line. Backspace drops the last byte. Of a line longer than `cap` bytes it keeps `cap` + 1, for
 /// the caller to refuse. A terminal that closes mid-line, its read giving end of file after bytes
-/// came, is no Enter: Err, so the caller keeps nothing of it (#2553). The saved settings go back on each return, as [`Saved`] goes, and on a
-/// panic, through the cleanup the read gives [`crate::panics::on_panic`]. Ctrl-C reaches the read
-/// as a byte while ISIG is off: the settings go back first, then this raises SIGINT, whose default
-/// action ends the process, as the key would have. A SIGINT, SIGTERM or SIGHUP sent from outside
-/// during the read ends the process with echo still off, as nothing handles it: `stty sane` puts
-/// the terminal back. Err says why, and holds no byte read.
+/// came, is no Enter: Err, so the caller keeps nothing of it (#2553). The saved settings go back on
+/// each return, as [`Saved`] goes, and on a panic, through the cleanup the read gives
+/// [`crate::panics::on_panic`]. Ctrl-C reaches the read as a byte while ISIG is off: the settings go
+/// back first, then this raises SIGINT, whose default action ends the process, as the key would
+/// have. A SIGINT, SIGTERM or SIGHUP sent from outside during the read ends the process with echo
+/// still off, as nothing handles it: `stty sane` puts the terminal back. Err says why, and holds no
+/// byte read.
 pub fn secret_line(fd: libc::c_int, cap: usize) -> Result<Vec<u8>, String> {
     match unechoed(fd, cap)? {
         Some(line) => Ok(line),
