@@ -26883,6 +26883,44 @@ is "accounts switch leaves a pane that is running a turn (#1725)" \
     "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
 is "the pane it left keeps its process (#1725)" \
     "$aswpid" "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)"
+# #2606: an account whose settings.json sets apiKeyHelper takes no pane, as the helper's key would
+# outrank its sign-in: a switch onto 3 refuses and the pane keeps its process, and accounts start 3
+# opens no window. A settings.json that is no JSON, which could set it, refuses the switch too. The
+# rows use a done pane of their own, and any pane a tree without the refusal restarts or opens here
+# is taken back after them, so the rows below find the block as it was.
+aswk=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
+    "cd \"\$ASWF\" && $SUITE_PANE" 2>/dev/null)
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswk" @panestate done >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswk" '#{pane_current_command}' \
+    >/dev/null
+aswkpid=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)
+aswset="$aswh/.claude-3/settings.json"
+printf '%s\n' '{"apiKeyHelper":"/bin/false"}' > "$aswset"
+aswhelp="$aswset sets apiKeyHelper, whose key outranks the account's sign-in"
+is "a switch onto an account whose settings set apiKeyHelper refuses, and the pane stays (#2606)" \
+    "cockpit-tui: accounts: $aswk was not restarted under 3: $aswhelp|$aswkpid" \
+    "$(asw_run "$aswk")|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
+asw_wins() { "$TMUX_REAL" -L "$ASW" list-windows -a -F x 2>/dev/null | wc -l; }
+aswwin=$(asw_wins)
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswk" 2>&1)
+is "accounts start onto an account whose settings set apiKeyHelper opens no window (#2606)" \
+    "cockpit-tui: accounts: no window opened for 3: $aswhelp|$aswwin" "$aswgot|$(asw_wins)"
+printf '%s\n' 'not json' > "$aswset"
+aswrow="a switch onto an account whose settings.json is no JSON refuses, as it could set apiKeyHelper (#2606)"
+aswgot=$(asw_run "$aswk")
+case $aswgot in
+    "cockpit-tui: accounts: $aswk was not restarted under 3: cannot tell whether $aswset sets apiKeyHelper: not JSON: "*)
+        ok "$aswrow" ;;
+    *) bad "$aswrow" "... cannot tell whether $aswset sets apiKeyHelper: not JSON: <why>" "$aswgot" ;;
+esac
+rm -f "$aswset"
+for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
+    [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
+        "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1
+done
+rm -f "$aswd/out"
+unset -f asw_wins
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
 is "a pane whose claude has not loaded the account mod restarts, and stderr says why (#1817)" \

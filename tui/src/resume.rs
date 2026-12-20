@@ -123,8 +123,9 @@ pub(crate) fn command(id: &str, run: &str, flags: &[String]) -> Option<String> {
 /// #1746: the config dir of the account a session ran under, `config` as its pane's hooks
 /// recorded it: `@cockpit_cfg`, empty for Claude Code's default under `home`. `Err` says why the
 /// session can't resume under it: `account unknown` for `None`, the hooks having recorded no dir,
-/// and `account gone` for a dir that is not there. The one rule for the board's `o` and a layout
-/// restore (#1691).
+/// and `account gone` for a dir that is not there, and a settings file that would put an
+/// `apiKeyHelper`'s key over the account's sign-in ([`api_key_helper`](data::accounts::api_key_helper),
+/// #2606). The one rule for the board's `o` and a layout restore (#1691).
 pub(crate) fn account(config: Option<&str>, home: Option<&str>) -> Result<std::path::PathBuf, String> {
     let config = config.ok_or("account unknown")?;
     let Some(dir) = data::account_dir(config, home) else {
@@ -133,6 +134,7 @@ pub(crate) fn account(config: Option<&str>, home: Option<&str>) -> Result<std::p
     if !dir.is_dir() {
         return Err(format!("account gone: {}", dir.display()));
     }
+    data::accounts::api_key_helper(&dir)?;
     Ok(dir)
 }
 
@@ -279,7 +281,7 @@ mod tests {
 
     /// #1746: a session resumes under the dir its hooks recorded, an empty one being Claude Code's
     /// default under HOME. None recorded is an unknown account, and a dir that is not there, or a
-    /// default with no HOME, is a gone one.
+    /// default with no HOME, is a gone one. #2606: a dir whose settings set apiKeyHelper is refused.
     #[test]
     fn a_session_resumes_under_the_account_its_hooks_recorded_or_says_why_not() {
         let s = Scratch::new("account");
@@ -296,6 +298,12 @@ mod tests {
         let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2' 'claude'");
         assert_eq!(run_as("/h/.claude-2", "claude"), Ok(set));
         assert_eq!(run_as("", "claude"), Ok(format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'")));
+        std::fs::write(s.0.join(".claude-2/settings.json"), r#"{"apiKeyHelper":"x"}"#).unwrap();
+        let why = format!(
+            "{}/settings.json sets apiKeyHelper, whose key outranks the account's sign-in",
+            s.at(".claude-2")
+        );
+        assert_eq!(account(Some(&s.at(".claude-2")), h), Err(why));
     }
 
     /// #1746: the words `o` resumes with, off the pane's id, session id, unseen mark and config dir,

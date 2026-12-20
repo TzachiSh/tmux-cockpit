@@ -239,7 +239,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// Exit 1, the reason on stderr, when there is no account for any other verb, when `HOME` cannot be
 /// read, when `accounts dirs` cannot print its list or a folder holds a newline, when the claude
 /// path holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or
-/// can't be entered (#1796), or when tmux refuses the window, and 2 for any other arguments.
+/// can't be entered (#1796), when the account's settings set an `apiKeyHelper` or cannot be read for
+/// one (#2606), or when tmux refuses the window, and 2 for any other arguments.
 /// `accounts switch` and `accounts token` also exit 1 for each refusal they name, and
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
 /// `accounts login` says each step it could not take and exits 1 then.
@@ -417,11 +418,13 @@ fn picker() -> i32 {
 /// the folder the pane works in ([`pane_work`](crate::data::pane_work)), which its claude enters
 /// itself (#1796). [`account_run`] gives the dir it runs under, and
 /// [`run_under`](crate::data::accounts::run_under) builds the command and says which claude paths
-/// it refuses. A folder tmux could not enter ([`folder_refused`], #1796) is refused. [`launch`]
-/// opens the window.
+/// it refuses. An account whose settings set an `apiKeyHelper`
+/// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606) and a folder tmux could not
+/// enter ([`folder_refused`], #1796) are refused. [`launch`] opens the window.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let listed = crate::data::accounts::read()?.accounts;
     let (dir, set) = account_run(&listed, name)?;
+    crate::data::accounts::api_key_helper(dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let (win, cwd) = pane_at(pane)?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
@@ -444,9 +447,10 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// subagent files it cannot all read or whose `@cockpit_subs` is not a count (#2029)
 /// ([`take_unread`](crate::data::subagents::take_unread)), one
 /// the board names no account for, no pool or one that leaves the pane's account out, no other
-/// open account or a reading it cannot read, and a folder tmux could not enter
-/// ([`folder_refused`]). [`launch`] restarts it, and the same tmux call then unsets what the hooks
-/// wrote about the claude it ends ([`forget_claude`](crate::data::forget_claude), #1604), so the
+/// open account or a reading it cannot read, a restart onto an account whose settings set an
+/// `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606), and a folder
+/// tmux could not enter ([`folder_refused`]). [`launch`] restarts it, and the same tmux call then
+/// unsets what the hooks wrote about the claude it ends ([`forget_claude`](crate::data::forget_claude), #1604), so the
 /// tile shows no state and names no account until the new claude's hooks run.
 ///
 /// #1817: a claude whose account mod is loaded is not restarted. [`switch_way`] decides from the
@@ -571,6 +575,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
         Way::Restart(why) => why,
     };
     let (dir, set) = account_run(&listed, &next)?;
+    accounts::api_key_helper(dir).map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("{pane} was not restarted under {next}: {why}"));
