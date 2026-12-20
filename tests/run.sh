@@ -5379,7 +5379,28 @@ PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch 
 wsnrc=$?
 is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
     "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-unset wsn_e wsn_d wsn_l wsn_n wsnrc
+# #2247: the folder is lib/workdir.sh's pane_workdir. A board tui_state refuses gives no pane a
+# folder (its status 3), so the branch is cleared and nothing is said: the load hint names the
+# refusal. The branch is set first, apart from the repo's.
+"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" COCKPIT_TUI_BIN="$WSD/none" TMUX="$SOCKDIR/$WS,0,0" \
+    "$DIR/scripts/tmux-where" branch --set "$WSR" >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2247: with a refused board branch --set clears the branch, says nothing and exits 0" \
+    "0|||" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+# Without lib/workdir.sh it says so on the client, as without lib/pane.sh, and the branch stays.
+wsn_w="$WSD/noworkdir"; mkdir "$wsn_w"; cp -R "$DIR/scripts" "$wsn_w/"
+rm "$wsn_w/scripts/lib/workdir.sh"
+"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
+: > "$wsn_l"
+PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_w/scripts/tmux-where" branch --set "$WSR" \
+    >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2247: tmux-where branch --set without lib/workdir.sh says so on the client and sets no branch" \
+    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/workdir.sh, so @cockpit_branch is unchanged|stale" \
+    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
+unset wsn_e wsn_d wsn_l wsn_n wsn_w wsnrc
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -43629,6 +43650,17 @@ ai_tx 30 Bash "$(printf '{"command":"git -C %s log -1"}' "$AIB")"
 is "a fresh git -C names its tree" "$AIB"$'\t'active-in "$(ai_src)"
 ai_tx 30 Edit "$(printf '{"file_path":"%s/src/x.rs","old_string":"a"}' "$AIC")"
 is "a fresh Edit of a file names the tree that holds it" "$AIC"$'\t'active-in "$(ai_src)"
+# #2247: tmux-where branch --set takes the pane's folder from pane_workdir, so the bar's branch
+# is the tree a fresh tool call reached, the one the board's row names, not the launch tree's
+# @cockpit_dir. Each tree gets a branch of its own, and the call is the first cd's.
+printf 'ref: refs/heads/launch-b\n' > "$AIL/.git/HEAD"
+printf 'ref: refs/heads/tree-a\n' > "$AIA/.git/HEAD"
+"$TMUX_REAL" -L "$AIS" set -pu -t "$AIP" @cockpit_branch >/dev/null 2>&1
+ai_tx 30 Bash "$AICD"
+COCKPIT_TUI_BIN="$AI/bin/cockpit-tui" ai_env "$DIR/scripts/tmux-where" branch --set "$AIP" \
+    >/dev/null
+is "#2247: branch --set names the branch of the tree a fresh tool call reached, the board's" \
+   "tree-a" "$("$TMUX_REAL" -L "$AIS" show -pqv -t "$AIP" @cockpit_branch)"
 "$TMUX_REAL" -L "$AIS" kill-server >/dev/null 2>&1
 unset -f ai_ts ai_tx ai_env ai_src
 fi

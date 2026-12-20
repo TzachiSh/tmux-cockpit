@@ -235,13 +235,22 @@ Branch and worktree come from reading `.git/HEAD` directly, with **no `git`
 process at all**, since a repo's HEAD is a one-line file. The branch is not read on a
 redraw: hooks run `tmux-where branch --set` on a focus change, a new window or
 split, and a shell prompt (OSC 133), and it writes the pane's `@cockpit_branch`
-only when the branch changed. A pane id that `lib/pane.sh`'s `is_pane`
+only when the branch changed. The branch is the one of the pane's work folder,
+the folder the board's row names (`pane_workdir` in `lib/workdir.sh`): for an
+agent whose tool calls reached another git tree in the last 600 s, that tree's
+branch, not the launch folder's. So each push starts `cockpit-tui` twice in
+the background, once for its version and once for the folder. A board the
+plugin refuses (missing, older than the plugin needs, or no `timeout` on PATH)
+gives no pane a folder, so the branch is cleared and the bar names none; the
+load hint already says why. A pane gone before the read, or a read tmux fails,
+writes nothing. A pane id that `lib/pane.sh`'s `is_pane`
 refuses (`%1x` too) writes nothing and says so on stderr, with exit 0: the
 hooks pass `#{pane_id}`, which `is_pane` always takes, so only a call by hand
-sees it. A `lib/pane.sh` that cannot load writes nothing either, and says
-`tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so
-@cockpit_branch is unchanged` on the client through `hook_fault`, held until
-a key; outside tmux, or without `lib/fmt.sh`, it says nothing. git is still
+sees it. A `lib/pane.sh` or `lib/workdir.sh` that cannot load writes nothing
+either, and says `tmux-cockpit: tmux-where branch --set could not load
+scripts/lib/workdir.sh, so @cockpit_branch is unchanged` (with that file's
+name) on the client through `hook_fault`, held until a key; outside tmux, or
+without `lib/fmt.sh`, it says nothing. git is still
 asked for one case it alone can answer: a detached HEAD, whose short-hash
 width git decides from the size of
 the repo. The path is a native format. Only an ssh pane runs `tmux-where` on a
