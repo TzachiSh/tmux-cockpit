@@ -34398,24 +34398,27 @@ kp_press() {                  # <client> <key>: the client's own press of prefix
 }
 # <client> <pane> <script> <client flag> -> how many display-popups the shim logged for that
 # client on that pane, running that script with -p <pane> and the client
-kp_popups() {
+kp_popups() {                 # ... [<more argv the line must hold>]
     grep -F -- "display-popup -c $1 -t $2 " "$KPD/calls" 2>/dev/null |
-        grep -F -- "/$3' '-p' '$2' '$4' '$1'" | grep -c .
+        grep -F -- "/$3' '-p' '$2' '$4' '$1'" | grep -F -- "${5-}" | grep -c .
 }
 kp_pins() {                   # <option> -> the option on A's and B's panes
     printf '[%s|%s]' "$("$TMUX_REAL" -L "$KPS" show-option -pqv -t "$KPPA" "$1" 2>/dev/null)" \
         "$("$TMUX_REAL" -L "$KPS" show-option -pqv -t "$KPPB" "$1" 2>/dev/null)"
 }
-# K1: A presses, then B, and each popup's command names its own client and pane. Nothing is
-# stored for a popup to read back: before, the key left the client on the pane.
+# K1: A presses, then B, and each popup's command names its own client and pane, and carries the
+# title and the panel's mode key-popup was handed. The shim logs "$*", so display-popup's
+# -T ' board ' reads with two blanks around the title. Nothing is stored for a popup to read
+# back: before, the key left the client on the pane.
+kpw="-T  board  -e COCKPIT_PANEL_MODE=auto -E "
 loaded_on "$KPS" "#2566: the board key hands each client's popup its own client and pane" && {
     : > "$KPD/calls"
     kp_press "$KPA" w; kp_press "$KPB" w
     until_file "$KPD/calls" "*display-popup -c $KPA *"
     until_file "$KPD/calls" "*display-popup -c $KPB *"
     is "#2566: the board key hands each client's popup its own client and pane, and stores none" \
-       "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-board -c) \
-$(kp_popups "$KPB" "$KPPB" cockpit-board -c) $(kp_pins @cockpit_board_client)"
+       "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-board -c "$kpw") \
+$(kp_popups "$KPB" "$KPPB" cockpit-board -c "$kpw") $(kp_pins @cockpit_board_client)"
 }
 # K2: the same for prefix b, whose script takes the client as --client.
 loaded_on "$KPS" "#2566: prefix b hands each client's popup its own client and pane" && {
