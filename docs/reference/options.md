@@ -164,7 +164,9 @@ The sessions screen (`prefix + s`) reads them as **ceilings**, not sizes: it
 shrinks to fit its sessions, at most 70% of the client on a desktop, 90% wide
 below 160 columns, and full width in touch mode. There each value is digits
 with at most one trailing `%`, read as decimal, so `010` is 10. Any other
-value is said on the status line, and the screen keeps its own size.
+value is said on the status line, and the screen keeps its own size. When no
+popup opens after that, the one line that says why names the refused value
+first (#2589).
 
 ## Agent names
 

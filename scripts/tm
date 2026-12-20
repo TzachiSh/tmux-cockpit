@@ -479,7 +479,7 @@ own() {
 # the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
-  local n nneed touch pw ph t=0 rows w h hmax said refused=''
+  local n nneed touch pw ph t=0 rows w h hmax said refused='' why='' pre=''
   SAY_TO=$client
   num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
@@ -506,10 +506,18 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height
     h=$((rows + 5)); clamp h 14 "$hmax"
   fi
-  # One line for both options: a second display-message replaces the first, as tmux 3.8's
+  # One line per press: a second display-message replaces the first, as tmux 3.8's
   # status_message_set clears the client's message before it sets one (status.c:359) (#2551).
+  # So a refused option goes first in any line tm dies with after this (#2589).
+  [ -z "$refused" ] || why="$refused, not N or N%" pre="$why, and "
+  # tmux 3.8 opens no popup under 3 cells, and says nothing and exits 0 (popup.c:585-586, then
+  # cmd-display-menu.c:696-697), so tm says it before it asks (#2565). Checked before the
+  # refusal is said, so the one line names both. A client under 14 lines gets a window instead.
+  [ "$ch" -lt 14 ] || { [ "$w" -ge 3 ] && [ "$h" -ge 3 ]; } || die "cockpit: ${pre}tmux opens no" \
+    "popup under 3 cells, and this one would be $w by $h, so raise @cockpit_popup_width or" \
+    "@cockpit_popup_height"
   if [ -n "$refused" ]; then
-    said="cockpit: $refused, not N or N%, so the popup keeps its own size"
+    said="cockpit: $why, so the popup keeps its own size"
     printf '%s\n' "$said" >&2
     client_say "$said"
   fi
@@ -529,13 +537,9 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     # new-window returns once the window is there and prints nothing without -P, so a failure
     # is its status, with tmux's words (#2552)
     said=$(tmux new-window -t "$sid:" -n "$name" "${tenv[@]}" "$(shq_words "${words[@]}")" 2>&1) ||
-      die "cockpit: tmux opened no window: $said"
+      die "cockpit: ${pre}tmux opened no window: $said"
     return
   fi
-  # tmux 3.8 opens no popup under 3 cells, and says nothing and exits 0 (popup.c:585-586, then
-  # cmd-display-menu.c:696-697), so tm says it before it asks (#2565).
-  [ "$w" -ge 3 ] && [ "$h" -ge 3 ] || die "cockpit: tmux opens no popup under 3 cells, and this" \
-    "one would be $w by $h, so raise @cockpit_popup_width or @cockpit_popup_height"
   # Words, not the exit status. display-popup waits until the popup closes (tmux 3.8
   # cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
   # popup_free_cb sets this client's retval to the popup command's status, so a picker the person
@@ -554,7 +558,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   #   tm leaves it, as no cockpit key is known to come from one.
   said=$(tmux display-popup -c "$client" -t "$sid" -w "$w" -h "$h" -T "$title" "${tenv[@]}" \
     -E "$(popup_cmd "${words[@]}")" 2>&1)
-  [ -z "$said" ] || die "cockpit: tmux opened no popup: $said"
+  [ -z "$said" ] || die "cockpit: ${pre}tmux opened no popup: $said"
 }
 
 clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
