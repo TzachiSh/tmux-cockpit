@@ -10306,9 +10306,11 @@ echo "== layout save: a claude that a wrapper started is saved by the first agen
 # interpreter. The save takes the first agent in the pane's tree, and when that one is Claude Code
 # it keeps its session and flags, with notes on what a direct resume goes without: the wrapper,
 # and the names of the variables it set, never their values. A codex that runs a claude is no
-# Claude pane. The stand-in claude is python3 by a link named claude, so its comm is claude, as
-# Claude Code's is. It sleeps, with a flag after its script. Each pane holds a session id, as its
-# hooks would set it, and no @panestate, so only the tree makes it an agent's.
+# Claude pane. A claude its shell started, as an alias or env VAR=x does, is noted with the names
+# of the variables the shell was not started with (#2512). The stand-in claude is python3 by a
+# link named claude, so its comm is claude, as Claude Code's is. It sleeps, with a flag after its
+# script. Each pane holds a session id, as its hooks would set it, and no @panestate, so only the
+# tree makes it an agent's.
 if need_tmux "layout save of a wrapped claude"; then :; else
 WCD=$(mktmpd); WCS="cockpit-wc-$$"; SOCKS="$SOCKS $WCS"
 mkdir -p "$WCD/bin" "$WCD/w" "$WCD/h" "$WCD/state"
@@ -10321,10 +10323,12 @@ chmod +x "$WCD/wrap-sh" "$WCD/codex" "$WCD/wrap-env" "$WCD/wrap-cfg"
 # Panes 0 to 5: the sh wrapper, the env wrapper, the codex stub, a plain claude, a claude whose
 # argv0 is another name, so tmux names its pane zzrun while the claude is the foreground job, and
 # a wrapper that sets CLAUDE_CONFIG_DIR, whose dir the pane's hooks would record in @cockpit_cfg.
+# Panes 6 to 9: an interactive bash each, where the claude is typed below.
+wc_sh="exec bash --norc --noprofile -i"
 fresh_server -L "$WCS" -f /dev/null -- -d -s s -x 200 -y 60 -c "$WCD/w" "exec $(tq "$WCD/wrap-sh")"
 for wc_c in "exec $(tq "$WCD/wrap-env")" "exec $(tq "$WCD/codex")" "exec $wc_stub" \
     "exec bash -c 'exec -a zzrun \"\$0\" -c \"import time; time.sleep(300)\" --add-dir \"\$1\"' $(tq "$WCD/bin/claude") $(tq "$WCD/w")" \
-    "exec $(tq "$WCD/wrap-cfg")"; do
+    "exec $(tq "$WCD/wrap-cfg")" "$wc_sh" "$wc_sh" "$wc_sh" "$wc_sh"; do
     "$TMUX_REAL" -L "$WCS" split-window -t s: -c "$WCD/w" "$wc_c" \; select-layout -t s: tiled >/dev/null 2>&1
 done
 wc_n=0
@@ -10333,10 +10337,24 @@ for wc_p in $("$TMUX_REAL" -L "$WCS" list-panes -t s: -F '#{pane_id}'); do
     wc_n=$((wc_n + 1))
 done
 "$TMUX_REAL" -L "$WCS" set-option -p -t s:0.5 @cockpit_cfg "$WCD/h/.claude-alt"
+"$TMUX_REAL" -L "$WCS" set-option -p -t s:0.7 @cockpit_cfg "$WCD/h/.claude-alt"
+# Pane 6 runs claude by an alias, pane 7 by env with CLAUDE_CONFIG_DIR among its variables, pane 8
+# as typed, and pane 9 with another TERM, which a restore's tmux sets again. Each line is typed
+# once its bash shows a prompt. No value here may reach the save.
+wc_type() {
+    local t="s:0.$1" l
+    shift
+    until_out '*bash-*' "$TMUX_REAL" -L "$WCS" capture-pane -p -t "$t"
+    for l in "$@"; do "$TMUX_REAL" -L "$WCS" send-keys -t "$t" -l "$l" \; send-keys -t "$t" Enter; done
+}
+wc_type 6 "alias zc=\"ANTHROPIC_BASE_URL=http://zz2512.invalid ZZ2512_OTHER=zz2512v $wc_stub\"" zc
+wc_type 7 "env ANTHROPIC_MODEL=zz2512-model CLAUDE_CONFIG_DIR=$(tq "$WCD/h/.claude-alt") $wc_stub"
+wc_type 8 "$wc_stub"
+wc_type 9 "TERM=zz2512term $wc_stub"
 "$TMUX_REAL" -L "$WCS" set-option -g @cockpit_restore_decided 1 \; \
     set-option -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 wc_ran() { pgrep -c -f "^$WCD/bin/claude -c |^zzrun -c " 2>/dev/null; }
-until_out 6 wc_ran
+until_out 10 wc_ran
 wc_out=$(env -u TMUX -u TMUX_PANE HOME="$WCD/h" XDG_STATE_HOME="$WCD/state" \
     COCKPIT_TMUX="$TMUX_REAL -L $WCS" "$COCKPIT_TUI_BIN" layout save 2>&1)
 wc_f=$(ls "$WCD/state/tmux-cockpit/layouts/"*.json 2>/dev/null | tail -1)
@@ -10351,7 +10369,7 @@ wc_id="21690000-0000-4000-8000-00000000000"
 is "#2169: a claude that a sh wrapper started is saved with its session and flags, and a note naming the wrapper" \
    "${wc_id}0|--add-dir $WCD/w|its wrapper wrap-sh" "$(wc_run 0)"
 is "#2169: a claude whose wrapper set variables is saved with a note naming them, and no value in the save" \
-   "${wc_id}1|--add-dir $WCD/w|its wrapper wrap-env,the env it set: ZZ_WRAP_KEY, ZZ_WRAP_MODEL|0" \
+   "${wc_id}1|--add-dir $WCD/w|its wrapper wrap-env,the env ZZ_WRAP_KEY, ZZ_WRAP_MODEL|0" \
    "$(wc_run 1)|$(grep -c zz2169value "$wc_f")"
 is "#2169: a codex that runs a claude is saved as a shell, as its first agent is not Claude Code" \
    "null|saved" "$(wc_run 2)|${wc_out%% *}"
@@ -10361,6 +10379,15 @@ is "#2169: a claude tmux names by another argv0 is its own foreground job, so no
    "${wc_id}4|--add-dir $WCD/w|" "$(wc_run 4)"
 is "#2169: a wrapper's CLAUDE_CONFIG_DIR is no loss when the save holds the config, so the note leaves it out" \
    "${wc_id}5|--add-dir $WCD/w|its wrapper wrap-cfg" "$(wc_run 5)"
+is "#2512: a claude an alias started is saved with a note naming the variables its shell lacks, and no value in the save" \
+   "${wc_id}6|--add-dir $WCD/w|the env ANTHROPIC_BASE_URL, ZZ2512_OTHER|0" \
+   "$(wc_run 6)|$(grep -c zz2512 "$wc_f")"
+is "#2512: a claude env VAR=x started is noted by name, without CLAUDE_CONFIG_DIR when the save holds the config" \
+   "${wc_id}7|--add-dir $WCD/w|the env ANTHROPIC_MODEL" "$(wc_run 7)"
+is "#2512: a claude typed plainly in its shell gets no note, as the names a shell sets are left out" \
+   "${wc_id}8|--add-dir $WCD/w|" "$(wc_run 8)"
+is "#2512: a claude typed with another TERM gets no note, as tmux sets TERM in each new pane" \
+   "${wc_id}9|--add-dir $WCD/w|" "$(wc_run 9)"
 "$TMUX_REAL" -L "$WCS" kill-server >/dev/null 2>&1
 fi
 
