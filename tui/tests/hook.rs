@@ -2109,6 +2109,7 @@ fn forgot(pane: &str) -> String {
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
         "@cockpit_bill_said",
+        "@cockpit_claude_pid",
     ]
     .iter()
     .map(|o| format!(";\nset-option\n-pqu\n-t\n{pane}\n{o}\n"))
