@@ -185,12 +185,14 @@ account drops the bill instead. The tile then names `<b>`. While a pane has a bi
 files no reading for any account, as no run has shown whose allowance it reports then.
 
 Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not through the account mod:
-<why>`. The reason is that its claude has not loaded the account mod, that Claude Code's built-in
+<why>`. The reason is that its claude has not loaded the account mod, that the mod's mark names
+another claude than the one the pane runs, that Claude Code's built-in
 guard keeps the pane's model requests from the mod, that the mod would refuse the account's
 setup-token file (`<b>'s setup-token file at <path> is refused: <why>`, as the mod would refuse the
 bill at the next prompt), or that the mod refused the account's token, with the mod's own reason.
 In its words:
 `its claude has not loaded the account mod`,
+`its claude is not the one that loaded the account mod`,
 `Claude Code's built-in guard keeps the account mod off this pane's model requests`, or
 `the account mod refused <b>'s token: <why>`. Before it bills, the switch asks only
 `cockpit-tui accounts kept`, which refuses a missing token file and one its rule in
@@ -220,12 +222,12 @@ option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@p
 `@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
 `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
-`@cockpit_title`, `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and
-`@cockpit_bill_said`. tmux stops a command list at a command that fails, so a respawn it refuses
-unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
-`@cockpit_dir_before`, stay, and the new claude starts in that folder. Until the new claude's hooks
-run, the tile shows no state and names no account, and a layout save records no config dir for
-the pane.
+`@cockpit_title`, `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod`,
+`@cockpit_bill_said` and `@cockpit_claude_pid`. tmux stops a command list at a command that fails,
+so a respawn it refuses unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`,
+`@cockpit_folder` and `@cockpit_dir_before`, stay, and the new claude starts in that folder. Until
+the new claude's hooks run, the tile shows no state and names no account, and a layout save records
+no config dir for the pane.
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
 hits its limit ends, and none of whose background subagents still runs, since a restart would
@@ -289,10 +291,19 @@ pane's bill at a turn's end and says so on the transcript, in a line that starts
 
 The bill and the mod's marks go with the claude they were written for. A `SessionEnd` whose reason
 is not `clear` or `resume` unsets them, and so does a switch's restart. A claude killed or crashed
-with no `SessionEnd` leaves them on the pane until one of those runs. In that gap a new claude in
-the pane that has no mod still reads as `loaded`, so a switch bills it, with
-`%N is billed to <b> through the account mod` or `%N is billed to its login account <b> again`,
-while the pane's requests stay on its login.
+with no `SessionEnd` leaves them on the pane until one of those runs. The `loaded` mark names the
+claude it was written for, `loaded <pid>:<start>`: agent-state copies the pane's
+`@cockpit_claude_pid`, which the session hook writes at each `SessionStart` from Claude Code's
+`CLAUDE_PID` and that process's start time (#2290). The switch takes the mod's way only while the
+pane's claude, read from the pane's process tree, is that process. So a new claude in the pane after
+a crash, which has its own pid or start time, restarts on a switch with
+`its claude is not the one that loaded the account mod`. A `/clear` or `/resume` keeps the
+process, and its mark holds. A bare `loaded`, as marks were written before #2290, names no claude,
+and its pane restarts at its next switch. A pane with no `@cockpit_claude_pid`, as under a Claude
+Code that sets no `CLAUDE_PID`, gets no `loaded` mark: `agent-state account-mod` says
+`%N has no @cockpit_claude_pid, so loaded was not written`, and the mod says it as it says a write
+that failed. Until a switch or a `SessionEnd`, the tile still names the bill a crashed claude left
+as the pane's account, and auto mode judges the pane by it.
 
 ### An account's setup-token
 

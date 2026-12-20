@@ -236,6 +236,7 @@ pub fn sub(
         config: env.config(),
         said: None,
         tmux_review: env.tmux_review(),
+        claude_pid: env.claude_pid(),
     };
     let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
@@ -414,6 +415,7 @@ mod tests {
             config: None,
             said: None,
             tmux_review: None,
+            claude_pid: None,
         }
     }
 

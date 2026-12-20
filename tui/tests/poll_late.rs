@@ -11,12 +11,15 @@ use std::path::Path;
 fn a_list_panes_with_no_answer_ends_the_tick_not_the_poller() {
     let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("poll-late-{}", std::process::id())));
     let d = s.display().to_string();
-    // Each call's words go to calls; list-panes waits 10 s, and is killed at TMUX_WAIT.
+    // Each call's words go to calls; the option read, one show-options -g -F with no name (#2608),
+    // gives the status record, as real tmux always has global options to print; list-panes waits
+    // 10 s, and is killed at TMUX_WAIT.
     fake::stub_tmux(
         &s.join("tmux"),
         &format!(
             "printf '%s\\n' \"$*\" >> {d}/calls\n\
              case \"$*\" in\n\
+             'show-options -g -F '*) printf 'status\\037on\\0371\\n' ;;\n\
              *list-panes*) exec sleep 10 ;;\n\
              esac\n"
         ),

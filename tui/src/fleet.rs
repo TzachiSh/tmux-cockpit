@@ -523,15 +523,21 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
         "-p",
         "-t",
         pane,
-        "#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
+        "#{pane_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
     ])
     .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
-    let (mark, said) = marks
+    let (pid, mark, said) = marks
         .trim_end_matches('\n')
         .split_once('\u{1f}')
+        .and_then(|(pid, rest)| Some((pid, rest.split_once('\u{1f}')?)))
+        .map(|(pid, (mark, said))| (pid, mark, said))
         .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
     let bill = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
-    let way = switch_way(&next, login.as_deref(), mark, said).map_err(|e| format!("{pane}'s {e}"))?;
+    let live = || {
+        crate::data::claude_proc(pid)
+            .ok_or_else(|| "claude process cannot be read, so the switch cannot tell whether it loaded the account mod".to_string())
+    };
+    let way = switch_way(&next, login.as_deref(), mark, said, live).map_err(|e| format!("{pane}'s {e}"))?;
     let why = match token_kept(way, &next)? {
         Way::Mod => {
             let file = accounts_token::path_for(&next)?;
@@ -639,6 +645,9 @@ fn token_kept(way: Way, next: &str) -> Result<Way, String> {
 /// #2331: why a switch restarts a pane whose account mod is marked `held`.
 const GUARD: &str = "Claude Code's built-in guard keeps the account mod off this pane's model requests";
 
+/// #2290: why a switch restarts a pane whose loaded mark names a claude other than the one it runs.
+const NOT_ITS: &str = "its claude is not the one that loaded the account mod";
+
 /// #1817: the way a switch to `next` goes for a pane whose login account is `login`, off what
 /// the account mod wrote through agent-state's `account-mod`: `mark`, `@cockpit_bill_mod`, and
 /// `said`, `@cockpit_bill_said`. A refusal in `said` (`refused <account> <why>`) restarts and
@@ -647,7 +656,20 @@ const GUARD: &str = "Claude Code's built-in guard keeps the account mod off this
 /// is the login. A mod marked `held` gets none of the pane's model requests, as Claude Code's
 /// built-in guard keeps them from it, and it restarts and says so (#2331). No mark is a claude
 /// without the mod, and it restarts.
-fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Result<Way, String> {
+///
+/// #2290: a loaded mark names the claude it was written for, `loaded <pid>:<start>`, copied from
+/// `@cockpit_claude_pid`, and holds only while `live`, the pane's claude now
+/// ([`claude_proc`](crate::data::claude_proc)), is that one. A claude that crashed fires no
+/// SessionEnd, so its mark stays, and a new claude in the pane is another process: it restarts
+/// ([`NOT_ITS`]). A bare `loaded`, written before the mark named its claude, is no mark. `live`
+/// is read only for a loaded mark, and a read that fails is the switch's error: it cannot tell.
+fn switch_way(
+    next: &str,
+    login: Option<&str>,
+    mark: &str,
+    said: &str,
+    live: impl FnOnce() -> Result<String, String>,
+) -> Result<Way, String> {
     if let Some(r) = said.strip_prefix("refused ") {
         let (bill, why) = r
             .split_once(' ')
@@ -655,9 +677,16 @@ fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Result
             .ok_or_else(|| format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason"))?;
         return Ok(Way::Restart(format!("the account mod refused {bill}'s token: {why}")));
     }
+    if let Some(its) = mark.strip_prefix("loaded ") {
+        return Ok(if live()? != its {
+            Way::Restart(NOT_ITS.to_string())
+        } else if login == Some(next) {
+            Way::Clear
+        } else {
+            Way::Mod
+        });
+    }
     Ok(match mark {
-        "loaded" if login == Some(next) => Way::Clear,
-        "loaded" => Way::Mod,
         "held" => Way::Restart(GUARD.to_string()),
         _ => Way::Restart("its claude has not loaded the account mod".to_string()),
     })
@@ -1442,21 +1471,62 @@ mod tests {
 
     const T: u64 = 1_793_700_000;
 
-    /// #1817: a claude whose account mod is loaded moves by its bill, and a pick that is its own
-    /// login drops the bill. Neither restarts it.
-    #[test]
-    fn a_loaded_account_mod_takes_the_switch_or_drops_the_bill() {
-        assert_eq!(switch_way("3", Some("main"), "loaded", ""), Ok(Way::Mod));
-        assert_eq!(switch_way("3", Some("main"), "loaded", "on 2"), Ok(Way::Mod));
-        assert_eq!(switch_way("main", Some("main"), "loaded", "on 2"), Ok(Way::Clear));
+    /// The live read of the pane's claude, for a mark that is no loaded one: never made.
+    fn unread() -> Result<String, String> {
+        panic!("the pane's claude was read for a mark that names none")
     }
 
-    /// #1817: no mark, and a mark it does not know, restart and say why.
+    /// The pane's claude now, as [`crate::data::claude_proc`] names it.
+    fn live() -> Result<String, String> {
+        Ok("4242:987654".into())
+    }
+
+    /// #1817, #2290: a claude whose account mod is loaded, its mark naming the claude the pane runs,
+    /// moves by its bill, and a pick that is its own login drops the bill. Neither restarts it.
+    #[test]
+    fn a_loaded_account_mod_takes_the_switch_or_drops_the_bill() {
+        let mark = "loaded 4242:987654";
+        assert_eq!(switch_way("3", Some("main"), mark, "", live), Ok(Way::Mod));
+        assert_eq!(switch_way("3", Some("main"), mark, "on 2", live), Ok(Way::Mod));
+        assert_eq!(switch_way("main", Some("main"), mark, "on 2", live), Ok(Way::Clear));
+    }
+
+    /// #2290: a loaded mark that names another claude, by its pid or by its start time, as after a
+    /// crash, restarts the pane and says so, onto the login too.
+    #[test]
+    fn a_loaded_mark_of_another_claude_restarts_and_says_so() {
+        let why = Ok(Way::Restart("its claude is not the one that loaded the account mod".into()));
+        for mark in [
+            "loaded 4243:987654",
+            "loaded 4242:987655",
+            "loaded 4242 987654",
+            "loaded 4242",
+            "loaded ",
+        ] {
+            assert_eq!(switch_way("3", Some("main"), mark, "", live), why, "{mark}");
+            assert_eq!(switch_way("main", Some("main"), mark, "", live), why, "{mark}");
+        }
+    }
+
+    /// #2290: a loaded mark with a pane whose claude cannot be read is the switch's error, not a
+    /// restart: it cannot tell.
+    #[test]
+    fn a_loaded_mark_whose_claude_cannot_be_read_is_an_error() {
+        let gone = || Err("claude process cannot be read".to_string());
+        assert_eq!(
+            switch_way("3", Some("main"), "loaded 4242:987654", "", gone),
+            Err("claude process cannot be read".into())
+        );
+    }
+
+    /// #1817, #2290: no mark, a mark it does not know, and a bare `loaded`, written before the
+    /// mark named its claude, restart and say why, with no read of the pane's claude.
     #[test]
     fn a_claude_without_the_account_mod_restarts_and_says_why() {
         let none = Ok(Way::Restart("its claude has not loaded the account mod".into()));
-        assert_eq!(switch_way("3", Some("main"), "", ""), none);
-        assert_eq!(switch_way("3", Some("main"), "on", ""), none);
+        assert_eq!(switch_way("3", Some("main"), "", "", unread), none);
+        assert_eq!(switch_way("3", Some("main"), "on", "", unread), none);
+        assert_eq!(switch_way("3", Some("main"), "loaded", "", unread), none);
     }
 
     /// #2331: a mod the built-in guard holds off restarts the pane and names the guard, even onto
@@ -1464,8 +1534,8 @@ mod tests {
     #[test]
     fn a_held_account_mod_restarts_and_names_the_guard() {
         let why = "Claude Code's built-in guard keeps the account mod off this pane's model requests";
-        assert_eq!(switch_way("3", Some("main"), "held", ""), Ok(Way::Restart(why.into())));
-        assert_eq!(switch_way("main", Some("main"), "held", ""), Ok(Way::Restart(why.into())));
+        assert_eq!(switch_way("3", Some("main"), "held", "", unread), Ok(Way::Restart(why.into())));
+        assert_eq!(switch_way("main", Some("main"), "held", "", unread), Ok(Way::Restart(why.into())));
     }
 
     /// #1817: a token the mod refused restarts the pane and names the refusal, even onto the login.
@@ -1473,8 +1543,14 @@ mod tests {
     fn a_refused_token_restarts_and_names_the_refusal() {
         let said = "refused 2 it was answered 401";
         let why = "the account mod refused 2's token: it was answered 401";
-        assert_eq!(switch_way("3", Some("main"), "loaded", said), Ok(Way::Restart(why.into())));
-        assert_eq!(switch_way("main", Some("main"), "loaded", said), Ok(Way::Restart(why.into())));
+        assert_eq!(
+            switch_way("3", Some("main"), "loaded 4242:987654", said, unread),
+            Ok(Way::Restart(why.into()))
+        );
+        assert_eq!(
+            switch_way("main", Some("main"), "loaded 4242:987654", said, unread),
+            Ok(Way::Restart(why.into()))
+        );
     }
 
     /// #1817: a refusal with no reason is no reading of what the mod said: the switch is refused,
@@ -1483,7 +1559,7 @@ mod tests {
     fn a_refusal_that_names_no_reason_is_an_error() {
         for said in ["refused 2", "refused 2 "] {
             let e = format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason");
-            assert_eq!(switch_way("3", Some("main"), "loaded", said), Err(e));
+            assert_eq!(switch_way("3", Some("main"), "loaded 4242:987654", said, unread), Err(e));
         }
     }
 
