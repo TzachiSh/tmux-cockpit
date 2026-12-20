@@ -15,7 +15,7 @@ fn without_z_a_gone_tree_whose_absolute_gitdir_holds_x_dotdot_stays_listed() {
     std::fs::write(gitdir, format!("{listed}/.git\n")).unwrap();
     std::fs::remove_dir_all(&want).unwrap();
     oldgit::shim(&root);
-    let bs = branches::list(repo.to_str().unwrap());
+    let bs = branches::list(repo.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(oldgit::held(&bs, "want"), Some(listed));
 }

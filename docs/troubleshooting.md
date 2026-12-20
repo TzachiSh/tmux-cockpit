@@ -32,7 +32,8 @@ the command exits, so a panic disappears with it. The log is at
 `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), on by default.
 `scripts/cockpit-board` and `scripts/cockpit-panel` name it to the binary by `tui_log`
 (`scripts/lib/xdg.sh`) and append its stderr to it, and `scripts/tm` names it to the accounts
-picker by `tui_log` too. `tui_log` also makes the log's folder. Past 1 MiB the binary
+picker by `tui_log` too. The poller's start (`start_cmd` in `tui/src/poll.rs`, #2544) runs
+`tui_log` and names the log to the poller it starts. `tui_log` also makes the log's folder. Past 1 MiB the binary
 moves it to `tui.log.1` and starts a new one. The board logs a tick only when the fetch
 took over 500 ms or the read started or stopped failing.
 

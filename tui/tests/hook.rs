@@ -227,8 +227,8 @@ fn trace_rig(f: &Fix, stub: (&'static str, &str)) -> Vec<(&'static str, String)>
          for a; do case $a in *\"$us\"*) ;; @*) n=\"$n $a\" ;; esac; done\n\
          printf '%s %s%s\\n' \"$1\" \"$2\" \"$n\" >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no server running on /zz' >&2; exit 1; }}\n\
-         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
-         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_subagent-log\\037%s\\n' \"$STUB_SWITCH\"\n"
+         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
+         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_subagent-log\\037%s\\0371\\n' \"$STUB_SWITCH\"\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     vec![
@@ -550,7 +550,7 @@ fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
         "case \"$1\" in\n\
          display-message) cat '{d}/row' ;;\n\
          show-options) case \"$*\" in *@cockpit_switch*) [ ! -f '{d}/switch' ] ||\n\
-           printf '@cockpit_switch\\037%s\\n' \"$(cat '{d}/switch')\" ;; esac ;;\n\
+           printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;; esac ;;\n\
          if-shell) printf '%s\\n' \"$@\" > '{d}/if-shell'\n\
            [ -z \"$STUB_IFFAIL\" ] || {{ echo 'zz no pane' >&2; exit 1; }} ;;\n\
          esac\n"
@@ -1119,7 +1119,7 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
            cat '{d}/rows' 2>/dev/null || : ;;\n\
          show-options) case \"$*\" in\n\
            *@cockpit_tui_cmd*) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
-             [ -n \"$STUB_NOCMD\" ] || printf '@cockpit_tui_cmd\\037%s\\n' \"'/b/c t'\" ;;\n\
+             [ -n \"$STUB_NOCMD\" ] || printf '@cockpit_tui_cmd\\037%s\\0371\\n' \"'/b/c t'\" ;;\n\
          esac ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) [ -z \"$STUB_GLOBFAIL\" ] || {{ echo 'zz no glob' >&2; exit 1; }}\n\
@@ -1354,6 +1354,7 @@ fn accounts_login_copies_no_trust_while_a_claude_runs_on_the_folder() {
             r[Field::Pid.i()],
             r[Field::Cfg.i()],
         ) = (id, cmd, "idle", "4242", cfg);
+        r[Field::Win.i()] = "@1";
         r.join("\u{1f}") + "\n"
     };
     std::fs::write(f.0.join("rows"), row("%5", "claude", &four) + &row("%6", "claude", &two)).unwrap();
@@ -1543,6 +1544,7 @@ fn accounts_login_copies_no_trust_when_the_accounts_cannot_be_read() {
     let (target, own) = untrusted(&f.0, &four);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
     (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = ("%5", "claude", "idle", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     std::fs::set_permissions(&f.0, std::fs::Permissions::from_mode(0o300)).unwrap();
     let (code, out) = accounts_on(&["login", &dir], &env);
@@ -1663,6 +1665,7 @@ fn accounts_start_copies_no_trust_while_a_claude_runs_on_the_account_and_starts_
     let (target, own) = untrusted(&f.0, &two);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
     (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = ("%5", "claude", "idle", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let nw = f.0.join("new-window");
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
@@ -1690,10 +1693,50 @@ fn accounts_start_copies_no_trust_while_a_claude_with_no_panestate_runs_on_the_a
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
     (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::Sess.i()], r[Field::Cfg.i()]) =
         ("%5", "claude", "11111111-2222-4333-8444-555555555555", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
     assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+}
+
+/// #2544: the panes a claude runs on for an account leave out a row whose pane id (`%²`) or
+/// window id (`@x`) breaks its rule, and the read logs one line that counts both: only %5 holds
+/// the trust back. A row one field short of FIELDS (`%6x`, #1374) is left out uncounted,
+/// whatever its ids.
+#[test]
+fn accounts_start_names_no_pane_whose_id_is_not_a_tmux_id_and_logs_one_count() {
+    let f = fixture("acct-start-ids");
+    let mut env = add_rig(&f);
+    let log = f.0.join("tui.log");
+    env.push(("COCKPIT_LOG", log.display().to_string()));
+    let two = f.0.join(".claude-2");
+    let dir = two.display().to_string();
+    untrusted(&f.0, &two);
+    let row = |id: &str, win: &str| {
+        let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+        (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = (id, "claude", "idle", dir.as_str());
+        r[Field::Win.i()] = win;
+        r.join("\u{1f}") + "\n"
+    };
+    let whole = row("%6x", "@1");
+    let short = whole.trim_end_matches('\n').rsplit_once('\u{1f}').unwrap().0.to_string() + "\n";
+    std::fs::write(f.0.join("rows"), row("%²", "@1") + &row("%4", "@x") + &short + &row("%5", "@1")).unwrap();
+    let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
+    let got = accounts_on(&["start", "2", "%5"], &env);
+    assert_eq!(
+        got,
+        (Some(0), busy.to_string()),
+        "accounts: a row whose ids are not tmux ids is a pane"
+    );
+    let said = text_of(&log).unwrap_or_default();
+    let counts: Vec<&str> = said
+        .lines()
+        .filter(|l| l.contains(" list-panes: skipped "))
+        .map(|l| l.split_once(' ').map_or(l, |(_, t)| t))
+        .collect();
+    let want = ["accounts list-panes: skipped 2 rows whose ids are not tmux ids"];
+    assert_eq!(counts, want, "accounts: one count line");
 }
 
 /// #2056: `accounts start 2` while an idle claude runs on the account: %5 runs `claude`, its
@@ -1723,6 +1766,7 @@ fn start_blind(name: &str, knob: &str, why: &str) {
         r[Field::Pid.i()],
         r[Field::Cfg.i()],
     ) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", "4242", dir.as_str());
+    r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let line = format!("cockpit-tui: accounts: the board cannot tell whether a claude runs on account 2, so no trust was copied: {why}\n");
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), line));
@@ -1861,8 +1905,8 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
               if [ -f '{d}/row-'\"$t\" ]; then cat '{d}/row-'\"$t\"; else cat '{d}/row'; fi ;;\n\
          esac ;;\n\
          show-options) case \"$*\" in\n\
-           *@cockpit_pool*) printf '@cockpit_pool\\037%s\\n' \"$(cat '{d}/pool')\" ;;\n\
-           *@cockpit_switch*) [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\n' \"$(cat '{d}/switch')\" ;;\n\
+           *@cockpit_pool*) printf '@cockpit_pool\\037%s\\0371\\n' \"$(cat '{d}/pool')\" ;;\n\
+           *@cockpit_switch*) [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          esac ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
@@ -1877,6 +1921,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut row = vec![String::new(); cockpit_tui::data::FIELDS_N];
     (row[Field::Id.i()], row[Field::Cmd.i()], row[Field::State.i()], row[Field::Path.i()]) =
         ("%5".into(), "claude".into(), "done".into(), format!("{d}/w/a b'c"));
+    row[Field::Win.i()] = "@1".into();
     put_row(f, &row);
     (env, row)
 }
@@ -2842,6 +2887,38 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     assert!(!state.exists(), "no plugin ran");
 }
 
+/// #2596: a joined read whose record of a switch comes back with its end cut, the server's pid
+/// empty, as when tmux's format time limit trips inside it, is the verb's error and not the switch
+/// unset. Here review-gate's switch is set off: read as unset it would run as on. The verb exits 1
+/// with the read's words, and no plugin runs, so the one read is the only call and nothing is
+/// written. The other record and the pane reads come back whole ([`READS`]).
+#[test]
+fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
+    let f = fixture("session-cut-record");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    let body = format!(
+        "printf '\\036%s\\n' \"$*\" >> '{}'\n\
+         printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_review-gate\\037off\\037\\n'\n\
+         {READS}",
+        log.display()
+    );
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let state = f.0.join("state");
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
+    let why = "cockpit-tui: hook: tmux cut the option read of @cockpit_plugin_review-gate\n".to_string();
+    assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
+    assert!(!state.exists(), "no plugin ran");
+}
+
 /// The stand-in tmux's answer to the pane reads that ride in the dispatcher's one read (#2112):
 /// each `read<N>\x1f<format>\x1f#{pid}` argument gets its key, `\x1f`, a line and the read's end,
 /// `\x1f` and a pid, as tmux prints it (#2414). The format is matched without that end. The
@@ -2880,8 +2957,8 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
          case $1 in\n\
          show-options)\n\
-         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
-         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\n' \"$STUB_SWITCH\"\n\
+         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
+         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
          {READS} ;;\n\
          esac\n"
     );
@@ -3241,10 +3318,10 @@ fn stated_out(
         "case $1 in\n\
          show-options)\n\
          echo show-options >> '{d}/calls'\n\
-         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
-         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\n' \"$STUB_SWITCH\"\n\
-         [ -z \"${{STUB_RG-}}\" ] || printf '@cockpit_plugin_review-gate\\037%s\\n' \"$STUB_RG\"\n\
-         [ -z \"${{STUB_CAP-}}\" ] || printf '@cockpit_rewake_cap\\037%s\\n' \"$STUB_CAP\"\n\
+         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
+         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
+         [ -z \"${{STUB_RG-}}\" ] || printf '@cockpit_plugin_review-gate\\037%s\\0371\\n' \"$STUB_RG\"\n\
+         [ -z \"${{STUB_CAP-}}\" ] || printf '@cockpit_rewake_cap\\037%s\\0371\\n' \"$STUB_CAP\"\n\
          {READS} ;;\n\
          if-shell)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\

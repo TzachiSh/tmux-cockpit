@@ -5,7 +5,7 @@
 //! The viewer and the browser add to it; the panel shows it, removes from it,
 //! and sends it with a draft. Every write goes through `data::tmux_set`, the
 //! one write path `COCKPIT_READONLY` turns off, and is read back to be sure.
-use crate::board::is_pane_id;
+use crate::board::{is_pane_id, pane_refusal};
 use crate::refs::{self, Ref};
 use std::path::Path;
 
@@ -70,7 +70,7 @@ fn check(pane: &str) -> Result<(), String> {
     if is_pane_id(pane) {
         Ok(())
     } else {
-        Err(format!("{pane:?} is no pane id"))
+        Err(pane_refusal(pane, "the basket was not touched"))
     }
 }
 

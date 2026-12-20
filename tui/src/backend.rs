@@ -304,22 +304,27 @@ fn leave(w: &mut impl Write, paste: bool) -> io::Result<()> {
 /// rpassword reads a password (<https://docs.rs/rpassword/latest/src/rpassword/unix.rs.html>), so
 /// a secret typed or pasted there is never drawn. Enter ends it, and so does Ctrl-D on an empty
 /// line. Backspace drops the last byte. Of a line longer than `cap` bytes it keeps `cap` + 1, for
-/// the caller to refuse. The saved settings go back on each return, as [`Saved`] goes, and on a
-/// panic, through the cleanup the read gives [`crate::panics::on_panic`]. Ctrl-C reaches the read
-/// as a byte while ISIG is off: the settings go back first, then this raises SIGINT, whose default
-/// action ends the process, as the key would have. A SIGINT, SIGTERM or SIGHUP sent from outside
-/// during the read ends the process with echo still off, as nothing handles it: `stty sane` puts
-/// the terminal back. Err says why, and holds no byte read.
+/// the caller to refuse. A terminal that closes mid-line, its read giving end of file after bytes
+/// came, is no Enter: Err, so the caller keeps nothing of it (#2553). The saved settings go back on
+/// each return, as [`Saved`] goes, and on a panic, through the cleanup the read gives
+/// [`crate::panics::on_panic`]. Ctrl-C reaches the read as a byte while ISIG is off: the settings go
+/// back first, then this raises SIGINT, whose default action ends the process, as the key would
+/// have. A SIGINT, SIGTERM or SIGHUP sent from outside during the read ends the process with echo
+/// still off, as nothing handles it: `stty sane` puts the terminal back. Err says why, and holds no
+/// byte read.
 pub fn secret_line(fd: libc::c_int, cap: usize) -> Result<Vec<u8>, String> {
     match unechoed(fd, cap)? {
         Some(line) => Ok(line),
         None => {
             // SAFETY: raise sends SIGINT to this process, whose default action ends it.
             unsafe { libc::raise(libc::SIGINT) };
-            Err("interrupted".to_string())
+            Err(INTERRUPTED.to_string())
         }
     }
 }
+
+/// [`secret_line`]'s Err for a Ctrl-C, for a caller whose SIGINT handler keeps the process alive.
+pub const INTERRUPTED: &str = "interrupted";
 
 /// The settings of the terminal on `fd` as they were, put back when this goes.
 struct Saved {
@@ -335,6 +340,7 @@ impl Drop for Saved {
 }
 
 /// [`secret_line`]'s read, with the settings back when it returns: the line, or `None` for Ctrl-C.
+/// The bytes come one read(2) at a time, with echo and ICANON off, and [`line_of`] makes the line.
 fn unechoed(fd: libc::c_int, cap: usize) -> Result<Option<Vec<u8>>, String> {
     // SAFETY: termios is plain integers, so all zeroes is a value of it.
     let mut was: libc::termios = unsafe { std::mem::zeroed() };
@@ -357,21 +363,37 @@ fn unechoed(fd: libc::c_int, cap: usize) -> Result<Option<Vec<u8>>, String> {
     if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) } != 0 {
         return Err(format!("cannot turn echo off: {}", io::Error::last_os_error()));
     }
-    let mut line = vec![];
-    loop {
+    line_of(cap, || {
         let mut b = 0u8;
         // SAFETY: read writes at most one byte into `b`.
         match unsafe { libc::read(fd, (&raw mut b).cast(), 1) } {
-            1 => {}
-            0 => break,
-            _ => {
-                let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(format!("cannot read the input: {e}"));
-            }
+            1 => Ok(Some(b)),
+            0 => Ok(None),
+            _ => Err(io::Error::last_os_error()),
         }
+    })
+}
+
+/// [`line_of`]'s Err for a terminal that closed mid-line (#2553). With ICANON off a read gives end
+/// of file only on a terminal that hung up, and a closed window can give it before the process sees
+/// its SIGHUP, so the bytes before it are no line the user ended.
+const CLOSED: &str = "the terminal closed before Enter";
+
+/// The line [`unechoed`] reads, one byte from each call of `next`: `Some` byte, `None` at end of
+/// file, or the read's error. An interrupted read is read again. Enter ends the line, and so do
+/// Ctrl-D and end of file on an empty one; end of file after bytes is [`CLOSED`]. Ctrl-C is `None`.
+/// Backspace drops the last byte, and past `cap` + 1 bytes the rest of the line is read and dropped.
+/// Err holds no byte read.
+fn line_of(cap: usize, mut next: impl FnMut() -> io::Result<Option<u8>>) -> Result<Option<Vec<u8>>, String> {
+    let mut line = vec![];
+    loop {
+        let b = match next() {
+            Ok(Some(b)) => b,
+            Ok(None) if line.is_empty() => break,
+            Ok(None) => return Err(CLOSED.to_string()),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("cannot read the input: {e}")),
+        };
         match b {
             b'\n' | b'\r' => break,
             0x03 => return Ok(None),
@@ -570,5 +592,40 @@ mod tests {
         assert_eq!(status.code(), Some(5), "{status:?} {err}");
         assert_eq!(err.lines().count(), 1, "{err}");
         assert!(err.starts_with("cockpit-tui: cannot show the cursor: "), "{err}");
+    }
+
+    /// #2553: `line_of`'s reads in turn: each byte of `typed`, then `then`, then end of file.
+    fn reads(typed: &[u8], then: Vec<io::Result<Option<u8>>>) -> impl FnMut() -> io::Result<Option<u8>> {
+        let mut steps = typed.iter().map(|&b| Ok(Some(b))).chain(then).collect::<Vec<_>>().into_iter();
+        move || steps.next().unwrap_or(Ok(None))
+    }
+
+    #[test]
+    fn a_terminal_closed_mid_line_gives_no_line() {
+        let got = line_of(64, reads(b"zzSECRET", vec![Ok(None)]));
+        assert_eq!(got, Err(CLOSED.to_string()));
+        assert!(!got.unwrap_err().contains("zz"));
+    }
+
+    #[test]
+    fn a_terminal_closed_before_a_byte_gives_an_empty_line() {
+        assert_eq!(line_of(64, reads(b"", vec![Ok(None)])), Ok(Some(vec![])));
+    }
+
+    #[test]
+    fn enter_ends_the_line() {
+        assert_eq!(line_of(64, reads(b"abc\r", vec![])), Ok(Some(b"abc".to_vec())));
+        assert_eq!(line_of(64, reads(b"abc\n", vec![])), Ok(Some(b"abc".to_vec())));
+    }
+
+    #[test]
+    fn an_interrupted_read_is_read_again() {
+        let then = vec![Err(io::ErrorKind::Interrupted.into()), Ok(Some(b'c')), Ok(Some(b'\n'))];
+        assert_eq!(line_of(64, reads(b"ab", then)), Ok(Some(b"abc".to_vec())));
+    }
+
+    #[test]
+    fn ctrl_c_gives_no_line() {
+        assert_eq!(line_of(64, reads(b"ab\x03", vec![])), Ok(None));
     }
 }

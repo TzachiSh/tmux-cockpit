@@ -24,10 +24,13 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `WorktreeRemove` | `worktree-remove`: when claude means to remove a tree the hook above made (remove on `ExitWorktree`, as verified on 2.1.246, or a subagent finishing clean, as the docs say), a clean tree on a merged branch goes, tree and branch. A dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind, for `git worktree remove` plus `git branch -d` to clear |
 | `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
-The hooks refuse a value that is no pane id in one line, `<who>: <value> is no pane id, so <what
-was not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit-tui's hook
-verbs through `env::read`. Each ASCII control character of the value, a newline too, becomes a
-space, so the refusal stays one line.
+A value that is no pane id is refused in one line, `<who>: <value> is no pane id, so <what was
+not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit-tui through
+`board::pane_refusal`, which the hook verbs (`env::read`), the setup-token window's clear and the
+basket call. `<who>: ` is left out where the line is a window's or a view's own note: the
+setup-token window's line, and the basket's line from `basket add` and in the panel, which puts it
+after its own words. Each ASCII control character of the value, a newline
+too, becomes a space, so the refusal stays one line.
 cockpit-tui's typed hook verbs (`session`, `pre-tool`, `post-tool`, `needs-input`, `error`,
 `notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE`, a pane id
 (`%N`). Unset or empty, it names no pane. Any other value is exit 1, with
@@ -873,6 +876,11 @@ unset. An empty, invalid or `0` value, or one past 2^64 - 1, is 10. `@cockpit_bg
 never starts it, and neither does a sweep or notification run with `COCKPIT_NO_AUTOSTART`
 set, the switch for tests and probes
 (docs/contributing/testing.md, #1111). No foreground hook starts it, so a plain `Stop` costs what it did.
+The start runs it with `COCKPIT_LOG` set to the log `tui_log` names (`scripts/lib/xdg.sh`,
+read from `TMUX_COCKPIT_DIR`, the plugin's folder that the config load sets in the server's
+environment), so its lines go where the board's go: `COCKPIT_LOG` when the server's environment
+holds it, else `tmux-cockpit/tui.log` in the server's state folder (#2544). With no lib there,
+or no state folder, it runs no poller and says why in `@cockpit_poll_err` (below).
 The default poller also runs the timed layout save every `@cockpit_layout_interval` minutes
 (docs/layouts.md, "Layout saves"), from the same one tmux read a tick.
 
@@ -969,6 +977,12 @@ its `poller` row while it is set, and points here (#1738).
   guessed interval runs. The next good tick takes it back. A tick's read that tmux refuses ends
   the poller, as when its server goes, and the next start says it. The poller also says it once in
   a message, and gives tmux's words on stderr.
+- `the poller cannot read scripts/lib/xdg.sh in TMUX_COCKPIT_DIR`: a start found no lib to name
+  the poller's log by, as `TMUX_COCKPIT_DIR` is unset in the server's environment or names a
+  folder without it (#2544). No poller runs. It is not said in a message.
+- `no state folder for the poller to log in`: a start found neither an absolute
+  `XDG_STATE_HOME` nor an absolute `HOME` in the server's environment, and no `COCKPIT_LOG`,
+  so `tui_log` names no log (#2544). No poller runs. It is not said in a message.
 - `no wake FIFO for the poller in the state folder`: a poller could not make its wake (below):
   no state folder, or the FIFO could not be made or opened. It does not start, and says so once
   in a message (#2255).
@@ -1012,7 +1026,8 @@ cause end, and only while the option holds that exact text, so no writer takes b
   cause lasts is said again when a pane waits once more.
 - `no wake FIFO for the poller in the state folder`, `tmux gave the poller no server pid`,
   `cockpit-tui could not claim the slot for the poller`, `tmux did not give the poller
-  @cockpit_poll_err` and `tmux gave the poller no panes` stay when their poller leaves. The next
+  @cockpit_poll_err`, `tmux gave the poller no panes` and the start's two texts above, for a lib it
+  cannot read and for no state folder, stay when their poller leaves or none runs. The next
   poller takes any of them on at its start, and takes it back once it has its own slot and wake.
   A poller whose claim or wake fails the same way puts that text back, not said again. One whose
   read of this option or whose tick fails again writes its text and says it again.
@@ -1162,7 +1177,9 @@ when that id is the pane asked for: tmux answers that read for a pane it cannot 
 pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
 cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
 end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`, where an empty
-id with the pid whole is a pane that is gone, and stays unsaid (#2414). A read that fails or is of
+id with the pid whole is a pane that is gone, and stays unsaid (#2414). Each option record in that
+read (`@cockpit_trace`, each plugin's switch) ends in the pid too, and one cut is the verb's error
+`tmux cut the option read of <name>`, so no plugin runs (#2596). A read that fails or is of
 no pane writes nothing and is the plugin's fault, which the trace line names. It reads these
 fields of the hook payload and writes them with `set-option -p`, which does not expand formats:
 

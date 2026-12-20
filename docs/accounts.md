@@ -126,14 +126,15 @@ did.
 
 Before that, the window offers a setup-token for the new account, for a switch through the account
 mod ([An account's setup-token](#an-accounts-setup-token)). Enter skips it, the default, and says
-how to keep one later. `y` names the login to sign in as, runs `claude setup-token` under the new
-folder, then asks for the paste as `cockpit-tui accounts token` does, with echo off, into the
-same file. A paste that is not one setup-token is asked once more. `claude setup-token` draws the
-token on the window's screen, so once it has run the window clears the screen and the pane's tmux
-history, and after a kept token it deletes each tmux paste buffer whose text is exactly the token,
-as a copy in tmux's copy mode leaves it, and says how many. A buffer that holds the token among
-other text stays. Out of its reach: the terminal's own scrollback outside tmux, and a clipboard you
-copied the token into.
+how to keep one later. The answer is read with echo off, as the paste is, so a token pasted there by
+mistake is not drawn, and a long line is read to its end and dropped. `y` names the login to sign in
+as, runs `claude setup-token` under the new folder, then asks for the paste as `cockpit-tui accounts
+token` does, with echo off, into the same file. A paste that is not one setup-token is asked once
+more. `claude setup-token` draws the token on the window's screen, so once it has run the window
+clears the screen and the pane's tmux history, and after a kept token it deletes each tmux paste
+buffer whose text is exactly the token, as a copy in tmux's copy mode leaves it, and says how many.
+A buffer that holds the token among other text stays. Out of its reach: the terminal's own
+scrollback outside tmux, and a clipboard you copied the token into.
 
 The window's copy writes nothing, and says so, when `~/.claude.json` is not there or trusts no
 folder, or when the account's folder has no `.claude.json`, which the copy never makes, or already
@@ -286,16 +287,20 @@ cockpit-tui accounts token 2
 ```
 
 On a terminal it reads one line with echo off, so the paste does not show, and gives the terminal
-its settings back after Enter, Ctrl-D, Ctrl-C and a panic. A SIGINT, SIGTERM or SIGHUP sent from
-outside while it reads ends it with echo still off: run `stty sane` to get echo back. Else it
-reads its whole stdin, as in
+its settings back after Enter, Ctrl-D, Ctrl-C and a panic. A terminal that closes before Enter, its
+window closed with part of a paste typed, writes nothing: the part typed is no line. A SIGINT,
+SIGTERM or SIGHUP sent from outside while it reads ends it with echo still off: run `stty sane` to
+get echo back. Else it reads its whole stdin, as in
 `cockpit-tui accounts token 2 < token.txt`. The input, blanks around it aside, must be one token:
 `sk-ant-oat01-` or `sk-ant-oat02-`, then letters, digits, `_` and `-`. It writes the token to
 `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, or under `~/.config` when that is unset or
 not an absolute path: a 0600 file in a 0700 folder. Run it again to replace the token. It writes
 nothing, and says why, when the name is no account, when the input is empty, is not one token or
 is over 4096 bytes, and when the folder is there but is a link, is not yours, or is open to your
-group or others. It never prints a byte of its input, and the token is never logged, put in a
+group or others. An Anthropic API key (`sk-ant-api...`) and a claude.ai browser session key
+(`sk-ant-sid...`) pasted by mistake each get their own refusal, `the input is an API key, not a
+setup-token` and `the input is a claude.ai browser session key, not a setup-token`. It never
+prints a byte of its input, and the token is never logged, put in a
 tmux option or passed on a command line. The account mod reads the file at each model request
 of a pane billed to that account, and refuses the request, sending nothing, for a why listed in
 [Switch through the account mod](#switch-through-the-account-mod).

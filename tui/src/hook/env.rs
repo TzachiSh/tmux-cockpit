@@ -42,9 +42,8 @@ pub fn read() -> Result<Env, String> {
 /// TMUX_PANE as the pane the hook runs for (#2358). Unset or empty is no pane: agent-state passes
 /// it empty for a hook that has none. A pane id ([`crate::board::is_pane_id`]) is that pane. Any
 /// other value is the verb's error, so nothing runs for it: `-t` takes a session name too, and
-/// would write on that session's active pane. The error is `<value> is no pane id, so it wrote
-/// nothing`, each ASCII control character of the value, a newline too, a space, so it stays one
-/// line.
+/// would write on that session's active pane. The error is [`crate::board::pane_refusal`]'s
+/// `<value> is no pane id, so it wrote nothing`.
 /// [`super::ends`] says it after `cockpit-tui: hook: `: the shape of lib/pane.sh's
 /// `pane_refusal`, which docs/reference/states.md (Hooks) writes once.
 fn pane(v: Option<&OsStr>) -> Result<Option<String>, String> {
@@ -52,10 +51,7 @@ fn pane(v: Option<&OsStr>) -> Result<Option<String>, String> {
         None => Ok(None),
         Some(p) if p.is_empty() => Ok(None),
         Some(p) if crate::board::is_pane_id(&p) => Ok(Some(p.into_owned())),
-        Some(p) => {
-            let p: String = p.chars().map(|c| if c.is_ascii_control() { ' ' } else { c }).collect();
-            Err(format!("{p} is no pane id, so it wrote nothing"))
-        }
+        Some(p) => Err(crate::board::pane_refusal(&p, "it wrote nothing")),
     }
 }
 

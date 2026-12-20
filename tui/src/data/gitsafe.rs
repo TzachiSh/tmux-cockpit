@@ -78,20 +78,6 @@ pub const PATHSPEC: [&str; 4] = [
     "GIT_ICASE_PATHSPECS",
 ];
 
-/// stdout, and whether git exited 0: a failed diff must not read as clean.
-fn run(dir: &str, extra: &[String], index: Option<&Path>, args: &[&str]) -> (bool, String) {
-    let (code, out) = run_raw(dir, extra, index, args);
-    (code == Some(0), String::from_utf8_lossy(&out).into_owned())
-}
-
-/// [`run`] with stdout as git wrote it, a path need not be UTF-8, and git's exit
-/// code: `None` when git never ran or a signal ended it.
-pub(crate) fn run_raw<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, args: &[S]) -> (Option<i32>, Vec<u8>) {
-    let mut c = command(dir, extra, index, args);
-    c.stderr(Stdio::null());
-    c.output().map(|o| (o.status.code(), o.stdout)).unwrap_or_default()
-}
-
 /// A full object name, SHA-1 or SHA-256, lowercase.
 pub(crate) fn is_sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && crate::panel::changes::is_hex(s)
@@ -110,7 +96,7 @@ pub(crate) enum Head {
 
 /// Whether a repo has a commit yet, the one reading of it (#2277). `run` runs git
 /// in the repo with the args it is given and hands back its exit code and stdout,
-/// as [`run_raw`] does, or why it has none (past the caller's budget, say), which comes
+/// as [`run_by`] does, or why it has none (past the caller's budget, say), which comes
 /// back as it is. With -q, git v2.53.0 exits 1 for a HEAD that does not resolve:
 /// builtin/rev-parse.c:1150-1162 calls die_no_single_rev(quiet), which exits 1
 /// when quiet (:580-586), while die() exits 128 (usage.c:82-87). Checked with git
@@ -162,7 +148,8 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
     c
 }
 
-/// #2367: how long one quick read waits for git: the fleet's rev-parse ([`probe`]). The hook
+/// #2367: how long one quick read waits for git: the fleet's rev-parse ([`probe`]), the branch
+/// popup's reads ([`git`]) and the filter-config read before a write ([`no_filters`]). The hook
 /// path's rev-parse took about 18 ms on a repo on a Windows drive under WSL2 (#2367). Past 2 s,
 /// as for tmux ([`TMUX_WAIT`]), git is stuck, not slow.
 ///
@@ -172,7 +159,8 @@ pub(crate) const PROBE_WAIT: Duration = Duration::from_secs(2);
 
 /// #2367: how long one diff count ([`tree_stat`]) waits for all of its git together. The
 /// same repo's count took about 5.3 s in all (#2363); 20 s is about four times that, and the
-/// fleet's longest life of a dir's facts (`GIT_TTL_MAX`, data.rs).
+/// fleet's longest life of a dir's facts (`GIT_TTL_MAX`, data.rs). The branch popup's graph of
+/// a branch, a `git log` that walks history, waits as long.
 pub const SCAN_WAIT: Duration = Duration::from_secs(20);
 
 /// Why [`run_by`] has no exit to give.
@@ -187,15 +175,16 @@ pub enum NotRun {
 }
 
 /// The words every reader says a git past its limit in (#2367): the board's diff count, the
-/// info screen and `msg who`.
+/// info screen, `msg who`, the branch popup and a write's filter-config read.
 pub(crate) fn timed_out(wait: Duration) -> String {
     format!("git timed out after {} s", wait.as_secs())
 }
 
-/// [`run_raw`] under a deadline (#2367): started by [`bounded`] in a process group of its
-/// own, and killed with that group past `end` ([`ended`]). Its exit code and stdout as
-/// [`run_raw`] gives them, a git that never started being `(None, [])`. A git whose wait
-/// failed is [`NotRun::WaitFailed`], never a timeout (#2459).
+/// The one way a read here runs git (#2367): [`command`]'s git, stderr dropped, started by
+/// [`bounded`] in a process group of its own, and killed with that group past `end`
+/// ([`ended`]). Its exit code, `None` for a signal, and stdout as git wrote it, so a path need
+/// not be UTF-8. A git that never started is `(None, [])`. A git whose wait failed is
+/// [`NotRun::WaitFailed`], never a timeout (#2459).
 ///
 /// [`bounded`]: crate::panel::capture::bounded
 /// [`ended`]: crate::panel::capture::ended
@@ -253,8 +242,22 @@ fn said(mut c: Command, wait: Duration) -> Said {
     }
 }
 
-pub(crate) fn git(dir: &str, extra: &[String], index: Option<&Path>, args: &[&str]) -> String {
-    run(dir, extra, index, args).1
+/// The words for a git that [`run_by`] did not see end: past `wait` in [`timed_out`]'s, else
+/// in [`unwaited`]'s (#2367).
+///
+/// [`unwaited`]: crate::panel::capture::unwaited
+fn not_run(e: NotRun, wait: Duration) -> String {
+    match e {
+        NotRun::Late => timed_out(wait),
+        NotRun::WaitFailed(why) => why,
+    }
+}
+
+/// [`run_by`] within `wait`: git's stdout as text, whatever its exit. `Err` is [`not_run`]'s
+/// words (#2367).
+pub(crate) fn git(dir: &str, extra: &[String], index: Option<&Path>, args: &[&str], wait: Duration) -> Result<String, String> {
+    let (_, out) = run_by(dir, extra, index, args, Instant::now() + wait).map_err(|e| not_run(e, wait))?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// How many of [`SAFE`]'s entries a git that writes the work tree takes: all but the
@@ -273,12 +276,14 @@ pub const REFUSAL: &str = "cockpit: refusing this repo: a git filter driver name
 /// `submodule.recurse` would have the switch check that submodule out (#1272). Either way
 /// the text is git's own words (stderr, where `switch` says what it did, else
 /// stdout); `Err` may also be [`REFUSAL`], or [`unread`]'s words when the repo's filter config
-/// could not be read (#2538). It has no time limit (#2367): a git killed in
-/// the middle of a write can leave index.lock or a half-written index in the user's repo.
+/// could not be read (#2538), or [`not_run`]'s when that read did not end (#2367). The write
+/// itself has no time limit (#2367): a git killed in the middle of a write can leave
+/// index.lock or a half-written index in the user's repo.
 pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
     let drv = no_filters(dir).map_err(|e| match e {
         NoFilters::Planted => REFUSAL.to_string(),
         NoFilters::Unread(code) => format!("cockpit: refusing this repo: {}", unread(code)),
+        NoFilters::NotRun(why) => format!("cockpit: refusing this repo: {why}"),
     })?;
     let mut c = Command::new("git");
     for v in REDIRECT.iter().chain(&PATHSPEC) {
@@ -304,12 +309,14 @@ pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
 /// [`filters_read`] of the repo's config read. A `root` that is not empty and no directory holds
 /// no config to plant a driver, and git fails on it before it reads one: nothing to blank, and
 /// the caller's git says why, as `scripts/lib/git.sh` does (#2538). An empty `root` is git's
-/// current dir (git.c chdirs only for a non-empty `-C`), so it is read.
+/// current dir (git.c chdirs only for a non-empty `-C`), so it is read, within [`PROBE_WAIT`]
+/// (#2367).
 pub fn no_filters(root: &str) -> Result<Vec<String>, NoFilters> {
     if !root.is_empty() && !Path::new(root).is_dir() {
         return Ok(vec![]);
     }
-    let (code, out) = run_raw(root, &[], None, &FILTER_CONFIG);
+    let end = Instant::now() + PROBE_WAIT;
+    let (code, out) = run_by(root, &[], None, &FILTER_CONFIG, end).map_err(|e| NoFilters::NotRun(not_run(e, PROBE_WAIT)))?;
     filters_read(code, &String::from_utf8_lossy(&out))
 }
 
@@ -322,6 +329,9 @@ pub enum NoFilters {
     /// The config read ended any other way than exit 0 or 1, with this exit code, `None` for
     /// a signal or a git that never ran (#2538).
     Unread(Option<i32>),
+    /// The config read did not end: past its wait, or its wait failed, in [`not_run`]'s words
+    /// (#2367).
+    NotRun(String),
 }
 
 /// The words for [`NoFilters::Unread`].
@@ -671,7 +681,9 @@ impl From<NotRun> for NoStat {
     }
 }
 
-/// tmux-review's `tree_diff`, so `prefix r` and the board agree. The index copy
+/// tmux-review's `tree_diff`, so `prefix r` and the board agree: both keep an untracked nested
+/// repo out of their add ([`nested_repo`], #2585), which the board counts once in `?N new` and the
+/// review cannot diff. The index copy
 /// keeps its mtime, or git's racy check trusts a same-second edit as clean.
 /// The count is against HEAD, all of its git within [`SCAN_WAIT`].
 pub fn tree_stat(root: &str, gitdir: &str) -> Result<Stat, NoStat> {
@@ -683,17 +695,10 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     File::options().write(true).create_new(true).mode(0o600).open(p)?.write_all(bytes)
 }
 
-/// [`tree_stat`] with every git it runs within `wait` of its start, one deadline for them all
-/// (#2367), and the untracked paths' pathspec file written by `write_pathspec`: a test makes
-/// that one write fail, or panic, and nothing else.
-#[doc(hidden)]
-pub fn tree_stat_with(
-    root: &str,
-    gitdir: &str,
-    wait: Duration,
-    write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
-) -> Result<Stat, NoStat> {
-    let end = Instant::now() + wait;
+/// The count's list of what changed (#2585): the repo's filter drivers, blanked, and the one
+/// `git status` record per path, all of its git before `end`. [`tree_stat_with`] counts from it,
+/// and `cockpit-tui nested-repos` reads its nested repos ([`nested_repo`]).
+fn listed(root: &str, end: Instant) -> Result<(Vec<String>, Vec<u8>), NoStat> {
     let (code, cfg) = run_by(root, &[], None, &FILTER_CONFIG, end)?;
     let filters = filters_read(code, &String::from_utf8_lossy(&cfg)).map_err(|_| NoStat::Failed)?;
     // One pass lists every path the count can see change: `1` (changed) and `u`
@@ -723,16 +728,49 @@ pub fn tree_stat_with(
     if code != Some(0) {
         return Err(NoStat::Failed);
     }
+    Ok((filters, listing))
+}
+
+/// #2402, #2585: whether a `?` path of [`listed`] is an untracked nested repo. With
+/// --untracked-files=all, status shows "individual files in untracked directories"
+/// (git-status(1)), so a path ending in "/" is a folder git would not go into: a nested repo,
+/// which dir.c's treat_directory (git v2.53.0) lists as one untracked entry. The board's count
+/// and tmux-review's add (`cockpit-tui nested-repos`, scripts/lib/review-diff.sh) both keep it
+/// out of `git add -N`, which would record it as a gitlink: the diff counts that as a line, and
+/// with no commit in it cannot hash it at all.
+pub(crate) fn nested_repo(p: &[u8]) -> bool {
+    p.ends_with(b"/")
+}
+
+/// [`tree_stat`] with every git it runs within `wait` of its start, one deadline for them all
+/// (#2367), and the untracked paths' pathspec file written by `write_pathspec`: a test makes
+/// that one write fail, or panic, and nothing else.
+#[doc(hidden)]
+pub fn tree_stat_with(
+    root: &str,
+    gitdir: &str,
+    wait: Duration,
+    write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<Stat, NoStat> {
+    let end = Instant::now() + wait;
+    let (filters, listing) = listed(root, end)?;
     if listing.is_empty() {
         return Ok((0, 0, 0, "clean".into()));
     }
-    let (mut tracked, mut touched, mut dropped, mut fresh) = (vec![], vec![], vec![], vec![]);
+    let (mut tracked, mut touched, mut dropped, mut fresh, mut nested) = (vec![], vec![], vec![], vec![], vec![]);
     for rec in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let (xy, path) = match rec[0] {
             b'1' => xy_path(rec, 8).ok_or(NoStat::Failed)?,
             b'u' => xy_path(rec, 10).ok_or(NoStat::Failed)?,
             b'?' => {
-                fresh.push(rec.strip_prefix(b"? ").ok_or(NoStat::Failed)?);
+                let p = rec.strip_prefix(b"? ").ok_or(NoStat::Failed)?;
+                // a nested repo counts once in `?N new`, as any untracked path (#454), and goes
+                // to neither the add nor the diff
+                if nested_repo(p) {
+                    nested.push(p);
+                } else {
+                    fresh.push(p);
+                }
                 continue;
             }
             _ => return Err(NoStat::Failed), // a record this parse does not know: no guess
@@ -749,7 +787,7 @@ pub fn tree_stat_with(
     // index does not hold is untracked: the intent-to-add below only lets the diff
     // see it, and it counts once, in `?N new`, its lines nowhere. A staged new
     // file is tracked and counts.
-    let untracked: std::collections::HashSet<&[u8]> = fresh.iter().copied().collect();
+    let untracked: std::collections::HashSet<&[u8]> = fresh.iter().chain(&nested).copied().collect();
     let big: std::collections::HashSet<&[u8]> = touched
         .iter()
         .chain(&fresh)
@@ -1014,6 +1052,10 @@ pub fn git_flags(args: &[String]) -> i32 {
                 crate::out::err_line(format_args!("cockpit-tui: refusing: {}", unread(code)));
                 return 1;
             }
+            Err(NoFilters::NotRun(why)) => {
+                crate::out::err_line(format_args!("cockpit-tui: refusing: {why}"));
+                return 1;
+            }
         },
         _ => {
             crate::out::err_line("usage: cockpit-tui git-flags [--filters <dir>]");
@@ -1065,6 +1107,46 @@ pub fn diffstat(args: &[String]) -> i32 {
             3
         }
     }
+}
+
+/// `cockpit-tui nested-repos <dir>` (#2585): one `:(top,exclude,literal)<path>` record per
+/// untracked nested repo in `<dir>`'s repo ([`nested_repo`]), the path from the root without its
+/// "/", each ended by a NUL: the excludes tmux-review's add takes (scripts/lib/review-diff.sh's
+/// `scratch_index`). Nothing for a repo with none. Exit 1 when git fails, with one line on stderr
+/// when the wait for it failed, and 3 with one line on stderr when its git ran past
+/// [`SCAN_WAIT`].
+pub fn nested_repos(args: &[String]) -> i32 {
+    let dir = match args {
+        [d] => d,
+        _ => {
+            crate::out::err_line("usage: cockpit-tui nested-repos <dir>");
+            return 2;
+        }
+    };
+    let listing = match listed(dir, Instant::now() + SCAN_WAIT) {
+        Ok((_, l)) => l,
+        Err(NoStat::Failed) => return 1,
+        Err(NoStat::WaitFailed(why)) => {
+            crate::out::err_line(format_args!("cockpit-tui: nested-repos: {why}"));
+            return 1;
+        }
+        Err(NoStat::TimedOut) => {
+            crate::out::err_line(format_args!("cockpit-tui: nested-repos: {}", timed_out(SCAN_WAIT)));
+            return 3;
+        }
+    };
+    let mut out = vec![];
+    for p in listing
+        .split(|b| *b == 0)
+        .filter_map(|r| r.strip_prefix(b"? "))
+        .filter(|p| nested_repo(p))
+    {
+        out.extend_from_slice(b":(top,exclude,literal)");
+        out.extend_from_slice(&p[..p.len() - 1]);
+        out.push(0);
+    }
+    crate::out::bytes(&out);
+    0
 }
 
 #[cfg(test)]
