@@ -142,16 +142,33 @@ finding, in a review, an issue or a PR, states three things:
    that users really take or really have: a key, a click, a crash, two
    devices on one session, a slow or network drive, a setting that git,
    Claude Code or tmux documents (core.splitIndex, sparse-index,
-   apiKeyHelper, a profile), or a tmux, git or Claude Code release the
-   project will run on. A scenario made of such steps counts even if no
+   apiKeyHelper, a profile), a cockpit option that its docs describe
+   (`@cockpit_*`, docs/reference/options.md), or a tmux, git or Claude
+   Code release the project will run on. A scenario made of such steps counts even if no
    one has seen it yet.
-2. Harm: what that user loses.
+2. Harm: what that user loses. A bad experience is a loss too, even
+   when no data or account is hurt: the user is confused, misled, or
+   left without feedback where they expect it. So is UI that breaks or
+   shows something other than the project's own UI rules say
+   (README's state table, docs/status-bar.md, docs/reference/states.md,
+   docs/contributing/tui-code.md): a wrong state glyph or colour, a
+   line cut or misaligned, two marks that overlap, a border, tab or bar
+   that shows wrong information, or a glyph outside the tier the user
+   picked. So is a cost the user pays in speed or resources: a slow
+   board, poller or hook, CPU that spins, memory that grows, or a
+   process, pane, temp file or handle left behind each time.
 3. Severity:
    - Critical: a write into the user's repo or .git that they did not
      ask for, a pane run or billed on an account other than the one
-     shown, or an agent's state left wrong or stuck.
-   - Major: it costs time or trust: a hang, a wrong or missing message,
-     a key that does nothing.
+     shown, an agent's state left wrong or stuck, a freeze of the tmux
+     session or a leak that grows until it runs out, or a screen that
+     misleads the user into a wrong action (it moves another device's
+     client, or shows a state that is not true and that they act on).
+   - Major: it costs time or trust, or makes the experience worse: a
+     hang, a wrong, confusing or missing message, a key or popup that
+     seems to do nothing, flicker, focus that lands on the wrong pane,
+     UI that draws broken or against those rules, a slowdown the user
+     feels, or a leak that does not grow without end.
    - Not relevant: one step of the scenario is not one users really
      take, or nothing is lost.
 
@@ -161,8 +178,8 @@ reached" in the PR body, with its scenario question, and nothing more.
 
 Before you keep a finding, try to refute each step of its scenario.
 Drop it when one step is not one users really take. Usually Not
-relevant: a cockpit script run by hand, a cockpit option or tmux
-option of cockpit's own written by hand, an invalid value the user
+relevant: a cockpit script run by hand, a value written by hand
+into an option that cockpit itself writes, an invalid value the user
 typed, two mistakes at once, an odd file or folder name, a clock
 before 1970, a non-ASCII digit, a trigger that only a test stub or a
 fault-injection walk makes, or a window closed mid-step that the user
