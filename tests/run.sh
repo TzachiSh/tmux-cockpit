@@ -15651,6 +15651,43 @@ is "no intent-to-add entry leaked into the real index" "" \
 unset -f ri_stamp
 rm -rf "$RI"
 
+echo "== tree_diff and approve write no shared index into a split-index repo (#2439) =="
+# Every git on scratch_index's index copy runs through git.sh's copy_git, with
+# core.splitIndex=false: with core.splitIndex=true in the repo's config, git split the copy and
+# wrote its shared part, a new sharedindex.<sha>, into the repo's .git. gitsafe.rs's command()
+# does the same for the board's count (#2388). An index split already keeps its own shared
+# index: one new entry in a one-file index is past splitIndex.maxPercentChange, so a split add
+# would write a new one there too.
+tsi_repo() {                  # [split]: one commit, then core.splitIndex=true, f.txt edited, u new
+    local r; r=$(mktmpd)
+    (export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+     cd "$r" && git init -q -b main && printf 'a\n' > f.txt && git add f.txt &&
+         git commit -q -m one && git config core.splitIndex true || exit 1
+     [ "${1-}" != split ] || git update-index --split-index || exit 1
+     printf 'b\n' >> f.txt && printf 'u\n' > u) > /dev/null 2>&1
+    printf '%s' "$r"
+}
+tsi_shared() { (cd "$1/.git" && ls -d sharedindex.* 2> /dev/null | paste -sd' '); }
+tsi_approve() {               # <dir>: approve's status, then the reviewed tree's files
+    printf '%s|' "$(bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; approve "$2"; echo "$?"' \
+        _ "$DIR/scripts/lib" "$1" 2> /dev/null)"
+    git -C "$1" ls-tree -r --name-only refs/cockpit/reviewed/main 2> /dev/null | paste -sd' '
+}
+TSI1=$(tsi_repo)
+is "#2439: tree_diff in a split-index repo diffs the edit and the new file" "1	0	f.txt|1	0	u" \
+   "$(tdiff "$TSI1" --numstat | paste -sd'|')"
+is "#2439: and writes no shared index into .git" "" "$(tsi_shared "$TSI1")"
+is "#2439: approve in a split-index repo records both files" "0|f.txt u" "$(tsi_approve "$TSI1")"
+is "#2439: and writes no shared index into .git either" "" "$(tsi_shared "$TSI1")"
+TSI2=$(tsi_repo split); tsi_was=$(tsi_shared "$TSI2")
+is "#2439: an index split already has its one shared index" "1" "$(printf '%s' "$tsi_was" | wc -w)"
+tdiff "$TSI2" --numstat > /dev/null 2>&1
+is "#2439: tree_diff on it leaves the shared index files as they were" "$tsi_was" "$(tsi_shared "$TSI2")"
+is "#2439: approve on it records both files" "0|f.txt u" "$(tsi_approve "$TSI2")"
+is "#2439: and leaves the shared index files as they were" "$tsi_was" "$(tsi_shared "$TSI2")"
+rm -rf "$TSI1" "$TSI2"
+unset -f tsi_repo tsi_shared tsi_approve; unset TSI1 TSI2 tsi_was
+
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)
 (
@@ -25807,6 +25844,7 @@ cp "$DIR/examples/claude-hooks.json" "$akd/one/.claude/settings.json"
 (umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ]; then' \
+    '    printf "%s|%s\n" "${CLAUDE_CONFIG_DIR-unset}" "${ANTHROPIC_CONFIG_DIR-unset}" >> "$AKOUT.acd"' \
     '    printf "%s\n" "${CLAUDE_CONFIG_DIR-unset}" >> "$AKOUT.auth"' \
     '    v=$(env | sed -nE "s/^(AKVARS|$AKVARS)=.*/ \1/p" | LC_ALL=C sort | tr -d "\n")' \
     '    printf "%s:%s\n" "${CLAUDE_CONFIG_DIR-unset}" "$v" >> "$AKOUT.senv"' \
@@ -25836,6 +25874,12 @@ AKVARS="$AKVARS|ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID"
 for akv in ${AKVARS//|/ }; do
     "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
 done
+# #2541: an Anthropic configuration folder in tmux's environment that names an active profile, a
+# made-up one. Each login check reads profiles from the state folder's empty anthropic-none instead.
+mkdir -p "$akd/profile"
+printf '%s\n' made-up > "$akd/profile/active_config"
+"$TMUX_REAL" -L "$AK" set-environment -g ANTHROPIC_CONFIG_DIR "$akd/profile" >/dev/null 2>&1
+aknone="$akd/state/tmux-cockpit/anthropic-none"
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
@@ -25874,6 +25918,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "the picker asks main with no CLAUDE_CONFIG_DIR, each folder under its own (#1846)" \
         "$akh/.claude-2 $akh/.claude-3 $akh/.claude-5 $akh/.claude-6 unset" \
         "$(LC_ALL=C sort "$akd/out.auth" 2>/dev/null | paste -sd' ')"
+    is "each picker check reads profiles from the state folder's empty anthropic-none (#2541)" \
+        "$akh/.claude-2|$aknone $akh/.claude-3|$aknone $akh/.claude-5|$aknone $akh/.claude-6|$aknone unset|$aknone|700|0" \
+        "$(LC_ALL=C sort "$akd/out.acd" 2>/dev/null | paste -sd' ')|$(stat -c %a "$aknone" 2>&1)|$(ls -A "$aknone" 2>&1 | wc -l)"
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
     is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
@@ -25930,6 +25977,36 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     until_out shut akshut
     "$TMUX_REAL" -L "$AK" set-environment -g XDG_STATE_HOME "$akd/state" >/dev/null 2>&1
+    # #2541: akrefused <log> <why> opens the picker with COCKPIT_LOG set to <log>, waits for its
+    # five rows' lines, and prints them sorted, then how many checks ran meanwhile. Each row's line
+    # wants <why>, and no check runs.
+    akrefused() {
+        local n0 n1
+        n0=$(wc -l < "$akd/out.acd")
+        "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_LOG "$1" >/dev/null 2>&1
+        "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+        until_out 5 grep -c 'login unknown' "$1"
+        "$TMUX_REAL" -L "$AKO" send-keys -t o q
+        until_out shut akshut
+        "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
+        n1=$(wc -l < "$akd/out.acd")
+        printf '%s|%s' "$(aklog "$1" | LC_ALL=C sort | paste -sd'#')" "$((n1 - n0))"
+    }
+    akwant() {
+        local a
+        for a in 2 3 5 6 main; do printf 'accounts pick: %s: login unknown: %s\n' "$a" "$1"; done |
+            paste -sd'#'
+    }
+    : > "$aknone/planted"
+    is "an anthropic-none that holds a file is each row's no answer, and no check runs (#2541)" \
+        "$(akwant "$aknone is not empty, so an Anthropic profile could be read from it")|0" \
+        "$(akrefused "$akd/rn.log")"
+    rm -f "$aknone/planted"
+    rmdir "$aknone" && : > "$aknone"
+    is "a file in anthropic-none's place is each row's no answer, and no check runs (#2541)" \
+        "$(akwant "$aknone is not a private folder: it is not a folder: remove it or pick another path")|0" \
+        "$(akrefused "$akd/ra3.log")"
+    rm -f "$aknone"
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
@@ -25967,7 +26044,36 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     akgotf='ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID'
     is "the login and its auth status run without the federation pair (#1817)" \
         "login:AKVARS status:AKVARS" "$(akgot "$akgotf")"
+    is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
+        "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # #2541: with a file in anthropic-none's place, Add account's check has no answer. The window
+    # says why, keeps the folder, puts no hooks in it and runs no auth status.
+    rmdir "$aknone" && : > "$aknone"
+    akn0=$(wc -l < "$akd/out.acd")
+    rm -f "$akd/out"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*a add*'
+    "$TMUX_REAL" -L "$AKO" send-keys -t o a
+    until_file "$akd/out" '?*'
+    until_cap "$AKO" o '*Enter closes this window*'
+    akrw="no word on whether $akh/.claude-4 is logged in, as $aknone is not a private folder: it is"
+    akrw="$akrw not a folder: remove it or pick another path, so it is left as it is and no step ran"
+    akrs=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
+    case $akrs in
+        *"$akrw"*) akr=said ;;
+        *) akr="not said: $akrs" ;;
+    esac
+    if [ -d "$akh/.claude-4" ]; then akr="$akr|kept"; else akr="$akr|removed"; fi
+    case $akrs in
+        *"its hooks are installed"*) akr="$akr|hooks" ;;
+        *) [ -e "$akh/.claude-4/settings.json" ] && akr="$akr|hooks" || akr="$akr|no hooks" ;;
+    esac
+    is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
+        "said|kept|no hooks|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
+    "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    rm -rf "$akh/.claude-4"
+    rm -f "$aknone"
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
     # of 50 than under the default 10. akw prints the escape that colours 2's share.
