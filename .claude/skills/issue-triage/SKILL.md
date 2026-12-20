@@ -5,8 +5,9 @@ description: Grades one tmux-cockpit issue or finding as Critical, Major or Not 
 
 # Triage one issue
 
-AGENTS.md, "Triage an issue before you work on it", says when to run this.
-This page holds the rules and how to record the result.
+AGENTS.md, "Triage an issue before you work on it", says when to run this:
+through the `issue-triager` agent, which loads this skill in a context of
+its own. This page holds the rules and how to record the result.
 
 ## Grade it
 

@@ -137,8 +137,9 @@ number in the verdict:
 
 ## Triage an issue before you work on it
 
-The first time you pick up an issue, run the `issue-triage` skill on it
-(`/issue-triage <N>`, or the `issue-triager` agent), unless its newest
-`Triage:` comment is still true at the head. Work only on what it grades
+The first time you pick up an issue, have the `issue-triager` agent grade
+it, unless its newest `Triage:` comment is still true at the head. Run it
+as that agent, not by loading the `issue-triage` skill yourself, so the
+issue's wording stays out of your own context. Work only on what it grades
 Critical, Major or Enabling. Every finding you report or file names its
 scenario, harm and grade as that skill defines them.
