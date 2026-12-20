@@ -508,6 +508,11 @@ approve() {                   # <dir>
     # A failed cat stops the add: it would run without the gitlink excludes.
     # The worktree's big files only: add -A reads no HEAD blob, and excluding a
     # deleted one would keep it in the checkpoint.
+    # --sparse (git 2.34): in a sparse checkout an untracked file outside the cone
+    # is taken in as one inside it is, as the board's count takes it (gitsafe.rs's
+    # count). Without it add exits 1 on that path, and no checkpoint is written
+    # (#2442; git-add(1), --sparse). An older git refuses the option: the approve
+    # fails, as the count does.
     local r nbig=0 lost=0
     {
         [ ! -s "$tmp/pathspec" ] || cat -- "$tmp/pathspec" || lost=1
@@ -517,7 +522,7 @@ approve() {                   # <dir>
     } > "$tmp/addspec" 2>/dev/null && [ "$lost" -eq 0 ] || { scratch_done; return 1; }
     [ "$nbig" -eq 0 ] || from=(--pathspec-from-file="$tmp/addspec" --pathspec-file-nul)
     br=$(git -C "$dir" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
-    tree=$(copy_git "$idx" -C "$dir" add -A ${from[@]+"${from[@]}"} 2>/dev/null \
+    tree=$(copy_git "$idx" -C "$dir" add -A --sparse ${from[@]+"${from[@]}"} 2>/dev/null \
            && { [ "${#links[@]}" -eq 0 ] \
                 || copy_git "$idx" "${links[@]}" < "$tmp/gitlinks" 2>/dev/null; } \
            && copy_git "$idx" -C "$dir" write-tree 2>/dev/null)

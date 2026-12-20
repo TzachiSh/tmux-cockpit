@@ -231,7 +231,9 @@ included, to `refs/cockpit/reviewed/<branch>`, clears the pane's review mark and
 removes the review directory:
 `cockpit: review approved · the next one shows only what changed`. The next
 review of the branch diffs against it, so it shows only what the agent changed
-after you looked. `a` is offered only with nothing
+after you looked. In a sparse checkout the tree takes an untracked file outside
+the cone too, which needs git 2.34 or later for `add --sparse`, as the board's
+count does. `a` is offered only with nothing
 pinned, since approving a batch nobody sent would throw it away: deliver it with
 `d` or discard it with `x` first. Before the repo's first commit there is
 nothing to approve against, and `a` says so.
