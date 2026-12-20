@@ -16842,6 +16842,9 @@ case $n in
             *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
             *pane_current_path*) printf '%%1\037\037%s\n' "$XT_W" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
+            # an option read gets a record, as tmux always prints some global option: an
+            # answer with none is the read's error (#2608)
+            *'show-options -g -F '*) printf 'status\037on\0371\n' ;;
         esac ;;
     rustc) echo 'rustc 99.0.0' ;;
     curl) exit 22 ;;
@@ -37668,7 +37671,7 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 if need_tmux "agent-state cut name"; then :; else
 CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
 cqt() { "$TMUX_REAL" -L "$CQ" "$@" 2>/dev/null; }
-cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 300'; cqr=$?
+cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600'; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
 elif [ "$cqr" != 0 ]; then
     bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
@@ -37765,6 +37768,18 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
 # first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
 # the clock calls before it.
+# <n> [w]: the Js a walk cuts at, of a run of n clock calls whose write is the w-th (n + 1 with no
+# write): every J to 60, every 10th after it, and every J from w - 5 on. The hook's one read takes
+# every global option with no name (#2608), about 880 clock calls on this server against 29 for
+# the 8 reads by name; a walk over each J took the block past 300 s. A probe on the 3.8 cut server
+# (slot-2608-p3) found the read's cuts in its first 21 Js, the rest of the read being records that
+# each carry their own end, and the write's cuts are the Js from w on.
+cqjs() {
+    local n=$1 w=${2:-$(($1 + 1))} j
+    for j in $(seq 1 "$((n + 1))"); do
+        if [ "$j" -le 60 ] || [ "$j" -ge "$((w - 5))" ] || [ "$((j % 10))" -eq 0 ]; then echo "$j"; fi
+    done
+}
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
     CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQKEPT=0
@@ -37776,7 +37791,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
     CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
-    for j in $(seq 1 $((CQN + 1))); do
+    for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
         cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; cqat "$j" "$run"
         g=$(cqt display -p -t "$CQP" "$CQF")
         IFS='|' read -r st win msg since ask <<<"$g"
@@ -37872,7 +37887,7 @@ cqt set -g @cockpit_plugin_pane-state off
 cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
-for cqj in $(seq 1 $((CQN + 1))); do
+for cqj in $(cqjs "$CQN"); do
     cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqat "$cqj" cqE
     cqg=$(cqt display -p -t "$CQP" '#{@panestate}|#{@cockpit_win_state}')
     cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
