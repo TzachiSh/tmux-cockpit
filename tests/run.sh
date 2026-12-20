@@ -33495,6 +33495,28 @@ for tpc in "width;2;7|3||2||;2 by 14" "height;2;7|3|||2|;140 by 2"; do
         "$(tpshape "$tpa")"
 done
 is "#2565: a width of 3 opens a popup 3 wide" "-w 3 -h 14||" "$(tpshape '7|3||3||')"
+# #2589: a second display-message replaces the first (status.c:359), so a refused option goes
+# first in any line tm dies with after it: the under-3 line, and tmux's refusal of a window or a
+# popup. Under 3 cells it is checked before the refusal is said, and the one line names both.
+tpw="cockpit: @cockpit_popup_width is x, not N or N%, and tmux opens no popup under 3 cells, and"
+tpw+=" this one would be 140 by 2, so raise @cockpit_popup_width or @cockpit_popup_height"
+is "#2589: a refused width and a height of 2 are said in one line, and no popup is asked for" \
+    "|$tpw|-c /dev/pts/9 -l $tpw" "$(tpshape '7|3||x|2|')"
+tpw="cockpit: @cockpit_popup_width is x and @cockpit_popup_height is y, not N or N%, and tmux"
+tpw+=" opens no popup under 3 cells, and this one would be 2 by 14, so raise @cockpit_popup_width"
+tpw+=" or @cockpit_popup_height"
+is "#2589: both refused on a client 2 wide are one line too" "$tpw|-c /dev/pts/9 -l $tpw|" \
+    "$(tpsaid '7|3||x|y|' -- /dev/pts/9 '$3' 2 50 %7)|$(cat "$TP/log")"
+# tmux's refusal comes after the popup or window was asked for, so the refusal is said first,
+# and the last line, the one left on the status line, names both.
+tps="cockpit: @cockpit_popup_width is x, not N or N%, so the popup keeps its own size"
+for tpc in "popup;50" "window;12"; do
+    IFS=';' read -r tpo tpv <<< "$tpc"
+    tpw="cockpit: @cockpit_popup_width is x, not N or N%, and tmux opened no $tpo: no $tpo for you"
+    is "#2589: a refused width and a $tpo tmux refuses end on one line naming both" \
+        "$tps"$'\n'"$tpw|-c /dev/pts/9 -l $tps"$'\n'"-c /dev/pts/9 -l $tpw" \
+        "$(tpsaid '7|3||x||' TP_SAY="no $tpo for you" TP_RC=1 -- /dev/pts/9 '$3' 200 "$tpv" %7)"
+done
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
@@ -33509,6 +33531,12 @@ is "a client of 14 lines gets its popup, at the floor and not 70% of 14" "-w 140
 tpsize '7|3||||' 200 13 >/dev/null
 case "$(cat "$TP/log")" in WINDOW*) ok "and 13 lines is still a window" ;;
     *) bad "and 13 lines is still a window" "WINDOW ..." "$(cat "$TP/log")" ;;
+esac
+# #2589: the under-3 check is for a popup only, so a client 2 lines tall still gets its window
+tpsize '7|3||||' 200 2 >/dev/null
+case "$(cat "$TP/log")" in WINDOW*) ok "#2589: and so does a client 2 lines tall, under 3 cells" ;;
+    *) bad "#2589: and so does a client 2 lines tall, under 3 cells" "WINDOW ..." \
+            "$(cat "$TP/log")" ;;
 esac
 is "--needs sizes for the needs-you band" "-w 56 -h 14" "$(tpsize '7|4||||' 56 30 --needs)"
 tpsize '7|3||||' 200 50 >/dev/null
