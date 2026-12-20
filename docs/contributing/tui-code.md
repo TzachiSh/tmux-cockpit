@@ -20,8 +20,8 @@ This page holds the rules cockpit-tui's code keeps and the contracts between its
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
   git2.** One input source, one timer, about four forks a tick. `main`
   matches `args[0]` against the verbs and flags of the usage
-  ([reference/cli.md](../reference/cli.md#cockpit-tui-verbs)), `--help`, and the `hook`, `git-flags`
-  and `diffstat` verbs it leaves out. Each verb parses its own few arguments by hand.
+  ([reference/cli.md](../reference/cli.md#cockpit-tui-verbs)), `--help`, and the `hook`, `git-flags`,
+  `diffstat` and `nested-repos` verbs it leaves out. Each verb parses its own few arguments by hand.
 - **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
   guard: `panics::install()`, main's first call, ends the process by SIGABRT
   on every panic outside a hook plugin, on any thread, once the cleanups given
