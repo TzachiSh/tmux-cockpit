@@ -227,6 +227,7 @@ fn trace_rig(f: &Fix, stub: (&'static str, &str)) -> Vec<(&'static str, String)>
          for a; do case $a in *\"$us\"*) ;; @*) n=\"$n $a\" ;; esac; done\n\
          printf '%s %s%s\\n' \"$1\" \"$2\" \"$n\" >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no server running on /zz' >&2; exit 1; }}\n\
+         printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_subagent-log\\037%s\\0371\\n' \"$STUB_SWITCH\"\n"
     );
@@ -544,7 +545,8 @@ fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
     let body = format!(
         "case \"$1\" in\n\
          display-message) cat '{d}/row' ;;\n\
-         show-options) [ ! -f '{d}/switch' ] ||\n\
+         show-options) printf 'status\\037on\\0371\\n'\n\
+           [ ! -f '{d}/switch' ] ||\n\
            printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          if-shell) printf '%s\\n' \"$@\" > '{d}/if-shell'\n\
            [ -z \"$STUB_IFFAIL\" ] || {{ echo 'zz no pane' >&2; exit 1; }} ;;\n\
@@ -1113,6 +1115,7 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
            [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            cat '{d}/rows' 2>/dev/null || : ;;\n\
          show-options) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
+           printf 'status\\037on\\0371\\n'\n\
            [ -n \"$STUB_NOCMD\" ] || printf '@cockpit_tui_cmd\\037%s\\0371\\n' \"'/b/c t'\" ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) [ -z \"$STUB_GLOBFAIL\" ] || {{ echo 'zz no glob' >&2; exit 1; }}\n\
@@ -2787,7 +2790,10 @@ fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, St
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
     // the pane reads ride in the switches' read under their keys, which tmux prints with the
     // fields after them, here empty as for a pane with no id (#2336)
-    let body = format!("printf '%s\\n' \"$*\" >> '{}'\n{READS}", log.display());
+    let body = format!(
+        "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" != show-options ] || printf 'status\\037on\\0371\\n'\n{READS}",
+        log.display()
+    );
     fake::stub_tmux(&stub, &body);
     let env = [
         ("TMUX", "/zz/default,1,0"),
@@ -2985,6 +2991,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
          case $1 in\n\
          show-options)\n\
+         printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
          {READS} ;;\n\
@@ -3323,6 +3330,7 @@ fn stated_with(
         "case $1 in\n\
          show-options)\n\
          echo show-options >> '{d}/calls'\n\
+         printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
          {READS} ;;\n\
@@ -3692,8 +3700,9 @@ fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
 
 /// The agent view's relay through `notify` from %5 (#174, #2112), by a stub tmux that answers the
 /// one read with `read`, logs every other call on a line, and answers the poller slot's read, a
-/// `show-options` with no pane read after it (#2608), with nothing, or fails it with `fail`. The
-/// board's path is `bin`. Its exit, stderr and calls.
+/// `show-options` with no pane read after it (#2608), with `status`'s record alone, as real tmux
+/// always has global options to print, or fails it with `fail`. The board's path is `bin`. Its
+/// exit, stderr and calls.
 fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Option<i32>, String, String) {
     let f = fixture(name);
     let d = f.0.display();
@@ -3701,10 +3710,12 @@ fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Opt
         "case $* in\n\
          show-options*display-message*)\n\
          echo show-options >> '{d}/calls'\n\
+         printf 'status\\037on\\0371\\n'\n\
          {READS} ;;\n\
          show-options*)\n\
          echo slot-read >> '{d}/calls'\n\
-         [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }} ;;\n\
+         [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }}\n\
+         printf 'status\\037on\\0371\\n' ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls' ;;\n\
          esac\n"

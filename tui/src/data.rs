@@ -117,7 +117,8 @@ pub(crate) fn global_option(name: &str) -> Result<String, String> {
 }
 
 /// The global tmux options `names`, read in one tmux call (#2119), by [`options_and_reads`] with
-/// no pane read: one `show-options -g` with no name, every line's end checked (#2608).
+/// no pane read: one `show-options -g` with no name, every line's end checked (#2608), and an
+/// answer with no record at all is `tmux gave no <names>: no option record`.
 pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
     Ok(options_and_reads(names, None, &[])?.0)
 }
@@ -132,12 +133,14 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// `display-message` prints it, from its key to the next read's key or the end, so a value in it
 /// may hold a newline. When tmux does not answer, or its answer holds a second record of a name
 /// asked for before the first key, the error is `tmux gave no <names>: <tmux's words, or that
-/// line>` ([`tmux_said`]). When a read's key is missing, it is `tmux gave no answer to the pane
-/// read of <pane>`. Each read's format and each option's record end in [`READ_END`], which the
-/// answer gives back without, and every line's end is checked: one whose end is not whole was cut,
-/// and the error is `tmux cut the pane read of <pane>` (#2414) or `tmux cut the option read of
-/// <names>` (#2596, #2608), all the names asked, as a cut line may have lost its name. Nothing to
-/// read makes no call: tmux with no command at all is new-session.
+/// line>` ([`tmux_said`]); when it holds no record at all before the first key, which real tmux
+/// never answers to `show-options -g`, it is `tmux gave no <names>: no option record`. When a
+/// read's key is missing, it is `tmux gave no answer to the pane read of <pane>`. Each read's
+/// format and each option's record end in [`READ_END`], which the answer gives back without, and
+/// every line's end is checked: one whose end is not whole was cut, and the error is `tmux cut
+/// the pane read of <pane>` (#2414) or `tmux cut the option read of <names>` (#2596, #2608), all
+/// the names asked, as a cut line may have lost its name. Nothing to read makes no call: tmux with
+/// no command at all is new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -180,6 +183,7 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         .ok_or_else(|| format!("tmux cut the pane read of {of}"))?;
     let values = records(head, names).map_err(|fault| match fault {
         RecordFault::Stray(line) => gave(&format!("{line:?}")),
+        RecordFault::Empty => gave("no option record"),
         RecordFault::Cut => format!("tmux cut the option read of {}", names.join(", ")),
     })?;
     Ok((values, answers))
@@ -246,12 +250,13 @@ fn option_record(key: &str) -> String {
 /// first read's key: one `show-options -g` with no name, as a name argument cut by tmux prints no
 /// record (#2608). A record is the option's name, `\x1f`, and the value, ended like a pane read
 /// ([`unended`]); a record of a name not asked for is skipped, and a name with no record is empty.
-/// Every line's end is checked, so a cut cannot pass as unset. Err is the first fault: a line whose
-/// end is not a pid, an empty one too, which was cut, or a second record of a name asked for.
+/// Every line's end is checked, so a cut cannot pass as unset. Err is the first fault: no line at
+/// all when names were asked, as tmux always has global options to print, a line whose end is not
+/// a pid, an empty one too, which was cut, or a second record of a name asked for.
 fn records(out: &str, names: &[&str]) -> Result<Vec<String>, RecordFault> {
     let mut values: Vec<Option<String>> = vec![None; names.len()];
     if out.is_empty() {
-        return Ok(vec![String::new(); names.len()]);
+        return if names.is_empty() { Ok(vec![]) } else { Err(RecordFault::Empty) };
     }
     let body = out.strip_suffix('\n').unwrap_or(out);
     // split, not lines: lines would take a value's trailing \r off with the newline
@@ -278,6 +283,8 @@ enum RecordFault {
     Stray(String),
     /// A line whose end came back cut: it may have lost its name.
     Cut,
+    /// No line at all when names were asked: real tmux always prints its global options.
+    Empty,
 }
 
 pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
@@ -4507,7 +4514,8 @@ mod tests {
     /// asked name reads its own, a name not asked for is skipped, a name with no record is empty, and
     /// a value whose newlines became `\x1f` stays whole. A second record of an asked name is the
     /// error's line. Any line whose end is empty or missing was cut, an empty line or one of a name
-    /// not asked for too, as a cut can take the name with it.
+    /// not asked for too, as a cut can take the name with it. An answer with no line at all is no
+    /// option record when names were asked, as real tmux always prints its global options.
     #[test]
     fn global_options_reads_each_option_from_its_own_record() {
         let names = ["@a", "@b-c", "@d"];
@@ -4517,7 +4525,8 @@ mod tests {
         );
         assert_eq!(got, Ok(vec!["on".into(), String::new(), "x\u{1f}y".into()]));
         assert_eq!(records("@a\u{1f}\u{1f}1\n", &names), Ok(vec![String::new(); 3]));
-        assert_eq!(records("", &names), Ok(vec![String::new(); 3]));
+        assert_eq!(records("", &names), Err(RecordFault::Empty));
+        assert_eq!(records("", &[]), Ok(vec![]));
         assert_eq!(
             records("@e\u{1f}on\u{1f}1\n@b-c\u{1f}off\u{1f}1\nstray\u{1f}1\n", &names),
             Ok(vec![String::new(), "off".into(), String::new()])
