@@ -127,6 +127,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
     }
     let mut windows = windows(&v, &live)?;
     let home = w.var("HOME");
+    let managed = w.managed();
     // the conversations this restore starts, and the pane each starts in
     let mut started: Vec<(String, String)> = Vec::new();
     for win in &mut windows {
@@ -141,7 +142,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
             WindowFate::Add { .. } => {
                 for p in &mut win.panes {
                     let target = place(&win.session, win.saved_index, p.saved_index);
-                    p.fate = pane_fate(w, p, home.as_deref(), &live, &mut started, target)?;
+                    p.fate = pane_fate(w, p, home.as_deref(), &managed, &live, &mut started, target)?;
                 }
             }
         }
@@ -209,6 +210,7 @@ fn pane_fate(
     w: &dyn super::World,
     p: &mut PanePlan,
     home: Option<&str>,
+    managed: &Path,
     live: &[LayoutPane],
     started: &mut Vec<(String, String)>,
     target: String,
@@ -239,7 +241,7 @@ fn pane_fate(
         ) => match dir {
             Some(dir) => dir.clone(),
             None => {
-                let read = crate::resume::account(config.as_deref(), home).and_then(|cfg| {
+                let read = crate::resume::account(config.as_deref(), home, managed).and_then(|cfg| {
                     crate::data::transcript::first_cwd(&cfg, id).map_err(|why| format!("no start folder for {}: {why}", short(id)))
                 });
                 match read {
@@ -272,7 +274,7 @@ fn pane_fate(
                 ..
             },
         ) => {
-            let dir = match crate::resume::account(config.as_deref(), home) {
+            let dir = match crate::resume::account(config.as_deref(), home, managed) {
                 Ok(dir) => dir,
                 Err(why) => return fail(why),
             };
@@ -306,7 +308,8 @@ fn folder_reason(folder: &str) -> Option<String> {
 /// be just what the save's own parser keeps: an edit then adds no other option, no bypass and no
 /// prompt that the parser refuses. The parser drops a word for each note, so that leaves none.
 /// Each path must be there, and the settings, of a file or JSON typed as the value, may set no
-/// permission mode but `default` or `manual` ([`settings_mode`]).
+/// permission mode but `default` or `manual` ([`settings_mode`]) and no `apiKeyHelper`
+/// ([`no_helper`], #2606).
 fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
     let args = flags.as_ref().map_err(String::clone)?;
     let pass = super::pass_again(args)
@@ -320,29 +323,33 @@ fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
         }
         if p.flag == "--settings" {
             let read = read_settings(Path::new(p.path));
-            read.and_then(|text| settings_mode(&text)).map_err(|why| format!("{at}: {why}"))?;
+            read.and_then(|text| settings_mode(&text).and_then(|()| no_helper(&text)))
+                .map_err(|why| format!("{at}: {why}"))?;
         }
     }
     // the reason names the flag alone, as the JSON can hold a token (#2008)
     for json in &pass.settings_json {
-        settings_mode(json).map_err(|why| format!("--settings: {why}"))?;
+        settings_mode(json)
+            .and_then(|()| no_helper(json))
+            .map_err(|why| format!("--settings: {why}"))?;
     }
     Ok(())
 }
 
-/// The largest settings file Claude Code takes
-/// (<https://code.claude.com/docs/en/cli-reference.md>, `--settings`).
-const SETTINGS_MAX: u64 = 2 << 20;
-
-/// The text of the `--settings` file at `path`, or why the mode it sets cannot be told: it cannot
-/// be read, or is over [`SETTINGS_MAX`]. A link counts as the file it leads to.
+/// The text of the `--settings` file at `path` ([`read_settings`](crate::data::accounts::read_settings)),
+/// or why the mode it sets cannot be told: it cannot be read.
 fn read_settings(path: &Path) -> Result<String, String> {
-    let read = || -> Result<String, String> {
-        // `read_small` refuses a link, so it gets the file the link leads to
-        let file = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-        crate::board::read_small(&file, SETTINGS_MAX)
-    };
-    read().map_err(|why| format!("cannot tell which mode it sets: {why}"))
+    crate::data::accounts::read_settings(path).map_err(|why| format!("cannot tell which mode it sets: {why}"))
+}
+
+/// #2606: `Ok` when `settings`, the text of a `--settings` file or the JSON typed as its value, sets
+/// no `apiKeyHelper` ([`sets_api_key_helper`](crate::data::accounts::sets_api_key_helper)), whose
+/// key would outrank the account's sign-in. The reason never holds the text, as for the mode.
+fn no_helper(settings: &str) -> Result<(), String> {
+    if crate::data::accounts::sets_api_key_helper(settings)? {
+        return Err("it sets apiKeyHelper, whose key outranks the account's sign-in".into());
+    }
+    Ok(())
 }
 
 /// Whether `settings`, the text of a `--settings` file or the JSON typed as its value, sets no
@@ -3399,7 +3406,7 @@ mod tests {
         // the main account with no HOME to find it under
         let mut p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))).unwrap();
         assert_eq!(
-            pane_fate(&w, &mut p, None, &[], &mut Vec::new(), "s:0.0".into()),
+            pane_fate(&w, &mut p, None, &w.managed(), &[], &mut Vec::new(), "s:0.0".into()),
             Ok(PaneFate::Fail("account gone: no HOME for the main account".into()))
         );
     }
@@ -3964,6 +3971,35 @@ mod tests {
         let file = format!("{r}/on.json");
         let want = format!("s:0.0  fail: --settings {file}: it turns on bypassPermissions (");
         assert_eq!(flags_line(&w, &r, &json!(["--settings", file])), want);
+    }
+
+    /// #2606: a `--settings` file, or JSON typed as its value, that sets apiKeyHelper fails its pane,
+    /// as the helper's key would outrank the account's sign-in. The reason never holds the JSON. So
+    /// does a drop-in in the managed settings' folder the world names.
+    #[test]
+    fn settings_that_set_an_api_key_helper_fail_the_pane() {
+        let (t, w, r) = rig("helpersettings", &[ID]);
+        let helper = r#"{"apiKeyHelper":"zz2606marker"}"#;
+        std::fs::write(t.0.join("h.json"), helper).unwrap();
+        let file = format!("{r}/h.json");
+        let why = "it sets apiKeyHelper, whose key outranks the account's sign-in";
+        let want = format!("s:0.0  fail: --settings {file}: {why} (");
+        assert_eq!(flags_line(&w, &r, &json!(["--settings", file])), want);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let run = with_flags(
+            claude_run(Some(ID), Some(&acct), Some(&b)),
+            json!(["--settings", helper]),
+            json!([]),
+        );
+        let want = format!("s:0.0  fail: --settings: {why} (claude 0b5e7c1a ({acct}) --settings {{...}})");
+        assert_eq!(first_line(&w, pane_json(0, Some(&b), "", run)), want);
+        let part = t.0.join("managed/managed-settings.d/50-auth.json");
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        std::fs::write(&part, helper).unwrap();
+        let shown = crate::store::shown(&part);
+        let want = format!("s:0.0  fail: {shown} sets apiKeyHelper, whose key outranks the account's sign-in (");
+        let line = first_line(&w, pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))));
+        assert!(line.starts_with(&want), "{line}");
     }
 
     /// #1691: a shell standing in for a conversation that runs, and a window that is there, use

@@ -44,7 +44,9 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
-`@cockpit_resume_dir` (the folder the session started in, which a layout save keeps), `@thm_*`.
+`@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
+`@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`, which
+the account mod's `loaded` mark copies), `@thm_*`.
 
 Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
 `@cockpit_folder`. The session hook verb (`hook session`) sets both from the payload's folder,
@@ -62,6 +64,7 @@ describes.
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value: a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
 | `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel`, `scripts/tm`'s accounts picker and the poller's start (its `run-shell -b` job, from the tmux server's environment) set it by `tui_log` (`scripts/lib/xdg.sh`): to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and `tui_log` makes its folder. With neither, each refuses to start the binary, the poller's start in `@cockpit_poll_err` (docs/reference/states.md, #2544) |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`), a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
+| `COCKPIT_MANAGED_DIR` | the folder of Claude Code's managed settings that the `apiKeyHelper` check reads (default `/etc/claude-code`, where Claude Code reads them on Linux), a test seam. The check reads `managed-settings.json` and the `*.json` drop-ins in `managed-settings.d/` there (#2606) |
 | `COCKPIT_READONLY` | any non-empty value: never write to a tmux server, the pid included. The panel wrapper then pastes and sends nothing and logs what it would have done |
 | `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
 | `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b`, the one goto's `switch-client -c` moves. Empty, or holding a control character, is none, and then a goto to a pane in another worktree moves nothing and says so in the popup (#2590) |

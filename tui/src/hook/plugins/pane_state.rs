@@ -266,6 +266,7 @@ mod tests {
             config: None,
             said: pane.map(|_| "%1\n"),
             tmux_review: None,
+            claude_pid: None,
         }
     }
 
