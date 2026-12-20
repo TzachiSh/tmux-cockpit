@@ -23,10 +23,7 @@ log() {
 sep=$'\037'
 
 # The client a jump moves: a bare switch-client moves the most recently active
-# one, which may be another (#296). -c (the window forms), or what the popup's
-# key left on the pane, read and cleared now, before the other libs load (#480)
-# and the board runs. That narrows the window to bash start and pane.sh; a press
-# inside it still takes this run's pin.
+# one, which may be another (#296). -c, which the window forms and key-popup pass (#2566).
 PANE='' CLIENT=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -36,7 +33,6 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$CLIENT" ] || CLIENT=$(take_pane_opt "$PANE" @cockpit_board_client)
 # shellcheck source=lib/tui.sh
 . "$DIR/scripts/lib/tui.sh" || exit 1
 # shellcheck source=lib/fmt.sh
@@ -57,8 +53,8 @@ BIN=$COCKPIT_TUI_BIN
 # In a popup a bare display-message picks the most recently active client.
 say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
 # jump, layouts and resume tell or move the client, and each calls this first. CLIENT is empty
-# when another board's start took this one's pin (#2566), and then the verb runs nothing: a ✕
-# note on the board says so, and no client is guessed (#2552, #2567).
+# when no -c was given, as in a run by hand, and then the verb runs nothing: a ✕ note on the
+# board says so, and no client is guessed (#2552, #2567).
 need_client() {               # <what> -> 1, with the ✕ note, when CLIENT is empty
     [ -n "$CLIENT" ] && return 0
     printf '✕ cockpit: no %s: the board was opened with no client; open it again\n' "$1" > "$note"

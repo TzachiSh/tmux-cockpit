@@ -325,6 +325,10 @@ unset -f takes
 
 Q_BRANCH=$(shq "$DIR/scripts/tmux-branch")
 Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
+# The popup keys that need the pressing client run scripts/key-popup by run-shell -b, which
+# expands '#{client_name}' and '#{pane_id}' at the press, and the launcher hands both to the
+# popup's script as words (#2566).
+Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 # The pane a popup came from. display-popup expands formats only in -T and -d
 # (#38), so the key stores #{pane_id} on the session first and the popup reads it
 # back by the session id $TMUX ends in. Asking for the session's active pane
@@ -365,14 +369,13 @@ tmux bind-key -n MouseDragEnd1Status switch-client -t =
 # on, as stock's unbound key did. A root MouseUp1Pane or MouseUp1Border of yours is replaced.
 tmux bind-key -n MouseUp1Pane select-pane -t= '\;' send-keys -M
 tmux bind-key -n MouseUp1Border select-pane -t=
-# A goto moves the pressing client, not the most recently active one (#360). The
-# popup cannot pass #{client_name}, so the key leaves it on the pane, as the board's.
-# The title names the folder the popup opens, the pane's work folder (#1345): run-shell,
-# without -b so the popup waits for it, keeps that folder's name on the pane.
-tmux bind-key b "${SRC_SET[@]}" set-option -pF @cockpit_branch_client '#{client_name}' '\;' \
-    run-shell "$(fesc "$Q_BRANCH") --title '#{pane_id}'" '\;' \
-    display-popup -E -w "$PW" -h "$PH" -T ' switch branch · #{@cockpit_branch_title} ' \
-    "$(popup_sh "$SRC_RUN" "$DIR/scripts/tmux-branch")"
+# A goto moves the pressing client, not the most recently active one (#360): key-popup passes
+# it, with the pane. The title names the folder the popup opens, the pane's work folder
+# (#1345): run-shell, without -b so the popup waits for it, keeps that folder's name on the
+# pane. Its ## is run-shell's, so display-popup's -T gets the format and expands it on the pane.
+tmux bind-key b run-shell "$(fesc "$Q_BRANCH") --title '#{pane_id}'" '\;' \
+    run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' $(fesc "$(shq "$PW")") \
+$(fesc "$(shq "$PH")") ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
 # tm --popup opens the popup itself: its height follows the session count,
@@ -413,22 +416,20 @@ fi
 # The board is wider than $PW: a 70% popup on 120 columns fits one tile column.
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one
-# (#296). The window forms pass it (-c: run-shell expands formats); the popup
-# cannot (display-popup expands none in its command), so its key leaves it on
-# the pane it was pressed in, for the board to take at start.
-pin=("${SRC_SET[@]}" set-option -pF @cockpit_board_client '#{client_name}' '\;')
+# (#296). The window forms pass it with -c, and the popup forms through key-popup:
+# run-shell expands formats in both.
 # prefix w and prefix r both open the board (#253, #1477): the review queue is the grouped
-# list, and `r` on a row opens the review. Each key's own option puts it in a window, whose
-# command cannot use SRC_PANE: new-window activates itself before its command runs, so
-# run-shell expands #{pane_id} on the source pane instead (#45). The popup's title has no
-# #{session_name}: it named the client's session, not the agent's.
+# list, and `r` on a row opens the review. Each key's own option puts it in a window, where
+# new-window activates itself before its command runs, so run-shell expands #{pane_id} on the
+# source pane (#45). The popup's title has no #{session_name}: it named the client's session,
+# not the agent's.
 bind_board() {                # <name> <key> <window option> -> 1 when tmux refused the key
     if [ "$(tmux show-option -gqv "$3")" = on ]; then
         ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
     else
-        ckey "$1" "$2" "${pin[@]}" display-popup -E -e "COCKPIT_PANEL_MODE=${pmode:-auto}" \
-            -w 90% -h "$PH" -T ' board ' "$(popup_sh "$SRC_RUN" "$DIR/scripts/cockpit-board")"
+        ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' 90% \
+$(fesc "$(shq "$PH")") ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".

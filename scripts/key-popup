@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# key-popup, the popup keys' one launcher: opens SCRIPT in a popup on the client that pressed
+# the key, on the pane it was pressed in (#2566).
+#   key-popup CLIENT PANE WIDTH HEIGHT TITLE SCRIPT [VAR=VALUE]...
+# The key runs it with run-shell -b, which expands '#{client_name}' and '#{pane_id}' at the
+# press. display-popup expands no format in its command (#38), so a popup key used to leave both
+# in tmux options for the popup to read back, and two presses raced for them. Here nothing is
+# stored: the popup's command carries both as words. TITLE goes to display-popup's -T, which
+# expands formats on PANE (tmux 3.8 cmd-display-menu.c:671), and each VAR=VALUE goes in with -e.
+set -u
+
+d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
+[ -L "$d" ] && d=$(n=0
+    while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
+        case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+case $d in */*) d=${d%/*} ;; *) d=. ;; esac
+# shellcheck source=lib/fmt.sh
+. "$d/lib/fmt.sh" || exit 1   # dmsg, popup_cmd
+# shellcheck source=lib/pane.sh
+. "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal
+
+pane=${2:-} client=${1:-}
+# run-shell -b sends the job's stderr nowhere (tmux 3.8 job.c, as in #2552), so a refusal is
+# said on the client's status line too, when there is a client to say it to. With none, a
+# display-message would go to the most recently active client (#296).
+say() { printf '%s\n' "$1" >&2; [ -z "$client" ] || dmsg -c "$client" "$1" 2>/dev/null; }
+# The pane and the client are required, checked as tmux-jump checks its own (#2591, #2590).
+is_pane "$pane" || { say "$(pane_refusal key-popup "$pane" "no popup opened")"; exit 1; }
+[ -n "$client" ] ||
+    { say "cockpit: key-popup needs the client the key was pressed in, so no popup opened"; exit 1; }
+[ $# -ge 6 ] || { say "cockpit: key-popup needs a width, a height, a title and a script"; exit 1; }
+w=$3 h=$4 title=$5 script=$6
+shift 6
+# Each script's words are built here, the one place that builds both. cockpit-board takes the
+# client as -c, and tmux-branch as --client, since its -c is the pane's command: renaming
+# either flag would put a rename inside this change.
+case ${script##*/} in
+    cockpit-board) words=("$script" -p "$pane" -c "$client") ;;
+    tmux-branch) words=("$script" -p "$pane" --client "$client") ;;
+    *) say "cockpit: key-popup opens cockpit-board or tmux-branch, not $script"; exit 1 ;;
+esac
+tenv=()
+for e in "$@"; do tenv+=(-e "$e"); done
+# Words, not the exit status, as tm --popup judges its popup: display-popup waits until the popup
+# closes and then exits with its command's status, so a cancel is 1 with no words, while tmux's
+# refusal is a line on stderr (#2552).
+said=$(tmux display-popup -c "$client" -t "$pane" -w "$w" -h "$h" -T "$title" \
+    ${tenv[@]+"${tenv[@]}"} -E "$(popup_cmd "${words[@]}")" 2>&1)
+[ -z "$said" ] || { say "cockpit: tmux opened no popup: $said"; exit 1; }
