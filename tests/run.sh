@@ -23465,7 +23465,9 @@ printf 'cockpit: sent to %%1\n' > "$BD/pnote"
 # The fake binary acts once and then exits with no action, the ordinary q, so a
 # verb that returns runs it exactly twice; $BD/bargv is every run's argv, and
 # the note it was handed.
-wact() {                      # <action-line> -> every argv the wrapper produced
+wact() {                      # <action-line> [-] -> every argv the wrapper produced; - gives no -c
+    local -a bwc=(-c cl)
+    [ "${2:-}" != - ] || bwc=()
     : > "$BD/wargv"; : > "$BD/bargv"; rm -f "$BD/once"; printf '%s\n' "$1" > "$BD/line"
     cat > "$BD/p/bin/cockpit-tui" <<BDBIN
 #!/bin/sh
@@ -23479,13 +23481,13 @@ BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
     PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
-        "$BD/p/scripts/cockpit-board" -p %3 </dev/null >/dev/null 2>&1
+        "$BD/p/scripts/cockpit-board" -p %3 ${bwc[@]+"${bwc[@]}"} </dev/null >/dev/null 2>&1
     tr '\n' ';' < "$BD/wargv"
 }
 # jump is three tmux calls and NOT tmux-jump: that script cycles to the next
 # blocked pane from where you are, and the board has already chosen the pane.
 is "jump %9 goes to that pane and runs nothing else" \
-   "switch-client -t %9;select-window -t %9;select-pane -t %9;" "$(wact 'jump %9')"
+   "switch-client -c cl -t %9;select-window -t %9;select-pane -t %9;" "$(wact 'jump %9')"
 is "review %1 runs tmux-review on it and nothing else" "tmux-review -p %1;" "$(wact 'review %1')"
 is "panel %1 runs cockpit-panel on it and nothing else" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 case "$(wact 'zzverb %1')" in
@@ -23503,13 +23505,22 @@ case "$(wact 'deliver %1')" in *'not wired up yet'*) ok "deliver %1 is reserved 
     *) bad "deliver %1 is reserved and says so" "a display-message" "$(wact 'deliver %1')" ;;
 esac
 is "only the FIRST line of the action file is ever acted on" \
-   "switch-client -t %9;select-window -t %9;select-pane -t %9;" "$(wact $'jump %9\nreview %1')"
+   "switch-client -c cl -t %9;select-window -t %9;select-pane -t %9;" "$(wact $'jump %9\nreview %1')"
 
 # The return trip (D9): review and panel bring the board back on the pane
 # they acted on; jump, q and the off switch end it.
 bruns() { tr '\n' ';' < "$BD/bargv"; }
 wact 'jump %9' >/dev/null
 is "jump ends the loop: the board ran once" "board;" "$(bruns)"
+# #2567: with no -c and no pin the board knows no client, so jump moves none: no tmux call, and
+# the board comes back on the pane with need_client's note.
+bwj=$(wact 'jump %9' -)
+case "$bwj|$(bruns)" in
+    "|board;board --select %9 --note "*"/note;✕ cockpit: no jump: the board was opened with no client; open it again;")
+        ok "#2567: with no client jump runs no tmux call and comes back with the note" ;;
+    *) bad "#2567: with no client jump runs no tmux call and comes back with the note" \
+           "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
+esac
 wact 'review %1' >/dev/null
 is "review %1 brings the board back with --select %1, and no note" \
     "board;board --select %1;" "$(bruns)"
@@ -23702,7 +23713,7 @@ RBENV="env COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") XDG_STATE_HOME=$(tq "$RBD/st
 COCKPIT_LOG=$(tq "$RBD/tui.log")"
 rb_open() {                   # -> RBW, the wrapper's pane, with tiles drawn
     RBW=$("$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
-        "$RBENV $(tq "$RBD/p/scripts/cockpit-board") -p ${RBP[0]}")
+        "$RBENV $(tq "$RBD/p/scripts/cockpit-board") -p ${RBP[0]} -c rb-client")
     until_cap "$RB" "$RBW" '*board · 3 agents*'
 }
 rb_gone() {                   # <pane>
@@ -31805,14 +31816,15 @@ rs_run() {                    # <action-line> <expect>: one trip; the note it le
     : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
-    # RS_STUB and RS_PATH: another stub dir and the PATH after it (#895)
+    # RS_STUB and RS_PATH: another stub dir and the PATH after it (#895); RS_ARGS: the board's
+    # words after -p, "-c rs-client" when unset, so a row can give the board no client (#2567)
     local cmd="env ${RS_ENV:-} PATH=\"${RS_STUB:-$RSD/stub}:${RS_PATH:-\$PATH}\""
     cmd+=" COCKPIT_TUI_BIN=$(tq "$RSD/bin")"
     cmd+=" XDG_STATE_HOME=$(tq "$RSD/state") COCKPIT_LOG=$(tq "$RSD/tui.log")"
     # a home whose .claude is Claude Code's default account, which o resumes a session under when
     # its hooks recorded no config dir (#1746)
     cmd+=" HOME=$(tq "$RSD/home")"
-    cmd+=" $(tq "$DIR/scripts/cockpit-board") -p $RSHOME; echo x > $(tq "$RSD/done")"
+    cmd+=" $(tq "$DIR/scripts/cockpit-board") -p $RSHOME ${RS_ARGS--c rs-client}; echo x > $(tq "$RSD/done")"
     "$TMUX_REAL" -L "$RS" new-window -d -t t: "$cmd"
     until_file "$RSD/done" 'x'
     sed -n '3,$p' "$RSD/bargv"
@@ -31828,6 +31840,13 @@ is "claude --resume <id> runs in the folder its session started in" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 is "in a new pane beside it, the agent's pane kept" "2 $R" \
    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -x -- "$R")"
+# #2567: with no -c and no pin the board knows no client, so resume splits nothing, runs no
+# claude, and comes back with need_client's note.
+R=$(rs_agent "$SID")
+rs_noc=$(RS_ARGS='' rs_run "resume $R" "$SID")
+is "#2567: with no client resume splits nothing and comes back with the note" \
+    "1||✕ cockpit: no resume: the board was opened with no client; open it again" \
+    "$(rs_panes "$R")|$(cat "$RSD/ran" 2>/dev/null)|$rs_noc"
 
 # #1737: a resumed claude that fails keeps its pane, dead, with its words and one cockpit line at
 # the bottom, until a key closes it. One that exits 0 closes it, as /exit does, and one killed by
@@ -33427,6 +33446,16 @@ tpw="cockpit: @cockpit_popup_width is 5%5 and @cockpit_popup_height is %, not N 
 tpw+=" popup keeps its own size"
 is "#2551: both options refused are said in one line, as a second would replace the first" \
     "-w 140 -h 14|$tpw|-c /dev/pts/9 -l $tpw" "$(tpshape '7|3||5%5|%|')"
+# #2565: tmux 3.8 opens no popup under 3 cells, and says nothing and exits 0 (popup.c:585), so tm
+# says it before it asks, and calls no display-popup.
+for tpc in "width;2;7|3||2||;2 by 14" "height;2;7|3|||2|;140 by 2"; do
+    IFS=';' read -r tpo tpv tpa tps <<< "$tpc"
+    tpw="cockpit: tmux opens no popup under 3 cells, and this one would be $tps, so raise"
+    tpw+=" @cockpit_popup_width or @cockpit_popup_height"
+    is "#2565: a $tpo of $tpv is said, and no popup is asked for" "|$tpw|-c /dev/pts/9 -l $tpw" \
+        "$(tpshape "$tpa")"
+done
+is "#2565: a width of 3 opens a popup 3 wide" "-w 3 -h 14||" "$(tpshape '7|3||3||')"
 # tm hands its four values to tmux with -e, outside the command, so no shell reads them, and the
 # command is shq'd words only (#1467).
 tpenv="-e TM_POPUP=1 -e TM_SID=\$3 -e TM_CLIENT=/dev/pts/9 -e TM_PANE=%7"
@@ -34238,14 +34267,27 @@ until_out '?*' "$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name}'
 PTA=$("$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name}')
 pt_open B; PTPB=$!
 until_out "*"$'\n'"*" "$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name}'
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'echo "jump %s" > "$COCKPIT_ACTION"\n' "$PTZ" > "$PTD/jump"; chmod +x "$PTD/jump"
+# The stub board jumps once, then quits; it records each run's words and the note it was handed.
+cat > "$PTD/jump" <<PTJ
+#!/bin/sh
+[ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+printf '%s\n' "\$*" >> "$PTD/jargv"
+[ -z "\${5:-}" ] || cat "\$5" >> "$PTD/jargv"
+[ -e "$PTD/jonce" ] && exit 0
+: > "$PTD/jonce"
+echo "jump $PTZ" > "\$COCKPIT_ACTION"
+PTJ
+chmod +x "$PTD/jump"
 "$TMUX_REAL" -L "$PTS" set -pu -t "$PTP" @cockpit_board_client >/dev/null 2>&1
 env TMUX="$SOCKDIR/$PTS,0,0" COCKPIT_LOG="$PTD/log" COCKPIT_TUI_BIN="$PTD/jump" \
     timeout 30 "$DIR/scripts/cockpit-board" -p "$PTP" </dev/null >/dev/null 2>&1
-is "with no pin and no -c the board's jump is a bare switch-client: B moves" "A=a B=z " \
+# #2567: with no pin and no -c the board knows no client, so its jump moves none, where a bare
+# switch-client moved B, the last active, before. The board comes back with need_client's note.
+is "with no pin and no -c the board's jump moves no client, and says so" \
+   "A=a B=a |✕ cockpit: no jump: the board was opened with no client; open it again" \
    "$("$TMUX_REAL" -L "$PTS" list-clients -F '#{client_name} #{client_session}' 2>/dev/null \
-      | awk -v a="$PTA" '{ print ($1 == a ? "A" : "B") "=" $2 }' | sort | tr '\n' ' ')"
+      | awk -v a="$PTA" '{ print ($1 == a ? "A" : "B") "=" $2 }' | sort | tr '\n' ' ')|$(sed -n 3p \
+      "$PTD/jargv" 2>/dev/null)"
 "$TMUX_REAL" -L "$PTS" kill-server >/dev/null 2>&1
 wait "$PTPA" "$PTPB" 2>/dev/null
 unset -f pt_get pt_set pt_take pt_run pt_open
@@ -40233,7 +40275,7 @@ ac_o() {                      # ac_o <folder>: one o on snooze; note, which, don
     ac new-window -d -t t: -c "$1" "PATH=$(tq "$1/stub"):\$PATH; export PATH; \
 command -v claude > $(tq "$1/which"); env AC_ROW=$(tq "$1") COCKPIT_TUI_BIN=$(tq "$ACD/bin") \
 HOME=$(tq "$1/home") XDG_STATE_HOME=$(tq "$1/state") COCKPIT_LOG=$(tq "$1/tui.log") \
-$(tq "$DIR/scripts/cockpit-board") -p $ACH; \
+$(tq "$DIR/scripts/cockpit-board") -p $ACH -c ac-client; \
 echo x > $(tq "$1/done")"
     until_file "$1/done" 'x'
 }
