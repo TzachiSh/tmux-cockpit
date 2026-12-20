@@ -18,7 +18,7 @@
 //!   [`Note`]; nothing is printed and nothing panics.
 use super::capture::{self, Ran};
 use super::redact::redact_clean;
-use crate::data::gitsafe::{self, Head, is_sha};
+use crate::data::gitsafe::{self, Head, OnBranch, is_sha};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -114,6 +114,11 @@ pub enum Note {
     GhFailed,
     /// A detached HEAD: no branch to ask CI about.
     NoBranch,
+    /// The branch read ran past the git budget: the CI call is skipped, never asked about a
+    /// detached HEAD (#2605).
+    BranchTimedOut,
+    /// The branch read failed: as [`Note::BranchTimedOut`] (#2605).
+    BranchFailed,
     /// HEAD is `n` commits behind the last-seen sha `from` (its first 12 hex
     /// digits), which a ref still holds: a checkout back, no rewrite (#2267).
     MovedBack {
@@ -149,6 +154,8 @@ impl std::fmt::Display for Note {
             Note::GhUnreadable => gh(f, "gh printed something unreadable"),
             Note::GhFailed => gh(f, "gh failed"),
             Note::NoBranch => f.write_str("GitHub: HEAD is detached, CI left out"),
+            Note::BranchTimedOut => f.write_str("git: took too long, CI left out"),
+            Note::BranchFailed => f.write_str("git: failed, CI left out"),
             Note::MovedBack { n, from } => {
                 let s = if *n == 1 { "" } else { "s" };
                 write!(f, "HEAD moved back {n} commit{s} from {from}")
@@ -493,7 +500,7 @@ impl Collector {
         };
         let key = repo_key(&top);
         c.seen = self.store.as_deref().and_then(|s| read_seen(s, &key));
-        let branch = capture::spawn_git(&top, &[], &["symbolic-ref", "-q", "--short", "HEAD"]);
+        let branch = capture::spawn_git(&top, &[], &gitsafe::BRANCH);
         let url = capture::spawn_git(&top, &[], &["config", "--get", "remote.origin.url"]);
         // HEAD by the one reading of it (#2277), inside the same budget
         let head = gitsafe::head(|a| match capture::wait(capture::spawn_git(&top, &[], a), end) {
@@ -517,8 +524,9 @@ impl Collector {
             c.notes.push(Note::NoGithubRemote);
             return c;
         };
-        let branch = branch.ok().map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
-        let f = self.github(&key, &repo, branch.as_deref(), c.seen.as_ref().map(|s| s.at));
+        let branch = ci_branch(branch);
+        let br = branch.as_ref().map(|b| b.as_deref()).map_err(Clone::clone);
+        let f = self.github(&key, &repo, br, c.seen.as_ref().map(|s| s.at));
         c.items.extend(f.items);
         c.more.extend(f.more);
         c.hidden += f.hidden;
@@ -528,7 +536,7 @@ impl Collector {
 
     /// The GitHub part: the one kept from under [`REFRESH_SECS`] ago when its
     /// `since` matches, else a refresh if the floor and the search limit allow.
-    fn github(&mut self, key: &str, repo: &str, br: Option<&str>, since: Option<u64>) -> Fetched {
+    fn github(&mut self, key: &str, repo: &str, br: Result<Option<&str>, Note>, since: Option<u64>) -> Fetched {
         let now = (self.clock)();
         let mut f = Fetched {
             at: now,
@@ -762,9 +770,26 @@ fn touched(out: &str) -> (Vec<String>, usize) {
     (all.into_iter().map(|(t, _)| t).collect(), hidden)
 }
 
+/// The branch the CI call asks about, by gitsafe's one reading of [`gitsafe::BRANCH`]: `None`
+/// on a detached HEAD, and the note saying why when the read failed or ran past the budget
+/// (#2605). [`Ran`] keeps no stderr, so a failure is its exit code alone.
+fn ci_branch(r: Ran) -> Result<Option<String>, Note> {
+    let said = match r {
+        Ran::Ok(s) => Ok(s),
+        Ran::Failed(code) => Err((code, String::new())),
+        Ran::TimedOut => return Err(Note::BranchTimedOut),
+    };
+    match gitsafe::branch_said(said) {
+        Ok(OnBranch::Named(b)) => Ok(Some(b)),
+        Ok(OnBranch::Detached) => Ok(None),
+        // the top was read just before: a repo gone since is a read that failed
+        Ok(OnBranch::NoRepo) | Err(_) => Err(Note::BranchFailed),
+    }
+}
+
 /// The three gh calls, started at once under one deadline; the first failure
-/// in order is the one note.
-fn refresh(gh: &Gh, f: &mut Fetched, repo: &str, branch: Option<&str>, since: Option<u64>) {
+/// in order is the one note. `branch` is [`ci_branch`]'s answer.
+fn refresh(gh: &Gh, f: &mut Fetched, repo: &str, branch: Result<Option<&str>, Note>, since: Option<u64>) {
     let query = match since {
         Some(t) => format!("updated:>={} sort:updated-desc", utc(t)),
         None => "sort:updated-desc".to_string(),
@@ -778,7 +803,7 @@ fn refresh(gh: &Gh, f: &mut Fetched, repo: &str, branch: Option<&str>, since: Op
     let (prs, issues) = (list("pr"), list("issue"));
     let fields = "databaseId,workflowName,status,conclusion";
     let run_args = |b| ["run", "list", "--branch", b, "--limit", "1", "--json", fields];
-    let run = branch.map(|b| gh.spawn(&run_args(b), repo));
+    let run = branch.clone().ok().flatten().map(|b| gh.spawn(&run_args(b), repo));
     let end = Instant::now() + gh.budget;
     let mut notes = vec![];
     let mut read = |g| match outcome(g, end) {
@@ -790,9 +815,11 @@ fn refresh(gh: &Gh, f: &mut Fetched, repo: &str, branch: Option<&str>, since: Op
     };
     let (prs, issues) = (read(prs), read(issues));
     let run = run.and_then(&mut read);
-    if branch.is_none() {
-        // in the run's place, so a failed list call still comes first
-        notes.push(Note::NoBranch);
+    // in the run's place, so a failed list call still comes first
+    match branch {
+        Ok(Some(_)) => {}
+        Ok(None) => notes.push(Note::NoBranch),
+        Err(n) => notes.push(n),
     }
     let mut c = Changes::default();
     numbered(&mut c, Kind::Pr, prs);
