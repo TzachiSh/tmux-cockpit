@@ -421,6 +421,7 @@ fn footer_at(note: &str, w: u16) -> String {
         cause: None,
         list: None,
         confirm: None,
+        poll_err: "",
     };
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 8)).unwrap();
     t.draw(|f| cockpit_tui::board::render(f, f.area(), &v)).unwrap();
