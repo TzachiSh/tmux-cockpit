@@ -138,24 +138,35 @@ number in the verdict:
 Fix the problem a user has now, not one you can only imagine. Every
 finding, in a review, an issue or a PR, states three things:
 
-1. Scenario: the steps by which a user in normal use reaches it.
+1. Scenario: the steps by which a user reaches it. Each step is one
+   that users really take or really have: a key, a click, a crash, two
+   devices on one session, a slow or network drive, a setting that git,
+   Claude Code or tmux documents (core.splitIndex, sparse-index,
+   apiKeyHelper, a profile), or a tmux, git or Claude Code release the
+   project will run on. A scenario made of such steps counts even if no
+   one has seen it yet.
 2. Harm: what that user loses.
 3. Severity:
-   - Critical: it harms the user's repo, account or money, or leaves
-     an agent's state wrong or stuck.
-   - Major: normal use reaches it and it costs time or trust: a hang,
-     a wrong message, a key that does nothing.
-   - Not relevant: no normal use reaches it, or nothing is lost.
+   - Critical: a write into the user's repo or .git that they did not
+     ask for, a pane run or billed on an account other than the one
+     shown, or an agent's state left wrong or stuck.
+   - Major: it costs time or trust: a hang, a wrong or missing message,
+     a key that does nothing.
+   - Not relevant: one step of the scenario is not one users really
+     take, or nothing is lost.
 
 Only Critical and Major become an issue or a fix, and a fix goes where
 the bad value starts. A Not relevant case is one line under "Not
 reached" in the PR body, with its scenario question, and nothing more.
 
-Before you keep a finding, try to refute its scenario. If you cannot
-write the steps, it is Not relevant. Usually Not relevant: a script
-run by hand, an option set by hand, an invalid value the user typed,
-two mistakes at once, an odd file name, a clock before 1970, or a
-fault-injection walk never seen in a real run.
+Before you keep a finding, try to refute each step of its scenario.
+Drop it when one step is not one users really take. Usually Not
+relevant: a cockpit script run by hand, a cockpit option or tmux
+option of cockpit's own written by hand, an invalid value the user
+typed, two mistakes at once, an odd file or folder name, a clock
+before 1970, a non-ASCII digit, a trigger that only a test stub or a
+fault-injection walk makes, or a window closed mid-step that the user
+just does again.
 
 Checks 3 and 4 hold for every line a PR adds. They are no reason for
 a PR that reworks older code for a Not relevant case.
