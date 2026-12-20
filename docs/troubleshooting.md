@@ -147,8 +147,7 @@ unbind unsets `@cockpit_job` last. These stay as they are:
   pick moves that older window. A fix would need a client in its test, and the cut is rare.
 - The `NO_COLOR` block in `cockpit.tmux`, at load: a cut leaves the later slots in colour until
   the next load.
-- In `cockpit.tmux`, the keys, the prompts and the load hint: `prefix b`'s
-  `@cockpit_branch_client`, the board key's `@cockpit_board_client`, the move menu, the full
+- In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
   `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or shows
   the hint once more.
@@ -156,8 +155,8 @@ unbind unsets `@cockpit_job` last. These stay as they are:
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
   roles again without the client's theme, so that board draws dark.
-- `take_pane_opt` in `scripts/lib/pane.sh` and `panes_named` in `tui/src/data.rs` read with
-  `-q`, so a cut name reads as empty for that one call.
+- `panes_named` in `tui/src/data.rs` reads with `-q`, so a cut name reads as empty for that
+  one call.
 
 ## Full screen
 
