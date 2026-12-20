@@ -26773,12 +26773,12 @@ echo "== accounts switch hands a pane with the account mod to the mod (#1817) ==
 # 2's token file is a fake, as the switch checks only its metadata, by accounts kept's rule, which
 # the mod asks too (#2334). A pick whose token file is missing, empty or not mode 600 restarts and
 # says why in the mod's words.
-# The pane's claude is a stand-in the kernel names claude: SUITE_PANE's command through a link
-# named claude, whose name a process takes from the path it was started by, so the switch finds it
-# in the pane's tree as it finds a real one (#2290). A loaded mark names it by its pid and start
-# time, field 22 of its stat. A claude that crashed fires no SessionEnd, so its mark stays: a new
-# claude in the pane, whose SessionStart names it, restarts on a switch, where it was once billed
-# through a mod it does not have (#2290).
+# The pane's claude is a stand-in the kernel names claude: python3 through a link named claude, as
+# in the layout rows of #2169, since a process's comm is the name of the path it was started by.
+# The switch finds it in the pane's tree as it finds a real one (#2290). A loaded mark names it by
+# its pid and start time, field 22 of its stat. A claude that crashed fires no SessionEnd, so its
+# mark stays: a new claude in the pane, whose SessionStart names it, restarts on a switch, where it
+# was once billed through a mod it does not have (#2290).
 if need_tmux "accounts switch through the account mod"; then :; else
 AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
 amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
@@ -26787,13 +26787,12 @@ mkdir -p "$amsh/.claude" "$amsh/.claude-2" "$amsh/.claude-3"
 amstok="$amsd/cfg/tmux-cockpit/tokens/2"
 (umask 077; mkdir -p "${amstok%/*}" && printf 'sk-ant-oat01-fake\n' > "$amstok")
 mkdir -p "$amsd/bin"
-case $SUITE_PANE in *" tail "*) amsx=tail ;; *) amsx=sleep ;; esac
-ln -s "$(command -v "$amsx")" "$amsd/bin/claude"
-AMSPANE=${SUITE_PANE/claude $amsx/claude \"\$AMSCL\"}
+ln -s "$(command -v python3)" "$amsd/bin/claude"
+AMSPANE="exec -a claude $(tq "$amsd/bin/claude") -c 'import time; time.sleep(14400)'"
 printf '%s\n' '#!/bin/sh' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
     'exec tail --pid="$AMSPID" -f "$SUITE_IDLE"' > "$amsd/zzclaude"
 chmod +x "$amsd/zzclaude"
-AMSCL="$amsd/bin/claude" SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$AMS" -f /dev/null -- -d -s t \
+SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$AMS" -f /dev/null -- -d -s t \
     -x 120 -y 30 -c "$amsd" "$AMSPANE"
 amsp=$("$TMUX_REAL" -L "$AMS" display -p -t t: '#{pane_id}' 2>/dev/null)
 "$TMUX_REAL" -L "$AMS" set -g @cockpit_statusbar off \; \
