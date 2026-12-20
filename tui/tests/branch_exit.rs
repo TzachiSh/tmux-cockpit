@@ -139,6 +139,25 @@ fn valid_name_says_a_check_that_did_not_exit() {
     assert_eq!(got, Err("git was killed by signal 9".to_string()));
 }
 
+/// #2582: a name check that dies with another line than git's bad-name one is said, not read as
+/// an invalid name.
+#[test]
+fn valid_name_says_a_failure_that_is_not_a_bad_name() {
+    let held = fake::env_lock();
+    let s = Stand::new("refail", "check-ref-format", "echo 'fatal: unable to read config' >&2; exit 128");
+    let got = s.with(&held, |d| branches::valid_name(d, "fresh"));
+    assert_eq!(got, Err("fatal: unable to read config".to_string()));
+}
+
+/// #2582: a worktree list -z that did not exit is said, not taken for an old git's refusal.
+#[test]
+fn worktree_paths_says_a_z_list_that_did_not_exit() {
+    let held = fake::env_lock();
+    let s = Stand::new("zkilled", "-z", "kill -KILL $$");
+    let got = s.with(&held, branches::worktree_paths);
+    assert_eq!(got, Err("git was killed by signal 9".to_string()));
+}
+
 /// #2582: symbolic-ref's quiet exit 1 is a detached HEAD, "" as before.
 #[test]
 fn current_reads_exit_1_as_detached() {
