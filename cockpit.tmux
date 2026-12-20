@@ -209,11 +209,12 @@ give_back() {                 # <key> -> 1 when tmux's own binding could not be 
 # It prints a note's tab, \037 and newline raw, so no separator cuts a note from what
 # follows it: a user's note that began with cockpit's and a \037 was read as cockpit's,
 # and the key given back (#1135). The key goes in escaped: a bare ; ended list-keys, which
-# then listed the whole table (#1151).
+# then listed the whole table (#1151). -N, as cockpit_noted_key's: a load that outlives its
+# server starts none here (#2615).
 owned() {                     # <name> <key> -> 0 ours, 1 the user's
     local f
     f="#{?#{==:#{key_note},$(cockpit_key_note "$1")},noted,}"
-    [ "$(tmux list-keys -T prefix -F "$f" "$(cockpit_key_arg "$2")" 2>/dev/null)" = noted ]
+    [ "$(tmux -N list-keys -T prefix -F "$f" "$(cockpit_key_arg "$2")" 2>/dev/null)" = noted ]
 }
 
 # Lowercase keys: a Shift-letter chord dies under Caps Lock or a non-Latin layout.
