@@ -15663,6 +15663,43 @@ is "no intent-to-add entry leaked into the real index" "" \
 unset -f ri_stamp
 rm -rf "$RI"
 
+echo "== tree_diff and approve write no shared index into a split-index repo (#2439) =="
+# Every git on scratch_index's index copy runs through git.sh's copy_git, with
+# core.splitIndex=false: with core.splitIndex=true in the repo's config, git split the copy and
+# wrote its shared part, a new sharedindex.<sha>, into the repo's .git. gitsafe.rs's command()
+# does the same for the board's count (#2388). An index split already keeps its own shared
+# index: one new entry in a one-file index is past splitIndex.maxPercentChange, so a split add
+# would write a new one there too.
+tsi_repo() {                  # [split]: one commit, then core.splitIndex=true, f.txt edited, u new
+    local r; r=$(mktmpd)
+    (export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+     cd "$r" && git init -q -b main && printf 'a\n' > f.txt && git add f.txt &&
+         git commit -q -m one && git config core.splitIndex true || exit 1
+     [ "${1-}" != split ] || git update-index --split-index || exit 1
+     printf 'b\n' >> f.txt && printf 'u\n' > u) > /dev/null 2>&1
+    printf '%s' "$r"
+}
+tsi_shared() { (cd "$1/.git" && ls -d sharedindex.* 2> /dev/null | paste -sd' '); }
+tsi_approve() {               # <dir>: approve's status, then the reviewed tree's files
+    printf '%s|' "$(bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; approve "$2"; echo "$?"' \
+        _ "$DIR/scripts/lib" "$1" 2> /dev/null)"
+    git -C "$1" ls-tree -r --name-only refs/cockpit/reviewed/main 2> /dev/null | paste -sd' '
+}
+TSI1=$(tsi_repo)
+is "#2439: tree_diff in a split-index repo diffs the edit and the new file" "1	0	f.txt|1	0	u" \
+   "$(tdiff "$TSI1" --numstat | paste -sd'|')"
+is "#2439: and writes no shared index into .git" "" "$(tsi_shared "$TSI1")"
+is "#2439: approve in a split-index repo records both files" "0|f.txt u" "$(tsi_approve "$TSI1")"
+is "#2439: and writes no shared index into .git either" "" "$(tsi_shared "$TSI1")"
+TSI2=$(tsi_repo split); tsi_was=$(tsi_shared "$TSI2")
+is "#2439: an index split already has its one shared index" "1" "$(printf '%s' "$tsi_was" | wc -w)"
+tdiff "$TSI2" --numstat > /dev/null 2>&1
+is "#2439: tree_diff on it leaves the shared index files as they were" "$tsi_was" "$(tsi_shared "$TSI2")"
+is "#2439: approve on it records both files" "0|f.txt u" "$(tsi_approve "$TSI2")"
+is "#2439: and leaves the shared index files as they were" "$tsi_was" "$(tsi_shared "$TSI2")"
+rm -rf "$TSI1" "$TSI2"
+unset -f tsi_repo tsi_shared tsi_approve; unset TSI1 TSI2 tsi_was
+
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)
 (
