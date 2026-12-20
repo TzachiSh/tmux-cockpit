@@ -103,8 +103,14 @@ with the code quoted or described. Drop anything you cannot point to.
 Before keeping a finding, ask whether the author could refute it by
 showing a line you did not read; if so, read that line first.
 
-- BLOCKER: wrong behaviour, a broken AGENTS.md rule, a red or missing
-  gate, or compatibility code left behind.
+Each finding about behaviour carries its scenario, harm and severity.
+Try to refute the scenario before you keep it. Drop a finding whose
+steps you cannot write.
+
+- BLOCKER: a Critical or Major finding, as AGENTS.md "Solve what a
+  user hits now" defines them, in the lines this PR adds, a broken
+  AGENTS.md rule, a red or missing gate, or compatibility code left
+  behind.
 - MAJOR: likely wrong, or a gap a later change will trip on.
 - MINOR: correct but unclear, misleading text, a small missing case.
 - NIT: wording or layout. Never more than three.
@@ -133,7 +139,8 @@ for a PR that changes no behaviour.
 <runs, mutants, freeze scope, live tmux, and why>
 
 ## Belongs elsewhere
-<older problems with file:line, outside this verdict>
+<older problems with file:line, outside this verdict: Critical or
+Major only, each with its scenario>
 ```
 
 ## Posting

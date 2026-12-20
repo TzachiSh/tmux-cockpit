@@ -132,3 +132,30 @@ number in the verdict:
    rename.
 7. **Small.** The reviewer can read the whole diff in one sitting. If not, it
    is split before review.
+
+## Solve what a user hits now, not what might happen
+
+Fix the problem a user has now, not one you can only imagine. Every
+finding, in a review, an issue or a PR, states three things:
+
+1. Scenario: the steps by which a user in normal use reaches it.
+2. Harm: what that user loses.
+3. Severity:
+   - Critical: it harms the user's repo, account or money, or leaves
+     an agent's state wrong or stuck.
+   - Major: normal use reaches it and it costs time or trust: a hang,
+     a wrong message, a key that does nothing.
+   - Not relevant: no normal use reaches it, or nothing is lost.
+
+Only Critical and Major become an issue or a fix, and a fix goes where
+the bad value starts. A Not relevant case is one line under "Not
+reached" in the PR body, with its scenario question, and nothing more.
+
+Before you keep a finding, try to refute its scenario. If you cannot
+write the steps, it is Not relevant. Usually Not relevant: a script
+run by hand, an option set by hand, an invalid value the user typed,
+two mistakes at once, an odd file name, a clock before 1970, or a
+fault-injection walk never seen in a real run.
+
+Checks 3 and 4 hold for every line a PR adds. They are no reason for
+a PR that reworks older code for a Not relevant case.
