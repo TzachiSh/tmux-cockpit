@@ -434,12 +434,13 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
     let listed = crate::data::accounts::read()?.accounts;
     let (dir, set) = account_run(&listed, name)?;
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
+    let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
     let (win, cwd) = pane_at(pane)?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("no window opened for {name}: {why}"));
     }
-    let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path())?;
+    let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
     launch(name, dir, set.is_some(), &args, &stderr_note).ok_or_else(|| format!("tmux opened no window for {name}"))
 }
 
@@ -591,11 +592,12 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
     };
     let (dir, set) = account_run(&listed, &next)?;
     accounts::api_key_helper(managed, dir).map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
+    let none = profiles_none().map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("{pane} was not restarted under {next}: {why}"));
     }
-    let mut args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path())?;
+    let mut args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
     args.extend(crate::data::forget_claude(pane));
     launch(&next, dir, set.is_some(), &args, note).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))?;
     Ok(Moved {
@@ -888,7 +890,7 @@ fn accounts_add(pane: &str) -> Result<(), String> {
 /// that cannot start.
 pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &str, board: &str) -> Result<Vec<String>, String> {
     use crate::msg::sh_quote;
-    crate::data::accounts::run_under(Some(dir), claude)?;
+    crate::data::accounts::run_under(Some(dir), claude, None)?;
     let run = format!("exec {board} accounts login {} {}", sh_quote(dir), sh_quote(mark));
     let name = format!("add account {n}");
     let at = crate::branch::fesc(home);
@@ -998,7 +1000,9 @@ fn accounts_login(dir: &str, mark: Option<&str>, managed: &Path) -> i32 {
 /// cleared. How it ended, or Err, `what` naming it, when it cannot start.
 fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitStatus, String> {
     use std::sync::atomic::Ordering::SeqCst;
-    let run = crate::data::accounts::run_under(Some(dir), &crate::panel::request::claude_path())?;
+    // #2612: the login's sign-in may be kept as an Anthropic profile, so it reads and writes the
+    // user's own profile folder
+    let run = crate::data::accounts::run_under(Some(dir), &crate::panel::request::claude_path(), None)?;
     let mut child = std::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(format!("exec {run} {verb}"))
@@ -1060,11 +1064,9 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
         return true;
     };
     let d = std::path::Path::new(dir);
-    let var = |k: &str| std::env::var(k).ok();
     // #2541: a state folder, and in it the empty folder the check reads profiles from, or the
     // reason there is none, which is the check's no answer
-    let status = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())
-        .and_then(|root| accounts::no_profile_dir(&root))
+    let status = profiles_none()
         .and_then(|none| accounts::api_key_helper(managed, d).map(|()| none))
         .map(|none| accounts::auth_status(Some(d), &crate::panel::request::claude_path(), &none));
     let stopped = || CTRL_C_AFTER_LOGIN.load(std::sync::atomic::Ordering::SeqCst);
@@ -1410,21 +1412,30 @@ fn install_hooks(dir: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// #2541, #2612: the empty folder the login checks and the starts read Anthropic profiles from,
+/// under the state folder this process's `XDG_STATE_HOME` and `HOME` name
+/// ([`no_profile`](crate::data::accounts::no_profile)), or why there is none.
+fn profiles_none() -> Result<std::path::PathBuf, String> {
+    let var = |k: &str| std::env::var(k).ok();
+    crate::data::accounts::no_profile(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())
+}
+
 /// #1724, #1725: the line a pane runs for account `name`: `claude` under `dir`, or Claude Code's
-/// default for `None` ([`run_under`](crate::data::accounts::run_under)), after the pane enters
+/// default for `None` ([`run_under`](crate::data::accounts::run_under)), with Anthropic profiles
+/// read from the empty folder `none` (#2612), after the pane enters
 /// `path` itself ([`in_folder`](crate::resume::in_folder), #1796). When it can't, the pane
 /// closes, and its message names the account and the folder: the pane cannot tell a folder that is
 /// gone from one it can't enter, so it says both.
-fn start_line(name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<String, String> {
-    let run = crate::data::accounts::run_under(dir, claude)?;
+fn start_line(name: &str, path: &str, dir: Option<&str>, claude: &str, none: &Path) -> Result<String, String> {
+    let run = crate::data::accounts::run_under(dir, claude, Some(none))?;
     let why = format!("cockpit: claude for {name} did not start: {path} is gone or can't be entered");
     Ok(crate::resume::in_folder(path, &why, &run))
 }
 
 /// #1724: new-window's arguments for account `name`: after window `win`, in `path` (`#` doubled,
 /// as tmux reads `-c` as a format), running [`start_line`].
-pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
-    let run = start_line(name, path, dir, claude)?;
+pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: &str, none: &Path) -> Result<Vec<String>, String> {
+    let run = start_line(name, path, dir, claude, none)?;
     let at = crate::branch::fesc(path);
     Ok(["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
         .map(String::from)
@@ -1434,8 +1445,8 @@ pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: 
 /// #1725: respawn-pane's arguments that restart `pane` under account `name`: `-k` ends what the
 /// pane runs, and [`start_line`] runs in its place, in `path` (`#` doubled, as tmux reads `-c`
 /// as a format). The pane keeps its id.
-fn switch_args(pane: &str, name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
-    let run = start_line(name, path, dir, claude)?;
+fn switch_args(pane: &str, name: &str, path: &str, dir: Option<&str>, claude: &str, none: &Path) -> Result<Vec<String>, String> {
+    let run = start_line(name, path, dir, claude, none)?;
     let at = crate::branch::fesc(path);
     Ok(["respawn-pane", "-k", "-t", pane, "-c", at.as_str(), run.as_str()]
         .map(String::from)
@@ -1472,6 +1483,7 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 mod tests {
     use super::{Way, account_lines, add_args, end_of, start_args, switch_args, switch_way};
     use crate::data::accounts::STRIPPED;
+    use std::path::Path;
 
     const T: u64 = 1_793_700_000;
 
@@ -1619,17 +1631,18 @@ mod tests {
 
     #[test]
     fn a_window_for_an_account_sets_its_dir_and_runs_claude_in_the_folder() {
-        let args = start_args("@3", "2", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude").unwrap();
+        let none = Path::new("/s/anthropic-none");
+        let args = start_args("@3", "2", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude", none).unwrap();
         let guard = r#"'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#;
         let run = format!(
             "exec /bin/sh -c {guard} sh '/w/a b'\\''s #x' {} env {STRIPPED} {}",
             r"'cockpit: claude for 2 did not start: /w/a b'\''s ##x is gone or can'\''t be entered'",
-            r"'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"
+            r"'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none' '/o p/claude'"
         );
         assert_eq!(args, ["new-window", "-a", "-t", "@3", "-c", "/w/a b's ##x", run.as_str()]);
-        let default = start_args("@3", "main", "/w", None, "claude").unwrap();
+        let default = start_args("@3", "main", "/w", None, "claude", none).unwrap();
         let unset = format!(
-            r"'cockpit: claude for main did not start: /w is gone or can'\''t be entered' env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'"
+            r"'cockpit: claude for main did not start: /w is gone or can'\''t be entered' env {STRIPPED} -u CLAUDE_CONFIG_DIR 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none' 'claude'"
         );
         assert_eq!(
             default[6],
@@ -1642,11 +1655,12 @@ mod tests {
     /// an account's window runs.
     #[test]
     fn a_switch_respawns_the_pane_with_the_accounts_line() {
-        let args = switch_args("%5", "3", "/w/a b's #x", Some("/h/.claude-3"), "/o p/claude").unwrap();
-        let start = start_args("@3", "3", "/w/a b's #x", Some("/h/.claude-3"), "/o p/claude").unwrap();
+        let none = Path::new("/s/anthropic-none");
+        let args = switch_args("%5", "3", "/w/a b's #x", Some("/h/.claude-3"), "/o p/claude", none).unwrap();
+        let start = start_args("@3", "3", "/w/a b's #x", Some("/h/.claude-3"), "/o p/claude", none).unwrap();
         assert_eq!(args[..6], ["respawn-pane", "-k", "-t", "%5", "-c", "/w/a b's ##x"]);
         assert_eq!(args[6], start[6], "the same line as the account's window");
-        let eq = switch_args("%5", "3", "/w", None, "/o=p/claude");
+        let eq = switch_args("%5", "3", "/w", None, "/o=p/claude", none);
         assert!(eq.is_err_and(|e| e.contains("holds =")), "run_under's refusal");
     }
 

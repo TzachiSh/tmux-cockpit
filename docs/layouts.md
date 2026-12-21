@@ -879,13 +879,16 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   to tmux's words.
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
-  rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or
-  `env -u <name>... -u CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for an empty one, each
-  `<name>` a login variable `env` removes (#1958), `<claude>` being
-  `COCKPIT_CLAUDE` when set, else `claude`. A `COCKPIT_CLAUDE` that `run_under` refuses (one
-  that holds `=` or starts with `-`) fails each Claude pane. The save's `args` go before
-  `--resume`, each one quoted word, JSON and an empty one too. ssh: its saved argv, each quoted.
-  Either goes through `resume::in_folder` (#1796):
+  rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' 'ANTHROPIC_CONFIG_DIR=<none>'
+  '<claude>' --resume '<id>'`, or `env -u <name>... -u CLAUDE_CONFIG_DIR
+  'ANTHROPIC_CONFIG_DIR=<none>' '<claude>' --resume '<id>'` for an empty one, each `<name>` a
+  login variable `env` removes (#1958), `<none>` the state folder's empty
+  `tmux-cockpit/anthropic-none`, so no Anthropic profile answers for the account (#2612),
+  `<claude>` being `COCKPIT_CLAUDE` when set, else `claude`. A `COCKPIT_CLAUDE` that
+  `run_under` refuses (one that holds `=` or starts with `-`) fails each Claude pane, and so
+  does an `anthropic-none` that cannot be made, is not a private folder or holds anything. The
+  save's `args` go before `--resume`, each one quoted word, JSON and an empty one too. ssh: its
+  saved argv, each quoted. Either goes through `resume::in_folder` (#1796):
   `exec /bin/sh -c '<guard>' sh '<dir>' '' <words>`, the guard being
   `cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"`.
   `/bin/sh` enters the folder the pane starts in,
@@ -1039,20 +1042,22 @@ and the `o` key agree on which sessions run (#1719).
   with no pane, `resume command <id>` and `resume command <id> <folder>`, are usage (#1796,
   #1746).
 - **The account** (#1746): `command` reads `<pane>`'s `pane_id`, `@cockpit_session`,
-  `@cockpit_cfg_unseen` and `@cockpit_cfg` in one tmux read, so the account is that of the
-  session it checks, and resumes under the dir the hooks recorded, as a layout restore does
-  (`resume::account`, `resume::run_as`): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`,
-  or `-u CLAUDE_CONFIG_DIR` for an empty one, Claude Code's default, `~/.claude`. Each `<name>`
-  is one of the variables that log claude in from the environment (#1958). `<claude>` is
-  `COCKPIT_CLAUDE` when set, else `claude`, as `accounts start` and a restore run it. It does
-  not read `@panestate`, which the session's end clears. It refuses, exit 1 with one line on
-  stderr: a pane that no longer holds the id (`the pane no longer holds session <id>`), one
-  whose hooks did not see its dir (`account unknown`), a dir that is not there (`account gone:
-  <dir>`), an account whose `settings.json` or managed settings set `apiKeyHelper` (`<file> sets
-  apiKeyHelper, whose key outranks the account's sign-in`, or `cannot tell whether <file> sets
-  apiKeyHelper: <why>`, #2606), a claude program `env` cannot run, a pane that is gone
-  (`<pane> is gone`: `display-message` reads a gone pane's fields empty and does not fail), and
-  a tmux that gives no answer (`cannot read <pane>: <tmux's words>`).
+  `@cockpit_cfg_unseen` and `@cockpit_cfg` in one tmux read, so the account is that of the session
+  it checks, and resumes under the dir the hooks recorded, as a layout restore does
+  (`resume::account`, `resume::run_as`): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>'
+  'ANTHROPIC_CONFIG_DIR=<none>' '<claude>'`, or `-u CLAUDE_CONFIG_DIR` for an empty one, Claude
+  Code's default, `~/.claude`. Each `<name>` is one of the variables that log claude in from the
+  environment (#1958), and `<none>` the state folder's empty `tmux-cockpit/anthropic-none`
+  (#2612). `<claude>` is `COCKPIT_CLAUDE` when set, else `claude`, as `accounts start` and a
+  restore run it. It does not read `@panestate`, which the session's end clears. It refuses, exit
+  1 with one line on stderr: a pane that no longer holds the id (`the pane no longer holds session
+  <id>`), one whose hooks did not see its dir (`account unknown`), a dir that is not there
+  (`account gone: <dir>`), an account whose `settings.json` or managed settings set `apiKeyHelper`
+  (`<file> sets apiKeyHelper, whose key outranks the account's sign-in`, or `cannot tell whether
+  <file> sets apiKeyHelper: <why>`, #2606), an `anthropic-none` that cannot be made, is not a
+  private folder or holds anything (its reason, #2612), a claude program `env` cannot run, a pane
+  that is gone (`<pane> is gone`: `display-message` reads a gone pane's fields empty and does not
+  fail), and a tmux that gives no answer (`cannot read <pane>: <tmux's words>`).
 - Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), for a
   folder that is not absolute, and for a pane that is no pane id (`%N`).
 

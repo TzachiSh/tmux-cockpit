@@ -139,10 +139,11 @@ pub(crate) fn account(config: Option<&str>, home: Option<&str>, managed: &std::p
 }
 
 /// #1746: the words that run `claude` under the account whose recorded config dir is `config`,
-/// empty for Claude Code's default: [`run_under`](data::accounts::run_under), which says which
-/// claude programs it refuses. The one rule for the board's `o` and a layout restore (#1691).
-pub(crate) fn run_as(config: &str, claude: &str) -> Result<String, String> {
-    data::accounts::run_under(Some(config).filter(|c| !c.is_empty()), claude)
+/// empty for Claude Code's default, with Anthropic profiles read from the empty folder `none`
+/// (#2612): [`run_under`](data::accounts::run_under), which says which claude programs it
+/// refuses. The one rule for the board's `o` and a layout restore (#1691).
+pub(crate) fn run_as(config: &str, claude: &str, none: &std::path::Path) -> Result<String, String> {
+    data::accounts::run_under(Some(config).filter(|c| !c.is_empty()), claude, Some(none))
 }
 
 /// #1746: what `resume command` reads of the pane it resumes from, in one read, so the account is
@@ -158,16 +159,34 @@ fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
     let read = data::tmux_said(&["display-message", "-p", "-t", pane, ACCOUNT]).map_err(|said| format!("cannot read {pane}: {said}"))?;
     let home = std::env::var("HOME").ok();
     let managed = data::accounts::managed_root();
-    let words = pane_words(id, pane, &read, home.as_deref(), &managed, &crate::panel::request::claude_path())?;
+    let none = data::accounts::no_profile(std::env::var("XDG_STATE_HOME").ok().as_deref(), home.as_deref())?;
+    let words = pane_words(
+        id,
+        pane,
+        &read,
+        home.as_deref(),
+        &managed,
+        &crate::panel::request::claude_path(),
+        &none,
+    )?;
     let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
     Ok(in_folder(folder, &why, &words))
 }
 
 /// #1746: the words that resume session `id` off `read`, `pane`'s [`ACCOUNT`]: under the account
 /// its hooks recorded for the session, [`data::session_cfg`] (#2003), by [`account`] and
-/// [`run_as`], with `claude` the program and `managed` the managed settings' folder. `Err` when `pane` is gone, when it no longer holds
+/// [`run_as`], with `claude` the program, `managed` the managed settings' folder and `none` the
+/// empty profile folder. `Err` when `pane` is gone, when it no longer holds
 /// `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`] refuse.
-fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, managed: &std::path::Path, claude: &str) -> Result<String, String> {
+fn pane_words(
+    id: &str,
+    pane: &str,
+    read: &str,
+    home: Option<&str>,
+    managed: &std::path::Path,
+    claude: &str,
+    none: &std::path::Path,
+) -> Result<String, String> {
     let Some(rest) = data::pane_answer(pane, read) else {
         return Err(format!("{pane} is gone"));
     };
@@ -181,7 +200,7 @@ fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, managed: &st
         return Err(format!("the pane no longer holds session {id}"));
     }
     account(data::session_cfg(session, unseen, cfg), home, managed)?;
-    let run = run_as(cfg, claude)?;
+    let run = run_as(cfg, claude, none)?;
     command(id, &run, &[]).ok_or_else(|| format!("{id:?} is no session id"))
 }
 
@@ -298,9 +317,11 @@ mod tests {
             Err(format!("account gone: {}", s.at(".claude-9")))
         );
         assert_eq!(account(Some(""), None, m), Err("account gone: no HOME for the main account".into()));
-        let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2' 'claude'");
-        assert_eq!(run_as("/h/.claude-2", "claude"), Ok(set));
-        assert_eq!(run_as("", "claude"), Ok(format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'")));
+        let none = std::path::Path::new("/s/anthropic-none");
+        let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2' 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none' 'claude'");
+        assert_eq!(run_as("/h/.claude-2", "claude", none), Ok(set));
+        let unset = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none' 'claude'");
+        assert_eq!(run_as("", "claude", none), Ok(unset));
         std::fs::write(s.0.join(".claude-2/settings.json"), r#"{"apiKeyHelper":"x"}"#).unwrap();
         let why = format!(
             "{}/settings.json sets apiKeyHelper, whose key outranks the account's sign-in",
@@ -333,12 +354,13 @@ mod tests {
         let home = s.0.display().to_string();
         let read = |session: &str, unseen: &str, cfg: &str| format!("%5\u{1f}{session}\u{1f}{unseen}\u{1f}{cfg}\n");
         let m = s.0.join("managed");
-        let words = |r: &str, claude: &str| pane_words(ID, "%5", r, Some(&home), &m, claude);
+        let none = std::path::Path::new("/s/anthropic-none");
+        let words = |r: &str, claude: &str| pane_words(ID, "%5", r, Some(&home), &m, claude, none);
         let resume = format!("--resume '{ID}'");
-        let main = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude' {resume}");
+        let main = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none' 'claude' {resume}");
         assert_eq!(words(&read(ID, "", ""), "claude"), Ok(main));
         let two = s.at(".claude-2");
-        let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={two}' 'claude' {resume}");
+        let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={two}' 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none' 'claude' {resume}");
         assert_eq!(words(&read(ID, "", &two), "claude"), Ok(set));
         assert_eq!(words(&read(ID, "1", &two), "claude"), Err("account unknown".into()));
         assert_eq!(words(&read(ID, "1", ""), "claude"), Err("account unknown".into()));
@@ -355,7 +377,7 @@ mod tests {
         assert_eq!(words(&read(ID, "", ""), "/o=p/claude"), Err(bad.into()));
         // #2039: "x" is no session id, so session_cfg gives it no dir and its account is unknown
         assert_eq!(
-            pane_words("x", "%5", &read("x", "", ""), Some(&home), &m, "claude"),
+            pane_words("x", "%5", &read("x", "", ""), Some(&home), &m, "claude", none),
             Err("account unknown".into())
         );
     }
