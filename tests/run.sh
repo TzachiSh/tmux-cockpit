@@ -779,6 +779,32 @@ pid_kid() {                   # <pid> <parent> -> its start time, only while <pa
     s=${s##*) }; read -ra a <<<"$s"
     [ "${a[1]:-}" = "$2" ] && printf '%s' "${a[19]:-}"
 }
+# <file> <seconds> <comm...>: wait, at most <seconds>, until no pid listed in <file> (the first
+# word of each line) is a live process whose comm is one of <comm...>: gone, a zombie, or a number
+# another program now holds. Sends no signal. A stand-in started under a board or a --json read
+# ends by that reader's own teardown (its group kill past a wait, PR_SET_PDEATHSIG at its death)
+# or by its own end, and a kill after a comm check raced that teardown: kill found no such
+# process and printed so into the block's output (#2456). Prints the pids still there,
+# space-joined, and returns 1 then.
+pids_gone() {
+    local f=$1 secs=$2 i p c st left
+    shift 2
+    for i in $(seq 1 $((secs * 10))); do
+        left=
+        while IFS= read -r p; do
+            case $p in ''|*[!0-9]*) continue ;; esac
+            read -r c 2>/dev/null < "/proc/$p/comm" || continue
+            case " $* " in *" $c "*) ;; *) continue ;; esac
+            st=$(cat "/proc/$p/stat" 2>/dev/null) || continue
+            st=${st##*) }
+            [ "${st%% *}" = Z ] || left="$left${left:+ }$p"
+        done < <(cut -d' ' -f1 "$f" 2>/dev/null)
+        [ -z "$left" ] && return 0
+        [ "$i" -lt $((secs * 10)) ] && sleep 0.1
+    done
+    printf '%s' "$left"
+    return 1
+}
 # A pane's start, waited for on the pane's own process, never on #{pane_current_command}
 # (#1079). tmux names a pane from its foreground group's /proc cmdline. Where that read
 # fails or is empty, before the pane's process takes its tty and inside each exec, tmux
@@ -17046,9 +17072,14 @@ XT_RM=$(command -v rm)
 cat > "$XT/bin/stand" <<'STAND'
 #!/bin/sh
 n=${0##*/}
+# XT_SKIP: a file the first matching call makes, which then passes on: the poller's start and
+# its claim make the same option read (#2608)
 case "$n $*" in $XT_HOLD)
-    echo held > "$XT_MARK"
-    i=0; while [ ! -e "$XT_GO" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done ;;
+    if [ -n "${XT_SKIP:-}" ] && [ ! -e "$XT_SKIP" ]; then : > "$XT_SKIP"
+    else
+        echo held > "$XT_MARK"
+        i=0; while [ ! -e "$XT_GO" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    fi ;;
 esac
 case $n in
     rm) exec "$XT_RM" "$@" ;;
@@ -17057,6 +17088,9 @@ case $n in
             *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
             *pane_current_path*) printf '%%1\037\037%s\n' "$XT_W" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
+            # an option read gets a record, as tmux always prints some global option: an
+            # answer with none is the read's error (#2608)
+            *'show-options -g -F '*) printf 'status\037on\0371\n' ;;
         esac ;;
     rustc) echo 'rustc 99.0.0' ;;
     curl) exit 22 ;;
@@ -17298,13 +17332,15 @@ else
     # The poller held at its claim's read of the slot, after its handlers are set: a HUP or a TERM
     # to its pid alone ends it by that signal once release has run (#2219), which only its waiter
     # can read. Before #2219 its traps exited 129 and 143. The stand-in marks release's unset.
+    # Every option read is one show-options -g -F with no name (#2608), so the hold skips the
+    # first, the start's read of @cockpit_poll_err, and holds the second, the claim's.
     for xt_s in HUP TERM; do
         xt_n="the poller: a $xt_s to its pid alone during its claim ends it by that signal,"
         xt_n+=" after release"
         case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
         if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
-        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(xt_py "$xt_s" \
-            'tmux -u show-options -gq -F *@cockpit_poll_pid' poll)|$(cat "$XT/done" 2>/dev/null)"
+        else rm -f "$XT/done" "$XT/skip"; is "$xt_n" "held|$xt_w||unset" "$(XT_SKIP=$XT/skip \
+            xt_py "$xt_s" 'tmux -u show-options -g -F *' poll)|$(cat "$XT/done" 2>/dev/null)"
         fi
     done
     # A HUP while mktemp's answer is held inside own_tmpdir or own_tmpfile, before the script's
@@ -23049,6 +23085,37 @@ is "an unreachable tmux is exit 1 with empty stdout" "1 empty" \
 "$TMUX_REAL" -L "$TJ" kill-server >/dev/null 2>&1
 fi
 
+echo "== pids_gone: waits for a stand-in's sleep to go, and signals none (#2456) =="
+# The board blocks below wait with pids_gone for the sleeps their stand-ins started, where they
+# once read each pid's comm and killed it: the reader's own teardown could end the sleep in
+# between, and kill printed "No such process" into the block (#2456). One sleep ends by itself
+# mid-wait and its own exit status shows no signal reached it. One outlives the bound, and is
+# named; pid_sig then ends it, checked by its start time. One ends as a zombie no parent reaps.
+PGD=$(mktmpd)
+sleep 0.5 & pg_p=$!
+printf '%s\n' "$pg_p" > "$PGD/one"
+pg_out=$(pids_gone "$PGD/one" 5 sleep); pg_rc=$?
+wait "$pg_p"; pg_ex=$?
+is "#2456: pids_gone waits for a sleep that ends mid-wait, and sends it no signal" "0||0" \
+   "$pg_rc|$pg_out|$pg_ex"
+sleep 30 & pg_p=$!
+pg_s=$(pid_start "$pg_p")
+printf '%s\n' "$pg_p" > "$PGD/two"
+pg_out=$(pids_gone "$PGD/two" 1 sleep); pg_rc=$?
+is "#2456: past its bound pids_gone names the pid still there" "1|$pg_p" "$pg_rc|$pg_out"
+pid_sig TERM "$pg_p" "$pg_s" > /dev/null
+wait "$pg_p" 2> /dev/null
+# A sleep whose parent never waits for it: sh starts it, then execs a sleep 3 in its place, so
+# the ended sleep sits as a zombie until the sleep 3 ends. pids_gone counts it gone, and its
+# state shows it was a zombie, not a process reaped before the read.
+sh -c 'sleep 0.5 & printf "%s\n" "$!" > "$1"; exec sleep 3' sh "$PGD/zed" & pg_o=$!
+for _ in $(seq 1 "$POLLS"); do [ -s "$PGD/zed" ] && break; sleep 0.1; done
+pg_out=$(pids_gone "$PGD/zed" 2 sleep); pg_rc=$?
+read -r pg_z < "$PGD/zed"; pg_st=$(cat "/proc/$pg_z/stat" 2>/dev/null); pg_st=${pg_st##*) }
+is "#2456: pids_gone counts a zombie sleep as gone" "0||Z" "$pg_rc|$pg_out|${pg_st%% *}"
+wait "$pg_o"
+rm -rf "$PGD"; unset PGD pg_p pg_s pg_out pg_rc pg_ex pg_o pg_z pg_st
+
 echo "== cockpit-tui --json: one slow repo's git scan holds up no read (#2363) =="
 if need_tmux "cockpit-tui --json git wait"; then :; else
 # Two agent panes in two repos, and a git first on PATH that sleeps 4 s for b's alone: first for
@@ -23063,7 +23130,8 @@ for gw_r in a b; do
     git -C "$GWD/$gw_r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
         commit -q --allow-empty -m one
 done
-# The stand-in's sleep is its own pid, logged, so the row kills it rather than leave it behind.
+# The stand-in's sleep is its own pid, logged, so the row waits for it to go: the read's group
+# kill past its wait ends it, and nothing here signals it (#2456).
 gw_git=$(command -v git)
 cat > "$GWD/bin/git" <<GWEOF
 #!/bin/sh
@@ -23086,7 +23154,7 @@ for gw_p in "$GWA a" "$GWB b"; do
     "$TMUX_REAL" -L "$GW" set -p -t "${gw_p%% *}" @cockpit_dir "$GWD/${gw_p#* }" >/dev/null 2>&1
 done
 # <mode>: one read with the stand-in in that mode, all or counts. Sets gw_ms, gw_rows (id|diff|loc
-# per pane) and gw_ran: ran or none, then the pids of its sleeps a kill did not end.
+# per pane) and gw_ran: ran or none, then the pids of its sleeps still there after 3 s.
 gw_read() {
     printf '%s\n' "$1" > "$GWD/mode"
     rm -f "$GWD/slow.pids"
@@ -23098,11 +23166,7 @@ gw_read() {
         /^    "diff":/ { print id "|" $4 "|" loc }')
     gw_left=
     if [ -s "$GWD/slow.pids" ]; then
-        while IFS= read -r gw_pid; do kill "$gw_pid" 2>/dev/null; done < "$GWD/slow.pids"
-        sleep 0.2
-        while IFS= read -r gw_pid; do
-            ! kill -0 "$gw_pid" 2>/dev/null || gw_left="$gw_left $gw_pid"
-        done < "$GWD/slow.pids"
+        gw_left=$(pids_gone "$GWD/slow.pids" 3 sleep)
     fi
     gw_ran="$([ -s "$GWD/slow.pids" ] && echo ran || echo none)|$gw_left"
 }
@@ -23152,25 +23216,10 @@ is "#2364: it fails as for an unreachable server: exit 1, no output, the one lin
 is "#2364: tui.log names the command that timed out, and no more of its argv" "1|1" \
    "$(grep -c '^[0-9]* tmux did not answer list-panes in 2 s, killed$' "$XWD/tui.log" \
        2>/dev/null)|$(grep -c 'list-panes' "$XWD/tui.log" 2>/dev/null)"
-# Up to 1 s for the two to go: the sleep is reaped by whoever adopted it. A pid counts as left
-# only while its /proc comm is the stand-in's or sleep's and it is no zombie.
-xw_left=
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    xw_left=
-    while IFS=' ' read -r xw_pid xw_name; do
-        read -r xw_comm 2>/dev/null < "/proc/$xw_pid/comm" || continue
-        [ "$xw_comm" = "$xw_name" ] || continue
-        xw_st=$(cat "/proc/$xw_pid/stat" 2>/dev/null) || continue
-        xw_st=${xw_st##*) }
-        [ "${xw_st%% *}" = Z ] || xw_left="$xw_left $xw_pid"
-    done < <(paste -d' ' "$XWD/pids" <(printf 'tmux\nsleep\n') 2>/dev/null)
-    [ -z "$xw_left" ] && break
-    sleep 0.1
-done
-# only a pid whose comm reads sleep just before the kill is signalled
-for xw_pid in $xw_left; do
-    read -r xw_comm 2>/dev/null < "/proc/$xw_pid/comm" && [ "$xw_comm" = sleep ] && kill "$xw_pid"
-done
+# Up to 2 s for the two to go: the read's group kill takes the stand-in and its sleep, and the
+# sleep is reaped by whoever adopted it. A pid counts as left only while its /proc comm is the
+# stand-in's or sleep's and it is no zombie. Nothing here signals them (#2456).
+xw_left=$(pids_gone "$XWD/pids" 2 tmux sleep)
 is "#2364: the stand-in ran, and neither it nor its sleep is left" "2|" \
    "$(grep -c . "$XWD/pids" 2>/dev/null)|$xw_left"
 "$TMUX_REAL" -L "$XW" kill-server >/dev/null 2>&1
@@ -23185,8 +23234,9 @@ elif need_tmux "an exit mid-scan"; then :; else
 # (gitsafe's tree_stat makes it first, and adds only when the repo has an untracked file, so
 # the repo has one). Each exit then finds that scan in flight. Every run gets
 # a TMPDIR of its own, where the folder would be left. A run whose scan never reached the add
-# proves nothing: --json is tried up to 3 times for one that did. Only a pid whose comm reads
-# sleep, or cockpit-tui for the boards, is signalled.
+# proves nothing: --json is tried up to 3 times for one that did. Only a board is signalled,
+# once its comm reads cockpit-tui. The stand-in's sleep ends with its reader, and the block
+# waits for it with no signal (#2456).
 GX="cockpit-gx-$$"; SOCKS="$SOCKS $GX"; GXD=$(cd "$(mktmpd)" && pwd -P); GXGIT=$(command -v git)
 mkdir -p "$GXD/bin" "$GXD/repo"
 git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo" add f &&
@@ -23195,7 +23245,7 @@ git -C "$GXD/repo" init -q && printf 'a\n' > "$GXD/repo/f" && git -C "$GXD/repo"
 cat > "$GXD/bin/git" <<GXEOF
 #!/bin/sh
 case " \$* " in *" add -N "*)
-    : > "$GXD/in-add"; sleep 30 & printf '%s\n' "\$!" >> "$GXD/pids"; wait; exit 0 ;;
+    : > "$GXD/in-add"; printf '%s\n' "\$\$" >> "$GXD/pids"; exec sleep 30 ;;
 esac
 exec $(tq "$GXGIT") "\$@"
 GXEOF
@@ -23270,9 +23320,9 @@ is "#2387: a board ended by a hangup with no signal mid-scan leaves no scratch f
    "$(TMPDIR="$GXD/tmp" PATH="$GXD/bin:$PATH" COCKPIT_TMUX="$TMUX_REAL -L $GX" python3 -I "$GXPY" "$TMUX_REAL" "$GX" "$GXD/in-add" \
         "$COCKPIT_TUI_BIN" board 2>&1) $(gx_left)"
 "$TMUX_REAL" -L "$GX" kill-server >/dev/null 2>&1
-while IFS= read -r gx_pid; do
-    read -r gx_comm 2>/dev/null < "/proc/$gx_pid/comm" && [ "$gx_comm" = sleep ] && kill "$gx_pid"
-done < <(cat "$GXD/pids" 2>/dev/null)
+# the stand-in execs its sleep, so each reader's teardown ends it: none is signalled here (#2456)
+is "#2456: no stand-in sleep outlives the reads and boards that started it" "" \
+   "$(pids_gone "$GXD/pids" 3 sleep)"
 fi
 
 echo "== cockpit-tui board: the lost card names the tmux call that failed (#2378) =="
@@ -23282,12 +23332,13 @@ if need_tmux "the board's lost card"; then :; else
 # killed at its wait (TMUX_WAIT, 2 s), for a stand-in that sleeps 5 s on list-panes and runs the
 # real tmux for any other call, or failed in tmux's words, for a socket name with no socket
 # file, which tmux's client reports as "error connecting to <path> (No such file or directory)".
-# The stand-in logs its own pid and its sleep's, and only a pid whose comm reads sleep is signalled.
+# The stand-in logs its pid and execs its sleep, so the board's own teardown ends it, and the
+# block waits for that with no signal (#2456).
 LC="cockpit-lc-$$"; LCN="cockpit-lcnone-$$"; SOCKS="$SOCKS $LC $LCN"; LCD=$(mktmpd)
 cat > "$LCD/tmux" <<LCEOF
 #!/bin/sh
 case " \$* " in *" list-panes "*)
-    printf '%s\n' "\$\$" >> "$LCD/pids"; sleep 5 & printf '%s\n' "\$!" >> "$LCD/pids"; wait; exit 0 ;;
+    printf '%s\n' "\$\$" >> "$LCD/pids"; exec sleep 5 ;;
 esac
 exec "$TMUX_REAL" "\$@"
 LCEOF
@@ -23313,9 +23364,7 @@ else bad "#2378: a list-panes tmux refuses is named on the card, in tmux's words
     "tmux list-panes failed: error connecting to" "$(lc_cap "$LCF")"
 fi
 "$TMUX_REAL" -L "$LC" kill-server >/dev/null 2>&1
-while IFS= read -r lc_pid; do
-    read -r lc_comm 2>/dev/null < "/proc/$lc_pid/comm" && [ "$lc_comm" = sleep ] && kill "$lc_pid"
-done < <(cat "$LCD/pids" 2>/dev/null)
+is "#2456: no stand-in sleep outlives the boards that started it" "" "$(pids_gone "$LCD/pids" 3 sleep)"
 fi
 
 echo "== cockpit-tui board: the first paint does not wait on git (#2363) =="
@@ -23328,8 +23377,8 @@ if need_tmux "the board's first paint"; then :; else
 # for no git scan, so its first fetch, always in tui.log as "board tick N tiles fetch <took>",
 # ends under SLOW_TICK (500 ms), where a read that waits for git takes 1 s (GIT_WAIT). fp-beta's
 # row has a blank diff while its scan is under 1 s old, then reads git slow, and fp-alpha's
-# counts land: clean. The stand-in logs its sleep's pid, and only a pid whose comm reads sleep is
-# signalled.
+# counts land: clean. The stand-in logs its sleep's pid, and the block waits for it to go with no
+# signal: the board's death ends it (#2456).
 FP="cockpit-fp-$$"; SOCKS="$SOCKS $FP"; FPD=$(cd "$(mktmpd)" && pwd -P)
 mkdir -p "$FPD/fp-alpha" "$FPD/fp-beta" "$FPD/bin"
 for fp_r in fp-alpha fp-beta; do
@@ -23398,9 +23447,7 @@ else bad "#2363: fp-alpha's counts reach the board at a later tick" "fp-alpha â€
     "$(fp_row alpha)"
 fi
 "$TMUX_REAL" -L "$FP" kill-server >/dev/null 2>&1
-while IFS= read -r fp_pid; do
-    read -r fp_comm 2>/dev/null < "/proc/$fp_pid/comm" && [ "$fp_comm" = sleep ] && kill "$fp_pid"
-done < <(cat "$FPD/slow.pids" 2>/dev/null)
+is "#2456: no stand-in sleep outlives the board" "" "$(pids_gone "$FPD/slow.pids" 3 sleep)"
 fi
 
 echo "== cockpit-tui board: a row names its repo beside the branch =="
@@ -30370,9 +30417,12 @@ wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
 # #2255: a claim whose tmux read fails starts no poller, and says why: E_CLAIM, and the read's
 # error on stderr. A dir poller does not read the failure as an empty dir option, another dir's,
-# and write the key clash. The poller's tmux fails its reads of the slot and the dir option alone.
-printf '#!/bin/sh\ncase "$*" in *show-options*@cockpit_poll_???_7*) exit 1 ;; esac\n' \
-    > "$WKS/claimtmux"
+# and write the key clash. The poller's tmux fails its reads of the slot and the dir option alone:
+# every option read is one show-options -g -F with no name (#2608), so it passes the first, the
+# start's read of @cockpit_poll_err, and fails each after it.
+rm -f "$WKS/started"
+printf '#!/bin/sh\ncase "$*" in *"show-options -g -F "*) [ ! -e %s ] || exit 1; : > %s ;; esac\n' \
+    "$(tq "$WKS/started")" "$(tq "$WKS/started")" > "$WKS/claimtmux"
 printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$WKS/claimtmux"
 chmod +x "$WKS/claimtmux"
 WKC="cockpit-tui could not claim the slot for the poller"
@@ -30731,13 +30781,14 @@ is "#2364: a wake whose server pid read answers no pid leaves @cockpit_poll_err 
 av_tm set-option -gu @cockpit_poll_err
 unset AVPWO
 # #2356: two faults the poller once left unsaid. A start whose read of @cockpit_poll_err fails
-# makes no claim, so no call names the slot; it writes and says why, and exits 0. A tick whose
-# list-panes fails, or lists no pane, ends the poller, which writes and says why, lets go of its
-# slot, and leaves the text for the next poller. The first tmux logs its calls and fails that
-# read; the second fails list-panes, and the third answers it with no pane.
+# makes no claim, so its one option read is the only one; it writes and says why, and exits 0. A
+# tick whose list-panes fails, or lists no pane, ends the poller, which writes and says why, lets
+# go of its slot, and leaves the text for the next poller. The first tmux logs its calls and fails
+# every option read, one show-options -g -F with no name (#2608), the start's first; the second
+# fails list-panes, and the third answers it with no pane.
 AVHF=$(mktmpd)
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s
-case "$*" in *show-options*@cockpit_poll_err) echo no option >&2; exit 1 ;; esac
+case "$*" in *"show-options -g -F "*) echo no option >&2; exit 1 ;; esac
 exec %s "$@"\n' "$(tq "$AVHF/calls")" "$(tq "$TMUX_REAL")" > "$AVHF/held"
 printf '#!/bin/sh\ncase " $* " in *" list-panes "*) echo no panes here >&2; exit 1 ;; esac
 exec %s "$@"\n' "$(tq "$TMUX_REAL")" > "$AVHF/fail"
@@ -30756,8 +30807,8 @@ av_nopoll() {                 # <tmux> <text>: a poller on it, "<rc>|<slot>|<opt
         "$(av_tm show-option -gqv @cockpit_poll_err)" "$(($(av_said "$2") - n0))" "$o"
 }
 is "#2356: a start whose read of @cockpit_poll_err fails exits 0 with no claim, and writes and says why" \
-   "0||$AVEH|1|cockpit-tui poll: tmux gave no @cockpit_poll_err: no option|0" \
-   "$(av_nopoll "$AVHF/held" "$AVEH")|$(grep -c @cockpit_poll_pid "$AVHF/calls")"
+   "0||$AVEH|1|cockpit-tui poll: tmux gave no @cockpit_poll_err: no option|1" \
+   "$(av_nopoll "$AVHF/held" "$AVEH")|$(grep -c 'show-options -g -F ' "$AVHF/calls")"
 is "#2356: a tick whose list-panes fails ends the poller: it says why, frees the slot, leaves the text" \
    "0||$AVEP|1|cockpit-tui poll: cannot list the panes: no panes here" \
    "$(av_nopoll "$AVHF/fail" "$AVEP")"
@@ -30861,14 +30912,14 @@ unset avjo
 # interval runs. One tmux refuses ends the poller, as its server going does. At the start a read
 # that fails either way writes E_IVAL and starts no poller. This tmux refuses the interval read
 # (the display-message that names @cockpit_layout_interval) while fail exists, and holds it past
-# the wait while hold exists. While failerr exists it refuses the start's read of
-# @cockpit_poll_err too.
+# the wait while hold exists. While failerr exists it refuses every option read too, one
+# show-options -g -F with no name (#2608), the start's of @cockpit_poll_err first.
 AVIV=$(mktmpd)
 printf '#!/bin/sh
 case " $* " in *@cockpit_layout_interval*)
     [ ! -e %s ] || { echo "iv refused" >&2; exit 1; }
     [ ! -e %s ] || exec sleep 10 ;;
-*"show-options -gq"*@cockpit_poll_err*) [ ! -e %s ] || { echo "err refused" >&2; exit 1; } ;;
+*" show-options -g -F "*) [ ! -e %s ] || { echo "err refused" >&2; exit 1; } ;;
 esac
 exec %s "$@"
 ' "$(tq "$AVIV/fail")" "$(tq "$AVIV/hold")" "$(tq "$AVIV/failerr")" "$(tq "$TMUX_REAL")" > "$AVIV/tmux"
@@ -38251,7 +38302,7 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 if need_tmux "agent-state cut name"; then :; else
 CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
 cqt() { "$TMUX_REAL" -L "$CQ" "$@" 2>/dev/null; }
-cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 300'; cqr=$?
+cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600'; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
 elif [ "$cqr" != 0 ]; then
     bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
@@ -38348,6 +38399,25 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
 # first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
 # the clock calls before it.
+# <n> [w]: the Js a walk cuts at, of a run of n clock calls whose write is the w-th (n + 1 with no
+# write), with inv holding the run's calls: every J in each call's first and last 40 clock calls,
+# every 10th J, and every J from w - 5 on. The hook's one read takes every global option with no
+# name (#2608), about 880 clock calls on this server against 29 for the 8 reads by name; a walk
+# over each J took the block past 300 s. A probe on the 3.8 cut server (slot-2608-p3) found the
+# read's cuts in its first 21 Js, the rest of the read being records that each carry their own
+# end. A read joined at a command's end is cut at that call's tail: in SessionEnd's sub-end walk
+# the pane read ends the option read's call, J 936 to 943, and says no answer only at J 938
+# (slot-2608-p5).
+cqjs() {
+    local n=$1 w=${2:-$(($1 + 1))}
+    { seq 1 "$((n + 1))" | awk -v w="$w" '$1 % 10 == 0 || $1 >= w - 5'
+      awk -v n="$n" '{ s[NR] = $1 } END { s[NR + 1] = n + 1
+          for (i = 1; i <= NR; i++) {
+              for (j = s[i] + 1; j <= s[i] + 40 && j <= n + 1; j++) print j
+              for (j = s[i + 1] - 39; j <= s[i + 1]; j++) if (j > s[i]) print j
+          } }' "$CQD/inv"
+    } | sort -nu
+}
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
     CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQKEPT=0
@@ -38359,7 +38429,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
     CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
-    for j in $(seq 1 $((CQN + 1))); do
+    for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
         cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; cqat "$j" "$run"
         g=$(cqt display -p -t "$CQP" "$CQF")
         IFS='|' read -r st win msg since ask <<<"$g"
@@ -38399,6 +38469,11 @@ cqsum() { printf 'bad=%s own=%s%s%s' "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1
 # The stamp, written with the stock formats by one whole run.
 cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
 cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
+# The hook reads every global option in one show-options -g with no name, each record ended like
+# a pane read, and a cut line, which may have lost its name, names every option asked (#2608).
+cqopt="exited 1: cockpit-tui: hook: tmux cut the option read of @cockpit_trace,"
+cqopt+=" @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake,"
+cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes"
 cqreset needs-input = ask ""; cqB
 cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
@@ -38406,7 +38481,7 @@ is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes
 is "#2112: SessionEnd's sub-end, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and so does a cut record or pane id (#2414)" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
 is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
@@ -38415,32 +38490,57 @@ cqwalk_hook cqA error needs-input ask running msg
 is "a failed tool's running with a config dir, in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqD needs-input running "" needs-input since
 is "a PermissionRequest's write: the same, and only a cut on the ask key's own name loses the key" \
     "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in the idle's read writes nothing, the same way" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqG notify running "" needs-input since
 is "#2112: a Notification's needs-input in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in its read writes nothing, the same way, a cut wait test too (#2414)" \
-    "$cqcut|$cqrw, bad=0" \
+    "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+# #2608: a cut that falls on an option's name in the hook's read is said, and never reads that
+# option as unset. pane-state's switch is set off outside every armed run: on, a Stop's
+# sub-reconcile writes done, as cqE's walk above does; off, it writes nothing and says nothing.
+# Each J must run as off, the state and the window's sum still running, with nothing said, or
+# say a cut read as the read rows above collect it. A J that runs pane-state as on writes done.
+cqt set -g @cockpit_plugin_pane-state off
+cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
+CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
+cqon="" cqsaid=no
+for cqj in $(cqjs "$CQN"); do
+    cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqat "$cqj" cqE
+    cqg=$(cqt display -p -t "$CQP" '#{@panestate}|#{@cockpit_win_state}')
+    cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
+    if [ "$cqg" = "running|running" ] && ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then :
+    elif [ "$cqg" = "running|running" ] && { [ "$cqw" = "$cqopt" ] || [ "$cqw" = "$cqcut" ] ||
+        [ "$cqw" = "$cqrw" ]; }; then
+        [ "$cqw" != "$cqopt" ] || cqsaid=yes
+    else cqon+=" J=$cqj [$cqg] [$cqw]"
+    fi
+done
+cqt set -gu @cockpit_plugin_pane-state
+is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
+    "bad=none, an option cut said" \
+    "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
+unset cqon cqsaid cqj cqg cqw
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
@@ -41729,12 +41829,16 @@ is "#2112: a sweep with COCKPIT_TUI_BIN empty starts nothing and says so on stde
    "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
        'cockpit-tui poll: cannot start a poller: COCKPIT_TUI_BIN names no board' "$PF/nobin-sweep.err")"
 # #2112: a read of the start's that tmux fails is said on stderr, and the start stops there: no
-# empty value takes its place (check 3). This tmux fails each call that PF_FAIL, a glob, matches.
+# empty value takes its place (check 3). This tmux fails each call that PF_FAIL, a glob, matches,
+# but the first when PF_PASS names a file, which that call makes.
 mkdir -p "$PF/fail"
 cat > "$PF/fail/tmux" <<PFFEOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$PFLOG"
-case "\$*" in \$PF_FAIL) echo "pf refused" >&2; exit 1 ;; esac
+case "\$*" in \$PF_FAIL)
+    if [ -n "\${PF_PASS:-}" ] && [ ! -e "\$PF_PASS" ]; then : > "\$PF_PASS"
+    else echo "pf refused" >&2; exit 1; fi ;;
+esac
 [ "\$1 \$2" = "-u run-shell" ] && exit 0
 exec "$TMUX_REAL" "\$@"
 PFFEOF
@@ -41769,12 +41873,15 @@ is "#2112: ...and so does a read of the dir slots that tmux fails" \
 # exited 0 there and said it on stderr alone. No poller start (run-shell -b) is made.
 # The four fields: the poller starts (run-shell -b), the client lines that say the hook exited 1
 # on that read, the pane's state, and agent-state's own exit, 0 as for every fault of a hook verb
-# (lib/tui.sh's hook_run).
+# (lib/tui.sh's hook_run). Every option read is one show-options -g -F with no name (#2608):
+# PFONE matches it alone, not the hook's joined read, whose pane reads follow it. A dir's start
+# reads its slot first, which PF_PASS lets through.
+PFONE="-u show-options -g -F $(printf '#{option_name}\037#{s/\n/\037/:option_value}\037#{pid}')"
 pf_said() {                   # <glob> <option> [env...]: <poller starts>|<client lines>|<state>|<exit>
     local rc g=$1 o=$2
     shift 2
     "$TMUX_REAL" -L "$PFS" set-option -pu -t "$PFP" @panestate
-    : > "$PFLOG"
+    : > "$PFLOG"; rm -f "$PF/pass"
     printf '%s\n' '{"session_id":"s1","notification_type":"agent_needs_input","message":"m"}' |
         env -u COCKPIT_NO_AUTOSTART -u CLAUDE_CONFIG_DIR "$@" TMUX="$SOCKDIR/$PFS,0,0" TMUX_PANE="$PFP" \
         PF_FAIL="$g" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
@@ -41784,11 +41891,11 @@ pf_said() {                   # <glob> <option> [env...]: <poller starts>|<clien
         "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" "$rc"
 }
 is "#2112: a relay whose slot read tmux fails starts nothing, writes its state and says why on the client" \
-   "0|1|needs-input|0" "$(pf_said '*show-options -gq -F *@cockpit_poll_pid' @cockpit_poll_pid)"
+   "0|1|needs-input|0" "$(pf_said "$PFONE" @cockpit_poll_pid)"
 PFKE=$(printf '%s' "$PF/e" | cksum | cut -d' ' -f1)
 is "#2112: ...and one whose dir option read tmux fails the same way, and publishes no dir" \
    "0|1|needs-input|0|" \
-   "$(pf_said '*show-options -gq -F *@cockpit_poll_dir_*' "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e")|$(
+   "$(pf_said "$PFONE" "@cockpit_poll_dir_$PFKE" CLAUDE_CONFIG_DIR="$PF/e" PF_PASS="$PF/pass")|$(
        "$TMUX_REAL" -L "$PFS" show-option -gqv "@cockpit_poll_dir_$PFKE")"
 # #2421: the start reads tmux's answer to its run-shell. One tmux refuses is the start's error, with
 # tmux's words, and the dir option this start published goes back, under an if-shell on the slot
