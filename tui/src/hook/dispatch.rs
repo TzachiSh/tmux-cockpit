@@ -340,13 +340,6 @@ fn put_back(pane: &str, dir: &str) -> Result<(), String> {
     crate::data::set_workdir(pane, dir).map_err(|e| format!("{e}, {not}"))
 }
 
-/// The call's time since the unix epoch from `clock` ([`super::clock`]), or the verb's error for a
-/// clock before 1970. The trace line's `at` needs its second, so no line can name this fault, and a
-/// value in its place would be a fallback (#2112).
-fn now_of(clock: Option<Duration>) -> Result<Duration, String> {
-    clock.ok_or_else(|| "the clock is before 1970, so no plugin runs".to_string())
-}
-
 /// What the one read gives ([`settings`]): the trace's mode, each plugin's switch, in plugin
 /// order, `@cockpit_rewake_cap`'s value as tmux holds it, and the answer to each pane read.
 struct Settings {

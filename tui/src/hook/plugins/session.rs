@@ -119,6 +119,11 @@ mod tests {
                 config: None,
                 said: Some(said.as_str()),
                 tmux_review: None,
+                root: None,
+                tmux: None,
+                rewake_cap: "",
+                sets: true,
+                faulted: false,
                 claude_pid,
             };
             let fx = Session.on(&ev, &cx).expect("a whole read");

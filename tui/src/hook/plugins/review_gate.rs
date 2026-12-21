@@ -805,6 +805,7 @@ mod tests {
             rewake_cap: "1",
             sets: true,
             faulted: true,
+            claude_pid: None,
         };
         let fx = ReviewGate.on(&ev, &cx).expect("no fault");
         let why = "cockpit: 1 stop-hook rewakes in one turn (@cockpit_rewake_cap 1); /goal clear ends the goal, a new prompt resumes it";
