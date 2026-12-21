@@ -20588,14 +20588,16 @@ is "#2112: a review queued while the drain runs is handed over, with no option o
 "$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
 # #2112: a paste that lands between the dispatcher's one read and the drain's call takes the
 # review, its option and its buffer. A tmux on PATH does what the paste arm does right after that
-# read, the one that asks the switches and the plugins' pane reads. The drain decides again inside
-# its one call, finds no option, and says nothing lost: the review was delivered. Split into a read
-# and a call, the drain said it lost.
+# read, the one that asks the switches and the plugins' pane reads (one show-options -g -F since
+# #2608), and logs that it took it. The drain decides again inside its one call, finds no option,
+# and says nothing lost: the review was delivered. Split into a read and a call, the drain said it
+# lost. The row wants the take's line, so a read of another shape fails it, not passes it untested.
 cat > "$RHL/tmux" <<RHLEOF
 #!/bin/sh
 case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RHL/said") ;; esac
 case "\$*" in
-    *'show-options -gq '*'@cockpit_review_queued'*)
+    *'show-options -g -F '*'@cockpit_review_queued'*)
+        echo took >> $(printf '%q' "$RHL/took")
         $(printf '%q' "$SHIM/tmux") "\$@"; rc=\$?
         $(printf '%q' "$SHIM/tmux") set-option -pu -t $(printf '%q' "$RHAP") @cockpit_review_queued \; \
             delete-buffer -b $(printf '%q' "cockpit-review-${RHAP#%}") 2>/dev/null
@@ -20609,8 +20611,8 @@ rh_queue
 TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
     "$DIR/scripts/agent-state" sub-reconcile < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
 is "#2112: a review a paste took between the drain's read and its call is not said lost" \
-    "||0" "$(cat "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
-        grep -cF "is lost" "$RHL/said" | tr -d ' ')"
+    "||0|took" "$(cat "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
+        grep -cF "is lost" "$RHL/said" | tr -d ' ')|$(cat "$RHL/took" 2>/dev/null)"
 "$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
 rm -rf -- "$RHL"; unset RHL; unset -f rh_lost
 
@@ -38265,7 +38267,9 @@ is "#2112: and a cut in its read writes nothing, the same way, a cut wait test t
 # sub-reconcile writes done, as cqE's walk above does; off, it writes nothing and says nothing.
 # Each J must run as off, the state and the window's sum still running, with nothing said, or
 # say a cut read as the read rows above collect it. A J that runs pane-state as on writes done.
-cqt set -g @cockpit_plugin_pane-state off
+# review-gate's switch is off too, as for cqE's walk above: on, the plugin drains the buffer cqreset
+# queues, and a cut inside that drain says the review lost, which is no read cut (#2112).
+cqt set -g @cockpit_plugin_pane-state off \; set -g @cockpit_plugin_review-gate off
 cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
@@ -38280,7 +38284,7 @@ for cqj in $(cqjs "$CQN"); do
     else cqon+=" J=$cqj [$cqg] [$cqw]"
     fi
 done
-cqt set -gu @cockpit_plugin_pane-state
+cqt set -gu @cockpit_plugin_pane-state \; set -gu @cockpit_plugin_review-gate
 is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
     "bad=none, an option cut said" \
     "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
