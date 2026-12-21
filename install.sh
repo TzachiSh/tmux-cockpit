@@ -832,10 +832,8 @@ if [ "$hooks" -eq 1 ]; then
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "".
-    # Cockpit's review-gate entry, which changed shape across versions, is replaced (anchored).
     # A line a release took out of the example, ours_jq's retired($e) under its own event, is
     # stripped, and the user's own hooks on that event stay (#2112).
-    # review-gate stays the last shipped Stop entry: --hooks strips and re-appends it, so a new Stop hook goes before it.
     # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
     # Under --wrap-statusline the user's own is wrapped instead: agent-context --pass first, and
     # the user's command, byte for byte, on its stdout (#2115). It is refused, the file untouched,
@@ -860,8 +858,7 @@ if [ "$hooks" -eq 1 ]; then
         .[0].hooks as $mine | .[1] as $theirs
         | (.[0].statusLine // error("examples/claude-hooks.json holds no statusLine")) as $line
         | ($theirs.hooks // {} | with_entries(.key as $k | .value |=
-            (map(.hooks |= map(select(ours("/scripts/review-gate$") | not)))
-             | map(.hooks |= map(select([retired($k)?] != [true])))
+            (map(.hooks |= map(select([retired($k)?] != [true])))
              | map(select((.hooks | length) > 0))))) as $h
         | $theirs + { hooks: (
             $h + ($mine | with_entries(

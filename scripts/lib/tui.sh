@@ -26,9 +26,7 @@ esac
 
 # The seconds cockpit-tui has to answer --version: the board's in tui_check (#2152), and a release
 # binary's in tui-fetch before it installs one (#2166). It prints a constant (tui/src/main.rs), so
-# an answer takes as long as a process start. review-gate's Stop can ask twice in a row,
-# tmux-review's check and then its own, inside the 5 s Claude Code gives that hook
-# (examples/claude-hooks.json): twice 2 s fits, and a row pins it.
+# an answer takes as long as a process start.
 TUI_BOUND=2
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN; 3: no answer to

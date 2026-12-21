@@ -89,19 +89,17 @@ and not yet sent. Without them the board keeps sending you back to a pane you
 have already been through.
 
 `◆` is written by cockpit-tui's hook, its review-gate plugin under `agent-state
-sub-reconcile`, the first `Stop` hook (#2112), at the turn boundary where the agent
+sub-reconcile`, the `Stop` hook (#2112), at the turn boundary where the agent
 finishes: it sets `@cockpit_review = pending` when `tmux-review --delta` finds the
 pane's tree still differs from its review base, in the same tmux call as the turn's
 `done`, and recounts `◆N` in a tmux call of its own after it, as two sums in one call pass the
-16384 bytes tmux's client takes. A `Stop` that hands a queued review over flags nothing. The
-plugin knows one by `@cockpit_review_queued` and one more tmux call, which looks for the
-buffer it names and reads the option again. A buffer gone while the option is still set is a
-lost hand-over, and the plugin flags the pane as for a `Stop` with nothing queued. It writes
-nothing to the option: `review-gate`'s drain owns it, as a `Stop`'s hooks run in parallel and the
-drain may run first. When the drain unsets the option and finds no buffer of the pane under that
-name, it says the review is lost. Under that race one `Stop` can find the option gone and skip
-the `◆`, and the next `Stop` sets it. The plugin's
-grant is the `Stop`'s, on the pane's options, the sums and the board's wake. When tmux refuses
+16384 bytes tmux's client takes. A `Stop` that hands a queued review over flags nothing, and the
+pane ends `running`, as the review starts another turn. The same plugin drains the queue in the
+same process, before the `◆`: it knows a queued review by `@cockpit_review_queued` in its one
+read, and its one drain call decides inside tmux, so no other hook reads the option between the
+drain and the `◆`. A buffer gone while the option is still set is a lost hand-over: the plugin
+says so and flags the pane as for a `Stop` with nothing queued. The plugin's grant is the
+`Stop`'s, on the pane's options, the sums, the board's wake and `review/`. When tmux refuses
 the first call, the hook fails with tmux's words and sends no recount, which only reads what
 that call wrote. A `--delta` that cannot tell, or gives no answer within 4 s, leaves the mark
 and puts why in `@cockpit_review_err`, said once when it changes. A `Stop` paused on background work, a
@@ -288,23 +286,22 @@ moment the agent starts working again (pressing Enter is what fires the
 prompt's hook, which writes `running`), so it never outlives the thing it describes.
 
 **A delivery into a busy pane is queued, not refused.** When the target is
-running or sitting on a permission prompt, nothing is pasted: the composed
-review waits in a tmux buffer, `cockpit-review-N` for pane `%N`, and the pane is
-armed with `@cockpit_review_queued`, which names it. `review-gate` hands that
-text to the agent at its next turn end as `hookSpecificOutput.additionalContext`
-on stdout, which the transcript shows as Stop hook feedback rather than a hook
-error, and the option is disarmed before the hook speaks, so a queued review is
-handed over once and never repeated. A review of over 2048 bytes is pasted as a
-pointer to a file, but the queued text is the whole review. It costs no
-keystrokes: no paste, no Enter, no focus change, and the turn boundary is the
-hook itself. A queued review whose buffer is gone by then, as a `delete-buffer`
-or a server's restart leaves it, is lost: the drain says so on the pane's
-client. The drain checks the option and takes the buffer in one tmux call, so a
-review that a paste or a newer queue takes meanwhile is neither said lost nor
-deleted.
+running or sitting on a permission prompt, nothing is pasted: the composed review waits in a tmux
+buffer, `cockpit-review-N` for pane `%N`, and the pane is armed with `@cockpit_review_queued`, which
+names it. The review-gate plugin under `agent-state sub-reconcile` hands that text to the agent at
+its next turn end as `hookSpecificOutput.additionalContext` on stdout, which the transcript shows as
+Stop hook feedback rather than a hook error, and the option is disarmed before the hook speaks, so a
+queued review is handed over once and never repeated. A review of over 2048 bytes is pasted as a
+pointer to a file, but the queued text is the whole review. It costs no keystrokes: no paste, no
+Enter, no focus change, and the turn boundary is the hook itself. A queued review whose buffer is
+gone by then, as a `delete-buffer` or a server's restart leaves it, is lost: the drain says so on
+the pane's client, by the pane's label, or its id and why tmux gave no label. The drain checks the
+option and takes the buffer in one tmux call, so a review that a paste or a newer queue takes
+meanwhile is neither said lost nor deleted.
 
-That drain is the hook's job and nothing else does it. Without `review-gate`
-installed (`install.sh --hooks`), a delivery into a busy pane still archives
+That drain is the hook's job and nothing else does it. An observed or `off` review-gate plugin,
+or `COCKPIT_READONLY`, drains nothing. Without `agent-state sub-reconcile` installed
+(`install.sh --hooks`), a delivery into a busy pane still archives
 the batch to `delivered.md` and still queues the buffer, but nothing ever reads
 it. Install the hook, or deliver again once the pane is idle.
 

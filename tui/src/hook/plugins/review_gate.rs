@@ -1,34 +1,50 @@
-//! review-gate (#2112): the plugin that keeps a pane's ◆, `@cockpit_review`, at a Stop under
-//! `sub-reconcile`, as review-gate's flag_pane did. It reads the mark, its reason and the queued
-//! review's option, `@cockpit_review_queued`, in the dispatch's one read ([`READ`]). A queued
-//! review waits in a tmux buffer the option names, and it is the drain's, review-gate's still,
-//! which hands it over and skips the ◆, so with one queued the plugin plans nothing. The drain alone
-//! writes the option and says a review lost: the plugin only reads it, as a Stop's hooks run in
-//! parallel and so the one that unsets the option owns what follows. With the option set, one more
-//! tmux call looks for the buffer and reads the option again ([`waits`]). A buffer that is gone
-//! while the option is still set is the drain's to say lost, and the Stop runs as with nothing
-//! queued. A Stop paused on
-//! a task that holds the pane ([`subs::held`]) keeps the mark and its reason. Any other Stop runs
-//! `tmux-review --delta` on the pane, under [`BOUND`] ([`delta`]): 0 is a change to review,
-//! pending, 1 a clean tree or one only other live sessions changed, no mark, and any other answer
-//! leaves the mark and names why in `@cockpit_review_err` ([`of_exit`]). A changed mark is a pane
-//! write and [`Req::Recount`], so the window's, the session's and the fleet's sums count it,
-//! whatever the pane-state plugin plans: after its done, the recount repeats done's tail. The
-//! recount is a tmux call of its own after the dispatch's first ([`crate::panestate::alone`]). A
-//! changed reason is written, and a new one is said, the pane named by its label, as the verb's
-//! error after the writes (#960, #1312, #1407). A read that tmux cut never gets here: the
+//! review-gate (#2112): the plugin that ends a Stop's turn on a concession or at the rewake cap,
+//! hands a queued review over, and keeps the pane's ◆, `@cockpit_review`, at a Stop under
+//! `sub-reconcile`, in that order and in one process, as scripts/review-gate's Stop and the ◆ did
+//! in two. First the concession: a file `cockpit-tui concede` wrote under the pane's key in
+//! `review/` ([`crate::hook::review`]) ends the turn with its line, as long as it is a plain file
+//! younger than an hour ([`arm`], #52). Then the cap: a Stop that Claude Code sent back
+//! (`stop_hook_active`) counts one more in `review/loop-<key>`, the turn ends at
+//! `@cockpit_rewake_cap` ([`cap`], 10 by default, 0 off), and any other Stop drops the count. A
+//! turn ended either way prints `{"continue":false}` with its reason on stdout and hands nothing
+//! over, so a queued review stays for the Stop after the next prompt. Then the drain: a review
+//! queued while the agent was busy waits in a tmux buffer, and one tmux call takes it and prints it
+//! ([`drain`]). Its text is the Stop's `additionalContext` on stdout, which starts another turn, so
+//! the plugin plans running for the pane and no ◆. A review whose buffer is gone is said lost, and
+//! the ◆ runs. The drain is the one write a plugin makes itself ([`crate::hook::plugin::Plugin`]),
+//! and an observed plugin or COCKPIT_READONLY makes none. Last the ◆: a Stop paused on a task that
+//! holds the pane ([`subs::held`]) keeps the mark and its reason, and any other runs `tmux-review
+//! --delta` on the pane, under [`BOUND`] ([`delta`]): 0 is a change to review, pending, 1 a clean
+//! tree or one only other live sessions changed, no mark, and any other answer leaves the mark and
+//! names why in `@cockpit_review_err` ([`of_exit`]). A changed mark is a pane write and
+//! [`Req::Recount`], so the window's, the session's and the fleet's sums count it, whatever the
+//! pane-state plugin plans: after its done, the recount repeats done's tail. The recount is a tmux
+//! call of its own after the dispatch's first ([`crate::panestate::alone`]). A changed reason is
+//! written, and a new one is said, the pane named by its label ([`named`]), as the verb's error
+//! after the writes (#960, #1312, #1407). When the walk to the claude above the hook faults, the
+//! Stop runs the concession and the cap alone (#1992). A read that tmux cut never gets here: the
 //! dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
+use crate::data::{NoLabel, TmuxError};
 use crate::hook::event::{Body, Event, HookEvent};
+use crate::hook::plan::{Dir, Op};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
-use crate::hook::subs;
+use crate::hook::{review, subs};
 use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
 use crate::panestate::Req;
+use serde_json::json;
+use std::io::Read as _;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
+const STATE: &[Cap] = &[
+    Cap::State(Scope::PaneOpts),
+    Cap::State(Scope::FleetOpts),
+    Cap::State(Scope::Board),
+    Cap::State(Scope::Files(Dir::Review)),
+];
 
 static GRANTS: &[Grant] = &[Grant {
     event: Event::Stop,
@@ -40,9 +56,17 @@ static GRANTS: &[Grant] = &[Grant {
 /// reason and the queued review's buffer.
 const READ: &str = "#{pane_id}\u{1f}#{@cockpit_review}\u{1f}#{@cockpit_review_err}\u{1f}#{@cockpit_review_queued}";
 
-/// How long `tmux-review --delta` may take: under the 5 s Claude Code gave review-gate's whole Stop
-/// entry (Q5 of #2112's S4 plan). Past it the child is killed with its group.
+/// How long `tmux-review --delta` may take: 4 s, set under the 5 s Claude Code gave review-gate's
+/// Stop entry (Q5 of #2112's S4 plan) and kept since that entry retired, as sub-reconcile's entry
+/// sets no timeout (Q8 of PR 3's plan). Past it the child is killed with its group.
 pub const BOUND: Duration = Duration::from_secs(4);
+
+/// How long a concession ends the pane's next turn: an hour, as review-gate's `find -mmin -60`.
+/// An older one is a killed agent's or a reused pane id's, and is removed unsaid (#52).
+const CONCEDE_FOR: u64 = 3600;
+
+/// The cap when `@cockpit_rewake_cap` is unset or no count ([`cap`]).
+const CAP: u64 = 10;
 
 /// The plugin, with no state of its own.
 pub struct ReviewGate;
@@ -64,99 +88,271 @@ impl Plugin for ReviewGate {
         let Body::Stop(e) = &ev.body else {
             return Ok(Effects::default());
         };
-        let Some((pane, rest)) = cx.pane.zip(cx.said).and_then(|(p, s)| Some((p, crate::data::pane_answer(p, s)?))) else {
+        let Some(pane) = cx.pane else {
             return Ok(Effects::default());
         };
-        let ask = |a: &[&str]| crate::data::tmux_said(a).map_err(|e| e.to_string());
-        let label = || crate::data::label_of(pane).map_or_else(|_| "the pane".into(), |l| l.spelled("·"));
-        Ok(stop(
+        let files = cx.root.map(|r| Files::of(r, cx.tmux.unwrap_or_default(), pane));
+        let armed = arm(files.as_ref(), e.stop_hook_active == Some(true), cx.now, cap(cx.rewake_cap));
+        let Some(rest) = cx.said.and_then(|s| crate::data::pane_answer(pane, s)).filter(|_| !cx.faulted) else {
+            return Ok(armed);
+        };
+        let read = Read::of(&rest);
+        let name = std::cell::OnceCell::new();
+        let label = || name.get_or_init(|| named(pane)).clone();
+        let drained = armed.out.is_none().then(|| {
+            let ask = |a: &[&str]| crate::data::tmux_said(a);
+            drain(
+                pane,
+                &read.queued,
+                guard(cx.sets, crate::data::readonly()),
+                std::process::id(),
+                &ask,
+            )
+        });
+        let fx = stop(
             pane,
             subs::held(e).held > 0,
-            &Read::of(&rest),
-            &ask,
+            &read,
+            drained,
             &|r| delta(r, cx.tmux_review, pane),
             &label,
-        ))
+        );
+        Ok(Effects {
+            files: armed.files,
+            out: armed.out.or(fx.out),
+            ..fx
+        })
     }
 }
 
-/// A Stop's writes on `pane` from `read`. A queued review ([`waits`]) plans nothing, and one whose
-/// buffer is gone goes on as with none: a `held` Stop keeps the mark and its reason, and any other
-/// takes them from `delta`. `ask` is the one tmux call of the check, and `label` names the pane on
-/// a line said: a check that tmux fails is said as the ◆'s, with nothing written.
+/// review-gate's files for a pane: `review/` in the hook's root, and the pane's key
+/// ([`review::key`]), which names its rewake count and its concession.
+struct Files {
+    dir: PathBuf,
+    key: String,
+}
+
+impl Files {
+    fn of(root: &Path, tmux: &str, pane: &str) -> Files {
+        Files {
+            dir: root.join(Dir::Review.name()),
+            key: review::key(tmux, pane),
+        }
+    }
+
+    fn concede(&self) -> String {
+        review::concede_name(&self.key)
+    }
+
+    fn count(&self) -> String {
+        format!("loop-{}", self.key)
+    }
+}
+
+/// The cap `said`, `@cockpit_rewake_cap`'s value, names: a count of 9 digits or fewer, where 0
+/// turns the cap off, else [`CAP`], as review-gate read it: unset, a word, and 10 digits or more,
+/// which once left the cap off in bash's `[ -gt ]`, all give 10 (#52).
+fn cap(said: &str) -> u64 {
+    if said.len() >= 10 || !said.bytes().all(|b| b.is_ascii_digit()) {
+        return CAP;
+    }
+    said.parse().unwrap_or(CAP)
+}
+
+/// The concession and the rewake cap of a Stop at unix second `now` (#52, #2112). With no state
+/// folder, `files` none, there is neither. A concession that is a plain file, no link, younger
+/// than [`CONCEDE_FOR`] ends the turn with its first line, control characters dropped, and an
+/// older one is removed. Then a Stop Claude Code sent back, `active`, counts one more, and at
+/// `cap`, when it is not 0, ends the turn. Any other Stop removes the count. A turn ended prints
+/// `{"continue":false,"stopReason":...}` and removes both files.
+fn arm(files: Option<&Files>, active: bool, now: u64, cap: u64) -> Effects {
+    let mut fx = Effects::default();
+    let Some(f) = files else {
+        return fx;
+    };
+    let remove = |names: Vec<String>| Op::Remove { dir: Dir::Review, names };
+    let end = |why: String| Effects {
+        files: vec![remove(vec![f.count(), f.concede()])],
+        out: Some(json!({"continue": false, "stopReason": format!("cockpit: {why}")})),
+        ..Effects::default()
+    };
+    let at = f.dir.join(f.concede());
+    if let Some(m) = std::fs::symlink_metadata(&at).ok().filter(|m| m.is_file()) {
+        if now.saturating_sub(u64::try_from(m.mtime()).unwrap_or(0)) < CONCEDE_FOR {
+            let why = first_line(&at);
+            let why = if why.is_empty() { "no reason given".into() } else { why };
+            return end(format!("the agent conceded the goal: {why}"));
+        }
+        fx.files.push(remove(vec![f.concede()]));
+    }
+    let count = f.dir.join(f.count());
+    if active {
+        let n = first_line(&count).parse::<u64>().unwrap_or(0).saturating_add(1);
+        if cap > 0 && n >= cap {
+            return end(format!(
+                "{n} stop-hook rewakes in one turn ({} {cap}); /goal clear ends the goal, a new prompt resumes it",
+                review::REWAKE_CAP
+            ));
+        }
+        fx.files.push(Op::Replace {
+            dir: Dir::Review,
+            name: f.count(),
+            text: n.to_string(),
+        });
+    } else if std::fs::symlink_metadata(&count).is_ok() {
+        fx.files.push(remove(vec![f.count()]));
+    }
+    fx
+}
+
+/// The first line of the file at `path`, from its first 4 KiB, with its control characters
+/// dropped. Empty when it cannot be read.
+fn first_line(path: &Path) -> String {
+    let mut b = Vec::new();
+    let _ = std::fs::File::open(path).and_then(|f| f.take(4096).read_to_end(&mut b));
+    let text = String::from_utf8_lossy(&b);
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// Why the drain may make no call: the plugin is observed, `sets` false, so it writes nothing,
+/// or COCKPIT_READONLY is set, `readonly`, as for every tmux write ([`crate::data::tmux_write`]).
+fn guard(sets: bool, readonly: bool) -> Option<&'static str> {
+    if !sets {
+        Some("review-gate is observed")
+    } else if readonly {
+        Some("COCKPIT_READONLY is set")
+    } else {
+        None
+    }
+}
+
+/// What the drain did with a queued review ([`drain`]).
+#[derive(Debug, PartialEq)]
+enum Drain {
+    /// The option is empty: nothing is queued, and no call is made.
+    Nothing,
+    /// The review's text, taken out of tmux: it is handed over.
+    Handed(String),
+    /// No option was left by the call: a paste took the review.
+    Taken,
+    /// The buffer of that name is gone: the review is lost, and the option is unset.
+    Lost(String),
+    /// No call was made, or tmux did not answer it: why. The option stays for the next Stop.
+    Unchecked(String),
+}
+
+/// The drain of the review queued for `pane`, the option's value `value` as the dispatch's read saw
+/// it, and the tmux calls it made. An empty one is [`Drain::Nothing`], and `guard`, why no write
+/// may be made, is [`Drain::Unchecked`], each with no call. Else one call, `ask`, decides inside
+/// tmux, as a delivery may queue or paste between two calls (#2112). tmux runs one client's
+/// commands in order until one waits, and an if-shell -F runs its arm right after itself (tmux 3.8
+/// cmd-queue.c cmdq_next, cmd-if-shell.c). show-buffer does wait, for this client to take the text
+/// (cmd-save-buffer.c), and other clients run meanwhile. So the arm tests the option, unsets it and
+/// renames the buffer to a name of this drain's own, from `pid`, before that wait: a queue arm
+/// landing in it renames its buffer onto the pane's name, which is free again (paste.c
+/// paste_rename), and the drain's show and delete touch only its own copy. The option's value never
+/// enters the command: tmux compares it with the pane's name ([`review::queued`]). Its answer: the
+/// text, trailing newlines trimmed as bash's `$(...)` trims them, is handed over. Nothing: no
+/// option by then, as a paste that took the review leaves. A failed exit: the pane's buffer is
+/// gone. The mark then another value: the option named another buffer, a hand-set value, and is
+/// unset. A call tmux did not answer or could not run is unchecked.
+fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxError>) -> (Drain, u32) {
+    if value.is_empty() {
+        return (Drain::Nothing, 0);
+    }
+    if let Some(why) = guard {
+        return (Drain::Unchecked(why.into()), 0);
+    }
+    let own = review::queued(pane);
+    let (mine, mark) = (format!("{own}-drain-{pid}"), format!("cockpit-drain-{pid}:"));
+    let test = format!("#{{==:#{{@cockpit_review_queued}},{own}}}");
+    let take = format!(
+        "set-option -pu -t {pane} @cockpit_review_queued ; set-buffer -b {own} -n {mine} ; \
+         show-buffer -b {mine} ; delete-buffer -b {mine}"
+    );
+    let other = format!(
+        "if-shell -F -t {pane} '#{{@cockpit_review_queued}}' {{ display-message -p -t {pane} \
+         '{mark}#{{@cockpit_review_queued}}' ; set-option -pu -t {pane} @cockpit_review_queued }}"
+    );
+    let d = match ask(&["if-shell", "-F", "-t", pane, &test, &take, &other]) {
+        Err(TmuxError::Failed(_)) => Drain::Lost(own),
+        Err(e) => Drain::Unchecked(e.to_string()),
+        Ok(out) => {
+            let out = out.trim_end_matches('\n');
+            match out.strip_prefix(&mark) {
+                Some(name) => Drain::Lost(name.to_string()),
+                None if out.is_empty() => Drain::Taken,
+                None => Drain::Handed(out.to_string()),
+            }
+        }
+    };
+    (d, 1)
+}
+
+/// A Stop's work on `pane` after its concession and cap, from `read` and `drained`, the drain and
+/// its calls, none when the turn ended. A review handed over is the Stop's `additionalContext` on
+/// stdout and running for the pane, as it starts another turn, with no ◆. One lost is said, and
+/// one unchecked is said with nothing written. Else a `held` Stop keeps the mark and its reason,
+/// and any other takes them from `delta` ([`plan`]), a lost line and a new reason said in one,
+/// joined by "; ". `label` names the pane on a line said.
 fn stop(
     pane: &str,
     held: bool,
     read: &Read,
-    ask: &dyn Fn(&[&str]) -> Result<String, String>,
+    drained: Option<(Drain, u32)>,
     delta: &dyn Fn(&str) -> (String, String),
     label: &dyn Fn() -> String,
 ) -> Effects {
-    match waits(pane, &read.queued, ask) {
-        Waits::No | Waits::Gone => {}
-        Waits::Drains => return Effects::default(),
-        Waits::Unchecked(why) => {
+    let (drained, calls) = drained.unwrap_or((Drain::Nothing, 0));
+    let lost = match drained {
+        Drain::Handed(text) => {
             return Effects {
-                say: Some(format!("the ◆ of {} cannot be updated: {why}", label())),
+                out: Some(json!({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": text}})),
+                state: Some(Req::Running),
+                calls,
                 ..Effects::default()
             };
         }
-    }
+        Drain::Unchecked(why) => {
+            return Effects {
+                say: Some(format!("the review queued for {} cannot be handed over: {why}", label())),
+                calls,
+                ..Effects::default()
+            };
+        }
+        Drain::Lost(name) => Some(format!(
+            "the review queued for {} is lost: tmux holds no buffer {name} for this pane",
+            label()
+        )),
+        Drain::Nothing | Drain::Taken => None,
+    };
     let (want, err) = if held {
         (read.review.clone(), read.err.clone())
     } else {
         delta(&read.review)
     };
-    plan(pane, read, &want, &err, label)
+    let fx = plan(pane, read, &want, &err, label);
+    let say = [lost, fx.say].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
+    Effects { say, calls, ..fx }
 }
 
-/// What the queued review's option says at a Stop ([`stop`]).
-#[derive(Debug, PartialEq)]
-enum Waits {
-    /// The option is empty: nothing is queued.
-    No,
-    /// The buffer is there, so the drain hands it over, or the option is gone too, so the drain
-    /// took it since the dispatch's read.
-    Drains,
-    /// The option is still set and names no buffer of the pane there: the drain says it lost.
-    Gone,
-    /// The check's tmux call failed: tmux's words.
-    Unchecked(String),
+/// How a line said names `pane`: its label ([`crate::data::label_of`]), or its id with why tmux
+/// gave no label, so a failed read is said and not passed over (#1407, #2112).
+fn named(pane: &str) -> String {
+    named_by(pane, crate::data::label_of(pane))
 }
 
-/// Whether the review the option `value` on `pane` names waits ([`Waits`]). An empty one is
-/// [`Waits::No`] with no call. A value that is no buffer name of the pane
-/// ([`crate::hook::review::queued`]) is gone with no call. Else one tmux call, `ask`, looks for
-/// the buffer and then reads the option again, in that order: tmux runs one client's commands one
-/// after another, and the drain unsets the option before it reads the buffer, so a buffer gone with
-/// the option still set is gone, and one gone with the option gone was taken by the drain, which
-/// hands it over or says it lost (#2112).
-fn waits(pane: &str, value: &str, ask: &dyn Fn(&[&str]) -> Result<String, String>) -> Waits {
-    if value.is_empty() {
-        return Waits::No;
-    }
-    let Some(name) = crate::hook::review::queued(pane, value) else {
-        return Waits::Gone;
-    };
-    let only = format!("#{{==:#{{buffer_name}},{name}}}");
-    let call = [
-        "list-buffers",
-        "-F",
-        "buffer",
-        "-f",
-        &only,
-        ";",
-        "display-message",
-        "-p",
-        "-t",
-        pane,
-        "armed #{@cockpit_review_queued}",
-    ];
-    match ask(&call) {
-        Err(why) => Waits::Unchecked(why),
-        Ok(out) if out.lines().any(|l| l == "buffer") => Waits::Drains,
-        Ok(out) if out.lines().any(|l| l.strip_prefix("armed ").is_some_and(|v| !v.is_empty())) => Waits::Gone,
-        Ok(_) => Waits::Drains,
+/// [`named`]'s words for `pane` from the label read `got`.
+fn named_by(pane: &str, got: Result<crate::data::Label, NoLabel>) -> String {
+    match got {
+        Ok(l) => l.spelled("·"),
+        Err(NoLabel::Gone) => format!("{pane} (tmux has no such pane or did not answer)"),
+        Err(NoLabel::ListUnread) => format!("{pane} (tmux did not answer the agent list)"),
     }
 }
 
@@ -363,6 +559,11 @@ mod tests {
                 config: None,
                 said: Some(said),
                 tmux_review: Some(tool.as_path()),
+                root: None,
+                tmux: None,
+                rewake_cap: "",
+                sets: true,
+                faulted: false,
                 claude_pid: None,
             };
             ReviewGate.on(&ev, &cx).expect("no fault")
@@ -382,52 +583,242 @@ mod tests {
         );
     }
 
-    /// #2112: a queued review's check. An empty option makes no call. A buffer there, or one gone
-    /// with the option gone too (the drain took it), plans nothing and runs no delta. A buffer gone
-    /// with the option still set, or a value that is no buffer name of the pane (with no call), runs
-    /// the delta as with nothing queued, and the plugin writes no option and says nothing of it: the
-    /// drain owns the option and says it lost. A check tmux fails is said as the ◆'s, with nothing
-    /// written.
+    /// The drain's call on %5 for the pid 42, as review-gate made it (PR 2 of #2112).
+    const CALL: [&str; 7] = [
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{==:#{@cockpit_review_queued},cockpit-review-5}",
+        "set-option -pu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-42 ; show-buffer -b cockpit-review-5-drain-42 ; delete-buffer -b cockpit-review-5-drain-42",
+        "if-shell -F -t %5 '#{@cockpit_review_queued}' { display-message -p -t %5 'cockpit-drain-42:#{@cockpit_review_queued}' ; set-option -pu -t %5 @cockpit_review_queued }",
+    ];
+
+    /// #2112: the drain is one call, and its answer names what it did: text handed over, its
+    /// trailing newlines trimmed, nothing a review a paste took, the mark another buffer's name
+    /// lost, a failed exit the pane's own buffer lost, and a call tmux did not answer or could not
+    /// run unchecked. An empty option and a guard make no call, and a hand-set value never enters
+    /// the command.
     #[test]
-    fn a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain() {
-        let calls_made = std::cell::RefCell::new(Vec::<String>::new());
-        let answer = std::cell::RefCell::new(Ok::<String, String>(String::new()));
-        let ask = |a: &[&str]| {
-            calls_made.borrow_mut().push(a.join(" "));
-            answer.borrow().clone()
+    fn the_drain_is_one_call_and_its_answer_names_what_it_did() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let run = |value: &str, guard: Option<&str>, said: Result<&str, TmuxError>| {
+            let said = said.map(String::from);
+            let ask = |a: &[&str]| {
+                asked.borrow_mut().push(a.join("\u{1e}"));
+                said.clone()
+            };
+            drain("%5", value, guard, 42, &ask)
         };
+        let q = "cockpit-review-5";
+        assert_eq!(
+            run(q, None, Ok("look at x\nand y\n\n")),
+            (Drain::Handed("look at x\nand y".into()), 1)
+        );
+        assert_eq!(asked.borrow().as_slice(), [CALL.join("\u{1e}")]);
+        assert_eq!(run(q, None, Ok("")), (Drain::Taken, 1));
+        let foreign = run("x ; kill-server", None, Ok("cockpit-drain-42:x ; kill-server\n"));
+        assert_eq!(foreign, (Drain::Lost("x ; kill-server".into()), 1));
+        assert!(
+            asked.borrow().iter().all(|c| *c == CALL.join("\u{1e}")),
+            "the value is in no command"
+        );
+        assert_eq!(run(q, None, Err(TmuxError::Failed("no buffer".into()))), (Drain::Lost(q.into()), 1));
+        for e in [TmuxError::Unreachable, TmuxError::NoAnswer] {
+            assert_eq!(run(q, None, Err(e.clone())), (Drain::Unchecked(e.to_string()), 1), "{e:?}");
+        }
+        let before = asked.borrow().len();
+        assert_eq!(run("", None, Ok("x")), (Drain::Nothing, 0));
+        let ro = "COCKPIT_READONLY is set";
+        assert_eq!(run(q, Some(ro), Ok("x")), (Drain::Unchecked(ro.into()), 0));
+        assert_eq!(asked.borrow().len(), before, "no call for an empty option or under a guard");
+    }
+
+    /// #2112: an observed plugin and COCKPIT_READONLY each guard the drain, so it makes no call.
+    #[test]
+    fn an_observed_plugin_or_readonly_makes_no_drain_call() {
+        assert_eq!(guard(true, false), None);
+        assert_eq!(guard(false, false), Some("review-gate is observed"));
+        assert_eq!(guard(true, true), Some("COCKPIT_READONLY is set"));
+    }
+
+    /// #2112: what a Stop does after its drain. A review handed over is the line on stdout and
+    /// running, with no delta and no ◆. One a paste took runs the ◆ and says nothing. One lost is
+    /// said and the ◆ runs, and a new reason joins the line. One unchecked is said with nothing
+    /// written and no delta. A turn ended, so no drain, runs the ◆.
+    #[test]
+    fn a_stop_hands_a_review_over_or_says_it_lost_and_runs_the_diamond() {
         let ran = std::cell::Cell::new(0);
+        let answer = std::cell::RefCell::new(("pending".to_string(), String::new()));
         let delta = |_: &str| {
             ran.set(ran.get() + 1);
-            ("pending".to_string(), String::new())
+            answer.borrow().clone()
         };
         let label = || "s:1 · t".to_string();
-        let run = |q: &str, said: Result<&str, &str>| {
-            *answer.borrow_mut() = said.map(String::from).map_err(String::from);
-            stop("%5", false, &read("", "", q), &ask, &delta, &label)
-        };
+        let go = |d: Option<(Drain, u32)>| stop("%5", false, &read("", "", "cockpit-review-5"), d, &delta, &label);
         let mark = vec!["set-option -p -t %5 @cockpit_review pending".to_string()];
-        let fx = run("", Ok(""));
-        assert_eq!((calls(&fx), calls_made.borrow().len(), ran.get()), (mark.clone(), 0, 1));
-        for there in ["buffer\narmed cockpit-review-5\n", "armed \n"] {
-            let fx = run("cockpit-review-5", Ok(there));
-            assert!(fx.tmux.is_empty() && fx.state.is_none() && fx.say.is_none(), "{there:?}");
-        }
-        assert_eq!(ran.get(), 1, "no delta for a queued or drained review");
+        let fx = go(Some((Drain::Handed("look at x".into()), 1)));
+        let handed = json!({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "look at x"}});
+        assert_eq!(fx.out, Some(handed));
         assert_eq!(
-            calls_made.borrow()[0],
-            "list-buffers -F buffer -f #{==:#{buffer_name},cockpit-review-5} ; display-message -p -t %5 armed #{@cockpit_review_queued}"
+            (fx.tmux.len(), fx.state, fx.say, fx.calls, ran.get()),
+            (0, Some(Req::Running), None, 1, 0)
         );
-        let fx = run("cockpit-review-5", Ok("armed cockpit-review-5\n"));
-        assert_eq!((calls(&fx), fx.state, fx.say), (mark.clone(), Some(Req::Recount), None));
-        let before = calls_made.borrow().len();
-        let fx = run("x ; kill-server", Ok(""));
-        assert_eq!(calls_made.borrow().len(), before, "no call for a value that is no buffer name");
-        assert_eq!((calls(&fx), fx.say), (mark, None));
-        assert_eq!(ran.get(), 3, "a delta for each review whose buffer is gone");
-        let fx = run("cockpit-review-5", Err("no server running"));
-        assert!(fx.tmux.is_empty() && fx.state.is_none(), "nothing written");
-        assert_eq!(fx.say.as_deref(), Some("the ◆ of s:1 · t cannot be updated: no server running"));
+        let fx = go(Some((Drain::Taken, 1)));
+        assert_eq!(
+            (calls(&fx), fx.state, fx.say, fx.out, fx.calls),
+            (mark.clone(), Some(Req::Recount), None, None, 1)
+        );
+        let lost = "the review queued for s:1 · t is lost: tmux holds no buffer cockpit-review-5 for this pane";
+        let fx = go(Some((Drain::Lost("cockpit-review-5".into()), 1)));
+        assert_eq!((calls(&fx), fx.say.as_deref()), (mark.clone(), Some(lost)));
+        *answer.borrow_mut() = (String::new(), "the diff cannot be read".into());
+        let fx = go(Some((Drain::Lost("cockpit-review-5".into()), 1)));
+        let both = format!("{lost}; the ◆ of s:1 · t cannot be updated: the diff cannot be read");
+        assert_eq!(fx.say, Some(both));
+        let before = ran.get();
+        let fx = go(Some((Drain::Unchecked("no server running".into()), 1)));
+        assert!(fx.tmux.is_empty() && fx.state.is_none() && fx.out.is_none(), "nothing written");
+        let unchecked = "the review queued for s:1 · t cannot be handed over: no server running";
+        assert_eq!((fx.say.as_deref(), ran.get()), (Some(unchecked), before));
+        *answer.borrow_mut() = ("pending".into(), String::new());
+        let fx = go(None);
+        assert_eq!((calls(&fx), fx.calls), (mark, 0));
+    }
+
+    /// review-gate's files for %5 on the server /zz in the fixture `name`, review/ made.
+    fn files(name: &str) -> (crate::hook::apply::tests::Fix, Files) {
+        let f = crate::hook::apply::tests::fixture(name);
+        let files = Files::of(&f.0, "/zz/default,1,0", "%5");
+        std::fs::create_dir_all(&files.dir).unwrap();
+        (f, files)
+    }
+
+    /// #52: a concession that is a plain file younger than an hour ends the turn with its first
+    /// line, control characters dropped, and removes it and the count. One older is removed unsaid
+    /// and the Stop goes on. An empty one gives no reason, and a link is neither read nor removed.
+    /// With no state folder there is none.
+    #[test]
+    fn a_concession_ends_the_turn_within_the_hour_and_a_link_is_none() {
+        let (f, fs) = files("rg-concede");
+        let at = fs.dir.join(fs.concede());
+        let mtime = |p: &Path| u64::try_from(std::fs::metadata(p).unwrap().mtime()).unwrap();
+        std::fs::write(&at, "blocked by\x07 a rule\nmore\n").unwrap();
+        let both = Op::Remove {
+            dir: Dir::Review,
+            names: vec![fs.count(), fs.concede()],
+        };
+        let fx = arm(Some(&fs), false, mtime(&at) + 3599, 10);
+        let why = json!({"continue": false, "stopReason": "cockpit: the agent conceded the goal: blocked by a rule"});
+        assert_eq!((fx.out, fx.files), (Some(why), vec![both]));
+        let fx = arm(Some(&fs), false, mtime(&at) + 3601, 10);
+        let stale = Op::Remove {
+            dir: Dir::Review,
+            names: vec![fs.concede()],
+        };
+        assert_eq!((fx.out, fx.files), (None, vec![stale]));
+        std::fs::write(&at, "\n").unwrap();
+        let fx = arm(Some(&fs), false, mtime(&at), 10);
+        assert_eq!(
+            fx.out.expect("an end")["stopReason"],
+            "cockpit: the agent conceded the goal: no reason given"
+        );
+        std::fs::remove_file(&at).unwrap();
+        let real = f.0.join("real");
+        std::fs::write(&real, "why\n").unwrap();
+        std::os::unix::fs::symlink(&real, &at).unwrap();
+        let fx = arm(Some(&fs), false, mtime(&real), 10);
+        assert!(fx.out.is_none() && fx.files.is_empty(), "a link is no concession");
+        let fx = arm(None, true, mtime(&real), 1);
+        assert!(fx.out.is_none() && fx.files.is_empty(), "no state folder");
+    }
+
+    /// #52: a Stop sent back counts one more and ends the turn at the cap, the count and the
+    /// concession removed, and any other Stop drops the count. 0 turns the cap off, a count that is
+    /// no number starts again, and an unset value, a word or 10 digits are 10.
+    #[test]
+    fn the_rewake_cap_counts_a_chain_and_ends_it_at_the_cap() {
+        let caps = ["", "3", "0", "x", "-1", "+3", "\u{663}", "999999999", "9999999999"].map(cap);
+        assert_eq!(
+            caps,
+            [10, 3, 0, 10, 10, 10, 10, 999_999_999, 10],
+            "a sign or a non-ASCII digit is no number"
+        );
+        let (_f, fs) = files("rg-cap");
+        let count = |n: &str| Op::Replace {
+            dir: Dir::Review,
+            name: fs.count(),
+            text: n.into(),
+        };
+        let put = |n: &str| std::fs::write(fs.dir.join(fs.count()), n).unwrap();
+        assert_eq!(arm(Some(&fs), true, 0, 3).files, [count("1")]);
+        put("1");
+        assert_eq!(arm(Some(&fs), true, 0, 3).files, [count("2")]);
+        put("2");
+        let fx = arm(Some(&fs), true, 0, 3);
+        let why = "cockpit: 3 stop-hook rewakes in one turn (@cockpit_rewake_cap 3); /goal clear ends the goal, a new prompt resumes it";
+        assert_eq!(fx.out, Some(json!({"continue": false, "stopReason": why})));
+        let both = Op::Remove {
+            dir: Dir::Review,
+            names: vec![fs.count(), fs.concede()],
+        };
+        assert_eq!(fx.files, [both]);
+        assert_eq!(arm(Some(&fs), true, 0, 0).files, [count("3")], "0 turns the cap off");
+        put("junk");
+        assert_eq!(arm(Some(&fs), true, 0, 3).files, [count("1")]);
+        let drop = Op::Remove {
+            dir: Dir::Review,
+            names: vec![fs.count()],
+        };
+        assert_eq!(arm(Some(&fs), false, 0, 3).files, [drop]);
+        std::fs::remove_file(fs.dir.join(fs.count())).unwrap();
+        assert!(arm(Some(&fs), false, 0, 3).files.is_empty(), "no count, nothing removed");
+    }
+
+    /// #2112: a label tmux cannot give is said as the pane's id with why, for either reason.
+    #[test]
+    fn a_label_read_that_fails_names_the_pane_by_its_id_and_why() {
+        assert_eq!(named_by("%5", Err(NoLabel::Gone)), "%5 (tmux has no such pane or did not answer)");
+        assert_eq!(named_by("%5", Err(NoLabel::ListUnread)), "%5 (tmux did not answer the agent list)");
+    }
+
+    /// #1992, #2112: when the walk faults, a Stop plans its cap alone: no drain call, no delta and
+    /// no pane write, here with a review queued and a tmux-review that would set the ◆.
+    #[test]
+    fn a_faulted_walk_plans_the_concession_and_the_cap_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let (f, fs) = files("rg-faulted");
+        let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
+        std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display())).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let p = r#"{"hook_event_name":"Stop","session_id":"s1","stop_hook_active":true}"#;
+        let ev = event::read(Verb::SubReconcile, p.as_bytes()).expect("the payload types");
+        let cx = Ctx {
+            now: 0,
+            us: 0,
+            pane: Some("%5"),
+            config: None,
+            said: Some("%5\u{1f}\u{1f}\u{1f}cockpit-review-5\n"),
+            tmux_review: Some(tool.as_path()),
+            root: Some(f.0.as_path()),
+            tmux: Some("/zz/default,1,0"),
+            rewake_cap: "1",
+            sets: true,
+            faulted: true,
+            claude_pid: None,
+        };
+        let fx = ReviewGate.on(&ev, &cx).expect("no fault");
+        let why = "cockpit: 1 stop-hook rewakes in one turn (@cockpit_rewake_cap 1); /goal clear ends the goal, a new prompt resumes it";
+        assert_eq!(fx.out, Some(json!({"continue": false, "stopReason": why})));
+        let both = Op::Remove {
+            dir: Dir::Review,
+            names: vec![fs.count(), fs.concede()],
+        };
+        assert_eq!(
+            (fx.files, fx.tmux.len(), fx.state, fx.say, fx.calls),
+            (vec![both], 0, None, None, 0)
+        );
+        assert!(!ran.exists(), "no delta");
     }
 
     /// #959, #2112: a tmux-review that is missing answers 127 and one past the bound is named, with

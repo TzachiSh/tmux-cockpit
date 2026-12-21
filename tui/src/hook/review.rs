@@ -1,19 +1,28 @@
 //! review-gate's files in the state folder's `tmux-cockpit/review/` ([`Dir::Review`]): the key a
-//! pane's rewake count and concession are named by, and `cockpit-tui concede`, the write behind
-//! `review-gate --concede` (#52, #2112). review-gate's Stop reads the concession by its own copy of
-//! the key until S4 of #2112 moves that Stop here, and a run.sh row holds the two equal. The
-//! buffer a queued review waits in has one name ([`queued`]), the one scripts/lib/review-deliver.sh
-//! gives it.
+//! pane's rewake count and concession are named by, which the review-gate plugin reads and writes
+//! at a Stop, and `cockpit-tui concede`, the write behind `review-gate --concede` (#52, #2112).
+//! The buffer a queued review waits in has one name ([`queued`]), the one
+//! scripts/lib/review-deliver.sh gives it, and the rewake cap one option ([`REWAKE_CAP`]).
 use super::plan::Dir;
 
-/// The tmux buffer a review queued for `pane` waits in, when `value`, the pane's
-/// `@cockpit_review_queued`, names it: `cockpit-review-N`, N the pane's number, the name
-/// scripts/lib/review-deliver.sh gives it (#2112). Any other value is none, as its readers put the
-/// name in a format and in a command, so no hand-set value reaches tmux there.
-pub fn queued(pane: &str, value: &str) -> Option<String> {
-    let name = format!("cockpit-review-{}", pane.strip_prefix('%').unwrap_or(pane));
+/// The tmux buffer a review queued for `pane` waits in: `cockpit-review-N`, N the pane's number,
+/// the name scripts/lib/review-deliver.sh gives it (#2112). The drain compares the pane's
+/// `@cockpit_review_queued` with it inside tmux, so the option's value never enters a command.
+pub fn queued(pane: &str) -> String {
+    format!("cockpit-review-{}", pane.strip_prefix('%').unwrap_or(pane))
+}
+
+/// The pane's queued buffer when `value`, its `@cockpit_review_queued`, names it ([`queued`]), and
+/// none for any other value, so no hand-set value reaches a command (#2112). A session's end and a
+/// SessionStart off delete it by this name.
+pub fn queued_named(pane: &str, value: &str) -> Option<String> {
+    let name = queued(pane);
     (value == name).then_some(name)
 }
+
+/// The option that caps a /goal rewake chain: the turn ends at that many Stops sent back in a row
+/// (#52, #2112). The dispatcher reads its global value in its one read.
+pub const REWAKE_CAP: &str = "@cockpit_rewake_cap";
 
 /// The most of a concession's line kept, in characters, as review-gate kept it (#52).
 const MOST: usize = 400;
@@ -49,6 +58,12 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// The concession's file in `review/` for the pane keyed `key` ([`key`]): written by `--concede`
+/// ([`concede`]) and read by the review-gate plugin's arm, which ends that pane's next turn on it.
+pub fn concede_name(key: &str) -> String {
+    format!("concede-{key}")
+}
+
 /// The concession's write, checked in review-gate's order: the pane by cockpit-msg's rule
 /// ([`crate::msg::in_pane`]), then the line, then the state folder by the one XDG rule
 /// ([`crate::msg::state_root`]). `review/` is held to the store's private-folder rule
@@ -63,7 +78,7 @@ fn concede(args: &[String], tmux: Option<&str>, pane: Option<&str>, state: Optio
     };
     let dir = crate::msg::state_root(state, home)?.join(Dir::Review.name());
     crate::store::own_leaf(&dir, crate::store::euid())?;
-    let name = format!("concede-{}", key(tmux.unwrap_or_default(), &pane));
+    let name = concede_name(&key(tmux.unwrap_or_default(), &pane));
     let text: String = line.chars().take(MOST).collect();
     let tmp = dir.join(format!(".{name}.{}", std::process::id()));
     crate::store::replace_file(&dir, &tmp, &dir.join(&name), text.as_bytes())
@@ -93,20 +108,14 @@ mod tests {
         assert_eq!(key("", "%3"), "-3");
     }
 
-    /// #2112: the pane's own buffer name is a queued review's, and another pane's, an empty value
-    /// and one that would be a format or a second command are not.
+    /// #2112: a queued review's buffer is named by the pane's number.
     #[test]
     fn a_queued_review_is_named_by_its_pane_alone() {
-        assert_eq!(queued("%7", "cockpit-review-7").as_deref(), Some("cockpit-review-7"));
-        for v in [
-            "",
-            "cockpit-review-8",
-            "cockpit-review-7 ; kill-server",
-            "#{pane_id}",
-            "cockpit-review-",
-        ] {
-            assert_eq!(queued("%7", v), None, "{v:?}");
-        }
+        assert_eq!(queued("%7"), "cockpit-review-7");
+        assert_eq!(queued("%12"), "cockpit-review-12");
+        assert_eq!(queued_named("%7", "cockpit-review-7").as_deref(), Some("cockpit-review-7"));
+        assert_eq!(queued_named("%7", "cockpit-review-70"), None);
+        assert_eq!(queued_named("%7", ""), None);
     }
 
     /// #52: the line's first 400 characters land under the pane's key in a private review/.

@@ -263,8 +263,10 @@ pub struct StopFailure<'a> {
     pub error: Option<&'a str>,
 }
 
-/// Stop: the in-flight array as its raw text, for [`super::subs::set`]'s checks, and whether the
-/// walk broke inside it. `broke` is no member: [`read`] sets it.
+/// Stop: the in-flight array as its raw text, for [`super::subs::set`]'s checks, whether the walk
+/// broke inside it, and `stop_hook_active`, true when Claude Code sent the turn back for a Stop
+/// hook's block, as /goal does: the review-gate plugin's rewake cap counts those (#52, #2112). A
+/// value of another type reads as none. `broke` is no member: [`read`] sets it.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Stop<'a> {
@@ -272,6 +274,8 @@ pub struct Stop<'a> {
     pub background_tasks: Option<&'a RawValue>,
     #[serde(skip)]
     pub broke: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub stop_hook_active: Option<bool>,
 }
 
 /// SessionEnd, as `sub-end` reads it: the `reason` the session ended for, by the id rule, as
@@ -522,6 +526,23 @@ mod tests {
         }
     }
 
+    /// #52, #2112: a Stop's `stop_hook_active` is read as the bool it holds, and a value of another
+    /// type, or none, reads as none.
+    #[test]
+    fn a_stops_stop_hook_active_is_its_bool_or_none() {
+        let active = |v: &str| {
+            let p = format!(r#"{{"hook_event_name":"Stop","session_id":"s1"{v}}}"#);
+            match ev(Verb::SubReconcile, &p).body {
+                Body::Stop(s) => s.stop_hook_active,
+                b => panic!("not a Stop: {b:?}"),
+            }
+        };
+        assert_eq!(active(r#","stop_hook_active":true"#), Some(true));
+        assert_eq!(active(r#","stop_hook_active":false"#), Some(false));
+        assert_eq!(active(r#","stop_hook_active":"true""#), None);
+        assert_eq!(active(""), None);
+    }
+
     /// Each recorded payload in tests/fixtures/hook-payloads whose event a sub verb takes.
     #[test]
     fn each_recorded_payload_a_sub_verb_takes_types_into_its_struct() {
@@ -559,7 +580,8 @@ mod tests {
                     e.body,
                     Body::Stop(Stop {
                         background_tasks: Some(_),
-                        broke: false
+                        broke: false,
+                        ..
                     })
                 ),
                 "{sid}"
