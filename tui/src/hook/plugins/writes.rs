@@ -69,6 +69,11 @@ mod tests {
             config: None,
             said: None,
             tmux_review: None,
+            root: None,
+            tmux: None,
+            rewake_cap: "",
+            sets: true,
+            faulted: false,
             claude_pid: None,
         }
     }
