@@ -1532,6 +1532,7 @@ is "and the board key (w) passes the pane it was pressed in" "board -p $sp1" \
 "$TMUX_REAL" -L "$SP" kill-server >/dev/null 2>&1
 fi
 
+# tests: scripts/cockpit-agents
 echo "== cockpit.tmux's popups open under a default-shell that reads plain words only (#1456) =="
 # tmux runs a popup's one-string command with the session's default-shell -c (tmux 3.8
 # popup.c:649-651, job.c:96-106 and :182-185), and fish refuses a whole line that holds sh syntax
@@ -28641,10 +28642,8 @@ is "and the ▲ stays a ▲ in the ascii tier" " #[fg=themered]▲" \
 fi
 
 echo "== the menu's What is each agent doing? lists every pane with its state (#125, #222) =="
-# The row replays the cockpit table's t, a popup over one tmux list-panes. Its
-# -F format, the popup command's last word (#1456), is resolved here on a server,
-# the same pass the popup's shell runs. Every word is shq'd (#1467): the format
-# holds no ' and no \, so it is the word after 'sh', inside its '...'.
+# The row replays the cockpit table's t, a popup over scripts/cockpit-agents (#2627), which
+# runs one tmux list-panes. The script runs here on a server, with no key to wait for.
 if need_tmux "the agents popup"; then :; else
 AGS="cockpit-agents2-$$"; SOCKS="$SOCKS $AGS"
 "$TMUX_REAL" -L "$AGS" -f /dev/null new-session -d -s ag -x 200 -y 50 \
@@ -28657,8 +28656,6 @@ case "$("$TMUX_REAL" -L "$AGS" list-keys -T prefix | awk '$4=="a"')" in
     *) bad "the menu has the row, replaying the cockpit table's t" \
             "What is each agent doing? ... send-keys -K t" "absent" ;;
 esac
-AGF=$("$TMUX_REAL" -L "$AGS" list-keys -T cockpit | awk '$4=="t"' |
-    sed -n "s/.* 'sh' '\([^']*\)'\"\$/\1/p")
 "$TMUX_REAL" -L "$AGS" new-window -d -t ag: 'exec -a claude sleep 300' >/dev/null 2>&1
 AGP=$("$TMUX_REAL" -L "$AGS" new-window -d -t ag: -n plain -P -F '#{pane_id}' 'sleep 300' \
     2>/dev/null)
@@ -28678,9 +28675,9 @@ pane_runs "$AGS" "$AGP" sleep sleep 300  # its name reads sleep before sleep run
 # that would slide the title one column left.
 is "two agent panes with their state, the plain pane with the sentinel, in fixed columns" \
    "ag:0             needs-input  alpha  two  spaces|ag:1             running      bravo|ag:2             -            plain" \
-   "$("$TMUX_REAL" -L "$AGS" list-panes -a -F "$AGF" 2>/dev/null | paste -sd'|' -)"
+   "$(TMUX="$SOCKDIR/$AGS,0,0" "$DIR/scripts/cockpit-agents" </dev/null 2>/dev/null | paste -sd'|' -)"
 is "and the popup needs no column(1), which split a title on its spaces" "0" \
-   "$("$TMUX_REAL" -L "$AGS" list-keys -T cockpit | awk '$4=="t"' | grep -c 'column')"
+   "$(grep -c '|[[:space:]]*column' "$DIR/scripts/cockpit-agents")"
 "$TMUX_REAL" -L "$AGS" kill-server >/dev/null 2>&1
 fi
 
@@ -35073,7 +35070,7 @@ rm -rf "$BCR" "$BCM" "$BCD"
 fi
 
 echo "== key-popup (#2566): each press hands its own client and pane to its popup, and stores none =="
-# The board, review, branch, info and panel keys run scripts/key-popup by run-shell -b, which
+# The board, review, branch, info, panel and agents keys run scripts/key-popup by run-shell -b, which
 # expands #{client_name} and #{pane_id} at the press. The launcher opens the popup on that client
 # and pane, and hands the popup's script the pane, and the client to the board and the branch
 # picker, as words. Two real clients from rc_host, A on session a and B on session b, each press
@@ -35165,27 +35162,36 @@ loaded_on "$KPS" "#2566: prefix f hands each client's popup its own pane and the
        "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-panel '' "$kpw") \
 $(kp_popups "$KPB" "$KPPB" cockpit-panel '' "$kpw") $(kp_src)"
 }
-# K8 (#2627): a client 3 lines tall presses the board, branch, info and panel keys. By tmux's
-# rule for -w and -h (N% of the client's size, rounded down) each popup is under 3 cells, so
-# key-popup says so on that client and asks for none. The board's, branch's and info's heights
-# come from @cockpit_popup_height, and the panel's 94% by 90% is fixed, so its line names the
-# window. A gets its old size back after.
+# The agents key is the cockpit table's t, which the menu's row replays. The menu draws on no
+# client 3 lines tall, so these rows put the client in the cockpit table and type t.
+kp_cockpit() {                # <client>: the cockpit table's t, typed on that client
+    "$TMUX_REAL" -L "$KPS" switch-client -c "$1" -T cockpit >/dev/null 2>&1
+    if [ "$1" = "$KPA" ]; then rc_keys "$KPO" 0 t; else rc_keys "$KPO" 1 t; fi
+}
+# K8 (#2627): a client 3 lines tall presses the board, branch, info, panel and agents keys. By
+# tmux's rule for -w and -h (N% of the client's size, rounded down) each popup is under 3 cells,
+# so key-popup says so on that client and asks for none. The board's, branch's and info's
+# heights come from @cockpit_popup_height, and the panel's 94% by 90% and the agents list's 78%
+# by 40% are fixed, so their lines name the window. A gets its old size back after.
 loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for the popup keys" && {
     : > "$KPD/calls"
     rc_size "$KPS" "$KPO" 0 40x3
-    kp_press "$KPA" w; kp_press "$KPA" b; kp_press "$KPA" i; kp_press "$KPA" f
+    kp_press "$KPA" w; kp_press "$KPA" b; kp_press "$KPA" i; kp_press "$KPA" f; kp_cockpit "$KPA"
     until_file "$KPD/calls" "*36 by 2*"
     until_file "$KPD/calls" "*28 by 2*28 by 2*"
     until_file "$KPD/calls" "*37 by 2*"
+    until_file "$KPD/calls" "*31 by 1*"
     kpl="display-message -c $KPA -l cockpit: tmux opens no popup under 3 cells, and this one would be"
     is "#2627: a client under 3 cells is said on its status line for the popup keys, and no popup is asked for" \
-       "1|2|1|0" "$(grep -cxF -- "$kpl 36 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep \
+       "1|2|1|1|0" "$(grep -cxF -- "$kpl 36 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep \
 -cxF -- "$kpl 28 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep -cxF -- \
-"$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+"$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -cxF -- \
+"$kpl 31 by 1, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
     rc_size "$KPS" "$KPO" 0 80x24
 }
 # K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
-# only for a short side the key took from it, and the window for a fixed size.
+# for a short side the key took from it whose client side is 3 cells or more, the window for any
+# other short side, and both when the two short sides differ.
 kp_small() {                  # <client width> <client height> <from> [<width> <height>] -> what key-popup says, rc
     env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$KPA" "$KPPA" \
         "$1" "$2" "${4:-70%}" "${5:-70%}" "$3" ' board ' "$DIR/scripts/cockpit-board" 2>&1 </dev/null \
@@ -35236,7 +35242,7 @@ is "#2566: key-popup refuses a pane that is no pane id, no client, too few words
    "key-popup: @1 is no pane id, so no popup opened
 rc=1|cockpit: key-popup needs the client the key was pressed in, so no popup opened
 rc=1|cockpit: key-popup needs the client's size, a width, a height, their source, a title and a script
-rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info or cockpit-panel, not $DIR/scripts/tm
+rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-panel or cockpit-agents, not $DIR/scripts/tm
 rc=1|cockpit: key-popup needs the client's width and height, so no popup opened
 rc=1|cockpit: key-popup takes wh, h or - for the sides the size options set, not w
 rc=1|cockpit: the popup's width is 5%5, not N or N%, so no popup opened
@@ -35276,10 +35282,25 @@ kpl+=" gets no popup, so no popup opened"
 until_file "$KPD/calls" "*$kpl*"
 is "#2627: a control-mode client's press says it gets no popup" "1|0" \
    "$(grep -cxF -- "$kpl" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+# K12 (#2627): A presses t, then B. The agents list takes no pane and no client, so each popup's
+# command is the mark and the script alone, at the fixed 78% by 40%, on the client that pressed.
+# It runs last: a bound display-popup, as t was before, opens a real popup that waits for a key
+# and would take every press after it.
+kpq=$(. "$DIR/scripts/lib/fmt.sh" && shq "$DIR/scripts/cockpit-agents")
+loaded_on "$KPS" "#2627: the agents key opens each client's popup on its own client and pane" && {
+    : > "$KPD/calls"
+    kp_cockpit "$KPA"; kp_cockpit "$KPB"
+    until_file "$KPD/calls" "*display-popup -c $KPA *"
+    until_file "$KPD/calls" "*display-popup -c $KPB *"
+    kpt="-w 78% -h 40% -T  agents  -E COCKPIT_POPUP=1 $kpq"
+    is "#2627: the agents key opens each client's popup on its own client and pane" \
+       "1 1" "$(grep -cxF -- "display-popup -c $KPA -t $KPPA $kpt" "$KPD/calls") $(grep -cxF -- \
+"display-popup -c $KPB -t $KPPB $kpt" "$KPD/calls")"
+}
 "$TMUX_REAL" -L "$KPO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
 wait "$KPPIDC" 2>/dev/null
-unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_small
+unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_small kp_cockpit
 rm -rf "$KPD"
 fi
 
@@ -41241,15 +41262,12 @@ ac_wd() {                     # ac_wd <pane> -> cockpit-tui workdir's exit code
 is "the board: cursor, OPENCODE, CLAUDE are agents, snooze is not" "0 0 0 1" \
     "$(ac_wd "$ACU") $(ac_wd "$ACO") $(ac_wd "$ACL") $(ac_wd "$ACS")"
 
-# prefix t's popup: its command, as the binding holds it, run on this server. It starts with
-# the popup mark, an assignment sh takes as it is (#1248), then shq'd words only (#1467), and
-# /bin/sh runs list-panes (#1456). list-keys prints each " in it as \", which goes back to " here.
-ac_t=$(ac list-keys -T cockpit t |
-    sed -n "s/.* \"\\(COCKPIT_POPUP=1 '\\/bin\\/sh' '-c' .*\\)\"\$/\\1/p" | sed 's/\\"/"/g')
+# prefix t's popup: scripts/cockpit-agents, run on this server with no key to wait for (#2627).
 for p in "$ACU" "$ACO" "$ACL" "$ACS"; do ac set -p -t "$p" @panestate needs-input; done
 is "prefix t: the state of cursor, OPENCODE, CLAUDE, and - for snooze" \
     "needs-input needs-input needs-input - " \
-    "$(TMUX="$ACSP,0,0" sh -c "$ac_t" </dev/null 2>/dev/null | sed 1d | awk '{printf "%s ", $2}')"
+    "$(TMUX="$ACSP,0,0" "$DIR/scripts/cockpit-agents" </dev/null 2>/dev/null | sed 1d |
+        awk '{printf "%s ", $2}')"
 
 # tmux-jump: every pane is marked needs-input, so the cycle is the agents' panes alone.
 ac_jump() {                   # ac_jump <from> -> the pane prefix u lands on
@@ -43506,10 +43524,8 @@ fi
 echo "== every popup key cockpit.tmux binds starts its command with the scans' mark (#1248) =="
 # The scans skip a modal pane whose command starts with lib/fmt.sh's mark, so a popup without it
 # would count as a pane on tmux next-3.9. The six popup keys a default load binds: t, b, f, i, r
-# and w. t is the one display-popup, and tmux prints a bound command's argument as
-# #{pane_start_command} prints a pane's: both go through args_escape, which double-quotes a
-# string with a space. b, f, i, r and w run scripts/key-popup (#2566), whose one popup_open call
-# takes its command from popup_cmd.
+# and w. All six run scripts/key-popup (#2566, t since #2627), whose one popup_open call takes its
+# command from popup_cmd, so no key binds a display-popup of its own.
 # A popup command built anywhere but lib/fmt.sh's popup_cmd could start without the mark, so
 # only fmt.sh names it, by its variable or its text (#1467). fmt.sh's own lines are the
 # pattern's positive control: a pattern that matches nothing lists no file at all.
@@ -43522,7 +43538,7 @@ MPK="cockpit-mpk-$$"; SOCKS="$SOCKS $MPK"; MPKD=$(mktmpd)
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$MPK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 MPKL=$("$TMUX_REAL" -L "$MPK" list-keys -F '#{key_command}' 2>/dev/null)
-is "six keys open a popup, and each popup's command starts with the mark" "1 1|5|1 1" \
+is "six keys open a popup, and each popup's command starts with the mark" "0 0|6|1 1" \
    "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")|\
 $(grep -c 'key-popup' <<<"$MPKL")|$(grep -c '^popup_open ' "$DIR/scripts/key-popup") \
 $(sed -n '/^popup_open() {/,/^}/p' "$DIR/scripts/lib/fmt.sh" | grep -c -- '-E "$(popup_cmd ')"
