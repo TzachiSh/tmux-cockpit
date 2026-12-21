@@ -242,8 +242,10 @@ branch, not the launch folder's. So each push starts `cockpit-tui` twice in
 the background, once for its version and once for the folder. A board the
 plugin refuses (missing, older than the plugin needs, or no `timeout` on PATH)
 gives no pane a folder, so the branch is cleared and the bar names none; the
-load hint already says why. A pane gone before the read, or a read tmux fails,
-writes nothing. A pane id that `lib/pane.sh`'s `is_pane`
+load hint already says why. A `cockpit-tui workdir` that took over 3 s or failed
+for the pane gives it no folder either, so its branch is cleared the same way,
+and nothing says so, since the hook runs on every focus change. A pane gone
+before the read, or a read tmux fails, writes nothing. A pane id that `lib/pane.sh`'s `is_pane`
 refuses (`%1x` too) writes nothing and says so on stderr, with exit 0: the
 hooks pass `#{pane_id}`, which `is_pane` always takes, so only a call by hand
 sees it. A `lib/pane.sh` or `lib/workdir.sh` that cannot load writes nothing

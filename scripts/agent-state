@@ -248,11 +248,12 @@ account-auto|account-auto-all)
 # "loaded <pid>:<start>", and accounts switch takes the mod's way only while the pane runs that
 # claude. A pane with no such value, or one of another shape, gets no loaded mark: it exits 1 and
 # says so, and the switch restarts the pane, whose mark names no claude. A tmux read of the value
-# that fails, or that answers for another pane as tmux does for a pane that is gone, writes no
-# mark either: tmux's error when it gave one, then a line that says the read failed, and exit 2
-# (lib/pane.sh's pane_read). held also unsets the pane's bill, its file and what the mod said, as
-# no request goes out on that bill. on and refused are @cockpit_bill_said: a request went out on
-# the account's token, or the mod refused that token and why.
+# that fails, or whose answer is not that pane's, as a read of a pane that is gone answers every
+# field empty and exits 0 (tmux 3.8), writes no mark either: tmux's error when it gave one, then a
+# line that says the read failed, and exit 2 (lib/pane.sh's pane_read). held also unsets the pane's
+# bill, its file and what the mod said, as no request goes out on that bill. on and refused are
+# @cockpit_bill_said: a request went out on the account's token, or the mod refused that token and
+# why.
 # A word it does not know, a pane that is no pane id, an account name with a character accounts
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
 account-mod)
