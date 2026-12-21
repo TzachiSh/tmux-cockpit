@@ -26149,6 +26149,7 @@ printf '%s\n' '#!/bin/sh' \
     '[ -z "${AKHELPER-}" ] || echo "{\"apiKeyHelper\":\"/bin/false\"}" > "$CLAUDE_CONFIG_DIR/settings.json"' \
     'env | sed -nE "s/^(AKOUT|AKVARS|$AKVARS)=.*/\1/p" |' \
     '    LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
+    'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$AKOUT.pcd"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
@@ -26220,6 +26221,10 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
     is "the claude a row starts gets no login variable from tmux's environment (#1958)" \
         "AKOUT AKVARS" "$(cat "$akd/out.env" 2>&1)"
+    # #2612: tmux's environment names a folder with an active profile, which Claude Code would
+    # take over the folder's login once that stops working. The start names the empty one.
+    is "the claude a row starts reads Anthropic profiles from the empty anthropic-none, not tmux's folder (#2612)" \
+        "$aknone" "$(cat "$akd/out.pcd" 2>&1)"
     # akshut prints shut once the popup has closed: its border, titled " accounts " (scripts/tm), is
     # gone, which is after tm's last line, not only the picker's. A key the closing popup takes is
     # lost, so each prefix y after one waits for that: here the digit's tm exits once the window
@@ -26335,13 +26340,17 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
     # waits for Enter.
-    rm -f "$akd/out" "$akd/out.env"
+    rm -f "$akd/out" "$akd/out.env" "$akd/out.pcd"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*a add*'
     "$TMUX_REAL" -L "$AKO" send-keys -t o a
     until_file "$akd/out" '?*'
     is "Add account logs claude in under the next folder, in home (#1815)" \
         "$akh/.claude-4|$akh" "$(cat "$akd/out" 2>/dev/null)"
+    # #2612: a sign-in to a Console account with no API key is kept as a profile, so the login
+    # keeps the folder tmux's environment names, and anthropic-none stays empty
+    is "Add account's login reads profiles from tmux's folder, where a sign-in with no API key is kept (#2612)" \
+        "$akd/profile" "$(cat "$akd/out.pcd" 2>&1)"
     until_cap "$AKO" o '*Enter closes this window*'
     akl="$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)"
     akl="$akl|$(ls -d "$akh/.claude-4" 2>/dev/null)"
@@ -27259,6 +27268,7 @@ mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
     '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @panestate running' \
+    'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$ASWOUT.pcd"' \
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
@@ -27283,6 +27293,7 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
     set -g @cockpit_agents_glob '|claude|' \; \
     set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
     set-environment -g ASWTMUX "$TMUX_REAL" \; \
+    set-environment -g ANTHROPIC_CONFIG_DIR "$aswd/profile" \; \
     set-environment -g ANTHROPIC_API_KEY not-a-token >/dev/null 2>&1
 asw_run() {
     HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
@@ -27338,11 +27349,24 @@ is "a switch under a managed drop-in that sets apiKeyHelper refuses, and the pan
     "cockpit-tui: accounts: $aswk was not restarted under 3: $aswpart sets apiKeyHelper, whose key outranks the account's sign-in|$aswkpid" \
     "$aswgot|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
 rm -rf "$aswd/managed"
+# #2612: an anthropic-none that holds a file could hand claude an Anthropic profile, so a switch
+# and a start refuse, with its reason, and the pane keeps its process.
+aswnone="$aswd/state/tmux-cockpit/anthropic-none"
+(umask 077; mkdir -p "$aswnone") && : > "$aswnone/planted"
+aswfull="$aswnone is not empty, so an Anthropic profile could be read from it"
+is "a switch whose anthropic-none holds a file refuses, and the pane stays (#2612)" \
+    "cockpit-tui: accounts: $aswk was not restarted under 3: $aswfull|$aswkpid" \
+    "$(asw_run "$aswk")|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswk" 2>&1)
+is "accounts start whose anthropic-none holds a file opens no window (#2612)" \
+    "cockpit-tui: accounts: no window opened for 3: $aswfull|$aswwin" "$aswgot|$(asw_wins)"
+rm -f "$aswnone/planted"
 for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
     [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
         "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1
 done
-rm -f "$aswd/out"
+rm -f "$aswd/out" "$aswd/out.pcd"
 unset -f asw_wins
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
@@ -27352,6 +27376,8 @@ is "a pane whose claude has not loaded the account mod restarts, and stderr says
 until_file "$aswd/out" '?*'
 is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
     "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
+is "the switch's new claude reads Anthropic profiles from the empty anthropic-none, not tmux's folder (#2612)" \
+    "$aswnone" "$(cat "$aswd/out.pcd" 2>&1)"
 is "the switch forgot the ended claude's session id (#1604)" "" \
     "$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @cockpit_session 2>/dev/null)"
 is "the new claude's first hook write lands after the forget, and stays (#1604)" running \
@@ -32582,6 +32608,7 @@ RS="cockpit-rs-$$"; SOCKS="$SOCKS $RS"; RSD=$(mktmpd)
 mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/start" "$RSD/d#(touch \$RSPWN)" \
     "$RSD/home/.claude"
 { printf '#!/bin/sh\nprintf %%s "${CLAUDE_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/rancfg")"
+  printf 'printf %%s "${ANTHROPIC_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/ranacd")"
   printf 'printf "[%%s]" "$PWD" "$@" > %s\nexec sleep 3600\n' "$(tq "$RSD/ran")"; } \
     > "$RSD/stub/claude"
 chmod +x "$RSD/stub/claude"
@@ -32631,7 +32658,8 @@ rs_agent() {
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
 rs_run() {                    # <action-line> <expect>: one trip; the note it left
-    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rancfg" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
+    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rancfg" "$RSD/ranacd" "$RSD/rcargs" "$RSD/rcline" \
+        "$RSD/split"
     : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
@@ -32964,6 +32992,14 @@ is "#1746: a session under Claude Code's default resumes with no CLAUDE_CONFIG_D
     "[$RSD/work][--resume][$SID] unset" \
     "$(cat "$RSD/ran" 2>/dev/null) $(cat "$RSD/rancfg" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" set-environment -gu CLAUDE_CONFIG_DIR
+# #2612: o resumes with Anthropic profiles read from the state folder's empty anthropic-none, not
+# the folder the server's environment names, whose active profile Claude Code could bill on
+"$TMUX_REAL" -L "$RS" set-environment -g ANTHROPIC_CONFIG_DIR "$RSD/profile"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @panestate
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "o resumes with Anthropic profiles read from the empty anthropic-none, not the server's folder (#2612)" \
+    "$RSD/state/tmux-cockpit/anthropic-none" "$(cat "$RSD/ranacd" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" set-environment -gu ANTHROPIC_CONFIG_DIR
 # #1746: a pane whose hooks did not see its config dir, or whose account's dir is gone, resumes
 # nothing, and the note names the pane and says why, in cockpit-tui's words
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_cfg_unseen 1
