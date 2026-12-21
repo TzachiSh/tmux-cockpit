@@ -144,9 +144,10 @@ names none, and checks the end of every line (#2608). These stay as they are:
   on the queued review's option name, delivers nothing and leaves the staged buffers, which
   `--deliver` deletes. It returns 1 with no notice, and the store keeps the comments
   (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
-- The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src`: it runs each line
-  alone, so a cut set keeps the last move's `@cockpit_move_src`, the menu still opens, and a
-  pick moves that older window. A fix would need a client in its test, and the cut is rare.
+- The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src` and
+  `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
+  menu still opens, and a pick moves that older window, or starts its new session in that older
+  pane's folder. A fix would need a client in its test, and the cut is rare.
 - The `NO_COLOR` block in `cockpit.tmux`, at load: a cut leaves the later slots in colour until
   the next load.
 - In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full

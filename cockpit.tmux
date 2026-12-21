@@ -489,13 +489,21 @@ fi
 # goes through %%% once into an option, so #( never runs. Four # for two expansions.
 # A session name's # is doubled by backreference: on 3.8 an s/// pattern of a bare #
 # matches nothing, and a ## replacement inserts nothing.
+# A new session starts in the moved pane's work folder, the board's and tm's (#2247), which
+# tmux-move writes into @cockpit_move_cwd once the name is typed. The pane is pinned by id, as
+# the source is. run-shell without -b waits for it, and the key unsets the option first, so a
+# failed or missing run leaves it empty and the if-shell creates nothing. The path waits in an
+# option, as @cockpit_rename_cmd's does: the block below is quoted. The key is the option's one
+# reader, so it is set with the key alone.
 if [ -n "$mk" ]; then
+    tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
     {
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
         cat <<'EOF'
     set -gF @cockpit_move_src "#{window_id}"
-    set -gF @cockpit_move_cwd "#{pane_current_path}"
-    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ }'\""
+    set -gF @cockpit_move_pane "#{pane_id}"
+    set -gu @cockpit_move_cwd
+    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
 }
 EOF
     } | skey move "$mk" || mk=""

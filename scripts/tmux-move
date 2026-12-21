@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# tmux-move — the folder of the move menu's new session (prefix M, "new session...", #2247).
+#   tmux-move <%id>   the moved window's active pane, pinned by the key in @cockpit_move_pane
+# The key unsets @cockpit_move_cwd, and the prompt runs this before its new-session -c reads
+# that option. It writes the pane's work folder there: lib/workdir.sh's pane_workdir, the folder
+# the board shows and tm starts a session in. On any failure the option stays unset, so no
+# session is made and nothing moves, and the client says why until a key, in tm's words for a
+# session it could not make. The typed name is read from @cockpit_move_dst for that message
+# alone, so it never passes through a shell. run-shell waits for this script and would show
+# any output or a non-zero exit over the message, so it prints nothing and exits 0.
+set -u
+
+d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
+[ -L "$d" ] && d=$(n=0
+    while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
+        case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+
+pane=${1-}
+name=$(tmux show-option -gqv @cockpit_move_dst 2>/dev/null)
+# A lib/workdir.sh that cannot load is said through lib/fmt.sh's load_fault, in the shape of
+# tmux-where's pane.sh load. One without fmt.sh says nothing: the option stays unset all the same.
+# shellcheck source=lib/workdir.sh
+. "${d%/*}/lib/workdir.sh" 2>/dev/null || {
+    # shellcheck source=lib/fmt.sh
+    . "${d%/*}/lib/fmt.sh" 2>/dev/null &&
+        load_fault tmux-move workdir.sh "the session '$name' was not created"
+    exit 0
+}
+dir=$(pane_workdir "$pane"); rc=$?
+if [ "$rc" -eq 0 ] && [ -n "$dir" ]; then
+    # cockpit_key_arg keeps a folder that ends in ; whole (#1908)
+    tmux set-option -g @cockpit_move_cwd "$(cockpit_key_arg "$dir")"
+else
+    dmsg -d 0 "cockpit: could not create session '$name': $(pane_no_dir "$rc" "$pane")" 2>/dev/null
+fi
+exit 0
