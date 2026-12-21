@@ -482,7 +482,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
   local n nneed touch pw ph t=0 rows w h hmax said refused='' why='' pre=''
   SAY_TO=$client
-  num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
+  popup_client_size "$cw" "$ch" || die "cockpit: tm --popup $REPLY"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
   [ -z "$pane" ] || is_pane "$pane" || die "cockpit: tm --popup takes a pane id, not '$pane'"
   IFS=$US read -r n nneed touch pw ph < <(tmux display-message -p \
@@ -551,16 +551,12 @@ clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
 }
 
 ceiling() {  # ceiling VAR OPTION WHOLE NAME -- OPTION, tmux's NAME, as N% of WHOLE or N cells
-  # OPTION is one or more digits and at most one trailing %, read as decimal. Any other value
-  # is added to popup()'s refused as "NAME is OPTION", for popup() to say in one line (#2551).
-  local n=${2%\%} c
+  # OPTION is read in cells by lib/fmt.sh's popup_cells, as key-popup reads its size (#2627).
+  # Any other value is added to popup()'s refused as "NAME is OPTION", for popup() to say in one
+  # line (#2551).
+  local c
   [ -n "$2" ] || return 0
-  num "$n" || { refused+="${refused:+ and }$4 is $2"; return 0; }
-  # 10#: a leading 0 would read as octal, so 010 would be 8 and 08 an error (#2551)
-  case $2 in
-    *%) c=$((10#$n * $3 / 100)) ;;
-    *)  c=$((10#$n)) ;;
-  esac
+  popup_cells c "$2" "$3" || { refused+="${refused:+ and }$4 is $2"; return 0; }
   [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
 }
 
