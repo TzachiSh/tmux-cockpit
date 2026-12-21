@@ -4399,6 +4399,40 @@ else
     is "#2572: a HUP to the caller's group ends an ls-files and the caller at once" "129|under 5 s|" \
        "$gb_rc|$([ "$gb_ms" -lt 5000 ] && echo "under 5 s" || echo "$gb_ms ms")|$(pids_gone "$GBD/pids" 3 sleep)"
 fi
+# git_bound's table: each verb it names, and status for the default arm. Three distinct bounds
+# show the arm each verb takes, and GIT_HOW whether it keeps --foreground.
+# shellcheck disable=SC2034  # GIT_BOUND* are read by git.sh's git_bound
+is "#2572: git_bound gives each verb its bound and its mode" \
+   "worktree add=3
+worktree remove=3
+add=2
+diff=2
+diff-index=2
+diff-tree=--foreground 2
+ls-files=--foreground 2
+write-tree=--foreground 2
+cat-file=--foreground 2
+update-index=--foreground 2
+status=--foreground 1" \
+   "$( . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=2 GIT_BOUND_WORKTREE=3
+       for gbt_v in 'worktree add' 'worktree remove' add diff diff-index diff-tree ls-files \
+                   write-tree cat-file update-index status; do
+           read -ra gbt_a <<< "$gbt_v"; git_bound "${gbt_a[@]}"
+           printf '%s=%s\n' "$gbt_v" "${GIT_HOW[*]}"
+       done )"
+# review's --loop reads the filter drivers first (git_refused): a read past its bound opens no
+# review (124) and says the time-out, not a diff it cannot read after a second wait.
+mkdir -p "$GBD/rv" "$GBD/st"
+printf '#!/bin/sh\nexit 0\n' > "$GBD/rv/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$GBD/rv/revdiff"
+chmod +x "$GBD/rv/tmux" "$GBD/rv/revdiff"
+printf '%s\n' --get-regexp > "$GBD/mode"; rm -f "$GBD/pids"; : > "$GBD/st/comments.md"
+is "#2572: --loop, a filter-driver read past its bound opens no review (124) and says so" \
+   "124|git config timed out after 10 s, reading the filter drivers in $GBD/r" \
+   "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$GBD/rv:$GBD/bin:$PATH" \
+        "$DIR/scripts/tmux-review" --loop "$GBD/r" "$GBD/st/comments.md" < /dev/null > /dev/null 2>&1
+      printf '%s|%s' "$?" "$(cat "$GBD/st/revdiff.err" 2>/dev/null)")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
 rm -rf "$GBD"; unset GBD gb_git gb_t0 gb_p gb_rc gb_ms
 
 echo "== review-gate plugin: hands a queued review over once, flags ◆ on a finished unreviewed diff, never blocks =="
