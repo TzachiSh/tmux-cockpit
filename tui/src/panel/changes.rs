@@ -439,6 +439,10 @@ impl Gh {
 struct Fetched {
     at: u64,
     since: Option<u64>,
+    /// The branch read it was asked with, [`ci_branch`]'s answer: a kept part serves only the
+    /// same answer, so a checkout or a branch read that came back shows no CI row or git note
+    /// of the read before (#2625).
+    branch: Result<Option<String>, Note>,
     items: Vec<Item>,
     more: Vec<(Kind, More)>,
     /// What the cleaning hid in `items`, as [`Changes::hidden`] counts it.
@@ -535,12 +539,13 @@ impl Collector {
     }
 
     /// The GitHub part: the one kept from under [`REFRESH_SECS`] ago when its
-    /// `since` matches, else a refresh if the floor and the search limit allow.
+    /// `since` and branch read match, else a refresh if the floor and the search limit allow.
     fn github(&mut self, key: &str, repo: &str, br: Result<Option<&str>, Note>, since: Option<u64>) -> Fetched {
         let now = (self.clock)();
         let mut f = Fetched {
             at: now,
             since,
+            branch: br.clone().map(|b| b.map(str::to_string)),
             items: vec![],
             more: vec![],
             hidden: 0,
@@ -549,7 +554,7 @@ impl Collector {
         if let Some(old) = self.fetched.get(key) {
             let age = now.saturating_sub(old.at);
             if age < REFRESH_SECS {
-                if old.since == since {
+                if old.since == since && old.branch == f.branch {
                     return old.clone();
                 }
                 f.note = Some(Note::Floor {
