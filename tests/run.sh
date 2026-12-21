@@ -7894,7 +7894,7 @@ fi
 # beside the sub-* verbs, where the top's is still fresh. #2255 took agent-poll's with the script.
 # #2112 dropped the sweep's own site in agent-state, as its arm moved up with recount's, and
 # notify's, as its routing to cockpit-tui's hook reads lib/hook.sh from the top's site, which no
-# arm before it changes.
+# arm before it changes. #2247 added tmux-move.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
@@ -7910,6 +7910,7 @@ scripts/review-gate:1
 scripts/tm:2
 scripts/tmux-branch:1
 scripts/tmux-jump:1
+scripts/tmux-move:1
 scripts/tmux-open-path:2
 scripts/tmux-rename:1
 scripts/tmux-review:1
@@ -7917,7 +7918,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 25 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -13410,6 +13411,10 @@ loaded_on "$PM" "off keeps stock select-pane -M" &&
         *) bad "off keeps stock select-pane -M" "select-pane -M" \
              "$("$TMUX_REAL" -L "$PM" list-keys -T prefix | awk '$4=="M"')" ;;
     esac
+# #2247: the move key is @cockpit_move_cmd's one reader, so a load with the key off sets none.
+loaded_on "$PM" "#2247: off sets no @cockpit_move_cmd" &&
+    is "#2247: off sets no @cockpit_move_cmd" "" \
+       "$("$TMUX_REAL" -L "$PM" show-option -gqv @cockpit_move_cmd 2>/dev/null)"
 "$TMUX_REAL" -L "$PM" kill-server >/dev/null 2>&1
 fi
 
@@ -13433,24 +13438,38 @@ MVD=$(mktmpd)      # keeper's own dir: the new session made for it must start th
 "$TMUX_REAL" -L "$MVO" -f /dev/null new-session -d -s o -x 90 -y 26 \
     "$TMUX_REAL -L $MV attach -t work" >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -L "$MV" list-clients -F '#{client_name}'
+MVC=$("$TMUX_REAL" -L "$MV" list-clients -F '#{client_name}' 2>/dev/null | head -1)
 OP=$("$TMUX_REAL" -L "$MVO" list-panes -t o -F '#{pane_id}' | head -1)
 # OP's screen trails the inner client, and under load it can still show the last
 # case's prompt ("new session: agents") or menu. A wait for a word that stale
 # screen also holds returns at once, the next key lands before the menu is up,
 # and Enter picks the menu's first row, agents (#347). So the old menu and
-# prompt must be gone first, and the wait is for the menu's own title.
+# prompt must be gone first, and the wait is for the menu's own title. The client must
+# also read 'root 0' just before C-b M: no key table or prefix left from the last key.
 mv_open() {                   # press prefix M and wait for the menu; a no-show is one clean failure
     local i
     for i in $(seq 1 "$POLLS"); do
         case "$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$1" 2>/dev/null)" in
-            *'new session:'*|*'move '[0-9]*:*' to '*) sleep 0.1 ;;
-            *) break ;;
+            *'new session:'*|*'move '[0-9]*:*' to '*) ;;
+            *) [ "$(mv_keys)" = 'root 0' ] && break ;;
         esac
+        sleep 0.1
     done
     "$TMUX_REAL" -L "$MVO" send-keys -t "$1" C-b M
     until_cap "$MVO" "$1" '*move [0-9]*:* to *agents*' ||
-        bad "the menu opens again" "a menu listing agents" \
-        "$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$1" | tail -3)"
+        bad "the menu opens again" "a menu listing agents" "$(mv_dump "$1")"
+}
+mv_keys() {                   # the client's key table and prefix: 'root 0' when no key is pending
+    "$TMUX_REAL" -L "$MV" display-message -p -c "$MVC" '#{client_key_table} #{client_prefix}' \
+        2>/dev/null
+}
+# A red row's got: the client's state, the server's last messages and the screen's last lines.
+# list-clients, not display-message -c: display-message takes its window from -t, not the client.
+mv_dump() {                   # <outer pane>
+    "$TMUX_REAL" -L "$MV" list-clients -F 'table=#{client_key_table} prefix=#{client_prefix}'\
+' flags=#{client_flags} window=#{window_id}:#{window_name} in_mode=#{pane_in_mode}' 2>/dev/null
+    "$TMUX_REAL" -L "$MV" show-messages 2>/dev/null | tail -4 | cut -c1-120
+    "$TMUX_REAL" -L "$MVO" capture-pane -p -t "$1" 2>/dev/null | tail -3
 }
 mv_client() { "$TMUX_REAL" -L "$MV" list-clients -F '#{session_name}:#{window_name}' 2>/dev/null; }
 mv_until() {                  # <pattern> against the client's session:window
@@ -13461,6 +13480,23 @@ mv_until() {                  # <pattern> against the client's session:window
         sleep 0.1
     done
     return 1
+}
+# The client's queue has run dry: a key's command waits behind the list before it in that
+# queue, so the menu opens only once the list is through, its run-shell and what follows it.
+# tmux 3.8 hangs a menu on a window (menu.c:676-679), so a window made current next would hide
+# a menu the Escape has not closed yet: wait for the Escape to land, the menu gone and 'root 0'.
+mv_sync() {
+    local i
+    mv_open "$OP"
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" Escape
+    for i in $(seq 1 "$POLLS"); do
+        case "$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$OP" 2>/dev/null)" in
+            *'move '[0-9]*:*' to '*) ;;
+            *) [ "$(mv_keys)" = 'root 0' ] && return 0 ;;
+        esac
+        sleep 0.1
+    done
+    bad "the menu closes on Escape" "no menu, and the client at root 0" "$(mv_dump "$OP")"
 }
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" C-b M
 # The menu's own title, as mv_open waits for: a bare "agents" is on screen before the menu
@@ -13499,6 +13535,10 @@ case "$("$TMUX_REAL" -L "$MV" list-sessions -F '#{session_name}' 2>/dev/null | t
          "$("$TMUX_REAL" -L "$MV" list-sessions -F '#{session_name}' | tr '\n' ' ')" ;;
 esac
 # the last window out: work now holds only keeper; move it into a NEW session
+# #2247: keeper's work folder is set apart from its cwd, MVD. pane_workdir gives @cockpit_dir
+# for a shell pane, which the suite's board answers none for, and the new session starts there.
+MVW=$(mktmpd)
+"$TMUX_REAL" -L "$MV" set-option -p -t work:keeper @cockpit_dir "$MVW" >/dev/null 2>&1
 "$TMUX_REAL" -L "$MV" switch-client -t work: >/dev/null 2>&1
 mv_until 'work:*'
 mv_open "$OP"
@@ -13509,8 +13549,8 @@ if mv_until 'solo:keeper'; then ok "the last window out lands in the new session
 else
     bad "the last window out lands in the new session, client attached" "solo:keeper" "$(mv_client)"
 fi
-is "the new session starts in the moved pane's directory, not the old session's (#45)" "$MVD" \
-   "$("$TMUX_REAL" -L "$MV" display-message -p -t solo: '#{session_path}' 2>/dev/null)"
+is "#2247: a new session starts in the moved pane's work folder, not its cwd (#45)" \
+   "$MVW" "$("$TMUX_REAL" -L "$MV" display-message -p -t solo: '#{session_path}' 2>/dev/null)"
 is "the new session holds only the moved window (no placeholder shell)" "keeper:1" \
    "$("$TMUX_REAL" -L "$MV" list-windows -t solo -F '#{window_name}:#{window_panes}' 2>/dev/null |
        tr '\n' ' ' | sed 's/ $//')"
@@ -13524,10 +13564,12 @@ mv_open "$OP"
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
 until_cap "$MVO" "$OP" '*new session:*'
 # @cockpit_move_dst is the first command the prompt runs, and the create is the
-# rest of the same list: once a later query sees the new value, that list is
-# through the queue. The value here is the typed name, "agents".
+# rest of the same list, after tmux-move's run-shell: once a later query sees the
+# new value and mv_sync's menu has opened, that list is through the queue. The
+# value here is the typed name, "agents".
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" agents Enter
 until_out agents "$TMUX_REAL" -L "$MV" show-option -gqv @cockpit_move_dst
+mv_sync
 is "a taken name creates and moves nothing" "solo:keeper" "$(mv_client)"
 mv_open "$OP"
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
@@ -13565,6 +13607,72 @@ for hn in 'x:y' 'p"q' '#(touch pwned)'; do
 done
 [ -e "$DIR/pwned" ] && { bad "and #( in the name never runs" "no file" "pwned created"
     rm -f "$DIR/pwned"; } || ok "and #( in the name never runs"
+# #2247: a pick with no folder makes no session and moves nothing, and the client says why.
+# Each case puts a folder in @cockpit_move_cwd first, as an earlier move leaves one: the key
+# unsets it, so it never starts the session.
+mv_nosession() {              # <name> <the client's line> <row>
+    local before said has
+    before=$(mv_client)
+    "$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cwd "$MVD" >/dev/null 2>&1
+    mv_open "$OP"
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
+    until_cap "$MVO" "$OP" '*new session:*'
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" "$1" Enter
+    if until_cap "$MVO" "$OP" "*$2*"; then said=said
+    else said=$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$OP" | tail -1); fi
+    mv_sync
+    if "$TMUX_REAL" -L "$MV" has-session -t "=$1" 2>/dev/null; then has=$1; else has=none; fi
+    is "$3" "none|$before|said" "$has|$(mv_client)|$said"
+}
+# A board tui_state refuses: pane_workdir's status 3, said in tm's words.
+"$TMUX_REAL" -L "$MV" set-environment -g COCKPIT_TUI_BIN "$MVD/none" >/dev/null 2>&1
+mv_nosession nb "could not create session 'nb'" \
+    "#2247: with a refused board new session... makes no session, moves nothing and says why"
+"$TMUX_REAL" -L "$MV" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" >/dev/null 2>&1
+# A scripts copy without lib/workdir.sh: said through load_fault.
+MVL=$(mktmpd); cp -R "$DIR/scripts" "$MVL/" && rm "$MVL/scripts/lib/workdir.sh"
+mvc=$("$TMUX_REAL" -L "$MV" show-option -gqv @cockpit_move_cmd)
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cmd "$(tq "$MVL/scripts/tmux-move")" \
+    >/dev/null 2>&1
+mv_nosession nc "tmux-move could not load scripts/lib/workdir.sh" \
+    "#2247: without lib/workdir.sh new session... makes no session, moves nothing and says so"
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cmd "$mvc" >/dev/null 2>&1
+# #2247: a work folder whose name ends in ;. tmux reads an argument that ends in ; as the end of
+# its command, so tmux-move writes the folder through cockpit_key_arg (#1908) and the session
+# starts in it whole. The row runs the prompt's last two steps itself, with no menu: tmux-move by
+# @cockpit_move_cmd through run-shell without -b, then new-session -c with the prompt's own
+# format, read from the loaded binding. The binding holds ####: run-shell -C expands its string
+# once and display-menu its item once, each turning ## into #, and command-prompt (no -F)
+# expands nothing, so new-session gets #{...} and expands it itself. The pane runs no shell, in a
+# session of its own, and the option is unset first, so no earlier row's state reaches the row.
+MVS="$(mktmpd)/w;"; mkdir "$MVS"
+mvsp=$("$TMUX_REAL" -L "$MV" new-session -d -P -F '#{pane_id}' -s semiw -n semiw \
+    'exec sleep 300' 2>/dev/null)
+"$TMUX_REAL" -L "$MV" set-option -p -t "$mvsp" @cockpit_dir "${MVS%;}\\;" >/dev/null 2>&1
+mvcf=$("$TMUX_REAL" -L "$MV" list-keys -T prefix 2>/dev/null | awk '$4=="M"' |
+    sed -n 's/.*new-session -s [^ ]* -c [\\"]*\(#*{[^}]*}\).*/\1/p' | sed 's/##/#/g; s/##/#/g')
+"$TMUX_REAL" -L "$MV" set-option -gu @cockpit_move_cwd >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_dst semi >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_pane "$mvsp" >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" run-shell '#{@cockpit_move_cmd} #{@cockpit_move_pane}' >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" new-session -d -s semi -c "$mvcf" >/dev/null 2>&1
+is "#2247: a work folder that ends in ; starts the new session in it whole (#1908)" "$MVS" \
+   "$("$TMUX_REAL" -L "$MV" display-message -p -t '=semi:' '#{session_path}' 2>/dev/null)"
+"$TMUX_REAL" -L "$MV" kill-session -t '=semi' >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" kill-window -t "$mvsp" >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" set-option -gu @cockpit_move_cwd >/dev/null 2>&1
+# #2247: a dead pane (remain-on-exit) with no @cockpit_dir: tmux gives it no folder, so
+# pane_workdir answers 0 and nothing, and tmux-move says so. The moved window is a new one in
+# the client's session, killed after.
+mvs=$("$TMUX_REAL" -L "$MV" list-clients -F '#{session_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$MV" set -g remain-on-exit on >/dev/null 2>&1
+mvdp=$("$TMUX_REAL" -L "$MV" new-window -P -F '#{pane_id}' -t "$mvs:" -n gone 'exit 0' 2>/dev/null)
+until_out 1 "$TMUX_REAL" -L "$MV" display-message -p -t "$mvdp" '#{pane_dead}'
+"$TMUX_REAL" -L "$MV" set -g remain-on-exit off >/dev/null 2>&1
+mv_until '*:gone'
+mv_nosession dp "could not create session 'dp': tmux gives no folder for the pane $mvdp" \
+    "#2247: with a dead pane new session... makes no session, moves nothing and says why"
+"$TMUX_REAL" -L "$MV" kill-window -t "$mvdp" >/dev/null 2>&1
 "$TMUX_REAL" -L "$MVO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MV" kill-server >/dev/null 2>&1
 fi
