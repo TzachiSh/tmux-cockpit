@@ -17189,6 +17189,120 @@ fi
 unset -f td_kill; unset tdo
 rm -rf "$TDK"
 
+echo "== review's git reads say a failure instead of answering (#2572) =="
+# Each row runs a review function, or tmux-review --loop, with a stand-in git first on PATH. The
+# call whose words hold the row's pattern fails as a git that cannot read does: exit 128 with a
+# fatal line, or a crash (segv). With a skip count, that many matching calls pass first. Every
+# other call is the real git. The row reads the status, or what the review shows: a failure,
+# never an answer. git_root is tmux-review's own, reached only through a pane's --delta or
+# --request: it has no row here. tmux is a stand-in that logs: no row reaches a server.
+RGF=$(mktmpd); mkdir -p "$RGF/bin" "$RGF/plain" "$RGF/s"
+(
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main "$RGF/repo" && cd "$RGF/repo" || exit
+  printf 'a\n' > f; git add -A; git commit -q -m init
+  git checkout -q -b topic; printf 'a\nb\n' > f; git commit -q -am topic
+  printf 'a\nb\nc\n' > f
+  printf 'big\n' > ' big.bin'; truncate -s 33M -- ' big.bin'
+  # A detached HEAD reads no branch row, so review_base reads HEAD itself.
+  git clone -q "$RGF/repo" "$RGF/det" && git -C "$RGF/det" checkout -q --detach origin/topic
+  # Two roots: merge-base exits 1, no merge base.
+  git init -q -b main "$RGF/nomb" && cd "$RGF/nomb" || exit
+  printf 'a\n' > f; git add -A; git commit -q -m init
+  git checkout -q --orphan o; printf 'o\n' > f; git add -A; git commit -q -m o
+) >/dev/null 2>&1
+cat > "$RGF/bin/git" <<STUB
+#!/usr/bin/env bash
+{ read -r k; IFS= read -r p; read -r n; } < "$RGF/mode" 2>/dev/null
+case " \$* " in *"\$p"*)
+    if [ -n "\$p" ]; then
+        c=\$(cat "$RGF/count" 2>/dev/null); c=\$((\${c:-0} + 1)); echo "\$c" > "$RGF/count"
+        if [ "\$c" -gt "\${n:-0}" ]; then
+            [ "\$k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
+            echo "fatal: stand-in: \$p" >&2; exit 128
+        fi
+    fi ;;
+esac
+exec $(command -v git) "\$@"
+STUB
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$RGF/tmux.log")" > "$RGF/bin/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$RGF/bin/revdiff"
+chmod +x "$RGF/bin/git" "$RGF/bin/tmux" "$RGF/bin/revdiff"
+rgf_mode() { printf '%s\n%s\n%s\n' "$1" "$2" "${3:-0}" > "$RGF/mode"; rm -f "$RGF/count"; }
+rgf() {                       # <128|segv> <pattern> <dir> <code> -> the code's output
+    rgf_mode "$1" "$2"
+    { PATH="$RGF/bin:$PATH" bash -c '. "$1/git.sh"; . "$1/review-diff.sh"
+        . "$1/review-revdiff.sh"; '"$4" _ "$DIR/scripts/lib" "$3" 2>/dev/null; } 2>/dev/null
+}
+RGFR=$RGF/repo
+is "#2572: review_base, a failed branch read is no answer" "rc=1" \
+   "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a failed for-each-ref is no 'uncommitted'" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a for-each-ref that crashes is no 'uncommitted'" "rc=1" \
+   "$(rgf segv for-each-ref "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a failed merge-base is no 'uncommitted'" "rc=1" \
+   "$(rgf 128 merge-base "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, no merge base (merge-base's 1) is an answer: uncommitted" \
+   "HEAD	uncommitted	uncommitted|rc=0" \
+   "$(rgf 128 '' "$RGF/nomb" 'o=$(review_base "$2"); printf "%s|rc=%s" "$o" "$?"')"
+is "#2572: review_base, a failed HEAD read on a detached HEAD is no answer" "rc=1" \
+   "$(rgf 128 'rev-parse HEAD' "$RGF/det" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: next_base, a review_base that fails fails it" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'next_base "$2" uncommitted; echo "rc=$?"')"
+is "#2572: tree_diff, a review_base that fails fails it" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'tree_diff "$2" --numstat >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed ls-files of the worktree fails it" "rc=1" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'big_list "$2" >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a diff-index that crashes fails it" "rc=1" \
+   "$(rgf segv diff-index "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed cat-file of the blob sizes fails it" "rc=1" \
+   "$(rgf 128 cat-file "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed --show-prefix fails it" "rc=1" \
+   "$(rgf 128 'rev-parse --show-prefix' "$RGFR" 'big_list "$2" >/dev/null; echo "rc=$?"')"
+is "#2572: tree_diff, a big_list that fails fails it" "rc=1" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'tree_diff "$2" --numstat >/dev/null; echo "rc=$?"')"
+is "#2572: revdiff_files, a failed is-it-tracked ls-files is 3, no review" "rc=3" \
+   "$(rgf 128 ':(literal)' "$RGFR" 'revdiff_files "$2"; echo "rc=$?"')"
+is "#2572: revdiff_files, a big_list that fails is 3, no review" "rc=3" \
+   "$(rgf 128 diff-index "$RGFR" 'revdiff_files "$2"; echo "rc=$?"')"
+is "#2572: read_line, a failed git show is said in the quote" \
+   "[cockpit: git could not read this line]" \
+   "$(rgf 128 'HEAD:f' "$RGFR" 'read_line "$2" f 1 - HEAD')"
+# git_root and pane_workdir stand in: the row is delta_mode's own read, outside any repo.
+is "#2572: delta_mode, a rev-parse that crashes outside a repo cannot tell (2)" "rc=2" \
+   "$(GIT_CEILING_DIRECTORIES=$RGF rgf segv --is-inside-work-tree "$RGF/plain" \
+      'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }; git_root() { printf "%s\n" "$1"; }
+       delta_mode %1; echo "rc=$?"')"
+# --loop: no pane, so no board check. The first rev-parse -q --verify HEAD is set_base_line's,
+# the second the a key's. The first for-each-ref is set_base_line's review_base, the second
+# next_base's.
+rgf_loop() {                  # <pattern> <skip> <keys> -> status|revdiff.err
+    rgf_mode 128 "$1" "$2"
+    rm -f "$RGF/s/revdiff.err" "$RGF/tmux.log"; : > "$RGF/s/comments.md"
+    printf '%s' "$3" | env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$RGF/bin:$PATH" \
+        "$DIR/scripts/tmux-review" --loop "$RGFR" "$RGF/s/comments.md" >/dev/null 2>&1
+    printf '%s|%s' "$?" "$(cat "$RGF/s/revdiff.err" 2>/dev/null)"
+}
+is "#2572: --loop, a failed HEAD read opens no review (124), the reason in revdiff.err" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop 'rev-parse -q --verify HEAD' 0 '')"
+is "#2572: --loop, a next_base that fails opens no review (124)" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop for-each-ref 1 '')"
+is "#2572: --loop, a failed big-file list opens no review (124), the reason in revdiff.err" \
+   "124|cockpit: no review: git could not list the big files" "$(rgf_loop ':(literal)' 0 '')"
+rgf_loop 'rev-parse -q --verify HEAD' 1 a >/dev/null
+is "#2572: --loop's a, a failed HEAD read is a failed approve, not 'before the first commit'" \
+   "0 1" "$(printf '%s %s' "$(grep -c 'nothing to approve before the first commit' "$RGF/tmux.log")" \
+            "$(grep -c 'could not mark the branch reviewed' "$RGF/tmux.log")")"
+# approve last: on the old code it writes a ref the rows above would read.
+rgf_ref() { command git -C "$RGFR" for-each-ref --format='%(refname)' refs/cockpit | tr '\n' ' '; }
+is "#2572: approve, a failed branch read writes no ref" "rc=1|" \
+   "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
+is "#2572: approve, a big_list that fails writes no ref" "rc=1|" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
+unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR
+rm -rf "$RGF"
+
 echo "== scratch_index: once its EXIT trap runs, no HUP, INT or TERM stops the rm (#1400) =="
 # scripts/lib/review-diff.sh: scratch_index arms an EXIT trap that removes its temp dir, and
 # scratch_done clears it. A shell that leaves in between by any way but the signal trap, an
