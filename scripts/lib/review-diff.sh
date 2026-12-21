@@ -288,8 +288,9 @@ tree_diff() {
         || { scratch_done; return 1; }
     local base=""
     if [ -n "$br" ]; then
-        base=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}" "$br" "$head") \
-            || { scratch_done; return 1; }
+        # A review_base that fails prints nothing, and the diff below against an empty base
+        # then fails (git diff "" exits 128): said as a diff it cannot read (#2572).
+        base=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}" "$br" "$head")
         base=${base%%$'\t'*}
     fi
     # Only a pathspec stops git hashing the big files. Exclusions alone still
