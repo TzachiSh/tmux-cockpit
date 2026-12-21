@@ -1,9 +1,9 @@
 //! The info screen's root and base rows when a git read fails (#2572): the root reads as
 //! tmux-review's `git_root` does, and a base read that fails is said, never taken for empty
 //! output. Pane %1 is a shell on a stub tmux, and a stand-in git first on PATH fails the call a
-//! row names and runs the real git for the rest. Each row sets GIT_CEILING_DIRECTORIES at its
-//! scratch folder or below, so a `.git` above that folder changes no row, and writes the
-//! environment under fake's lock.
+//! row names and runs the real git for the rest. Each row's walk up ends at a ceiling at its
+//! scratch folder or below, or at a `.git` inside that folder, so a `.git` above it changes no
+//! row, and each row writes the environment under fake's lock.
 mod fake;
 
 use cockpit_tui::data::info::gather;
@@ -152,7 +152,8 @@ fn a_root_read_killed_by_a_signal_is_said() {
 }
 
 /// #2572, a green control: git's 128 with no `.git` below the ceiling is no repo, and the root
-/// row is the folder itself, though a repo sits above the ceiling.
+/// row is the folder itself, though a repo sits above the ceiling. #2660: a folder in no repo
+/// has no base to read, so no base row.
 #[test]
 fn a_folder_under_a_ceiling_is_its_own_root() {
     let held = fake::env_lock();
@@ -162,6 +163,63 @@ fn a_folder_under_a_ceiling_is_its_own_root() {
     std::fs::create_dir_all(&plain).unwrap();
     let r = rows(&held, &rig(&s, &plain, &x));
     assert_eq!(of(&r, "root"), [plain.to_str().unwrap()]);
+    assert_eq!(of(&r, "base"), Vec::<String>::new());
+}
+
+/// The rows of a pane in `s/up/x/plain`, where `s/up` is a repo, under a git that exits 128
+/// for --show-toplevel, with GIT_CEILING_DIRECTORIES what `ceiling` makes of `s`: the walk up
+/// alone decides the root row. The second value is the pane's folder.
+fn ceiling_rows(held: &fake::EnvHeld, tag: &str, ceiling: impl FnOnce(&Path) -> String) -> (Vec<(String, String)>, String) {
+    let s = scratch(tag);
+    let plain = repo(&s, "up").join("x/plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    stand_in(&s, "*\" --show-toplevel \"*", "exit 128");
+    let c = ceiling(&s);
+    let r = rows(held, &rig(&s, &plain, Path::new(&c)));
+    (r, plain.to_str().unwrap().to_string())
+}
+
+/// #2660: a ceiling taken as written, after an empty entry, still stops the walk when it is
+/// written with a trailing `/`: one trailing `/` comes off, as the shell's `${c%/}` takes it.
+/// A resolved entry never ends in `/`, so only one taken as written reaches that strip. Kept
+/// whole, the entry would match no folder, and the walk would go on to the `.git` in `up`.
+#[test]
+fn a_ceiling_written_with_a_trailing_slash_stops_the_walk() {
+    let held = fake::env_lock();
+    let (r, plain) = ceiling_rows(&held, "ceilslash", |s| {
+        let x = std::fs::canonicalize(s.join("up/x")).unwrap();
+        format!(":{}/", x.display())
+    });
+    assert_eq!(of(&r, "root"), [plain]);
+}
+
+/// #2660: a relative ceiling entry is dropped, as git's setup.c drops it, so the walk goes on
+/// past `x` to the `.git` in `up`, and git's 128 there cannot tell. The entry climbs to `/`
+/// from any folder up to 64 deep and then names `x`: kept and resolved, it would stop the
+/// walk at `x`, and the folder would read as in no repo.
+#[test]
+fn a_relative_ceiling_entry_is_dropped() {
+    let held = fake::env_lock();
+    let (r, plain) = ceiling_rows(&held, "ceilrel", |s| {
+        let x = std::fs::canonicalize(s.join("up/x")).unwrap();
+        let x = x.to_str().unwrap().trim_start_matches('/');
+        format!("{}{x}:{}", "../".repeat(64), s.display())
+    });
+    assert_eq!(r, root(&unread(&plain)));
+}
+
+/// #2660: after an empty entry git takes the later entries as written, so a ceiling named
+/// through a symlink to `x` matches no folder on the walk, which goes on to the `.git` in
+/// `up`, and git's 128 there cannot tell. Resolved, the symlink would stop the walk at `x`.
+#[test]
+fn a_symlinked_ceiling_after_an_empty_entry_is_taken_as_written() {
+    let held = fake::env_lock();
+    let (r, plain) = ceiling_rows(&held, "ceillit", |s| {
+        let cl = s.join("cl");
+        std::os::unix::fs::symlink(s.join("up/x"), &cl).unwrap();
+        format!(":{}", cl.display())
+    });
+    assert_eq!(r, root(&unread(&plain)));
 }
 
 /// The rows of a pane in `s/up/sub`, where `s/up/.git` is what `dot_git` makes, under the
@@ -195,7 +253,7 @@ fn a_dangling_dot_git_symlink_is_said() {
 }
 
 /// #2572, a green control: a bare repo has no work tree, and git's 128 with no `.git` on the walk
-/// is no repo: the folder itself.
+/// is no repo: the folder itself, with no base row (#2660).
 #[test]
 fn a_bare_repo_is_its_own_root() {
     let held = fake::env_lock();
@@ -204,6 +262,7 @@ fn a_bare_repo_is_its_own_root() {
     git(&s, &["init", "-q", "--bare", b.to_str().unwrap()]);
     let r = rows(&held, &rig(&s, &b, &s));
     assert_eq!(of(&r, "root"), [b.to_str().unwrap()]);
+    assert_eq!(of(&r, "base"), Vec::<String>::new());
 }
 
 /// #2572: inside a repo's `.git` git exits 128, and the `.git` on the walk makes it a repo it

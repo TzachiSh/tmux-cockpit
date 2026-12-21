@@ -775,10 +775,11 @@ local `main` or `master`. The root reads as `tmux-review`'s does: a
 folder in no repo, where git exits 128 and no `.git` sits on the walk up to
 `GIT_CEILING_DIRECTORIES`, shows the folder itself. Any other failure, a repo git
 refuses or cannot read, a folder that is gone, a crash or a git that never started, reads
-`git could not read the repo at <dir>` (#2572). A repo with no commit yet has no
-`base` row. When git fails to read HEAD (any answer but a sha or `rev-parse`'s exit 1,
-#2277) or any read of the base fails, the row reads `git could not read the review base`
-(#2572); `merge-base` finding no merge base is an answer, and the base is uncommitted.
+`git could not read the repo at <dir>` (#2572). A folder in no repo and a repo with no
+commit yet have no `base` row (#2660). When git fails to read HEAD (any answer but a sha
+or `rev-parse`'s exit 1, #2277) or any read of the base fails, the row reads `git could
+not read the review base` (#2572); `merge-base` finding no merge base is an answer, and
+the base is uncommitted.
 Each read has a limit: the root's and HEAD's `rev-parse` 2 s each, and the base's reads
 20 s together. A git past it is killed with its process group, and the row reads
 `git timed out after <N> s`. A root that timed out or could not be read leaves no base

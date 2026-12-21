@@ -4550,10 +4550,12 @@ unset -f rge_err rge_n rge_set; unset RGE RGELOG RGEC rge_pre rge_s
 # safe.directory=* there would hide the refusal. GIT_TEST_ASSUME_DIFFERENT_OWNER is git's
 # own switch for a repo another uid owns (setup.c, ensure_valid_ownership).
 RGO=$(mktmpd); : > "$RGO/gitconfig"
-mkdir -p "$RGO/none" "$RGO/badfile" "$RGO/top/ceil/plain" "$RGO/own/sub/api" "$RGO/home"
+mkdir -p "$RGO/none" "$RGO/badfile" "$RGO/top/ceil/plain" "$RGO/own/sub/api" "$RGO/home" \
+    "$RGO/bf/x/plain"
 git init -q "$RGO/own" >/dev/null 2>&1; git init -q "$RGO/top" >/dev/null 2>&1
 ln -s "$RGO/own/sub" "$RGO/home/work"; ln -s "$RGO/top/ceil" "$RGO/cl"
 printf 'gitdir: %s/gone\n' "$RGO" > "$RGO/badfile/.git"
+printf 'gitdir: %s/gone\n' "$RGO" > "$RGO/bf/.git"
 rgo_env="GIT_CONFIG_GLOBAL=$(printf '%q' "$RGO/gitconfig") GIT_CONFIG_NOSYSTEM=1"
 rgo_own="GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CEILING_DIRECTORIES=$(printf '%q' "$RGO")"
 rgo() {                       # <dir> <env...> -> D=<--delta's exit>
@@ -4592,6 +4594,18 @@ is "--delta never looks for a .git above a ceiling, as git does not (exit 1)" "D
 # git resolves a ceiling entry's symlinks before it compares (setup.c), so does the walk.
 is "--delta stops at a ceiling named through a symlink, as git does (exit 1)" "D=1" \
     "$(rgo "$RGO/top/ceil/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' "$RGO/cl")")"
+# #2660, the rows tui/tests/info_git_fail.rs has for the Rust walk, on a .git git rejects in
+# bf: git exits 128 below it either way, and the walk decides. A relative entry is dropped,
+# as setup.c drops it. This one climbs to / from any folder up to 64 deep and names bf/x, so
+# kept it would stop the walk there.
+rgo_rel=$(printf '../%.0s' {1..64})${RGO#/}/bf/x
+is "--delta drops a relative ceiling entry and walks on to the .git above (exit 2)" "D=2" \
+    "$(rgo "$RGO/bf/x/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' "$rgo_rel:$RGO")")"
+# One trailing / comes off a ceiling taken as written after an empty entry; a resolved one
+# never ends in /. Kept whole, it would match no folder, and the walk would reach bf's .git.
+rgo_p=$(cd -P -- "$RGO" && pwd -P)
+is "--delta stops at a ceiling written with a trailing / (exit 1)" "D=1" \
+    "$(rgo "$RGO/bf/x/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' ":$rgo_p/bf/x/")")"
 # After an empty entry git keeps a ceiling as written: the symlink then matches nothing,
 # and git walks on to the repo above and refuses it. The second ceiling assignment wins.
 if [ -n "$rgo_knob" ]; then
@@ -4611,7 +4625,7 @@ else
     skip_ "the Stop hook on a repo git refuses: $rgo_skip"
 fi
 "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_dir
-unset RGO rgo_env rgo_own rgo_knob rgo_skip; unset -f rgo rgo_git
+unset RGO rgo_env rgo_own rgo_knob rgo_skip rgo_rel rgo_p; unset -f rgo rgo_git
 # Only exit 1, no difference, clears a pending mark.
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 is "a clean tree clears a pending mark" "|GRC=0" \

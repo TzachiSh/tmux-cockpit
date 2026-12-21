@@ -414,10 +414,14 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     // #500: root, base and the review dir follow the work dir, as `prefix r` does
     // once it reads `cockpit-tui workdir` (#499). No dir at all: git_root("") would
     // describe the caller's repo, not this pane's.
+    let mut no_repo = false;
     let root = match x.work.as_str() {
         "" => String::new(),
         w => {
-            let shown = match git_root(w) {
+            let got = git_root(w);
+            // #2660: a folder in no repo is its own root, with no base to read
+            no_repo = matches!(got, Ok(GitRoot::NotRepo));
+            let shown = match got {
                 Ok(r) => r.shown(w),
                 Err(NotRun::Late) => Err(timed_out(PROBE_WAIT)),
                 Err(NotRun::WaitFailed(why)) => Err(why),
@@ -434,7 +438,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     };
     x.root = clean(&root);
     let sess = session_dir(&x.id, &root);
-    if !root.is_empty() {
+    if !root.is_empty() && !no_repo {
         x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT)) {
             Ok(Head::Commit(_)) => {
                 let chosen = sess
