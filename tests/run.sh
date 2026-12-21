@@ -1435,11 +1435,10 @@ until_cap "$PBO" o '*on beta*' &&
 "$TMUX_REAL" -L "$PB" kill-server >/dev/null 2>&1
 fi
 
-echo "== prefix i, f and w open on the pane they were pressed in, not one an earlier key stored (#494) =="
-# The info and panel keys store #{pane_id} on the session and their popups read it back, and
-# the board key hands it to key-popup (#2566). A key that forgot to store it would open on
-# whatever pane the last key left there: live, so nothing complains, but the wrong one. A stub
-# cockpit-tui logs each call.
+echo "== prefix i, f and w open on the pane they were pressed in (#494) =="
+# The info, panel and board keys hand #{pane_id} to key-popup at the press (#2566), so each
+# opens on the pane it was pressed in, whatever key ran before it. A stub cockpit-tui logs
+# each call.
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
@@ -1481,14 +1480,10 @@ spkey 0 i "info $sp0"
 spkey 1 f "panel $sp1"
 spkey 0 i "info $sp0"
 spkey 1 w "board"
-is "f opens on its own pane after i stored another, and i on its own after f" \
+is "i and f each open on the pane they were pressed in, one after the other" \
    "info $sp0|panel $sp1|info $sp0" "$(head -3 "$SPD/log" | tr '\n' '|' | sed 's/|$//')"
 is "and the board key (w) passes the pane it was pressed in" "board -p $sp1" \
     "$(sed -n 4p "$SPD/log")"
-sprow="the popup reads the stored pane once: none is left on the session"
-sprow="$sprow for a key that forgets to store it"
-loaded_on "$SP" "$sprow" &&
-    is "$sprow" "" "$("$TMUX_REAL" -L "$SP" show-option -qv -t t: @cockpit_src_pane)"
 "$TMUX_REAL" -L "$SPO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SP" kill-server >/dev/null 2>&1
 fi
@@ -13474,19 +13469,24 @@ is "esc closes the popup" "" \
 fi
 
 echo "== popup geometry is configurable =="
-# One pair of options sizes both popups; set before the run-shell line, same
-# pattern as @cockpit_agents. The path picker re-reads them at click time.
+# One pair of options sizes the popups; set before the run-shell line, same
+# pattern as @cockpit_agents. The path picker re-reads them at click time. prefix b
+# and prefix i hand both to key-popup, which gives them to display-popup's -w and -h.
 if need_tmux "popup geometry"; then :; else
 PG="cockpit-geom-$$"; SOCKS="$SOCKS $PG"
 "$TMUX_REAL" -L "$PG" -f /dev/null new-session -d -s t >/dev/null 2>&1
 "$TMUX_REAL" -L "$PG" set -g @cockpit_popup_width 55% >/dev/null 2>&1
 "$TMUX_REAL" -L "$PG" set -g @cockpit_popup_height 45% >/dev/null 2>&1
 "$TMUX_REAL" -L "$PG" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-case "$("$TMUX_REAL" -L "$PG" list-keys -T prefix | awk '$4=="b"')" in
-    *key-popup*55%*45%*tmux-branch*) ok "a custom size reaches the binding" ;;
-    *) bad "a custom size reaches the binding" "key-popup ... '55%' '45%' ... tmux-branch" \
-         "$("$TMUX_REAL" -L "$PG" list-keys -T prefix | awk '$4=="b"')" ;;
+pg_key() { "$TMUX_REAL" -L "$PG" list-keys -T prefix | awk -v k="$1" '$4==k'; }
+case "$(pg_key b)|$(pg_key i)" in
+    *key-popup*55%*45%*tmux-branch*\|*key-popup*55%*45%*cockpit-info*)
+        ok "a custom size reaches the binding" ;;
+    *) bad "a custom size reaches the binding" \
+         "key-popup ... '55%' '45%' ... tmux-branch|key-popup ... '55%' '45%' ... cockpit-info" \
+         "$(pg_key b)|$(pg_key i)" ;;
 esac
+unset -f pg_key
 "$TMUX_REAL" -L "$PG" kill-server >/dev/null 2>&1
 fi
 
@@ -25159,17 +25159,19 @@ pn_gone "$PNB"
 # The binding: f by default, and the wrapper with the pressed pane.
 reload_on "$PN"
 case "$("$TMUX_REAL" -L "$PN" list-keys -T prefix f 2>/dev/null)" in
-    *display-popup*' -p '*cockpit-panel*) ok "@cockpit_panel_key unset binds the panel to f" ;;
-    *) bad "@cockpit_panel_key unset binds the panel to f" "display-popup ... -p ... cockpit-panel" \
+    *"run-shell -b"*key-popup*client_name*pane_id*cockpit-panel*) \
+            ok "@cockpit_panel_key unset binds the panel to f" ;;
+    *) bad "@cockpit_panel_key unset binds the panel to f" \
+            "run-shell -b key-popup ... #{pane_id} ... cockpit-panel" \
          "$("$TMUX_REAL" -L "$PN" list-keys -T prefix f 2>/dev/null)" ;;
 esac
 "$TMUX_REAL" -L "$PN" set -g @cockpit_panel_key F9 >/dev/null 2>&1
 reload_on "$PN"
 case "$("$TMUX_REAL" -L "$PN" list-keys -T prefix F9 2>/dev/null)" in
-    *display-popup*'-h "90%" -w "94%"'*' -p '*cockpit-panel*) \
+    *key-popup*client_name*pane_id*" 94% 90% "*cockpit-panel*) \
             ok "@cockpit_panel_key F9 opens the panel in a popup on the pressed pane" ;;
     *) bad "@cockpit_panel_key F9 opens the panel in a popup on the pressed pane" \
-            "display-popup ... -p ... cockpit-panel" \
+            "key-popup ... #{pane_id} 94% 90% ... cockpit-panel" \
          "$("$TMUX_REAL" -L "$PN" list-keys -T prefix F9 2>/dev/null)" ;;
 esac
 loaded_on "$PN" "moving the key takes f back" && is "moving the key takes f back" "0" \
@@ -26098,6 +26100,7 @@ printf '%s\n' '#!/bin/sh' \
     '    esac' \
     '    echo "{\"authMethod\":\"claude.ai\"}"; exit 0' \
     'fi' \
+    '[ -z "${AKHELPER-}" ] || echo "{\"apiKeyHelper\":\"/bin/false\"}" > "$CLAUDE_CONFIG_DIR/settings.json"' \
     'env | sed -nE "s/^(AKOUT|AKVARS|$AKVARS)=.*/\1/p" |' \
     '    LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
@@ -26251,6 +26254,37 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         "$(akwant "$aknone is not a private folder: it is not a folder: remove it or pick another path")|0" \
         "$(akrefused "$akd/ra3.log")"
     rm -f "$aknone"
+    # #2606: a folder whose settings.json sets apiKeyHelper is not asked, as claude would answer for
+    # the helper's key: its row says login unknown, the log names the file, and no check runs
+    # under it.
+    printf '%s\n' '{"apiKeyHelper":"/bin/false"}' > "$akh/.claude-2/settings.json"
+    akh0=$(grep -c -F "$akh/.claude-2|" "$akd/out.acd")
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_LOG "$akd/rh.log" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*2     login unknown*'
+    case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
+        *"2     login unknown"*) akhr=row ;;
+        *) akhr="no row: $("$TMUX_REAL" -L "$AKO" capture-pane -p -t o 2>/dev/null)" ;;
+    esac
+    until_out 2 grep -c 'login unknown' "$akd/rh.log"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    until_out shut akshut
+    "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
+    is "a folder whose settings set apiKeyHelper is login unknown, not asked, the file logged (#2606)" \
+        "row|accounts pick: 2: login unknown: $akh/.claude-2/settings.json sets apiKeyHelper, whose key outranks the account's sign-in|0" \
+        "$akhr|$(aklog "$akd/rh.log" | grep -F 'accounts pick: 2:')|$(( $(grep -c -F "$akh/.claude-2|" "$akd/out.acd") - akh0 ))"
+    rm -f "$akh/.claude-2/settings.json"
+    # #2606: a managed drop-in that sets it, read under COCKPIT_MANAGED_DIR, the test seam for
+    # /etc/claude-code, is each row's no answer, and no check runs.
+    mkdir -p "$akd/managed/managed-settings.d"
+    printf '%s\n' '{"apiKeyHelper":"/bin/false"}' > "$akd/managed/managed-settings.d/50-auth.json"
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_MANAGED_DIR "$akd/managed" >/dev/null 2>&1
+    is "a managed drop-in that sets apiKeyHelper is each row's no answer, and no check runs (#2606)" \
+        "$(akwant "$akd/managed/managed-settings.d/50-auth.json sets apiKeyHelper, whose key outranks the account's sign-in")|0" \
+        "$(akrefused "$akd/rm.log")"
+    "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_MANAGED_DIR >/dev/null 2>&1
+    rm -rf "$akd/managed"
+    unset akh0 akhr
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
@@ -26313,11 +26347,61 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         *"its hooks are installed"*) akr="$akr|hooks" ;;
         *) [ -e "$akh/.claude-4/settings.json" ] && akr="$akr|hooks" || akr="$akr|no hooks" ;;
     esac
+    # #2606: with no check to run, the window does not say it checks the login.
+    case $akrs in
+        *"checking the login with claude auth status"*) akr="$akr|check line" ;;
+        *) akr="$akr|no check line" ;;
+    esac
     is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
-        "said|kept|no hooks|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
+        "said|kept|no hooks|no check line|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     rm -rf "$akh/.claude-4"
     rm -f "$aknone"
+    # #2606: akadd <why> runs Add account and prints whether the window said there is no word on
+    # .claude-4's login as <why>, whether the folder stayed, whether the window said it checks the
+    # login, and how many auth status checks ran under .claude-4: the picker's own checks of the
+    # other folders, as it opens, are not counted. Then it closes the window and removes the folder.
+    akadd() {
+        local n0 s r
+        n0=$(grep -c -F "$akh/.claude-4|" "$akd/out.acd")
+        rm -f "$akd/out"
+        "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+        until_cap "$AKO" o '*a add*'
+        "$TMUX_REAL" -L "$AKO" send-keys -t o a
+        until_file "$akd/out" '?*'
+        until_cap "$AKO" o '*Enter closes this window*'
+        s=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
+        case $s in
+            *"no word on whether $akh/.claude-4 is logged in, as $1, so it is left as it is and no step ran"*)
+                r=said ;;
+            *) r="not said: $s" ;;
+        esac
+        if [ -d "$akh/.claude-4" ]; then r="$r|kept"; else r="$r|removed"; fi
+        case $s in
+            *"checking the login with claude auth status"*) r="$r|check line" ;;
+            *) r="$r|no check line" ;;
+        esac
+        printf '%s|%s' "$r" "$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - n0 ))"
+        "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+        rm -rf "$akh/.claude-4"
+    }
+    # #2606: the login leaves a settings.json that sets apiKeyHelper in the new folder (AKHELPER
+    # tells the stub to). Add account's check then has no answer: the window names the file, keeps
+    # the folder, does not say it checks the login and runs no auth status under it.
+    "$TMUX_REAL" -L "$AK" set-environment -g AKHELPER 1 >/dev/null 2>&1
+    is "Add account whose new folder's settings set apiKeyHelper says why and keeps it, no check run (#2606)" \
+        "said|kept|no check line|0" "$(akadd "$akh/.claude-4/settings.json sets apiKeyHelper, whose key outranks the account's sign-in")"
+    "$TMUX_REAL" -L "$AK" set-environment -g -u AKHELPER >/dev/null 2>&1
+    # A managed drop-in that sets it, under COCKPIT_MANAGED_DIR, the test seam for /etc/claude-code,
+    # refuses the same way, through the managed folder the window's accounts login reads.
+    mkdir -p "$akd/managed/managed-settings.d"
+    printf '%s\n' '{"apiKeyHelper":"/bin/false"}' > "$akd/managed/managed-settings.d/50-auth.json"
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_MANAGED_DIR "$akd/managed" >/dev/null 2>&1
+    is "Add account under a managed drop-in that sets apiKeyHelper says why and keeps it, no check run (#2606)" \
+        "said|kept|no check line|0" "$(akadd "$akd/managed/managed-settings.d/50-auth.json sets apiKeyHelper, whose key outranks the account's sign-in")"
+    "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_MANAGED_DIR >/dev/null 2>&1
+    rm -rf "$akd/managed"
+    unset -f akadd
     # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
     # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
     # of 50 than under the default 10. akw prints the escape that colours 2's share.
@@ -27564,9 +27648,9 @@ done
 is "account-mod loaded on a pane with no claude pid, or one of another shape, writes nothing and says so (#2290)" \
     "$ammn $ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
 # #2290: a tmux read of the claude pid that fails gives no loaded mark, and says the read failed
-# with exit 2. A pane that is gone: display-message answers for another pane and exits 0, so the
-# read is known by the pane it names, with no word from tmux. No server at TMUX: tmux's error,
-# "error connecting to <socket> (<why>)", comes first.
+# with exit 2. A pane that is gone: display-message answers every field empty and exits 0 (tmux
+# 3.8), so the read is known by the id it lacks, with no word from tmux. No server at TMUX: tmux's
+# error, "error connecting to <socket> (<why>)", comes first.
 ammo=$(amm_run %999 loaded)
 ammx=$(AMM_TMUX="$ammd/no-server,0,0" amm_run "$amma" loaded)
 is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
@@ -31954,13 +32038,13 @@ PK="cockpit-pk2-$$"; SOCKS="$SOCKS $PK"
 "$TMUX_REAL" -L "$PK" -f /dev/null new-session -d -s t -x 100 -y 30 'exec bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$PK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 pk_i() { "$TMUX_REAL" -L "$PK" list-keys -T prefix 2>/dev/null | awk '$4=="i"'; }
-# The popup runs scripts/cockpit-info by SRC_RUN, on the pane the key stored, as the panel's
-# popup runs its script (#2107).
+# The key runs scripts/key-popup, which opens scripts/cockpit-info on the pane the key was
+# pressed in, as the panel's key opens its script (#2107, #2566).
 case "$(pk_i)" in
-    *display-popup*'\"$1\" -p '*/scripts/cockpit-info*) \
+    *"run-shell -b"*key-popup*client_name*pane_id*/scripts/cockpit-info*) \
             ok "prefix i is bound to a popup running scripts/cockpit-info on its pane" ;;
     *) bad "prefix i is bound to a popup running scripts/cockpit-info on its pane" \
-            "display-popup ... \"\$1\" -p ... scripts/cockpit-info" "$(pk_i)" ;;
+            "run-shell -b key-popup ... #{pane_id} ... scripts/cockpit-info" "$(pk_i)" ;;
 esac
 loaded_on "$PK" "prefix i no longer runs tmux-review --info" &&
     case "$(pk_i)" in
@@ -34874,9 +34958,10 @@ rm -rf "$BCR" "$BCM" "$BCD"
 fi
 
 echo "== key-popup (#2566): each press hands its own client and pane to its popup, and stores none =="
-# The board key and prefix b run scripts/key-popup by run-shell -b, which expands
-# #{client_name} and #{pane_id} at the press, and the launcher hands both to the popup's
-# script as words. Two control clients, A on session a and B on session b, each press the key
+# The board, review, branch, info and panel keys run scripts/key-popup by run-shell -b, which
+# expands #{client_name} and #{pane_id} at the press. The launcher opens the popup on that client
+# and pane, and hands the popup's script the pane, and the client to the board and the branch
+# picker, as words. Two control clients, A on session a and B on session b, each press the key
 # as its own (send-keys -K -c, tmux 3.8 cmd-send-keys.c:75-92). A shim first on the server's
 # PATH logs every tmux call, then runs the real one: a control client gets no popup
 # (cmd-display-menu.c:594), so the rows read the display-popup argv the shim logged.
@@ -34907,10 +34992,18 @@ kp_press() {                  # <client> <key>: the client's own press of prefix
         >/dev/null 2>&1
 }
 # <client> <pane> <script> <client flag> -> how many display-popups the shim logged for that
-# client on that pane, running that script with -p <pane> and the client
+# client on that pane, running that script with -p <pane> and the client. An empty flag is a
+# script that takes the pane alone: its words end the line, as the popup's command is last.
 kp_popups() {                 # ... [<more argv the line must hold>]
-    grep -F -- "display-popup -c $1 -t $2 " "$KPD/calls" 2>/dev/null |
-        grep -F -- "/$3' '-p' '$2' '$4' '$1'" | grep -F -- "${5-}" | grep -c .
+    local w="/$3' '-p' '$2'"
+    [ -z "$4" ] || w="$w '$4' '$1'"
+    grep -F -- "display-popup -c $1 -t $2 " "$KPD/calls" 2>/dev/null | grep -F -- "${5-}" |
+        awk -v w="$w" -v c="$4" \
+            'index($0, w) && (c != "" || substr($0, length($0) - length(w) + 1) == w)' | grep -c .
+}
+kp_src() {                    # -> @cockpit_src_pane on sessions a and b, where the old keys left it
+    printf '[%s|%s]' "$("$TMUX_REAL" -L "$KPS" show-option -qv -t a @cockpit_src_pane 2>/dev/null)" \
+        "$("$TMUX_REAL" -L "$KPS" show-option -qv -t b @cockpit_src_pane 2>/dev/null)"
 }
 kp_pins() {                   # <option> -> the option on A's and B's panes
     printf '[%s|%s]' "$("$TMUX_REAL" -L "$KPS" show-option -pqv -t "$KPPA" "$1" 2>/dev/null)" \
@@ -34940,6 +35033,29 @@ loaded_on "$KPS" "#2566: prefix b hands each client's popup its own client and p
        "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" tmux-branch --client) \
 $(kp_popups "$KPB" "$KPPB" tmux-branch --client) $(kp_pins @cockpit_branch_client)"
 }
+# K5: prefix i, whose script takes the pane alone. Each popup still opens on its own client
+# with -c, runs cockpit-info on that client's pane, and carries the title. Before, the key
+# stored the pane on the session for the popup to read back, and kp_src reads that option.
+loaded_on "$KPS" "#2566: prefix i hands each client's popup its own pane" && {
+    : > "$KPD/calls"
+    kp_press "$KPA" i; kp_press "$KPB" i
+    until_file "$KPD/calls" "*display-popup -c $KPA *"
+    until_file "$KPD/calls" "*display-popup -c $KPB *"
+    is "#2566: prefix i hands each client's popup its own pane, and stores none" \
+       "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-info '' "-T  info  -E ") \
+$(kp_popups "$KPB" "$KPPB" cockpit-info '' "-T  info  -E ") $(kp_src)"
+}
+# K6: the same for prefix f, which also hands the panel's mode.
+kpw="-T  panel  -e COCKPIT_PANEL_MODE=auto -E "
+loaded_on "$KPS" "#2566: prefix f hands each client's popup its own pane and the panel's mode" && {
+    : > "$KPD/calls"
+    kp_press "$KPA" f; kp_press "$KPB" f
+    until_file "$KPD/calls" "*display-popup -c $KPA *"
+    until_file "$KPD/calls" "*display-popup -c $KPB *"
+    is "#2566: prefix f hands each client's popup its own pane and the panel's mode, and stores none" \
+       "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-panel '' "$kpw") \
+$(kp_popups "$KPB" "$KPPB" cockpit-panel '' "$kpw") $(kp_src)"
+}
 # K3: run-shell -b drops the launcher's stderr, so a popup tmux refuses is said on the
 # pressing client's status line, with tmux's words.
 : > "$KPD/calls"
@@ -34966,7 +35082,7 @@ is "#2566: key-popup refuses a pane that is no pane id, no client, too few words
    "key-popup: @1 is no pane id, so no popup opened
 rc=1|cockpit: key-popup needs the client the key was pressed in, so no popup opened
 rc=1|cockpit: key-popup needs a width, a height, a title and a script
-rc=1|cockpit: key-popup opens cockpit-board or tmux-branch, not $DIR/scripts/tm
+rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info or cockpit-panel, not $DIR/scripts/tm
 rc=1|0" "$kpr"
 # #2567: with no -c the board knows no client, so its jump moves none, where a bare
 # switch-client moved the last active client before. The board comes back with need_client's
@@ -34990,7 +35106,7 @@ is "with no -c the board's jump moves no client, and says so" \
       "$KPD/jargv" 2>/dev/null)"
 "$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
 wait "$KPPIDA" "$KPPIDB" 2>/dev/null
-unset -f kp_open kp_press kp_popups kp_pins kp_refuse
+unset -f kp_open kp_press kp_popups kp_src kp_pins kp_refuse
 rm -rf "$KPD"
 fi
 
@@ -43217,9 +43333,9 @@ fi
 echo "== every popup key cockpit.tmux binds starts its command with the scans' mark (#1248) =="
 # The scans skip a modal pane whose command starts with lib/fmt.sh's mark, so a popup without it
 # would count as a pane on tmux next-3.9. The six popup keys a default load binds: t, b, f, i, r
-# and w. t, f and i are display-popups, and tmux prints a bound command's argument as
+# and w. t is the one display-popup, and tmux prints a bound command's argument as
 # #{pane_start_command} prints a pane's: both go through args_escape, which double-quotes a
-# string with a space. b, r and w run scripts/key-popup (#2566), whose one popup_open call
+# string with a space. b, f, i, r and w run scripts/key-popup (#2566), whose one popup_open call
 # takes its command from popup_cmd.
 # A popup command built anywhere but lib/fmt.sh's popup_cmd could start without the mark, so
 # only fmt.sh names it, by its variable or its text (#1467). fmt.sh's own lines are the
@@ -43233,7 +43349,7 @@ MPK="cockpit-mpk-$$"; SOCKS="$SOCKS $MPK"; MPKD=$(mktmpd)
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$MPK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 MPKL=$("$TMUX_REAL" -L "$MPK" list-keys -F '#{key_command}' 2>/dev/null)
-is "six keys open a popup, and each popup's command starts with the mark" "3 3|3|1 1" \
+is "six keys open a popup, and each popup's command starts with the mark" "1 1|5|1 1" \
    "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")|\
 $(grep -c 'key-popup' <<<"$MPKL")|$(grep -c '^popup_open ' "$DIR/scripts/key-popup") \
 $(sed -n '/^popup_open() {/,/^}/p' "$DIR/scripts/lib/fmt.sh" | grep -c -- '-E "$(popup_cmd ')"
