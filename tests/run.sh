@@ -17234,7 +17234,19 @@ RGQEOF
     }
     is "#2572: the board's r, a git_root read that fails in a repo reviews nothing and says so" \
        "1|0" "$(rgm)"
-    unset -f rgq rgm
+    # --delta with the real git, on a pane whose folder git has no work tree for: a bare repo is
+    # no repo to review (1, the mark cleared), and inside a repo's .git the .git on the walk up
+    # cannot tell (2). Before, git_root gave the folder, and the add with no work tree failed: 2.
+    git init -q --bare "$RGF/bare.git" > /dev/null 2>&1; mkdir -p "$RGF/q/d"
+    rgd() {                   # <dir> -> D=<--delta's exit>
+        "$TMUX_REAL" -L "$RGQ" set-option -p -t "$RGQP" @cockpit_dir "$1" > /dev/null 2>&1
+        "$TMUX_REAL" -L "$RGQ" run-shell "GIT_CEILING_DIRECTORIES=$(tq "$RGF") \
+            XDG_STATE_HOME=$(tq "$RGF/q/d") $(tq "$DIR/scripts/tmux-review") --delta $RGQP; echo D=\$?" \
+            2> /dev/null | tail -1
+    }
+    is "#2572: --delta in a bare repo is nothing to review (exit 1)" "D=1" "$(rgd "$RGF/bare.git")"
+    is "#2572: --delta inside a repo's .git cannot tell (exit 2)" "D=2" "$(rgd "$RGFR/.git")"
+    unset -f rgq rgm rgd
     "$TMUX_REAL" -L "$RGQ" kill-server > /dev/null 2>&1
 fi
 unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP
