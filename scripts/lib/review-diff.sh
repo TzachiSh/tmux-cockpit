@@ -388,7 +388,7 @@ scratch_index() {             # <dir> <gitdir>
 #   uncommitted   HEAD                                                  -> today's view
 # A forced MODE that does not hold falls through, so the printed mode is the one
 # that held -- next_base relies on that. Prints "<rev>\t<label>\t<mode>".
-# Never called on an unborn HEAD. tui/src/data/info.rs mirrors this.
+# Never called on an unborn HEAD. tui/src/data/info.rs mirrors the choice, not the failed read.
 # A git read that fails prints nothing and returns 1: it is no "uncommitted" (#2572).
 # merge-base's 1 is no merge base, an answer: the branch base does not hold.
 review_base() {               # <dir> [auto|since-review|branch|uncommitted] [branch] [head-sha]
@@ -501,19 +501,10 @@ delta_mode() {                # <pane>
     local pane=$1 dir root sess mode
     dir=$(pane_workdir "$pane")
     [ -n "$dir" ] || return 2          # no work dir for the pane: it cannot tell (#959)
-    root=$(git_root "$dir") || return 2
-    # Outside any git tree there is nothing to review: 1, which clears the mark. git fails
-    # with the same 128 for a repo it refuses (safe.directory) or cannot read, so a .git
-    # on the walk up means it cannot tell: 2, which keeps the mark (#1286). Any other
-    # failure, a crash or a git.sh refusal, is no answer either: 2 (#2572).
-    local irc=0
-    git -C "$root" --no-optional-locks rev-parse --is-inside-work-tree >/dev/null 2>&1 || irc=$?
-    case $irc in
-        0) ;;
-        128) git_entry_above "$dir" && return 2
-             return 1 ;;
-        *) return 2 ;;
-    esac
+    # git_root's 1, outside any git tree, is nothing to review: 1, which clears the mark. Its 2,
+    # a repo git refuses (safe.directory) or cannot read, or a failed read, cannot tell: 2, which
+    # keeps the mark (#1286, #2572).
+    root=$(git_root "$dir") || return "$?"
     sess=$(session_dir "$pane" "$root")
     mode=$(cat -- "$sess/comments.md.base" 2>/dev/null)
     export COCKPIT_REVIEW_BASE=${mode:-auto}

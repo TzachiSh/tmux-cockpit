@@ -15459,8 +15459,8 @@ done
 rm -rf "$RV730"
 
 echo "== tmux-review --request: an inherited GIT_DIR or its kin never opens another repo's review (#475) =="
-# --request sources no diff engine: its git_root runs before any lib could
-# unset the four. The pane sits in a subfolder, so a GIT_DIR alone (the cwd as
+# tmux-review strips the four with lib/git-env.sh before any mode runs, --request's
+# git_root included. The pane sits in a subfolder, so a GIT_DIR alone (the cwd as
 # the tree) moves the root too. A tmux shim records the popup's command.
 # FAIL-first: on the old code GIT_DIR and GIT_WORK_TREE opened --loop on
 # another root. GIT_COMMON_DIR and GIT_INDEX_FILE do not move a --show-toplevel.
@@ -17063,8 +17063,9 @@ echo "== review's git reads say a failure instead of answering (#2572) =="
 # fatal line, or a crash (segv). With a skip count, that many matching calls pass first: only the
 # next one fails, and every later one passes, so a row can fail one read and let a second of the
 # same words answer. Every other call is the real git. The row reads the status, or what the review shows: a failure,
-# never an answer. git_root is tmux-review's own, reached only through a pane's --delta or
-# --request: it has no row here. tmux is a stand-in that logs: no row reaches a server.
+# never an answer. git_root is tmux-review's own: the delta_mode rows stand it in, and the last
+# rows reach it through --request and the bare entry on a private server's pane. Elsewhere tmux
+# is a stand-in that logs: no other row reaches a server.
 RGF=$(mktmpd); mkdir -p "$RGF/bin" "$RGF/plain" "$RGF/s"
 (
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -17125,6 +17126,9 @@ is "#2572: big_list, a failed ls-files of the worktree fails it" "rc=1" \
    "$(rgf 128 'ls-files -o -m' "$RGFR" 'big_list "$2" >/dev/null; echo "rc=$?"')"
 is "#2572: big_list, a diff-index that crashes fails it" "rc=1" \
    "$(rgf segv diff-index "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
+# A rev other than HEAD: diff-tree reads the branch's commits too.
+is "#2572: big_list, a failed diff-tree of a branch's commits fails it" "rc=1" \
+   "$(rgf 128 diff-tree "$RGFR" 'big_list "$2" main >/dev/null; echo "rc=$?"')"
 is "#2572: big_list, a failed cat-file of the blob sizes fails it" "rc=1" \
    "$(rgf 128 cat-file "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
 is "#2572: big_list, a failed --show-prefix fails it" "rc=1" \
@@ -17138,11 +17142,13 @@ is "#2572: revdiff_files, a big_list that fails is 3, no review" "rc=3" \
 is "#2572: read_line, a failed git show is said in the quote" \
    "[cockpit: git could not read this line]" \
    "$(rgf 128 'HEAD:f' "$RGFR" 'read_line "$2" f 1 - HEAD')"
-# git_root and pane_workdir stand in: the row is delta_mode's own read, outside any repo.
-is "#2572: delta_mode, a rev-parse that crashes outside a repo cannot tell (2)" "rc=2" \
-   "$(GIT_CEILING_DIRECTORIES=$RGF rgf segv --is-inside-work-tree "$RGF/plain" \
-      'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }; git_root() { printf "%s\n" "$1"; }
-       delta_mode %1; echo "rc=$?"')"
+# git_root and pane_workdir stand in: the rows are delta_mode's reading of git_root's status.
+is "#2572: delta_mode, a git_root that cannot read the repo cannot tell (2)" "rc=2" \
+   "$(GIT_CEILING_DIRECTORIES=$RGF rgf 128 '' "$RGF/plain" 'cd "$2" || exit; pd=$2
+       pane_workdir() { printf "%s\n" "$pd"; }; git_root() { return 2; }; delta_mode %1; echo "rc=$?"')"
+is "#2572: delta_mode, git_root's no repo is nothing to review (1)" "rc=1" \
+   "$(GIT_CEILING_DIRECTORIES=$RGF rgf 128 '' "$RGF/plain" 'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }
+       git_root() { printf "%s\n" "$1"; return 1; }; delta_mode %1; echo "rc=$?"')"
 # --loop: no pane, so no board check. The first rev-parse -q --verify HEAD is set_base_line's,
 # the second the a key's. The first for-each-ref is set_base_line's review_base, the second
 # next_base's.
@@ -17173,10 +17179,11 @@ is "#2572: approve, a failed branch read writes no ref" "rc=1|" \
    "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
 is "#2572: approve, a big_list that fails writes no ref" "rc=1|" \
    "$(rgf 128 'ls-files -o -m' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
-# git_root, tmux-review's own, through --request on a pane of a private server: its
-# rev-parse --show-toplevel fails in a repo, where the pane's folder is no root to review. The
-# stand-in tmux records the popup's command and answers session_attached; the board's own git,
-# whose parent is cockpit-tui, is the real one.
+# git_root, tmux-review's own, through --request and the bare entry (the board's r) on a pane of
+# a private server: its rev-parse --show-toplevel fails in a repo, where the pane's folder is no
+# root to review. The stand-in tmux records the popup, logs each dmsg's text (display-message -l)
+# and answers session_attached; the board's own git, whose parent is cockpit-tui, is the real
+# one. revdiff is a stand-in that exits 0.
 if need_tmux "#2572: git_root under --request"; then :; else
     RGQ="cockpit-rgq-$$"; SOCKS="$SOCKS $RGQ"; mkdir -p "$RGF/q" "$RGF/repo/sub"
     "$TMUX_REAL" -L "$RGQ" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$RGFR/sub" \
@@ -17186,10 +17193,12 @@ if need_tmux "#2572: git_root under --request"; then :; else
 #!/bin/sh
 case "\$1" in
     display-popup) : > "$RGF/q/popup"; exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac ;;
+    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac
+        case " \$* " in *" -l "*) printf '%s\n' "\$a" >> "$RGF/q/dmsg"; exit 0 ;; esac ;;
 esac
 exec "$TMUX_REAL" -L "$RGQ" "\$@"
 RGQEOF
+    printf '#!/bin/sh\nexit 0\n' > "$RGF/q/revdiff"
     cat > "$RGF/q/git" <<RGQEOF
 #!/bin/sh
 read -r rq_k < "$RGF/q/mode"
@@ -17202,7 +17211,7 @@ case "\$rq_pc \$* " in
 esac
 exec $(command -v git) "\$@"
 RGQEOF
-    chmod +x "$RGF/q/tmux" "$RGF/q/git"
+    chmod +x "$RGF/q/tmux" "$RGF/q/git" "$RGF/q/revdiff"
     rgq() {                   # <128|segv> -> status|lines saying the repo unread|popup or none
         printf '%s\n' "$1" > "$RGF/q/mode"; rm -f "$RGF/q/popup"
         PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q" "$DIR/scripts/tmux-review" --request "$RGQP" \
@@ -17214,7 +17223,18 @@ RGQEOF
        "1|1|none" "$(rgq 128)"
     is "#2572: --request, a git_root read that crashes reviews nothing and says so" \
        "1|1|none" "$(rgq segv)"
-    unset -f rgq
+    # The bare entry runs the review in the popup it is in: no store made is no review.
+    rgm() {                   # -> dmsg lines saying the repo unread|stores made
+        printf '128\n' > "$RGF/q/mode"; rm -rf "$RGF/q/dmsg" "$RGF/q/m"
+        PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q/m" timeout 30 "$DIR/scripts/tmux-review" \
+            -p "$RGQP" < /dev/null > /dev/null 2>&1
+        printf '%s|%s' \
+            "$(grep -c '^cockpit: git could not read the repo at ' "$RGF/q/dmsg" 2>/dev/null)" \
+            "$(find "$RGF/q/m" -name comments.md 2>/dev/null | grep -c .)"
+    }
+    is "#2572: the board's r, a git_root read that fails in a repo reviews nothing and says so" \
+       "1|0" "$(rgm)"
+    unset -f rgq rgm
     "$TMUX_REAL" -L "$RGQ" kill-server > /dev/null 2>&1
 fi
 unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP

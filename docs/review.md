@@ -173,8 +173,16 @@ that tree. A diff that cannot be read at all (no private temp dir, or a blob git
 cannot read) is not a clean tree: the review ends with
 `cockpit: could not read the diff in <dir>`, keeps the pinned comments, and an
 agent's `tmux-review --request` gets `no review opened` and that reason, status
-1. The Stop hook's ◆ then stays as it was: such a diff neither sets nor clears
-it. The same holds for a pane whose work dir cannot be found (status 2),
+1. A git read that fails ends the same way, never read as an answer: a review
+base it cannot read with `could not read the review base in <dir>` (in
+`revdiff.err`), a big-file list with `cockpit: no review: git could not list the
+big files`, and a repo git cannot read with
+`tmux-review: git could not read the repo at <dir>` for `--request` or
+`cockpit: git could not read the repo at <dir>` for the board's `r`. A removed
+line git cannot read is quoted as `[cockpit: git could not read this line]`, and
+on `a` a HEAD git cannot read gives `cockpit: could not mark the branch
+reviewed`. The Stop hook's ◆ then stays as it was: such a failure neither sets
+nor clears it. The same holds for a pane whose work dir cannot be found (status 2),
 when tmux-review cannot run at all, and when it cannot load, under bash older
 than 4 or with a library that fails (status 3), with no state folder, or under
 Claude Code's env scrub with no tmux server answering (status 4),

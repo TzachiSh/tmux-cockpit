@@ -57,7 +57,7 @@ request() {                   # <pane>
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
     case $rc in 4|5) printf 'tmux-review: %s\n' "$(pane_no_dir "$rc" "$pane")" >&2; exit 1 ;; esac
     [ -n "$dir" ] || { printf 'tmux-review: the pane is gone\n' >&2; exit 1; }
-    root=$(git_root "$dir") || {
+    root=$(git_root "$dir") || [ "$?" -eq 1 ] || {
         printf 'tmux-review: git could not read the repo at %s\n' "$dir" >&2; exit 1; }
     sess=$(session_dir "$pane" "$root"); store="$sess/comments.md"
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
@@ -120,9 +120,9 @@ main_entry() {
         dmsg "cockpit: the pane is gone" 2>/dev/null
         return 0
     fi
-    if ! root=$(git_root "$dir"); then
+    root=$(git_root "$dir") || [ "$?" -eq 1 ] || {
         dmsg "cockpit: git could not read the repo at $dir" 2>/dev/null
         return 0
-    fi
+    }
     review_pane "$pane" "$root"
 }

@@ -23,6 +23,15 @@ read_line() {                 # <dir> <path> <line> <sign> [base-rev]
     printf '%s\n' "${line:0:1000}"
 }
 
+# rev-parse -q --verify HEAD: 0 a commit, 1 none yet (an unborn branch), 2 any other failure, a
+# HEAD it cannot read (#2572).
+head_state() {                # <dir>
+    local rc=0
+    git -C "$1" --no-optional-locks rev-parse -q --verify HEAD >/dev/null 2>&1 || rc=$?
+    [ "$rc" -le 1 ] || return 2
+    return "$rc"
+}
+
 # The scratch beside a store, by name: the dir may also hold a queued delivery.
 drop_scratch() {
     [ -n "${1:-}" ] || return 0
@@ -113,12 +122,12 @@ review_loop() {
     # The base chosen with b, kept beside the store so a resumed review keeps it.
     local base_line label mode nxt rev
     COCKPIT_REVIEW_BASE=$(cat -- "$store.base" 2>/dev/null); export COCKPIT_REVIEW_BASE
-    # rev-parse -q --verify exits 1 for no HEAD, an unborn branch: uncommitted. Any other
-    # failure, or a review_base or next_base that fails, is a base it cannot tell: no review
-    # opened, said as a diff it cannot read is below (#2572).
+    # head_state's 1, no HEAD yet, is uncommitted. Its 2, or a review_base or next_base that
+    # fails, is a base it cannot tell: no review opened, said as a diff it cannot read is below
+    # (#2572).
     set_base_line() {
         local hrc=0
-        git -C "$dir" --no-optional-locks rev-parse -q --verify HEAD >/dev/null 2>&1 || hrc=$?
+        head_state "$dir" || hrc=$?
         if [ "$hrc" -eq 1 ]; then
             label=uncommitted; mode=uncommitted; rev=HEAD; nxt=""
             return 0
@@ -169,8 +178,10 @@ review_loop() {
         revdiff_files "$dir" "$rrev" || rfc=$?
         case $rfc in
             1) why="untracked files hidden: a big file's name starts or ends with whitespace" ;;
-            2|3) why="no review: a big tracked file's name starts or ends with whitespace"
-               [ "$rfc" -eq 2 ] || why="no review: git could not list the big files"   # #2572
+            2|3) case $rfc in
+                   2) why="no review: a big tracked file's name starts or ends with whitespace" ;;
+                   3) why="no review: git could not list the big files" ;;   # #2572
+               esac
                dmsg "cockpit: $why" 2>/dev/null
                printf 'cockpit: %s\n' "$why" > "$errf"
                if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
@@ -225,9 +236,9 @@ review_loop() {
                 d) [ "$n" -gt 0 ] || continue
                    drop_scratch "$store"; exit 20 ;;
                 a) [ "$n" -eq 0 ] || continue
-                   # Only 1 is no HEAD; any other failure is no answer, said as a failed approve (#2572).
+                   # Only 1 is no HEAD; a 2 is no answer, said as a failed approve (#2572).
                    hrc=0
-                   git -C "$dir" --no-optional-locks rev-parse -q --verify HEAD >/dev/null 2>&1 || hrc=$?
+                   head_state "$dir" || hrc=$?
                    if [ "$hrc" -eq 1 ]; then
                        tmux display-message \
                            "cockpit: nothing to approve before the first commit" 2>/dev/null
