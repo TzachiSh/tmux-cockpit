@@ -4268,6 +4268,60 @@ fn a_faulted_walk_still_runs_the_concession_and_exits_1_with_why() {
     assert!(!conceded.exists(), "the concession is removed");
 }
 
+/// #1992, #2112: a walk that faults runs review-gate's concession for sub-reconcile alone. Another
+/// sub verb, here sub-stop with a SubagentStop payload, fails with why and nothing more: no arm
+/// types its payload as a Stop, a concession waiting for the pane stays, and stdout is empty.
+#[test]
+fn a_faulted_walk_runs_no_arm_for_another_sub_verb() {
+    let f = fixture("rq-faulted-sub");
+    let d = f.0.display();
+    let body = format!("printf '%s\\n' \"$1\" >> '{d}/calls'\ncase $1 in show-options) printf 'status\\037on\\0371\\n'; {READS} ;; esac\n");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let stub = f.0.join("stub-tmux");
+    fake::stub_tmux(&stub, &body);
+    let claude = f.0.join("claude");
+    fake::copy_exec(Path::new("/bin/sh"), &claude);
+    let conceded = review_dir(&f.0).join(format!("concede-{KEY}"));
+    std::fs::write(&conceded, "a rule blocks it\n").unwrap();
+    let mut c = Command::new(&claude);
+    c.args([
+        "-c",
+        "\"$0\" hook --abi \"$1\" sub-stop; exit $?",
+        env!("CARGO_BIN_EXE_cockpit-tui"),
+        &ABI.to_string(),
+    ])
+    .env("XDG_STATE_HOME", f.0.join("state"))
+    .env_remove("CLAUDE_CONFIG_DIR")
+    .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
+    .env_remove("COCKPIT_TMUX_REVIEW")
+    .env("COCKPIT_TMUX", &stub)
+    .env("TMUX", "/zz/default,1,0")
+    .env("TMUX_PANE", "%5")
+    .env("STUB_PANE", "%5")
+    .env("STUB_REVIEW", "%5\u{1f}\u{1f}\u{1f}cockpit-review-5")
+    .env("STUB_READ", "");
+    for i in 0..10 {
+        c.env(format!("ZZ_BIG{i}"), "x".repeat(110_000));
+    }
+    let mut c = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let p = format!(r#"{{"hook_event_name":"SubagentStop","session_id":"{ROUTED}","agent_id":"a1"}}"#);
+    c.stdin.take().unwrap().write_all(format!("{p}\n").as_bytes()).unwrap();
+    let o = c.wait_with_output().unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(
+        err.starts_with("cockpit-tui: hook: cannot read the environment of claude ") && !err.contains("; ") && err.lines().count() == 1,
+        "{err}"
+    );
+    assert_eq!(out, "");
+    assert!(conceded.exists(), "no concession ran");
+}
+
 /// #960, #1312, #1407, #2112: a tmux-review that cannot tell keeps the mark and writes its reason
 /// and the verb says a new one with the pane's label, or its id and why tmux gave none, and exits
 /// 1 once the writes are made. The same reason is neither written nor said again. A tmux-review
