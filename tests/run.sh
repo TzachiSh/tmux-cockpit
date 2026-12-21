@@ -40648,12 +40648,10 @@ printf 'not json\n' > "$SLA/.claude-2/settings.json"
 is "--check: an account's settings.json that is no JSON is a fail hooks/<name> row naming it (#2062)" \
     "fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
     "$(slarow hooks/2)"
-slarows=$(slarun COCKPIT_TUI_BIN="$SLA/no-board" | awk '$4 ~ /^hooks\// { print $2 " " $4 }')
-case $slarows in
-    "skip hooks/accounts") ok "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" ;;
-    *) bad "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" \
-           "skip hooks/accounts" "$slarows" ;;
-esac
+is "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" \
+    "skip hooks/accounts|1" \
+    "$(slarun COCKPIT_TUI_BIN="$SLA/no-board" | awk '$4 ~ /^hooks\// { r = r $2 " " $4 } $4 == "hooks/accounts" && NF > 4 { n++ }
+        END { print r "|" n + 0 }')"
 is "--check: a list the board cannot give is a fail hooks/accounts row in its words, not a skip (#2062)" \
     "fail cockpit-tui: accounts: no account: HOME is not an absolute path $COCKPIT_TUI_BIN accounts dirs says why" \
     "$(slarow hooks/accounts HOME=rel CLAUDE_CONFIG_DIR="$SLA/.claude")"
