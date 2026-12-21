@@ -96,7 +96,7 @@ pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
 /// of them, and with an empty Anthropic configuration folder ([`no_profile_dir`], #2541), so its
 /// answer is the folder's own. Each claude [`run_under`] starts runs with none of
 /// them too (#1958), as one set in tmux's environment would outrank the folder's login while the
-/// tile names the folder's account.
+/// tile names the folder's account, and with that empty folder too (#2612).
 const LOGIN_ENV: [&str; 13] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -149,16 +149,22 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str, none: &Path) -> std:
     c
 }
 
+/// #2612: [`no_profile_dir`] under the state folder that `state` (`XDG_STATE_HOME`) and `home`
+/// (`HOME`) name, or why there is none.
+pub(crate) fn no_profile(state: Option<&str>, home: Option<&str>) -> Result<PathBuf, String> {
+    crate::msg::state_root(state, home).and_then(|root| no_profile_dir(&root))
+}
+
 /// #2541: the name of [`no_profile_dir`]'s folder in the state folder's `tmux-cockpit/`.
 const NO_PROFILE: &str = "anthropic-none";
 
-/// #2541: the folder the login checks ([`auth_status`]) read Anthropic profiles from,
-/// [`NO_PROFILE`] under `root`, the state folder's `tmux-cockpit/`. Claude Code reads the
+/// #2541: the folder the login checks ([`auth_status`]) and, #2612, the claudes [`run_under`]
+/// starts read Anthropic profiles from, [`NO_PROFILE`] under `root`, the state folder's `tmux-cockpit/`. Claude Code reads the
 /// active profile from `ANTHROPIC_CONFIG_DIR`, or by default from `~/.config/anthropic`
 /// (<https://code.claude.com/docs/en/authentication>), and an active profile there answers
 /// `auth status` as logged in for a folder that has no login of its own. The folder is made
 /// private when missing ([`own_leaf`](crate::store::own_leaf)). One that cannot be made, is not
-/// private, cannot be read or holds anything is the error, and no check runs.
+/// private, cannot be read or holds anything is the error, and no check or start runs.
 pub(crate) fn no_profile_dir(root: &Path) -> Result<PathBuf, String> {
     let dir = root.join(NO_PROFILE);
     crate::store::own_leaf(&dir, crate::store::euid())?;
@@ -390,7 +396,17 @@ fn order(name: &str) -> (bool, usize, &str) {
 /// a word before its command as a setting and would run no claude. So is one that starts with
 /// `-`, which `env -u` and a script's `#!` interpreter read as an option (#1761). The one rule for
 /// `accounts start` (#1724) and a layout restore (#1691).
-pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, String> {
+///
+/// #2612: `profiles`, for a start, is the empty folder of [`no_profile_dir`], set as
+/// `ANTHROPIC_CONFIG_DIR` after the other words, since `env` takes no option after a setting.
+/// Claude Code reads the active Anthropic profile from that folder. One whose auth mode is
+/// `oidc_federation` ranks above the folder's `/login`, and a `user_oauth` one takes over once that
+/// login no longer works (<https://code.claude.com/docs/en/authentication>, "Anthropic profiles
+/// and federation credentials"): the pane would run and bill on the profile's organization while
+/// its tile names the folder's account. `None` is Add account's login and setup-token, which leave
+/// it as it is: a sign-in to a Console account without an API key is kept as a profile, outside
+/// the folder, and would land in the empty one.
+pub(crate) fn run_under(dir: Option<&str>, claude: &str, profiles: Option<&Path>) -> Result<String, String> {
     use crate::msg::sh_quote;
     if claude.contains('=') {
         return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
@@ -405,7 +421,10 @@ pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, Strin
         None => "-u CLAUDE_CONFIG_DIR".to_string(),
     };
     let strip = LOGIN_ENV.map(|v| format!("-u {v}")).join(" ");
-    Ok(format!("env {strip} {cfg} {}", sh_quote(claude)))
+    let none = profiles
+        .map(|p| format!(" {}", sh_quote(&format!("ANTHROPIC_CONFIG_DIR={}", p.display()))))
+        .unwrap_or_default();
+    Ok(format!("env {strip} {cfg}{none} {}", sh_quote(claude)))
 }
 
 /// The name of the account in `listed` whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an
@@ -763,22 +782,29 @@ mod tests {
     }
 
     /// One rule for running claude under an account (#1724, #1691): each login variable removed
-    /// (#1958), then the dir set, or Claude Code's default with the variable unset, the program
-    /// quoted.
+    /// (#1958), then the dir set, or Claude Code's default with the variable unset, then for a
+    /// start the empty profile folder (#2612), the program quoted. A login names no profile folder.
     #[test]
     fn run_under_sets_or_unsets_the_accounts_dir() {
-        let set = format!(r"env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'");
-        assert_eq!(run_under(Some("/h/.claude-2's"), "/o p/claude").as_deref(), Ok(set.as_str()));
-        let unset = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'");
-        assert_eq!(run_under(None, "claude").as_deref(), Ok(unset.as_str()));
+        let none = std::path::Path::new("/s/anthropic-none's");
+        let set =
+            format!(r"env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none'\''s' '/o p/claude'");
+        assert_eq!(
+            run_under(Some("/h/.claude-2's"), "/o p/claude", Some(none)).as_deref(),
+            Ok(set.as_str())
+        );
+        let unset = format!(r"env {STRIPPED} -u CLAUDE_CONFIG_DIR 'ANTHROPIC_CONFIG_DIR=/s/anthropic-none'\''s' 'claude'");
+        assert_eq!(run_under(None, "claude", Some(none)).as_deref(), Ok(unset.as_str()));
+        let login = format!(r"env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2' 'claude'");
+        assert_eq!(run_under(Some("/h/.claude-2"), "claude", None).as_deref(), Ok(login.as_str()));
         // env reads a word with `=` before its command as a setting, and would run no claude
         assert_eq!(
-            run_under(None, "/o=p/claude"),
+            run_under(None, "/o=p/claude", Some(none)),
             Err("COCKPIT_CLAUDE \"/o=p/claude\" holds =, which env reads as a setting".into())
         );
         // env -u, and a script's interpreter, read one that starts with `-` as an option
         assert_eq!(
-            run_under(None, "-zz/claude"),
+            run_under(None, "-zz/claude", Some(none)),
             Err("COCKPIT_CLAUDE \"-zz/claude\" starts with -, which env -u or a script's #! interpreter reads as an option".into())
         );
     }
