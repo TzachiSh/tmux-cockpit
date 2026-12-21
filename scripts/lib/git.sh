@@ -8,23 +8,31 @@
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
 
 # Every git git() runs, the filter-driver read before it too, stops at a bound: GIT_BOUND
-# seconds, and GIT_BOUND_WORKTREE for the worktree hooks' add and remove, which check a tree
-# out or delete one. Past the bound git() says so on stderr and returns 124. With no timeout on
-# PATH it runs no git, says BOUND_MISS and returns 125 (#2572).
+# seconds, GIT_BOUND_TREE for the review's reads of the whole tree, and GIT_BOUND_WORKTREE for
+# the worktree hooks' add and remove, which check a tree out or delete one. Past the bound git()
+# says so on stderr and returns 124. With no timeout on PATH it runs no git, says BOUND_MISS and
+# returns 125 (#2572).
 GIT_BOUND=10
+GIT_BOUND_TREE=60
 GIT_BOUND_WORKTREE=300
 # git_bound decides both how long and how: GIT_HOW, bound's arguments for that git. timeout(1)
 # without --foreground puts git in a process group of its own and kills that group at the
 # bound, but then a signal to the caller's group (a closed popup's HUP) no longer reaches git,
 # and the caller's trap waits out the bound. With --foreground git stays in the caller's group,
 # and "children of COMMAND will not be timed out" (timeout(1)). So every git that starts no
-# child runs with --foreground, and worktree add and remove, which do, keep the group kill.
+# child runs with --foreground, and those that do keep the group kill: worktree add and remove,
+# and add, diff and diff-index, which start a "git status --porcelain=2" in each dirty
+# submodule. Those five end at their own end or their bound, not at a HUP to the caller's group.
 # GIT_TRACE=1 with git.sh's flags, git 2.53: worktree add starts 4 gits (git branch, git reset
-# --hard ...), worktree remove 2, and list, prune, show-ref, check-ref-format, rev-parse,
-# add -N, diff, ls-files, write-tree, config and branch -d none.
+# --hard ...), worktree remove 2, add -A, add -N, diff and diff-index 1 per dirty submodule, and
+# list, prune, show-ref, check-ref-format, rev-parse, diff-tree, ls-files, write-tree, cat-file,
+# update-index, config and branch -d none.
 git_bound() {                  # <subcommand> [<its first argument>]: GIT_HOW
     case "$1 ${2-}" in
         "worktree add"|"worktree remove") GIT_HOW=("$GIT_BOUND_WORKTREE") ;;
+        "add "*|"diff "*|"diff-index "*) GIT_HOW=("$GIT_BOUND_TREE") ;;
+        "diff-tree "*|"ls-files "*|"write-tree "*|"cat-file "*|"update-index "*)
+            GIT_HOW=(--foreground "$GIT_BOUND_TREE") ;;
         *) GIT_HOW=(--foreground "$GIT_BOUND") ;;
     esac
 }

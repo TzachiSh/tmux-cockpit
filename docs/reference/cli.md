@@ -146,16 +146,22 @@ and past that the switch is refused with
 `cockpit: refusing this repo: git timed out after 2 s`. The switch itself has no limit: a kill
 in the middle of a write can leave `index.lock` or a half-written index.
 
-The script before the picker, `tmux-branch`, and the worktree hooks run git through
-`scripts/lib/git.sh`, which waits 10 s for each git and its filter-config read, and 300 s
-for the hooks' `worktree add` and `worktree remove` (#2572). A git past that is killed: a
-read alone, since it starts no other process and so a signal to the script's group still
-reaches it, and `worktree add` and `worktree remove` with the git processes they start. `tmux-branch` then fails with `cockpit: git rev-parse timed out after
-10 s in <dir>`, or names the filter-driver read, and a hook prints the same words on stderr,
-`git worktree add timed out after 300 s` say. `worktree-create` then fails, except for its last read, after the tree is made, which
-it only reports, and
-`worktree-remove` still exits 0, as it always does. With no `timeout` on PATH no git runs,
-and the line says `no timeout on PATH`.
+Every script that sources `scripts/lib/git.sh` runs git through it, `tmux-branch` (the
+script before the picker) and the worktree hooks among them. It waits 10 s for each git and
+its filter-config read, 60 s for the reads of the whole tree (`add`, `diff`, `diff-index`,
+`diff-tree`, `ls-files`, `write-tree`, `cat-file` and `update-index`), and 300 s for the
+hooks' `worktree add` and `worktree remove` (#2572). A git past that is killed. Most start no
+other process and are killed alone, so a signal to the script's group still reaches them at
+once. `worktree add`, `worktree remove`, `add`, `diff` and `diff-index` start other gits
+(`add`, `diff` and `diff-index` a `git status` in each dirty submodule), and are killed
+with the gits they start, so a signal to the script's group no longer reaches them: they end
+at their own end or their bound. `tmux-branch` then fails with
+`cockpit: git rev-parse timed out after 10 s in <dir>`, or names the filter-driver read, and
+a hook prints the same words on stderr, for example
+`git worktree add timed out after 300 s`. `worktree-create` then fails, except for its last
+read, after the tree is made, which it only reports, and `worktree-remove` still exits 0, as
+it always does. With no `timeout` on PATH no git runs, and the line says
+`no timeout on PATH`.
 
 ### `cockpit-tui files`
 

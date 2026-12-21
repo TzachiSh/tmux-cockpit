@@ -20,6 +20,11 @@ name=${REPLY//[$'\001'-$'\037']/}
 # here: a leading dash, a backslash, a space, a . or .. segment.
 # A git past its bound, or none run for want of timeout, says why and stops the hook (#2572).
 said() { printf 'worktree-create: %s\n' "$REPLY" >&2; exit 1; }
+# The filter-driver read goes first, so its refusal or its time-out is said as that, not as the
+# branch-name check's.
+git_refused .; rc=$?
+[ "$rc" != 0 ] || { printf '%s\n' "$GIT_REFUSAL" >&2; exit 1; }
+! git_why "$rc" config || { REPLY="$REPLY, reading the filter drivers"; said; }
 git check-ref-format --branch "$name" >/dev/null 2>&1; rc=$?
 ! git_why "$rc" check-ref-format || said
 [ "$rc" = 0 ] || { printf 'worktree-create: not a branch name: "%s"\n' "$name" >&2; exit 1; }

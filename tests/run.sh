@@ -4341,6 +4341,64 @@ is "#2572: a worktree add past its bound is killed with the gits it started" \
          git -C "$GBD/r" worktree add -b gb-k "$GBD/k" > /dev/null 2> "$GBD/err"
          printf '%s|%s|' "$?" "$(cat "$GBD/err")" )
        pids_gone "$GBD/pids" 3 sleep)"
+# worktree-create reads the filter drivers before its branch-name check, so a read past its
+# bound, or a refused repo, is said as that, not as the check's.
+is "#2572: worktree-create names a filter-driver read past its bound, not the branch-name check" \
+   "1|worktree-create: git config timed out after 10 s, reading the filter drivers" \
+   "$(gb_wc --get-regexp gb-g)"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+git -C "$GBD" init -q -b main q
+git -C "$GBD/q" config 'filter.a=b.clean' true
+is "#2572: worktree-create says a refused repo as refused, not as a bad branch name" \
+   "1|cockpit: refusing this repo: a git filter driver name contains '=' (see #331)" \
+   "$( ( cd "$GBD/q" && printf '{"hook_event_name":"WorktreeCreate","name":"gb-q"}' |
+         XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" > /dev/null 2> "$GBD/err"
+         printf '%s|%s' "$?" "$(tail -n 1 "$GBD/err")" ) )"
+# A read of the whole tree waits GIT_BOUND_TREE, not GIT_BOUND: an ls-files of 2 s ends.
+printf '%s\n' ls-files > "$GBD/mode"; sed -i 's/exec sleep 30/exec sleep 2/' "$GBD/bin/git"
+# shellcheck disable=SC2034  # GIT_BOUND and GIT_BOUND_TREE are read by git.sh's git_bound
+is "#2572: an ls-files gets GIT_BOUND_TREE, not GIT_BOUND" "0|" \
+   "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=5
+         git -C "$GBD/r" ls-files > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" ) )"
+sed -i 's/exec sleep 2 ;;/exec sleep 30 ;;/' "$GBD/bin/git"
+# add, diff and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
+# that child from its exec path, which it puts first on the child's PATH, so the stand-in goes
+# there too (GIT_EXEC_PATH=$GBD/bin), and the child is the one that sleeps. The bound kills the
+# whole group: neither git nor its child is left.
+git -C "$GBD" init -q -b main s
+git -C "$GBD/s" init -q -b main sub
+printf 'a\n' > "$GBD/s/sub/f"
+git -C "$GBD/s/sub" add f
+git -C "$GBD/s/sub" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+git -C "$GBD/s" add sub 2> /dev/null
+git -C "$GBD/s" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+printf 'b\n' > "$GBD/s/sub/f"
+gb_sm() {                     # <git args...> -> rc|stderr|pids left, git() at a 1 s tree bound
+    printf '%s\n' --porcelain=2 > "$GBD/mode"; rm -f "$GBD/pids"
+    # shellcheck disable=SC2034  # GIT_BOUND and GIT_BOUND_TREE are read by git.sh's git_bound
+    ( PATH="$GBD/bin:$PATH"; export GIT_EXEC_PATH="$GBD/bin"; . "$DIR/scripts/lib/git.sh"
+      GIT_BOUND=1 GIT_BOUND_TREE=1
+      git -C "$GBD/s" "$@" > /dev/null 2> "$GBD/err"; printf '%s|%s|' "$?" "$(cat "$GBD/err")" )
+    pids_gone "$GBD/pids" 3 sleep
+}
+is "#2572: an add whose submodule status hangs is killed at its bound with that child" \
+   "124|git.sh: git add timed out after 1 s|" "$(gb_sm add -A)"
+is "#2572: a diff whose submodule status hangs is killed at its bound with that child" \
+   "124|git.sh: git diff timed out after 1 s|" "$(gb_sm diff)"
+# A tree read that starts no child keeps --foreground: a HUP to the caller's group ends it at once.
+if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group ends an ls-files (no setsid)"
+else
+    printf '%s\n' ls-files > "$GBD/mode"; rm -f "$GBD/pids"
+    gb_t0=$(date +%s%N)
+    env PATH="$GBD/bin:$PATH" setsid "$BASH" -c '. "$1/git.sh"; GIT_BOUND_TREE=20; trap "exit 129" HUP
+        git -C "$2" ls-files > /dev/null 2>&1; exit 0' _ "$DIR/scripts/lib" "$GBD/r" & gb_p=$!
+    for _ in $(seq 1 "$POLLS"); do [ -s "$GBD/pids" ] && break; sleep 0.1; done
+    kill -HUP -- "-$gb_p"
+    wait "$gb_p"; gb_rc=$?
+    gb_ms=$(( ($(date +%s%N) - gb_t0) / 1000000 ))
+    is "#2572: a HUP to the caller's group ends an ls-files and the caller at once" "129|under 5 s|" \
+       "$gb_rc|$([ "$gb_ms" -lt 5000 ] && echo "under 5 s" || echo "$gb_ms ms")|$(pids_gone "$GBD/pids" 3 sleep)"
+fi
 rm -rf "$GBD"; unset GBD gb_git gb_t0 gb_p gb_rc gb_ms
 
 echo "== review-gate plugin: hands a queued review over once, flags ◆ on a finished unreviewed diff, never blocks =="
