@@ -18,7 +18,10 @@ printf '%s\n' "$*" >> "$0.argv"
 cat "$0.$1"
 "#;
 
+/// Runs git found on PATH under the lock, as a row's collect sets PATH to its rig's stand-in git
+/// while it holds the lock (#2625).
 fn git(dir: &Path, args: &[&str]) {
+    let _held = fake::env_lock();
     let o = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -41,6 +44,10 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str, then: &str) -> Rig {
+        // PATH read under the lock: another row's collect holds it with PATH set to that rig's
+        // stand-in git, and a rig built from that PATH runs the other rig's git, gone once that
+        // row's scratch folder is (#2625)
+        let held = fake::env_lock();
         let s = Scratch::fresh(std::env::temp_dir().join(format!("cockpit-changes-branch-{tag}-{}", std::process::id())));
         let bin = s.join("rig/bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -61,6 +68,7 @@ impl Rig {
         );
         write_exec(&gbin.join("git"), &body);
         let git_path = std::env::join_paths(std::iter::once(gbin).chain(std::env::split_paths(&path))).unwrap();
+        drop(held);
         Rig { s, bin, gh_path, git_path }
     }
 
