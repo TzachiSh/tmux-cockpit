@@ -4225,6 +4225,102 @@ is "worktree-remove of a tree with no .repo sidecar is quiet, not a bash error" 
    "$(printf '{"worktree_path":"%s"}' "$WCCACHE/cockpit-wt/nosidecar" |
        XDG_CACHE_HOME="$WCCACHE" "$DIR/scripts/worktree-remove" 2>&1; echo "$?:")"
 
+echo "== git.sh: a git past its bound is killed with its group and said (#2572) =="
+# A stand-in git first on PATH sleeps 30 s for the one subcommand $GBD/mode names, after it logs
+# its pid, and runs the real git for every other call: the filter-driver read included, unless
+# the mode is config. git.sh's git() runs both under bound; GIT_BOUND, set to 1 s after git.sh
+# is sourced, keeps the library rows short. The scripts source git.sh themselves, so their rows
+# wait out its 10 s. The sleep is waited for with pids_gone, and none is signalled here.
+GBD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$GBD/bin" "$GBD/bare" "$GBD/r"
+git -C "$GBD/r" init -q -b main
+git -C "$GBD/r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm i --allow-empty
+gb_git=$(command -v git)
+cat > "$GBD/bin/git" <<GBEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$GBD/calls"
+read -r gb_m < "$GBD/mode"
+case " \$* " in *" \$gb_m "*)
+    printf '%s\n' "\$\$" >> "$GBD/pids"; exec sleep 30 ;;
+esac
+exec "$gb_git" "\$@"
+GBEOF
+chmod +x "$GBD/bin/git"
+ln -s "$GBD/bin/git" "$GBD/bare/git"
+gb_lib() {                    # <mode> <git args...> -> rc|stderr, from git() at a 1 s bound
+    printf '%s\n' "$1" > "$GBD/mode"; shift
+    rm -f "$GBD/pids"
+    ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1
+      git -C "$GBD/r" "$@" > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" )
+}
+is "#2572: git() past its bound returns 124 and says which git" \
+   "124|git.sh: git status timed out after 1 s" "$(gb_lib status status)"
+is "#2572: and no stand-in sleep outlives it" "" "$(pids_gone "$GBD/pids" 3 sleep)"
+is "#2572: a filter-driver read past its bound refuses the call" \
+   "124|git.sh: refusing: git config timed out after 1 s, reading the filter drivers" \
+   "$(gb_lib --get-regexp diff)"
+printf '%s\n' --get-regexp > "$GBD/mode"; rm -f "$GBD/pids"
+is "#2572: a timed-out filter read is not kept: the next call reads again" "2" \
+   "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1
+         git -C "$GBD/r" diff; git -C "$GBD/r" diff ) > /dev/null 2>&1; grep -c . "$GBD/pids")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+printf '%s\n' none > "$GBD/mode"; rm -f "$GBD/calls"
+is "#2572: with no timeout on PATH git() runs no git and says so" \
+   "125|git.sh: no timeout on PATH|none" \
+   "$( ( PATH="$GBD/bare"; . "$DIR/scripts/lib/git.sh"
+         git -C "$GBD/r" rev-parse HEAD > /dev/null 2> "$GBD/err"; printf '%s|%s|' "$?" "$(< "$GBD/err")" )
+       [ -e "$GBD/calls" ] && printf 'ran' || printf 'none')"
+printf '%s\n' rev-parse > "$GBD/mode"; rm -f "$GBD/pids"
+is "#2572: tmux-branch names a rev-parse past its bound" \
+   "cockpit: git rev-parse timed out after 10 s in $GBD/r" \
+   "$(env -u TMUX PATH="$GBD/bin:$PATH" "$DIR/scripts/tmux-branch" "$GBD/r" < /dev/null 2>&1 |
+       grep -F 'timed out')"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+printf '%s\n' --get-regexp > "$GBD/mode"
+is "#2572: tmux-branch names a filter-driver read past its bound, not a refused repo" \
+   "cockpit: git config timed out after 10 s, reading the filter drivers in $GBD/r" \
+   "$(env -u TMUX PATH="$GBD/bin:$PATH" "$DIR/scripts/tmux-branch" "$GBD/r" < /dev/null 2>&1 |
+       grep -F 'timed out')"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+gb_wc() {                     # <mode> <name>: worktree-create's rc|its last stderr line
+    printf '%s\n' "$1" > "$GBD/mode"
+    ( cd "$GBD/r" && printf '{"hook_event_name":"WorktreeCreate","name":"%s"}' "$2" |
+      PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" \
+          > "$GBD/out" 2> "$GBD/err"; printf '%s|%s' "$?" "$(tail -n 1 "$GBD/err")" )
+}
+rm -f "$GBD/pids"
+is "#2572: worktree-create stops on a branch-name check past its bound, and says so" \
+   "1|worktree-create: git check-ref-format timed out after 10 s" "$(gb_wc check-ref-format gb-v)"
+is "#2572: worktree-create stops on a prune past its bound, and says so" \
+   "1|worktree-create: git worktree prune timed out after 10 s" "$(gb_wc prune gb-x)"
+mkdir -p "$GBD/cache/cockpit-wt/gb-l"
+is "#2572: worktree-create stops on a worktree list past its bound, and says so" \
+   "1|worktree-create: git worktree list timed out after 10 s" "$(gb_wc list gb-l)"
+is "#2572: worktree-create stops on a branch lookup past its bound, and says so" \
+   "1|worktree-create: git show-ref timed out after 10 s" "$(gb_wc show-ref gb-s)"
+is "#2572: worktree-create says a repo read past its bound, and still gives the tree" \
+   "0|worktree-create: git rev-parse timed out after 10 s, so worktree-remove will not find the repo of $GBD/cache/cockpit-wt/gb-c|$GBD/cache/cockpit-wt/gb-c" \
+   "$(gb_wc --git-common-dir gb-c)|$(tail -n 1 "$GBD/out")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+# a worktree add gets GIT_BOUND_WORKTREE: one that takes 12 s is not cut at git.sh's 10 s
+printf '%s\n' add > "$GBD/mode"; sed -i 's/exec sleep 30/exec sleep 12/' "$GBD/bin/git"
+is "#2572: worktree-create waits out a worktree add of 12 s" "0|$GBD/cache/cockpit-wt/gb-z" \
+   "$( ( cd "$GBD/r" && printf '{"hook_event_name":"WorktreeCreate","name":"gb-z"}' |
+         PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" \
+             > "$GBD/out" 2> /dev/null; printf '%s|%s' "$?" "$(tail -n 1 "$GBD/out")" ) )"
+sed -i 's/exec sleep 12/exec sleep 30/' "$GBD/bin/git"
+mkdir -p "$GBD/cache/cockpit-wt"
+printf '%s\n' "$GBD/r/.git" > "$GBD/cache/cockpit-wt/gb-y.repo"
+printf '%s\n' prune > "$GBD/mode"; rm -f "$GBD/pids"
+is "#2572: worktree-remove says a prune past its bound, and still exits 0" \
+   "0|worktree-remove: git worktree prune timed out after 10 s" \
+   "$( ( cd "$GBD/r" &&
+         printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}' "$GBD/cache/cockpit-wt/gb-y" |
+         PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-remove" \
+             > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(head -n 1 "$GBD/err")" ) )"
+is "#2572: and no stand-in sleep outlives the remove hook" "" "$(pids_gone "$GBD/pids" 3 sleep)"
+rm -rf "$GBD"; unset GBD gb_git
+
 echo "== review-gate: hands a queued review over once, flags ◆ on a finished unreviewed diff, never blocks =="
 if need_tmux "review-gate"; then :; else
 RG="cockpit-rg-$$"; SOCKS="$SOCKS $RG"; RGSTATE=$(mktmpd); RGDIR=$(mktmpd)
