@@ -343,12 +343,10 @@ PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 # file browser (#363). run-shell expands #{pane_id}; the script's path goes
 # through fesc as pick_on's does.
 tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder #{pane_id}"
-# What is each agent doing: one line per pane, its state or - for a non-agent, and its
-# label as its tab shows it (#2116). display-popup expands no format in its command, so
-# list-panes gets the #{...}. The columns are tmux's own padding (p16), so a label with
-# spaces stays whole.
-tmux bind-key -T cockpit t display-popup -E -w 78% -h 40% -T ' agents ' \
-    "$(popup_sh 'tmux list-panes -a -F "$1"; read -r _' '#{p16:#{session_name}:#{window_index}} #{p12:#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{@panestate},-}} #{E:@cockpit_label}')"
+# What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
+# on the pressing client at a fixed 78% by 40% (#2627).
+tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+'#{client_height}' 78% 40% - ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
 # tmux keeps its drag flag when a popup eats the release and turns the next press
 # into MouseDragEnd1<where>, losing a tab click (#21). Stock leaves this unbound.
 tmux bind-key -n MouseDragEnd1Status switch-client -t =

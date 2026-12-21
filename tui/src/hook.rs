@@ -7,11 +7,12 @@
 //! agent-context's `acct-note`,
 //! which keeps each account's newest reading (#1603), the session's id, folder and transcript as
 //! pane options: agent-state's `session` and, for Stop's id, `sub-reconcile` ([`session`], #1624),
-//! and `launch`, which agent-state, review-gate and agent-context run before they write on the pane
-//! (#1992, #2091). `--abi` alone is what the config load asks.
+//! and `launch`, which agent-state and agent-context run before they write on the pane (#1992,
+//! #2091). `--abi` alone is what the config load asks.
 //!
 //! Every verb but `acct-note` first asks how the claude above the hook was started (`gate`): a
-//! nested claude's hook does nothing and exits 4 (#1750, #1992).
+//! nested claude's hook does nothing and exits 4 (#1750, #1992). A walk that faults fails the verb,
+//! and `sub-reconcile` still runs review-gate's concession and rewake cap first ([`edge`], #2112).
 //!
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
@@ -170,8 +171,8 @@ impl Verb {
 
 /// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`,
 /// which keeps a pane's reading for its account (#1603), or
-/// `launch`, the gate alone, which agent-state and review-gate run before they write on the pane
-/// (#1992). None takes an argument: the pane comes in TMUX_PANE.
+/// `launch`, the gate alone, which agent-state runs before it writes on the pane (#1992). None
+/// takes an argument: the pane comes in TMUX_PANE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Sub(Verb),
@@ -192,8 +193,9 @@ impl Call {
 /// The first of the hook's folders in `root`, the state folder's `tmux-cockpit/`, that
 /// [`crate::store::present_dir`] refuses, as it words the refusal. The hook writes nothing in a
 /// refused `subs/`, `accounts/` or `trace/`, and the readers of the first two take nothing from
-/// it. `writes/` holds it too, as its writer is the hook's writes plugin (#1936). The board
-/// puts the line on its footer (#1921). None while each one is private or missing.
+/// it. `writes/` holds it too, as its writer is the hook's writes plugin (#1936), and `review/`,
+/// whose writer is the review-gate plugin, which keeps no rewake count in a refused one (#2112).
+/// The board puts the line on its footer (#1921). None while each one is private or missing.
 pub fn refused_dir(root: &std::path::Path) -> Option<String> {
     let me = crate::store::euid();
     plan::Dir::ALL
@@ -239,7 +241,11 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
                 Err(format!("no verb {verb} in this binary"))
             };
             match v {
-                Ok(v) => gate(v, crate::data::launch).unwrap_or_else(|| ends(edge(v, out))),
+                Ok(v) => match gate(v, crate::data::launch) {
+                    Ok(true) => ends(edge(v, None, out)),
+                    Ok(false) => Exit::Nested,
+                    Err(why) => ends(edge(v, Some(why), out)),
+                },
                 Err(why) => refuse(&why),
             }
         }
@@ -253,18 +259,15 @@ fn refuse(why: &str) -> Exit {
 }
 
 /// Whether the hook may act for the claude above it ([`crate::data::launch`], #1750, #1992).
-/// `None` lets the verb run. A nested claude's hook ends in [`Exit::Nested`], and one whose walk
-/// cannot read a process fails with why. `acct-note` is agent-context's, the status line's, no
-/// hook's, and asks nothing. `launch` is the walk, a function for the test.
-fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Option<Exit> {
+/// True lets the verb run, and a nested claude's hook is false and ends in [`Exit::Nested`]. A
+/// walk that cannot read a process is why, which fails the verb ([`edge`]). `acct-note` is
+/// agent-context's, the status line's, no hook's, and asks nothing. `launch` is the walk, a
+/// function for the test.
+fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
     if matches!(c, Call::AcctNote) {
-        return None;
+        return Ok(true);
     }
-    match acts(launch()) {
-        Ok(true) => None,
-        Ok(false) => Some(Exit::Nested),
-        Err(why) => Some(ends(Err(why))),
-    }
+    acts(launch())
 }
 
 /// How a verb's work ends: done, or failed with why on stderr.
@@ -278,33 +281,59 @@ fn ends(done: Result<(), String>) -> Exit {
     }
 }
 
-/// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
-/// work. A TMUX_PANE that is set, not empty, and no pane id fails the verb there, before any
-/// work ([`env::read`], #2358). `launch` has none and reads no stdin: its answer is the gate's.
-/// A sub verb's payload, `session`'s too, is typed ([`event::read`]), `session`'s by the event
-/// it names, and one that names another event is the verb's error. Then the dispatcher runs it
-/// ([`dispatch::sub`]), and its trace line counts its time from the edge's start, so the
-/// payload read is in it. The session plugin writes the pane's options only in a tmux pane
-/// ([`env::Env::tmux_pane`]): a hook outside tmux reaches no server (#2069).
-/// `acct-note` plans its writes and makes them in the hook's folders
-/// ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value, on one
-/// line or several (#2340, #2112), under the verb's [`input::bounds`].
-/// acct-note's is agent-context's line, a pane id and a reading, which no JSON parse takes.
-/// A sub verb's planned line goes to `out`.
-fn edge(c: Call, out: &mut dyn Write) -> Result<(), String> {
+/// A verb at the edge, once `gate` let it run or faulted, `fault` its why: stdin and the
+/// environment read once, then its work. A fault fails the verb with its why, and no other verb
+/// reads stdin then. `sub-reconcile` still runs its dispatch with review-gate alone
+/// ([`plugins::FAULTED`]), whose concession and rewake cap need no board, as an uncapped /goal
+/// chain is the costly failure (#1992, #2112). Its own error follows the walk's. A TMUX_PANE that
+/// is set, not empty, and no pane id fails the verb there, before any work ([`env::read`], #2358).
+/// `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
+/// `session`'s too, is typed ([`event::read`]), `session`'s by the event it names, and one that
+/// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
+/// its trace line counts its time from the edge's start, so the payload read is in it. The session
+/// plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside
+/// tmux reaches no server (#2069). `acct-note` plans its writes and makes them in the hook's
+/// folders ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value,
+/// on one line or several (#2340, #2112), under the verb's [`input::bounds`]. acct-note's is
+/// agent-context's line, a pane id and a reading, which no JSON parse takes. A sub verb's planned
+/// line goes to `out`.
+fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), String> {
     let start = Instant::now();
-    let (wait, max, end) = match c {
-        Call::Launch => return Ok(()),
-        Call::Sub(v) => input::bounds(Some(v)),
-        Call::AcctNote => input::bounds(None),
+    let (wait, max, end) = match (c, &fault) {
+        (Call::Sub(v @ Verb::SubReconcile), Some(_)) => input::bounds(Some(v)),
+        (_, Some(why)) => return Err(why.clone()),
+        (Call::Launch, None) => return Ok(()),
+        (Call::Sub(v), None) => input::bounds(Some(v)),
+        (Call::AcctNote, None) => input::bounds(None),
     };
     let payload = input::read(input::stdin(), wait, max, end);
+    if let Some(why) = fault {
+        let armed = env::read().and_then(|env| {
+            let ev = event::read(Verb::SubReconcile, &payload)?;
+            ev.agrees()?;
+            let cut = input::cut(&payload, max);
+            dispatch::sub(&env, &ev, plugins::FAULTED, start, cut, true, options_and_reads, out)
+        });
+        return Err(match armed {
+            Ok(()) => why,
+            Err(e) => format!("{why}; {e}"),
+        });
+    }
     let env = env::read()?;
     match c {
         Call::Sub(v) => {
             let ev = event::read(v, &payload)?;
             ev.agrees()?;
-            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), options_and_reads, out)
+            dispatch::sub(
+                &env,
+                &ev,
+                plugins::ALL,
+                start,
+                input::cut(&payload, max),
+                false,
+                options_and_reads,
+                out,
+            )
         }
         Call::AcctNote => {
             let mut edge = None;
@@ -392,8 +421,8 @@ mod tests {
     }
 
     /// #1992: the claude above the hook decides for every verb but `acct-note`, which never asks.
-    /// A nested claude's hook ends in exit 4 with nothing done, an unread walk in exit 1, and a
-    /// hook with a top claude above it, or none, runs its verb.
+    /// A nested claude's hook does nothing, an unread walk is why, and a hook with a top claude
+    /// above it, or none, runs its verb.
     #[test]
     fn a_nested_claudes_hook_exits_4_and_acct_note_never_asks() {
         let why = "cannot read the environment of claude 8";
@@ -403,13 +432,23 @@ mod tests {
             Call::Sub(Verb::SubStart),
             Call::Sub(Verb::Notify),
         ] {
-            assert_eq!(gate(c, || Launch::Nested), Some(Exit::Nested), "{c:?}");
-            assert_eq!(gate(c, || Launch::Unread(why.into())), Some(Exit::Failed), "{c:?}");
-            assert_eq!(gate(c, || Launch::Top), None, "{c:?}");
-            assert_eq!(gate(c, || Launch::NoClaude), None, "{c:?}");
+            assert_eq!(gate(c, || Launch::Nested), Ok(false), "{c:?}");
+            assert_eq!(gate(c, || Launch::Unread(why.into())), Err(why.to_string()), "{c:?}");
+            assert_eq!(gate(c, || Launch::Top), Ok(true), "{c:?}");
+            assert_eq!(gate(c, || Launch::NoClaude), Ok(true), "{c:?}");
         }
-        assert_eq!(gate(Call::AcctNote, || unreachable!("acct-note asks nothing")), None);
+        assert_eq!(gate(Call::AcctNote, || unreachable!("acct-note asks nothing")), Ok(true));
         assert_eq!(Exit::Nested.code(), 4);
+    }
+
+    /// #1992, #2112: a walk that faults fails every verb with its why, before any stdin read, but
+    /// `sub-reconcile`, which reads its payload for review-gate's concession and cap first.
+    #[test]
+    fn a_faulted_walk_fails_the_verb_with_its_why() {
+        let why = "cannot read the environment of claude 8".to_string();
+        for c in [Call::Launch, Call::AcctNote, Call::Sub(Verb::Session), Call::Sub(Verb::SubStop)] {
+            assert_eq!(edge(c, Some(why.clone()), &mut std::io::sink()), Err(why.clone()), "{c:?}");
+        }
     }
 
     /// #2351: a clock before 1970 is `acct-note`'s error, in the dispatched verbs' words, and

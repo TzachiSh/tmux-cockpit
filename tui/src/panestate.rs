@@ -4,11 +4,11 @@
 //! `cockpit-tui state recount %N` writes a pane's sums after its review mark changes
 //! ([`recount()`]), and `cockpit-tui state sweep [SEQ]` writes every window's, session's and the
 //! fleet's ([`sweep()`]), each for scripts/agent-state's verb of the same name ([`main`]).
-//! `cockpit-tui state <verb> %N` is a request ([`request()`]), cockpit-event's and review-gate's
-//! through `agent-state request`. The hook's pane-state plugin writes TeammateIdle's wake through
+//! `cockpit-tui state <verb> %N` is a request ([`request()`]), cockpit-event's through
+//! `agent-state request`. The hook's pane-state plugin writes TeammateIdle's wake through
 //! the same send ([`send`], #2112).
 //!
-//! Every request, each of the eight verbs whether cockpit-event or review-gate sends it, comes from
+//! Every request, each of the eight verbs cockpit-event sends, comes from
 //! here, and so does the poller's call and every hook's state, the agent view's relayed ones too
 //! (#2112). No script builds a state call, so the formats, put's clause, the sums, the wake and
 //! the guard ([`guard`]) live here alone.
@@ -294,8 +294,9 @@ pub fn recount(pane: &str) -> Result<(), String> {
 }
 
 /// A request with a pane argument (#2112): `cockpit-tui state <verb> %N`, which cockpit-event
-/// sends through `agent-state request` for each agent-event line, and review-gate for running when
-/// its Stop hands a queued review over and so starts a turn. The set is closed, so no other word
+/// sends through `agent-state request` for each agent-event line. The review-gate plugin plans
+/// running in the hook when a Stop hands a queued review over, and so starts a turn (#2112). The
+/// set is closed, so no other word
 /// reaches tmux. A request carries no payload, so it writes no ask or key, and sets no count of its
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
@@ -962,11 +963,13 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
 }
 
 /// Whether the state `r` goes as a tmux call of its own after the dispatch's first ([`send_with`]):
-/// [`Req::Recount`] (#2112). Its call ends in [`tail`], as every state's call does, and two tails
-/// in one command pass the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`). It only reads what
-/// the first call wrote, so it comes after it.
+/// [`Req::Recount`], and [`Req::Running`], a Stop's after its done when the review-gate plugin
+/// hands a review over (#2112). Each call ends in [`tail`], as every state's call does, and two
+/// tails in one command pass the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`). Each reads what
+/// the first call wrote, the recount the states and running the done it guards on, so it comes
+/// after it.
 pub fn alone(r: &Req) -> bool {
-    matches!(r, Req::Recount)
+    matches!(r, Req::Recount | Req::Running)
 }
 
 /// One tmux call of [`send_with`]'s, with tmux's words when it refuses it or does not answer.
