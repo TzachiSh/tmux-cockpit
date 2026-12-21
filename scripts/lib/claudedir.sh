@@ -31,7 +31,9 @@ resolve_link() {
 # list, "<name><tab><folder>" a line, and never lists HOME itself. It sets ca_names and ca_dirs,
 # arrays in the list's order, each folder as the board printed it, resolved. The account whose
 # folder is claude_cfg, both resolved by resolve_link, is left out: that folder is read once.
-# resolve_link enters only the parent, so a folder this user cannot search still matches. ca_rc is
+# resolve_link gives a folder that is there the path the board's realpath(3), Rust's
+# fs::canonicalize, gives it: every link followed, a link as the last part too. It enters only
+# the parent, so a folder this user cannot search still matches. ca_rc is
 # the board's exit, and on one that is not 0 ca_said is the last line it printed, its stdout and
 # stderr together, as a failed list prints nothing on stdout. Returns ca_rc.
 # shellcheck disable=SC2034  # install.sh reads the ca_ globals

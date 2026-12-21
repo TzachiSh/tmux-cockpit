@@ -40655,6 +40655,13 @@ is "--check: a main folder this user cannot search, with another account, gets n
     "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
     "$(slarow hooks/main)|$(slarow hooks/2)"
 chmod 700 "$SLA/.claude"
+# The board lists a ~/.claude that is a link by the folder it leads to, and the hooks row reads it
+# through the link: the two are one folder, so it gets no hooks/main row.
+mv "$SLA/.claude" "$SLA/main-real"; ln -s main-real "$SLA/.claude"
+is "--check: a main folder that is a link to another, with another account, gets no hooks/main row (#2062)" \
+    "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/main)|$(slarow hooks/2)"
+rm "$SLA/.claude"; mv "$SLA/main-real" "$SLA/.claude"
 is "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" \
     "skip hooks/accounts|1" \
     "$(slarun COCKPIT_TUI_BIN="$SLA/no-board" | awk '$4 ~ /^hooks\// { r = r $2 " " $4 } $4 == "hooks/accounts" && NF > 4 { n++ }
