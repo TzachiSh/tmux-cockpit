@@ -14,8 +14,9 @@ amends this page in its own PR and says so in the PR body.
      hook (the pane-state plugin, #2112). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
-4. On the board, `a` on that ▲ row opens the ask popup (D1). The popup reads the ask from the
-   transcript when it opens (R5). It offers submit only while the hook still waits on that ask.
+4. On the board, `a` on that ▲ row opens the ask popup (D1), on the ask the board's transcript
+   fold carries for that pane (R5). Until #1507 it is read-only: its footer says
+   `read-only · answer in the pane · ↵ jump`, and `↵` jumps to the pane. It offers submit only while the hook still waits on that ask.
    Otherwise it shows the ask read-only and says to answer in the pane: a box without the hook, a
    hook that timed out, or a board started after the ask.
 5. The user answers in one of two places:
@@ -191,7 +192,7 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
 "Modules"), so no module is added:
 
 - `chrome::Row { label: String, note: String, mark: String }`, one option as drawn. The mark
-  goes before the label, and a wrapped label pads under it, so it is one glyph. The panel
+  goes before the label, and a wrapped label pads under it. The panel
   passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11), or a blank.
 - `chrome::question(th: &Theme, text: &str, place: (usize, usize), rows: &[Row], sel: usize,
   w: usize, inset: usize) -> (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines
@@ -202,8 +203,9 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
 
 The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the columns its
 tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
-`golden_tablet_question` pins the tablet question. #1506 adds what the popup needs with its
-first caller: the picked options of a multiSelect question, and where the text tags go.
+`golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
+pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. Where
+the text tags go comes with #1506's second PR, after #1505.
 
 ## Defaults
 

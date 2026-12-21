@@ -484,7 +484,7 @@ Inside the board, the list (the default layout):
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
-| `esc` | the first that applies: dismiss a `✕` note, close the info overlay, close the find field (clearing it), clear a kept filter, close the board |
+| `esc` | the first that applies: dismiss a `✕` note, close the info screen or the ask popup, close the find field (clearing it), clear a kept filter, close the board |
 | `^C` | close the board from anywhere, the find field included |
 
 In the find field every printable key is text, `q`, `?` and the act and
@@ -518,7 +518,7 @@ In the tiles (`v`):
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `▲` agent, ask any other. The footer says which. Phase 1 jumps on a `▲` and notes it on the rest. Phase 2 opens the reply overlay |
+| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the ask popup](#the-ask-popup). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. There it leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
@@ -526,7 +526,7 @@ In the tiles (`v`):
 | `v` | the list |
 | `^L` | refetch and redraw now |
 | `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
-| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen open, `q` and `esc` close only that screen, and `^C` still closes the board |
+| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen or the ask popup open, `q` and `esc` close only that, and `^C` still closes the board |
 
 `h`/`l` fold in the list and move a column in the tiles: tree-view convention
 in one, grid convention in the other. The help and the footer are generated
@@ -745,6 +745,35 @@ Phase 2, not shipped. It answers a blocked agent in place rather than attaching
 to its pane, and reserves the action line `deliver %N`. Its design is on
 [#61](https://github.com/TzachiSh/tmux-cockpit/issues/61), in the research
 lane's `ux.md` §2.
+
+## The ask popup
+
+`a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread draws
+that ask over the board (#1506). The board's transcript fold reads the ask each tick, so the
+popup reads no transcript and starts no process. It is read-only: the footer says
+`read-only · answer in the pane · ↵ jump`, and the answer is given in the pane.
+
+The top line lists each question's header, then `check`. The one on screen is marked by `▎`
+(`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
+"question k of N" when there are several, and its options as the panel draws them. Each option
+has a mark: `[ ]` on a multi-select question, `( )` on another, and `[x]` or `(x)` once
+picked. Nothing is picked when it opens. The picks stay in the popup only and fill the check
+step, which lists every question by its digit with its picks, or `— not answered`.
+
+| key | does |
+|-----|------|
+| `↑` `↓` `j` `k` | move between the options |
+| `space` | pick the option: a multi-select question toggles it, another replaces its pick |
+| `←` `→` `⇥` `⇧⇥` | the previous / next question. `→` past the last is the check step |
+| `c` | the check step |
+| `1`-`9` | on the check step, back to that question |
+| `↵` | jump to the pane and close the board, as `↵` on its row does |
+| `esc` `q` | close the popup |
+| `?` | the keys |
+
+When a new read finds the pane's ask gone, the popup closes with the note `answered in the
+pane`; when it finds another ask in its place, with `a newer ask replaced it`. A board too
+small for the popup shows `make the window larger or rotate`, and any key closes it.
 
 ## The info screen
 
