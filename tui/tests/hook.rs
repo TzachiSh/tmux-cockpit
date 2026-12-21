@@ -2998,12 +2998,12 @@ const READS: &str = "us=$(printf '\\037')\n\
 const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
 
 /// The session plugin's pane read for %5 as tmux answers it whole (`READ` in
-/// tui/src/hook/session.rs): the pane's id, no claude process named, no id saved, no folder, and
-/// no record of one.
-const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
+/// tui/src/hook/session.rs): the pane's id, no claude process named, no account mod mark, no id
+/// saved, no folder, and no record of one.
+const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
 
 /// That read as another pane answers it: the session plugin plans no write for it.
-const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
+const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
 
 /// #2112: a UserPromptSubmit of [`ROUTED`] through `session` in pane %5, its tmux a stub
 /// ([`fake::stub_tmux`]) that logs each call after a `\x1e`, as a format holds a newline. The stub
