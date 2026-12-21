@@ -50,9 +50,8 @@
 #                                          the poller that serves the server (#448): cockpit-tui
 #                                          state sweep, which checks the poller after a walk
 #          agent-state request <verb> <pane-id>   the verb's state on the pane, as cockpit-event
-#                                          asks for each agent-event line and review-gate when
-#                                          its Stop hands a queued review over: cockpit-tui
-#                                          state <verb>
+#                                          asks for each agent-event line: cockpit-tui state
+#                                          <verb>
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which
 #                                          cockpit-tui's hook has run-shell run at a turn's end,
 #                                          done or error (#1604)
@@ -97,8 +96,10 @@ lib_fault() {
 # @cockpit_trace and the plugin switches (#2119). In a pane sub-reconcile's Stop also runs the
 # session plugin, which reads the pane's options and saves a new session id, and the pane-state
 # plugin, which ends the turn: done with auto mode's account-auto, or only the counts while a task
-# that holds the pane runs (#310, #313, #1561, #1604), then the review-gate plugin, which keeps the
-# ◆ of an unreviewed diff by tmux-review --delta (#2112). sub-end's SessionEnd runs the pane-state
+# that holds the pane runs (#310, #313, #1561, #1604), then the review-gate plugin, which ends the
+# turn on a /goal concession or at the rewake cap, hands over a queued review on stdout with
+# running, and keeps the ◆ of an unreviewed diff by tmux-review --delta (#52, #2112). sub-end's
+# SessionEnd runs the pane-state
 # plugin, which ends the session: off with the pane's own part, its foreground mark taken away, the
 # folder clauses and the account mod's bill, then the folder the session found put back through
 # cockpit-tui's workdir rule, unless the reason is clear or resume (#323, #1817, #2118). sub-idle's TeammateIdle
@@ -165,8 +166,8 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     # (#1283), for the pane's ◆ (tui/src/hook/plugins/review_gate.rs, #2112).
     export COCKPIT_TMUX_REVIEW="${d%/*}/tmux-review"
     # Under the env scrub with no server answering there is no state folder: the verb runs no hook
-    # and says so on stderr with lib/hook.sh's SCRUB_NO_STATE, as cockpit-msg, review-gate and
-    # tmux-review do, then exits 0 as every hook arm does (#2358).
+    # and says so on stderr with lib/hook.sh's SCRUB_NO_STATE, as cockpit-msg, review-gate
+    # --concede and tmux-review do, then exits 0 as every hook arm does (#2358).
     scrub_state || {
         printf 'agent-state %s: %s, so %s\n' "$1" "$SCRUB_NO_STATE" "$lost" >&2
         exit 0
@@ -361,7 +362,7 @@ token-kept)
     ;;
 # recount and sweep: cockpit-tui's state verb writes the bar's sums (tui/src/panestate.rs, #2112).
 # recount [pane-id] writes the pane's window, session and fleet sums and wakes every board, in one
-# tmux call, after review-gate or the review's approve changed @cockpit_review. sweep [seq] writes
+# tmux call, after the review's approve changed @cockpit_review. sweep [seq] writes
 # every window's, session's and the fleet's, from the hooks for what moves or ends panes with no
 # transition (cockpit.tmux), and the load. The verb exits 0 when done, 1 when tmux refused a call
 # (its words on stderr), and a sweep 3 when it walked nothing: no server, or a newer event's seq.
@@ -376,8 +377,8 @@ token-kept)
 # hook is silent the same way.
 # request <verb> <pane-id>: the verb's state on the pane, through cockpit-tui state <verb> %N
 # (#2112), which runs the launch gate when TMUX_PANE is the pane. The verbs are running,
-# needs-input, error, done, off, interrupted, input-ended and wake, cockpit-event's, and running
-# review-gate's too. A request writes no ask and sets no count of its own: done clears the counts
+# needs-input, error, done, off, interrupted, input-ended and wake, cockpit-event's. A request
+# writes no ask and sets no count of its own: done clears the counts
 # ahead of its guard, and off drops them with the marks. It writes no own part of the pane's and
 # starts no auto mode. It exits 0 when done and 4 for a nested claude, which writes nothing, both
 # said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through hook_fault, as

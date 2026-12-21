@@ -81,6 +81,11 @@ mod tests {
             config: None,
             said: Some("%1\u{1f}\u{1f}\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
             tmux_review: None,
+            root: None,
+            tmux: None,
+            rewake_cap: "",
+            sets: true,
+            faulted: false,
             claude_pid: None,
         };
         let fx = Session.on(&ev, &cx).expect("a whole read");
@@ -115,6 +120,11 @@ mod tests {
                 config: None,
                 said: Some(said.as_str()),
                 tmux_review: None,
+                root: None,
+                tmux: None,
+                rewake_cap: "",
+                sets: true,
+                faulted: false,
                 claude_pid,
             };
             let fx = Session.on(&ev, &cx).expect("a whole read");

@@ -277,7 +277,7 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
     for (stub, why) in [
         (
             ("STUB_FAIL", "1"),
-            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes: no server running on /zz",
+            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes, @cockpit_rewake_cap: no server running on /zz",
         ),
         (("STUB_TRACE", "loud"), r#"@cockpit_trace is "loud": off, on or errors"#),
     ] {
@@ -2877,8 +2877,8 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
-    // @cockpit_trace and the switch of each plugin in plugins::ALL (tui/src/hook/plugins.rs), all in
-    // one show-options -g with no name (#2608)
+    // @cockpit_trace, the switch of each plugin in plugins::ALL (tui/src/hook/plugins.rs), then
+    // @cockpit_rewake_cap, all in one show-options -g with no name (#2608)
     assert_eq!(calls.matches("show-options -g -F ").count(), 1, "the one read: {calls}");
     assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "{calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
@@ -2976,8 +2976,9 @@ fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
 }
 
 /// The options the dispatcher's one read asks for, as its errors join them: `@cockpit_trace`, then
-/// each plugin's switch in plugins::ALL's order (tui/src/hook/plugins.rs).
-const SWITCHES: &str = "@cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes";
+/// each plugin's switch in plugins::ALL's order (tui/src/hook/plugins.rs), then
+/// `@cockpit_rewake_cap`.
+const SWITCHES: &str = "@cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake, @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes, @cockpit_rewake_cap";
 
 /// The stand-in tmux's answer to the pane reads that ride in the dispatcher's one read (#2112):
 /// each `read<N>\x1f<format>\x1f#{pid}` argument gets its key, `\x1f`, a line and the read's end,
@@ -3351,7 +3352,30 @@ fn stated_with(
     refuse: bool,
     more: &[(&str, &str)],
 ) -> (Option<i32>, String, String, Option<serde_json::Value>, String, String) {
+    let (code, _, err, calls, line, subs, writes) = stated_out(name, verb, payload, pane, trace, switch, read, refuse, more, |_| ());
+    (code, err, calls, line, subs, writes)
+}
+
+/// [`stated_with`], with stdout after the exit, and `at` run on the fixture's folder before the
+/// hook. The stand-in also answers `@cockpit_rewake_cap` with `STUB_CAP` and review-gate's switch
+/// with `STUB_RG`, each unset when empty, and the drain's `if-shell` (#2112) by `STUB_QUEUED`:
+/// `fail` exits 1 as for a buffer that is gone, `hang` waits past the 2 s tmux gets, `foreign`
+/// prints the drain's mark then another value, and anything else is printed.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn stated_out(
+    name: &str,
+    verb: &str,
+    payload: &str,
+    pane: Option<&str>,
+    trace: &str,
+    switch: &str,
+    read: &str,
+    refuse: bool,
+    more: &[(&str, &str)],
+    at: impl FnOnce(&Path),
+) -> (Option<i32>, String, String, String, Option<serde_json::Value>, String, String) {
     let f = fixture(name);
+    at(&f.0);
     let d = f.0.display();
     let body = format!(
         "case $1 in\n\
@@ -3360,11 +3384,20 @@ fn stated_with(
          printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
+         [ -z \"${{STUB_RG-}}\" ] || printf '@cockpit_plugin_review-gate\\037%s\\0371\\n' \"$STUB_RG\"\n\
+         [ -z \"${{STUB_CAP-}}\" ] || printf '@cockpit_rewake_cap\\037%s\\0371\\n' \"$STUB_CAP\"\n\
          {READS} ;;\n\
-         list-buffers)\n\
+         if-shell)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
-         [ \"$STUB_QUEUED\" != fail ] || {{ echo 'no server running' >&2; exit 1; }}\n\
-         printf '%s' \"$STUB_QUEUED\" ;;\n\
+         case $5 in\n\
+         '#{{==:#{{@cockpit_review_queued}},'*) case ${{STUB_QUEUED-}} in\n\
+           fail) echo 'no buffer cockpit-review-5' >&2; exit 1 ;;\n\
+           hang) sleep 5 ;;\n\
+           foreign) m=${{7#*display-message -p -t %5 ?}}; printf '%sx ; kill-server\\n' \"${{m%%#*}}\" ;;\n\
+           *) printf '%s' \"$STUB_QUEUED\" ;;\n\
+           esac ;;\n\
+         *) [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
+         esac ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
@@ -3385,7 +3418,7 @@ fn stated_with(
     }
     env.extend(more.iter().copied());
     let state = f.0.join("state");
-    let (code, _, err) = verb_said(&state, verb, payload, &env);
+    let (code, out, err) = verb_said(&state, verb, payload, &env);
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{ROUTED}.jsonl"))).ok();
     let line: Option<serde_json::Value> = trace.map(|t| {
@@ -3394,7 +3427,7 @@ fn stated_with(
     });
     let subs = std::fs::read_to_string(state.join(format!("tmux-cockpit/subs/{ROUTED}.log"))).unwrap_or_default();
     let writes = std::fs::read_to_string(state.join(format!("tmux-cockpit/writes/{ROUTED}"))).unwrap_or_default();
-    (code, err, calls, line, subs, writes)
+    (code, out, err, calls, line, subs, writes)
 }
 
 /// The pane-state plugin's entry in `line`, its time left out.
@@ -3979,8 +4012,7 @@ fn reviewed_with(
 /// after the one read. A dirty tree sets it, then done, in plugin order in one call, and the
 /// recount follows in a call of its own, as two sums' tails in one command pass the 16384 bytes
 /// tmux's client takes. The trace line counts the three calls. A clean tree with the mark unsets it
-/// the same way. No change writes done alone. A held Stop and one with a queued review run no
-/// tmux-review and write no mark. When tmux refuses the first call, the verb fails with its words
+/// the same way. No change writes done alone. A held Stop runs no tmux-review and writes no mark. When tmux refuses the first call, the verb fails with its words
 /// and sends no recount.
 #[test]
 fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
@@ -4023,80 +4055,276 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None).join(" "));
 }
 
-/// #2112: a Stop of [`ROUTED`] through `sub-reconcile` in pane %5 with a dirty tree, whose
-/// review-gate read answers `queued` for `@cockpit_review_queued`, and whose check's call,
-/// `list-buffers` then the option read again, answers `check`. It gives the exit, stderr, the
-/// calls logged and whether the delta ran.
-fn queued_stop(name: &str, queued: &str, check: &str) -> (Option<i32>, String, String, bool) {
+/// #2112: a Stop of [`ROUTED`] through `sub-reconcile` in pane %5 with a dirty tree, `extra` after
+/// its members, whose review-gate read answers `queued` for `@cockpit_review_queued` and whose
+/// drain the stand-in answers by `STUB_QUEUED` ([`stated_out`]), with `more` set too and `at` run
+/// on the fixture's folder first. It gives the exit, stdout, stderr, the calls logged and whether the
+/// delta ran.
+fn drained(
+    name: &str,
+    extra: &str,
+    queued: &str,
+    more: &[(&str, &str)],
+    at: impl FnOnce(&Path),
+) -> (Option<i32>, String, String, String, bool) {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
     std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display())).unwrap();
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
+    let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]{extra}}}"#);
     let (said, path) = (format!("%5\u{1f}\u{1f}\u{1f}{queued}"), tool.display().to_string());
-    let more = [
-        ("STUB_REVIEW", said.as_str()),
-        ("COCKPIT_TMUX_REVIEW", path.as_str()),
-        ("STUB_QUEUED", check),
-    ];
-    let (code, err, calls, _, _, _) = stated_with(name, "sub-reconcile", &p, Some("%5"), "", "", "", false, &more);
-    (code, err, calls, ran.exists())
+    let mut env = vec![("STUB_REVIEW", said.as_str()), ("COCKPIT_TMUX_REVIEW", path.as_str())];
+    env.extend(more.iter().copied());
+    let (code, out, err, calls, ..) = stated_out(name, "sub-reconcile", &p, Some("%5"), "", "", "", false, &env, at);
+    (code, out, err, calls, ran.exists())
 }
 
-/// #2112: a check of the queued review that tmux fails keeps the mark, and the verb says so with
-/// the pane's label and exits 1, though the plugin planned no pane write: what a plugin granted
-/// the pane's options says is said with pane writes or without.
+/// The start of the drain's one call on %5, up to its pid ([`drained`]), as review-gate made it.
+const DRAIN: &str = "if-shell -F -t %5 #{==:#{@cockpit_review_queued},cockpit-review-5} set-option -pu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-";
+
+/// #2112: a review queued for the pane is drained in one tmux call after the one read, the real
+/// verb prints it on stdout as the Stop's additionalContext, the one line a plugin planned, and the
+/// pane ends running: done in the state call, then running in a call of its own, as two state
+/// calls' tails in one command pass tmux's 16384 bytes. No delta runs and no mark is written.
 #[test]
-fn a_queued_review_whose_check_tmux_fails_is_said_with_no_pane_write() {
-    use cockpit_tui::panestate::Req;
-    let (code, err, calls, ran) = queued_stop("rq-unchecked", "cockpit-review-5", "fail");
-    assert_eq!((code, ran), (Some(1), false), "{err}");
-    assert!(
-        err.starts_with("cockpit-tui: hook: the ◆ of the pane cannot be updated: ") && err.contains("no server running"),
-        "{err}"
+fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
+    use cockpit_tui::panestate::{Req, request_call};
+    let more = [("STUB_QUEUED", "look at x\n\n")];
+    let (code, out, err, calls, ran) = drained("rq-handed", "", "cockpit-review-5", &more, |_| ());
+    assert_eq!((code, err.as_str(), ran), (Some(0), "", false));
+    assert_eq!(
+        out,
+        "{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"additionalContext\":\"look at x\"}}\n"
     );
-    assert!(calls.lines().any(|l| l.starts_with("list-buffers ")), "{calls}");
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!((lines.len(), lines[0]), (4, "show-options"), "{calls}");
+    assert!(lines[1].starts_with(DRAIN), "{calls}");
+    let n: u64 = calls
+        .split_once("@cockpit_fg ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .expect("the call writes @cockpit_fg's second");
+    let running = request_call("%5", Req::Running, Some(n)).join(" ");
+    assert_eq!((lines[2], lines[3]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
+    assert!(!calls.contains("set-option -p -t %5 @cockpit_review "), "no mark written: {calls}");
+}
+
+/// #2112: a review whose buffer is gone, and an option that names another buffer, are said lost by
+/// the pane's id, with why tmux gave no label, and the ◆ runs as with nothing queued: the mark set,
+/// then done, and the verb exits 1 once the writes are made. With the mark already set the line is
+/// still said, with no pane write planned.
+#[test]
+fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
+    use cockpit_tui::panestate::Req;
+    let who = "%5 (tmux has no such pane or did not answer)";
+    let lost = |name: &str| format!("cockpit-tui: hook: the review queued for {who} is lost: tmux holds no buffer {name} for this pane\n");
+    let set = |calls: &str| format!("set-option -p -t %5 @cockpit_review pending ; {}", own_state(calls, Req::Stopped));
+    let (code, out, err, calls, ran) = drained("rq-lost", "", "cockpit-review-5", &[("STUB_QUEUED", "fail")], |_| ());
+    assert_eq!((code, out.as_str(), err, ran), (Some(1), "", lost("cockpit-review-5"), true));
+    assert!(calls.lines().nth(1).is_some_and(|l| l.starts_with(DRAIN)), "{calls}");
+    assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
+    let (code, out, err, calls, ran) = drained("rq-foreign", "", "x ; kill-server", &[("STUB_QUEUED", "foreign")], |_| ());
+    assert_eq!((code, out.as_str(), err, ran), (Some(1), "", lost("x ; kill-server"), true));
+    assert!(!calls.contains("x ; kill-server"), "the value is in no command: {calls}");
+    assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
+    let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("rq-lost-same-delta");
+    let tool = f.0.join("tmux-review");
+    std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = tool.display().to_string();
+    let env = [
+        ("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}cockpit-review-5"),
+        ("STUB_QUEUED", "fail"),
+        ("COCKPIT_TMUX_REVIEW", path.as_str()),
+    ];
+    let (code, out, err, calls, ..) = stated_out("rq-lost-same", "sub-reconcile", &p, Some("%5"), "", "", "", false, &env, |_| ());
+    assert_eq!((code, out.as_str(), err), (Some(1), "", lost("cockpit-review-5")));
+    assert_eq!(calls.lines().last(), Some(own_state(&calls, Req::Stopped).as_str()), "{calls}");
+}
+
+/// #2112: a drain tmux does not answer is said, with nothing written: no mark, no delta, and the
+/// option left for the next Stop. The verb exits 1 after done.
+#[test]
+fn a_drain_tmux_cannot_reach_is_said_and_writes_nothing() {
+    use cockpit_tui::panestate::Req;
+    let (code, out, err, calls, ran) = drained("rq-hang", "", "cockpit-review-5", &[("STUB_QUEUED", "hang")], |_| ());
+    let why = "cockpit-tui: hook: the review queued for %5 (tmux has no such pane or did not answer) cannot be handed over: tmux did not answer in 2 s\n";
+    assert_eq!((code, out.as_str(), err.as_str(), ran), (Some(1), "", why, false));
     assert_eq!(calls.lines().last(), Some(own_state(&calls, Req::Stopped).as_str()), "{calls}");
     assert!(!calls.contains("@cockpit_review "), "{calls}");
 }
 
-/// #2112: a review queued for the pane waits in the buffer its option names. With the buffer there,
-/// or gone with the option gone too (the drain took it in the meantime), the Stop runs no delta and
-/// writes no mark, after one more call, the check. With the buffer gone and the option still set,
-/// or a value that is no buffer name of the pane (with no check), the ◆ is set as with nothing
-/// queued, the verb says nothing and exits 0, and the option is left to the drain, which owns it
-/// and says the review lost.
+/// The key of %5 on the stand-in's server, /zz/default (`review::key`, #88).
+const KEY: &str = "_.zz_.default-5";
+
+/// review/ made private in the state folder under `dir`, a fixture's, as the hook makes it.
+fn review_dir(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir.join("state/tmux-cockpit/review");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    d
+}
+
+/// #52, #2112: a concession ends the turn on stdout with its line and is removed. A review queued
+/// stays armed, with no drain call, and the ◆ still runs.
 #[test]
-fn a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain() {
-    use cockpit_tui::panestate::Req;
-    let check =
-        "list-buffers -F buffer -f #{==:#{buffer_name},cockpit-review-5} ; display-message -p -t %5 armed #{@cockpit_review_queued}";
-    for (name, answer) in [("rq-there", "buffer\narmed cockpit-review-5\n"), ("rq-drained", "armed \n")] {
-        let (code, err, calls, ran) = queued_stop(name, "cockpit-review-5", answer);
-        assert_eq!((code, err.as_str(), ran), (Some(0), "", false), "{name}");
-        let lines: Vec<&str> = calls.lines().collect();
-        assert_eq!(lines, ["show-options", check, own_state(&calls, Req::Stopped).as_str()], "{name}");
+fn a_concession_ends_the_turn_and_is_removed() {
+    let at = |d: &Path| std::fs::write(review_dir(d).join(format!("concede-{KEY}")), "a rule blocks it\n").unwrap();
+    let (code, out, err, calls, ran) = drained("rq-concede", "", "cockpit-review-5", &[], at);
+    assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
+    assert_eq!(
+        out,
+        "{\"continue\":false,\"stopReason\":\"cockpit: the agent conceded the goal: a rule blocks it\"}\n"
+    );
+    assert!(!calls.contains(DRAIN), "{calls}");
+    assert!(calls.contains("@cockpit_review pending"), "{calls}");
+}
+
+/// #52, #2112: a Stop sent back counts in review/, by the cap `@cockpit_rewake_cap` the one read
+/// gives, and at the cap ends the turn on stdout and makes no drain call, so a queued review stays
+/// armed. Under the cap it counts and drains.
+#[test]
+fn the_rewake_cap_ends_a_chain_at_its_count_and_keeps_the_review_armed() {
+    let active = r#","stop_hook_active":true"#;
+    let (code, out, _, calls, _) = drained("rq-count", active, "cockpit-review-5", &[("STUB_CAP", "2")], |_| ());
+    assert_eq!((code, out.as_str()), (Some(0), ""));
+    assert!(calls.contains(DRAIN), "under the cap it drains: {calls}");
+    let at = |d: &Path| std::fs::write(review_dir(d).join(format!("loop-{KEY}")), "1").unwrap();
+    let (code, out, err, calls, ran) = drained("rq-capped", active, "cockpit-review-5", &[("STUB_CAP", "2")], at);
+    assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
+    let why = "cockpit: 2 stop-hook rewakes in one turn (@cockpit_rewake_cap 2); /goal clear ends the goal, a new prompt resumes it";
+    assert_eq!(out, format!("{{\"continue\":false,\"stopReason\":\"{why}\"}}\n"));
+    assert!(!calls.contains(DRAIN), "{calls}");
+}
+
+/// #2112: an observed review-gate makes no drain call and prints nothing, as it may write
+/// nothing, and the verb exits 0.
+#[test]
+fn an_observed_review_gate_makes_no_drain_call() {
+    let more = [("STUB_RG", "observe"), ("STUB_QUEUED", "look at x")];
+    let (code, out, err, calls, _) = drained("rq-observed", "", "cockpit-review-5", &more, |_| ());
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""));
+    assert!(!calls.contains(DRAIN), "{calls}");
+}
+
+/// #1992, #2112: a walk to the claude above the hook that cannot read that claude's environment,
+/// here a stand-in named claude whose environment passes the 1 MiB the walk reads, fails
+/// sub-reconcile with why, and review-gate's concession still ends the turn on stdout first and is
+/// removed. The one read is the only tmux call: no drain and no state call.
+#[test]
+fn a_faulted_walk_still_runs_the_concession_and_exits_1_with_why() {
+    let f = fixture("rq-faulted");
+    let d = f.0.display();
+    let body = format!("printf '%s\\n' \"$1\" >> '{d}/calls'\ncase $1 in show-options) printf 'status\\037on\\0371\\n'; {READS} ;; esac\n");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let stub = f.0.join("stub-tmux");
+    fake::stub_tmux(&stub, &body);
+    let claude = f.0.join("claude");
+    fake::copy_exec(Path::new("/bin/sh"), &claude);
+    let conceded = review_dir(&f.0).join(format!("concede-{KEY}"));
+    std::fs::write(&conceded, "a rule blocks it\n").unwrap();
+    let mut c = Command::new(&claude);
+    c.args([
+        "-c",
+        "\"$0\" hook --abi \"$1\" sub-reconcile; exit $?",
+        env!("CARGO_BIN_EXE_cockpit-tui"),
+        &ABI.to_string(),
+    ])
+    .env("XDG_STATE_HOME", f.0.join("state"))
+    .env_remove("CLAUDE_CONFIG_DIR")
+    .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
+    .env_remove("COCKPIT_TMUX_REVIEW")
+    .env("COCKPIT_TMUX", &stub)
+    .env("TMUX", "/zz/default,1,0")
+    .env("TMUX_PANE", "%5")
+    .env("STUB_PANE", "%5")
+    .env("STUB_REVIEW", "%5\u{1f}\u{1f}\u{1f}cockpit-review-5")
+    .env("STUB_READ", "");
+    for i in 0..10 {
+        c.env(format!("ZZ_BIG{i}"), "x".repeat(110_000));
     }
-    let set = |calls: &str| format!("set-option -p -t %5 @cockpit_review pending ; {}", own_state(calls, Req::Stopped));
-    let (code, err, calls, ran) = queued_stop("rq-gone", "cockpit-review-5", "armed cockpit-review-5\n");
-    assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
-    assert_eq!(calls.lines().nth(1), Some(check), "{calls}");
-    assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
+    let mut c = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
+    c.stdin.take().unwrap().write_all(format!("{p}\n").as_bytes()).unwrap();
+    let o = c.wait_with_output().unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(
-        !calls.contains("@cockpit_review_queued ;") && !calls.contains("-pu -t %5 @cockpit_review_queued"),
-        "{calls}"
+        err.starts_with("cockpit-tui: hook: cannot read the environment of claude "),
+        "{err}"
     );
-    let (code, err, calls, ran) = queued_stop("rq-foreign", "x", "");
-    assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
+    assert_eq!(
+        out,
+        "{\"continue\":false,\"stopReason\":\"cockpit: the agent conceded the goal: a rule blocks it\"}\n"
+    );
+    assert_eq!(std::fs::read_to_string(f.0.join("calls")).unwrap_or_default(), "show-options\n");
+    assert!(!conceded.exists(), "the concession is removed");
+}
+
+/// #1992, #2112: a walk that faults runs review-gate's concession for sub-reconcile alone. Another
+/// sub verb, here sub-stop with a SubagentStop payload, fails with why and nothing more: no arm
+/// types its payload as a Stop, a concession waiting for the pane stays, and stdout is empty.
+#[test]
+fn a_faulted_walk_runs_no_arm_for_another_sub_verb() {
+    let f = fixture("rq-faulted-sub");
+    let d = f.0.display();
+    let body = format!("printf '%s\\n' \"$1\" >> '{d}/calls'\ncase $1 in show-options) printf 'status\\037on\\0371\\n'; {READS} ;; esac\n");
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let stub = f.0.join("stub-tmux");
+    fake::stub_tmux(&stub, &body);
+    let claude = f.0.join("claude");
+    fake::copy_exec(Path::new("/bin/sh"), &claude);
+    let conceded = review_dir(&f.0).join(format!("concede-{KEY}"));
+    std::fs::write(&conceded, "a rule blocks it\n").unwrap();
+    let mut c = Command::new(&claude);
+    c.args([
+        "-c",
+        "\"$0\" hook --abi \"$1\" sub-stop; exit $?",
+        env!("CARGO_BIN_EXE_cockpit-tui"),
+        &ABI.to_string(),
+    ])
+    .env("XDG_STATE_HOME", f.0.join("state"))
+    .env_remove("CLAUDE_CONFIG_DIR")
+    .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
+    .env_remove("COCKPIT_TMUX_REVIEW")
+    .env("COCKPIT_TMUX", &stub)
+    .env("TMUX", "/zz/default,1,0")
+    .env("TMUX_PANE", "%5")
+    .env("STUB_PANE", "%5")
+    .env("STUB_REVIEW", "%5\u{1f}\u{1f}\u{1f}cockpit-review-5")
+    .env("STUB_READ", "");
+    for i in 0..10 {
+        c.env(format!("ZZ_BIG{i}"), "x".repeat(110_000));
+    }
+    let mut c = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let p = format!(r#"{{"hook_event_name":"SubagentStop","session_id":"{ROUTED}","agent_id":"a1"}}"#);
+    c.stdin.take().unwrap().write_all(format!("{p}\n").as_bytes()).unwrap();
+    let o = c.wait_with_output().unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(
-        !calls.contains("list-buffers") && calls.lines().any(|l| l == set(&calls)),
-        "{calls}"
+        err.starts_with("cockpit-tui: hook: cannot read the environment of claude ") && !err.contains("; ") && err.lines().count() == 1,
+        "{err}"
     );
+    assert_eq!(out, "");
+    assert!(conceded.exists(), "no concession ran");
 }
 
 /// #960, #1312, #1407, #2112: a tmux-review that cannot tell keeps the mark and writes its reason
-/// and the verb says a new one with the pane's label, "the pane" for one tmux names none, and exits
+/// and the verb says a new one with the pane's label, or its id and why tmux gave none, and exits
 /// 1 once the writes are made. The same reason is neither written nor said again. A tmux-review
 /// past its bound, one that refuses with a line
 /// and an unset or empty COCKPIT_TMUX_REVIEW each name why.
@@ -4104,7 +4332,7 @@ fn a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain() {
 fn a_tmux_review_that_cannot_tell_writes_its_reason_and_says_a_new_one() {
     use cockpit_tui::panestate::Req;
     let last = |calls: &str| calls.lines().last().unwrap_or_default().to_string();
-    let said = |why: &str| format!("cockpit-tui: hook: the ◆ of the pane cannot be updated: {why}\n");
+    let said = |why: &str| format!("cockpit-tui: hook: the ◆ of %5 (tmux has no such pane or did not answer) cannot be updated: {why}\n");
     let (code, err, calls, _) = reviewed("rg-why", "", "pending\u{1f}\u{1f}", Some("exit 2"));
     assert_eq!((code, err), (Some(1), said("the diff cannot be read")));
     let done = own_state(&calls, Req::Stopped);
