@@ -848,9 +848,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                 command[k] = c;
                 made.push(k);
             }
-            // only the claude program is refused here, as the plan failed a pane with no flags
-            // to pass: every Claude pane fails alike and no progress line is printed, so the
-            // total stays as it is
+            // only the claude program and, #2612, an anthropic-none that cannot be made or holds
+            // anything are refused here, as the plan failed a pane with no flags to pass: every
+            // Claude pane fails alike and no progress line is printed, so the total stays as it is
             Err(why) => pane.fate = PaneFate::Fail(why),
         }
     }
@@ -3770,6 +3770,35 @@ mod tests {
         let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args.clone(), json!([]));
         let line = first_line(w, pane_json(0, Some(&b), "", run));
         line.split("claude 0b5e7c1a").next().unwrap_or_default().to_string()
+    }
+
+    /// #2612: a claude pane is not restored while the state folder's anthropic-none holds a file:
+    /// its claude would read Anthropic profiles from there. The pane fails with that reason, and
+    /// no claude starts.
+    #[test]
+    fn a_claude_pane_fails_with_the_reason_when_anthropic_none_holds_a_file() {
+        use std::os::unix::fs::DirBuilderExt;
+        let (_t, w, r) = rig("nonefull", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let none = w.home.join(".local/state/tmux-cockpit/anthropic-none");
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&none).unwrap();
+        std::fs::write(none.join("planted"), "").unwrap();
+        let why = format!(
+            "{} is not empty, so an Anthropic profile could be read from it",
+            crate::store::shown(&none)
+        );
+        let run = claude_run(Some(ID), Some(&acct), Some(&b));
+        let mut pane = saved_pane(&pane_json(0, Some(&b), "", run.clone())).unwrap();
+        pane.fate = PaneFate::Restore {
+            role_held_by: None,
+            folder: b.clone(),
+        };
+        assert_eq!(command_of(&w, &pane), Err(why.clone()));
+        put(&w, one_window(vec![pane_json(0, Some(&b), "", run)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert!(report.contains(&why), "{report}");
+        let started = writes(&w).iter().flatten().any(|a| a.contains("--resume"));
+        assert!(!started, "no claude starts: {:?}", writes(&w));
     }
 
     /// #1691: a pane whose save has a reason in place of its flags fails with that reason, and no

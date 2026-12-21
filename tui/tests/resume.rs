@@ -391,6 +391,39 @@ fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the
     assert_eq!(run(&["command", ID, "/w", "%999999"]), refused("%999999 is gone"));
 }
 
+/// #2612: `resume command` prints no line while the state folder's anthropic-none holds a file, as
+/// the claude it resumes would read Anthropic profiles from there. It exits 1 and says why.
+#[test]
+fn command_refuses_when_anthropic_none_holds_a_file() {
+    use std::os::unix::fs::DirBuilderExt;
+    let Some(r) = Rig::start("none") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    std::fs::create_dir_all(r.dir.join(".claude")).unwrap();
+    let none = r.dir.join("state/tmux-cockpit/anthropic-none");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&none).unwrap();
+    std::fs::write(none.join("planted"), "").unwrap();
+    let p = r.pane("zsh", ID);
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["resume", "command", ID, "/w", &p])
+        .env("COCKPIT_TMUX", r.own())
+        .env("HOME", &r.dir)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("COCKPIT_CLAUDE")
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    let why = format!(
+        "cockpit-tui: resume: {} is not empty, so an Anthropic profile could be read from it\n",
+        none.display()
+    );
+    assert_eq!(
+        (out.status.code(), text(&out.stdout), text(&out.stderr)),
+        (Some(1), String::new(), why)
+    );
+}
+
 /// A stdout that takes no write, `/dev/full`: the line is not printed, so the exit is 1 and
 /// stderr names why. A closed stdout would not do, as Rust's stdout takes EBADF as written.
 #[test]

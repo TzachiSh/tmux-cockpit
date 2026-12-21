@@ -1028,8 +1028,9 @@ and the `o` key agree on which sessions run (#1719).
   in the order of its first pane. It refuses as `running` does.
 - **command** (#1796) prints the line that resumes the session in `<folder>`,
   through `resume::in_folder`, as a layout restore's panes run: `exec /bin/sh -c '<guard>' sh
-  '<folder>' '<message>' env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`,
-  each value quoted by `msg::sh_quote`.
+  '<folder>' '<message>' env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' 'ANTHROPIC_CONFIG_DIR=<none>'
+  '<claude>' --resume '<id>'`, each value quoted by `msg::sh_quote`, `<none>` the state folder's
+  empty `tmux-cockpit/anthropic-none` (#2612).
   `/bin/sh` enters the folder first. When it
   can't, claude does not start, and each attached client shows `cockpit: not resumed: <folder>
   is gone or can't be entered` until a key is pressed. That needs `tmux` on the pane's PATH.
