@@ -27767,7 +27767,7 @@ is "account-mod writes what the mod said on its own pane alone, loaded naming th
 ammgone=$(bash -c 'printf %s "$$"')
 ammn='agent-state account-mod: CLAUDE_PID is not set, so loaded was not written|rc=1'
 ammg() { printf 'agent-state account-mod: CLAUDE_PID "%s" names no process whose start time can be read, so loaded was not written|rc=1' "$1"; }
-ammo="$(amm_run "$amma" loaded) $(AMM_PID= amm_run "$amma" loaded)"
+ammo="$(amm_run "$amma" loaded) $(AMM_PID='' amm_run "$amma" loaded)"
 ammo="$ammo $(AMM_PID=42x amm_run "$amma" loaded) $(AMM_PID="$ammgone" amm_run "$amma" loaded)"
 is "account-mod loaded with no CLAUDE_PID, or one that names no process, writes nothing and says why (#2646)" \
     "$ammn $ammn $(ammg 42x) $(ammg "$ammgone") $amma=/ $ammb=/" "$ammo $(amm_opts)"
