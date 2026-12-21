@@ -16508,6 +16508,18 @@ is "a review that could not load: exit 3, and stderr says so" \
     "3 tmux-review: the review could not load" "$rq_rc $rq_err"
 is "and the batch stays pinned after it" "1" \
     "$(grep -c LEAVE-MARKER "$RQSESS/comments.md" 2>/dev/null)"
+# #2640: a cockpit-tui workdir past its bound gives no folder, so --request reviews nothing and
+# says why on stderr with exit 1. Before, it reviewed the launch folder: the shim's popup with no
+# rc, "left for later", exit 0 and nothing said.
+RQX=$(mktmpd)
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\nexit 124\n' \
+    > "$RQX/ct"
+chmod +x "$RQX/ct"
+rq_err=$(COCKPIT_TUI_BIN="$RQX/ct" RQ_NO_RC=1 PATH="$RQSHIM:$PATH" XDG_STATE_HOME=$RQSTATE \
+    "$DIR/scripts/tmux-review" --request "$RQAP" 2>&1 >/dev/null); rq_rc=$?
+is "#2640: tmux-review --request with a board past its bound reviews nothing and exits 1 saying so" \
+   "1|tmux-review: cockpit-tui workdir took over 3 s for the pane $RQAP" "$rq_rc|$rq_err"
+rm -rf "$RQX"
 # End to end: the popup runs the real loop with a stand-in revdiff, the human
 # presses d, and --request hands the composed review back on stdout with exit 10.
 RQB=$(mktmpd); RQW=$(mktmpd); fake_revdiff "$RQB"
