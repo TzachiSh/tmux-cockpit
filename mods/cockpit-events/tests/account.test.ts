@@ -44,6 +44,9 @@ type World = {
   state?: 'throw' | 'fail' | 'hang' // agent-state cannot be run, exits 1, or exits 1 once gate opens
   gate?: Promise<void> // what a hanging agent-state waits for
   redact?: 'throw' // session.redact rejects
+  // #2646: what $.process.hookEnv() gives as CLAUDE_PID ('4242' when unset), none at all, or a
+  // call that rejects
+  claude?: string | 'none' | 'throw'
 }
 
 // Each world has a pane of its own: the mod keeps what it last told agent-state per pane, for as
@@ -57,6 +60,8 @@ let panes = 0
 function world($: Engine, on: On, w: World = {}) {
   const sent: { url: string; headers: Record<string, string>; init: unknown }[] = []
   const told: string[][] = []
+  // the CLAUDE_PID each account-mod run was handed in its env, by the order of told (#2646)
+  const pids: (string | undefined)[] = []
   const kept: string[][] = [] // each agent-state token-kept argv after the script
   const logs: { text: string; to: string }[] = []
   const answers: Answer[] = []
@@ -76,7 +81,7 @@ function world($: Engine, on: On, w: World = {}) {
   // A hook's deny is what rejects the caller's promise (API types, ValueOrDeny), as a throw is
   // skipped.
   const masked = (t: string) => (w.redact === 'throw' ? { deny: 'could not mask maskme' } : { value: redact(t) })
-  const run = (argv: readonly string[]) => {
+  const run = (argv: readonly string[], init?: { env?: Record<string, string> }) => {
     const [cmd, ...args] = argv
     if (cmd === 'tmux') {
       if (w.tmux === 'throw') throw new Error('no tmux here')
@@ -97,6 +102,7 @@ function world($: Engine, on: On, w: World = {}) {
     if (cmd?.endsWith('/../../scripts/agent-state')) {
       if (w.state === 'throw') throw new Error('spawn EACCES')
       told.push(args)
+      pids.push(init?.env?.CLAUDE_PID)
       const failed = { ...RUN, exitCode: 1, stderr: 'no server running on maskme\nmore\n' }
       if (w.state === 'hang') return w.gate!.then(() => failed)
       if (w.state === 'fail') return failed
@@ -150,7 +156,15 @@ function world($: Engine, on: On, w: World = {}) {
     },
     session: { redact: async (t: string) => redact(t) },
     ui: { log: (text: string, o: { to: string }) => void logs.push({ text, to: o.to }) },
-    process: { run: async (argv: readonly string[]) => run(argv) },
+    process: {
+      run: async (argv: readonly string[], init?: { env?: Record<string, string> }) => run(argv, init),
+      // the variables as a command hook gets them (API types, process.hookEnv)
+      hookEnv: async () => {
+        if (w.claude === 'throw') throw new Error('the plugin data folder cannot be made')
+        const data = { CLAUDECODE: '1', CLAUDE_PLUGIN_DATA: '/data' }
+        return w.claude === 'none' ? data : { ...data, CLAUDE_PID: w.claude ?? '4242' }
+      },
+    },
   }
   const net = (e: { url: string; init?: { headers?: Record<string, string> } }) => {
     sent.push({ url: e.url, headers: { ...(e.init?.headers ?? {}) }, init: e.init })
@@ -189,7 +203,7 @@ function world($: Engine, on: On, w: World = {}) {
   // start, both to the module this file imports, which keeps whether ask reached it.
   const turn = (reason = 'answer') => accountTurn(mod, { reason })
   const restart = () => accountStart(mod)
-  return { sent, told, kept, logs, answers, store, started, ask, turn, restart, mark, pane, w }
+  return { sent, told, pids, kept, logs, answers, store, started, ask, turn, restart, mark, pane, w }
 }
 
 // Lets every promise that can settle without the gate settle: the mod's $ here is promises
@@ -219,6 +233,38 @@ test('on a first turn the mark is loaded at its first engine request, before the
     await w.ask()
     await w.turn()
     expect(w.told).toEqual([w.mark('loaded')])
+  })
+
+// #2646: loaded names the claude the mod runs in by the CLAUDE_PID hookEnv gives, handed to
+// agent-state as its env, which run sets over the host's own; the other marks get none.
+test('the loaded write hands agent-state the CLAUDE_PID hookEnv gives, and the other marks none',
+  async ($, on) => {
+    const w = world($, on, { keep: KEPT })
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2')])
+    expect(w.pids).toEqual(['4242', undefined])
+  })
+
+test('with no CLAUDE_PID from hookEnv, the loaded write hands agent-state an empty one',
+  async ($, on) => {
+    const w = world($, on, { bill: '', claude: 'none' })
+    await w.ask()
+    expect(w.told).toEqual([w.mark('loaded')])
+    expect(w.pids).toEqual([''])
+  })
+
+test('a hookEnv that rejects runs no loaded write, and the turn end says why once, naming the restart',
+  async ($, on) => {
+    const w = world($, on, { bill: '', claude: 'throw' })
+    expect(await w.ask()).toEqual({ status: 200 })
+    await w.turn()
+    expect(w.told).toEqual([])
+    const why = "Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this claude"
+    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
+    expect(w.logs).toEqual([
+      { text, to: 'debug' },
+      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+    ])
   })
 
 test('an answered turn whose engine requests the mod never got marks it held', async ($, on) => {

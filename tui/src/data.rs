@@ -2881,7 +2881,18 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + BILL.len()] = joined
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
 /// does (`panestate`), and a SessionStart of another claude process does
 /// (`hook::session::calls`). The one list of them.
-pub(crate) const BILL: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"];
+pub(crate) const BILL: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said"];
+
+/// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`
+/// ([`loaded_claude`]) or `held`. A SessionStart keeps a loaded mark that names the claude it
+/// starts (`hook::session::calls`).
+pub(crate) const BILL_MOD: &str = "@cockpit_bill_mod";
+
+/// #2290, #2646: the claude a loaded mark names, the `<pid>:<start>` after `loaded `, or `None` for
+/// any other mark. The one reader of that shape, for the switch and a SessionStart.
+pub(crate) fn loaded_claude(mark: &str) -> Option<&str> {
+    mark.strip_prefix("loaded ")
+}
 
 /// [`CLAUDE_RECORD`] but [`BILL`].
 const HOOKS_RECORD: &[&str] = &[
@@ -3282,6 +3293,15 @@ mod tests {
     use serde_json::Value;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc;
+
+    /// #2646: a loaded mark names its claude after `loaded `; a held mark, or any other, names none.
+    #[test]
+    fn a_loaded_mark_names_its_claude() {
+        assert_eq!(loaded_claude("loaded 4242:987654"), Some("4242:987654"));
+        assert_eq!(loaded_claude("held"), None);
+        assert_eq!(loaded_claude(""), None);
+        assert_eq!(loaded_claude("loaded"), None, "no space, no claude");
+    }
 
     /// tmux answers `display-message -t` for a pane that is not there with an empty line and
     /// exit 0 (its `-t` may fail quietly), so the pane's own id says whether it answered.

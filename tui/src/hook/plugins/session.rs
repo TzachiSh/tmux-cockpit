@@ -79,7 +79,7 @@ mod tests {
             us: 0,
             pane: Some("%1"),
             config: None,
-            said: Some("%1\u{1f}\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
+            said: Some("%1\u{1f}\u{1f}\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
             tmux_review: None,
             root: None,
             tmux: None,
@@ -112,7 +112,7 @@ mod tests {
         let me = std::process::id().to_string();
         let mark = crate::data::agents::proc_mark(&crate::data::agents::proc_root(), &me).expect("this test's start time");
         let last = |pid: &str, claude_pid| {
-            let said = format!("%1\u{1f}{pid}\u{1f}{ID}\u{1f}/w\u{1f}/w\u{1f}1\n");
+            let said = format!("%1\u{1f}{pid}\u{1f}\u{1f}{ID}\u{1f}/w\u{1f}/w\u{1f}1\n");
             let cx = Ctx {
                 now: 0,
                 us: 0,
