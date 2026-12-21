@@ -1842,7 +1842,7 @@ fn the_refusals_command_for_the_binary_runs_it() {
 }
 
 /// This test binary for [`the_refusals_command_for_the_binary_runs_it`]: itself for
-/// `""`, else a copy in `<tmp>/<folder>/`, hard-linked where the filesystem allows,
+/// `""`, else a copy in `<tmp>/<folder>/` that a `cp` child writes (`fake::copy_exec`),
 /// so the copy's own path is the one its refusal prints.
 fn pasted_copy(tmp: &Scratch, folder: &str) -> PathBuf {
     let me = std::env::current_exe().unwrap();
@@ -1851,10 +1851,33 @@ fn pasted_copy(tmp: &Scratch, folder: &str) -> PathBuf {
     }
     let exe = tmp.join(folder).join(me.file_name().unwrap());
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-    if std::fs::hard_link(&me, &exe).is_err() {
-        std::fs::copy(&me, &exe).unwrap();
-    }
+    fake::copy_exec(&me, &exe);
     exe
+}
+
+/// #1764: [`pasted_copy`]'s copy is written by a `cp` child, never by this process. A
+/// fork on any other thread holds a copy of every fd this process has open until it
+/// execs, a writer on the copy among them, and the exec of the copy is then ETXTBSY.
+/// That race cannot be held, so the row reads its cause, as basket_claude's
+/// `a_panes_bash_copy_is_written_by_a_cp_child` does (#1339): this thread's count of
+/// bytes written grows by less than the copy. The copy's path exists beforehand, so
+/// nothing but a written copy can fill it.
+#[test]
+fn a_pasted_copy_is_written_by_a_cp_child() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = Scratch::fresh(std::env::temp_dir().join(format!("cockpit-pasted-copy-{}", std::process::id())));
+    let me = std::env::current_exe().unwrap();
+    let exe = tmp.join("sp ace").join(me.file_name().unwrap());
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, "").unwrap();
+    let before = fake::thread_wrote();
+    assert_eq!(pasted_copy(&tmp, "sp ace"), exe);
+    let grew = fake::thread_wrote() - before;
+    let len = std::fs::metadata(&me).unwrap().len();
+    assert!(grew < len, "this thread wrote {grew} bytes while it made a copy of {len}");
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(&me).unwrap(), "the copy is this binary");
+    let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
+    assert_ne!(mode & 0o111, 0, "the copy runs: mode {mode:o}");
 }
 
 /// #1066: with the claude guard lifted the runner execs the binary as it was

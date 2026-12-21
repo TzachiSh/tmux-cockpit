@@ -15459,8 +15459,8 @@ done
 rm -rf "$RV730"
 
 echo "== tmux-review --request: an inherited GIT_DIR or its kin never opens another repo's review (#475) =="
-# --request sources no diff engine: its git_root runs before any lib could
-# unset the four. The pane sits in a subfolder, so a GIT_DIR alone (the cwd as
+# tmux-review strips the four with lib/git-env.sh before any mode runs, --request's
+# git_root included. The pane sits in a subfolder, so a GIT_DIR alone (the cwd as
 # the tree) moves the root too. A tmux shim records the popup's command.
 # FAIL-first: on the old code GIT_DIR and GIT_WORK_TREE opened --loop on
 # another root. GIT_COMMON_DIR and GIT_INDEX_FILE do not move a --show-toplevel.
@@ -17056,6 +17056,207 @@ else is "an INT mid-diff ends the run by that signal (130), its temp index gone 
 fi
 unset -f td_kill; unset tdo
 rm -rf "$TDK"
+
+echo "== review's git reads say a failure instead of answering (#2572) =="
+# Each row runs a review function, or tmux-review --loop, with a stand-in git first on PATH. The
+# call whose words hold the row's pattern fails as a git that cannot read does: exit 128 with a
+# fatal line, or a crash (segv). With a skip count, that many matching calls pass first: only the
+# next one fails, and every later one passes, so a row can fail one read and let a second of the
+# same words answer. Every other call is the real git. The row reads the status, or what the review shows: a failure,
+# never an answer. git_root is tmux-review's own: the delta_mode rows stand it in, and the last
+# rows reach it through --request and the bare entry on a private server's pane. Elsewhere tmux
+# is a stand-in that logs: no other row reaches a server.
+RGF=$(mktmpd); mkdir -p "$RGF/bin" "$RGF/plain" "$RGF/s"
+(
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main "$RGF/repo" && cd "$RGF/repo" || exit
+  printf 'a\n' > f; git add -A; git commit -q -m init
+  git checkout -q -b topic; printf 'a\nb\n' > f; git commit -q -am topic
+  printf 'a\nb\nc\n' > f
+  printf 'big\n' > ' big.bin'; truncate -s 33M -- ' big.bin'
+  # A detached HEAD reads no branch row, so review_base reads HEAD itself.
+  git clone -q "$RGF/repo" "$RGF/det" && git -C "$RGF/det" checkout -q --detach origin/topic
+  # Two roots: merge-base exits 1, no merge base.
+  git init -q -b main "$RGF/nomb" && cd "$RGF/nomb" || exit
+  printf 'a\n' > f; git add -A; git commit -q -m init
+  git checkout -q --orphan o; printf 'o\n' > f; git add -A; git commit -q -m o
+) >/dev/null 2>&1
+cat > "$RGF/bin/git" <<STUB
+#!/usr/bin/env bash
+{ read -r k; IFS= read -r p; read -r n; } < "\$RGF_M" 2>/dev/null
+case " \$* " in *"\$p"*)
+    if [ -n "\$p" ]; then
+        c=\$(cat "\$RGF_M.count" 2>/dev/null); c=\$((\${c:-0} + 1)); echo "\$c" > "\$RGF_M.count"
+        if [ "\$c" -eq "\$((\${n:-0} + 1))" ]; then
+            [ "\$k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
+            echo "fatal: stand-in: \$p" >&2; exit 128
+        fi
+    fi ;;
+esac
+exec $(command -v git) "\$@"
+STUB
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$RGF/tmux.log")" > "$RGF/bin/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$RGF/bin/revdiff"
+chmod +x "$RGF/bin/git" "$RGF/bin/tmux" "$RGF/bin/revdiff"
+# Each row's mode file is its own, named in the env its gits inherit: a git a row left running,
+# a process substitution a function returned from early, reads its own row's mode and count,
+# never the next row's, whose one failure it would take.
+rgf_mode() {
+    export RGF_M=$RGF/mode.$BASHPID
+    printf '%s\n%s\n%s\n' "$1" "$2" "${3:-0}" > "$RGF_M"; rm -f "$RGF_M.count"
+}
+rgf() {                       # <128|segv> <pattern> <dir> <code> -> the code's output
+    rgf_mode "$1" "$2"
+    { PATH="$RGF/bin:$PATH" bash -c '. "$1/git.sh"; . "$1/review-diff.sh"
+        . "$1/review-revdiff.sh"; '"$4" _ "$DIR/scripts/lib" "$3" 2>/dev/null; } 2>/dev/null
+}
+RGFR=$RGF/repo
+is "#2572: review_base, a failed branch read is no answer" "rc=1" \
+   "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a failed for-each-ref is no 'uncommitted'" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a for-each-ref that crashes is no 'uncommitted'" "rc=1" \
+   "$(rgf segv for-each-ref "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a failed merge-base is no 'uncommitted'" "rc=1" \
+   "$(rgf 128 merge-base "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, no merge base (merge-base's 1) is an answer: uncommitted" \
+   "HEAD	uncommitted	uncommitted|rc=0" \
+   "$(rgf 128 '' "$RGF/nomb" 'o=$(review_base "$2"); printf "%s|rc=%s" "$o" "$?"')"
+is "#2572: review_base, a failed HEAD read on a detached HEAD is no answer" "rc=1" \
+   "$(rgf 128 'rev-parse HEAD' "$RGF/det" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: next_base, a review_base that fails fails it" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'next_base "$2" uncommitted; echo "rc=$?"')"
+is "#2572: tree_diff, a review_base that fails fails it" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'tree_diff "$2" --numstat >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed ls-files of the worktree fails it" "rc=1" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'big_list "$2" >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a diff-index that crashes fails it" "rc=1" \
+   "$(rgf segv diff-index "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
+# A rev other than HEAD: diff-tree reads the branch's commits too.
+is "#2572: big_list, a failed diff-tree of a branch's commits fails it" "rc=1" \
+   "$(rgf 128 diff-tree "$RGFR" 'big_list "$2" main >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed cat-file of the blob sizes fails it" "rc=1" \
+   "$(rgf 128 cat-file "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed --show-prefix fails it" "rc=1" \
+   "$(rgf 128 'rev-parse --show-prefix' "$RGFR" 'big_list "$2" >/dev/null; echo "rc=$?"')"
+is "#2572: tree_diff, a big_list that fails fails it" "rc=1" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'tree_diff "$2" --numstat >/dev/null; echo "rc=$?"')"
+is "#2572: revdiff_files, a failed is-it-tracked ls-files is 3, no review" "rc=3" \
+   "$(rgf 128 ':(literal)' "$RGFR" 'revdiff_files "$2"; echo "rc=$?"')"
+is "#2572: revdiff_files, a big_list that fails is 3, no review" "rc=3" \
+   "$(rgf 128 diff-index "$RGFR" 'revdiff_files "$2"; echo "rc=$?"')"
+is "#2572: read_line, a failed git show is said in the quote" \
+   "[cockpit: git could not read this line]" \
+   "$(rgf 128 'HEAD:f' "$RGFR" 'read_line "$2" f 1 - HEAD')"
+# git_root and pane_workdir stand in: the rows are delta_mode's reading of git_root's status.
+is "#2572: delta_mode, a git_root that cannot read the repo cannot tell (2)" "rc=2" \
+   "$(GIT_CEILING_DIRECTORIES=$RGF rgf 128 '' "$RGF/plain" 'cd "$2" || exit; pd=$2
+       pane_workdir() { printf "%s\n" "$pd"; }; git_root() { return 2; }; delta_mode %1; echo "rc=$?"')"
+is "#2572: delta_mode, git_root's no repo is nothing to review (1)" "rc=1" \
+   "$(GIT_CEILING_DIRECTORIES=$RGF rgf 128 '' "$RGF/plain" 'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }
+       git_root() { printf "%s\n" "$1"; return 1; }; delta_mode %1; echo "rc=$?"')"
+# --loop: no pane, so no board check. The first rev-parse -q --verify HEAD is set_base_line's,
+# the second the a key's. The first for-each-ref is set_base_line's review_base, the second
+# next_base's.
+rgf_loop() {                  # <pattern> <skip> <keys> -> status|revdiff.err
+    rgf_mode 128 "$1" "$2"
+    rm -f "$RGF/s/revdiff.err" "$RGF/tmux.log"; : > "$RGF/s/comments.md"
+    printf '%s' "$3" | env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$RGF/bin:$PATH" \
+        "$DIR/scripts/tmux-review" --loop "$RGFR" "$RGF/s/comments.md" >/dev/null 2>&1
+    printf '%s|%s' "$?" "$(cat "$RGF/s/revdiff.err" 2>/dev/null)"
+}
+is "#2572: --loop, a failed HEAD read opens no review (124), the reason in revdiff.err" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop 'rev-parse -q --verify HEAD' 0 '')"
+is "#2572: --loop, a next_base that fails opens no review (124)" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop for-each-ref 1 '')"
+# set_base_line's own review_base fails and next_base's, after it, answers: no base read is no
+# review either, not a loop on an empty base.
+is "#2572: --loop, a review_base that fails once opens no review (124)" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop for-each-ref 0 '')"
+is "#2572: --loop, a failed big-file list opens no review (124), the reason in revdiff.err" \
+   "124|cockpit: no review: git could not list the big files" "$(rgf_loop ':(literal)' 0 '')"
+rgf_loop 'rev-parse -q --verify HEAD' 1 a >/dev/null
+is "#2572: --loop's a, a failed HEAD read is a failed approve, not 'before the first commit'" \
+   "0 1" "$(printf '%s %s' "$(grep -c 'nothing to approve before the first commit' "$RGF/tmux.log")" \
+            "$(grep -c 'could not mark the branch reviewed' "$RGF/tmux.log")")"
+# approve last: on the old code it writes a ref the rows above would read.
+rgf_ref() { command git -C "$RGFR" for-each-ref --format='%(refname)' refs/cockpit | tr '\n' ' '; }
+is "#2572: approve, a failed branch read writes no ref" "rc=1|" \
+   "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
+is "#2572: approve, a big_list that fails writes no ref" "rc=1|" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
+# git_root, tmux-review's own, through --request and the bare entry (the board's r) on a pane of
+# a private server: its rev-parse --show-toplevel fails in a repo, where the pane's folder is no
+# root to review. The stand-in tmux records the popup, logs each dmsg's text (display-message -l)
+# and answers session_attached; the board's own git, whose parent is cockpit-tui, is the real
+# one. revdiff is a stand-in that exits 0.
+if need_tmux "#2572: git_root under --request"; then :; else
+    RGQ="cockpit-rgq-$$"; SOCKS="$SOCKS $RGQ"; mkdir -p "$RGF/q" "$RGF/repo/sub"
+    "$TMUX_REAL" -L "$RGQ" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$RGFR/sub" \
+        'exec sleep 3600' > /dev/null 2>&1
+    RGQP=$("$TMUX_REAL" -L "$RGQ" list-panes -t t: -F '#{pane_id}' 2>/dev/null)
+    cat > "$RGF/q/tmux" <<RGQEOF
+#!/bin/sh
+case "\$1" in
+    display-popup) : > "$RGF/q/popup"; exit 0 ;;
+    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac
+        case " \$* " in *" -l "*) printf '%s\n' "\$a" >> "$RGF/q/dmsg"; exit 0 ;; esac ;;
+esac
+exec "$TMUX_REAL" -L "$RGQ" "\$@"
+RGQEOF
+    printf '#!/bin/sh\nexit 0\n' > "$RGF/q/revdiff"
+    cat > "$RGF/q/git" <<RGQEOF
+#!/bin/sh
+read -r rq_k < "$RGF/q/mode"
+read -r rq_pc < /proc/\$PPID/comm
+case "\$rq_pc \$* " in
+    "cockpit-tui "*) ;;
+    *" --show-toplevel "*)
+        [ "\$rq_k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
+        echo "fatal: stand-in" >&2; exit 128 ;;
+esac
+exec $(command -v git) "\$@"
+RGQEOF
+    chmod +x "$RGF/q/tmux" "$RGF/q/git" "$RGF/q/revdiff"
+    rgq() {                   # <128|segv> -> status|lines saying the repo unread|popup or none
+        printf '%s\n' "$1" > "$RGF/q/mode"; rm -f "$RGF/q/popup"
+        PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q" "$DIR/scripts/tmux-review" --request "$RGQP" \
+            > /dev/null 2> "$RGF/q/err"
+        printf '%s|%s|%s' "$?" "$(grep -c '^tmux-review: git could not read the repo at ' "$RGF/q/err")" \
+            "$([ -e "$RGF/q/popup" ] && echo popup || echo none)"
+    }
+    is "#2572: --request, a git_root read that fails in a repo reviews nothing and says so" \
+       "1|1|none" "$(rgq 128)"
+    is "#2572: --request, a git_root read that crashes reviews nothing and says so" \
+       "1|1|none" "$(rgq segv)"
+    # The bare entry runs the review in the popup it is in: no store made is no review.
+    rgm() {                   # -> dmsg lines saying the repo unread|stores made
+        printf '128\n' > "$RGF/q/mode"; rm -rf "$RGF/q/dmsg" "$RGF/q/m"
+        PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q/m" timeout 30 "$DIR/scripts/tmux-review" \
+            -p "$RGQP" < /dev/null > /dev/null 2>&1
+        printf '%s|%s' \
+            "$(grep -c '^cockpit: git could not read the repo at ' "$RGF/q/dmsg" 2>/dev/null)" \
+            "$(find "$RGF/q/m" -name comments.md 2>/dev/null | grep -c .)"
+    }
+    is "#2572: the board's r, a git_root read that fails in a repo reviews nothing and says so" \
+       "1|0" "$(rgm)"
+    # --delta with the real git, on a pane whose folder git has no work tree for: a bare repo is
+    # no repo to review (1, the mark cleared), and inside a repo's .git the .git on the walk up
+    # cannot tell (2). Before, git_root gave the folder, and the add with no work tree failed: 2.
+    git init -q --bare "$RGF/bare.git" > /dev/null 2>&1; mkdir -p "$RGF/q/d"
+    rgd() {                   # <dir> -> D=<--delta's exit>
+        "$TMUX_REAL" -L "$RGQ" set-option -p -t "$RGQP" @cockpit_dir "$1" > /dev/null 2>&1
+        "$TMUX_REAL" -L "$RGQ" run-shell "GIT_CEILING_DIRECTORIES=$(tq "$RGF") \
+            XDG_STATE_HOME=$(tq "$RGF/q/d") $(tq "$DIR/scripts/tmux-review") --delta $RGQP; echo D=\$?" \
+            2> /dev/null | tail -1
+    }
+    is "#2572: --delta in a bare repo is nothing to review (exit 1)" "D=1" "$(rgd "$RGF/bare.git")"
+    is "#2572: --delta inside a repo's .git cannot tell (exit 2)" "D=2" "$(rgd "$RGFR/.git")"
+    unset -f rgq rgm rgd
+    "$TMUX_REAL" -L "$RGQ" kill-server > /dev/null 2>&1
+fi
+unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP RGF_M
+rm -rf "$RGF"
 
 echo "== scratch_index: once its EXIT trap runs, no HUP, INT or TERM stops the rm (#1400) =="
 # scripts/lib/review-diff.sh: scratch_index arms an EXIT trap that removes its temp dir, and
@@ -26149,6 +26350,7 @@ printf '%s\n' '#!/bin/sh' \
     '[ -z "${AKHELPER-}" ] || echo "{\"apiKeyHelper\":\"/bin/false\"}" > "$CLAUDE_CONFIG_DIR/settings.json"' \
     'env | sed -nE "s/^(AKOUT|AKVARS|$AKVARS)=.*/\1/p" |' \
     '    LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
+    'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$AKOUT.pcd"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
@@ -26220,6 +26422,10 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
     is "the claude a row starts gets no login variable from tmux's environment (#1958)" \
         "AKOUT AKVARS" "$(cat "$akd/out.env" 2>&1)"
+    # #2612: tmux's environment names a folder with an active profile, which Claude Code would
+    # take over the folder's login once that stops working. The start names the empty one.
+    is "the claude a row starts reads Anthropic profiles from the empty anthropic-none, not tmux's folder (#2612)" \
+        "$aknone" "$(cat "$akd/out.pcd" 2>&1)"
     # akshut prints shut once the popup has closed: its border, titled " accounts " (scripts/tm), is
     # gone, which is after tm's last line, not only the picker's. A key the closing popup takes is
     # lost, so each prefix y after one waits for that: here the digit's tm exits once the window
@@ -26335,13 +26541,17 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
     # waits for Enter.
-    rm -f "$akd/out" "$akd/out.env"
+    rm -f "$akd/out" "$akd/out.env" "$akd/out.pcd"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*a add*'
     "$TMUX_REAL" -L "$AKO" send-keys -t o a
     until_file "$akd/out" '?*'
     is "Add account logs claude in under the next folder, in home (#1815)" \
         "$akh/.claude-4|$akh" "$(cat "$akd/out" 2>/dev/null)"
+    # #2612: a sign-in to a Console account with no API key is kept as a profile, so the login
+    # keeps the folder tmux's environment names, and anthropic-none stays empty
+    is "Add account's login reads profiles from tmux's folder, where a sign-in with no API key is kept (#2612)" \
+        "$akd/profile" "$(cat "$akd/out.pcd" 2>&1)"
     until_cap "$AKO" o '*Enter closes this window*'
     akl="$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)"
     akl="$akl|$(ls -d "$akh/.claude-4" 2>/dev/null)"
@@ -27259,6 +27469,7 @@ mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
     '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @panestate running' \
+    'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$ASWOUT.pcd"' \
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
@@ -27283,6 +27494,7 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
     set -g @cockpit_agents_glob '|claude|' \; \
     set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
     set-environment -g ASWTMUX "$TMUX_REAL" \; \
+    set-environment -g ANTHROPIC_CONFIG_DIR "$aswd/profile" \; \
     set-environment -g ANTHROPIC_API_KEY not-a-token >/dev/null 2>&1
 asw_run() {
     HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
@@ -27338,11 +27550,24 @@ is "a switch under a managed drop-in that sets apiKeyHelper refuses, and the pan
     "cockpit-tui: accounts: $aswk was not restarted under 3: $aswpart sets apiKeyHelper, whose key outranks the account's sign-in|$aswkpid" \
     "$aswgot|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
 rm -rf "$aswd/managed"
+# #2612: an anthropic-none that holds a file could hand claude an Anthropic profile, so a switch
+# and a start refuse, with its reason, and the pane keeps its process.
+aswnone="$aswd/state/tmux-cockpit/anthropic-none"
+(umask 077; mkdir -p "$aswnone") && : > "$aswnone/planted"
+aswfull="$aswnone is not empty, so an Anthropic profile could be read from it"
+is "a switch whose anthropic-none holds a file refuses, and the pane stays (#2612)" \
+    "cockpit-tui: accounts: $aswk was not restarted under 3: $aswfull|$aswkpid" \
+    "$(asw_run "$aswk")|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswk" 2>&1)
+is "accounts start whose anthropic-none holds a file opens no window (#2612)" \
+    "cockpit-tui: accounts: no window opened for 3: $aswfull|$aswwin" "$aswgot|$(asw_wins)"
+rm -f "$aswnone/planted"
 for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
     [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
         "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1
 done
-rm -f "$aswd/out"
+rm -f "$aswd/out" "$aswd/out.pcd"
 unset -f asw_wins
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
@@ -27352,6 +27577,8 @@ is "a pane whose claude has not loaded the account mod restarts, and stderr says
 until_file "$aswd/out" '?*'
 is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
     "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
+is "the switch's new claude reads Anthropic profiles from the empty anthropic-none, not tmux's folder (#2612)" \
+    "$aswnone" "$(cat "$aswd/out.pcd" 2>&1)"
 is "the switch forgot the ended claude's session id (#1604)" "" \
     "$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @cockpit_session 2>/dev/null)"
 is "the new claude's first hook write lands after the forget, and stays (#1604)" running \
@@ -32550,6 +32777,7 @@ RS="cockpit-rs-$$"; SOCKS="$SOCKS $RS"; RSD=$(mktmpd)
 mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/start" "$RSD/d#(touch \$RSPWN)" \
     "$RSD/home/.claude"
 { printf '#!/bin/sh\nprintf %%s "${CLAUDE_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/rancfg")"
+  printf 'printf %%s "${ANTHROPIC_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/ranacd")"
   printf 'printf "[%%s]" "$PWD" "$@" > %s\nexec sleep 3600\n' "$(tq "$RSD/ran")"; } \
     > "$RSD/stub/claude"
 chmod +x "$RSD/stub/claude"
@@ -32599,7 +32827,8 @@ rs_agent() {
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
 rs_run() {                    # <action-line> <expect>: one trip; the note it left
-    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rancfg" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
+    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rancfg" "$RSD/ranacd" "$RSD/rcargs" "$RSD/rcline" \
+        "$RSD/split"
     : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
@@ -32932,6 +33161,14 @@ is "#1746: a session under Claude Code's default resumes with no CLAUDE_CONFIG_D
     "[$RSD/work][--resume][$SID] unset" \
     "$(cat "$RSD/ran" 2>/dev/null) $(cat "$RSD/rancfg" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" set-environment -gu CLAUDE_CONFIG_DIR
+# #2612: o resumes with Anthropic profiles read from the state folder's empty anthropic-none, not
+# the folder the server's environment names, whose active profile Claude Code could bill on
+"$TMUX_REAL" -L "$RS" set-environment -g ANTHROPIC_CONFIG_DIR "$RSD/profile"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @panestate
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "o resumes with Anthropic profiles read from the empty anthropic-none, not the server's folder (#2612)" \
+    "$RSD/state/tmux-cockpit/anthropic-none" "$(cat "$RSD/ranacd" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" set-environment -gu ANTHROPIC_CONFIG_DIR
 # #1746: a pane whose hooks did not see its config dir, or whose account's dir is gone, resumes
 # nothing, and the note names the pane and says why, in cockpit-tui's words
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_cfg_unseen 1

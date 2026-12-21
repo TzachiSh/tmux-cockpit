@@ -93,12 +93,20 @@ is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in, since
 Code would look for its global config in that dir and not in home. Each start also removes the
 variables that would log claude in from the environment instead of the folder, such as
 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, since one set in tmux's environment would run
-every account on that key. A closed account can be picked too. With no account at all, the key shows
-why. With no state folder, when neither `XDG_STATE_HOME` nor `HOME` is an absolute path, it says so
-and opens no picker. The key is bound with one account or none too.
+every account on that key. Each start, and each restart a switch makes, reads Anthropic profiles
+from the same empty `tmux-cockpit/anthropic-none` as the picker's checks (#2612). Claude Code takes
+an active profile in `~/.config/anthropic` or `ANTHROPIC_CONFIG_DIR` over the folder's `/login`
+when it is a federation profile, and once that login stops working when `ant auth login` wrote
+it, and bills the profile's organization. When that folder cannot be made, is not a private
+folder or holds anything, no window opens and stderr says why. A closed account can be picked
+too. With no account at all, the key shows why. With no state folder, when neither
+`XDG_STATE_HOME` nor `HOME` is an absolute path, it says so and opens no picker. The key is bound
+with one account or none too.
 
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
-a window beside this one that runs `claude auth login` under it. Once the login ends, by itself, by
+a window beside this one that runs `claude auth login` under it, with your own Anthropic
+configuration folder, since a sign-in to a Console account without an API key is kept there as a
+profile (#2612). Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
 profile from your environment, and Anthropic profiles read from the same empty
