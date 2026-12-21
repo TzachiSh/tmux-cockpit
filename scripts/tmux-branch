@@ -78,10 +78,11 @@ DIR="${1:-}"
 # the most recently active client. -p pins the pane the popup came from.
 # The folder is the tree the board's row shows: an agent's declared @cockpit_dir,
 # else pane_current_path (#1345). Its folder or a reason: a pane that is gone, a dead one with
-# no folder of its own (no @cockpit_dir), and a tmux that fails a read each stop here, where
-# $PWD would be the popup's start folder (#1810). Outside tmux the folder is $PWD, as the usage
-# says. Without -p the read names only the folder's pane, in from: PANE_ID stays -p's, goto's
-# origin, since a bare display-message can name another client's pane.
+# no folder of its own (no @cockpit_dir), a tmux that fails a read, and a cockpit-tui workdir
+# that timed out or failed (#2640) each stop here, where $PWD would be the popup's start folder
+# (#1810). Outside tmux the folder is $PWD, as the usage says. Without -p the read names only
+# the folder's pane, in from: PANE_ID stays -p's, goto's origin, since a bare display-message
+# can name another client's pane.
 if [ -z "$DIR" ] && [ -n "${TMUX:-}" ]; then
     from=$PANE_ID
     if [ -z "$from" ]; then

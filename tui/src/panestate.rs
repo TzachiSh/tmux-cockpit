@@ -507,14 +507,7 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
             .to_vec()
         }
     };
-    for o in [
-        "@cockpit_cwd",
-        "@cockpit_dir_before",
-        "@cockpit_bill",
-        "@cockpit_bill_file",
-        "@cockpit_bill_mod",
-        "@cockpit_bill_said",
-    ] {
+    for o in ["@cockpit_cwd", "@cockpit_dir_before"].into_iter().chain(crate::data::BILL) {
         c.extend(unset(o));
     }
     c

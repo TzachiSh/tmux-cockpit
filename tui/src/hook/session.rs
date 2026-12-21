@@ -76,16 +76,19 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
     }
 }
 
-/// The one read of the pane's options: the pane's own id, the id saved before, the folder the
-/// hooks saw last, the folder, and whether the folder as found at the session's start is
+/// The one read of the pane's options: the pane's own id, the claude process a SessionStart
+/// named (#2290), each \x1f in it a space so the fields stay apart, the id saved before, the folder
+/// the hooks saw last, the folder, and whether the folder as found at the session's start is
 /// recorded. tmux answers display-message for a target it cannot find as for no pane, every field
 /// empty (#2336), so the pane's id names the pane that answered. A read that tmux cut never gets
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
-pub const READ: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_dir_before},1,0}";
+pub const READ: &str = "#{pane_id}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_dir_before},1,0}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Had {
+    /// #2290: `@cockpit_claude_pid`, the claude process the last SessionStart named.
+    pub pid: String,
     pub cur: String,
     pub seen: String,
     pub was: String,
@@ -100,9 +103,11 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
     let (rest, rec) = rest.rsplit_once('\u{1f}')?;
     let rec = rec == "1";
+    let (pid, rest) = rest.split_once('\u{1f}')?;
     let (cur, rest) = rest.split_once('\u{1f}')?;
     let (seen, was) = rest.split_once('\u{1f}')?;
     Some(Had {
+        pid: pid.into(),
         cur: cur.into(),
         seen: seen.into(),
         was: was.into(),
@@ -138,10 +143,13 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   the tab, the border and the board show for an agent with no session name. One call, so a
 ///   move makes no more calls than before.
 /// - @cockpit_transcript.
-/// - @cockpit_claude_pid (#2290), the claude process [`Seen::claude`] names, at a SessionStart,
-///   which the account mod's loaded mark copies (agent-state account-mod). With none it is unset,
-///   so the last claude's stays nowhere: a pane whose mark names no claude restarts at its next
-///   switch.
+/// - At a SessionStart of a claude process other than the one @cockpit_claude_pid names
+///   ([`Seen::claude`], #2290), as after a crash with no SessionEnd: the account mod's bill, its
+///   file, its mark and what it said ([`crate::data::BILL`]) dropped, as they were written for the
+///   claude before, then @cockpit_claude_pid, which the mod's loaded mark copies (agent-state
+///   account-mod), or its unset for a SessionStart that names none, which keeps no bill either:
+///   it cannot be the claude the bill was for. A /clear, /resume or compact in the same process
+///   names the same one and writes neither, so the bill holds.
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
@@ -181,10 +189,14 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     if let Some(t) = &seen.tp {
         c.push(set("@cockpit_transcript", t.clone()));
     }
-    match &seen.claude {
-        Some(Some(p)) => c.push(set("@cockpit_claude_pid", p.clone())),
-        Some(None) => c.push(unset("@cockpit_claude_pid")),
-        None => {}
+    if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
+        for o in crate::data::BILL {
+            c.push(unset(o));
+        }
+        c.push(match claude {
+            Some(p) => set("@cockpit_claude_pid", p.clone()),
+            None => unset("@cockpit_claude_pid"),
+        });
     }
     c
 }
@@ -262,21 +274,22 @@ mod tests {
 
     #[test]
     fn the_read_is_its_fields_when_its_first_is_the_pane() {
-        let h = had("%3\u{1f}s\u{1f}/seen\u{1f}/a\u{1f}b\u{1f}1\n", "%3").unwrap();
+        let h = had("%3\u{1f}4242:987654\u{1f}s\u{1f}/seen\u{1f}/a\u{1f}b\u{1f}1\n", "%3").unwrap();
         assert_eq!(
             h,
             Had {
+                pid: "4242:987654".into(),
                 cur: "s".into(),
                 seen: "/seen".into(),
                 was: "/a\u{1f}b".into(),
                 rec: true
             }
         );
-        assert!(!had("%3\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3").unwrap().rec);
+        assert!(!had("%3\u{1f}\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3").unwrap().rec);
         assert_eq!(had("", "%3"), None, "no answer");
         // #2336: tmux reads a gone pane as no pane, every field empty, and the record test 0
-        assert_eq!(had("\u{1f}\u{1f}\u{1f}\u{1f}0\n", "%3"), None, "a gone pane");
-        assert_eq!(had("%4\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3"), None, "another pane");
+        assert_eq!(had("\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0\n", "%3"), None, "a gone pane");
+        assert_eq!(had("%4\u{1f}\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3"), None, "another pane");
     }
 
     fn argv(c: &[Vec<String>]) -> Vec<String> {
@@ -299,6 +312,7 @@ mod tests {
             claude: None,
         };
         let h = Had {
+            pid: String::new(),
             cur: "old".into(),
             seen: "/w;".into(),
             was: "/v;".into(),
@@ -323,6 +337,7 @@ mod tests {
     #[test]
     fn the_same_id_writes_the_folder_only_when_it_moved() {
         let h = Had {
+            pid: String::new(),
             cur: ID.into(),
             seen: "/w".into(),
             was: "/w".into(),
@@ -350,6 +365,7 @@ mod tests {
     fn same_id(d: &str, rest: &str) -> Vec<String> {
         let p = format!(r#"{{"session_id":"{ID}","cwd":"{d}",{rest}}}"#);
         let h = Had {
+            pid: String::new(),
             cur: ID.into(),
             seen: d.into(),
             was: d.into(),
@@ -406,6 +422,7 @@ mod tests {
         assert_eq!(same_id(&format!("{d}/gone"), launch), Vec::<String>::new(), "a folder that is gone");
         let p = format!(r#"{{"session_id":"{}","cwd":"{d}",{launch}}}"#, &ID[1..]);
         let h = Had {
+            pid: String::new(),
             cur: ID.into(),
             seen: d.clone(),
             was: d.clone(),
@@ -449,6 +466,7 @@ mod tests {
             ..Seen::default()
         };
         let h = Had {
+            pid: String::new(),
             cur: String::new(),
             seen: "/w".into(),
             was: "/w".into(),
@@ -480,11 +498,14 @@ mod tests {
         assert_eq!(claude_of(Some("42x"), &t.0), None);
     }
 
-    /// #2290: a SessionStart writes its claude as @cockpit_claude_pid, last, and one with none
-    /// unsets it, so no older claude's stays. Any other event leaves the option alone.
+    /// #2290: a SessionStart of a claude process other than the one the pane's
+    /// @cockpit_claude_pid names drops the account mod's bill, its file, its mark and what it said,
+    /// then writes its claude, last. One that names no claude drops the bill and unsets it. The
+    /// same process, as at a /clear, writes neither, and any other event leaves both alone.
     #[test]
-    fn a_session_start_writes_its_claude_or_unsets_it() {
-        let h = Had {
+    fn a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude() {
+        let h = |pid: &str| Had {
+            pid: pid.into(),
             cur: ID.into(),
             seen: "/w".into(),
             was: "/w".into(),
@@ -495,14 +516,52 @@ mod tests {
             claude,
             ..Seen::default()
         };
+        let drop: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"]
+            .map(|o| format!("set-option -pu -t %1 {o}"))
+            .to_vec();
+        let me = Some(Some("4242:987654".to_string()));
+        let want = [drop.clone(), vec!["set-option -p -t %1 @cockpit_claude_pid 4242:987654".into()]].concat();
         assert_eq!(
-            argv(&calls("%1", &with(Some(Some("4242:987654".into()))), &h, true, &name)),
-            ["set-option -p -t %1 @cockpit_claude_pid 4242:987654"]
+            argv(&calls("%1", &with(me.clone()), &h(""), true, &name)),
+            want,
+            "none named before"
         );
         assert_eq!(
-            argv(&calls("%1", &with(Some(None)), &h, true, &name)),
-            ["set-option -pu -t %1 @cockpit_claude_pid"]
+            argv(&calls("%1", &with(me.clone()), &h("4343:987654"), true, &name)),
+            want,
+            "another pid"
         );
-        assert!(calls("%1", &with(None), &h, true, &name).is_empty());
+        let none = [drop, vec!["set-option -pu -t %1 @cockpit_claude_pid".into()]].concat();
+        assert_eq!(argv(&calls("%1", &with(Some(None)), &h("4242:987654"), true, &name)), none);
+        assert!(calls("%1", &with(me), &h("4242:987654"), true, &name).is_empty(), "the same claude");
+        assert!(calls("%1", &with(None), &h("4343:1"), true, &name).is_empty(), "no SessionStart");
+    }
+
+    /// #2290: the kernel hands a pid on to a later process, so the same pid with another start
+    /// time is another claude, and the bill goes.
+    #[test]
+    fn a_reused_pid_with_another_start_time_drops_the_bill() {
+        let h = Had {
+            pid: "4242:987654".into(),
+            cur: ID.into(),
+            seen: "/w".into(),
+            was: "/w".into(),
+            rec: true,
+        };
+        let s = Seen {
+            sid: Some(ID.into()),
+            claude: Some(Some("4242:987655".into())),
+            ..Seen::default()
+        };
+        let got = argv(&calls("%1", &s, &h, true, &name));
+        assert_eq!(
+            got.first().map(String::as_str),
+            Some("set-option -pu -t %1 @cockpit_bill"),
+            "{got:?}"
+        );
+        assert_eq!(
+            got.last().map(String::as_str),
+            Some("set-option -p -t %1 @cockpit_claude_pid 4242:987655")
+        );
     }
 }

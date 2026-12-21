@@ -163,9 +163,10 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
-# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. The one
-# wording for both verbs it is asked: tui_refusal's 3 (--version) and the doctor's layout-save row
-# (layout every, #2255).
+# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
+# the silence of the two verbs bound by TUI_BOUND: tui_refusal's 3 (--version) and the doctor's
+# layout-save row (layout every, #2255). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
+# with no rebuild hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
