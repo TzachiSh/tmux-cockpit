@@ -48,8 +48,9 @@ esac
 # The popup's size in cells, as tmux reads -w and -h (#2627). tmux opens nothing under 3 cells
 # and says nothing, so key-popup says it first. A size that is not N or N% is refused here, as
 # tmux would refuse it. FROM names the sides the key took from @cockpit_popup_width and
-# @cockpit_popup_height: wh, h, or - for a fixed size. The hint names those options only for a
-# short side they set, and the window for any other.
+# @cockpit_popup_height: wh, h, or - for a fixed size. The hint names an option for a short side
+# it set, where 100% of the client's side would be 3 cells or more, and says to make the window
+# bigger for any other short side: a fixed one, or one whose client side is itself under 3.
 popup_client_size "$cw" "$ch" || { say "cockpit: key-popup $REPLY, so no popup opened"; exit 1; }
 case $from in
     wh|h|-) ;;
@@ -61,10 +62,16 @@ popup_cells cells_w "$w" "$cw" ||
 popup_cells cells_h "$h" "$ch" ||
     { say "cockpit: the popup's height is $h, not N or N%, so no popup opened"; exit 1; }
 if ! popup_fits "$cells_w" "$cells_h"; then
-    hint=''
-    [ "$cells_w" -ge 3 ] || [ "$from" != wh ] || hint=@cockpit_popup_width
-    [ "$cells_h" -ge 3 ] || [ "$from" = - ] || hint+="${hint:+ or }@cockpit_popup_height"
-    if [ -n "$hint" ]; then hint="raise $hint"; else hint="make the window bigger"; fi
+    hint='' big=''
+    if [ "$cells_w" -lt 3 ]; then
+        if [ "$from" = wh ] && [ "$cw" -ge 3 ]; then hint=@cockpit_popup_width; else big=1; fi
+    fi
+    if [ "$cells_h" -lt 3 ]; then
+        if [ "$from" != - ] && [ "$ch" -ge 3 ]; then hint+="${hint:+ or }@cockpit_popup_height"
+        else big=1; fi
+    fi
+    if [ -n "$hint" ]; then hint="raise $hint${big:+ and make the window bigger}"
+    else hint="make the window bigger"; fi
     say "cockpit: $REPLY, so $hint"
     exit 1
 fi

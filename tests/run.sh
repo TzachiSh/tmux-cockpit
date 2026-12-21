@@ -754,7 +754,9 @@ until_out() {                 # <pattern> <cmd...>
 # every word through tq (a TMUX_REAL with a blank split, #992). Each attaches after the one before
 # it, so they come in <session> order and the last is the most recent. Sets RC_CLIENTS, the client
 # names in that order: an array, not stdout, as a $(...) would lose the SOCKS entry. 1 when a
-# client never attaches. The caller kills <outer> and <inner> at its end.
+# client never attaches, which the caller says as a bad row. It counts <inner>'s clients, so
+# <inner> has no other client attached when it runs. The caller kills <outer> and <inner> at its
+# end.
 rc_host() {
     local in=$1 out=$2 sz=$3 n=0 s cmd new
     shift 3
@@ -1508,7 +1510,8 @@ COCKPIT_TUI_BIN="$SPD/cockpit-tui" XDG_STATE_HOME="$SPD/state" \
 "$TMUX_REAL" -L "$SP" new-window -t t: -c "$SPD" 'exec sleep 300' >/dev/null 2>&1
 sp0=$("$TMUX_REAL" -L "$SP" display-message -p -t t:0 '#{pane_id}')
 sp1=$("$TMUX_REAL" -L "$SP" display-message -p -t t:1 '#{pane_id}')
-rc_host "$SP" "$SPO" 120x32 t
+rc_host "$SP" "$SPO" 120x32 t || bad "a real client attaches to the #494 server" "1 client" \
+    "$(rc_count "$SP") clients"
 # <window> <key> <log line it must add>: press it there, wait for the popup to close
 spkey() {
     "$TMUX_REAL" -L "$SP" select-window -t "t:$1" >/dev/null 2>&1
@@ -23761,7 +23764,8 @@ PATH="$BD/s3:$PATH" "$TMUX_REAL" -L "$B3" -f /dev/null new-session -d -s t \
 # The height reaches the popup: a real client presses w, whose key runs key-popup (#2566), and
 # the shim logs key-popup's display-popup and opens nothing (#2627).
 B3O="cockpit-bw3o-$$"
-rc_host "$B3" "$B3O" 80x24 t
+rc_host "$B3" "$B3O" 80x24 t || bad "a real client attaches to the height row's server" "1 client" \
+    "$(rc_count "$B3") clients"
 b3c=${RC_CLIENTS[0]}
 rc_keys "$B3O" 0 C-b w
 until_file "$BD/argv" "*display-popup -c $b3c *"
@@ -35032,7 +35036,8 @@ PATH="$KPD/bin:$PATH" "$TMUX_REAL" -L "$KPS" -f /dev/null new-session -d -s a -c
 KPPA=$("$TMUX_REAL" -L "$KPS" list-panes -t a -F '#{pane_id}')
 KPPB=$("$TMUX_REAL" -L "$KPS" list-panes -t b -F '#{pane_id}')
 KPO="cockpit-kpo-$$"
-rc_host "$KPS" "$KPO" 80x24 a b
+rc_host "$KPS" "$KPO" 80x24 a b || bad "two real clients attach to the key-popup server" "2 clients" \
+    "$(rc_count "$KPS") clients"
 KPA=${RC_CLIENTS[0]} KPB=${RC_CLIENTS[1]}
 "$TMUX_REAL" -L "$KPS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 kp_press() {                  # <client> <key>: prefix then the key, typed on that client
@@ -35124,18 +35129,26 @@ loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for t
 }
 # K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
 # only for a short side the key took from it, and the window for a fixed size.
-kp_small() {                  # <client width> <client height> <from> -> what key-popup says, rc
+kp_small() {                  # <client width> <client height> <from> [<width> <height>] -> what key-popup says, rc
     env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$KPA" "$KPPA" \
-        "$1" "$2" 70% 70% "$3" ' board ' "$DIR/scripts/cockpit-board" 2>&1 </dev/null >/dev/null
+        "$1" "$2" "${4:-70%}" "${5:-70%}" "$3" ' board ' "$DIR/scripts/cockpit-board" 2>&1 </dev/null \
+        >/dev/null
     echo "rc=$?"
 }
 : > "$KPD/calls"
 kpl="cockpit: tmux opens no popup under 3 cells, and this one would be"
 is "#2627: key-popup names the option of each side under 3 cells, and the window for a fixed size" \
    "$kpl 2 by 35, so raise @cockpit_popup_width
-rc=1|$kpl 2 by 1, so raise @cockpit_popup_width or @cockpit_popup_height
+rc=1|$kpl 2 by 1, so raise @cockpit_popup_width and make the window bigger
 rc=1|$kpl 2 by 35, so make the window bigger
 rc=1|0" "$(kp_small 4 50 wh)|$(kp_small 4 2 wh)|$(kp_small 4 50 -)|$(grep -c '^display-popup' "$KPD/calls")"
+# K11 (#2627): the board's width is a fixed 90%, so on a client 3 columns wide its short width
+# says to make the window bigger, beside the height option when the height is short too.
+: > "$KPD/calls"
+is "#2627: a fixed side under 3 cells says to make the window bigger, beside any option" \
+   "$kpl 2 by 35, so make the window bigger
+rc=1|$kpl 2 by 2, so raise @cockpit_popup_height and make the window bigger
+rc=1|0" "$(kp_small 3 50 h 90% 70%)|$(kp_small 3 3 h 90% 70%)|$(grep -c '^display-popup' "$KPD/calls")"
 # K3: run-shell -b drops the launcher's stderr, so a popup tmux refuses is said on the
 # pressing client's status line, with tmux's words.
 : > "$KPD/calls"
@@ -35160,8 +35173,8 @@ kpb="$DIR/scripts/cockpit-board"
 kpr="$(kp_refuse "$KPA" @1 200 50 90% 70% h t "$kpb")|$(kp_refuse '' "$KPPA" 200 50 90% 70% h t \
 "$kpb")|$(kp_refuse "$KPA" "$KPPA" 90%)|$(kp_refuse "$KPA" "$KPPA" 200 50 90% 70% h t \
 "$DIR/scripts/tm")|$(kp_refuse "$KPA" "$KPPA" x 50 90% 70% h t "$kpb")|$(kp_refuse "$KPA" "$KPPA" \
-200 50 90% 70% w t "$kpb")|$(kp_refuse "$KPA" "$KPPA" 200 50 5%5 70% h t "$kpb")|$(grep -c \
-'^display-popup' "$KPD/calls")"
+200 50 90% 70% w t "$kpb")|$(kp_refuse "$KPA" "$KPPA" 200 50 5%5 70% h t "$kpb")|$(kp_refuse \
+"$KPA" "$KPPA" 200 50 90% 5%5 h t "$kpb")|$(grep -c '^display-popup' "$KPD/calls")"
 is "#2566: key-popup refuses a pane that is no pane id, no client, too few words, another script, or a size it cannot read" \
    "key-popup: @1 is no pane id, so no popup opened
 rc=1|cockpit: key-popup needs the client the key was pressed in, so no popup opened
@@ -35170,6 +35183,7 @@ rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info or cockpi
 rc=1|cockpit: key-popup needs the client's width and height, so no popup opened
 rc=1|cockpit: key-popup takes wh, h or - for the sides the size options set, not w
 rc=1|cockpit: the popup's width is 5%5, not N or N%, so no popup opened
+rc=1|cockpit: the popup's height is 5%5, not N or N%, so no popup opened
 rc=1|0" "$kpr"
 # #2567: with no -c the board knows no client, so its jump moves none, where a bare
 # switch-client moved the last active client before. The board comes back with need_client's
