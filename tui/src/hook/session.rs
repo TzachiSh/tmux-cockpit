@@ -197,9 +197,10 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
         let own = claude.is_some() && crate::data::loaded_claude(&had.mark) == claude.as_deref();
         for o in crate::data::BILL {
-            if !(own && o == crate::data::BILL_MOD) {
-                c.push(unset(o));
+            if own && o == crate::data::BILL_MOD {
+                continue;
             }
+            c.push(unset(o));
         }
         c.push(match claude {
             Some(p) => set("@cockpit_claude_pid", p.clone()),
