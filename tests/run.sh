@@ -17083,10 +17083,10 @@ RGF=$(mktmpd); mkdir -p "$RGF/bin" "$RGF/plain" "$RGF/s"
 ) >/dev/null 2>&1
 cat > "$RGF/bin/git" <<STUB
 #!/usr/bin/env bash
-{ read -r k; IFS= read -r p; read -r n; } < "$RGF/mode" 2>/dev/null
+{ read -r k; IFS= read -r p; read -r n; } < "\$RGF_M" 2>/dev/null
 case " \$* " in *"\$p"*)
     if [ -n "\$p" ]; then
-        c=\$(cat "$RGF/count" 2>/dev/null); c=\$((\${c:-0} + 1)); echo "\$c" > "$RGF/count"
+        c=\$(cat "\$RGF_M.count" 2>/dev/null); c=\$((\${c:-0} + 1)); echo "\$c" > "\$RGF_M.count"
         if [ "\$c" -eq "\$((\${n:-0} + 1))" ]; then
             [ "\$k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
             echo "fatal: stand-in: \$p" >&2; exit 128
@@ -17098,7 +17098,13 @@ STUB
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$RGF/tmux.log")" > "$RGF/bin/tmux"
 printf '#!/bin/sh\nexit 0\n' > "$RGF/bin/revdiff"
 chmod +x "$RGF/bin/git" "$RGF/bin/tmux" "$RGF/bin/revdiff"
-rgf_mode() { printf '%s\n%s\n%s\n' "$1" "$2" "${3:-0}" > "$RGF/mode"; rm -f "$RGF/count"; }
+# Each row's mode file is its own, named in the env its gits inherit: a git a row left running,
+# a process substitution a function returned from early, reads its own row's mode and count,
+# never the next row's, whose one failure it would take.
+rgf_mode() {
+    export RGF_M=$RGF/mode.$BASHPID
+    printf '%s\n%s\n%s\n' "$1" "$2" "${3:-0}" > "$RGF_M"; rm -f "$RGF_M.count"
+}
 rgf() {                       # <128|segv> <pattern> <dir> <code> -> the code's output
     rgf_mode "$1" "$2"
     { PATH="$RGF/bin:$PATH" bash -c '. "$1/git.sh"; . "$1/review-diff.sh"
@@ -17249,7 +17255,7 @@ RGQEOF
     unset -f rgq rgm rgd
     "$TMUX_REAL" -L "$RGQ" kill-server > /dev/null 2>&1
 fi
-unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP
+unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP RGF_M
 rm -rf "$RGF"
 
 echo "== scratch_index: once its EXIT trap runs, no HUP, INT or TERM stops the rm (#1400) =="
