@@ -18,7 +18,11 @@ json_str name
 name=${REPLY//[$'\001'-$'\037']/}
 # check-ref-format vets the branch name; the case adds what is only a path hazard
 # here: a leading dash, a backslash, a space, a . or .. segment.
-git check-ref-format --branch "$name" >/dev/null 2>&1 || { printf 'worktree-create: not a branch name: "%s"\n' "$name" >&2; exit 1; }
+# A git past its bound, or none run for want of timeout, says why and stops the hook (#2572).
+said() { printf 'worktree-create: %s\n' "$REPLY" >&2; exit 1; }
+git check-ref-format --branch "$name" >/dev/null 2>&1; rc=$?
+! git_why "$rc" check-ref-format || said
+[ "$rc" = 0 ] || { printf 'worktree-create: not a branch name: "%s"\n' "$name" >&2; exit 1; }
 case "$name" in
     -*|*/-*|.|./*|*/.|*/./*|..|../*|*/..|*/../*|*\\*|*' '*) printf 'worktree-create: refusing name "%s"\n' "$name" >&2; exit 1 ;;
 esac
@@ -29,13 +33,18 @@ case "$cache" in /*) ;; *) printf 'worktree-create: neither XDG_CACHE_HOME nor H
 dir="$cache/cockpit-wt/$name"
 # One namespace for every repo: an existing directory is reused only if it is this
 # repo's worktree. prune first: a removed tree's stale entry blocks add forever.
-git worktree prune >/dev/null 2>&1
+git worktree prune >/dev/null 2>&1; rc=$?
+! git_why "$rc" worktree prune || said
 if [ -d "$dir" ]; then
-    git worktree list --porcelain 2>/dev/null | grep -qxF "worktree $dir" || {
+    trees=$(git worktree list --porcelain 2>/dev/null); rc=$?
+    ! git_why "$rc" worktree list || said
+    grep -qxF "worktree $dir" <<< "$trees" || {
         printf 'worktree-create: %s exists and is not a worktree of this repo\n' "$dir" >&2; exit 1; }
 else
     mkdir -p -- "${dir%/*}" || exit 1
-    if git show-ref --verify --quiet "refs/heads/$name"; then
+    git show-ref --verify --quiet "refs/heads/$name"; rc=$?
+    ! git_why "$rc" show-ref || said
+    if [ "$rc" = 0 ]; then
         git worktree add -- "$dir" "$name" >&2 || exit 1
     else
         git worktree add -b "$name" -- "$dir" >&2 || exit 1
@@ -43,5 +52,7 @@ else
 fi
 # For worktree-remove, which runs after claude deleted the tree and has no other
 # way to find the repo that holds the branch.
-git rev-parse --path-format=absolute --git-common-dir > "$dir.repo" 2>/dev/null
+# A read past its bound is said, and the tree stays: worktree-remove then finds no repo for it.
+git rev-parse --path-format=absolute --git-common-dir > "$dir.repo" 2>/dev/null; rc=$?
+! git_why "$rc" rev-parse || printf 'worktree-create: %s, so worktree-remove will not find the repo of %s\n' "$REPLY" "$dir" >&2
 printf '%s\n' "$dir"
