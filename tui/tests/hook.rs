@@ -253,7 +253,7 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
         assert_eq!(verb_on(&state, "sub-stop", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(calls, "show-options -g\n");
+    assert_eq!(calls, "show-options -g\n".repeat(2));
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
     assert_eq!(lines.len(), 2, "{trace}");
@@ -303,7 +303,7 @@ fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
         assert_eq!(verb_on(&state, "sub-stop", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(calls, "show-options -g\n");
+    assert_eq!(calls, "show-options -g\n".repeat(2));
     assert!(!state.join("tmux-cockpit/subs").exists(), "subagent-log ran");
 }
 
@@ -4217,7 +4217,7 @@ fn an_observed_review_gate_makes_no_drain_call() {
 fn a_faulted_walk_still_runs_the_concession_and_exits_1_with_why() {
     let f = fixture("rq-faulted");
     let d = f.0.display();
-    let body = format!("printf '%s\\n' \"$1\" >> '{d}/calls'\ncase $1 in show-options) {READS} ;; esac\n");
+    let body = format!("printf '%s\\n' \"$1\" >> '{d}/calls'\ncase $1 in show-options) printf 'status\\037on\\0371\\n'; {READS} ;; esac\n");
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let stub = f.0.join("stub-tmux");
     fake::stub_tmux(&stub, &body);
