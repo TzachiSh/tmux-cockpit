@@ -27497,6 +27497,19 @@ ams_done held
 is "a pane whose account mod the built-in guard holds off restarts, and stderr names the guard (#2331)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: Claude Code's built-in guard keeps the account mod off this pane's model requests;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
+# #2290: the session hook's one read takes @cockpit_claude_pid with each \x1f in it a space, so a
+# value set by hand that holds one leaves the read's other fields where they are: a prompt of the
+# session the pane holds is no new session, and its start folder stays.
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_claude_pid "1$(printf '\037')2" \; \
+    set -p -t "$amsp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+    set -p -t "$amsp" @cockpit_resume_dir "$amsd/keep" >/dev/null 2>&1
+printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"x"}\n' \
+    3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$amsd" |
+    env -u CLAUDE_CONFIG_DIR HOME="$amsh" TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" \
+        "$DIR/scripts/agent-state" session >/dev/null 2>&1
+is "a claude pid holding a unit separator leaves the session hook's read whole, so a prompt of the pane's session keeps its start folder (#2290)" \
+    "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d|$amsd/keep" \
+    "$("$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{@cockpit_session}|#{@cockpit_resume_dir}' 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
 rm -rf "$amsd"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
