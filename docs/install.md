@@ -205,9 +205,9 @@ the first client attaches, so the first client to attach is shown it, and it
 stays until you press a key. A reload shows it in place of "config reloaded".
 The save to restore and the Claude Code hooks hint below wait the same way. A
 load shows one of these hints at most: the binary's first, then the save, then
-the hooks. The plugin's other messages, such as the one about
-`set -g mouse on`, show only to a client attached during the load, as on a
-reload.
+the hooks, the config dir's before the account folders'. The plugin's other
+messages, such as the one about `set -g mouse on`, show only to a client
+attached during the load, as on a reload.
 
 ### tui-fetch's pins and `COCKPIT_TUI_BIN`
 
@@ -326,15 +326,21 @@ server has, its `CLAUDE_CONFIG_DIR` or else `~/.claude`, against
 `examples/claude-hooks.json` as `install.sh --check` does, and its hint
 names what is missing: no cockpit hooks, the events that lack one, a file it
 cannot read, or no `jq`. It shows only when no other load hint does, and not
-at all when that config dir is not there. It does not read the account
-folders, `~/.claude-<name>`, but `install.sh --check` does (#2062): after the
-`hooks` row it gives a `hooks/<name>` row for each account the board lists
-(`cockpit-tui accounts dirs`) whose folder is not that config dir, read the
-same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix. With
-a board `--check` cannot use, one `hooks/accounts` row skips and says why, and a
-list the board cannot give is a `hooks/accounts` fail row in the board's words.
-Add account runs `install.sh --hooks` for a folder it makes. For one you logged
-in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
+at all when that config dir is not there. When that config dir gives no
+hint, the load reads each account folder the same way (#2062), as the board
+lists them (`cockpit-tui accounts dirs`), in its order, leaving out that config
+dir. The hint names the first folder whose hooks are missing, retired or
+unreadable, and its fix runs `install.sh --hooks` with `CLAUDE_CONFIG_DIR` set
+to that folder. When more folders need it, the hint ends with how many, and
+`install.sh --check` names them. A list the board cannot give is the hint, in
+the board's words. The load waits for that list as it waits for
+`layout pinned`, with no time limit. `install.sh --check` reads the same
+folders. After its `hooks` row it gives a `hooks/<name>` row for each, read
+the same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix.
+With a board `--check` cannot use, one `hooks/accounts` row skips and says why,
+and a list the board cannot give is a `hooks/accounts` fail row in the board's
+words. Add account runs `install.sh --hooks` for a folder it makes. For one you
+logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
