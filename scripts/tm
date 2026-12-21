@@ -550,16 +550,12 @@ clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
 }
 
 ceiling() {  # ceiling VAR OPTION WHOLE NAME -- OPTION, tmux's NAME, as N% of WHOLE or N cells
-  # OPTION is one or more digits and at most one trailing %, read as decimal. Any other value
-  # is added to popup()'s refused as "NAME is OPTION", for popup() to say in one line (#2551).
-  local n=${2%\%} c
+  # OPTION is read in cells by lib/fmt.sh's popup_cells, as key-popup reads its size (#2627).
+  # Any other value is added to popup()'s refused as "NAME is OPTION", for popup() to say in one
+  # line (#2551).
+  local c
   [ -n "$2" ] || return 0
-  num "$n" || { refused+="${refused:+ and }$4 is $2"; return 0; }
-  # 10#: a leading 0 would read as octal, so 010 would be 8 and 08 an error (#2551)
-  case $2 in
-    *%) c=$((10#$n * $3 / 100)) ;;
-    *)  c=$((10#$n)) ;;
-  esac
+  popup_cells c "$2" "$3" || { refused+="${refused:+ and }$4 is $2"; return 0; }
   [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
 }
 

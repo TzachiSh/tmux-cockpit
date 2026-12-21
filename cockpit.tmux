@@ -365,8 +365,8 @@ tmux bind-key -n MouseUp1Border select-pane -t=
 # (#1345): run-shell, without -b so the popup waits for it, keeps that folder's name on the
 # pane. Its ## is run-shell's, so display-popup's -T gets the format and expands it on the pane.
 tmux bind-key b run-shell "$(fesc "$Q_BRANCH") --title '#{pane_id}'" '\;' \
-    run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' $(fesc "$(shq "$PW")") \
-$(fesc "$(shq "$PH")") ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+    run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' '#{client_height}' \
+$(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
 # tm --popup opens the popup itself: its height follows the session count,
@@ -388,7 +388,8 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_glyphs on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' \
-$(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") ' info ' $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
+'#{client_width}' '#{client_height}' $(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' info ' \
+$(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
 # Read at load like the key: a strict word, since the binary refuses any other.
@@ -400,7 +401,8 @@ case "$pmode" in
        pmode=auto ;;
 esac
 if [ -n "$pk" ]; then
-    ckey panel "$pk" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' 94% 90% ' panel ' \
+    ckey panel "$pk" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+'#{client_height}' 94% 90% - ' panel ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") COCKPIT_PANEL_MODE=${pmode:-auto}" || pk=""
 fi
 
@@ -419,8 +421,8 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
         ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
     else
-        ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' 90% \
-$(fesc "$(shq "$PH")") ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+        ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+'#{client_height}' 90% $(fesc "$(shq "$PH")") h ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".

@@ -23527,7 +23527,8 @@ case "$bw" in *cockpit-board*) ok "prefix w opens the board, with no binary inst
     *) bad "prefix w opens the board, with no binary installed" \
             "a display-popup running cockpit-board" "$bw" ;;
 esac
-# key-popup's words: CLIENT PANE WIDTH HEIGHT TITLE SCRIPT VAR=VALUE (#2566).
+# key-popup's words: CLIENT PANE CLIENT_WIDTH CLIENT_HEIGHT WIDTH HEIGHT FROM TITLE SCRIPT
+# VAR=VALUE (#2566, #2627).
 case "$bw" in *key-popup*client_name*pane_id*" 90% "*) ok "the board popup is 90% wide, not the pickers' 70%" ;;
     *) bad "the board popup is 90% wide, not the pickers' 70%" "key-popup ... 90%" "$bw" ;;
 esac
@@ -34917,33 +34918,74 @@ loaded_on "$KPS" "#2566: prefix f hands each client's popup its own pane and the
        "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-panel '' "$kpw") \
 $(kp_popups "$KPB" "$KPPB" cockpit-panel '' "$kpw") $(kp_src)"
 }
+# K8 (#2627): a client 3 lines tall presses the board, branch, info and panel keys. By tmux's
+# rule for -w and -h (N% of the client's size, rounded down) each popup is under 3 cells, so
+# key-popup says so on that client and asks for none. The board's, branch's and info's heights
+# come from @cockpit_popup_height, and the panel's 94% by 90% is fixed, so its line names the
+# window. A control client takes its size from refresh-client -C, and gets its old size back.
+kpsz=$("$TMUX_REAL" -L "$KPS" display-message -p -c "$KPA" '#{client_width}x#{client_height}')
+loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for the popup keys" && {
+    : > "$KPD/calls"
+    "$TMUX_REAL" -L "$KPS" refresh-client -C 40x3 -t "$KPA" >/dev/null 2>&1
+    kp_press "$KPA" w; kp_press "$KPA" b; kp_press "$KPA" i; kp_press "$KPA" f
+    until_file "$KPD/calls" "*36 by 2*"
+    until_file "$KPD/calls" "*28 by 2*28 by 2*"
+    until_file "$KPD/calls" "*37 by 2*"
+    kpl="display-message -c $KPA -l cockpit: tmux opens no popup under 3 cells, and this one would be"
+    is "#2627: a client under 3 cells is said on its status line for the popup keys, and no popup is asked for" \
+       "1|2|1|0" "$(grep -cxF -- "$kpl 36 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep \
+-cxF -- "$kpl 28 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep -cxF -- \
+"$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+    "$TMUX_REAL" -L "$KPS" refresh-client -C "$kpsz" -t "$KPA" >/dev/null 2>&1
+}
+# K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
+# only for a short side the key took from it, and the window for a fixed size.
+kp_small() {                  # <client width> <client height> <from> -> what key-popup says, rc
+    env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$KPA" "$KPPA" \
+        "$1" "$2" 70% 70% "$3" ' board ' "$DIR/scripts/cockpit-board" 2>&1 </dev/null >/dev/null
+    echo "rc=$?"
+}
+: > "$KPD/calls"
+kpl="cockpit: tmux opens no popup under 3 cells, and this one would be"
+is "#2627: key-popup names the option of each side under 3 cells, and the window for a fixed size" \
+   "$kpl 2 by 35, so raise @cockpit_popup_width
+rc=1|$kpl 2 by 1, so raise @cockpit_popup_width or @cockpit_popup_height
+rc=1|$kpl 2 by 35, so make the window bigger
+rc=1|0" "$(kp_small 4 50 wh)|$(kp_small 4 2 wh)|$(kp_small 4 50 -)|$(grep -c '^display-popup' "$KPD/calls")"
 # K3: run-shell -b drops the launcher's stderr, so a popup tmux refuses is said on the
 # pressing client's status line, with tmux's words.
 : > "$KPD/calls"
 kperr=$(env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" KP_SAY="no popup for you" \
-    "$DIR/scripts/key-popup" "$KPA" "$KPPA" 90% 70% ' board ' "$DIR/scripts/cockpit-board" \
+    "$DIR/scripts/key-popup" "$KPA" "$KPPA" 200 50 90% 70% h ' board ' "$DIR/scripts/cockpit-board" \
     2>&1 </dev/null >/dev/null; echo "rc=$?")
 is "#2566: key-popup says a popup tmux refuses on the client's status line, with tmux's words" \
    "cockpit: tmux opened no popup: no popup for you rc=1|1" \
    "${kperr//$'\n'/ }|$(grep -cxF -- \
        "display-message -c $KPA -l cockpit: tmux opened no popup: no popup for you" "$KPD/calls")"
 # K4: key-popup checks its words before it asks tmux: a pane that is no pane id (as tmux-jump
-# checks its own), no client, too few words, or a script it does not build words for. Each is
-# refused with exit 1, and no popup is asked for.
+# checks its own), no client, too few words, a script it does not build words for, a client
+# size that is no number, a FROM other than wh, h or -, or a size that is not N or N% (#2627).
+# Each is refused with exit 1, and no popup is asked for.
 kp_refuse() {
     env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$@" \
         2>&1 </dev/null >/dev/null
     echo "rc=$?"
 }
 : > "$KPD/calls"
-kpr="$(kp_refuse "$KPA" @1 90% 70% t "$DIR/scripts/cockpit-board")|$(kp_refuse '' "$KPPA" 90% 70% \
-t "$DIR/scripts/cockpit-board")|$(kp_refuse "$KPA" "$KPPA" 90%)|$(kp_refuse "$KPA" "$KPPA" 90% 70% t \
-"$DIR/scripts/tm")|$(grep -c '^display-popup' "$KPD/calls")"
-is "#2566: key-popup refuses a pane that is no pane id, no client, too few words or another script" \
+kpb="$DIR/scripts/cockpit-board"
+kpr="$(kp_refuse "$KPA" @1 200 50 90% 70% h t "$kpb")|$(kp_refuse '' "$KPPA" 200 50 90% 70% h t \
+"$kpb")|$(kp_refuse "$KPA" "$KPPA" 90%)|$(kp_refuse "$KPA" "$KPPA" 200 50 90% 70% h t \
+"$DIR/scripts/tm")|$(kp_refuse "$KPA" "$KPPA" x 50 90% 70% h t "$kpb")|$(kp_refuse "$KPA" "$KPPA" \
+200 50 90% 70% w t "$kpb")|$(kp_refuse "$KPA" "$KPPA" 200 50 5%5 70% h t "$kpb")|$(grep -c \
+'^display-popup' "$KPD/calls")"
+is "#2566: key-popup refuses a pane that is no pane id, no client, too few words, another script, or a size it cannot read" \
    "key-popup: @1 is no pane id, so no popup opened
 rc=1|cockpit: key-popup needs the client the key was pressed in, so no popup opened
-rc=1|cockpit: key-popup needs a width, a height, a title and a script
+rc=1|cockpit: key-popup needs the client's size, a width, a height, their source, a title and a script
 rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info or cockpit-panel, not $DIR/scripts/tm
+rc=1|cockpit: key-popup needs the client's width and height, so no popup opened
+rc=1|cockpit: key-popup takes wh, h or - for the sides the size options set, not w
+rc=1|cockpit: the popup's width is 5%5, not N or N%, so no popup opened
 rc=1|0" "$kpr"
 # #2567: with no -c the board knows no client, so its jump moves none, where a bare
 # switch-client moved the last active client before. The board comes back with need_client's
@@ -34967,7 +35009,7 @@ is "with no -c the board's jump moves no client, and says so" \
       "$KPD/jargv" 2>/dev/null)"
 "$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
 wait "$KPPIDA" "$KPPIDB" 2>/dev/null
-unset -f kp_open kp_press kp_popups kp_src kp_pins kp_refuse
+unset -f kp_open kp_press kp_popups kp_src kp_pins kp_refuse kp_small
 rm -rf "$KPD"
 fi
 
