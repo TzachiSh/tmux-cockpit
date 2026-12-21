@@ -207,8 +207,9 @@ deliver() {
     # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails refuses as one
     # that cannot tell. It deletes the staged buffers, which are never a queued review, and leaves
     # the pane's buffer and the option as they are: the review may be queued. A pane gone by now
-    # fails nothing here: display-message falls back on a target it cannot find (CMD_FIND_CANFAIL,
-    # tmux 3.8 cmd-display-message.c), and the scan below finds the staged buffers left.
+    # fails nothing here: display-message takes a target it cannot find with no error
+    # (CMD_FIND_CANFAIL, tmux 3.8 cmd-display-message.c) and answers the option empty (lib/pane.sh's
+    # pane_read says what was measured), and the scan below finds the staged buffers left.
     local seen opt failed='' b
     if ! seen=$(tmux list-buffers -F 'b:#{buffer_name}' \; \
         display-message -p -t "$pane" 'o:#{@cockpit_review_queued}' 2>/dev/null); then

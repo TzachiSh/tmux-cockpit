@@ -81,7 +81,11 @@ without answering. Each check reads Anthropic profiles from `tmux-cockpit/anthro
 the state folder, made 0700 when missing and kept empty, so an active profile in
 `~/.config/anthropic` or `ANTHROPIC_CONFIG_DIR` does not count as a folder's login (#2541). When
 that folder cannot be made, is not a private folder or holds anything, every row says
-`login unknown` with that reason, and no check runs.
+`login unknown` with that reason, and no check runs. A folder whose `settings.json`, or Claude
+Code's managed settings, set `apiKeyHelper` is not asked either: claude would answer for the
+helper's key, not the folder's login. Its row says `login unknown`, and the logged reason names
+the file (#2606). So does a settings file that cannot be read or is no JSON, whose reason is
+`cannot tell whether <file> sets apiKeyHelper: <why>`.
 On a narrow client the bars shrink, then go, then the reset times go
 too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
 board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
@@ -102,10 +106,13 @@ profile from your environment, and Anthropic profiles read from the same empty
 claude auth status (up to 30 s; Ctrl-C cancels)` while it waits. If the login did not finish, or you
 press Ctrl-C while the window waits for that answer, the window removes the folder it made and says
 so. When claude gives no answer, as when it crashes, the window says what happened and leaves the
-folder. At the Enter prompt, Ctrl-C closes the window too. A window closed at any point, during the
-login or during these steps, does not cut them short: they run to their end with no window to show
-what they did. That needs `/dev/null`, which the window opens before the login; when it cannot, it
-says so there.
+folder. So it does when the new folder's `settings.json`, or Claude Code's managed settings, set
+`apiKeyHelper`, or one of them cannot be read or is no JSON: the window says `no word on whether
+<dir> is logged in, as <why>, so it is left as it is and no step ran`, `<why>` naming the file, and
+no `auth status` runs, so it does not say it checks the login (#2606). At the Enter prompt, Ctrl-C
+closes the window too. A window closed at any point, during the login or during these steps, does
+not cut them short: they run to their end with no window to show what they did. That needs
+`/dev/null`, which the window opens before the login; when it cannot, it says so there.
 
 Once logged in, the window says so with the login's email,
 `account <N> is logged in as <email>, its folder <dir>`, or says
