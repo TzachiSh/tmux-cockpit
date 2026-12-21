@@ -17192,8 +17192,9 @@ rm -rf "$TDK"
 echo "== review's git reads say a failure instead of answering (#2572) =="
 # Each row runs a review function, or tmux-review --loop, with a stand-in git first on PATH. The
 # call whose words hold the row's pattern fails as a git that cannot read does: exit 128 with a
-# fatal line, or a crash (segv). With a skip count, that many matching calls pass first. Every
-# other call is the real git. The row reads the status, or what the review shows: a failure,
+# fatal line, or a crash (segv). With a skip count, that many matching calls pass first: only the
+# next one fails, and every later one passes, so a row can fail one read and let a second of the
+# same words answer. Every other call is the real git. The row reads the status, or what the review shows: a failure,
 # never an answer. git_root is tmux-review's own, reached only through a pane's --delta or
 # --request: it has no row here. tmux is a stand-in that logs: no row reaches a server.
 RGF=$(mktmpd); mkdir -p "$RGF/bin" "$RGF/plain" "$RGF/s"
@@ -17217,7 +17218,7 @@ cat > "$RGF/bin/git" <<STUB
 case " \$* " in *"\$p"*)
     if [ -n "\$p" ]; then
         c=\$(cat "$RGF/count" 2>/dev/null); c=\$((\${c:-0} + 1)); echo "\$c" > "$RGF/count"
-        if [ "\$c" -gt "\${n:-0}" ]; then
+        if [ "\$c" -eq "\$((\${n:-0} + 1))" ]; then
             [ "\$k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
             echo "fatal: stand-in: \$p" >&2; exit 128
         fi
@@ -17288,6 +17289,10 @@ is "#2572: --loop, a failed HEAD read opens no review (124), the reason in revdi
    "124|could not read the review base in $RGFR" "$(rgf_loop 'rev-parse -q --verify HEAD' 0 '')"
 is "#2572: --loop, a next_base that fails opens no review (124)" \
    "124|could not read the review base in $RGFR" "$(rgf_loop for-each-ref 1 '')"
+# set_base_line's own review_base fails and next_base's, after it, answers: no base read is no
+# review either, not a loop on an empty base.
+is "#2572: --loop, a review_base that fails once opens no review (124)" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop for-each-ref 0 '')"
 is "#2572: --loop, a failed big-file list opens no review (124), the reason in revdiff.err" \
    "124|cockpit: no review: git could not list the big files" "$(rgf_loop ':(literal)' 0 '')"
 rgf_loop 'rev-parse -q --verify HEAD' 1 a >/dev/null
@@ -17300,7 +17305,51 @@ is "#2572: approve, a failed branch read writes no ref" "rc=1|" \
    "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
 is "#2572: approve, a big_list that fails writes no ref" "rc=1|" \
    "$(rgf 128 'ls-files -o -m' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
-unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR
+# git_root, tmux-review's own, through --request on a pane of a private server: its
+# rev-parse --show-toplevel fails in a repo, where the pane's folder is no root to review. The
+# stand-in tmux records the popup's command and answers session_attached; the board's own git,
+# whose parent is cockpit-tui, is the real one.
+if need_tmux "#2572: git_root under --request"; then :; else
+    RGQ="cockpit-rgq-$$"; SOCKS="$SOCKS $RGQ"; mkdir -p "$RGF/q" "$RGF/repo/sub"
+    "$TMUX_REAL" -L "$RGQ" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$RGFR/sub" \
+        'exec sleep 3600' > /dev/null 2>&1
+    RGQP=$("$TMUX_REAL" -L "$RGQ" list-panes -t t: -F '#{pane_id}' 2>/dev/null)
+    cat > "$RGF/q/tmux" <<RGQEOF
+#!/bin/sh
+case "\$1" in
+    display-popup) : > "$RGF/q/popup"; exit 0 ;;
+    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac ;;
+esac
+exec "$TMUX_REAL" -L "$RGQ" "\$@"
+RGQEOF
+    cat > "$RGF/q/git" <<RGQEOF
+#!/bin/sh
+read -r rq_k < "$RGF/q/mode"
+read -r rq_pc < /proc/\$PPID/comm
+case "\$rq_pc \$* " in
+    "cockpit-tui "*) ;;
+    *" --show-toplevel "*)
+        [ "\$rq_k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
+        echo "fatal: stand-in" >&2; exit 128 ;;
+esac
+exec $(command -v git) "\$@"
+RGQEOF
+    chmod +x "$RGF/q/tmux" "$RGF/q/git"
+    rgq() {                   # <128|segv> -> status|lines saying the repo unread|popup or none
+        printf '%s\n' "$1" > "$RGF/q/mode"; rm -f "$RGF/q/popup"
+        PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q" "$DIR/scripts/tmux-review" --request "$RGQP" \
+            > /dev/null 2> "$RGF/q/err"
+        printf '%s|%s|%s' "$?" "$(grep -c '^tmux-review: git could not read the repo at ' "$RGF/q/err")" \
+            "$([ -e "$RGF/q/popup" ] && echo popup || echo none)"
+    }
+    is "#2572: --request, a git_root read that fails in a repo reviews nothing and says so" \
+       "1|1|none" "$(rgq 128)"
+    is "#2572: --request, a git_root read that crashes reviews nothing and says so" \
+       "1|1|none" "$(rgq segv)"
+    unset -f rgq
+    "$TMUX_REAL" -L "$RGQ" kill-server > /dev/null 2>&1
+fi
+unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP
 rm -rf "$RGF"
 
 echo "== scratch_index: once its EXIT trap runs, no HUP, INT or TERM stops the rm (#1400) =="
