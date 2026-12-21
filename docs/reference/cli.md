@@ -148,8 +148,9 @@ in the middle of a write can leave `index.lock` or a half-written index.
 
 The script before the picker, `tmux-branch`, and the worktree hooks run git through
 `scripts/lib/git.sh`, which waits 10 s for each git and its filter-config read, and 300 s
-for the hooks' `worktree add` and `worktree remove` (#2572). A git past that is killed with
-its process group. `tmux-branch` then fails with `cockpit: git rev-parse timed out after
+for the hooks' `worktree add` and `worktree remove` (#2572). A git past that is killed: a
+read alone, since it starts no other process and so a signal to the script's group still
+reaches it, and `worktree add` and `worktree remove` with the git processes they start. `tmux-branch` then fails with `cockpit: git rev-parse timed out after
 10 s in <dir>`, or names the filter-driver read, and a hook prints the same words on stderr,
 `git worktree add timed out after 300 s` say. `worktree-create` then fails, except for its last read, after the tree is made, which
 it only reports, and

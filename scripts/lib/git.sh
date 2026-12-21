@@ -9,15 +9,23 @@
 
 # Every git git() runs, the filter-driver read before it too, stops at a bound: GIT_BOUND
 # seconds, and GIT_BOUND_WORKTREE for the worktree hooks' add and remove, which check a tree
-# out or delete one. timeout(1) signals git's whole process group, so nothing it started stays.
-# Past the bound git() says so on stderr and returns 124. With no timeout on PATH it runs no
-# git, says BOUND_MISS and returns 125 (#2572).
+# out or delete one. Past the bound git() says so on stderr and returns 124. With no timeout on
+# PATH it runs no git, says BOUND_MISS and returns 125 (#2572).
 GIT_BOUND=10
 GIT_BOUND_WORKTREE=300
-git_bound() {                  # <subcommand> [<its first argument>]: REPLY, git()'s bound in s
+# git_bound decides both how long and how: GIT_HOW, bound's arguments for that git. timeout(1)
+# without --foreground puts git in a process group of its own and kills that group at the
+# bound, but then a signal to the caller's group (a closed popup's HUP) no longer reaches git,
+# and the caller's trap waits out the bound. With --foreground git stays in the caller's group,
+# and "children of COMMAND will not be timed out" (timeout(1)). So every git that starts no
+# child runs with --foreground, and worktree add and remove, which do, keep the group kill.
+# GIT_TRACE=1 with git.sh's flags, git 2.53: worktree add starts 4 gits (git branch, git reset
+# --hard ...), worktree remove 2, and list, prune, show-ref, check-ref-format, rev-parse,
+# add -N, diff, ls-files, write-tree, config and branch -d none.
+git_bound() {                  # <subcommand> [<its first argument>]: GIT_HOW
     case "$1 ${2-}" in
-        "worktree add"|"worktree remove") REPLY=$GIT_BOUND_WORKTREE ;;
-        *) REPLY=$GIT_BOUND ;;
+        "worktree add"|"worktree remove") GIT_HOW=("$GIT_BOUND_WORKTREE") ;;
+        *) GIT_HOW=(--foreground "$GIT_BOUND") ;;
     esac
 }
 git_why() {                    # <rc> <subcommand> [<its first argument>]: REPLY, why a git() call
@@ -26,7 +34,7 @@ git_why() {                    # <rc> <subcommand> [<its first argument>]: REPLY
         124)
             case $2 in worktree) what="$2 ${3-}" ;; esac
             git_bound "${@:2}"
-            REPLY="git $what timed out after $REPLY s" ;;
+            REPLY="git $what timed out after ${GIT_HOW[${#GIT_HOW[@]}-1]} s" ;;
         125) REPLY=$BOUND_MISS ;;
         *) return 1 ;;
     esac
@@ -48,9 +56,9 @@ git() {
         esac
         i=$((i + 1))
     done
-    local drv=() sub=${!i-} j=$((i + 1)) arg secs rc
+    local drv=() sub=${!i-} j=$((i + 1)) arg how rc
     arg=${!j-}
-    git_bound "$sub" "$arg"; secs=$REPLY
+    git_bound "$sub" "$arg"; how=("${GIT_HOW[@]}")
     case ${!i-} in
         # These never read the worktree, so they cannot reach a filter. `worktree add`
         # checks out and so runs the repo's filters: accepted, since only claude's own hook calls it
@@ -84,7 +92,8 @@ git() {
                         case $seen in *"$nl$n$nl"*) continue ;; esac
                         seen+=$n$nl
                         _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
-                    done < <(GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "$GIT_BOUND" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
+                    done < <(git_bound config
+                             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "${GIT_HOW[@]}" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
                                  config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null
                                  printf 'rc=%d\0' "$?")
                 fi
@@ -113,8 +122,8 @@ git() {
     case ${!i-} in
         # A lazy fetch runs the remote the repo names. GIT_ALLOW_PROTOCOL= refuses every transport,
         # a remote helper too, on git < 2.44. Only the worktree hook's add may fetch.
-        worktree) bound "$secs" git "${GIT_SAFE[@]}" ${drv[@]+"${drv[@]}"} "$@" ;;
-        *) GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "$secs" git "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" ${drv[@]+"${drv[@]}"} "$@" ;;
+        worktree) bound "${how[@]}" git "${GIT_SAFE[@]}" ${drv[@]+"${drv[@]}"} "$@" ;;
+        *) GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "${how[@]}" git "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" ${drv[@]+"${drv[@]}"} "$@" ;;
     esac
     rc=$?
     git_why "$rc" "$sub" "$arg" && echo "git.sh: $REPLY" >&2
