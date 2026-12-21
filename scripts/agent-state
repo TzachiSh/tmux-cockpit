@@ -243,9 +243,17 @@ account-auto|account-auto-all)
 # account-mod <pane> loaded|held|on <account>|refused <account> <why>: what the cockpit-events mod's
 # account module (mods/cockpit-events/hooks/account.js, #1817) saw, on that pane alone. loaded and
 # held are @cockpit_bill_mod: the mod got the engine's requests, or Claude Code's built-in guard
-# keeps them from it (#2331). held also unsets the pane's bill, its file and what the mod said, as
-# no request goes out on that bill. on and refused are @cockpit_bill_said: a request went out on
-# the account's token, or the mod refused that token and why.
+# keeps them from it (#2331). loaded names the claude it was written for (#2290): it copies the
+# pane's @cockpit_claude_pid, "<pid>:<start>", which the session hook writes at SessionStart, as
+# "loaded <pid>:<start>", and accounts switch takes the mod's way only while the pane runs that
+# claude. A pane with no such value, or one of another shape, gets no loaded mark: it exits 1 and
+# says so, and the switch restarts the pane, whose mark names no claude. A tmux read of the value
+# that fails, or whose answer is not that pane's, as a read of a pane that is gone answers every
+# field empty and exits 0 (tmux 3.8), writes no mark either: tmux's error when it gave one, then a
+# line that says the read failed, and exit 2 (lib/pane.sh's pane_read). held also unsets the pane's
+# bill, its file and what the mod said, as no request goes out on that bill. on and refused are
+# @cockpit_bill_said: a request went out on the account's token, or the mod refused that token and
+# why.
 # A word it does not know, a pane that is no pane id, an account name with a character accounts
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
 account-mod)
@@ -264,6 +272,22 @@ account-mod)
     if [ -z "$pane" ] || [ -z "$am_opt" ] || { [ $# -gt 3 ] && [ -z "$am_acct" ]; }; then
         printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>\n' >&2
         exit 1
+    fi
+    if [ "$am_val" = loaded ]; then
+        if ! am_cl=$(pane_read "$pane" '#{@cockpit_claude_pid}'); then
+            printf "agent-state account-mod: tmux did not read %s's @cockpit_claude_pid, so loaded was not written\n" "$pane" >&2
+            exit 2
+        fi
+        case $am_cl in
+            *[!0-9:]* | *:*:*) am_cl= ;;
+            [0-9]*:[0-9]*) ;;
+            *) am_cl= ;;
+        esac
+        if [ -z "$am_cl" ]; then
+            printf 'agent-state account-mod: %s has no @cockpit_claude_pid, so loaded was not written\n' "$pane" >&2
+            exit 1
+        fi
+        am_val="loaded $am_cl"
     fi
     if [ "$am_val" = held ]; then
         tmux set-option -p -t "$pane" "$am_opt" held \; \

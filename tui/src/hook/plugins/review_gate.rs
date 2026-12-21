@@ -363,6 +363,7 @@ mod tests {
                 config: None,
                 said: Some(said),
                 tmux_review: Some(tool.as_path()),
+                claude_pid: None,
             };
             ReviewGate.on(&ev, &cx).expect("no fault")
         };

@@ -116,7 +116,9 @@ A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tm
 call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
 line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call
 (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
-unbind unsets `@cockpit_job` last. These stay as they are:
+unbind unsets `@cockpit_job` last. A `show-options -q` of a cut name prints nothing, as for an
+unset option, so cockpit-tui reads the global options it needs with one `show-options -g` that
+names none, and checks the end of every line (#2608). These stay as they are:
 - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
   `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
   event. The rest of the list still runs.

@@ -266,6 +266,7 @@ mod tests {
             config: None,
             said: pane.map(|_| "%1\n"),
             tmux_review: None,
+            claude_pid: None,
         }
     }
 
@@ -595,8 +596,9 @@ mod tests {
         assert_eq!(program(Some(&*RawValue::from_string("7".into()).expect("a JSON number"))), None);
     }
 
-    /// #2112, #2336: a pane that is gone answers its read with no id, or another pane's, and then
-    /// the plugin plans nothing, with no fault, for each of its events. No answer plans nothing too.
+    /// #2112, #2336: a pane that is gone answers its read with no id, and then the plugin plans
+    /// nothing, with no fault, for each of its events. An answer with another pane's id, or no
+    /// answer, plans nothing too.
     #[test]
     fn a_gone_pane_plans_nothing() {
         let evs = [
