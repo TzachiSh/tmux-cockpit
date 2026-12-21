@@ -232,6 +232,50 @@ pub(crate) fn no_repo(code: Option<i32>, err: &str) -> bool {
     code == Some(128) && err.lines().any(|l| l.starts_with(NOT_A_REPO))
 }
 
+/// Whether `dir` or a folder above it holds a `.git`, a file, a folder or a symlink even when it
+/// dangles, up to the first ceiling of GIT_CEILING_DIRECTORIES (#2572). A port, step for step, of
+/// scripts/lib/review-diff.sh's `git_entry_above`, so the info screen reads git's 128 as
+/// tmux-review does: no exit code or output of git's tells "no repo" from "a repo git refused or
+/// cannot read", and a `.git` on the walk says the second. Both sides are physical paths, as
+/// git's are. A `dir` that does not resolve to a folder is `true`, as the shell's failed
+/// `cd -P` is. A ceiling entry is resolved, and dropped when it is not absolute or does not
+/// resolve; after an empty entry the later ones are taken as written, as git(1) says. The walk
+/// never goes up into a ceiling. Each gap errs toward `true`, a repo git cannot read, as the
+/// shell's does: [`no_repo`]'s words are the branch popup's rule, not this one.
+pub(crate) fn git_entry_above(dir: &str) -> bool {
+    let mut d = match std::fs::canonicalize(dir) {
+        Ok(d) if d.is_dir() => d,
+        _ => return true,
+    };
+    let var = std::env::var_os("GIT_CEILING_DIRECTORIES").unwrap_or_default();
+    let (mut lit, mut ceil) = (false, Vec::new());
+    for raw in var.as_bytes().split(|b| *b == b':') {
+        let p = Path::new(OsStr::from_bytes(raw));
+        if raw.is_empty() {
+            lit = true;
+        } else if p.is_absolute() {
+            ceil.extend(if lit { Ok(p.to_path_buf()) } else { std::fs::canonicalize(p) });
+        }
+    }
+    // one trailing `/` off each side, as the shell's `${c%/}`: `/` itself is then empty
+    let bare = |p: &Path| {
+        let b = p.as_os_str().as_bytes();
+        b.strip_suffix(b"/").unwrap_or(b).to_vec()
+    };
+    loop {
+        if d.join(".git").symlink_metadata().is_ok() {
+            return true;
+        }
+        let Some(up) = d.parent() else {
+            return false;
+        };
+        if ceil.iter().any(|c| bare(c.as_path()) == bare(up)) {
+            return false;
+        }
+        d = up.to_path_buf();
+    }
+}
+
 /// A failed [`Said`] git in one line: git's first line, or its exit code when that line is
 /// empty, or the words of a git that did not exit by itself (#1575, #2582).
 pub(crate) fn said_why(code: Option<i32>, err: &str) -> String {
