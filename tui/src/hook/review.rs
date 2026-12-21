@@ -58,6 +58,12 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// The concession's file in `review/` for the pane keyed `key` ([`key`]): written by `--concede`
+/// ([`concede`]) and read by the review-gate plugin's arm, which ends that pane's next turn on it.
+pub fn concede_name(key: &str) -> String {
+    format!("concede-{key}")
+}
+
 /// The concession's write, checked in review-gate's order: the pane by cockpit-msg's rule
 /// ([`crate::msg::in_pane`]), then the line, then the state folder by the one XDG rule
 /// ([`crate::msg::state_root`]). `review/` is held to the store's private-folder rule
@@ -72,7 +78,7 @@ fn concede(args: &[String], tmux: Option<&str>, pane: Option<&str>, state: Optio
     };
     let dir = crate::msg::state_root(state, home)?.join(Dir::Review.name());
     crate::store::own_leaf(&dir, crate::store::euid())?;
-    let name = format!("concede-{}", key(tmux.unwrap_or_default(), &pane));
+    let name = concede_name(&key(tmux.unwrap_or_default(), &pane));
     let text: String = line.chars().take(MOST).collect();
     let tmp = dir.join(format!(".{name}.{}", std::process::id()));
     crate::store::replace_file(&dir, &tmp, &dir.join(&name), text.as_bytes())

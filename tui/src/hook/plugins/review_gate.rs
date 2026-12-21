@@ -141,7 +141,7 @@ impl Files {
     }
 
     fn concede(&self) -> String {
-        format!("concede-{}", self.key)
+        review::concede_name(&self.key)
     }
 
     fn count(&self) -> String {
