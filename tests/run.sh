@@ -744,6 +744,47 @@ until_out() {                 # <pattern> <cmd...>
     done
     return 1
 }
+# Real tmux clients for a block's own server (#2627). rc_host <inner> <outer> <WxH> <session>...
+# attaches one real client to each <session> of the caller's server <inner>: client N runs in
+# window N of session rc on <outer>, a private server started here (-f /dev/null) and added to
+# SOCKS, so send-keys -t rc:N and capture-pane -t rc:N on <outer> reach client N, and its tty is
+# that window, <WxH> to start. Each runs with TMUX and TMUX_PANE unset and this run's TMUX_TMPDIR,
+# every word through tq (a TMUX_REAL with a blank split, #992). Each attaches after the one before
+# it, so they come in <session> order and the last is the most recent. Sets RC_CLIENTS, the client
+# names in that order: an array, not stdout, as a $(...) would lose the SOCKS entry. 1 when a
+# client never attaches. The caller kills <outer> and <inner> at its end.
+rc_host() {
+    local in=$1 out=$2 sz=$3 n=0 s cmd new
+    shift 3
+    SOCKS="$SOCKS $out"
+    RC_CLIENTS=()
+    for s in "$@"; do
+        cmd="exec env -u TMUX -u TMUX_PANE TMUX_TMPDIR=$(tq "${TMUX_TMPDIR:-}") TERM=xterm-256color"
+        cmd+=" $(tq "$TMUX_REAL") -L $(tq "$in") attach -t $(tq "$s")"
+        if [ "$n" -eq 0 ]; then
+            "$TMUX_REAL" -L "$out" -f /dev/null new-session -d -s rc -x "${sz%x*}" -y "${sz#*x}" "$cmd" \; \
+                set -g default-size "$sz" >/dev/null 2>&1
+        else
+            "$TMUX_REAL" -L "$out" new-window -d -t "rc:$n" "$cmd" >/dev/null 2>&1
+        fi
+        n=$((n + 1))
+        until_out "$n" rc_count "$in" || return 1
+        new=$("$TMUX_REAL" -L "$in" list-clients -F '#{client_name}' 2>/dev/null |
+            grep -vxF -f <(printf '%s\n' "${RC_CLIENTS[@]}" ''))
+        RC_CLIENTS+=("$new")
+    done
+}
+rc_count() { "$TMUX_REAL" -L "$1" list-clients 2>/dev/null | grep -c .; }   # <server>
+# rc_keys <outer> <N> <key>...: keys typed on rc_host's client N, a press on it, which also makes
+# it the most recent client
+rc_keys() { local out=$1 n=$2; shift 2; "$TMUX_REAL" -L "$out" send-keys -t "rc:$n" "$@" >/dev/null 2>&1; }
+# rc_size <inner> <outer> <N> <WxH>: resizes rc_host's client N, then waits until <inner> reads
+# that size for it. 1 when it never does.
+rc_size() {
+    "$TMUX_REAL" -L "$2" resize-window -t "rc:$3" -x "${4%x*}" -y "${4#*x}" >/dev/null 2>&1
+    until_out "$4" "$TMUX_REAL" -L "$1" display-message -p -c "${RC_CLIENTS[$3]}" \
+        '#{client_width}x#{client_height}'
+}
 # A pid outlives its process (AGENTS.md, "Never signal a pid the hook has not verified"). bash
 # reaps a background child the moment it exits, with no `wait`, and the kernel can then hand the
 # number on: neither kill -0 nor `jobs -p`, which still lists the reaped job, says the pid is
@@ -1440,7 +1481,7 @@ echo "== prefix i, f and w open on the pane they were pressed in (#494) =="
 # opens on the pane it was pressed in, whatever key ran before it. A stub cockpit-tui logs
 # each call.
 if need_tmux "popup source pane"; then :; else
-SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
+SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
 # the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
 # and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
@@ -1465,16 +1506,14 @@ COCKPIT_TUI_BIN="$SPD/cockpit-tui" XDG_STATE_HOME="$SPD/state" \
 "$TMUX_REAL" -L "$SP" new-window -t t: -c "$SPD" 'exec sleep 300' >/dev/null 2>&1
 sp0=$("$TMUX_REAL" -L "$SP" display-message -p -t t:0 '#{pane_id}')
 sp1=$("$TMUX_REAL" -L "$SP" display-message -p -t t:1 '#{pane_id}')
-"$TMUX_REAL" -L "$SPO" -f /dev/null new-session -d -s o -x 120 -y 32 -c "$SPD" \
-    "TERM=xterm-256color exec $TMUX_REAL -L $SP attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$SP" list-clients -F '#{client_name}'
+rc_host "$SP" "$SPO" 120x32 t
 # <window> <key> <log line it must add>: press it there, wait for the popup to close
 spkey() {
     "$TMUX_REAL" -L "$SP" select-window -t "t:$1" >/dev/null 2>&1
-    "$TMUX_REAL" -L "$SPO" send-keys -t o C-b "$2"
+    rc_keys "$SPO" 0 C-b "$2"
     until_file "$SPD/log" "*$3"
     until_out 'closed' sh \
-        -c "\"$TMUX_REAL\" -L $SPO capture-pane -p -t o | grep -q -e ' info ' -e ' panel ' || echo closed"
+        -c "\"$TMUX_REAL\" -L $SPO capture-pane -p -t rc:0 | grep -q -e ' info ' -e ' panel ' || echo closed"
 }
 spkey 0 i "info $sp0"
 spkey 1 f "panel $sp1"
@@ -23494,10 +23533,12 @@ chmod +x "$BD/p/scripts/tui-fetch"
 # This one records every argv AND forwards, so one load proves both the refusal
 # message and the missing binding. The -L is forced: with $TMUX unset a bare
 # forward would land on the user's own server.
-bshim() {                     # <dir> <socket> <version-to-report|"">
+bshim() {                     # <dir> <socket> <version-to-report|""> [nopop]
     mkdir -p "$1"
     { printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$BD/argv")"
       [ -z "$3" ] || printf '[ "$1" = -V ] && { echo "tmux %s"; exit 0; }\n' "$3"
+      # nopop: display-popup is only logged, so a real client's popup runs no board (#2627)
+      [ -z "${4:-}" ] || printf '[ "$1" = display-popup ] && exit 0\n'
       printf 'exec %s -L %s "$@"\n' "$TMUX_REAL" "$2"
     } > "$1/tmux"
     chmod +x "$1/tmux"
@@ -23645,20 +23686,18 @@ loaded_on "$B2" "and the agents menu drops its row with it" &&
     esac
 "$TMUX_REAL" -L "$B2" kill-server >/dev/null 2>&1
 
-B3="cockpit-bw3-$$"; SOCKS="$SOCKS $B3"; bshim "$BD/s3" "$B3" ""
+B3="cockpit-bw3-$$"; SOCKS="$SOCKS $B3"; bshim "$BD/s3" "$B3" "" nopop
 PATH="$BD/s3:$PATH" "$TMUX_REAL" -L "$B3" -f /dev/null new-session -d -s t \
     'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" set -g @cockpit_popup_height 44% >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" set -g @cockpit_tui_fetch on >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" run-shell "$(tq "$BD/p/cockpit.tmux")" >/dev/null 2>&1; bloaded "$B3"
-# The height reaches the popup: a control client presses w, whose key runs key-popup (#2566), and
-# the shim logs key-popup's display-popup. A control client gets no popup, so nothing opens.
-mkfifo "$BD/b3c"
-"$TMUX_REAL" -L "$B3" -C attach -t t <> "$BD/b3c" >/dev/null 2>&1 &
-B3CP=$!
-until_out '?*' "$TMUX_REAL" -L "$B3" list-clients -F '#{client_name}'
-b3c=$("$TMUX_REAL" -L "$B3" list-clients -F '#{client_name}' 2>/dev/null)
-"$TMUX_REAL" -L "$B3" switch-client -c "$b3c" -T prefix \; send-keys -K -c "$b3c" w >/dev/null 2>&1
+# The height reaches the popup: a real client presses w, whose key runs key-popup (#2566), and
+# the shim logs key-popup's display-popup and opens nothing (#2627).
+B3O="cockpit-bw3o-$$"
+rc_host "$B3" "$B3O" 80x24 t
+b3c=${RC_CLIENTS[0]}
+rc_keys "$B3O" 0 C-b w
 until_file "$BD/argv" "*display-popup -c $b3c *"
 case "$(grep -F -- "display-popup -c $b3c " "$BD/argv")" in
     *" -w 90% -h 44% "*) ok "a set @cockpit_popup_height reaches the board too" ;;
@@ -23675,8 +23714,8 @@ case "$(grep 'run-shell -b' "$BD/argv" 2>/dev/null)" in
             "run-shell -b .../tui-fetch" \
          "$(grep run-shell "$BD/argv" 2>/dev/null)" ;;
 esac
+"$TMUX_REAL" -L "$B3O" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$B3" kill-server >/dev/null 2>&1
-wait "$B3CP" 2>/dev/null
 
 B6="cockpit-bw6-$$"; SOCKS="$SOCKS $B6"; bshim "$BD/s6" "$B6" ""
 PATH="$BD/s6:$PATH" "$TMUX_REAL" -L "$B6" -f /dev/null new-session -d -s t \
@@ -34005,6 +34044,11 @@ tpsaid() {
 tpw="cockpit: tm --popup needs the client's width and height"
 is "#2552: a client width that is no number is said on the client's status line too" \
     "$tpw|-c /dev/pts/9 -l $tpw" "$(tpsaid '7|3||||' -- /dev/pts/9 '$3' x 50 %7)"
+# #2627: a control-mode client has no #{client_height} (tmux 3.8 format.c:1616-1621), so its
+# press of prefix s hands tm an empty height, and the line names that case.
+tpw="cockpit: tm --popup has no client height: a control-mode client gets no popup"
+is "#2627: tm --popup with no client height says a control-mode client gets no popup" \
+    "$tpw|-c /dev/pts/9 -l $tpw" "$(tpsaid '7|3||||' -- /dev/pts/9 '$3' 200 '' %7)"
 tpw="cockpit: tm --popup takes --needs, --layouts or --accounts, not '--bogus'"
 is "#2552: a mode tm --popup does not know is said on the client's status line too" \
     "$tpw|-c /dev/pts/9 -l $tpw" "$(tpsaid '7|3||||' -- /dev/pts/9 '$3' 200 50 %7 --bogus)"
@@ -34823,14 +34867,14 @@ echo "== key-popup (#2566): each press hands its own client and pane to its popu
 # The board, review, branch, info and panel keys run scripts/key-popup by run-shell -b, which
 # expands #{client_name} and #{pane_id} at the press. The launcher opens the popup on that client
 # and pane, and hands the popup's script the pane, and the client to the board and the branch
-# picker, as words. Two control clients, A on session a and B on session b, each press the key
-# as its own (send-keys -K -c, tmux 3.8 cmd-send-keys.c:75-92). A shim first on the server's
-# PATH logs every tmux call, then runs the real one: a control client gets no popup
-# (cmd-display-menu.c:594), so the rows read the display-popup argv the shim logged.
+# picker, as words. Two real clients from rc_host, A on session a and B on session b, each press
+# the key as typed on its own terminal. A shim first on the server's PATH logs every tmux call
+# and runs the real one, except display-popup, which it only logs: the rows read the argv it
+# logged, and no board, picker or panel runs (#2627).
 if need_tmux "key-popup"; then :; else
 KPS="cockpit-kp2566-$$"; SOCKS="$SOCKS $KPS"; KPD=$(mktmpd); mkdir "$KPD/bin"
 { printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$KPD/calls")"
-  printf 'case "$1" in display-popup) [ -z "${KP_SAY:-}" ] || { echo "$KP_SAY" >&2; exit 1; } ;; esac\n'
+  printf 'case "$1" in display-popup) [ -z "${KP_SAY:-}" ] || { echo "$KP_SAY" >&2; exit 1; }; exit 0 ;; esac\n'
   printf 'exec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$KPS"
 } > "$KPD/bin/tmux"
 chmod +x "$KPD/bin/tmux"
@@ -34839,19 +34883,12 @@ PATH="$KPD/bin:$PATH" "$TMUX_REAL" -L "$KPS" -f /dev/null new-session -d -s a -c
 "$TMUX_REAL" -L "$KPS" new-session -d -s b -c "$KPD" 'exec sleep 300' >/dev/null 2>&1
 KPPA=$("$TMUX_REAL" -L "$KPS" list-panes -t a -F '#{pane_id}')
 KPPB=$("$TMUX_REAL" -L "$KPS" list-panes -t b -F '#{pane_id}')
-kp_open() {                   # <fifo> <session>
-    mkfifo "$KPD/$1" && "$TMUX_REAL" -L "$KPS" -C attach -t "$2" <> "$KPD/$1" >/dev/null 2>&1 &
-}
-kp_open A a; KPPIDA=$!
-until_out '?*' "$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}'
-KPA=$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}')
-kp_open B b; KPPIDB=$!
-until_out "*"$'\n'"*" "$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}'
-KPB=$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}' | grep -vxF "$KPA")
+KPO="cockpit-kpo-$$"
+rc_host "$KPS" "$KPO" 80x24 a b
+KPA=${RC_CLIENTS[0]} KPB=${RC_CLIENTS[1]}
 "$TMUX_REAL" -L "$KPS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-kp_press() {                  # <client> <key>: the client's own press of prefix then the key
-    "$TMUX_REAL" -L "$KPS" switch-client -c "$1" -T prefix \; send-keys -K -c "$1" "$2" \
-        >/dev/null 2>&1
+kp_press() {                  # <client> <key>: prefix then the key, typed on that client
+    if [ "$1" = "$KPA" ]; then rc_keys "$KPO" 0 C-b "$2"; else rc_keys "$KPO" 1 C-b "$2"; fi
 }
 # <client> <pane> <script> <client flag> -> how many display-popups the shim logged for that
 # client on that pane, running that script with -p <pane> and the client. An empty flag is a
@@ -34922,11 +34959,10 @@ $(kp_popups "$KPB" "$KPPB" cockpit-panel '' "$kpw") $(kp_src)"
 # rule for -w and -h (N% of the client's size, rounded down) each popup is under 3 cells, so
 # key-popup says so on that client and asks for none. The board's, branch's and info's heights
 # come from @cockpit_popup_height, and the panel's 94% by 90% is fixed, so its line names the
-# window. A control client takes its size from refresh-client -C, and gets its old size back.
-kpsz=$("$TMUX_REAL" -L "$KPS" display-message -p -c "$KPA" '#{client_width}x#{client_height}')
+# window. A gets its old size back after.
 loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for the popup keys" && {
     : > "$KPD/calls"
-    "$TMUX_REAL" -L "$KPS" refresh-client -C 40x3 -t "$KPA" >/dev/null 2>&1
+    rc_size "$KPS" "$KPO" 0 40x3
     kp_press "$KPA" w; kp_press "$KPA" b; kp_press "$KPA" i; kp_press "$KPA" f
     until_file "$KPD/calls" "*36 by 2*"
     until_file "$KPD/calls" "*28 by 2*28 by 2*"
@@ -34936,7 +34972,7 @@ loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for t
        "1|2|1|0" "$(grep -cxF -- "$kpl 36 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep \
 -cxF -- "$kpl 28 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep -cxF -- \
 "$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
-    "$TMUX_REAL" -L "$KPS" refresh-client -C "$kpsz" -t "$KPA" >/dev/null 2>&1
+    rc_size "$KPS" "$KPO" 0 80x24
 }
 # K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
 # only for a short side the key took from it, and the window for a fixed size.
@@ -35007,9 +35043,24 @@ is "with no -c the board's jump moves no client, and says so" \
    "$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name} #{client_session}' 2>/dev/null \
       | awk -v a="$KPA" '{ print ($1 == a ? "A" : "B") "=" $2 }' | sort | tr '\n' ' ')|$(sed -n 3p \
       "$KPD/jargv" 2>/dev/null)"
+# K10 (#2627): a control-mode client has no client height (tmux 3.8 format.c:1616-1621), so its
+# press of a popup key is refused with a line that names the case, and no popup is asked for.
+mkfifo "$KPD/c"
+"$TMUX_REAL" -L "$KPS" -C attach -t a <> "$KPD/c" >/dev/null 2>&1 &
+KPPIDC=$!
+until_out 3 rc_count "$KPS"
+KPC=$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}' 2>/dev/null | grep -vxF -e "$KPA" -e "$KPB")
+: > "$KPD/calls"
+"$TMUX_REAL" -L "$KPS" switch-client -c "$KPC" -T prefix \; send-keys -K -c "$KPC" w >/dev/null 2>&1
+kpl="display-message -c $KPC -l cockpit: key-popup has no client height: a control-mode client"
+kpl+=" gets no popup, so no popup opened"
+until_file "$KPD/calls" "*$kpl*"
+is "#2627: a control-mode client's press says it gets no popup" "1|0" \
+   "$(grep -cxF -- "$kpl" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+"$TMUX_REAL" -L "$KPO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
-wait "$KPPIDA" "$KPPIDB" 2>/dev/null
-unset -f kp_open kp_press kp_popups kp_src kp_pins kp_refuse kp_small
+wait "$KPPIDC" 2>/dev/null
+unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_small
 rm -rf "$KPD"
 fi
 

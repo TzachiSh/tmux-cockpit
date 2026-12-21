@@ -481,7 +481,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
   local n nneed touch pw ph t=0 rows w h hmax said refused='' why='' pre=''
   SAY_TO=$client
-  num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
+  popup_client_size "$cw" "$ch" || die "cockpit: tm --popup $REPLY"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
   [ -z "$pane" ] || is_pane "$pane" || die "cockpit: tm --popup takes a pane id, not '$pane'"
   IFS=$US read -r n nneed touch pw ph < <(tmux display-message -p \

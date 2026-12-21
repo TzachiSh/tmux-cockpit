@@ -15,7 +15,7 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$d/lib/fmt.sh" || exit 1   # dmsg, popup_cells, popup_fits, popup_open
+. "$d/lib/fmt.sh" || exit 1   # dmsg, popup_client_size, popup_cells, popup_fits, popup_open
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal
 
@@ -50,8 +50,7 @@ esac
 # tmux would refuse it. FROM names the sides the key took from @cockpit_popup_width and
 # @cockpit_popup_height: wh, h, or - for a fixed size. The hint names those options only for a
 # short side they set, and the window for any other.
-[[ $cw =~ ^[0123456789]+$ && $ch =~ ^[0123456789]+$ ]] ||
-    { say "cockpit: key-popup needs the client's width and height, so no popup opened"; exit 1; }
+popup_client_size "$cw" "$ch" || { say "cockpit: key-popup $REPLY, so no popup opened"; exit 1; }
 case $from in
     wh|h|-) ;;
     *) say "cockpit: key-popup takes wh, h or - for the sides the size options set, not $from"; exit 1 ;;
