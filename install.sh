@@ -647,17 +647,6 @@ if [ "$uninstall" -eq 0 ] && [ "$dry" -eq 0 ]; then
     "$DIR/scripts/tui-fetch" --required || rc=1
 fi
 
-# readlink -f is GNU-only, so the chain is resolved by hand. At most 40 links, as the
-# kernel follows: 1 and no output for a cycle or a longer chain (#1288).
-resolve_link() {
-    local p="$1" d b n=0
-    while [ -L "$p" ]; do
-        [ "$((n += 1))" -le 40 ] || return 1
-        d=$(dirname "$p"); b=$(readlink "$p")
-        case "$b" in /*) p="$b" ;; *) p="$d/$b" ;; esac
-    done
-    printf '%s/%s\n' "$(cd -P "$(dirname "$p")" && pwd)" "$(basename "$p")"
-}
 # settings.json as the merged and removed lines name it: the path given, and when that is a link,
 # the file the write went to after it (#1819).
 settings_name() {             # <path given> <path written>

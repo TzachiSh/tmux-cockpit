@@ -40648,6 +40648,13 @@ printf 'not json\n' > "$SLA/.claude-2/settings.json"
 is "--check: an account's settings.json that is no JSON is a fail hooks/<name> row naming it (#2062)" \
     "fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
     "$(slarow hooks/2)"
+# #2062: the hooks row's own folder, which this user cannot search, still matches the board's
+# ~/.claude, so it gets no hooks/main row, as in #2031's row on an unsearchable main folder.
+chmod 000 "$SLA/.claude"
+is "--check: a main folder this user cannot search, with another account, gets no hooks/main row (#2062)" \
+    "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/main)|$(slarow hooks/2)"
+chmod 700 "$SLA/.claude"
 is "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" \
     "skip hooks/accounts|1" \
     "$(slarun COCKPIT_TUI_BIN="$SLA/no-board" | awk '$4 ~ /^hooks\// { r = r $2 " " $4 } $4 == "hooks/accounts" && NF > 4 { n++ }
