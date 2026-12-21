@@ -15113,6 +15113,30 @@ case $cxl in
     "2  $cxa  5h 60% "*) ok "cockpit-tui accounts reads it back (#1603)" ;;
     *) bad "cockpit-tui accounts reads it back (#1603)" "2  $cxa  5h 60% ..." "$cxl" ;;
 esac
+# #2290: a pane billed through the account mod keeps no reading, as no run has shown whose
+# allowance its status line reports. A crashed claude's bill stays on the pane until the next
+# claude's SessionStart, which names another process (here the suite's shell, by CLAUDE_PID) and
+# drops it, so the reading is kept for the pane's login account again.
+rm -rf "$cxst/tmux-cockpit/accounts"
+"$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @cockpit_bill 3 \; \
+    set-option -p -t "$CXP" @cockpit_claude_pid 1:1
+cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
+cxj=$cxj'"five_hour":{"used_percentage":42,"resets_at":'$(( $(date +%s) + 3600 ))'}}}'
+printf '%s' "$cxj" | HOME="$cxh" XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+    "$DIR/scripts/agent-context" >/dev/null
+cxb=$(ls -A "$cxst/tmux-cockpit/accounts" 2>/dev/null)
+printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}\n' \
+    5b1e2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d "$cxh" |
+    HOME="$cxh" CLAUDE_CONFIG_DIR="$cxa" XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+        CLAUDE_PID=$$ "$DIR/scripts/agent-state" session >/dev/null 2>&1
+"$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @panestate idle
+cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
+cxj=$cxj'"five_hour":{"used_percentage":43,"resets_at":'$(( $(date +%s) + 3600 ))'}}}'
+printf '%s' "$cxj" | HOME="$cxh" XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+    "$DIR/scripts/agent-context" >/dev/null
+is "a new claude's SessionStart drops a bill the pane kept, and acct-note keeps the reading for its login account again (#2290)" \
+    "||$(cxrl)" \
+    "$cxb|$("$TMUX_REAL" -L "$CX" show-option -pqv -t "$CXP" @cockpit_bill)|$(cat "$cxst/tmux-cockpit/accounts/2" 2>/dev/null)"
 # A reading that did not move is not kept again: the same payload twice in one minute runs
 # acct-note once. The file goes before each run, so a second note would put it back. A pair that
 # crossed a minute moved, so it runs again, three pairs at most.
@@ -27458,9 +27482,12 @@ echo "== accounts switch hands a pane with the account mod to the mod (#1817) ==
 # The pane's claude is a stand-in the kernel names claude: python3 through a link named claude, as
 # in the layout rows of #2169, since a process's comm is the name of the path it was started by.
 # The switch finds it in the pane's tree as it finds a real one (#2290). A loaded mark names it by
-# its pid and start time, field 22 of its stat. A claude that crashed fires no SessionEnd, so its
-# mark stays: a new claude in the pane, whose SessionStart names it, restarts on a switch, where it
-# was once billed through a mod it does not have (#2290).
+# its pid and start time, field 22 of its stat. A claude that crashed fires no SessionEnd: the next
+# claude's SessionStart names another process, and drops the bill, its file, the mod's mark and what
+# the mod said, so that claude restarts on a switch, where it was once billed through a mod it does
+# not have. A /clear in the same claude names the same process, and the bill holds. A claude whose
+# SessionStart did not run leaves the claude before it named, so its mod's mark names that one, and
+# it restarts on a switch too (#2290).
 if need_tmux "accounts switch through the account mod"; then :; else
 AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
 amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
@@ -27610,9 +27637,9 @@ is "a new claude in the pane after that end restarts on a switch, as it has not 
     "$(ams_run "$amsp")"
 # #2290: agent-state session at the claude's SessionStart, with the claude's CLAUDE_PID, as Claude
 # Code runs its hook, names it in @cockpit_claude_pid, and account-mod loaded copies that.
-ams_start() {
-    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}\n' \
-        3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$amsd" |
+ams_start() {                 # [source] -> the pane's claude's SessionStart, startup by default
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"%s"}\n' \
+        3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$amsd" "${1:-startup}" |
         env -u CLAUDE_CONFIG_DIR HOME="$amsh" TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" \
             CLAUDE_PID="$(ams_pid)" "$DIR/scripts/agent-state" session >/dev/null 2>&1
     "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
@@ -27628,14 +27655,31 @@ ams_start
 ams_loaded
 is "a claude whose SessionStart named it and whose account mod marked it loaded is billed through the mod (#2290)" \
     "cockpit-tui: accounts: $amsp is billed to 2 through the account mod" "$(ams_run "$amsp")"
-"$TMUX_REAL" -L "$AMS" set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
-    set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+ams_start clear
+is "a /clear in the same claude keeps its bill, its file, the mod's mark and what the mod said (#2290)" \
+    "2|$amsd/cfg/tmux-cockpit/tokens/2|loaded $(ams_proc)|on 2" "$(ams_bill)"
 # The claude crashes: a new one in the pane, with no SessionEnd between, and its own SessionStart.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_start
-is "a new claude after a crash restarts on a switch, as the loaded mark names the claude before it (#2290)" \
+is "a new claude after a crash drops the bill, its file, the mod's mark and what the mod said at its SessionStart (#2290)" \
+    "|||" "$(ams_bill)"
+is "a new claude after a crash restarts on a switch, as its SessionStart dropped the mark of the claude before it (#2290)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
+    "$(ams_run "$amsp")"
+# A claude whose SessionStart did not run: the option still names the claude before it, which
+# its mod's loaded mark copies.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_start
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_loaded
+is "a claude whose SessionStart did not run, its mod's mark naming the claude before it, restarts on a switch (#2290)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude is not the one that loaded the account mod" \
     "$(ams_run "$amsp")"
 # #2331: a mod marked held, as Claude Code's built-in guard keeps the engine's requests from it,
@@ -27647,6 +27691,19 @@ ams_done held
 is "a pane whose account mod the built-in guard holds off restarts, and stderr names the guard (#2331)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: Claude Code's built-in guard keeps the account mod off this pane's model requests;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
+# #2290: the session hook's one read takes @cockpit_claude_pid with each \x1f in it a space, so a
+# value set by hand that holds one leaves the read's other fields where they are: a prompt of the
+# session the pane holds is no new session, and its start folder stays.
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_claude_pid "1$(printf '\037')2" \; \
+    set -p -t "$amsp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+    set -p -t "$amsp" @cockpit_resume_dir "$amsd/keep" >/dev/null 2>&1
+printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"x"}\n' \
+    3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$amsd" |
+    env -u CLAUDE_CONFIG_DIR HOME="$amsh" TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" \
+        "$DIR/scripts/agent-state" session >/dev/null 2>&1
+is "a claude pid holding a unit separator leaves the session hook's read whole, so a prompt of the pane's session keeps its start folder (#2290)" \
+    "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d|$amsd/keep" \
+    "$("$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{@cockpit_session}|#{@cockpit_resume_dir}' 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
 rm -rf "$amsd"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
@@ -27703,12 +27760,12 @@ is "account-mod loaded on a pane with no claude pid, or one of another shape, wr
 # #2290: a tmux read of the claude pid that fails gives no loaded mark, and says the read failed
 # with exit 2. A pane that is gone: display-message answers every field empty and exits 0 (tmux
 # 3.8), so the read is known by the id it lacks, with no word from tmux. No server at TMUX: tmux's
-# error comes first.
+# error, "error connecting to <socket> (<why>)", comes first.
 ammo=$(amm_run %999 loaded)
 ammx=$(AMM_TMUX="$ammd/no-server,0,0" amm_run "$amma" loaded)
 is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
     "agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 tmux-said agent-state account-mod: tmux did not read $amma's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
-    "$ammo $([ "${ammx%%$'\n'*}" != "$ammx" ] && echo tmux-said) ${ammx##*$'\n'} $(amm_opts)"
+    "$ammo $(case ${ammx%%$'\n'*} in "error connecting to $ammd/no-server "*) echo tmux-said ;; esac) ${ammx##*$'\n'} $(amm_opts)"
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
