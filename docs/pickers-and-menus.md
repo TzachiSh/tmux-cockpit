@@ -59,7 +59,10 @@ the viewer's. The viewer's popup comes back through
 `tmux-open-path --view <pane> <file> <line>`, titled with the file name, control and bidi
 characters dropped. With no board that runs, or one below `TUI_MIN`, no click opens
 anything: tmux-open-path says
-`tui_refusal`'s line before it reads the pane's folder (#2146). `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
+`tui_refusal`'s line before it reads the pane's folder (#2146). When the pane is gone by the
+time tmux-open-path reads its window, as when it closes while a popup is still starting, it
+says `the pane %N is gone` and opens nothing: no viewer, picker, browser or editor window,
+so no editor lands on another device's screen (#2632). `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
 on a touch client (`@cockpit_is_touch`, see [status-bar.md](status-bar.md)): VS
 Code would open on the PC's screen and show a phone nothing, so the file opens in
 a terminal editor window next to the pane. The editor is `@cockpit_editor`, else
