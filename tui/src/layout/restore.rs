@@ -848,9 +848,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                 command[k] = c;
                 made.push(k);
             }
-            // only the claude program is refused here, as the plan failed a pane with no flags
-            // to pass: every Claude pane fails alike and no progress line is printed, so the
-            // total stays as it is
+            // only the claude program and, #2612, an anthropic-none that cannot be made or holds
+            // anything are refused here, as the plan failed a pane with no flags to pass: every
+            // Claude pane fails alike and no progress line is printed, so the total stays as it is
             Err(why) => pane.fate = PaneFate::Fail(why),
         }
     }
@@ -976,7 +976,8 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
 }
 
 /// What a pane the restore makes runs: the resume of its conversation under its account, as
-/// `accounts start` runs claude (`""` is Claude Code's default), with the flags to pass again,
+/// `accounts start` runs claude (`""` is Claude Code's default), with Anthropic profiles read from
+/// the empty folder under the state folder (#2612), with the flags to pass again,
 /// or its ssh argv, each word quoted. Either enters the folder the pane starts in itself
 /// ([`crate::resume::in_folder`], #1796), with no message: the report says why a pane failed.
 /// Nothing for a shell, or one standing in for a conversation that runs already. `Err` for a
@@ -993,7 +994,8 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
             flags,
             ..
         } => {
-            let run = crate::resume::run_as(config, &w.claude())?;
+            let none = crate::data::accounts::no_profile(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+            let run = crate::resume::run_as(config, &w.claude(), &none)?;
             crate::resume::command(id, &run, flags.as_ref().map_err(String::clone)?)
         }
         Run::Ssh(Some(argv)) => Some(argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ")),
@@ -1783,6 +1785,12 @@ mod tests {
         format!("exec /bin/sh -c {guard} sh {} '' {words}", crate::msg::sh_quote(folder))
     }
 
+    /// #2612: the empty folder a restored claude reads Anthropic profiles from, under the fake's
+    /// home, as the restore makes it
+    fn none_of(w: &Fake) -> String {
+        w.home.join(".local/state/tmux-cockpit/anthropic-none").display().to_string()
+    }
+
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
     }
@@ -1804,7 +1812,10 @@ mod tests {
         *w.claude.borrow_mut() = "/o p/claude".into();
         let resume = entered(
             &b,
-            &format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'"),
+            &format!(
+                "env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' 'ANTHROPIC_CONFIG_DIR={}' '/o p/claude' --resume '{ID}'",
+                none_of(&w)
+            ),
         );
         let fmt3 = "#{window_id} #{pane_id} #{window_index}";
         let mut first = vec!["new-session", "-d", "-s", "s", "-n", "api", "-c", &b, "-x", "120", "-y", "40"];
@@ -2734,7 +2745,16 @@ mod tests {
         restore(&w, "latest").unwrap();
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
-            Some(entered(&b, &format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'")).as_str())
+            Some(
+                entered(
+                    &b,
+                    &format!(
+                        "env {STRIPPED} -u CLAUDE_CONFIG_DIR 'ANTHROPIC_CONFIG_DIR={}' 'claude' --resume '{ID}'",
+                        none_of(&w)
+                    )
+                )
+                .as_str()
+            )
         );
     }
 
@@ -3468,7 +3488,10 @@ mod tests {
         assert_eq!(first_line(&w, pane), line);
         let (report, code) = restore(&w, "latest").unwrap();
         assert_eq!(made_in(&w), [("new-session".to_string(), b.clone())]);
-        let words = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' 'claude' --resume '{ID}'");
+        let words = format!(
+            "env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' 'ANTHROPIC_CONFIG_DIR={}' 'claude' --resume '{ID}'",
+            none_of(&w)
+        );
         assert_eq!(writes(&w)[0].last(), Some(&entered(&b, &words)));
         let restored = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) in {b}, folder from its transcript\n");
         assert!(report.starts_with(&restored), "{report}");
@@ -3726,7 +3749,10 @@ mod tests {
             Some(
                 entered(
                     &b,
-                    &format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' 'claude' {flags} --resume '{ID}'")
+                    &format!(
+                        "env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' 'ANTHROPIC_CONFIG_DIR={}' 'claude' {flags} --resume '{ID}'",
+                        none_of(&w)
+                    )
                 )
                 .as_str()
             )
@@ -3744,6 +3770,35 @@ mod tests {
         let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args.clone(), json!([]));
         let line = first_line(w, pane_json(0, Some(&b), "", run));
         line.split("claude 0b5e7c1a").next().unwrap_or_default().to_string()
+    }
+
+    /// #2612: a claude pane is not restored while the state folder's anthropic-none holds a file:
+    /// its claude would read Anthropic profiles from there. The pane fails with that reason, and
+    /// no claude starts.
+    #[test]
+    fn a_claude_pane_fails_with_the_reason_when_anthropic_none_holds_a_file() {
+        use std::os::unix::fs::DirBuilderExt;
+        let (_t, w, r) = rig("nonefull", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let none = w.home.join(".local/state/tmux-cockpit/anthropic-none");
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&none).unwrap();
+        std::fs::write(none.join("planted"), "").unwrap();
+        let why = format!(
+            "{} is not empty, so an Anthropic profile could be read from it",
+            crate::store::shown(&none)
+        );
+        let run = claude_run(Some(ID), Some(&acct), Some(&b));
+        let mut pane = saved_pane(&pane_json(0, Some(&b), "", run.clone())).unwrap();
+        pane.fate = PaneFate::Restore {
+            role_held_by: None,
+            folder: b.clone(),
+        };
+        assert_eq!(command_of(&w, &pane), Err(why.clone()));
+        put(&w, one_window(vec![pane_json(0, Some(&b), "", run)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert!(report.contains(&why), "{report}");
+        let started = writes(&w).iter().flatten().any(|a| a.contains("--resume"));
+        assert!(!started, "no claude starts: {:?}", writes(&w));
     }
 
     /// #1691: a pane whose save has a reason in place of its flags fails with that reason, and no
