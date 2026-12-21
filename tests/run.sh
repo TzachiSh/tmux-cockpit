@@ -28677,7 +28677,7 @@ is "two agent panes with their state, the plain pane with the sentinel, in fixed
    "ag:0             needs-input  alpha  two  spaces|ag:1             running      bravo|ag:2             -            plain" \
    "$(TMUX="$SOCKDIR/$AGS,0,0" "$DIR/scripts/cockpit-agents" </dev/null 2>/dev/null | paste -sd'|' -)"
 is "and the popup needs no column(1), which split a title on its spaces" "0" \
-   "$(grep -c '|[[:space:]]*column' "$DIR/scripts/cockpit-agents")"
+   "$(grep -c '|[[:space:]]*column' "$DIR/scripts/cockpit-agents" 2>&1)"
 "$TMUX_REAL" -L "$AGS" kill-server >/dev/null 2>&1
 fi
 
@@ -35163,9 +35163,13 @@ loaded_on "$KPS" "#2566: prefix f hands each client's popup its own pane and the
 $(kp_popups "$KPB" "$KPPB" cockpit-panel '' "$kpw") $(kp_src)"
 }
 # The agents key is the cockpit table's t, which the menu's row replays. The menu draws on no
-# client 3 lines tall, so these rows put the client in the cockpit table and type t.
+# client 3 lines tall, so these rows put the client in the cockpit table and type t. A key the
+# client still had to send would meet the cockpit table first, find no binding there, and send
+# the client back to root (tmux 3.8 server-client.c:1664-1677), so a caller types nothing just
+# before, and t waits until the client reads the cockpit table.
 kp_cockpit() {                # <client>: the cockpit table's t, typed on that client
     "$TMUX_REAL" -L "$KPS" switch-client -c "$1" -T cockpit >/dev/null 2>&1
+    until_out cockpit "$TMUX_REAL" -L "$KPS" display-message -p -c "$1" '#{client_key_table}'
     if [ "$1" = "$KPA" ]; then rc_keys "$KPO" 0 t; else rc_keys "$KPO" 1 t; fi
 }
 # K8 (#2627): a client 3 lines tall presses the board, branch, info, panel and agents keys. By
@@ -35176,10 +35180,11 @@ kp_cockpit() {                # <client>: the cockpit table's t, typed on that c
 loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for the popup keys" && {
     : > "$KPD/calls"
     rc_size "$KPS" "$KPO" 0 40x3
-    kp_press "$KPA" w; kp_press "$KPA" b; kp_press "$KPA" i; kp_press "$KPA" f; kp_cockpit "$KPA"
+    kp_press "$KPA" w; kp_press "$KPA" b; kp_press "$KPA" i; kp_press "$KPA" f
     until_file "$KPD/calls" "*36 by 2*"
     until_file "$KPD/calls" "*28 by 2*28 by 2*"
     until_file "$KPD/calls" "*37 by 2*"
+    kp_cockpit "$KPA"
     until_file "$KPD/calls" "*31 by 1*"
     kpl="display-message -c $KPA -l cockpit: tmux opens no popup under 3 cells, and this one would be"
     is "#2627: a client under 3 cells is said on its status line for the popup keys, and no popup is asked for" \
@@ -42788,13 +42793,15 @@ gs source-file "$GSD/isagent.conf" >/dev/null 2>&1
 is "statusbar.conf: @cockpit_is_agent on ./claude ./codex <abs> <plain>" "1 1 1 1 " \
    "$(gs_each '#{E:@cockpit_is_agent}')"
 # The sites that hold the glob in a format of their own: each clause in the file, on the panes.
+# A missing file is its row's got.
 gs_clauses() {                # <file> -> each agent-glob clause's value on the four panes
     local c
+    [ -f "$DIR/$1" ] || { printf 'no file %s' "$1"; return; }
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump cockpit.tmux \
+for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump scripts/cockpit-agents \
             examples/full.tmux.conf tui/src/data/sessions.rs tui/src/poll/tick.rs; do
-    gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" | wc -l)
+    gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" 2>/dev/null | wc -l)
     is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
        "$(for _ in $(seq 1 "$gs_n"); do printf '1 1 1 1 '; done)" "$(gs_clauses "$gs_f")"
 done
@@ -42829,16 +42836,18 @@ is "a glob token with a slash: typed x/claude is no longer matched by |x/claude|
    "$(gs display -p -t "$GS_SL" '#{E:@cockpit_is_agent}')"
 gs set -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 # An empty name (no real pane has one: tmux falls back to the process name) is no agent:
-# each site's clause, its name read from an empty option, on a pane.
+# each site's clause, its name read from an empty option, on a pane. A missing file has no
+# clause, so the total falls short.
 gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
     for f in tui/src/poll/tick.rs scripts/lib/statusbar.conf \
              scripts/lib/review-deliver.sh \
-             scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
+             scripts/tmux-jump scripts/cockpit-agents examples/full.tmux.conf \
+             tui/src/data/sessions.rs; do
         while IFS= read -r c; do
             gs display -p -t "$GS_RC" "#{?${c//pane_current_command/@gs_empty},1,0}"
-        done < <(grep -oE "$GS_RE" "$DIR/$f")
+        done < <(grep -oE "$GS_RE" "$DIR/$f" 2>/dev/null)
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
 is "an empty name is no agent at any site: every clause, 9 of them, says 0" "0:9 " "$(gs_empty)"
