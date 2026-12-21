@@ -214,19 +214,11 @@ fn settle_does_not_end_on_the_default_shells_c_stage() {
 #[test]
 fn a_panes_bash_copy_is_written_by_a_cp_child() {
     use std::os::unix::fs::PermissionsExt;
-    let io = "/proc/thread-self/io";
-    let wrote = || {
-        let s = std::fs::read_to_string(io).unwrap_or_else(|e| panic!("{io}: {e}"));
-        let Some(n) = s.lines().find_map(|l| l.strip_prefix("wchar:")) else {
-            panic!("no wchar in {io}: {s:?}");
-        };
-        n.trim().parse::<u64>().unwrap()
-    };
     let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-copy-{}", std::process::id())));
     let (bash, bin) = (std::path::Path::new("/bin/bash"), dir.join("fish"));
-    let before = wrote();
+    let before = fake::thread_wrote();
     fake::copy_exec(bash, &bin);
-    let grew = wrote() - before;
+    let grew = fake::thread_wrote() - before;
     let len = std::fs::metadata(bash).unwrap().len();
     assert!(grew < len, "this thread wrote {grew} bytes while it made a copy of {len}");
     assert_eq!(std::fs::read(&bin).unwrap(), std::fs::read(bash).unwrap(), "the copy is bash");

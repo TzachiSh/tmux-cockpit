@@ -78,6 +78,18 @@ pub fn copy_exec(from: &Path, to: &Path) {
     std::fs::rename(&new, to).unwrap();
 }
 
+/// This thread's count of bytes written, wchar in /proc/thread-self/io: a row reads
+/// from it that a copy was written by a child, not by this process (#1339, #1764).
+#[allow(dead_code)]
+pub fn thread_wrote() -> u64 {
+    let io = "/proc/thread-self/io";
+    let s = std::fs::read_to_string(io).unwrap_or_else(|e| panic!("{io}: {e}"));
+    let Some(n) = s.lines().find_map(|l| l.strip_prefix("wchar:")) else {
+        panic!("no wchar in {io}: {s:?}");
+    };
+    n.trim().parse::<u64>().unwrap()
+}
+
 /// A test's own directory, removed when the guard drops: on a pass and on a
 /// failing assert's unwind alike, so a run leaves nothing in the temp dir
 /// (#543, #544). A crate that loads this module only for `write_exec` leaves it
