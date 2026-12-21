@@ -521,7 +521,8 @@ which is "set over the host process's own environment", so a `CLAUDE_PID` its
 claude inherited from a claude that started it does not count, and it passes it
 empty when `hookEnv` gives none. So the mark names the claude the mod runs in
 even when the mod's first engine request comes before that claude's
-`SessionStart` hook. agent-state has `cockpit-tui accounts claude` read that
+`SessionStart` hook, and that hook keeps a mark that names its own claude while it
+drops the rest of the bill. agent-state has `cockpit-tui accounts claude` read that
 process's start time. The mod sends the bare word, and its own record of the mark
 keeps it. With no `CLAUDE_PID`, or an empty one, `account-mod` prints
 `agent-state account-mod: CLAUDE_PID is not set, so loaded was not written` and

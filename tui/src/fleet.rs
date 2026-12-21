@@ -706,7 +706,7 @@ fn switch_way(
             .ok_or_else(|| format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason"))?;
         return Ok(Way::Restart(format!("the account mod refused {bill}'s token: {why}")));
     }
-    if let Some(its) = mark.strip_prefix("loaded ") {
+    if let Some(its) = crate::data::loaded_claude(mark) {
         return Ok(if live()? != its {
             Way::Restart(NOT_ITS.to_string())
         } else if login == Some(next) {

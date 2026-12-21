@@ -27779,19 +27779,22 @@ is "a new claude after a crash drops the bill, its file, the mod's mark and what
 is "a new claude after a crash restarts on a switch, as its SessionStart dropped the mark of the claude before it (#2290)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
-# #2646: a claude whose mod wrote its loaded mark before its SessionStart hook ran: the option
-# still names the claude before it, but the mark names the claude the mod runs in, by its
-# CLAUDE_PID, so the switch takes the mod's way.
+# #2646: a claude whose mod wrote its loaded mark before its SessionStart hook ran. The mark
+# names the claude the mod runs in, by its CLAUDE_PID, and that claude's SessionStart, which drops
+# what the mod said for the claude before, keeps it: the switch takes the mod's way.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_start
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
+    set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_loaded
-is "a claude whose mod marked it loaded before its SessionStart ran is billed through the mod (#2646)" \
-    "cockpit-tui: accounts: $amsp is billed to 2 through the account mod" "$(ams_run "$amsp")"
+ams_start
+is "a claude whose mod marked it loaded before its SessionStart ran keeps that mark and is billed through the mod (#2646)" \
+    "||loaded $(ams_proc)|;cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_bill);$(ams_run "$amsp")"
 # That switch billed the pane to 2: a new claude's SessionStart drops the bill, as after a crash,
 # so the rows below find the pane as they did before it.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
@@ -27843,13 +27846,13 @@ fresh_server -L "$AMM" -f /dev/null -- -d -s t -x 80 -y 24 -c "$ammd" 'exec slee
 amma=$("$TMUX_REAL" -L "$AMM" display -p -t t: '#{pane_id}' 2>/dev/null)
 ammb=$("$TMUX_REAL" -L "$AMM" split-window -d -P -F '#{pane_id}' -t t: -c "$ammd" \
     'exec sleep 3600' 2>/dev/null)
-# [AMM_PID=<CLAUDE_PID>] [AMM_BIN=<board>] <account-mod args> -> its output, then |rc=<exit>. With
-# no AMM_PID, account-mod runs with no CLAUDE_PID at all.
+# [AMM_PID=<CLAUDE_PID>] [AMM_BIN=<board>] [AMM_DIR=<scripts>] <account-mod args> -> its output, then
+# |rc=<exit>. With no AMM_PID, account-mod runs with no CLAUDE_PID at all.
 amm_run() {
     local out rc
     out=$(if [ -n "${AMM_PID+set}" ]; then export CLAUDE_PID="$AMM_PID"; else unset CLAUDE_PID; fi
           [ -z "${AMM_BIN:-}" ] || export COCKPIT_TUI_BIN="$AMM_BIN"
-          TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
+          TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "${AMM_DIR:-$DIR/scripts}/agent-state" account-mod "$@" 2>&1)
     rc=$?
     printf '%s|rc=%s' "$out" "$rc"
 }
@@ -27890,6 +27893,19 @@ ammo="$ammo;$(AMM_PID="$ammpid" AMM_BIN="$ammd/nope" amm_run "$amma" loaded)"
 is "account-mod loaded on a board with no accounts claude, or with no board, writes nothing and says the fix (#2646)" \
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so loaded was not written|rc=2;agent-state account-mod: no cockpit-tui runs at $ammd/nope: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
+# A board that answers accounts claude with an exit other than 0 or 1, and a plugin copy whose
+# lib/tui.sh is gone, write no loaded mark and exit 2, naming what failed. bash's own line for
+# the missing file comes first, so the row reads the last line.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "it broke" >&2' 'exit 3' > "$ammd/bad"
+chmod +x "$ammd/bad"
+cp -R "$DIR/scripts" "$ammd/s" && rm -f "$ammd/s/lib/tui.sh"
+ammo="$(AMM_PID="$ammpid" AMM_BIN="$ammd/bad" amm_run "$amma" loaded)"
+ammt=$(AMM_PID="$ammpid" AMM_DIR="$ammd/s" amm_run "$amma" loaded)
+ammt=${ammt##*$'\n'}
+is "account-mod loaded whose accounts claude exits otherwise, or whose lib/tui.sh is missing, writes nothing and exits 2 (#2646)" \
+    "agent-state account-mod: cockpit-tui accounts claude exited 3: it broke, so loaded was not written|rc=2;agent-state account-mod: lib/tui.sh did not load, so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo;$ammt $(amm_opts)"
 unset -f ammg
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
