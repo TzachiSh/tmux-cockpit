@@ -5591,7 +5591,7 @@ case "$1" in
   show-options) case " $* " in *@cockpit_click_line*) printf '%s\n' "$CLICK_LINE" ;;
                                *@cockpit_editor*) printf 'nvim\n' ;; esac ;;
   display-message) case " $* " in *pane_current_path*) printf '\n' ;;
-                                  *window_id*) printf '@0\n' ;;
+                                  *window_id*) printf '%s @0\n' "$4" ;;
                                   *) printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;; esac ;;
   new-window) printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;
 esac
@@ -6096,7 +6096,7 @@ case "$1" in
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
-          *window_id*)         printf '@0\n' ;;
+          *window_id*)         printf '%s @0\n' "$4" ;;
           *)                   printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;;
       esac ;;
   new-window)    printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;
@@ -6221,7 +6221,7 @@ case "$1" in
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
-          *window_id*)         printf '@0\n' ;;
+          *window_id*)         printf '%s @0\n' "$4" ;;
           *)                   printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;;
       esac ;;
   new-window)    printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;
@@ -12487,7 +12487,7 @@ case "$1" in
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
-          *window_id*)         printf '@0\n' ;;
+          *window_id*)         printf '%s @0\n' "$4" ;;
           *)                   printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;;
       esac ;;
   new-window) printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;
@@ -17171,6 +17171,7 @@ case $n in
         case "$*" in
             *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
             *pane_current_path*) printf '%%1\037\037%s\n' "$XT_W" ;;
+            *window_id*) printf '%s @0\n' "$4" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
             # an option read gets a record, as tmux always prints some global option: an
             # answer with none is the read's error (#2608)
@@ -17232,7 +17233,7 @@ chmod +x "$XT/mh/mktemp" "$XT/mf/mktemp"
 xt_env() {                    # <hold glob> <command> [args...]
     local hold=$1 g d=(); shift
     for g in HUP INT TERM; do ! sig_dfl "$g" || d+=(--default-signal="$g"); done
-    # COCKPIT_TUI_BIN: XT_BIN when the row sets one (tui-fetch's binary, which is not there)
+    # COCKPIT_TUI_BIN: XT_BIN when the row sets one (tui-fetch's binary, which is not there, or tl)
     cd "$XT/w" && exec env "${d[@]}" -u TMUX -u TMUX_PANE -u COCKPIT_TUI_OFFLINE \
         -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR PATH="$XT/bin:$PATH" TMPDIR="$XT/t" \
         COCKPIT_TUI_BIN="${XT_BIN:-$XT/tui}" COCKPIT_TUI_RELEASES=http://no-such-host.invalid \
@@ -17330,7 +17331,9 @@ is "install.sh --hooks: a mktemp that fails naming settings.json leaves it there
 # md_view or browse_folder has returned, the script exits and its EXIT trap removes the stderr
 # file (#2190). The stand-in's view prints no line and exits 0, a q, and its files an esc. Green
 # on master too, where a plain rm after the board's run removed the file. No name and arguments
-# match the hold glob none, so nothing holds, and timeout bounds the run.
+# match the hold glob none, so nothing holds, and timeout bounds the run. Their board is tl, which
+# logs the verb it is asked in tl.log and runs the stand-in: only md_view runs the board's view,
+# and only browse_folder its files, so the verb in the log says the run reached that board.
 xt_end() {                    # <script> [args...] -> status|left
     local f=$DIR/scripts/$1 rc; shift
     rm -rf "${XT:?}/t"; mkdir -p "$XT/t"
@@ -17338,10 +17341,14 @@ xt_end() {                    # <script> [args...] -> status|left
     printf '%s|%s' "$rc" "$(ls -A "$XT/t" | tr '\n' ,)"
 }
 : > "$XT/w/c.md"
-is "tmux-open-path's viewer: a run that ends as the viewer closes leaves no stderr file" "0|" \
-    "$(xt_end tmux-open-path --view %1 "$XT/w/c.md" '')"
+printf '#!/bin/sh\necho "$1" >> %s\nexec %s "$@"\n' "$(tq "$XT/tl.log")" "$(tq "$XT/tui")" \
+    > "$XT/tl"; chmod +x "$XT/tl"; rm -f "$XT/tl.log"
+is "tmux-open-path's viewer: a run that ends as the viewer closes leaves no stderr file" \
+    "0||view" "$(XT_BIN=$XT/tl xt_end tmux-open-path --view %1 "$XT/w/c.md" '')|$(
+        grep -x view "$XT/tl.log")"
+rm -f "$XT/tl.log"
 is "tmux-open-path's files browser: a run that ends as the browser closes leaves no stderr file" \
-    "0|" "$(xt_end tmux-open-path --browse %1)"
+    "0||files" "$(XT_BIN=$XT/tl xt_end tmux-open-path --browse %1)|$(grep -x files "$XT/tl.log")"
 # A mktemp that fails after naming an empty file of the user's, with no signal: tmux-branch goes
 # on with no temp file, and that file stays. Green on master too, where no trap ran on that path:
 # the EXIT trap's drop must not take an answer mktemp failed on (#2209).
@@ -18211,9 +18218,9 @@ echo "== tmux-open-path and tmux-branch write or remove no file mktemp did not m
 # mktemp -d is the real one. The site takes the path it takes on a failed mktemp, with the
 # stale check off, and says why in a message, not on stderr, which the picker's alternate
 # screen covers. The canary stays as it was. Nothing reaches a server: TMUX is unset and a
-# stub tmux comes first on PATH. It answers the pane's folder and the clicked line, and keeps
-# each message it is asked to show. The cockpit-tui stand-in exits 1 for pick, files and
-# branch, as esc does, and 0 for view, closed with nothing done.
+# stub tmux comes first on PATH. It answers the pane's folder, its window and the clicked
+# line, and keeps each message it is asked to show. The cockpit-tui stand-in exits 1 for pick,
+# files and branch, as esc does, and 0 for view, closed with nothing done.
 OP=$(mktmpd); mkdir -p "$OP/bin" "$OP/w"; : > "$OP/w/a.txt"; : > "$OP/w/b.txt"
 printf '# r\n' > "$OP/w/r.md"; ( cd "$OP/w" && git init -q . ) >/dev/null 2>&1
 op_mk=$(PATH=/usr/bin:/bin command -v mktemp)
@@ -18227,6 +18234,7 @@ cat > "$OP/bin/tmux" <<'OPTMUX'
 case "$*" in
     *@cockpit_click_line*) echo 'a.txt b.txt' ;;
     *pane_current_path*) printf '%%1\037\037%s\n' "$OP_W" ;;
+    *window_id*) printf '%s @0\n' "$4" ;;
 esac
 exit 0
 OPTMUX
@@ -26218,6 +26226,7 @@ printf '%s\n' '#!/bin/sh' \
     '[ -z "${AKHELPER-}" ] || echo "{\"apiKeyHelper\":\"/bin/false\"}" > "$CLAUDE_CONFIG_DIR/settings.json"' \
     'env | sed -nE "s/^(AKOUT|AKVARS|$AKVARS)=.*/\1/p" |' \
     '    LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
+    'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$AKOUT.pcd"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
@@ -26289,6 +26298,10 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
     is "the claude a row starts gets no login variable from tmux's environment (#1958)" \
         "AKOUT AKVARS" "$(cat "$akd/out.env" 2>&1)"
+    # #2612: tmux's environment names a folder with an active profile, which Claude Code would
+    # take over the folder's login once that stops working. The start names the empty one.
+    is "the claude a row starts reads Anthropic profiles from the empty anthropic-none, not tmux's folder (#2612)" \
+        "$aknone" "$(cat "$akd/out.pcd" 2>&1)"
     # akshut prints shut once the popup has closed: its border, titled " accounts " (scripts/tm), is
     # gone, which is after tm's last line, not only the picker's. A key the closing popup takes is
     # lost, so each prefix y after one waits for that: here the digit's tm exits once the window
@@ -26404,13 +26417,17 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts login` removes the folder, whose mark the window hands it, says so and
     # waits for Enter.
-    rm -f "$akd/out" "$akd/out.env"
+    rm -f "$akd/out" "$akd/out.env" "$akd/out.pcd"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*a add*'
     "$TMUX_REAL" -L "$AKO" send-keys -t o a
     until_file "$akd/out" '?*'
     is "Add account logs claude in under the next folder, in home (#1815)" \
         "$akh/.claude-4|$akh" "$(cat "$akd/out" 2>/dev/null)"
+    # #2612: a sign-in to a Console account with no API key is kept as a profile, so the login
+    # keeps the folder tmux's environment names, and anthropic-none stays empty
+    is "Add account's login reads profiles from tmux's folder, where a sign-in with no API key is kept (#2612)" \
+        "$akd/profile" "$(cat "$akd/out.pcd" 2>&1)"
     until_cap "$AKO" o '*Enter closes this window*'
     akl="$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)"
     akl="$akl|$(ls -d "$akh/.claude-4" 2>/dev/null)"
@@ -27328,6 +27345,7 @@ mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
     '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @panestate running' \
+    'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$ASWOUT.pcd"' \
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
@@ -27352,6 +27370,7 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
     set -g @cockpit_agents_glob '|claude|' \; \
     set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
     set-environment -g ASWTMUX "$TMUX_REAL" \; \
+    set-environment -g ANTHROPIC_CONFIG_DIR "$aswd/profile" \; \
     set-environment -g ANTHROPIC_API_KEY not-a-token >/dev/null 2>&1
 asw_run() {
     HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
@@ -27407,11 +27426,24 @@ is "a switch under a managed drop-in that sets apiKeyHelper refuses, and the pan
     "cockpit-tui: accounts: $aswk was not restarted under 3: $aswpart sets apiKeyHelper, whose key outranks the account's sign-in|$aswkpid" \
     "$aswgot|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
 rm -rf "$aswd/managed"
+# #2612: an anthropic-none that holds a file could hand claude an Anthropic profile, so a switch
+# and a start refuse, with its reason, and the pane keeps its process.
+aswnone="$aswd/state/tmux-cockpit/anthropic-none"
+(umask 077; mkdir -p "$aswnone") && : > "$aswnone/planted"
+aswfull="$aswnone is not empty, so an Anthropic profile could be read from it"
+is "a switch whose anthropic-none holds a file refuses, and the pane stays (#2612)" \
+    "cockpit-tui: accounts: $aswk was not restarted under 3: $aswfull|$aswkpid" \
+    "$(asw_run "$aswk")|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)"
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswk" 2>&1)
+is "accounts start whose anthropic-none holds a file opens no window (#2612)" \
+    "cockpit-tui: accounts: no window opened for 3: $aswfull|$aswwin" "$aswgot|$(asw_wins)"
+rm -f "$aswnone/planted"
 for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
     [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
         "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1
 done
-rm -f "$aswd/out"
+rm -f "$aswd/out" "$aswd/out.pcd"
 unset -f asw_wins
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
@@ -27421,6 +27453,8 @@ is "a pane whose claude has not loaded the account mod restarts, and stderr says
 until_file "$aswd/out" '?*'
 is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
     "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
+is "the switch's new claude reads Anthropic profiles from the empty anthropic-none, not tmux's folder (#2612)" \
+    "$aswnone" "$(cat "$aswd/out.pcd" 2>&1)"
 is "the switch forgot the ended claude's session id (#1604)" "" \
     "$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @cockpit_session 2>/dev/null)"
 is "the new claude's first hook write lands after the forget, and stays (#1604)" running \
@@ -32619,6 +32653,7 @@ RS="cockpit-rs-$$"; SOCKS="$SOCKS $RS"; RSD=$(mktmpd)
 mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/start" "$RSD/d#(touch \$RSPWN)" \
     "$RSD/home/.claude"
 { printf '#!/bin/sh\nprintf %%s "${CLAUDE_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/rancfg")"
+  printf 'printf %%s "${ANTHROPIC_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/ranacd")"
   printf 'printf "[%%s]" "$PWD" "$@" > %s\nexec sleep 3600\n' "$(tq "$RSD/ran")"; } \
     > "$RSD/stub/claude"
 chmod +x "$RSD/stub/claude"
@@ -32668,7 +32703,8 @@ rs_agent() {
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
 rs_run() {                    # <action-line> <expect>: one trip; the note it left
-    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rancfg" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
+    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rancfg" "$RSD/ranacd" "$RSD/rcargs" "$RSD/rcline" \
+        "$RSD/split"
     : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
@@ -33001,6 +33037,14 @@ is "#1746: a session under Claude Code's default resumes with no CLAUDE_CONFIG_D
     "[$RSD/work][--resume][$SID] unset" \
     "$(cat "$RSD/ran" 2>/dev/null) $(cat "$RSD/rancfg" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" set-environment -gu CLAUDE_CONFIG_DIR
+# #2612: o resumes with Anthropic profiles read from the state folder's empty anthropic-none, not
+# the folder the server's environment names, whose active profile Claude Code could bill on
+"$TMUX_REAL" -L "$RS" set-environment -g ANTHROPIC_CONFIG_DIR "$RSD/profile"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @panestate
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "o resumes with Anthropic profiles read from the empty anthropic-none, not the server's folder (#2612)" \
+    "$RSD/state/tmux-cockpit/anthropic-none" "$(cat "$RSD/ranacd" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" set-environment -gu ANTHROPIC_CONFIG_DIR
 # #1746: a pane whose hooks did not see its config dir, or whose account's dir is gone, resumes
 # nothing, and the note names the pane and says why, in cockpit-tui's words
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_cfg_unseen 1
@@ -37632,7 +37676,7 @@ case "$1" in
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
-          *window_id*)         printf '@0\n' ;;
+          *window_id*)         printf '%s @0\n' "$4" ;;
           *is_touch*)          printf '0\n' ;;
           *)                   printf 'MSG %s\n' "${!#}" >> "$TMUX_LOG" ;;
       esac ;;
@@ -38148,7 +38192,7 @@ case "$1" in
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
-          *window_id*)         printf '@0\n' ;;
+          *window_id*)         printf '%s @0\n' "$4" ;;
           *is_touch*)          printf '%s\n' "${TOUCH:-0}" ;;
           *pane_width*)        printf '90 30\n' ;;
           *)                   printf 'MSG %s\n' "${!#}" >> "$TMUX_LOG" ;;
@@ -39049,6 +39093,77 @@ is "the late viewer's stderr file is in TMPDIR while it runs" "1" "$(mv_tmps)"
 until_out 0 mv_tmps
 is "a viewer whose popup a kill-server closes leaves no stderr file in TMPDIR (#2190)" "0" \
     "$(mv_tmps)"
+# #2632: c1 on s1 and c2 on s2, c2 the most recent client. The viewer's popup opens on c1 over
+# pane P as md_view opens it, with -c c1 (the script gives no -c, and the popup on which client
+# is #2630's). A stand-in board holds the popup's workdir read until P is killed from outside, so
+# the popup's run reads P's window after P is gone. Before, tmux answered an empty id, e in the
+# viewer ran new-window -t "", and the editor opened in the most recent client's session, s2, and
+# switched c2's screen to it. Now nothing opens and the note is logged. On which client the note
+# shows is not read here: the note shows on c2's status line for a while, so c2's screen is read
+# once it is back to what it was, and only a window in s2 leaves it changed.
+OWI="cockpit-ow2632-$$"; OWO="cockpit-ow2632o-$$"; SOCKS="$SOCKS $OWI"; OWD=$(mktmpd)
+mkdir "$OWD/w"; printf '# Heading\n' > "$OWD/w/r.md"; : > "$OWD/ed.log"
+# the editor stays up, so a window it opened is still there to count
+printf '#!/bin/sh\necho "OPEN $*" >> %s\nexec sleep 300\n' "$(tq "$OWD/ed.log")" > "$OWD/nvim"
+# workdir: marks that the popup's run reached it, then waits for the go. view: e is the editor,
+# answered once the row says go2
+{ printf '#!/bin/sh\ncase $1 in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  workdir) echo held > %s; while [ ! -e %s ]; do sleep 0.05; done; exit 1 ;;\n' \
+      "$(tq "$OWD/held")" "$(tq "$OWD/go")"
+  printf '  view) echo VIEWER > /dev/tty; read -r k < /dev/tty; [ "$k" = e ] || exit 0\n'
+  printf '    echo held2 > %s; while [ ! -e %s ]; do sleep 0.05; done; echo "edit 1" ;;\n' \
+      "$(tq "$OWD/held2")" "$(tq "$OWD/go2")"
+  printf '  *) exit 1 ;;\nesac\n'
+} > "$OWD/tui"
+chmod +x "$OWD/nvim" "$OWD/tui"
+"$TMUX_REAL" -L "$OWI" -f /dev/null new-session -d -s s1 -x 80 -y 24 -c "$OWD/w" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$OWI" new-session -d -s s2 -x 80 -y 24 -c "$OWD/w" 'exec sleep 300' >/dev/null 2>&1
+OWP=$("$TMUX_REAL" -L "$OWI" split-window -d -P -F '#{pane_id}' -t s1 'exec sleep 300' 2>/dev/null)
+# no clock on the status line: c2's screen is compared before and after
+"$TMUX_REAL" -L "$OWI" set -g status-right '' >/dev/null 2>&1
+"$TMUX_REAL" -L "$OWI" set -g @cockpit_editor "$(tq "$OWD/nvim")" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OWI" set-environment -g COCKPIT_TUI_BIN "$OWD/tui" >/dev/null 2>&1
+rc_host "$OWI" "$OWO" 80x24 s1 s2 || bad "two real clients attach to the #2632 server" "2 clients" \
+    "$(rc_count "$OWI") clients"
+OWC1=${RC_CLIENTS[0]:-}
+ow_c2() { "$TMUX_REAL" -L "$OWO" capture-pane -p -t rc:1 2>/dev/null; }
+until_out '*s2*' ow_c2
+OWS=$(ow_c2)
+ow_same() { if [ "$(ow_c2)" = "$OWS" ]; then echo same; else echo changed; fi; }
+ow_now() {                    # -> said once the note is logged, view once c1 shows the viewer
+    if "$TMUX_REAL" -L "$OWI" show-messages 2>/dev/null | grep -v ' command: ' |
+        grep -qF -- "cockpit: the pane $OWP is gone"; then echo said
+    elif "$TMUX_REAL" -L "$OWO" capture-pane -p -t rc:0 2>/dev/null | grep -qF VIEWER; then
+        echo view
+    else echo none; fi
+}
+"$TMUX_REAL" -L "$OWI" display-popup -c "$OWC1" -t "$OWP" -E -w 60 -h 10 \
+    "COCKPIT_POPUP=1 $(tq "$DIR/scripts/tmux-open-path") --view $OWP $(tq "$OWD/w/r.md") ''" \
+    >/dev/null 2>&1 &
+until_file "$OWD/held" held
+"$TMUX_REAL" -L "$OWI" kill-pane -t "$OWP" >/dev/null 2>&1
+: > "$OWD/go"
+until_out '[sv]*' ow_now
+rc_keys "$OWO" 0 e Enter
+# Only a viewer that ran gets here: the press on c1 may have made it the most recent again, so
+# c2 presses the prefix (nothing reaches its pane) before the viewer answers e, as another
+# device used meanwhile. Before the fix, the empty target then named s2.
+if [ "$(ow_now)" = view ]; then
+    until_file "$OWD/held2" held2
+    rc_keys "$OWO" 1 C-b
+    until_out 1 "$TMUX_REAL" -L "$OWI" display-message -p -c "${RC_CLIENTS[1]:-}" '#{client_prefix}'
+    : > "$OWD/go2"
+    until_file "$OWD/ed.log" '*OPEN*'
+fi
+until_out same ow_same
+OWN=$("$TMUX_REAL" -L "$OWI" list-windows -t s2 2>/dev/null | grep -c .)
+is "#2632: a pane gone before its viewer popup reads its window: e opens nothing in the other client's session, its screen stays, the note is logged (its client is #2630's)" \
+   "1|same|said|0" "$OWN|$(ow_same)|$(ow_now)|$(grep -c OPEN "$OWD/ed.log")"
+: > "$OWD/go"; : > "$OWD/go2"
+"$TMUX_REAL" -L "$OWO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$OWI" kill-server >/dev/null 2>&1
+unset -f ow_c2 ow_same ow_now
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
@@ -43559,7 +43674,7 @@ case "$1" in
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "$CLICK_DIR" ;;
-          *window_id*)         printf '@0\n' ;;
+          *window_id*)         printf '%s @0\n' "$4" ;;
       esac ;;
   display-popup) printf '%s\n' "${!#}" >> "$TMUX_LOG" ;;
 esac
