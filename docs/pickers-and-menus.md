@@ -339,7 +339,12 @@ that window was the session's last, tmux destroys the session and detaches
 you: you are out of tmux. This binding switches the client first, then moves,
 so the emptied session is destroyed with nobody in it and you land on the
 window you moved. A new session gets exactly the moved window, no placeholder
-shell beside it. `prefix + .` is untouched for the "renumber to index N" case.
+shell beside it. It starts in that window's work folder: the one the board
+shows for its active pane, and the one `tm` would start a session in. When
+that folder cannot be had (the pane is gone, tmux cannot read it, or the board
+is refused), no session is made, nothing moves, and the status line says
+`cockpit: could not create session 'NAME': <why>` until a key. `prefix + .`
+is untouched for the "renumber to index N" case.
 
 The Shift is optional: the menu's `Move window to a session...` row (`prefix +
 a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.

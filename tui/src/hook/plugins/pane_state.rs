@@ -109,7 +109,7 @@ impl Plugin for PaneState {
         };
         // OFF_READ's: the queued review's buffer, then the record
         let (buffer, record) = rest.split_once('\u{1f}').unwrap_or(("", rest.as_str()));
-        let queued = || crate::hook::review::queued(pane, buffer);
+        let queued = || crate::hook::review::queued_named(pane, buffer);
         let r = match &ev.body {
             Body::TeammateIdle(_) => Req::Wake,
             Body::UserPromptSubmit(_) => Req::Prompt,
@@ -266,6 +266,11 @@ mod tests {
             config: None,
             said: pane.map(|_| "%1\n"),
             tmux_review: None,
+            root: None,
+            tmux: None,
+            rewake_cap: "",
+            sets: true,
+            faulted: false,
             claude_pid: None,
         }
     }

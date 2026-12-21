@@ -79,7 +79,8 @@ it is while any entry has type `subagent`, `shell`, `monitor` or `workflow`
 (#1561). A `workflow` holds by the same rule, though no payload of one is
 recorded yet. `needs-input` and `error` stay sticky, since nothing is written.
 Its review-gate plugin reads the same count and leaves the `◆` as it is on that `Stop`: the
-`Stop` that ends the last report-back turn sets or clears it (#315, #2112). The hook needs no
+`Stop` that ends the last report-back turn sets or clears it (#315, #2112). It still hands over a
+queued review on such a `Stop`. The hook needs no
 `timeout` on PATH.
 
 The hook reads every entry, each by its own `type`, with no cap on their number (Q3 of #2112's
