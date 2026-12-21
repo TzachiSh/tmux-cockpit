@@ -227,6 +227,24 @@ fn a_gone_work_dir_is_said() {
     assert_eq!(r, root(&unread(gone.to_str().unwrap())));
 }
 
+/// #2660: a work dir with no search permission (mode 0600) cannot be entered, as the shell's
+/// `cd -P` cannot, so git's 128 there cannot tell, though no `.git` sits below the ceiling.
+#[test]
+fn a_work_dir_that_cannot_be_searched_is_said() {
+    let held = fake::env_lock();
+    let s = scratch("nosearch");
+    let shut = s.join("shut");
+    std::fs::create_dir(&shut).unwrap();
+    stand_in(&s, "*\" --show-toplevel \"*", "exit 128");
+    let env = rig(&s, &shut, &s);
+    let Some(_shut) = fake::Shut::at(&shut, 0o600) else {
+        eprintln!("root searches every folder -- skipping");
+        return;
+    };
+    let r = rows(&held, &env);
+    assert_eq!(r, root(&unread(shut.to_str().unwrap())));
+}
+
 /// The base rows of a pane in `d`, a repo in `s`, under a git that runs `then` for a call
 /// matching `pat`.
 fn base_rows(held: &fake::EnvHeld, s: &Path, d: &Path, pat: &str, then: &str) -> Vec<String> {

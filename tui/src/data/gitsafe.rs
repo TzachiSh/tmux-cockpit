@@ -237,14 +237,18 @@ pub(crate) fn no_repo(code: Option<i32>, err: &str) -> bool {
 /// scripts/lib/review-diff.sh's `git_entry_above`, so the info screen reads git's 128 as
 /// tmux-review does: no exit code or output of git's tells "no repo" from "a repo git refused or
 /// cannot read", and a `.git` on the walk says the second. Both sides are physical paths, as
-/// git's are. A `dir` that does not resolve to a folder is `true`, as the shell's failed
-/// `cd -P` is. A ceiling entry is resolved, and dropped when it is not absolute or does not
-/// resolve; after an empty entry the later ones are taken as written, as git(1) says. The walk
-/// never goes up into a ceiling. Each gap errs toward `true`, a repo git cannot read, as the
-/// shell's does: [`no_repo`]'s words are the branch popup's rule, not this one.
+/// git's are. The shell resolves `dir` with `cd -P`, whose chdir needs search permission on the
+/// folder itself. Here `dir` is canonicalized, and then `<dir>/.` must stat as a folder: the
+/// `.` is looked up in the folder, which needs that same search permission (#2660). libc's
+/// realpath drops a `.` without looking it up, so canonicalizing `<dir>/.` alone would not
+/// check it. A `dir` that fails either step is `true`, as the shell's failed `cd -P` is. A
+/// ceiling entry is resolved, and dropped when it is not absolute or does not resolve; after an
+/// empty entry the later ones are taken as written, as git(1) says. The walk never goes up into
+/// a ceiling. Each gap errs toward `true`, a repo git cannot read, as the shell's does:
+/// [`no_repo`]'s words are the branch popup's rule, not this one.
 pub(crate) fn git_entry_above(dir: &str) -> bool {
     let mut d = match std::fs::canonicalize(dir) {
-        Ok(d) if d.is_dir() => d,
+        Ok(d) if d.join(".").is_dir() => d,
         _ => return true,
     };
     let var = std::env::var_os("GIT_CEILING_DIRECTORIES").unwrap_or_default();

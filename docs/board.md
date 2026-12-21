@@ -767,10 +767,11 @@ ages and the `/btw` pointer for an agent pane, `review` with the queued review's
 `base`, `session`, `title`, `tui` and the review dir with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
-uncommitted), so the screen names what `prefix r` diffs against. Both read
-their ref rows split on the US byte, so an empty upstream field keeps its
-place and `origin/HEAD` serves as the base when the branch has no upstream,
-ahead of a local `main` or `master`. The root reads as `tmux-review`'s does: a
+uncommitted), so the screen names what `prefix r` diffs against. The shell's
+`review_base` splits its ref rows on the US byte and the Rust one on a tab
+(`%09`), so on each side an empty upstream field keeps its place and
+`origin/HEAD` serves as the base when the branch has no upstream, ahead of a
+local `main` or `master`. The root reads as `tmux-review`'s does: a
 folder in no repo, where git exits 128 and no `.git` sits on the walk up to
 `GIT_CEILING_DIRECTORIES`, shows the folder itself. Any other failure, a repo git
 refuses or cannot read, a folder that is gone, a crash or a git that never started, reads
