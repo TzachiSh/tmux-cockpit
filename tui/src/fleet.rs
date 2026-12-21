@@ -236,7 +236,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// or piped on its stdin in account `<name>`'s token file ([`accounts_token::capture`], #1817).
 /// `accounts kept <file>` prints why the account mod refuses that token file, or its sig, for
 /// agent-state's token-kept ([`accounts_token::kept_main`], #2334): it reads no account and has its
-/// own exits.
+/// own exits. `accounts claude` prints the claude process `CLAUDE_PID` names, for agent-state's
+/// account-mod loaded ([`claude_main`], #2646): it reads no account and has its own exits too.
 /// Exit 1, the reason on stderr, when there is no account for any other verb, when `HOME` cannot be
 /// read, when `accounts dirs` cannot print its list or a folder holds a newline, when the claude
 /// path holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or
@@ -261,9 +262,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
+        ["claude"] => return claude_main(),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file>]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]",
             );
             return 2;
         }
@@ -275,6 +277,32 @@ pub fn accounts_main(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// #2646: `cockpit-tui accounts claude`: [`claude_mark`] of `CLAUDE_PID` on stdout with exit 0,
+/// or why not on stderr with exit 1, a line each. agent-state's `account-mod <pane> loaded` runs
+/// it for the account mod, which hands it the `CLAUDE_PID` of the claude it runs in, so the
+/// loaded mark names that claude whether or not its `SessionStart` hook has run yet.
+fn claude_main() -> i32 {
+    let pid = std::env::var("CLAUDE_PID").ok();
+    match claude_mark(pid.as_deref(), &crate::data::agents::proc_root()) {
+        Ok(mark) => {
+            crate::out::line(mark);
+            0
+        }
+        Err(why) => {
+            crate::out::err_line(why);
+            1
+        }
+    }
+}
+
+/// #2646: the claude process `pid` names, under the proc root `root`, as `<pid>:<start>`
+/// ([`proc_mark`](crate::data::agents::proc_mark)), the shape of `@cockpit_claude_pid`. Err says
+/// why not: no `pid`, or an empty one, or one that names no process whose start can be read.
+fn claude_mark(pid: Option<&str>, root: &std::path::Path) -> Result<String, String> {
+    let pid = pid.filter(|p| !p.is_empty()).ok_or("CLAUDE_PID is not set")?;
+    crate::data::agents::proc_mark(root, pid).ok_or_else(|| format!("CLAUDE_PID {pid:?} names no process whose start time can be read"))
 }
 
 /// #1814: [`listed_lines`] on stdout, then a line on stderr for each `.claude` or `.claude-…`
@@ -660,9 +688,9 @@ const NOT_ITS: &str = "its claude is not the one that loaded the account mod";
 /// built-in guard keeps them from it, and it restarts and says so (#2331). No mark is a claude
 /// without the mod, and it restarts.
 ///
-/// #2290: a loaded mark names the claude it was written for, `loaded <pid>:<start>`, copied from
-/// `@cockpit_claude_pid`, and holds only while `live`, the pane's claude now
-/// ([`claude_proc`](crate::data::claude_proc)), is that one. A claude that crashed fires no
+/// #2290: a loaded mark names the claude it was written for, `loaded <pid>:<start>`, the claude
+/// the account mod runs in ([`claude_main`], #2646), and holds only while `live`, the pane's
+/// claude now ([`claude_proc`](crate::data::claude_proc)), is that one. A claude that crashed fires no
 /// SessionEnd, so its mark stays, and a new claude in the pane is another process: it restarts
 /// ([`NOT_ITS`]). A bare `loaded`, written before the mark named its claude, is no mark. `live`
 /// is read only for a loaded mark, and a read that fails is the switch's error: it cannot tell.
@@ -680,7 +708,7 @@ fn switch_way(
             .ok_or_else(|| format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason"))?;
         return Ok(Way::Restart(format!("the account mod refused {bill}'s token: {why}")));
     }
-    if let Some(its) = mark.strip_prefix("loaded ") {
+    if let Some(its) = crate::data::loaded_claude(mark) {
         return Ok(if live()? != its {
             Way::Restart(NOT_ITS.to_string())
         } else if login == Some(next) {
@@ -1481,7 +1509,7 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{Way, account_lines, add_args, end_of, start_args, switch_args, switch_way};
+    use super::{Way, account_lines, add_args, claude_mark, end_of, start_args, switch_args, switch_way};
     use crate::data::accounts::STRIPPED;
     use std::path::Path;
 
@@ -1495,6 +1523,23 @@ mod tests {
     /// The pane's claude now, as [`crate::data::claude_proc`] names it.
     fn live() -> Result<String, String> {
         Ok("4242:987654".into())
+    }
+
+    /// #2646: the claude `CLAUDE_PID` names is that pid and its start time, field 22 of its stat
+    /// under the proc root. No `CLAUDE_PID`, an empty one, one that is no pid and a pid whose stat
+    /// is not there each say why.
+    #[test]
+    fn the_mod_s_claude_is_claude_pid_and_its_start_time_or_why_not() {
+        let root = std::env::temp_dir().join(format!("cockpit-claude-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("4242")).unwrap();
+        let stat = "4242 (claude) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 987654 0\n";
+        std::fs::write(root.join("4242/stat"), stat).unwrap();
+        let unset: Result<String, String> = Err("CLAUDE_PID is not set".into());
+        let gone = |p: &str| -> Result<String, String> { Err(format!("CLAUDE_PID {p:?} names no process whose start time can be read")) };
+        let got = [None, Some(""), Some("4343"), Some("42x"), Some("4242")].map(|p| claude_mark(p, &root));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(got, [unset.clone(), unset, gone("4343"), gone("42x"), Ok("4242:987654".into())]);
     }
 
     /// #1817, #2290: a claude whose account mod is loaded, its mark naming the claude the pane runs,

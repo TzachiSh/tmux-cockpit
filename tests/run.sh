@@ -27876,7 +27876,8 @@ is "a new claude in the pane after that end restarts on a switch, as it has not 
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
 # #2290: agent-state session at the claude's SessionStart, with the claude's CLAUDE_PID, as Claude
-# Code runs its hook, names it in @cockpit_claude_pid, and account-mod loaded copies that.
+# Code runs its hook, names it in @cockpit_claude_pid. account-mod loaded names the claude by the
+# CLAUDE_PID the mod hands it from hookEnv, the same process (#2646).
 ams_start() {                 # [source] -> the pane's claude's SessionStart, startup by default
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"%s"}\n' \
         3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$amsd" "${1:-startup}" |
@@ -27885,8 +27886,8 @@ ams_start() {                 # [source] -> the pane's claude's SessionStart, st
     "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
 }
 ams_loaded() {
-    env TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" "$DIR/scripts/agent-state" account-mod "$amsp" \
-        loaded >/dev/null 2>&1
+    env TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" CLAUDE_PID="$(ams_pid)" \
+        "$DIR/scripts/agent-state" account-mod "$amsp" loaded >/dev/null 2>&1
 }
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
@@ -27909,19 +27910,28 @@ is "a new claude after a crash drops the bill, its file, the mod's mark and what
 is "a new claude after a crash restarts on a switch, as its SessionStart dropped the mark of the claude before it (#2290)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
-# A claude whose SessionStart did not run: the option still names the claude before it, which
-# its mod's loaded mark copies.
+# #2646: a claude whose mod wrote its loaded mark before its SessionStart hook ran. The mark
+# names the claude the mod runs in, by its CLAUDE_PID, and that claude's SessionStart, which drops
+# what the mod said for the claude before, keeps it: the switch takes the mod's way.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_start
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
+    set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_loaded
-is "a claude whose SessionStart did not run, its mod's mark naming the claude before it, restarts on a switch (#2290)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude is not the one that loaded the account mod" \
-    "$(ams_run "$amsp")"
+ams_start
+is "a claude whose mod marked it loaded before its SessionStart ran keeps that mark and is billed through the mod (#2646)" \
+    "||loaded $(ams_proc)|;cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_bill);$(ams_run "$amsp")"
+# That switch billed the pane to 2: a new claude's SessionStart drops the bill, as after a crash,
+# so the rows below find the pane as they did before it.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_start
 # #2331: a mod marked held, as Claude Code's built-in guard keeps the engine's requests from it,
 # would bill nothing: the switch restarts and names the guard, and forgets the mark.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
@@ -27953,9 +27963,9 @@ echo "== agent-state account-mod writes what the account mod said, on its own pa
 # The account mod (mods/cockpit-events/hooks/account.js) runs agent-state account-mod for its own
 # pane: loaded and held go to @cockpit_bill_mod, on <account> and refused <account> <why> to
 # @cockpit_bill_said, and held also unsets the pane's bill, its file and what the mod said (#2331).
-# loaded copies the pane's @cockpit_claude_pid, "<pid>:<start>", which the session hook writes at
-# SessionStart (#2290). A pane with none, or one of another shape, gets no loaded mark: account-mod
-# says so and exits 1.
+# loaded names the claude the CLAUDE_PID in its environment names, "<pid>:<start>", which the mod
+# hands it from hookEnv and cockpit-tui's accounts claude reads (#2646). No CLAUDE_PID, an empty
+# one, and one that names no process give no loaded mark: account-mod says so and exits 1.
 # Two panes, and each write names the first: the second keeps nothing. A word
 # it does not know, a pane that is no pane id, an account name with a character accounts never
 # hold, a why with a control character, and a word with an argument too many or too few write
@@ -27967,9 +27977,13 @@ fresh_server -L "$AMM" -f /dev/null -- -d -s t -x 80 -y 24 -c "$ammd" 'exec slee
 amma=$("$TMUX_REAL" -L "$AMM" display -p -t t: '#{pane_id}' 2>/dev/null)
 ammb=$("$TMUX_REAL" -L "$AMM" split-window -d -P -F '#{pane_id}' -t t: -c "$ammd" \
     'exec sleep 3600' 2>/dev/null)
-amm_run() {                   # [AMM_TMUX=<TMUX>] <account-mod args> -> its output, then |rc=<exit>
+# [AMM_PID=<CLAUDE_PID>] [AMM_BIN=<board>] [AMM_DIR=<scripts>] <account-mod args> -> its output, then
+# |rc=<exit>. With no AMM_PID, account-mod runs with no CLAUDE_PID at all.
+amm_run() {
     local out rc
-    out=$(TMUX="${AMM_TMUX:-$SOCKDIR/$AMM,0,0}" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
+    out=$(if [ -n "${AMM_PID+set}" ]; then export CLAUDE_PID="$AMM_PID"; else unset CLAUDE_PID; fi
+          [ -z "${AMM_BIN:-}" ] || export COCKPIT_TUI_BIN="$AMM_BIN"
+          TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "${AMM_DIR:-$DIR/scripts}/agent-state" account-mod "$@" 2>&1)
     rc=$?
     printf '%s|rc=%s' "$out" "$rc"
 }
@@ -27977,35 +27991,53 @@ amm_opts() {
     "$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_bill_mod}/#{@cockpit_bill_said}' \
         2>/dev/null | paste -sd' '
 }
+# #2646: the first pane's own process stands in for the claude the mod runs in, and the pane's
+# @cockpit_claude_pid names another: loaded takes the CLAUDE_PID's process, not the option.
+ammpid=$("$TMUX_REAL" -L "$AMM" display -p -t "$amma" '#{pane_pid}' 2>/dev/null)
+ammcl="$ammpid:$(cut -d' ' -f22 "/proc/$ammpid/stat" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid '4242:987654' >/dev/null 2>&1
-ammo="$(amm_run "$amma" loaded) $(amm_opts)"
+ammo="$(AMM_PID="$ammpid" amm_run "$amma" loaded) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" on 2) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" refused 2 'it was answered 401') $(amm_opts)"
-is "account-mod writes what the mod said on its own pane alone, loaded naming the pane's claude (#1817, #2290)" \
-    "|rc=0 $amma=loaded 4242:987654/ $ammb=/;|rc=0 $amma=loaded 4242:987654/on 2 $ammb=/;|rc=0 $amma=loaded 4242:987654/refused 2 it was answered 401 $ammb=/" \
+is "account-mod writes what the mod said on its own pane alone, loaded naming the claude its CLAUDE_PID names (#1817, #2646)" \
+    "|rc=0 $amma=loaded $ammcl/ $ammb=/;|rc=0 $amma=loaded $ammcl/on 2 $ammb=/;|rc=0 $amma=loaded $ammcl/refused 2 it was answered 401 $ammb=/" \
     "$ammo"
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
-# #2290: no @cockpit_claude_pid, and one of another shape, give no loaded mark.
-ammn="agent-state account-mod: $amma has no @cockpit_claude_pid, so loaded was not written|rc=1"
-"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
-ammo="$(amm_run "$amma" loaded)"
-for ammv in 4242 '4242:98x' '4242:987654:1' ' 4242:987654' '4242:987654 ' '4242 987654'; do
-    "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid "$ammv" >/dev/null 2>&1
-    ammo="$ammo $(amm_run "$amma" loaded)"
-done
-"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
-is "account-mod loaded on a pane with no claude pid, or one of another shape, writes nothing and says so (#2290)" \
-    "$ammn $ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
-# #2290: a tmux read of the claude pid that fails gives no loaded mark, and says the read failed
-# with exit 2. A pane that is gone: display-message answers every field empty and exits 0 (tmux
-# 3.8), so the read is known by the id it lacks, with no word from tmux. No server at TMUX: tmux's
-# error, "error connecting to <socket> (<why>)", comes first.
-ammo=$(amm_run %999 loaded)
-ammx=$(AMM_TMUX="$ammd/no-server,0,0" amm_run "$amma" loaded)
-is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
-    "agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 tmux-said agent-state account-mod: tmux did not read $amma's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
-    "$ammo $(case ${ammx%%$'\n'*} in "error connecting to $ammd/no-server "*) echo tmux-said ;; esac) ${ammx##*$'\n'} $(amm_opts)"
+# #2646: no CLAUDE_PID, an empty one, one that is no pid and the pid of a process that has ended
+# give no loaded mark, and say why.
+ammgone=$(bash -c 'printf %s "$$"')
+ammn='agent-state account-mod: CLAUDE_PID is not set, so loaded was not written|rc=1'
+ammg() { printf 'agent-state account-mod: CLAUDE_PID "%s" names no process whose start time can be read, so loaded was not written|rc=1' "$1"; }
+ammo="$(amm_run "$amma" loaded) $(AMM_PID='' amm_run "$amma" loaded)"
+ammo="$ammo $(AMM_PID=42x amm_run "$amma" loaded) $(AMM_PID="$ammgone" amm_run "$amma" loaded)"
+is "account-mod loaded with no CLAUDE_PID, or one that names no process, writes nothing and says why (#2646)" \
+    "$ammn $ammn $(ammg 42x) $(ammg "$ammgone") $amma=/ $ammb=/" "$ammo $(amm_opts)"
+# A board older than the plugin, which answers accounts claude with its accounts usage, and no
+# board at all write no loaded mark and exit 2 with the fix.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "cockpit-tui: accounts: usage: cockpit-tui accounts [pick]" >&2' 'exit 2' > "$ammd/old"
+chmod +x "$ammd/old"
+ammo="$(AMM_PID="$ammpid" AMM_BIN="$ammd/old" amm_run "$amma" loaded)"
+ammo="$ammo;$(AMM_PID="$ammpid" AMM_BIN="$ammd/nope" amm_run "$amma" loaded)"
+is "account-mod loaded on a board with no accounts claude, or with no board, writes nothing and says the fix (#2646)" \
+    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so loaded was not written|rc=2;agent-state account-mod: no cockpit-tui runs at $ammd/nope: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo $(amm_opts)"
+# A board that answers accounts claude with an exit other than 0 or 1, and a plugin copy whose
+# lib/tui.sh is gone, write no loaded mark and exit 2, naming what failed. bash's own line for
+# the missing file comes first, so the row reads the last line.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "it broke" >&2' 'exit 3' > "$ammd/bad"
+chmod +x "$ammd/bad"
+cp -R "$DIR/scripts" "$ammd/s" && rm -f "$ammd/s/lib/tui.sh"
+ammo="$(AMM_PID="$ammpid" AMM_BIN="$ammd/bad" amm_run "$amma" loaded)"
+ammt=$(AMM_PID="$ammpid" AMM_DIR="$ammd/s" amm_run "$amma" loaded)
+ammt=${ammt##*$'\n'}
+is "account-mod loaded whose accounts claude exits otherwise, or whose lib/tui.sh is missing, writes nothing and exits 2 (#2646)" \
+    "agent-state account-mod: cockpit-tui accounts claude exited 3: it broke, so loaded was not written|rc=2;agent-state account-mod: lib/tui.sh did not load, so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo;$ammt $(amm_opts)"
+unset -f ammg
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
