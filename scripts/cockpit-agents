@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# cockpit-agents — prefix t's popup, the menu's "What is each agent doing?" row: one line per
+# pane, its state or - for a non-agent, and its label as its tab shows it (#2116).
+#   cockpit-agents
+# scripts/key-popup opens it on the pressing client (#2627). tmux's list-panes fills the #{...},
+# which run-shell would expand at the press if the binding held them. The columns are tmux's own
+# padding (p16), so a label with spaces stays whole. It waits for a key, so the list stays up
+# until one is pressed (#1456).
+set -u
+tmux list-panes -a -F '#{p16:#{session_name}:#{window_index}} #{p12:#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{@panestate},-}} #{E:@cockpit_label}'
+read -r _
