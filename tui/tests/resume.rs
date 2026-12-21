@@ -331,6 +331,7 @@ fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the
             .args(args)
             .env("COCKPIT_TMUX", r.own())
             .env("HOME", &r.dir)
+            .env("XDG_STATE_HOME", r.dir.join("state"))
             .env_remove("COCKPIT_CLAUDE")
             .env_remove("TMUX")
             .output()
@@ -343,7 +344,12 @@ fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the
     let why = "cockpit: not resumed: /w/a b'c ##x is gone or can't be entered";
     let head = format!("exec /bin/sh -c {} sh {} {} env ", q(guard), q(folder), q(why));
     let (code, line, err) = run(&["command", ID, folder, &p]);
-    let main = format!(" -u CLAUDE_CONFIG_DIR 'claude' --resume {}\n", q(ID));
+    // #2612: Anthropic profiles from the empty folder under the state folder
+    let none = q(&format!(
+        "ANTHROPIC_CONFIG_DIR={}/state/tmux-cockpit/anthropic-none",
+        r.dir.display()
+    ));
+    let main = format!(" -u CLAUDE_CONFIG_DIR {none} 'claude' --resume {}\n", q(ID));
     assert!(
         code == Some(0) && err.is_empty() && line.starts_with(&head) && line.ends_with(&main),
         "{line}{err}"
@@ -351,7 +357,7 @@ fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the
     let two = r.dir.join(".claude-2").display().to_string();
     r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_cfg", &two]);
     let (code, line, err) = run(&["command", ID, folder, &p]);
-    let set = format!(" {} 'claude' --resume {}\n", q(&format!("CLAUDE_CONFIG_DIR={two}")), q(ID));
+    let set = format!(" {} {none} 'claude' --resume {}\n", q(&format!("CLAUDE_CONFIG_DIR={two}")), q(ID));
     assert!(
         code == Some(0) && err.is_empty() && line.starts_with(&head) && line.ends_with(&set),
         "{line}{err}"
@@ -360,6 +366,7 @@ fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the
         .args(["resume", "command", ID, "/w", &p])
         .env("COCKPIT_TMUX", r.own())
         .env("HOME", &r.dir)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
         .env("COCKPIT_CLAUDE", "/o p/zz-claude")
         .env_remove("TMUX")
         .output()
@@ -402,6 +409,7 @@ fn command_says_when_it_cannot_print() {
         .args(["resume", "command", ID, "/w", &p])
         .env("COCKPIT_TMUX", r.own())
         .env("HOME", &r.dir)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
         .env_remove("TMUX")
         .stdout(full)
         .output()

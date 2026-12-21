@@ -979,7 +979,12 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     let nw = f.0.join("new-window");
     let opened = || std::fs::read_to_string(&nw).ok();
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
-    let set = format!("env {} 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", stripped(), p2.display());
+    let set = format!(
+        "env {} 'CLAUDE_CONFIG_DIR={}' {} '/o p/zz-claude'",
+        stripped(),
+        p2.display(),
+        none_word(&f)
+    );
     let cwd = format!("{}/w/a b'c", f.0.display());
     let run = entered(
         &cwd,
@@ -989,7 +994,7 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{run}\n")));
     // the default dir runs with the variable unset, as the board names it for a pane with none
     assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
-    let unset = format!("env {} -u CLAUDE_CONFIG_DIR '/o p/zz-claude'", stripped());
+    let unset = format!("env {} -u CLAUDE_CONFIG_DIR {} '/o p/zz-claude'", stripped(), none_word(&f));
     let run = entered(
         &cwd,
         &format!("cockpit: claude for main did not start: {cwd} is gone or can't be entered"),
@@ -1813,6 +1818,12 @@ fn accounts_start_never_writes_main() {
     assert_eq!(text_of(&f.0.join(".claude.json")).as_deref(), Some(main), "main's not written");
 }
 
+/// #2612: the word that sets `ANTHROPIC_CONFIG_DIR` to the rig's empty profile folder, under its
+/// `XDG_STATE_HOME`, which a start runs claude with.
+fn none_word(f: &Fix) -> String {
+    shq(&format!("ANTHROPIC_CONFIG_DIR={}/state/tmux-cockpit/anthropic-none", f.0.display()))
+}
+
 /// #1796: the line a window runs to start `words` in `folder`: `/bin/sh` enters the folder first,
 /// or shows `why` and runs nothing.
 fn entered(folder: &str, why: &str, words: &str) -> String {
@@ -1835,9 +1846,10 @@ fn accounts_start_runs_claude_through_a_line_that_enters_its_folder() {
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
     let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
     let set = format!(
-        "env {} {} '/o p/zz-claude'",
+        "env {} {} {} '/o p/zz-claude'",
         stripped(),
-        shq(&format!("CLAUDE_CONFIG_DIR={}", p2.display()))
+        shq(&format!("CLAUDE_CONFIG_DIR={}", p2.display())),
+        none_word(&f)
     );
     let fesc = dir.replace('#', "##");
     let why = format!("cockpit: claude for 2 did not start: {fesc} is gone or can't be entered");
@@ -1954,7 +1966,12 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     keep_reading(&f, "2", &reading_at(now, 100));
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("3")));
     let p3 = std::fs::canonicalize(f.0.join(".claude-3")).unwrap();
-    let set = format!("env {} 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", stripped(), p3.display());
+    let set = format!(
+        "env {} 'CLAUDE_CONFIG_DIR={}' {} '/o p/zz-claude'",
+        stripped(),
+        p3.display(),
+        none_word(&f)
+    );
     let cwd = format!("{}/w/a b'c", f.0.display());
     let why = format!("cockpit: claude for 3 did not start: {cwd} is gone or can't be entered");
     let respawn = f.0.join("respawn-pane");
@@ -2185,7 +2202,12 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
     let (env, _) = auto_rig(&f, Some("auto"), true);
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
     let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
-    let set = format!("env {} 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", stripped(), p2.display());
+    let set = format!(
+        "env {} 'CLAUDE_CONFIG_DIR={}' {} '/o p/zz-claude'",
+        stripped(),
+        p2.display(),
+        none_word(&f)
+    );
     let cwd = format!("{}/w/a b'c", f.0.display());
     let why = format!("cockpit: claude for 2 did not start: {cwd} is gone or can't be entered");
     let want = format!(
