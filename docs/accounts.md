@@ -301,15 +301,15 @@ bill and the marks first. A `/clear`, `/resume` or compact keeps the process, an
 Once the bill is gone, the tile and auto mode go by the pane's login account, and `acct-note`
 files the status line's reading under it again, where a pane with a bill files none.
 
-The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: agent-state copies
-the pane's `@cockpit_claude_pid`. The switch takes the mod's way only while the pane's claude, read
-from the pane's process tree, is that process. A claude whose `SessionStart` hook did not run
-leaves the option naming the claude before it, so its mod's mark names that one, and it restarts
-on a switch with `its claude is not the one that loaded the account mod`. A bare `loaded`, as
-marks were written before #2290, names no claude, and its pane restarts at its next switch. A pane
-with no `@cockpit_claude_pid`, as under a Claude Code that sets no `CLAUDE_PID`, gets no `loaded`
-mark: `agent-state account-mod` says `%N has no @cockpit_claude_pid, so loaded was not written`,
-and the mod says it as it says a write that failed.
+The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: the claude process
+the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its start time
+(#2646). The switch takes the mod's way only while the pane's claude, read from the pane's process
+tree, is that process. So a claude whose mod wrote the mark before its `SessionStart` hook ran
+still takes the mod's way. A bare `loaded`, as marks were written before #2290, names no claude,
+and its pane restarts at its next switch. With no `CLAUDE_PID`, as under a Claude Code that gives
+none, the pane gets no `loaded` mark: `agent-state account-mod` says
+`CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that
+failed.
 
 ### An account's setup-token
 

@@ -38,9 +38,8 @@ pub struct Seen {
 /// `CLAUDE_PID`, which Claude Code sets "to its own process ID in the subprocesses it spawns:
 /// Bash and PowerShell tool commands and hook commands" (<https://code.claude.com/docs/en/env-vars>).
 /// `None` when there is none: no `CLAUDE_PID`, as from a Claude Code before 2.1.214, a value that
-/// is no pid, or a pid whose `/proc` stat cannot be read. The hook says nothing then: the user
-/// hears it where it matters, as `agent-state account-mod` exits 1 with `%N has no
-/// @cockpit_claude_pid, so loaded was not written` and the pane's next switch restarts it.
+/// is no pid, or a pid whose `/proc` stat cannot be read. The hook says nothing then, and the
+/// option is unset ([`calls`]).
 pub fn claude_of(pid: Option<&str>, root: &Path) -> Option<String> {
     crate::data::agents::proc_mark(root, pid?)
 }
@@ -146,10 +145,9 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// - At a SessionStart of a claude process other than the one @cockpit_claude_pid names
 ///   ([`Seen::claude`], #2290), as after a crash with no SessionEnd: the account mod's bill, its
 ///   file, its mark and what it said ([`crate::data::BILL`]) dropped, as they were written for the
-///   claude before, then @cockpit_claude_pid, which the mod's loaded mark copies (agent-state
-///   account-mod), or its unset for a SessionStart that names none, which keeps no bill either:
-///   it cannot be the claude the bill was for. A /clear, /resume or compact in the same process
-///   names the same one and writes neither, so the bill holds.
+///   claude before, then @cockpit_claude_pid, or its unset for a SessionStart that names none,
+///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
+///   compact in the same process names the same one and writes neither, so the bill holds.
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
