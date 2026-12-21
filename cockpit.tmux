@@ -503,9 +503,10 @@ fi
 # tmux-move writes into @cockpit_move_cwd once the name is typed. The pane is pinned by id, as
 # the source is. run-shell without -b waits for it, and the key unsets the option first, so a
 # failed or missing run leaves it empty and the if-shell creates nothing. The path waits in an
-# option, as @cockpit_rename_cmd's does: the block below is quoted.
-tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
+# option, as @cockpit_rename_cmd's does: the block below is quoted. The key is the option's one
+# reader, so it is set with the key alone.
 if [ -n "$mk" ]; then
+    tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
     {
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
         cat <<'EOF'
