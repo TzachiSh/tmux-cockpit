@@ -1762,8 +1762,8 @@ pub fn find_key(k: KeyEvent) -> Option<FindKey> {
 /// What is open over the board, one at a time: it is drawn after the board and takes keys
 /// before it.
 enum Overlay {
-    /// The info screen (#252).
-    Info(crate::info::Screen),
+    /// The info screen (#252), boxed: it is several times the ask popup's size.
+    Info(Box<crate::info::Screen>),
     /// The ask popup (#1506) on the open ask of the agent `pane`.
     Ask { pane: String, popup: Popup },
 }
@@ -4868,7 +4868,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     action_line = Some(line);
                     break;
                 }
-                overlay = Some(Overlay::Info(crate::info::Screen::open(&id)));
+                overlay = Some(Overlay::Info(Box::new(crate::info::Screen::open(&id))));
             }
             (Act::Ask, Some(p)) => match ask_go(p) {
                 AskGo::Popup(a) => {
