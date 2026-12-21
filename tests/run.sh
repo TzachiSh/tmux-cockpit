@@ -40624,6 +40624,41 @@ slwant="$SLSET is not valid JSON; refusing to touch it"
 is "--hooks: a settings.json with no JSON gets the removal's line and stays as it was (#2079)" \
     "1|1|same|same" "$(slref "$SLH/broken.json" --hooks)"
 unset -f slref
+# #2062: --check reads each account's folder too, a hooks/<name> row each, as the board lists the
+# accounts (cockpit-tui accounts dirs) and as the hooks row reads its own folder. ~/.claude is
+# wired and is the hooks row's own, so it gets no hooks/main row. ~/.claude-2 is an account.
+SLA=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SLA/.claude" "$SLA/.claude-2"
+cp "$SLH/wired.json" "$SLA/.claude/settings.json"
+slarun() {                    # [env words...]: install.sh --check in SLA's home
+    env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR HOME="$SLA" XDG_BIN_HOME="$SLA/bin" \
+        XDG_CONFIG_HOME="$SLA/cfg" TMUX_TMPDIR="$SLA" "$@" "$DIR/install.sh" --check 2>&1
+}
+slarow() {                    # <row> [env words...]: "<level> <row's text and fix>", spaces squeezed
+    local r=$1
+    shift
+    slarun "$@" | awk -v r="$r" '$4 == r { s = $2; for (i = 5; i <= NF; i++) s = s " " $i; print s }'
+}
+is "--check: an account folder with no settings.json gets a warn hooks/<name> row whose fix names it (#2062)" \
+    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR=$SLA/.claude-2 install.sh --hooks" \
+    "$(slarow hooks/2)"
+cp "$SLH/wired.json" "$SLA/.claude-2/settings.json"
+is "--check: a wired account folder is an ok hooks/<name> row, and the hooks row's own folder gets none (#2062)" \
+    "ok $slall cockpit hooks merged|" "$(slarow hooks/2)|$(slarow hooks/main)"
+printf 'not json\n' > "$SLA/.claude-2/settings.json"
+is "--check: an account's settings.json that is no JSON is a fail hooks/<name> row naming it (#2062)" \
+    "fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/2)"
+slarows=$(slarun COCKPIT_TUI_BIN="$SLA/no-board" | awk '$4 ~ /^hooks\// { print $2 " " $4 }')
+case $slarows in
+    "skip hooks/accounts") ok "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" ;;
+    *) bad "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" \
+           "skip hooks/accounts" "$slarows" ;;
+esac
+is "--check: a list the board cannot give is a fail hooks/accounts row in its words, not a skip (#2062)" \
+    "fail cockpit-tui: accounts: no account: HOME is not an absolute path $COCKPIT_TUI_BIN accounts dirs says why" \
+    "$(slarow hooks/accounts HOME=rel CLAUDE_CONFIG_DIR="$SLA/.claude")"
+rm -rf "$SLA"
+unset -f slarun slarow
 fi
 echo "== tmux-review --request: the popup title shows a # in the repo path, never expands it (#329) =="
 # -T is a tmux format: without fesc a dir named x#(touch MARK) renders as "x".

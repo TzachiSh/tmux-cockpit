@@ -91,6 +91,33 @@ row() {                       # row <ok|skip|warn|fail> <what> <found> [fix]
     printf '[%s] %-14s %-24s %s\n' "$m" "$2" "$3" "${4:-}"
 }
 
+# hooks_row <row> <fix's prefix>: the row for the settings.json claude_hooks_read (lib/claudedir.sh)
+# has just read, from its ch_ globals: <row> is hooks for Claude Code's config dir and
+# hooks/<name> for an account's folder (#2062), whose fix starts with <prefix>,
+# CLAUDE_CONFIG_DIR=<folder>, so --hooks merges into that folder. jq exits 3 when it cannot
+# compile a filter, which is cockpit's bug: counted as 0, that read as "not merged" (#481), so it
+# gets a fail row of its own. A run that fails otherwise names the example when its
+# first JSON value is not sound (ours_jq's example_ok), else settings.json. Exit 6 is one_value's:
+# the file does not hold one JSON value, where "jq . <file>" would print each value (#2035).
+hooks_row() {                 # hooks_row <row> <prefix>
+    local hkmsg
+    case "$ch_rc:${ch_n:-0}" in
+        3:*) row fail "$1" "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+        6:*) row fail "$1" "$ch_set $one" 'keep one JSON object in it' ;;
+        0:0) row warn "$1" "0 cockpit hooks merged${ch_old:+, retired: $ch_old}" "$2install.sh --hooks" ;;
+        0:*) hkmsg="$ch_n cockpit hooks merged${ch_lack:+, none for: $ch_lack}"
+             hkmsg="$hkmsg${ch_old:+, retired: $ch_old}"
+             if [ -z "$ch_lack$ch_old" ]; then row ok "$1" "$hkmsg"
+             else row warn "$1" "$hkmsg" "re-run $2install.sh --hooks"
+             fi ;;
+        *) if jq -n -e --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$ch_ex" \
+                  "$ours_jq"' $ex[0] | example_ok' >/dev/null 2>&1; then
+               row fail "$1" "cannot read $ch_set" "jq . $ch_set says why"
+           else row fail "$1" "cannot read $ch_ex" 'restore the checkout from git'
+           fi ;;
+    esac
+}
+
 # The #1899 gate for a row that asks the board a verb, once the cockpit-tui row has set tui_rc:
 # 0 when the row may ask it. A board tui_check refuses runs no verb: the row skips and says why
 # in tui_refusal's words, with no fix, as the cockpit-tui row above fails with it (#2102). One on
@@ -327,31 +354,14 @@ set*\ @catppuccin_window_current_text\ *)
         row skip mod 'no Claude Code'
     elif ! command -v jq >/dev/null 2>&1; then row skip hooks 'jq missing'
     else
-        # claude_hooks_read (lib/claudedir.sh) reads settings.json against the example. jq exits 3
-        # when it cannot compile a filter. Counted as 0, that read as "not merged" (#481); it is
-        # cockpit's bug, so it gets a fail row of its own. A run that fails names the example when
-        # its first JSON value, the one the run read, is not sound (ours_jq's example_ok), else
-        # settings.json. The statusline row reads the ch_set it sets, and the mod row its ch_rc,
-        # ch_n and ch_set. Exit 6 is one_value's: the file does not hold one JSON value, and the
-        # hooks and statusline rows say so, where "jq . <file>" would print each value (#2035).
+        # claude_hooks_read (lib/claudedir.sh) reads settings.json against the example, and
+        # hooks_row says what it found. The statusline row reads the ch_set it sets, and the mod
+        # row its ch_rc, ch_n and ch_set, so the account folders are read after both (#2062).
+        # Exit 6 is one_value's, and the statusline row says it as the hooks row does (#2035).
         one="does not hold one JSON value"
         jqv=$(jq --version 2>/dev/null)
         claude_hooks_read "$DIR"
-        case "$ch_rc:${ch_n:-0}" in
-            3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
-            6:*) row fail hooks "$ch_set $one" 'keep one JSON object in it' ;;
-            0:0) row warn hooks "0 cockpit hooks merged${ch_old:+, retired: $ch_old}" 'install.sh --hooks' ;;
-            0:*) hkmsg="$ch_n cockpit hooks merged${ch_lack:+, none for: $ch_lack}"
-                 hkmsg="$hkmsg${ch_old:+, retired: $ch_old}"
-                 if [ -z "$ch_lack$ch_old" ]; then row ok hooks "$hkmsg"
-                 else row warn hooks "$hkmsg" 're-run install.sh --hooks'
-                 fi ;;
-            *) if jq -n -e --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$ch_ex" \
-                      "$ours_jq"' $ex[0] | example_ok' >/dev/null 2>&1; then
-                   row fail hooks "cannot read $ch_set" "jq . $ch_set says why"
-               else row fail hooks "cannot read $ch_ex" 'restore the checkout from git'
-               fi ;;
-        esac
+        hooks_row hooks ''
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603) and the
         # session's title (#2091). --hooks sets it only where there is none, so the user's own is
         # kept (#1813). sl_state reads only its command, so the row cannot tell whether the user's
@@ -414,6 +424,23 @@ set*\ @catppuccin_window_current_text\ *)
                      row warn mod "$mk is ${mst%:*}" "$mfix then install.sh --hooks" ;;
                 *) row fail mod "cannot read $ch_set" "jq . $ch_set says why" ;;
             esac
+        fi
+        # #2062: each account's folder but the one the hooks row read, as the board lists them
+        # (cockpit-tui accounts dirs, the one rule for which ~/.claude-<name> is an account), a
+        # hooks/<name> row each, read as the hooks row reads its own. A board tui_check refuses
+        # lists none, and a list the board cannot give is a fail row in its words.
+        if ! tui_gate hooks/accounts; then :
+        elif ! claude_accounts "$COCKPIT_TUI_BIN"; then
+            row fail hooks/accounts "${ca_said:-cockpit-tui accounts dirs exited $ca_rc}" \
+                "$COCKPIT_TUI_BIN accounts dirs says why"
+        else
+            ca_main=$claude_cfg
+            for ca_k in "${!ca_dirs[@]}"; do
+                claude_cfg=${ca_dirs[$ca_k]}
+                claude_hooks_read "$DIR"
+                hooks_row "hooks/${ca_names[$ca_k]}" "CLAUDE_CONFIG_DIR=$claude_cfg "
+            done
+            claude_cfg=$ca_main
         fi
     fi
 

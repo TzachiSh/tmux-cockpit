@@ -327,9 +327,14 @@ server has, its `CLAUDE_CONFIG_DIR` or else `~/.claude`, against
 names what is missing: no cockpit hooks, the events that lack one, a file it
 cannot read, or no `jq`. It shows only when no other load hint does, and not
 at all when that config dir is not there. It does not read the account
-folders, `~/.claude-<name>`. Add account runs `install.sh --hooks` for a
-folder it makes. For one you logged in by hand, run it with
-`CLAUDE_CONFIG_DIR` set to that folder.
+folders, `~/.claude-<name>`, but `install.sh --check` does (#2062): after the
+`hooks` row it gives a `hooks/<name>` row for each account the board lists
+(`cockpit-tui accounts dirs`) whose folder is not that config dir, read the
+same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix. With
+a board `--check` cannot use, one `hooks/accounts` row skips and says why, and a
+list the board cannot give is a `hooks/accounts` fail row in the board's words.
+Add account runs `install.sh --hooks` for a folder it makes. For one you logged
+in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
@@ -368,9 +373,10 @@ checkout.
 
 `install.sh --check` is the doctor. It writes nothing and fixes nothing: one
 row per thing that can be wrong (tmux, cockpit-tui, jq, revdiff, `$PATH` order, the
-config, CRLF line endings in a plugin checkout, the hooks, the cockpit-events mod, the
-`Stop` reconcile of the subagent log, truecolor, the popup border, tmux-resurrect and
-tmux-continuum options, why the agent view cannot poll, the last layout save),
+config, CRLF line endings in a plugin checkout, the hooks and each account folder's,
+the cockpit-events mod, the `Stop` reconcile of the subagent log, truecolor, the popup
+border, tmux-resurrect and tmux-continuum options, why the agent view cannot poll, the last
+layout save),
 the fix beside it, and the exit is the worst row, 0 ok or skipped, 1 warnings, 2 something
 is broken. Rows it cannot answer from where you ran it, such as truecolor outside tmux,
 come out `skip` and count as 0. `bootstrap.sh --check` runs the same thing.
