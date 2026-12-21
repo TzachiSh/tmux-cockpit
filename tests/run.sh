@@ -1532,6 +1532,7 @@ is "and the board key (w) passes the pane it was pressed in" "board -p $sp1" \
 "$TMUX_REAL" -L "$SP" kill-server >/dev/null 2>&1
 fi
 
+# tests: scripts/cockpit-agents
 echo "== cockpit.tmux's popups open under a default-shell that reads plain words only (#1456) =="
 # tmux runs a popup's one-string command with the session's default-shell -c (tmux 3.8
 # popup.c:649-651, job.c:96-106 and :182-185), and fish refuses a whole line that holds sh syntax
@@ -7609,7 +7610,7 @@ fi
 # beside the sub-* verbs, where the top's is still fresh. #2255 took agent-poll's with the script.
 # #2112 dropped the sweep's own site in agent-state, as its arm moved up with recount's, and
 # notify's, as its routing to cockpit-tui's hook reads lib/hook.sh from the top's site, which no
-# arm before it changes.
+# arm before it changes. #2247 added tmux-move.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
@@ -7625,6 +7626,7 @@ scripts/review-gate:1
 scripts/tm:2
 scripts/tmux-branch:1
 scripts/tmux-jump:1
+scripts/tmux-move:1
 scripts/tmux-open-path:2
 scripts/tmux-rename:1
 scripts/tmux-review:1
@@ -7632,7 +7634,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 25 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -13131,6 +13133,10 @@ loaded_on "$PM" "off keeps stock select-pane -M" &&
         *) bad "off keeps stock select-pane -M" "select-pane -M" \
              "$("$TMUX_REAL" -L "$PM" list-keys -T prefix | awk '$4=="M"')" ;;
     esac
+# #2247: the move key is @cockpit_move_cmd's one reader, so a load with the key off sets none.
+loaded_on "$PM" "#2247: off sets no @cockpit_move_cmd" &&
+    is "#2247: off sets no @cockpit_move_cmd" "" \
+       "$("$TMUX_REAL" -L "$PM" show-option -gqv @cockpit_move_cmd 2>/dev/null)"
 "$TMUX_REAL" -L "$PM" kill-server >/dev/null 2>&1
 fi
 
@@ -13154,24 +13160,38 @@ MVD=$(mktmpd)      # keeper's own dir: the new session made for it must start th
 "$TMUX_REAL" -L "$MVO" -f /dev/null new-session -d -s o -x 90 -y 26 \
     "$TMUX_REAL -L $MV attach -t work" >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -L "$MV" list-clients -F '#{client_name}'
+MVC=$("$TMUX_REAL" -L "$MV" list-clients -F '#{client_name}' 2>/dev/null | head -1)
 OP=$("$TMUX_REAL" -L "$MVO" list-panes -t o -F '#{pane_id}' | head -1)
 # OP's screen trails the inner client, and under load it can still show the last
 # case's prompt ("new session: agents") or menu. A wait for a word that stale
 # screen also holds returns at once, the next key lands before the menu is up,
 # and Enter picks the menu's first row, agents (#347). So the old menu and
-# prompt must be gone first, and the wait is for the menu's own title.
+# prompt must be gone first, and the wait is for the menu's own title. The client must
+# also read 'root 0' just before C-b M: no key table or prefix left from the last key.
 mv_open() {                   # press prefix M and wait for the menu; a no-show is one clean failure
     local i
     for i in $(seq 1 "$POLLS"); do
         case "$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$1" 2>/dev/null)" in
-            *'new session:'*|*'move '[0-9]*:*' to '*) sleep 0.1 ;;
-            *) break ;;
+            *'new session:'*|*'move '[0-9]*:*' to '*) ;;
+            *) [ "$(mv_keys)" = 'root 0' ] && break ;;
         esac
+        sleep 0.1
     done
     "$TMUX_REAL" -L "$MVO" send-keys -t "$1" C-b M
     until_cap "$MVO" "$1" '*move [0-9]*:* to *agents*' ||
-        bad "the menu opens again" "a menu listing agents" \
-        "$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$1" | tail -3)"
+        bad "the menu opens again" "a menu listing agents" "$(mv_dump "$1")"
+}
+mv_keys() {                   # the client's key table and prefix: 'root 0' when no key is pending
+    "$TMUX_REAL" -L "$MV" display-message -p -c "$MVC" '#{client_key_table} #{client_prefix}' \
+        2>/dev/null
+}
+# A red row's got: the client's state, the server's last messages and the screen's last lines.
+# list-clients, not display-message -c: display-message takes its window from -t, not the client.
+mv_dump() {                   # <outer pane>
+    "$TMUX_REAL" -L "$MV" list-clients -F 'table=#{client_key_table} prefix=#{client_prefix}'\
+' flags=#{client_flags} window=#{window_id}:#{window_name} in_mode=#{pane_in_mode}' 2>/dev/null
+    "$TMUX_REAL" -L "$MV" show-messages 2>/dev/null | tail -4 | cut -c1-120
+    "$TMUX_REAL" -L "$MVO" capture-pane -p -t "$1" 2>/dev/null | tail -3
 }
 mv_client() { "$TMUX_REAL" -L "$MV" list-clients -F '#{session_name}:#{window_name}' 2>/dev/null; }
 mv_until() {                  # <pattern> against the client's session:window
@@ -13182,6 +13202,23 @@ mv_until() {                  # <pattern> against the client's session:window
         sleep 0.1
     done
     return 1
+}
+# The client's queue has run dry: a key's command waits behind the list before it in that
+# queue, so the menu opens only once the list is through, its run-shell and what follows it.
+# tmux 3.8 hangs a menu on a window (menu.c:676-679), so a window made current next would hide
+# a menu the Escape has not closed yet: wait for the Escape to land, the menu gone and 'root 0'.
+mv_sync() {
+    local i
+    mv_open "$OP"
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" Escape
+    for i in $(seq 1 "$POLLS"); do
+        case "$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$OP" 2>/dev/null)" in
+            *'move '[0-9]*:*' to '*) ;;
+            *) [ "$(mv_keys)" = 'root 0' ] && return 0 ;;
+        esac
+        sleep 0.1
+    done
+    bad "the menu closes on Escape" "no menu, and the client at root 0" "$(mv_dump "$OP")"
 }
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" C-b M
 # The menu's own title, as mv_open waits for: a bare "agents" is on screen before the menu
@@ -13220,6 +13257,10 @@ case "$("$TMUX_REAL" -L "$MV" list-sessions -F '#{session_name}' 2>/dev/null | t
          "$("$TMUX_REAL" -L "$MV" list-sessions -F '#{session_name}' | tr '\n' ' ')" ;;
 esac
 # the last window out: work now holds only keeper; move it into a NEW session
+# #2247: keeper's work folder is set apart from its cwd, MVD. pane_workdir gives @cockpit_dir
+# for a shell pane, which the suite's board answers none for, and the new session starts there.
+MVW=$(mktmpd)
+"$TMUX_REAL" -L "$MV" set-option -p -t work:keeper @cockpit_dir "$MVW" >/dev/null 2>&1
 "$TMUX_REAL" -L "$MV" switch-client -t work: >/dev/null 2>&1
 mv_until 'work:*'
 mv_open "$OP"
@@ -13230,8 +13271,8 @@ if mv_until 'solo:keeper'; then ok "the last window out lands in the new session
 else
     bad "the last window out lands in the new session, client attached" "solo:keeper" "$(mv_client)"
 fi
-is "the new session starts in the moved pane's directory, not the old session's (#45)" "$MVD" \
-   "$("$TMUX_REAL" -L "$MV" display-message -p -t solo: '#{session_path}' 2>/dev/null)"
+is "#2247: a new session starts in the moved pane's work folder, not its cwd (#45)" \
+   "$MVW" "$("$TMUX_REAL" -L "$MV" display-message -p -t solo: '#{session_path}' 2>/dev/null)"
 is "the new session holds only the moved window (no placeholder shell)" "keeper:1" \
    "$("$TMUX_REAL" -L "$MV" list-windows -t solo -F '#{window_name}:#{window_panes}' 2>/dev/null |
        tr '\n' ' ' | sed 's/ $//')"
@@ -13245,10 +13286,12 @@ mv_open "$OP"
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
 until_cap "$MVO" "$OP" '*new session:*'
 # @cockpit_move_dst is the first command the prompt runs, and the create is the
-# rest of the same list: once a later query sees the new value, that list is
-# through the queue. The value here is the typed name, "agents".
+# rest of the same list, after tmux-move's run-shell: once a later query sees the
+# new value and mv_sync's menu has opened, that list is through the queue. The
+# value here is the typed name, "agents".
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" agents Enter
 until_out agents "$TMUX_REAL" -L "$MV" show-option -gqv @cockpit_move_dst
+mv_sync
 is "a taken name creates and moves nothing" "solo:keeper" "$(mv_client)"
 mv_open "$OP"
 "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
@@ -13286,6 +13329,72 @@ for hn in 'x:y' 'p"q' '#(touch pwned)'; do
 done
 [ -e "$DIR/pwned" ] && { bad "and #( in the name never runs" "no file" "pwned created"
     rm -f "$DIR/pwned"; } || ok "and #( in the name never runs"
+# #2247: a pick with no folder makes no session and moves nothing, and the client says why.
+# Each case puts a folder in @cockpit_move_cwd first, as an earlier move leaves one: the key
+# unsets it, so it never starts the session.
+mv_nosession() {              # <name> <the client's line> <row>
+    local before said has
+    before=$(mv_client)
+    "$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cwd "$MVD" >/dev/null 2>&1
+    mv_open "$OP"
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" n
+    until_cap "$MVO" "$OP" '*new session:*'
+    "$TMUX_REAL" -L "$MVO" send-keys -t "$OP" "$1" Enter
+    if until_cap "$MVO" "$OP" "*$2*"; then said=said
+    else said=$("$TMUX_REAL" -L "$MVO" capture-pane -p -t "$OP" | tail -1); fi
+    mv_sync
+    if "$TMUX_REAL" -L "$MV" has-session -t "=$1" 2>/dev/null; then has=$1; else has=none; fi
+    is "$3" "none|$before|said" "$has|$(mv_client)|$said"
+}
+# A board tui_state refuses: pane_workdir's status 3, said in tm's words.
+"$TMUX_REAL" -L "$MV" set-environment -g COCKPIT_TUI_BIN "$MVD/none" >/dev/null 2>&1
+mv_nosession nb "could not create session 'nb'" \
+    "#2247: with a refused board new session... makes no session, moves nothing and says why"
+"$TMUX_REAL" -L "$MV" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" >/dev/null 2>&1
+# A scripts copy without lib/workdir.sh: said through load_fault.
+MVL=$(mktmpd); cp -R "$DIR/scripts" "$MVL/" && rm "$MVL/scripts/lib/workdir.sh"
+mvc=$("$TMUX_REAL" -L "$MV" show-option -gqv @cockpit_move_cmd)
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cmd "$(tq "$MVL/scripts/tmux-move")" \
+    >/dev/null 2>&1
+mv_nosession nc "tmux-move could not load scripts/lib/workdir.sh" \
+    "#2247: without lib/workdir.sh new session... makes no session, moves nothing and says so"
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_cmd "$mvc" >/dev/null 2>&1
+# #2247: a work folder whose name ends in ;. tmux reads an argument that ends in ; as the end of
+# its command, so tmux-move writes the folder through cockpit_key_arg (#1908) and the session
+# starts in it whole. The row runs the prompt's last two steps itself, with no menu: tmux-move by
+# @cockpit_move_cmd through run-shell without -b, then new-session -c with the prompt's own
+# format, read from the loaded binding. The binding holds ####: run-shell -C expands its string
+# once and display-menu its item once, each turning ## into #, and command-prompt (no -F)
+# expands nothing, so new-session gets #{...} and expands it itself. The pane runs no shell, in a
+# session of its own, and the option is unset first, so no earlier row's state reaches the row.
+MVS="$(mktmpd)/w;"; mkdir "$MVS"
+mvsp=$("$TMUX_REAL" -L "$MV" new-session -d -P -F '#{pane_id}' -s semiw -n semiw \
+    'exec sleep 300' 2>/dev/null)
+"$TMUX_REAL" -L "$MV" set-option -p -t "$mvsp" @cockpit_dir "${MVS%;}\\;" >/dev/null 2>&1
+mvcf=$("$TMUX_REAL" -L "$MV" list-keys -T prefix 2>/dev/null | awk '$4=="M"' |
+    sed -n 's/.*new-session -s [^ ]* -c [\\"]*\(#*{[^}]*}\).*/\1/p' | sed 's/##/#/g; s/##/#/g')
+"$TMUX_REAL" -L "$MV" set-option -gu @cockpit_move_cwd >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_dst semi >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" set-option -g @cockpit_move_pane "$mvsp" >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" run-shell '#{@cockpit_move_cmd} #{@cockpit_move_pane}' >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" new-session -d -s semi -c "$mvcf" >/dev/null 2>&1
+is "#2247: a work folder that ends in ; starts the new session in it whole (#1908)" "$MVS" \
+   "$("$TMUX_REAL" -L "$MV" display-message -p -t '=semi:' '#{session_path}' 2>/dev/null)"
+"$TMUX_REAL" -L "$MV" kill-session -t '=semi' >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" kill-window -t "$mvsp" >/dev/null 2>&1
+"$TMUX_REAL" -L "$MV" set-option -gu @cockpit_move_cwd >/dev/null 2>&1
+# #2247: a dead pane (remain-on-exit) with no @cockpit_dir: tmux gives it no folder, so
+# pane_workdir answers 0 and nothing, and tmux-move says so. The moved window is a new one in
+# the client's session, killed after.
+mvs=$("$TMUX_REAL" -L "$MV" list-clients -F '#{session_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$MV" set -g remain-on-exit on >/dev/null 2>&1
+mvdp=$("$TMUX_REAL" -L "$MV" new-window -P -F '#{pane_id}' -t "$mvs:" -n gone 'exit 0' 2>/dev/null)
+until_out 1 "$TMUX_REAL" -L "$MV" display-message -p -t "$mvdp" '#{pane_dead}'
+"$TMUX_REAL" -L "$MV" set -g remain-on-exit off >/dev/null 2>&1
+mv_until '*:gone'
+mv_nosession dp "could not create session 'dp': tmux gives no folder for the pane $mvdp" \
+    "#2247: with a dead pane new session... makes no session, moves nothing and says why"
+"$TMUX_REAL" -L "$MV" kill-window -t "$mvdp" >/dev/null 2>&1
 "$TMUX_REAL" -L "$MVO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MV" kill-server >/dev/null 2>&1
 fi
@@ -28460,10 +28569,8 @@ is "and the ▲ stays a ▲ in the ascii tier" " #[fg=themered]▲" \
 fi
 
 echo "== the menu's What is each agent doing? lists every pane with its state (#125, #222) =="
-# The row replays the cockpit table's t, a popup over one tmux list-panes. Its
-# -F format, the popup command's last word (#1456), is resolved here on a server,
-# the same pass the popup's shell runs. Every word is shq'd (#1467): the format
-# holds no ' and no \, so it is the word after 'sh', inside its '...'.
+# The row replays the cockpit table's t, a popup over scripts/cockpit-agents (#2627), which
+# runs one tmux list-panes. The script runs here on a server, with no key to wait for.
 if need_tmux "the agents popup"; then :; else
 AGS="cockpit-agents2-$$"; SOCKS="$SOCKS $AGS"
 "$TMUX_REAL" -L "$AGS" -f /dev/null new-session -d -s ag -x 200 -y 50 \
@@ -28476,8 +28583,6 @@ case "$("$TMUX_REAL" -L "$AGS" list-keys -T prefix | awk '$4=="a"')" in
     *) bad "the menu has the row, replaying the cockpit table's t" \
             "What is each agent doing? ... send-keys -K t" "absent" ;;
 esac
-AGF=$("$TMUX_REAL" -L "$AGS" list-keys -T cockpit | awk '$4=="t"' |
-    sed -n "s/.* 'sh' '\([^']*\)'\"\$/\1/p")
 "$TMUX_REAL" -L "$AGS" new-window -d -t ag: 'exec -a claude sleep 300' >/dev/null 2>&1
 AGP=$("$TMUX_REAL" -L "$AGS" new-window -d -t ag: -n plain -P -F '#{pane_id}' 'sleep 300' \
     2>/dev/null)
@@ -28497,9 +28602,9 @@ pane_runs "$AGS" "$AGP" sleep sleep 300  # its name reads sleep before sleep run
 # that would slide the title one column left.
 is "two agent panes with their state, the plain pane with the sentinel, in fixed columns" \
    "ag:0             needs-input  alpha  two  spaces|ag:1             running      bravo|ag:2             -            plain" \
-   "$("$TMUX_REAL" -L "$AGS" list-panes -a -F "$AGF" 2>/dev/null | paste -sd'|' -)"
+   "$(TMUX="$SOCKDIR/$AGS,0,0" "$DIR/scripts/cockpit-agents" </dev/null 2>/dev/null | paste -sd'|' -)"
 is "and the popup needs no column(1), which split a title on its spaces" "0" \
-   "$("$TMUX_REAL" -L "$AGS" list-keys -T cockpit | awk '$4=="t"' | grep -c 'column')"
+   "$(grep -c '|[[:space:]]*column' "$DIR/scripts/cockpit-agents" 2>&1)"
 "$TMUX_REAL" -L "$AGS" kill-server >/dev/null 2>&1
 fi
 
@@ -34892,7 +34997,7 @@ rm -rf "$BCR" "$BCM" "$BCD"
 fi
 
 echo "== key-popup (#2566): each press hands its own client and pane to its popup, and stores none =="
-# The board, review, branch, info and panel keys run scripts/key-popup by run-shell -b, which
+# The board, review, branch, info, panel and agents keys run scripts/key-popup by run-shell -b, which
 # expands #{client_name} and #{pane_id} at the press. The launcher opens the popup on that client
 # and pane, and hands the popup's script the pane, and the client to the board and the branch
 # picker, as words. Two real clients from rc_host, A on session a and B on session b, each press
@@ -34984,11 +35089,21 @@ loaded_on "$KPS" "#2566: prefix f hands each client's popup its own pane and the
        "1 1 [|]" "$(kp_popups "$KPA" "$KPPA" cockpit-panel '' "$kpw") \
 $(kp_popups "$KPB" "$KPPB" cockpit-panel '' "$kpw") $(kp_src)"
 }
-# K8 (#2627): a client 3 lines tall presses the board, branch, info and panel keys. By tmux's
-# rule for -w and -h (N% of the client's size, rounded down) each popup is under 3 cells, so
-# key-popup says so on that client and asks for none. The board's, branch's and info's heights
-# come from @cockpit_popup_height, and the panel's 94% by 90% is fixed, so its line names the
-# window. A gets its old size back after.
+# The agents key is the cockpit table's t, which the menu's row replays. The menu draws on no
+# client 3 lines tall, so these rows put the client in the cockpit table and type t. A key the
+# client still had to send would meet the cockpit table first, find no binding there, and send
+# the client back to root (tmux 3.8 server-client.c:1664-1677), so a caller types nothing just
+# before, and t waits until the client reads the cockpit table.
+kp_cockpit() {                # <client>: the cockpit table's t, typed on that client
+    "$TMUX_REAL" -L "$KPS" switch-client -c "$1" -T cockpit >/dev/null 2>&1
+    until_out cockpit "$TMUX_REAL" -L "$KPS" display-message -p -c "$1" '#{client_key_table}'
+    if [ "$1" = "$KPA" ]; then rc_keys "$KPO" 0 t; else rc_keys "$KPO" 1 t; fi
+}
+# K8 (#2627): a client 3 lines tall presses the board, branch, info, panel and agents keys. By
+# tmux's rule for -w and -h (N% of the client's size, rounded down) each popup is under 3 cells,
+# so key-popup says so on that client and asks for none. The board's, branch's and info's
+# heights come from @cockpit_popup_height, and the panel's 94% by 90% and the agents list's 78%
+# by 40% are fixed, so their lines name the window. A gets its old size back after.
 loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for the popup keys" && {
     : > "$KPD/calls"
     rc_size "$KPS" "$KPO" 0 40x3
@@ -34996,15 +35111,19 @@ loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for t
     until_file "$KPD/calls" "*36 by 2*"
     until_file "$KPD/calls" "*28 by 2*28 by 2*"
     until_file "$KPD/calls" "*37 by 2*"
+    kp_cockpit "$KPA"
+    until_file "$KPD/calls" "*31 by 1*"
     kpl="display-message -c $KPA -l cockpit: tmux opens no popup under 3 cells, and this one would be"
     is "#2627: a client under 3 cells is said on its status line for the popup keys, and no popup is asked for" \
-       "1|2|1|0" "$(grep -cxF -- "$kpl 36 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep \
+       "1|2|1|1|0" "$(grep -cxF -- "$kpl 36 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep \
 -cxF -- "$kpl 28 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep -cxF -- \
-"$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+"$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -cxF -- \
+"$kpl 31 by 1, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
     rc_size "$KPS" "$KPO" 0 80x24
 }
 # K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
-# only for a short side the key took from it, and the window for a fixed size.
+# for a short side the key took from it whose client side is 3 cells or more, the window for any
+# other short side, and both when the two short sides differ.
 kp_small() {                  # <client width> <client height> <from> [<width> <height>] -> what key-popup says, rc
     env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$KPA" "$KPPA" \
         "$1" "$2" "${4:-70%}" "${5:-70%}" "$3" ' board ' "$DIR/scripts/cockpit-board" 2>&1 </dev/null \
@@ -35055,7 +35174,7 @@ is "#2566: key-popup refuses a pane that is no pane id, no client, too few words
    "key-popup: @1 is no pane id, so no popup opened
 rc=1|cockpit: key-popup needs the client the key was pressed in, so no popup opened
 rc=1|cockpit: key-popup needs the client's size, a width, a height, their source, a title and a script
-rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info or cockpit-panel, not $DIR/scripts/tm
+rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-panel or cockpit-agents, not $DIR/scripts/tm
 rc=1|cockpit: key-popup needs the client's width and height, so no popup opened
 rc=1|cockpit: key-popup takes wh, h or - for the sides the size options set, not w
 rc=1|cockpit: the popup's width is 5%5, not N or N%, so no popup opened
@@ -35095,10 +35214,25 @@ kpl+=" gets no popup, so no popup opened"
 until_file "$KPD/calls" "*$kpl*"
 is "#2627: a control-mode client's press says it gets no popup" "1|0" \
    "$(grep -cxF -- "$kpl" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+# K12 (#2627): A presses t, then B. The agents list takes no pane and no client, so each popup's
+# command is the mark and the script alone, at the fixed 78% by 40%, on the client that pressed.
+# It runs last: a bound display-popup, as t was before, opens a real popup that waits for a key
+# and would take every press after it.
+kpq=$(. "$DIR/scripts/lib/fmt.sh" && shq "$DIR/scripts/cockpit-agents")
+loaded_on "$KPS" "#2627: the agents key opens each client's popup on its own client and pane" && {
+    : > "$KPD/calls"
+    kp_cockpit "$KPA"; kp_cockpit "$KPB"
+    until_file "$KPD/calls" "*display-popup -c $KPA *"
+    until_file "$KPD/calls" "*display-popup -c $KPB *"
+    kpt="-w 78% -h 40% -T  agents  -E COCKPIT_POPUP=1 $kpq"
+    is "#2627: the agents key opens each client's popup on its own client and pane" \
+       "1 1" "$(grep -cxF -- "display-popup -c $KPA -t $KPPA $kpt" "$KPD/calls") $(grep -cxF -- \
+"display-popup -c $KPB -t $KPPB $kpt" "$KPD/calls")"
+}
 "$TMUX_REAL" -L "$KPO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
 wait "$KPPIDC" 2>/dev/null
-unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_small
+unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_small kp_cockpit
 rm -rf "$KPD"
 fi
 
@@ -41066,15 +41200,12 @@ ac_wd() {                     # ac_wd <pane> -> cockpit-tui workdir's exit code
 is "the board: cursor, OPENCODE, CLAUDE are agents, snooze is not" "0 0 0 1" \
     "$(ac_wd "$ACU") $(ac_wd "$ACO") $(ac_wd "$ACL") $(ac_wd "$ACS")"
 
-# prefix t's popup: its command, as the binding holds it, run on this server. It starts with
-# the popup mark, an assignment sh takes as it is (#1248), then shq'd words only (#1467), and
-# /bin/sh runs list-panes (#1456). list-keys prints each " in it as \", which goes back to " here.
-ac_t=$(ac list-keys -T cockpit t |
-    sed -n "s/.* \"\\(COCKPIT_POPUP=1 '\\/bin\\/sh' '-c' .*\\)\"\$/\\1/p" | sed 's/\\"/"/g')
+# prefix t's popup: scripts/cockpit-agents, run on this server with no key to wait for (#2627).
 for p in "$ACU" "$ACO" "$ACL" "$ACS"; do ac set -p -t "$p" @panestate needs-input; done
 is "prefix t: the state of cursor, OPENCODE, CLAUDE, and - for snooze" \
     "needs-input needs-input needs-input - " \
-    "$(TMUX="$ACSP,0,0" sh -c "$ac_t" </dev/null 2>/dev/null | sed 1d | awk '{printf "%s ", $2}')"
+    "$(TMUX="$ACSP,0,0" "$DIR/scripts/cockpit-agents" </dev/null 2>/dev/null | sed 1d |
+        awk '{printf "%s ", $2}')"
 
 # tmux-jump: every pane is marked needs-input, so the cycle is the agents' panes alone.
 ac_jump() {                   # ac_jump <from> -> the pane prefix u lands on
@@ -42595,13 +42726,15 @@ gs source-file "$GSD/isagent.conf" >/dev/null 2>&1
 is "statusbar.conf: @cockpit_is_agent on ./claude ./codex <abs> <plain>" "1 1 1 1 " \
    "$(gs_each '#{E:@cockpit_is_agent}')"
 # The sites that hold the glob in a format of their own: each clause in the file, on the panes.
+# A missing file is its row's got.
 gs_clauses() {                # <file> -> each agent-glob clause's value on the four panes
     local c
+    [ -f "$DIR/$1" ] || { printf 'no file %s' "$1"; return; }
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump cockpit.tmux \
+for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump scripts/cockpit-agents \
             examples/full.tmux.conf tui/src/data/sessions.rs tui/src/poll/tick.rs; do
-    gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" | wc -l)
+    gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" 2>/dev/null | wc -l)
     is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
        "$(for _ in $(seq 1 "$gs_n"); do printf '1 1 1 1 '; done)" "$(gs_clauses "$gs_f")"
 done
@@ -42636,16 +42769,18 @@ is "a glob token with a slash: typed x/claude is no longer matched by |x/claude|
    "$(gs display -p -t "$GS_SL" '#{E:@cockpit_is_agent}')"
 gs set -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 # An empty name (no real pane has one: tmux falls back to the process name) is no agent:
-# each site's clause, its name read from an empty option, on a pane.
+# each site's clause, its name read from an empty option, on a pane. A missing file has no
+# clause, so the total falls short.
 gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
     for f in tui/src/poll/tick.rs scripts/lib/statusbar.conf \
              scripts/lib/review-deliver.sh \
-             scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
+             scripts/tmux-jump scripts/cockpit-agents examples/full.tmux.conf \
+             tui/src/data/sessions.rs; do
         while IFS= read -r c; do
             gs display -p -t "$GS_RC" "#{?${c//pane_current_command/@gs_empty},1,0}"
-        done < <(grep -oE "$GS_RE" "$DIR/$f")
+        done < <(grep -oE "$GS_RE" "$DIR/$f" 2>/dev/null)
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
 is "an empty name is no agent at any site: every clause, 9 of them, says 0" "0:9 " "$(gs_empty)"
@@ -43314,10 +43449,8 @@ fi
 echo "== every popup key cockpit.tmux binds starts its command with the scans' mark (#1248) =="
 # The scans skip a modal pane whose command starts with lib/fmt.sh's mark, so a popup without it
 # would count as a pane on tmux next-3.9. The six popup keys a default load binds: t, b, f, i, r
-# and w. t is the one display-popup, and tmux prints a bound command's argument as
-# #{pane_start_command} prints a pane's: both go through args_escape, which double-quotes a
-# string with a space. b, f, i, r and w run scripts/key-popup (#2566), whose one popup_open call
-# takes its command from popup_cmd.
+# and w. All six run scripts/key-popup (#2566, t since #2627), whose one popup_open call takes its
+# command from popup_cmd, so no key binds a display-popup of its own.
 # A popup command built anywhere but lib/fmt.sh's popup_cmd could start without the mark, so
 # only fmt.sh names it, by its variable or its text (#1467). fmt.sh's own lines are the
 # pattern's positive control: a pattern that matches nothing lists no file at all.
@@ -43330,7 +43463,7 @@ MPK="cockpit-mpk-$$"; SOCKS="$SOCKS $MPK"; MPKD=$(mktmpd)
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$MPK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 MPKL=$("$TMUX_REAL" -L "$MPK" list-keys -F '#{key_command}' 2>/dev/null)
-is "six keys open a popup, and each popup's command starts with the mark" "1 1|5|1 1" \
+is "six keys open a popup, and each popup's command starts with the mark" "0 0|6|1 1" \
    "$(grep -c 'display-popup' <<<"$MPKL") $(grep -c 'display-popup.* "COCKPIT_POPUP=1 ' <<<"$MPKL")|\
 $(grep -c 'key-popup' <<<"$MPKL")|$(grep -c '^popup_open ' "$DIR/scripts/key-popup") \
 $(sed -n '/^popup_open() {/,/^}/p' "$DIR/scripts/lib/fmt.sh" | grep -c -- '-E "$(popup_cmd ')"
