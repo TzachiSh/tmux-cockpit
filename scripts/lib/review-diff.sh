@@ -35,6 +35,7 @@ BIGCAP=$(( 32 * 1024 * 1024 ))
 # size's tab, tabs included. The probe is the flag the call uses: BusyBox has
 # -c but no --printf, and a failed stat lists nothing. BusyBox's -c ends
 # records with a newline only, so there a big name holding one is still split.
+# Status 1 when ls-files fails: a big file it did not list would go uncut (#2572).
 big_files() {                 # <dir>
     local dir=$1
     local -a sz=(--printf $'%s\t%n\\0') swap=(tr '\n\0' '\0\n')
@@ -48,6 +49,7 @@ big_files() {                 # <dir>
     | awk -F'\t' -v cap="$BIGCAP" \
           'NF >= 2 && $1 + 0 > cap { print "w" substr($0, index($0, "\t") + 1) }' \
     | tr '\n\0' '\0\n'
+    [ "${PIPESTATUS[0]}" -eq 0 ]
 }
 
 # Tracked paths whose diff can read a blob over BIGCAP, "t<path>" from the
@@ -62,27 +64,36 @@ big_files() {                 # <dir>
 # and hashes nothing, so the index needs --cached. The sizes are cat-file's
 # object headers: no blob is read. No renames: pairing them reads both blobs. A
 # gitlink's sha names no blob, and =all keeps diff-index out of its repo: a
-# status there runs its filters.
+# status there runs its filters. Status 1 when a git read fails or its rc record is missing
+# (the substitution killed): a size it did not read is a big blob uncut (#2572). The rc rides
+# in the stream, as git.sh's does: no record of a diff starts with "rc=".
 big_tree_paths() {            # <dir> <rev>
-    local m p om nm os ns i
+    local m p om nm os ns i drc='' crc=''
     local -a olds=() news=() paths=()
     local -A blobsz=()
-    while IFS= read -r -d '' m && IFS= read -r -d '' p; do
+    while IFS= read -r -d '' m; do
+        case $m in rc=*) drc=${m#rc=}; continue ;; esac
+        IFS= read -r -d '' p || break
         read -r om nm os ns _ <<<"$m"                  # ":<mode> <mode> <sha> <sha> <status>"
         [ "$om" != :160000 ] && [ "$nm" != 160000 ] || continue
         olds+=("$os"); news+=("$ns"); paths+=("$p")
-    done < <({ [ "$2" = HEAD ] \
-               || git -C "$1" --no-optional-locks diff-tree -r -z --no-renames "$2" HEAD --
+    done < <({ s=0
+               [ "$2" = HEAD ] \
+               || git -C "$1" --no-optional-locks diff-tree -r -z --no-renames "$2" HEAD -- || s=1
                git -C "$1" --no-optional-locks diff-index -z --no-renames \
-                   --ignore-submodules=all HEAD --
+                   --ignore-submodules=all HEAD -- || s=1
                git -C "$1" --no-optional-locks diff-index -z --no-renames --cached \
-                   --ignore-submodules=all HEAD --; } 2>/dev/null)
+                   --ignore-submodules=all HEAD -- || s=1
+               printf 'rc=%d\0' "$s"; } 2>/dev/null)
+    [ "$drc" = 0 ] || return 1
     [ "${#paths[@]}" -gt 0 ] || return 0
     while read -r m p; do
+        case $m in rc=*) crc=${m#rc=}; continue ;; esac
         case $p in ''|*[!0-9]*) ;; *) blobsz[$m]=$p ;; esac       # "<sha> missing" for 000...
     done < <(printf '%s\n' "${olds[@]}" "${news[@]}" | sort -u |
              git -C "$1" --no-optional-locks cat-file \
-                 --batch-check='%(objectname) %(objectsize)' 2>/dev/null)
+                 --batch-check='%(objectname) %(objectsize)' 2>/dev/null; printf 'rc=%d\n' "$?")
+    [ "$crc" = 0 ] || return 1
     for i in "${!paths[@]}"; do
         if [ "${blobsz[${olds[i]}]:-0}" -gt "$BIGCAP" ] \
             || [ "${blobsz[${news[i]}]:-0}" -gt "$BIGCAP" ]; then
@@ -94,16 +105,20 @@ big_tree_paths() {            # <dir> <rev>
 # The one list every reader takes: big_files' records, then with REV
 # big_tree_paths', a path once. "w" paths are from DIR, "t" ones from the root,
 # and each is printed as it came: the key that finds a twin is from the root,
-# or a subdir's untracked "a.bin" hides the root's deleted one.
+# or a subdir's untracked "a.bin" hides the root's deleted one. Status 1 when a git read
+# fails, its own or the two lists': a caller then cuts no file it missed (#2572). Each caller
+# reads the status from an rc record after the list, as here: no path record starts with "rc=".
 big_list() {                  # <dir> [rev]
-    local r k pre up=-
+    local r k pre up=- rc=''
     local -A seen=()
     while IFS= read -r -d '' r; do
+        case $r in rc=*) rc=${r#rc=}; continue ;; esac
         k=${r#?}
         [ -n "$k" ] || continue
         case $r in w*)                       # DIR's prefix, asked once
             [ "$up" != - ] \
-                || up=$(git -C "$1" --no-optional-locks rev-parse --show-prefix 2>/dev/null)
+                || up=$(git -C "$1" --no-optional-locks rev-parse --show-prefix 2>/dev/null) \
+                || return 1
             pre=$up
             while case $k in ../*) ;; *) false ;; esac; do      # ls-files' ../ from DIR
                 k=${k#../}; pre=${pre%/}
@@ -113,7 +128,9 @@ big_list() {                  # <dir> [rev]
         esac
         [ -z "${seen[$k]+x}" ] || continue
         seen[$k]=1; printf '%s\0' "$r"
-    done < <(big_files "$1"; [ -z "${2:-}" ] || big_tree_paths "$1" "$2")
+    done < <(big_files "$1" && { [ -z "${2:-}" ] || big_tree_paths "$1" "$2"; }
+             printf 'rc=%d\0' "$?")
+    [ "$rc" = 0 ]
 }
 
 # Sets the caller's rcx to the exclude entries of revdiff's own config file
@@ -186,23 +203,29 @@ revdiff_config_excludes() {
 # named. Untracked, it is shown only under --untracked: that is left out, and
 # the status is 1. Tracked or committed, revdiff may diff it in full whatever
 # the options say (at startup if it is first, or when selected): the status is
-# 2, and the caller must not start revdiff. DIR is the root:
+# 2, and the caller must not start revdiff. 3 when a git read fails, the big files' list or
+# whether one is tracked: the caller must not start revdiff either (#2572). DIR is the root:
 # revdiff's paths are from it.
 revdiff_files() {             # <dir> [rev]
-    local r bp e cut=0
+    local r bp e cut=0 rc='' ls
     local -a env=() rcx=()
     rdx=()
     while IFS= read -r -d '' r; do
+        case $r in rc=*) rc=${r#rc=}; continue ;; esac
         bp=${r#?}
         case $r in
             t[[:space:]]*|t*[[:space:]]) cut=2 ;;
             w[[:space:]]*|w*[[:space:]])
                 [ "$cut" -eq 2 ] || cut=1        # one tracked is enough: no more ls-files
-                [ "$cut" -eq 2 ] || [ -z "$(git -C "$1" --no-optional-locks ls-files \
-                    -- ":(literal)$bp" 2>/dev/null)" ] || cut=2 ;;
+                if [ "$cut" -ne 2 ]; then
+                    ls=$(git -C "$1" --no-optional-locks ls-files -- ":(literal)$bp" 2>/dev/null) \
+                        || return 3
+                    [ -z "$ls" ] || cut=2
+                fi ;;
         esac
         rdx+=("--exclude=$bp")
-    done < <(big_list "$1" "${2:-HEAD}")
+    done < <(big_list "$1" "${2:-HEAD}"; printf 'rc=%d\0' "$?")
+    [ "$rc" = 0 ] || return 3
     if [ "${#rdx[@]}" -gt 0 ]; then
         if revdiff_config_excludes; then
             for e in ${rcx[@]+"${rcx[@]}"}; do rdx+=("--exclude=$e"); done
@@ -265,7 +288,8 @@ tree_diff() {
         || { scratch_done; return 1; }
     local base=""
     if [ -n "$br" ]; then
-        base=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}" "$br" "$head")
+        base=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}" "$br" "$head") \
+            || { scratch_done; return 1; }
         base=${base%%$'\t'*}
     fi
     # Only a pathspec stops git hashing the big files. Exclusions alone still
@@ -273,14 +297,16 @@ tree_diff() {
     # paths are from the root, so :(top).
     local -a ex=() bigp=()
     case " $* " in *' -- '*) ;; *)
-        local r
+        local r brc=''
         while IFS= read -r -d '' r; do
+            case $r in rc=*) brc=${r#rc=}; continue ;; esac
             bigp+=("${r#?}")
             case $r in
                 w*) ex+=(":(exclude,literal)${r#?}") ;;
                 *)  ex+=(":(top,exclude,literal)${r#?}") ;;
             esac
-        done < <(big_list "$dir" "$base")
+        done < <(big_list "$dir" "$base"; printf 'rc=%d\0' "$?")
+        [ "$brc" = 0 ] || { scratch_done; return 1; }
         [ "${#ex[@]}" -gt 0 ] && ex=(-- "${ex[@]}") ;;
     esac
     # git diff exits 0 with or without changes: any other status is a diff that failed (a
@@ -362,14 +388,22 @@ scratch_index() {             # <dir> <gitdir>
 # A forced MODE that does not hold falls through, so the printed mode is the one
 # that held -- next_base relies on that. Prints "<rev>\t<label>\t<mode>".
 # Never called on an unborn HEAD. tui/src/data/info.rs mirrors this.
+# A git read that fails prints nothing and returns 1: it is no "uncommitted" (#2572).
+# merge-base's 1 is no merge base, an answer: the branch base does not hold.
 review_base() {               # <dir> [auto|since-review|branch|uncommitted] [branch] [head-sha]
-    local dir=$1 mode=${2:-auto} br=${3:-} head=${4:-} ref up mb
+    local dir=$1 mode=${2:-auto} br=${3:-} head=${4:-} ref up mb refs mrc=0
     local name sha ups track sym ckpt="" bups="" btrack="" ohead="" osha="" mainsha="" mastersha="" upsha=""
-    [ -n "$br" ] || br=$(git -C "$dir" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
+    [ -n "$br" ] || br=$(git -C "$dir" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null) \
+        || return 1
     ref="refs/cockpit/reviewed/${br:-HEAD}"
     # One for-each-ref for every candidate; exact names, since a pattern also
     # matches refs below it. :track is "[gone]" when `--verify @{u}` would fail.
     # US, not tab: tab is IFS whitespace and folds origin/HEAD's empty fields.
+    # Read whole first, for its status: no match is exit 0 and no rows.
+    refs=$(git -C "$dir" --no-optional-locks for-each-ref \
+        --format='%(refname)%1f%(objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref:short)' \
+        -- "$ref" "refs/heads/$br" refs/remotes/origin/HEAD refs/heads/main refs/heads/master 2>/dev/null) \
+        || return 1
     while IFS=$'\037' read -r name sha ups track sym; do
         case "$name" in
             "$ref")                   ckpt=$sha ;;
@@ -378,9 +412,7 @@ review_base() {               # <dir> [auto|since-review|branch|uncommitted] [br
             refs/heads/main)          mainsha=$sha ;;
             refs/heads/master)        mastersha=$sha ;;
         esac
-    done < <(git -C "$dir" --no-optional-locks for-each-ref \
-        --format='%(refname)%1f%(objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref:short)' \
-        -- "$ref" "refs/heads/$br" refs/remotes/origin/HEAD refs/heads/main refs/heads/master 2>/dev/null)
+    done <<<"$refs"
     case "$mode" in auto|since-review)
         [ -z "$ckpt" ] || { printf '%s\tsince last review\tsince-review\n' "$ckpt"; return 0; } ;;
     esac
@@ -395,8 +427,10 @@ review_base() {               # <dir> [auto|since-review|branch|uncommitted] [br
         else up=""
         fi
         if [ -n "$up" ] && { [ -z "$head" ] || [ "$upsha" != "$head" ]; }; then
-            mb=$(git -C "$dir" --no-optional-locks merge-base "$up" HEAD 2>/dev/null)
-            [ -n "$head" ] || head=$(git -C "$dir" --no-optional-locks rev-parse HEAD 2>/dev/null)
+            mb=$(git -C "$dir" --no-optional-locks merge-base "$up" HEAD 2>/dev/null) || mrc=$?
+            [ "$mrc" -le 1 ] || return 1
+            [ -n "$head" ] || head=$(git -C "$dir" --no-optional-locks rev-parse HEAD 2>/dev/null) \
+                || return 1
             if [ -n "$mb" ] && [ "$mb" != "$head" ]; then
                 printf '%s\tvs %s\tbranch\n' "$mb" "$up"; return 0
             fi
@@ -409,7 +443,8 @@ review_base() {               # <dir> [auto|since-review|branch|uncommitted] [br
 next_base() {                 # <dir> <current-mode>
     local dir=$1 cur=$2 m first="" prev="" out
     for m in since-review branch uncommitted; do
-        out=$(review_base "$dir" "$m"); [ "${out##*$'\t'}" = "$m" ] || continue
+        out=$(review_base "$dir" "$m") || return 1
+        [ "${out##*$'\t'}" = "$m" ] || continue
         [ -n "$first" ] || first=$m
         [ -n "$prev" ] && [ "$prev" = "$cur" ] && { printf '%s\n' "$m"; return 0; }
         prev=$m
@@ -459,20 +494,25 @@ git_entry_above() {           # <dir>
 # session's (lib/writes.sh, #1658), and 2 when that cannot be told: a tree_diff that fails
 # prints nothing too, and is no clean tree (#944), nor is a pane with no work dir (#959), its
 # cockpit-tui workdir timed out or failed too (#2640), nor a repo git refuses or cannot read
-# (#1286).
+# (#1286), nor a git read that failed (#2572).
 # Reads the mode the pane's own review chose with b, if any.
 delta_mode() {                # <pane>
     local pane=$1 dir root sess mode
     dir=$(pane_workdir "$pane")
     [ -n "$dir" ] || return 2          # no work dir for the pane: it cannot tell (#959)
-    root=$(git_root "$dir")
+    root=$(git_root "$dir") || return 2
     # Outside any git tree there is nothing to review: 1, which clears the mark. git fails
     # with the same 128 for a repo it refuses (safe.directory) or cannot read, so a .git
-    # on the walk up means it cannot tell: 2, which keeps the mark (#1286).
-    if ! git -C "$root" --no-optional-locks rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        git_entry_above "$dir" && return 2
-        return 1
-    fi
+    # on the walk up means it cannot tell: 2, which keeps the mark (#1286). Any other
+    # failure, a crash or a git.sh refusal, is no answer either: 2 (#2572).
+    local irc=0
+    git -C "$root" --no-optional-locks rev-parse --is-inside-work-tree >/dev/null 2>&1 || irc=$?
+    case $irc in
+        0) ;;
+        128) git_entry_above "$dir" && return 2
+             return 1 ;;
+        *) return 2 ;;
+    esac
     sess=$(session_dir "$pane" "$root")
     mode=$(cat -- "$sess/comments.md.base" 2>/dev/null)
     export COCKPIT_REVIEW_BASE=${mode:-auto}
@@ -518,15 +558,19 @@ approve() {                   # <dir>
     # count). Without it add exits 1 on that path, and no checkpoint is written
     # (#2442; git-add(1), --sparse). An older git refuses the option: the approve
     # fails, as the count does.
-    local r nbig=0 lost=0
+    local r nbig=0 lost=0 brc=''
     {
         [ ! -s "$tmp/pathspec" ] || cat -- "$tmp/pathspec" || lost=1
         while IFS= read -r -d '' r; do
+            case $r in rc=*) brc=${r#rc=}; continue ;; esac
             printf ':(exclude,literal)%s\0' "${r#w}"; nbig=$((nbig + 1))
-        done < <(big_list "$dir")
-    } > "$tmp/addspec" 2>/dev/null && [ "$lost" -eq 0 ] || { scratch_done; return 1; }
+        done < <(big_list "$dir"; printf 'rc=%d\0' "$?")
+    } > "$tmp/addspec" 2>/dev/null && [ "$lost" -eq 0 ] && [ "$brc" = 0 ] \
+        || { scratch_done; return 1; }
     [ "$nbig" -eq 0 ] || from=(--pathspec-from-file="$tmp/addspec" --pathspec-file-nul)
-    br=$(git -C "$dir" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
+    # A detached HEAD reads "HEAD", exit 0; a failed read must not write that ref (#2572).
+    br=$(git -C "$dir" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null) \
+        || { scratch_done; return 1; }
     tree=$(copy_git "$idx" -C "$dir" add -A --sparse ${from[@]+"${from[@]}"} 2>/dev/null \
            && { [ "${#links[@]}" -eq 0 ] \
                 || copy_git "$idx" "${links[@]}" < "$tmp/gitlinks" 2>/dev/null; } \
