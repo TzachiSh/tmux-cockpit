@@ -27639,6 +27639,12 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 ams_loaded
 is "a claude whose mod marked it loaded before its SessionStart ran is billed through the mod (#2646)" \
     "cockpit-tui: accounts: $amsp is billed to 2 through the account mod" "$(ams_run "$amsp")"
+# That switch billed the pane to 2: a new claude's SessionStart drops the bill, as after a crash,
+# so the rows below find the pane as they did before it.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_start
 # #2331: a mod marked held, as Claude Code's built-in guard keeps the engine's requests from it,
 # would bill nothing: the switch restarts and names the guard, and forgets the mark.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
