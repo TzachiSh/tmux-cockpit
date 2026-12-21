@@ -343,12 +343,10 @@ PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 # file browser (#363). run-shell expands #{pane_id}; the script's path goes
 # through fesc as pick_on's does.
 tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder #{pane_id}"
-# What is each agent doing: one line per pane, its state or - for a non-agent, and its
-# label as its tab shows it (#2116). display-popup expands no format in its command, so
-# list-panes gets the #{...}. The columns are tmux's own padding (p16), so a label with
-# spaces stays whole.
-tmux bind-key -T cockpit t display-popup -E -w 78% -h 40% -T ' agents ' \
-    "$(popup_sh 'tmux list-panes -a -F "$1"; read -r _' '#{p16:#{session_name}:#{window_index}} #{p12:#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{@panestate},-}} #{E:@cockpit_label}')"
+# What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
+# on the pressing client at a fixed 78% by 40% (#2627).
+tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+'#{client_height}' 78% 40% - ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
 # tmux keeps its drag flag when a popup eats the release and turns the next press
 # into MouseDragEnd1<where>, losing a tab click (#21). Stock leaves this unbound.
 tmux bind-key -n MouseDragEnd1Status switch-client -t =
@@ -365,8 +363,8 @@ tmux bind-key -n MouseUp1Border select-pane -t=
 # (#1345): run-shell, without -b so the popup waits for it, keeps that folder's name on the
 # pane. Its ## is run-shell's, so display-popup's -T gets the format and expands it on the pane.
 tmux bind-key b run-shell "$(fesc "$Q_BRANCH") --title '#{pane_id}'" '\;' \
-    run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' $(fesc "$(shq "$PW")") \
-$(fesc "$(shq "$PH")") ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+    run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' '#{client_height}' \
+$(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
 # tm --popup opens the popup itself: its height follows the session count,
@@ -388,7 +386,8 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_glyphs on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' \
-$(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") ' info ' $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
+'#{client_width}' '#{client_height}' $(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' info ' \
+$(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
 # Read at load like the key: a strict word, since the binary refuses any other.
@@ -400,7 +399,8 @@ case "$pmode" in
        pmode=auto ;;
 esac
 if [ -n "$pk" ]; then
-    ckey panel "$pk" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' 94% 90% ' panel ' \
+    ckey panel "$pk" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+'#{client_height}' 94% 90% - ' panel ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") COCKPIT_PANEL_MODE=${pmode:-auto}" || pk=""
 fi
 
@@ -419,8 +419,8 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
         ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
     else
-        ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' 90% \
-$(fesc "$(shq "$PH")") ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+        ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+'#{client_height}' 90% $(fesc "$(shq "$PH")") h ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".
@@ -489,13 +489,21 @@ fi
 # goes through %%% once into an option, so #( never runs. Four # for two expansions.
 # A session name's # is doubled by backreference: on 3.8 an s/// pattern of a bare #
 # matches nothing, and a ## replacement inserts nothing.
+# A new session starts in the moved pane's work folder, the board's and tm's (#2247), which
+# tmux-move writes into @cockpit_move_cwd once the name is typed. The pane is pinned by id, as
+# the source is. run-shell without -b waits for it, and the key unsets the option first, so a
+# failed or missing run leaves it empty and the if-shell creates nothing. The path waits in an
+# option, as @cockpit_rename_cmd's does: the block below is quoted. The key is the option's one
+# reader, so it is set with the key alone.
 if [ -n "$mk" ]; then
+    tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
     {
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
         cat <<'EOF'
     set -gF @cockpit_move_src "#{window_id}"
-    set -gF @cockpit_move_cwd "#{pane_current_path}"
-    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ }'\""
+    set -gF @cockpit_move_pane "#{pane_id}"
+    set -gu @cockpit_move_cwd
+    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
 }
 EOF
     } | skey move "$mk" || mk=""
