@@ -40655,6 +40655,17 @@ is "--check: with no board to list the accounts, one hooks/accounts row skips an
 is "--check: a list the board cannot give is a fail hooks/accounts row in its words, not a skip (#2062)" \
     "fail cockpit-tui: accounts: no account: HOME is not an absolute path $COCKPIT_TUI_BIN accounts dirs says why" \
     "$(slarow hooks/accounts HOME=rel CLAUDE_CONFIG_DIR="$SLA/.claude")"
+# A board that passes tui_check and the hook ABI, as it hands every other verb to the real one,
+# but whose list exits 3 and prints nothing: the row names the exit.
+cat > "$SLA/board-3" <<EOF
+#!/bin/sh
+[ "\$1 \$2" = "accounts dirs" ] && exit 3
+exec '$COCKPIT_TUI_BIN' "\$@"
+EOF
+chmod +x "$SLA/board-3"
+is "--check: a board that fails its list and says nothing is a fail hooks/accounts row with its exit (#2062)" \
+    "fail cockpit-tui accounts dirs exited 3 $SLA/board-3 accounts dirs says why" \
+    "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-3")"
 rm -rf "$SLA"
 unset -f slarun slarow
 fi
