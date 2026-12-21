@@ -79,7 +79,7 @@ mod tests {
             us: 0,
             pane: Some("%1"),
             config: None,
-            said: Some("%1\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
+            said: Some("%1\u{1f}\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
             tmux_review: None,
             claude_pid: None,
         };
@@ -98,15 +98,16 @@ mod tests {
 
     /// #2290: a SessionStart names the claude whose `CLAUDE_PID` the verb's one read of its
     /// environment put in [`Ctx::claude_pid`], here this test's own process, named by
-    /// [`crate::data::agents::proc_mark`]. With none in it, the option is unset.
+    /// [`crate::data::agents::proc_mark`], last, on a pane whose option names another. With none
+    /// in it, the option is unset. On a pane whose option names that claude, nothing is written.
     #[test]
     fn a_session_start_names_the_claude_pid_its_ctx_holds() {
         let p = format!(r#"{{"session_id":"{ID}","cwd":"/w","hook_event_name":"SessionStart","source":"compact"}}"#);
         let ev = event::read(Verb::Session, p.as_bytes()).expect("the payload types");
         let me = std::process::id().to_string();
         let mark = crate::data::agents::proc_mark(&crate::data::agents::proc_root(), &me).expect("this test's start time");
-        let said = format!("%1\u{1f}{ID}\u{1f}/w\u{1f}/w\u{1f}1\n");
-        let last = |claude_pid| {
+        let last = |pid: &str, claude_pid| {
+            let said = format!("%1\u{1f}{pid}\u{1f}{ID}\u{1f}/w\u{1f}/w\u{1f}1\n");
             let cx = Ctx {
                 now: 0,
                 us: 0,
@@ -119,7 +120,18 @@ mod tests {
             let fx = Session.on(&ev, &cx).expect("a whole read");
             fx.tmux.iter().map(|c| c.join(" ")).collect::<Vec<_>>()
         };
-        assert_eq!(last(Some(me.as_str())), [format!("set-option -p -t %1 @cockpit_claude_pid {mark}")]);
-        assert_eq!(last(None), ["set-option -pu -t %1 @cockpit_claude_pid"]);
+        let got = last("1:1", Some(me.as_str()));
+        assert_eq!(
+            got.last(),
+            Some(&format!("set-option -p -t %1 @cockpit_claude_pid {mark}")),
+            "{got:?}"
+        );
+        let got = last("1:1", None);
+        assert_eq!(
+            got.last().map(String::as_str),
+            Some("set-option -pu -t %1 @cockpit_claude_pid"),
+            "{got:?}"
+        );
+        assert!(last(&mark, Some(me.as_str())).is_empty(), "the same claude");
     }
 }

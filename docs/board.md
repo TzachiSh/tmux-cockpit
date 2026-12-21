@@ -820,7 +820,10 @@ malformed pane id, with the usage on stderr only. Every shell reader of a pane's
 folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane, a
 holding `@cockpit_dir` or not, since a fresh `active-in` tree outranks a
 hook-written one (#462), and its test of an agent pane is the only one (#2168);
-without an answer it takes `@cockpit_dir`, else the pane's cwd. A board
+on its exit 1 it takes `@cockpit_dir`, else the pane's cwd. A call past its 3 s
+bound gives status 4 and no folder, and any other non-zero exit status 5 and no
+folder, and `pane_no_dir` says `cockpit-tui workdir took over 3 s for the pane
+%N` or `cockpit-tui workdir failed for the pane %N` (#2640). A board
 `tui_state` refuses is not asked: for every pane `pane_workdir` then gives
 status 3 and no folder (#2146).
 

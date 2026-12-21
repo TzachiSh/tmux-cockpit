@@ -178,7 +178,8 @@ act() {
     fi
     # The same command in another folder is another session or repo (#1344). The folder is the
     # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
-    # has none, and is named as gone.
+    # has none, and is named as gone; a cockpit-tui workdir that timed out or failed is named so
+    # (#2640).
     nwd=$(pane_workdir "$target"); rc=$?
     if [ "$rc" -ne 0 ]; then
         why=$(pane_no_dir "$rc" "$target")
@@ -248,7 +249,8 @@ fi
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
 # beside its state. A hide from before #1344 has none, and takes the folder of now: the pane's
 # work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
-# board tui_state refuses could give status 3 here.
+# board tui_state refuses could give status 3 here. A cockpit-tui workdir that timed out or
+# failed (4, 5) is told, as a gone pane is (#2640).
 wd='' wdf=${saved:+${saved%.state}.wd}
 if [ "${#resume[@]}" -gt 0 ] && [ -f "$wdf" ] && mv -f "$wdf" "$d/resume.wd" 2>/dev/null; then
     IFS= read -r -d '' wd < "$d/resume.wd"

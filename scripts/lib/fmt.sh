@@ -229,6 +229,32 @@ popup_fits() {                # <width> <height>
   return 1
 }
 
+# Whether a key's '#{client_width}' and '#{client_height}' are a size (#2627). 1, with the clause
+# in REPLY, when not. tmux 3.8 prints #{client_height} only for a client whose tty started
+# (format.c:1616-1621), and a control-mode client never starts one (server-client.c:3028-3030),
+# while its #{client_width} is still a number (format.c:1783-1788): so an empty height is that
+# client, which tmux gives no popup anyway (cmd-display-menu.c:594).
+popup_client_size() {         # <client width> <client height>
+  [[ $1 =~ ^[0123456789]+$ && $2 =~ ^[0123456789]+$ ]] && return 0
+  if [ -z "$2" ]; then REPLY="has no client height: a control-mode client gets no popup"
+  else REPLY="needs the client's width and height"; fi
+  return 1
+}
+
+# The cells a popup's -w or -h of VALUE gives on WHOLE cells, read as tmux reads it (#2627):
+# N% is WHOLE * N / 100, rounded down, and N is N (tmux 3.8 arguments.c:997-1040,
+# args_string_percentage, which cmd-display-menu.c:602 and :612 call with the client's size).
+# 10#: a leading 0 would read as octal, so 010 would be 8 and 08 an error (#2551). 1 for a
+# value that is not one or more digits with at most one trailing %, which tmux refuses too.
+popup_cells() {               # <var> <value> <whole>
+  local n=${2%\%}
+  [[ $n =~ ^[0123456789]+$ ]] || return 1
+  case $2 in
+    *%) printf -v "$1" '%d' "$((10#$n * $3 / 100))" ;;
+    *)  printf -v "$1" '%d' "$((10#$n))" ;;
+  esac
+}
+
 # Opens a popup on CLIENT over TARGET and judges it by tmux's words (#2552), as display-popup
 # gives no status that tells a refusal: it waits until the popup closes (tmux 3.8
 # cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
