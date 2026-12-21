@@ -439,7 +439,10 @@ else
     # A board that cannot run is said here, before the pane's folder is read and before any
     # popup, editor or viewer (#2146). 0: run-shell would show a non-zero exit over the note.
     tui_ready || exit 0
-    dir=$(pane_workdir "$pane")
+    dir=$(pane_workdir "$pane"); rc=$?
+    # A cockpit-tui workdir that ran past its bound or failed (status 4, 5) gives no folder: that is
+    # said, and nothing opens on a folder the board did not give (#2640). 0, as above.
+    case $rc in 4|5) note "cockpit: $(pane_no_dir "$rc" "$pane")"; exit 0 ;; esac
     # popup titles name the folder used through folder_title (#1887). -T is a format, so each
     # title goes through fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
     dirlast=$(folder_title "$dir")

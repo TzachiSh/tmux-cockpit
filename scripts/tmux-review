@@ -89,15 +89,19 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         0 when nothing comes back (none pinned, approved,
                                         discarded or left for later),
                                         1 when the popup cannot open (no attached client, the
-                                        pane gone, no session dir), revdiff is missing or
-                                        failed, git refuses the repo, or no review opened,
+                                        pane gone, cockpit-tui workdir timed out or failed, no
+                                        session dir), revdiff is missing or failed, git
+                                        refuses the repo, or no review opened,
                                         2 when <pane> is empty or not a pane id, or -p is
                                         given one that is not,
                                         3 when it cannot load: bash older than 4, or a library,
                                         4 when there is no state folder (lib/xdg.sh), or under
                                         Claude Code's env scrub no tmux server answered,
                                         5 when cockpit-tui refuses, as below
-  tmux-review --dir <pane>              the tree <pane> works in, as the board shows it
+  tmux-review --dir <pane>              the tree <pane> works in, as the board shows it.
+                                        Exit 1 and nothing when <pane> is gone or no pane,
+                                        2 when tmux fails the read, 4 with the reason on
+                                        stderr when cockpit-tui workdir timed out or failed
 A mode that reads a pane (none, --delta, --request, --dir, and --loop with -p) exits 5 with the
 reason on stderr when cockpit-tui is missing, will not run, does not answer --version or is
 older than the plugin needs, or when there is no timeout on PATH to ask it with.
@@ -177,7 +181,12 @@ case "${1:-}" in
     --request)
         shift; request "${1:-}" ;;
     --dir)
-        shift; pane_workdir "${1:-}" ;;
+        # pane_workdir's 4 and 5 (#2640) are said, and exit 4: 5 is the refused board's, above.
+        shift; pane_workdir "${1:-}"; rc=$?
+        case $rc in
+            4|5) printf 'cockpit: %s\n' "$(pane_no_dir "$rc" "${1:-}")" >&2; exit 4 ;;
+        esac
+        exit "$rc" ;;
     -h|--help)
         usage; exit 0 ;;
     "")

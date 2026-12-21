@@ -521,11 +521,12 @@ PowerShell tool commands and hook commands", and that process's start time
 pane with no `@cockpit_claude_pid`, or one that is not two numbers joined by a
 colon, gets no `loaded` mark: `account-mod` prints
 `agent-state account-mod: %N has no @cockpit_claude_pid, so loaded was not written`
-and exits 1. A tmux read of the option that fails, or that answers for another
-pane, as `display-message` does for a pane that is gone, writes no mark either:
+and exits 1. A tmux read of the option that fails, or whose answer is not that
+pane's, writes no mark either (from a shell, `display-message` answers a pane
+that is gone with every field empty and exit 0, on tmux 3.8). It prints
 tmux's error when it gave one, then
 `agent-state account-mod: tmux did not read %N's @cockpit_claude_pid, so loaded was not written`,
-and exit 2. The mod says either as it says any write that failed. The switch
+and exits 2. The mod says either as it says any write that failed. The switch
 takes the mod's way only while the pane's claude is the process the mark names
 (docs/accounts.md).
 

@@ -5,7 +5,7 @@
 //! gh started by its full path answers every list with `[]`. Each row writes PATH under the lock.
 mod fake;
 
-use cockpit_tui::panel::changes::{Changes, Collector, Gh, Note};
+use cockpit_tui::panel::changes::{Changes, Collector, Gh, Kind, Note};
 use fake::{Scratch, assert_gh_is_the_rigs, rig_path, write_exec};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,10 @@ printf '%s\n' "$*" >> "$0.argv"
 cat "$0.$1"
 "#;
 
+/// Runs git found on PATH under the lock, as a row's collect sets PATH to its rig's stand-in git
+/// while it holds the lock (#2625).
 fn git(dir: &Path, args: &[&str]) {
+    let _held = fake::env_lock();
     let o = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -41,6 +44,10 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str, then: &str) -> Rig {
+        // PATH read under the lock: another row's collect holds it with PATH set to that rig's
+        // stand-in git, and a rig built from that PATH runs the other rig's git, gone once that
+        // row's scratch folder is (#2625)
+        let held = fake::env_lock();
         let s = Scratch::fresh(std::env::temp_dir().join(format!("cockpit-changes-branch-{tag}-{}", std::process::id())));
         let bin = s.join("rig/bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -61,6 +68,7 @@ impl Rig {
         );
         write_exec(&gbin.join("git"), &body);
         let git_path = std::env::join_paths(std::iter::once(gbin).chain(std::env::split_paths(&path))).unwrap();
+        drop(held);
         Rig { s, bin, gh_path, git_path }
     }
 
@@ -74,21 +82,36 @@ impl Rig {
         d
     }
 
-    /// One collect of `dir` with the rig's git first on PATH, under the lock.
-    fn collect(&self, dir: &Path) -> Changes {
-        let held = fake::env_lock();
-        let was = std::env::var_os("PATH").unwrap_or_default();
-        // SAFETY: every row of this binary writes PATH under the lock it holds
-        unsafe { fake::set_var(&held, "PATH", &self.git_path) };
+    /// A collector on the rig's gh, its clock stopped, so every collect is inside one floor.
+    fn collector(&self) -> Collector {
         let gh = Gh {
             program: self.bin.join("gh").into_os_string(),
             path: Some(self.gh_path.clone()),
             budget: Duration::from_secs(20),
         };
-        let mut c = Collector::new(gh, Some(self.s.join("store")), Box::new(|| 1_763_000_000));
+        Collector::new(gh, Some(self.s.join("store")), Box::new(|| 1_763_000_000))
+    }
+
+    /// One collect of `dir` by a new collector.
+    fn collect(&self, dir: &Path) -> Changes {
+        self.collect_in(&mut self.collector(), dir)
+    }
+
+    /// One collect of `dir` by `c`, with the rig's git first on PATH, under the lock.
+    fn collect_in(&self, c: &mut Collector, dir: &Path) -> Changes {
+        let held = fake::env_lock();
+        let was = std::env::var_os("PATH").unwrap_or_default();
+        // SAFETY: every row of this binary writes PATH under the lock it holds
+        unsafe { fake::set_var(&held, "PATH", &self.git_path) };
         let got = c.collect(dir.to_str().unwrap());
         unsafe { fake::set_var(&held, "PATH", &was) };
         got
+    }
+
+    /// How many times gh was asked for a run list.
+    fn ci_calls(&self) -> usize {
+        let argv = std::fs::read_to_string(self.bin.join("gh.argv")).unwrap_or_default();
+        argv.lines().filter(|l| l.starts_with("run list")).count()
     }
 
     /// Whether gh was asked for a run list.
@@ -142,4 +165,58 @@ fn on_a_branch_the_ci_call_names_it() {
     assert!(!c.notes.contains(&Note::NoBranch), "{:?}", c.notes);
     let argv = std::fs::read_to_string(r.bin.join("gh.argv")).unwrap();
     assert!(argv.lines().any(|l| l.starts_with("run list --branch main ")), "{argv}");
+}
+
+/// The stand-in git's mode file: while it exists, symbolic-ref sleeps past the git budget.
+const LATE_WHILE: &str = r#"[ -e "$(dirname "$0")/late" ] && sleep 5"#;
+
+/// One CI run, failed, for the stand-in gh's run list.
+const ONE_RUN: &str = r#"[{"databaseId":7,"workflowName":"ci","status":"completed","conclusion":"failure"}]"#;
+
+/// Whether `c` holds a CI row.
+fn has_ci(c: &Changes) -> bool {
+    c.items.iter().any(|i| i.kind == Kind::Ci)
+}
+
+/// #2625: a branch read past the budget, then one that answers inside the floor: the second
+/// collect keeps no note of the first read's failure.
+#[test]
+fn a_late_branch_read_is_not_said_again_once_the_read_answers() {
+    let r = Rig::new("late-then-ok", LATE_WHILE);
+    let d = r.repo();
+    let late = r.s.join("gitbin/late");
+    std::fs::write(&late, "").unwrap();
+    let mut c = r.collector();
+    let first = r.collect_in(&mut c, &d);
+    assert!(said(&first, "git: took too long, CI left out"), "{:?}", first.notes);
+    std::fs::remove_file(&late).unwrap();
+    let second = r.collect_in(&mut c, &d);
+    assert!(!said(&second, "git: took too long, CI left out"), "{:?}", second.notes);
+}
+
+/// #2625: a checkout to another branch inside the floor shows no CI row of the branch before.
+#[test]
+fn a_checkout_inside_the_floor_shows_no_ci_row_of_the_branch_before() {
+    let r = Rig::new("switch", "false");
+    std::fs::write(r.bin.join("gh.run"), ONE_RUN).unwrap();
+    let d = r.repo();
+    let mut c = r.collector();
+    let first = r.collect_in(&mut c, &d);
+    assert!(has_ci(&first), "{:?}", first.items);
+    git(&d, &["checkout", "-q", "-b", "other"]);
+    let second = r.collect_in(&mut c, &d);
+    assert!(!has_ci(&second), "{:?}", second.items);
+}
+
+/// #2625 keeps the floor: two collects on the same branch inside it ask gh for CI once.
+#[test]
+fn two_collects_on_one_branch_inside_the_floor_ask_ci_once() {
+    let r = Rig::new("same", "false");
+    std::fs::write(r.bin.join("gh.run"), ONE_RUN).unwrap();
+    let d = r.repo();
+    let mut c = r.collector();
+    let first = r.collect_in(&mut c, &d);
+    let second = r.collect_in(&mut c, &d);
+    assert!(has_ci(&first) && has_ci(&second), "{:?} {:?}", first.items, second.items);
+    assert_eq!(r.ci_calls(), 1);
 }

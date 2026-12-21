@@ -53,7 +53,9 @@ request() {                   # <pane>
         printf ' — nowhere to open the review\n' >&2
         exit 1
     fi
-    dir=$(pane_workdir "$pane")
+    dir=$(pane_workdir "$pane"); rc=$?
+    # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
+    case $rc in 4|5) printf 'tmux-review: %s\n' "$(pane_no_dir "$rc" "$pane")" >&2; exit 1 ;; esac
     [ -n "$dir" ] || { printf 'tmux-review: the pane is gone\n' >&2; exit 1; }
     root=$(git_root "$dir"); sess=$(session_dir "$pane" "$root"); store="$sess/comments.md"
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
@@ -103,13 +105,15 @@ request() {                   # <pane>
 # The pane is REVIEW_PANE_ID (-p), else the client's: a bare `display-message -p`
 # inside a popup falls back to the most recently active client.
 main_entry() {
-    local pane dir
+    local pane dir rc
     pane=${REVIEW_PANE_ID:-$(tmux display-message -p '#{pane_id}' 2>/dev/null)}
     if [ -z "$pane" ]; then
         printf 'tmux-review: no tmux client to resolve a pane from\n' >&2
         exit 1
     fi
-    dir=$(pane_workdir "$pane")
+    dir=$(pane_workdir "$pane"); rc=$?
+    # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
+    case $rc in 4|5) dmsg "cockpit: $(pane_no_dir "$rc" "$pane")" 2>/dev/null; return 0 ;; esac
     if [ -z "$dir" ]; then
         dmsg "cockpit: the pane is gone" 2>/dev/null
         return 0
