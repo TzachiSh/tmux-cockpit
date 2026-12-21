@@ -27509,9 +27509,9 @@ done
 is "account-mod loaded on a pane with no claude pid, or one of another shape, writes nothing and says so (#2290)" \
     "$ammn $ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
 # #2290: a tmux read of the claude pid that fails gives no loaded mark, and says the read failed
-# with exit 2. A pane that is gone: display-message answers for another pane and exits 0, so the
-# read is known by the pane it names, with no word from tmux. No server at TMUX: tmux's error
-# comes first.
+# with exit 2. A pane that is gone: display-message answers every field empty and exits 0 (tmux
+# 3.8), so the read is known by the id it lacks, with no word from tmux. No server at TMUX: tmux's
+# error comes first.
 ammo=$(amm_run %999 loaded)
 ammx=$(AMM_TMUX="$ammd/no-server,0,0" amm_run "$amma" loaded)
 is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
