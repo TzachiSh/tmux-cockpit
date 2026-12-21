@@ -23,3 +23,8 @@ pub static ALL: &[&dyn super::plugin::Plugin] = &[
     &review_gate::ReviewGate,
     &writes::Writes,
 ];
+
+/// The plugins a Stop runs when the walk to the claude above the hook faults: review-gate alone,
+/// which then plans its concession and rewake cap and nothing else, as those need no board and an
+/// uncapped /goal chain is the costly failure (#1992, #2112).
+pub static FAULTED: &[&dyn super::plugin::Plugin] = &[&review_gate::ReviewGate];

@@ -1024,8 +1024,8 @@ reload_on() {                 # <-L socket name> [run-shell command] -> 0, or a 
     "$TMUX_REAL" -L "$1" run-shell "${2:-$DIR/cockpit.tmux}" >/dev/null 2>&1
     loaded_on "$1" "a reload of cockpit.tmux on $1 ran (#662)"
 }
-# review-gate keys its state files on the pane id AND the server's socket path
-# (issue #88). Spelled out here rather than read back from the script: a test
+# The review-gate plugin keys its state files on the pane id AND the server's socket path
+# (issue #88, tui/src/hook/review.rs's key). Spelled out here rather than read back from the script: a test
 # that asks the code under test for its own answer agrees with any answer.
 gate_key() {                  # <socket> <pane-id>
     need_sock "$1" gate_key || return 1
@@ -3053,20 +3053,20 @@ is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, a
 unset -f lqs lqo lqp; unset LQ LQD LQLOG LQP LQM LQH lq_f lq_no lqrc
 fi
 
-echo "== review-gate and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
+echo "== review-gate --concede and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
 # Each copy of scripts/ lacks the libs its name lists, dot-joined, made with cp -R under mktmpd.
 # A tmux on PATH logs each display-message that is no -p read, then runs the shim. A stub board
 # answers hook launch with 0, or with 1 once $LGD/launch1 exists, and fails every other hook with 2.
 # Each call's stdout goes to $LGD/out and its stderr to $LGD/err. A fault whose lib/fmt.sh cannot
 # load stays unsaid, since fmt.sh holds hook_fault, and --concede, the agent's own call, keeps its
 # stderr line and shows nothing on the client.
-if need_tmux "a lib that fails to load in review-gate or agent-context"; then :; else
+if need_tmux "a lib that fails to load in review-gate --concede or agent-context"; then :; else
 LG="cockpit-lg-$$"; SOCKS="$SOCKS $LG"
 LGD=$(mktmpd); LGLOG="$LGD/calls"
 "$TMUX_REAL" -L "$LG" -f /dev/null new-session -d -s t -c "$LGD" -x 80 -y 24 \
     'exec -a claude sleep 300' >/dev/null 2>&1
 LGP=$("$TMUX_REAL" -L "$LG" list-panes -t t -F '#{pane_id}')
-for lg_c in xdg hook tui xdg.fmt hook.fmt pane; do
+for lg_c in hook tui hook.fmt pane; do
     mkdir "$LGD/no$lg_c"; cp -R "$DIR/scripts" "$LGD/no$lg_c/"
     for lg_f in ${lg_c//./ }; do rm "$LGD/no$lg_c/scripts/lib/$lg_f.sh"; done
 done
@@ -3093,24 +3093,7 @@ lgr() {                       # <dir> <script> <payload> [args...]: one call, it
 }
 lgb() { wc -c < "$LGD/out" | tr -d ' '; }    # the bytes the call put on stdout
 lgn() { grep -c "$1" "$LGLOG"; }              # <text>: the logged messages that hold it
-LGM='display-message -d 0 -l tmux-cockpit: review-gate could not load scripts/lib'
 LGC='display-message -d 0 -l tmux-cockpit: agent-context could not load scripts/lib'
-LGS="this Stop handed over no queued review and kept no rewake count"
-LGSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
-lgr "$LGD/noxdg/scripts" review-gate "$LGSTOP"; lgrc=$?
-is "#2055: a Stop without lib/xdg.sh says so, and prints nothing" \
-    "0|$LGM/xdg.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
-lgr "$LGD/nohook/scripts" review-gate "$LGSTOP"; lgrc=$?
-is "#2055: a Stop without lib/hook.sh says so, and prints nothing" \
-    "0|$LGM/hook.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
-lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
-is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
-    "0|$LGM/tui.sh, so this Stop handed over no queued review|0" \
-    "$lgrc|$(cat "$LGLOG")|$(lgb)"
-# #2530: a Stop checks TMUX_PANE with lib/pane.sh's is_pane, so it needs that lib too.
-lgr "$LGD/nopane/scripts" review-gate "$LGSTOP"; lgrc=$?
-is "#2530: a Stop without lib/pane.sh says so, and prints nothing" \
-    "0|$LGM/pane.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 lgr "$LGD/notui/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/tui.sh says it on stderr only, with no client message" \
     "1|review-gate --concede: lib/tui.sh cannot load; nothing recorded|" \
@@ -3119,36 +3102,6 @@ lgr "$LGD/nohook/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/hook.sh says it on stderr only, with no client message" \
     "1|review-gate --concede: lib/hook.sh cannot load; nothing recorded|" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")"
-lgr "$LGD/noxdg.fmt/scripts" review-gate "$LGSTOP"; lgrc=$?
-is "#2055: a Stop without lib/xdg.sh and lib/fmt.sh says nothing and exits 0" \
-    "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
-# #2255: a Stop with no pane has no client to show a lib fault on: an agent-view worker's
-# (CLAUDE_JOB_DIR set, no TMUX_PANE) or one run under tmux from no pane. It says it in one stderr
-# line and exits 1, Claude Code's non-blocking error, and calls no tmux. The worker rows set
-# CLAUDE_CODE_SESSION_KIND=bg, which hooks never see: the old test on it ended them saying nothing.
-lgw() {                       # <dir> [NAME=value...]: one Stop with TMUX set and no TMUX_PANE
-    local s=$1; shift
-    : > "$LGLOG"
-    printf '%s\n' "$LGSTOP" | env -u TMUX_PANE -u CLAUDE_JOB_DIR -u CLAUDE_CODE_SESSION_KIND \
-        PATH="$LGD:$PATH" TMUX="$SOCKDIR/$LG,0,0" COCKPIT_TUI_BIN="$LGD/board" \
-        XDG_STATE_HOME="$LGD/state" "$@" "$s/review-gate" > "$LGD/out" 2> "$LGD/err"
-}
-LGJ=(CLAUDE_JOB_DIR="$LGD/job" CLAUDE_CODE_SESSION_KIND=bg)
-for lg_c in xdg hook xdg.fmt; do
-    lgw "$LGD/no$lg_c/scripts" "${LGJ[@]}"; lgrc=$?
-    is "#2255: a worker's Stop without lib/${lg_c//./.sh and lib/}.sh says so on stderr and exits 1" \
-        "1|review-gate: lib/${lg_c%%.*}.sh cannot load; $LGS||0" \
-        "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
-done
-lgw "$LGD/noxdg/scripts"; lgrc=$?
-is "#2255: a Stop under tmux from no pane without lib/xdg.sh says so on stderr and exits 1" \
-    "1|review-gate: lib/xdg.sh cannot load; $LGS||0" \
-    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
-# #2530: lib/pane.sh loads before the exit for no pane, so a worker's Stop without it says so too.
-lgw "$LGD/nopane/scripts" "${LGJ[@]}"; lgrc=$?
-is "#2530: a worker's Stop without lib/pane.sh says so on stderr and exits 1" \
-    "1|review-gate: lib/pane.sh cannot load; $LGS||0" \
-    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
 LGH="the context gauge, the allowance and the title are not read, and the status line is empty"
 LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
 LGPAY=$LGPAY'"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":1999999999}}}'
@@ -3220,8 +3173,8 @@ is "#2091: agent-context whose board fails hook launch writes nothing and draws 
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @panestate_ctx)|$(
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @cockpit_title)"
 "$TMUX_REAL" -L "$LG" kill-server >/dev/null 2>&1
-unset -f lgr lgw lgb lgn lgtp lgmain
-unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY LGJ lg_c lg_f lgrc LGMP LGNP lg_v
+unset -f lgr lgb lgn lgtp lgmain
+unset LG LGD LGLOG LGP LGC LGH LGPAY lg_c lg_f lgrc LGMP LGNP lg_v
 fi
 
 echo "== a hook outside tmux shows its fault on no client of the default server (#2069) =="
@@ -3231,7 +3184,7 @@ echo "== a hook outside tmux shows its fault on no client of the default server 
 # display-message that is no -p read and execs the real one, not the shim, which sends a call with
 # no TMUX to the suite's socket. show-messages logs each display-message twice, as the command
 # and as the message on a client; lvm counts the message lines of the attached client alone.
-# Copies of scripts/ lack one lib each, made with cp -R under mktmpd. A stub board fails with 2.
+# A copy of scripts/ lacks lib/tui.sh, made with cp -R under mktmpd. A stub board fails with 2.
 # The default server's socket is in SOCKP for the backstop (#814), and a TMPDIR too long for a
 # socket under the block's folder skips the block, as sock_long says (#766).
 LVD=$(mktmpd)
@@ -3248,10 +3201,7 @@ SOCKP="$SOCKP$LVS"$'\n'
     >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -S "$LVS" list-clients -F '#{client_name}'
 LVC=$("$TMUX_REAL" -S "$LVS" list-clients -F '#{client_name}')
-for lv_f in xdg tui; do
-    mkdir "$LVD/no$lv_f"; cp -R "$DIR/scripts" "$LVD/no$lv_f/"
-    rm "$LVD/no$lv_f/scripts/lib/$lv_f.sh"
-done
+mkdir "$LVD/notui"; cp -R "$DIR/scripts" "$LVD/notui/"; rm "$LVD/notui/scripts/lib/tui.sh"
 printf '#!/bin/sh\nexit 2\n' > "$LVD/board"; chmod +x "$LVD/board"
 mkdir "$LVD/bin"
 cat > "$LVD/bin/tmux" <<LVEOF
@@ -3268,38 +3218,29 @@ lvr() {                       # <script> <payload> [args...]: one call outside t
         "$s" "$@" > "$LVD/out" 2> "$LVD/err"
 }
 lvm() { "$TMUX_REAL" -S "$LVS" show-messages 2>/dev/null | grep -cF "$LVC message: tmux-cockpit:"; }
-LVSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
 LVSUB='{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'
-lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"; lvrc=$?
-is "#2069: a Stop without lib/xdg.sh outside tmux shows nothing on the default server's client" \
-    "|0" "$(cat "$LVLOG")|$(lvm)"
-# #2255: it has no pane, so it says the fault on stderr and exits 1, as the #2055 block's Stops.
-is "#2255: a Stop without lib/xdg.sh outside tmux exits 1, its line on stderr, stdout empty" \
-    "1|review-gate: lib/xdg.sh cannot load; this Stop handed over no queued review and kept no \
-rewake count|" "$lvrc|$(cat "$LVD/err")|$(cat "$LVD/out")"
 lvr "$LVD/notui/scripts/agent-state" "$LVSUB" sub-start
 is "#2069: sub-start without lib/tui.sh outside tmux shows nothing on the default server's client" \
     "|0" "$(cat "$LVLOG")|$(lvm)"
 lvr "$DIR/scripts/agent-state" "$LVSUB" sub-start
 is "#2069: sub-start whose board fails outside tmux shows nothing on the default server's client" \
     "|0" "$(cat "$LVLOG")|$(lvm)"
-# Under tmux, with TMUX naming that server and TMUX_PANE a pane of it, the same Stop shows its
-# fault there: the two observers above see a message when one is sent. With no pane it would say
-# it on stderr (#2255, the #2055 block).
+# Under tmux, with TMUX naming that server and TMUX_PANE a pane of it, the same sub-start shows its
+# fault there: the two observers above see a message when one is sent.
 lv_n=$(lvm); : > "$LVLOG"
 LVP=$("$TMUX_REAL" -S "$LVS" list-panes -t t -F '#{pane_id}')
-printf '%s\n' "$LVSTOP" | env PATH="$LVD/bin:$PATH" TMUX="$LVS,0,0" TMUX_PANE="$LVP" \
-    TMUX_TMPDIR="$LVD/tt" XDG_STATE_HOME="$LVD/state" "$LVD/noxdg/scripts/review-gate" \
-    >/dev/null 2>&1
-is "#2069: the same Stop under tmux still shows its fault there" "1|$((lv_n + 1))" \
-    "$(grep -c 'tmux-cockpit: review-gate could not load scripts/lib/xdg.sh' "$LVLOG")|$(lvm)"
+printf '%s\n' "$LVSUB" | env PATH="$LVD/bin:$PATH" TMUX="$LVS,0,0" TMUX_PANE="$LVP" \
+    TMUX_TMPDIR="$LVD/tt" XDG_STATE_HOME="$LVD/state" "$LVD/notui/scripts/agent-state" \
+    sub-start >/dev/null 2>&1
+is "#2069: the same sub-start under tmux still shows its fault there" "1|$((lv_n + 1))" \
+    "$(grep -c 'tmux-cockpit: agent-state sub-start could not load scripts/lib/tui.sh' "$LVLOG")|$(lvm)"
 "$TMUX_REAL" -L "$LV" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -S "$LVS" kill-server >/dev/null 2>&1
 for _ in $(seq 1 50); do
     "$TMUX_REAL" -S "$LVS" list-sessions >/dev/null 2>&1 || break; sleep 0.1
 done
 rm -f "$LVS"
-unset -f lvr lvm; unset LV LVC LVLOG LVS LVP LVSTOP LVSUB lv_f lv_n lvrc
+unset -f lvr lvm; unset LV LVC LVLOG LVS LVP LVSUB lv_n
 fi
 unset LVD
 
@@ -4071,9 +4012,8 @@ case "$rcrc|$(cat "$RCB/said")" in
     *) bad "#2112: a recount tmux refuses is said, and agent-state exits 0" "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: ...refused here" "$rcrc|$(cat "$RCB/said")" ;;
 esac
 unset rcrc
-# #2112: agent-state request running %N, review-gate's call when its Stop hands a queued review
-# over, runs cockpit-tui state running on the pane, which writes running. On its own pane it writes
-# no fg mark: the pane's own part is the hook verbs', which the same Stop runs.
+# #2112: agent-state request running %N runs cockpit-tui state running on the pane, which writes
+# running. On its own pane it writes no fg mark: the pane's own part is the hook verbs'.
 tmux set-option -p -t "$PANE" @panestate done >/dev/null 2>&1
 tmux set-option -pu -t "$PANE" @cockpit_fg >/dev/null 2>&1
 COCKPIT_NO_AUTOSTART=1 TMUX_PANE="$PANE" st request running "$PANE"
@@ -4270,7 +4210,7 @@ is "worktree-remove of a tree with no .repo sidecar is quiet, not a bash error" 
    "$(printf '{"worktree_path":"%s"}' "$WCCACHE/cockpit-wt/nosidecar" |
        XDG_CACHE_HOME="$WCCACHE" "$DIR/scripts/worktree-remove" 2>&1; echo "$?:")"
 
-echo "== review-gate: hands a queued review over once, flags ◆ on a finished unreviewed diff, never blocks =="
+echo "== review-gate plugin: hands a queued review over once, flags ◆ on a finished unreviewed diff, never blocks =="
 if need_tmux "review-gate"; then :; else
 RG="cockpit-rg-$$"; SOCKS="$SOCKS $RG"; RGSTATE=$(mktmpd); RGDIR=$(mktmpd)
 (
@@ -4295,15 +4235,14 @@ rg_n() { "$TMUX_REAL" -L "$RG" capture-pane -p -J -S - -t "$RGCTL" | grep -c 'GR
 rg_wait() {
     local i; for i in $(seq 1 60); do [ "$(rg_n)" -gt "$1" ] && return 0; sleep 0.1; done; return 1
 }
-# <stdin-file>  runs the Stop's two hooks inside the session as the pane's own would, in the order
-# of the example's Stop entries: agent-state sub-reconcile, whose review-gate plugin keeps the ◆
-# (#2112), then review-gate, its RC on the control pane. RG_GATE: another copy of the hook, whose
-# agent-state beside it runs too. RG_PRE prefixes both.
+# <stdin-file>  runs the Stop's one hook inside the session as the pane's own would, agent-state
+# sub-reconcile, whose review-gate plugin ends a turn, hands a queued review over and keeps the ◆
+# (#2112), its stdout in out, its stderr in err and its RC on the control pane. RG_SCRIPTS: another
+# copy of scripts/, whose agent-state runs. RG_PRE prefixes it.
 rg_run() {
-    local n0 g gate sr; n0=$(rg_n); g=${RG_GATE:-$DIR/scripts/review-gate}
-    gate=$(printf '%q' "$g"); sr=$(printf '%q' "${g%/*}/agent-state")
+    local n0 sr; n0=$(rg_n); sr=$(printf '%q' "${RG_SCRIPTS:-$DIR/scripts}/agent-state")
     "$TMUX_REAL" -L "$RG" send-keys -t "$RGCTL" \
-        "${RG_PRE:-}TMUX_PANE=$RGAP XDG_STATE_HOME=$(printf '%q' "$RGSTATE") $sr sub-reconcile < $(printf '%q' "$1") > $(printf '%q' "$RGSTATE/out.sr") 2> $(printf '%q' "$RGSTATE/err.sr"); ${RG_PRE:-}TMUX_PANE=$RGAP XDG_STATE_HOME=$(printf '%q' "$RGSTATE") $gate < $(printf '%q' "$1") > $(printf '%q' "$RGSTATE/out") 2> $(printf '%q' "$RGSTATE/err"); echo GRC=\$?" Enter
+        "${RG_PRE:-}TMUX_PANE=$RGAP XDG_STATE_HOME=$(printf '%q' "$RGSTATE") $sr sub-reconcile < $(printf '%q' "$1") > $(printf '%q' "$RGSTATE/out") 2> $(printf '%q' "$RGSTATE/err"); echo GRC=\$?" Enter
     rg_wait "$n0"
 }
 rg_rc() { "$TMUX_REAL" -L "$RG" capture-pane -p -J -S - -t "$RGCTL" | grep -o 'GRC=[0-9]*' | tail -1
@@ -4348,7 +4287,7 @@ unset RGIF RGIPAD RGILOOP; unset -f rgi_pay
 # #315: a Stop paused on background subagents is no turn's end. Claude Code wakes the session
 # as each one reports back, and the Stop that ends the last of them sets or clears the ◆.
 # background_tasks comes after last_assistant_message, so the hook reads the whole line.
-RGB=$(mktmpf); RGBH=$(mktmpd)
+RGB=$(mktmpf)
 RGBT='{"id":"a1","type":"subagent","status":"running","description":"lane"}'
 rgb_pay() {                   # <background_tasks body> [message] -> $RGB
     printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",' \
@@ -4376,13 +4315,7 @@ rgb_pay '{"id":"a1", "type": "subagent", "status": "running"}'; rg_run "$RGB"
 is "#315: a paused Stop on a clean tree keeps the ◆ it had" "pending|" "$(rgb_get)"
 rgb_pay ""; rg_run "$RGB"
 is "#315: the Stop after the last subagent reports back clears it" "|" "$(rgb_get)"
-# #2112: the ◆ is the hook's, which reads the Stop whole itself, so a head that fails, review-gate's
-# first-line read, takes no part in it: here head passes the payload on and then exits 1.
-printf '#!/bin/sh\ncat\nexit 1\n' > "$RGBH/head"; chmod +x "$RGBH/head"
-printf 'a\nb\n' > "$RGDIR/f"; rgb_pay ""
-RG_PRE="PATH=$(printf '%q' "$RGBH"):\$PATH " rg_run "$RGB"
-is "#315, #2112: a Stop whose first line review-gate cannot read still flags ◆ on the dirty tree" \
-    "pending|" "$(rgb_get)"
+printf 'a\nb\n' > "$RGDIR/f"
 # #2112: the hook counts each entry by its own type, so a subagent's type nested in a teammate's
 # entry holds nothing, where review-gate's count took any match in the list.
 "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review
@@ -4390,11 +4323,9 @@ rgb_pay '{"id":"c1","type":"teammate","m":{"type":"subagent"}}'; rg_run "$RGB"
 is "#2112: a subagent's type nested in another entry holds nothing: ◆ on the dirty tree" \
     "pending|" "$(rgb_get)"
 # #2112: a queued review waits in the pane's tmux buffer, cockpit-review-N, which
-# @cockpit_review_queued names. It is handed over at this Stop, which starts another turn, and the
-# drain's running drops the ◆. So the row sees the end, the review handed over, the option and the
-# buffer gone and no ◆, and not the plugin's skip itself, which hook.rs's
-# a_queued_review_is_checked_and_one_whose_buffer_is_gone_left_to_the_drain and the plugin's unit
-# test hold.
+# @cockpit_review_queued names. The review-gate plugin drains it at this Stop in the hook's one
+# process: the hook's one stdout line is the hand-over, the option and the buffer go, and the pane
+# ends running, after done in the same call, with no ◆ on the dirty tree.
 RGQB="cockpit-review-${RGAP#%}"
 rgb_q() {                     # -> <queued option>|<buffers by the pane's name>
     printf '%s|%s' "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_queued)" \
@@ -4404,12 +4335,13 @@ rgb_q() {                     # -> <queued option>|<buffers by the pane's name>
 printf 'Code review from the human\n\nRGQ\n' | "$TMUX_REAL" -L "$RG" load-buffer -b "$RGQB" -
 "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_queued "$RGQB"
 rgb_pay ""; rg_run "$RGB"
-is "#2112: a Stop with a queued review hands it over, the option and the buffer go, and the ◆ ends unset" \
-    "|||0|RGQ" "$(rgb_get)|$(rgb_q)|$(grep -o RGQ "$RGSTATE/out")"
+is "#2112: a Stop's hand-over is the hook's one stdout line, and the pane ends running with no ◆" \
+    '|||0|{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"Code review from the human\n\nRGQ"}}|running' \
+    "$(rgb_get)|$(rgb_q)|$(cat "$RGSTATE/out")|$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @panestate)"
 # #2112: an option whose buffer is gone, as a user's delete-buffer leaves it, or that names no
-# buffer of the pane, is a lost hand-over. The plugin sets the ◆ as with nothing queued and leaves
-# the option alone. The drain, which owns it, unsets it, hands nothing over and says the review
-# lost through hook_fault, which a tmux on PATH logs.
+# buffer of the pane, is a lost hand-over. The plugin's drain unsets it, hands nothing over and says
+# the review lost as the verb's error, which hook_run shows through hook_fault and a tmux on PATH
+# logs, and the ◆ is set as with nothing queued.
 RGQL=$(mktmpd)
 cat > "$RGQL/tmux" <<RGQEOF
 #!/bin/sh
@@ -4426,13 +4358,13 @@ rgb_lost() {                  # <option> -> <mark>|<reason>|<option>|<buffers>|<
 }
 is "#2112: a queued review whose buffer is gone, or a value no buffer of the pane has, is said lost, its option unset, and the ◆ set" \
     "pending|||0|0|1;pending|||0|0|1" "$(rgb_lost "$RGQB");$(rgb_lost x)"
-is "#2112: and the line is the drain's, naming the buffer" "1|1" \
-    "$(grep -cF "tmux-cockpit: review-gate: the review queued for " "$RGQL/said")|$(
+is "#2112: and the line is sub-reconcile's, naming the buffer" "1|1" \
+    "$(grep -cF "tmux-cockpit: cockpit-tui hook sub-reconcile exited 1: cockpit-tui: hook: the review queued for " "$RGQL/said")|$(
         grep -cF "is lost: tmux holds no buffer x for this pane" "$RGQL/said")"
 rm -rf -- "$RGQL"; unset RGQL RGQB
 
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
-rm -rf -- "$RGBH"; unset RGB RGBH RGBT; unset -f rgb_pay rgb_get rgb_q rgb_lost
+unset RGB RGBT; unset -f rgb_pay rgb_get rgb_q rgb_lost
 # Dirty tree: ◆.
 printf 'a\nb\n' > "$RGDIR/f"
 rg_run "$RGPAY"; is "a finished, unreviewed diff exits 0" "GRC=0" "$(rg_rc)"
@@ -4464,11 +4396,11 @@ is "--delta for a pane with no work dir says it cannot tell (exit 2)" "D=2" \
 # and 127 (missing) leave the mark as it is. A copy of scripts/, so the checkout is untouched.
 RGCP=$(mktmpd); cp -R "$DIR/scripts" "$RGCP/" && chmod -x "$RGCP/scripts/tmux-review"
 "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review pending
-RG_GATE="$RGCP/scripts/review-gate" rg_run "$RGPAY"
+RG_SCRIPTS="$RGCP/scripts" rg_run "$RGPAY"
 is "a tmux-review the hook cannot execute (126) leaves the pending mark" "pending|GRC=0" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)|$(rg_rc)"
 rm -f -- "$RGCP/scripts/tmux-review"
-RG_GATE="$RGCP/scripts/review-gate" rg_run "$RGPAY"
+RG_SCRIPTS="$RGCP/scripts" rg_run "$RGPAY"
 is "a missing tmux-review (127) leaves the pending mark" "pending|GRC=0" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)|$(rg_rc)"
 # A library that fails to load is no clean tree either: --delta exits 3, never 1.
@@ -4476,7 +4408,7 @@ cp "$DIR/scripts/tmux-review" "$RGCP/scripts/"
 printf 'return 1\n' > "$RGCP/scripts/lib/review-diff.sh"
 is "--delta, when a library fails to load, exits 3" "D=3" \
     "$("$RGCP/scripts/tmux-review" --delta "$RGAP" >/dev/null 2>&1; echo "D=$?")"
-RG_GATE="$RGCP/scripts/review-gate" rg_run "$RGPAY"
+RG_SCRIPTS="$RGCP/scripts" rg_run "$RGPAY"
 is "and the Stop hook leaves the pending mark" "pending|GRC=0" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)|$(rg_rc)"
 # The same for a library every mode loads at the top, before the mode is read.
@@ -4484,7 +4416,7 @@ cp "$DIR/scripts/lib/review-diff.sh" "$RGCP/scripts/lib/"
 printf 'return 1\n' > "$RGCP/scripts/lib/git.sh"
 is "--delta, when a top-level library fails to load, exits 3" "D=3" \
     "$("$RGCP/scripts/tmux-review" --delta "$RGAP" >/dev/null 2>&1; echo "D=$?")"
-RG_GATE="$RGCP/scripts/review-gate" rg_run "$RGPAY"
+RG_SCRIPTS="$RGCP/scripts" rg_run "$RGPAY"
 is "and the Stop hook leaves the pending mark there too" "pending|GRC=0" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)|$(rg_rc)"
 # The other four top-level loads, each broken in turn with the rest whole.
@@ -4528,7 +4460,7 @@ for rg_s in tm tmux-branch tmux-open-path; do
         "$rg_s needs bash 4 or newer (found V)." \
         "$("$RGCP/b3/$rg_s" 2>&1 >/dev/null </dev/null | sed 's/ (found .*)\.$/ (found V)./')"
 done
-RG_GATE="$RGCP/scripts/review-gate" rg_run "$RGPAY"
+RG_SCRIPTS="$RGCP/scripts" rg_run "$RGPAY"
 is "and the Stop hook leaves the pending mark under bash 3" "pending|GRC=0" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)|$(rg_rc)"
 unset RGCP rgl rg_lib rg_s
@@ -4589,18 +4521,18 @@ is "and writes the option no second time" "1" "$(rge_n S)"
 RG_PRE="PATH=$(printf '%q' "$RGE/cut"):\$PATH " rg_run "$RGPAY"; RG_PRE=$rge_pre rg_run "$RGPAY"
 is "a change to review (0) on a cut read is unset by the next whole read" "" "$(rge_err)"
 printf 'return 1\n' > "$RGEC/scripts/lib/review-diff.sh"
-RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
+RG_PRE=$rge_pre RG_SCRIPTS="$RGEC/scripts" rg_run "$RGPAY"
 is "a tmux-review that cannot load (3) gives its own reason" "tmux-review cannot load" \
     "$(rge_err)"
 is "and a changed reason a new message, after the two cut reads' own (#2414)" "4|2" \
     "$(rge_n M)|$(grep -c 'cannot be updated\|tmux-review cannot load' "$RGELOG")"
 cp "$DIR/scripts/lib/review-diff.sh" "$RGEC/scripts/lib/"
 chmod -x "$RGEC/scripts/tmux-review"
-RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
+RG_PRE=$rge_pre RG_SCRIPTS="$RGEC/scripts" rg_run "$RGPAY"
 is "a tmux-review the hook cannot execute gives its own reason" \
     "tmux-review cannot run (exit 126)" "$(rge_err)"
 rm -f -- "$RGEC/scripts/tmux-review"
-RG_PRE=$rge_pre RG_GATE="$RGEC/scripts/review-gate" rg_run "$RGPAY"
+RG_PRE=$rge_pre RG_SCRIPTS="$RGEC/scripts" rg_run "$RGPAY"
 is "a missing tmux-review gives its own reason" "tmux-review cannot run (exit 127)" \
     "$(rge_err)"
 rge_set x; RG_PRE=$rge_pre rg_run "$RGPAY"
@@ -4739,7 +4671,7 @@ is "and stdout is empty the second time" "" "$(cat "$RGSTATE/out")"
 is "and stderr is empty the second time" "" "$(cat "$RGSTATE/err")"
 # A rewake chain (issue #52): Claude Code's /goal blocks every Stop it judges
 # not met, without a cap. Each Stop it causes carries stop_hook_active:true;
-# review-gate counts those per pane, ends the turn with continue:false at
+# the review-gate plugin counts those per pane, ends the turn with continue:false at
 # @cockpit_rewake_cap, and a Stop with stop_hook_active:false (a fresh user
 # turn) resets the count. `--concede` ends the next turn on the agent's say-so.
 RGACT=$(mktmpf); sed 's/"stop_hook_active":false/"stop_hook_active":true/' "$RGPAY" > "$RGACT"
@@ -4806,12 +4738,6 @@ for rg_sock in '/tmp/a_/b' '/tmp/a/_b'; do
 done
 is "two socket paths differing only in _ and / get two keys, not one" "2" \
    "$(ls "$RGENC"/tmux-cockpit/review/ 2>/dev/null | wc -l)"
-# #2112: cockpit-tui concede writes the concession, and review-gate's Stop reads it, each by its own
-# copy of the key until S4 of #2112 moves the Stop into the hook. Both are gate_key's rule: _
-# doubled, then / as _., then the pane's number.
-is "#2112: cockpit-tui concede names each file by the key review-gate's Stop reads" \
-   "concede-_.tmp_.a_.__b-${RGAP#%} concede-_.tmp_.a___.b-${RGAP#%}" \
-   "$(ls "$RGENC"/tmux-cockpit/review/ 2>/dev/null | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 # #2112: the shim asks the board first. One tui_state refuses gets tui_refusal's line, and one
 # that answers as older than the plugin, with no concede, gets stale_fix's. Neither records.
 RGOLD=$(mktmpd)
@@ -4887,28 +4813,15 @@ case "$(cat "$RGSTATE/out")" in
     *) bad "and falls back to the default of 10, like any other unusable value" \
             'continue:false ... cap 10' "$(cat "$RGSTATE/out")" ;;
 esac
-# #2548: a cap with a non-ASCII digit is no number. With globasciiranges off in en_US.UTF-8, as in
-# bash 4, a glob's [0-9] takes ١, so the cap's glob spells its digits out and ١ is unusable like any
-# other: the default of 10 fires, with no shell error. The gate runs under bash +O globasciiranges
-# there, and the row first proves that range widens, or it says so and fails (#757).
-if RGLOC=$(utf8_loc); then
-    RGW=$(mktmpd)
-    printf '#!/bin/sh\nexec env LOCPATH=%s LC_ALL=en_US.UTF-8 bash +O globasciiranges %s "$@"\n' \
-        "$(tq "$RGLOC")" "$(tq "$DIR/scripts/review-gate")" > "$RGW/review-gate"
-    printf '#!/bin/sh\nexec %s "$@"\n' "$(tq "$DIR/scripts/agent-state")" > "$RGW/agent-state"
-    chmod +x "$RGW/review-gate" "$RGW/agent-state"
-    rgw=$(env LOCPATH="$RGLOC" LC_ALL=en_US.UTF-8 bash +O globasciiranges -c \
-        'case ١ in [0-9]) echo widens ;; *) echo "the glob range does not widen" ;; esac')
-    printf '9' > "$RGLOOP"
-    "$TMUX_REAL" -L "$RG" set -g @cockpit_rewake_cap ١ >/dev/null 2>&1
-    RG_GATE="$RGW/review-gate" rg_run "$RGACT"
-    is "#2548: with globasciiranges off in en_US.UTF-8, a cap of ١ is unusable: the default of 10 fires" \
-       "widens|yes|" "$rgw|$(case "$(cat "$RGSTATE/out")" in
-            *'"continue":false'*'@cockpit_rewake_cap 10'*) echo yes ;; *) echo no ;; esac)|$(cat "$RGSTATE/err")"
-    unset RGW rgw
-else
-    bad "#2548: a UTF-8 locale whose glob [0-9] matches ١ loads (localedef en_US.UTF-8)" "loaded" "none"
-fi
+# #2548: a cap with a non-ASCII digit is no number. The plugin reads the cap with Rust's parse,
+# which takes ASCII digits alone, so ١ is unusable like any other value and the default of 10
+# fires, with nothing on stderr (#2571 spelled the bash glob's digits out for the same rule).
+printf '9' > "$RGLOOP"
+"$TMUX_REAL" -L "$RG" set -g @cockpit_rewake_cap ١ >/dev/null 2>&1
+rg_run "$RGACT"
+is "#2548: a cap of ١ is unusable: the default of 10 fires" "yes|" "$(case "$(cat "$RGSTATE/out")" in
+    *'"continue":false'*'@cockpit_rewake_cap 10'*) echo yes ;; *) echo no ;; esac)|$(cat "$RGSTATE/err")"
+"$TMUX_REAL" -L "$RG" set -gu @cockpit_rewake_cap >/dev/null 2>&1
 # A review queued while the agent worked outlives a capping Stop: ending the
 # turn skips the drain, so it is still armed for the Stop after the next prompt.
 rg_run "$RGPAY"
@@ -4930,107 +4843,48 @@ case "$(cat "$RGSTATE/out")" in
     *) bad "and the Stop after the human's next prompt hands it over" "QUEUED-SURVIVES" \
             "$(cat "$RGSTATE/out")" ;;
 esac
-# #1992: review-gate asks cockpit-tui's launch first. A stub board answers it with exit 3, a fault
-# (another hook ABI), or with exit 4, a nested claude's Stop, and logs each hook call. On a fault
-# the concession and the /goal cap still run, since they need no board, and the drain, which writes
-# on the pane, does not. A nested Stop runs none of them. The stub fails sub-reconcile too, so its
-# plugins write no ◆ and no session id (#2112), and rg_run's first call is its.
+# #1992, #2112: a board on another hook ABI runs no verb, so a Stop on it keeps no count, ends no
+# turn on a concession, drains nothing and flags no ◆: hook_run says why on the client. A stub board
+# answers every hook call with exit 3 and logs it.
 RGB=$(mktmpd)
-RGL="hook --abi $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI") launch"
-RGS="${RGL% launch} sub-reconcile"
-rg_board() {                  # <launch's exit>: the stub answering with it, and a fresh call log
-    printf '#!/bin/sh\n[ "$1" != hook ] || echo "$*" >> "${0%%/*}/calls"\n' > "$RGB/tui"
-    printf '[ "$4" != launch ] || exit %s\nexit 3\n' "$1" >> "$RGB/tui"
-    chmod +x "$RGB/tui"; : > "$RGB/calls"
-}
-rg_marks() {                  # the ◆, the queued option and its buffer on the pane, then the calls
-    printf '◆[%s] queued[%s %s] %s' \
-        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)" \
-        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_queued)" "$(rg_buf)" \
-        "$(paste -sd'|' "$RGB/calls")"
-}
-rg_unmark() {                 # no ◆, a review queued, the cap at 2, no count
-    rg_queue "QUEUED-HELD"
-    "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review \; \
-        set -g @cockpit_rewake_cap 2 >/dev/null 2>&1
-    rm -f "$RGLOOP" "$RGCF"
-}
-RG_PRE="COCKPIT_TUI_BIN=$(printf '%q' "$RGB/tui") "
-rg_board 3; rg_unmark
-rg_run "$RGACT"; rg_run "$RGACT"
-case "$(cat "$RGSTATE/out")" in
-    *'"continue":false'*'2 stop-hook rewakes'*) rg_cap=capped ;;
-    *) rg_cap="not capped: $(cat "$RGSTATE/out")" ;;
-esac
-is "a Stop whose launch faults still caps a /goal chain, with no ◆ or session id (#1992)" \
-    "capped ◆[] queued[$RGQB present] $RGS|$RGL|$RGS|$RGL" "$rg_cap $(rg_marks)"
+RGS="hook --abi $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI") sub-reconcile"
+printf '#!/bin/sh\n[ "$1" != hook ] || echo "$*" >> "${0%%/*}/calls"\nexit 3\n' > "$RGB/tui"
+chmod +x "$RGB/tui"; : > "$RGB/calls"
+rg_queue "QUEUED-HELD"
+"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review \; \
+    set -g @cockpit_rewake_cap 1 >/dev/null 2>&1
+rm -f "$RGLOOP"
 TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
-    'FAULT-CONCEDE' >/dev/null
-rg_run "$RGPAY"
-case "$(cat "$RGSTATE/out")" in
-    *'"continue":false'*FAULT-CONCEDE*) ok "and still ends the turn on a concession (#1992)" ;;
-    *) bad "and still ends the turn on a concession (#1992)" 'continue:false + FAULT-CONCEDE' \
-            "$(cat "$RGSTATE/out")" ;;
-esac
-: > "$RGB/calls"
-rg_run "$RGPAY"
-is "and leaves a queued review armed, with no ◆: a fault runs no drain or flag (#1992)" \
-    "out[] ◆[] queued[$RGQB present] $RGS|$RGL" "out[$(cat "$RGSTATE/out")] $(rg_marks)"
-rg_board 4; rg_unmark
-printf 1 > "$RGLOOP"
-TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
-    'NESTED-CONCEDE' >/dev/null
-rg_run "$RGACT"
-is "a nested claude's Stop runs none of it: no count, concession, drain or ◆ (#1992)" \
-    "out[] count[1] concession[kept] ◆[] queued[$RGQB present] $RGS|$RGL" \
+    'ABI-CONCEDE' >/dev/null
+RG_PRE="COCKPIT_TUI_BIN=$(printf '%q' "$RGB/tui") " rg_run "$RGACT"
+is "#1992, #2112: a Stop on a board on another hook ABI runs none of the arm" \
+    "out[] count[] concession[kept] ◆[] queued[$RGQB present] $RGS" \
     "out[$(cat "$RGSTATE/out")] count[$(cat "$RGLOOP" 2>/dev/null)] concession[$(
-        [ -e "$RGCF" ] && echo kept || echo gone)] $(rg_marks)"
-unset RG_PRE rg_cap RGL RGS
+        [ -e "$RGCF" ] && echo kept || echo gone)] ◆[$("$TMUX_REAL" -L "$RG" show-option -pqv \
+        -t "$RGAP" @cockpit_review)] queued[$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" \
+        @cockpit_review_queued) $(rg_buf)] $(paste -sd'|' "$RGB/calls")"
+# #1992, #2112: a walk that cannot read the claude above the hook fails sub-reconcile with why, and
+# the review-gate plugin still runs alone: the concession ends the turn on stdout and is removed,
+# and the queued review stays armed with no ◆. The claude is a copy of bash named claude whose
+# environment passes the 1 MiB the walk reads, run from this shell with the pane's TMUX.
+cp "$(command -v bash)" "$RGB/claude"
+rg_big=$(printf '%110000s' '' | tr ' ' x)
+TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" \
+    env ZZ_B0="$rg_big" ZZ_B1="$rg_big" ZZ_B2="$rg_big" ZZ_B3="$rg_big" ZZ_B4="$rg_big" \
+    ZZ_B5="$rg_big" ZZ_B6="$rg_big" ZZ_B7="$rg_big" ZZ_B8="$rg_big" ZZ_B9="$rg_big" \
+    "$RGB/claude" -c '"$0" sub-reconcile < "$1" > "$2" 2> "$3"; exit $?' \
+    "$DIR/scripts/agent-state" "$RGPAY" "$RGSTATE/out" "$RGSTATE/err"
+is "#1992, #2112: a Stop whose walk faults still ends the turn on a concession, and drains nothing" \
+    '{"continue":false,"stopReason":"cockpit: the agent conceded the goal: ABI-CONCEDE"}'"|gone|[]|$RGQB present" \
+    "$(cat "$RGSTATE/out")|$([ -e "$RGCF" ] && echo kept || echo gone)|[$("$TMUX_REAL" -L "$RG" \
+        show-option -pqv -t "$RGAP" @cockpit_review)]|$("$TMUX_REAL" -L "$RG" show-option -pqv \
+        -t "$RGAP" @cockpit_review_queued) $(rg_buf)"
+rm -rf -- "$RGB"; unset RGB RGS rg_big
 rm -f "$RGLOOP" "$RGCF"
 "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review_queued \; \
     delete-buffer -b "$RGQB" \; set -gu @cockpit_rewake_cap >/dev/null 2>&1
-unset -f rg_board rg_marks rg_unmark rg_queue rg_buf; unset RGQB
-rg_run "$RGPAY"                 # a fresh turn: resets the count for the stdin cases below
-# The two stdin cases, both driven by a background writer on a FIFO. A pipeline
-# (`sleep N | review-gate`) would measure bash waiting for the WHOLE pipeline,
-# not the hook's read; agent-state's own hang guard above uses this same holder
-# shape. %999999 is no pane on any server and TMUX_TMPDIR points at an empty
-# dir, so every bare tmux call finds nothing, the hook fails open, and its stdin
-# read is the only thing under test -- never the developer's live server.
-RGF="$RGSTATE/gate.fifo"; mkfifo "$RGF"
-# Wall time in ms. $SECONDS counts whole seconds, so a 1.1 s run can read as 2 across a
-# boundary (#720). The bounds sit between the hook's own 2 s deadline and the 6 s timeout,
-# so start-up under heavy load fits and a hook that waits out its writer does not.
-rg_ms() { local t=${EPOCHREALTIME:-${SECONDS}.000000}; t=${t/[.,]/}; echo $(( 10#$t / 1000 )); }
-# 1. The payload arrives and the writer then keeps the pipe open, which is what
-#    Claude Code actually does. Waiting for EOF here would burn the whole bound
-#    on every Stop; the read returns at the payload's newline instead (#315).
-( exec 9>"$RGF"; cat "$RGPAY" >&9; sleep 8 ) & rg_holder=$!   # a holder
-rg_hs=$(pid_start "$rg_holder")
-rg_t0=$(rg_ms)
-TMUX_PANE=%999999 TMUX_TMPDIR="$RGSTATE" XDG_STATE_HOME="$RGSTATE" \
-    timeout 6 "$DIR/scripts/review-gate" >/dev/null 2>&1 < "$RGF"
-rg_grc=$?
-rg_dt=$(( $(rg_ms) - rg_t0 ))
-pid_sig TERM "$rg_holder" "$rg_hs" >/dev/null; wait "$rg_holder" 2>/dev/null
-is "a payload whose writer keeps stdin open is not waited out" "0" "$rg_grc"
-[ "$rg_dt" -lt 4000 ] &&
-    ok "and the hook returns while the writer still holds stdin (${rg_dt}ms)" ||
-    bad "and the hook returns while the writer still holds stdin" "under 4000ms" "${rg_dt}ms"
-# 2. Nothing ever arrives: the deadline is the backstop, and it must fire.
-( exec 9>"$RGF"; sleep 8 ) & rg_holder=$!                     # a holder, not a wait
-rg_hs=$(pid_start "$rg_holder")
-rg_t0=$(rg_ms)
-TMUX_PANE=%999999 TMUX_TMPDIR="$RGSTATE" XDG_STATE_HOME="$RGSTATE" \
-    timeout 6 "$DIR/scripts/review-gate" >/dev/null 2>&1 < "$RGF"
-rg_grc=$?
-rg_dt=$(( $(rg_ms) - rg_t0 ))
-pid_sig TERM "$rg_holder" "$rg_hs" >/dev/null; wait "$rg_holder" 2>/dev/null
-is "a silent stdin does not hang the hook" "0" "$rg_grc"
-[ "$rg_dt" -lt 5000 ] &&
-    ok "and it gives up inside its own deadline (${rg_dt}ms)" ||
-    bad "and it gives up inside its own deadline" "under 5000ms" "${rg_dt}ms"
-rm -f "$RGF"
+unset -f rg_queue rg_buf; unset RGQB
+rg_run "$RGPAY"                 # a fresh turn: resets the count for the rows below
 # Two servers, one state dir, the same pane id on each (issue #88). Keyed on the
 # pane id alone, the second server's first Stop consumed the first server's
 # concession and ended the wrong turn with it.
@@ -5041,7 +4895,7 @@ RG2AP=$("$TMUX_REAL" -L "$RG2" list-panes -t t: -F '#{pane_id}')
 is "a second server's first pane carries the same id as the first server's" "$RGAP" "$RG2AP"
 rg2_run() {                   # <stdin-file>  the same hook, in the OTHER server; run-shell waits
     "$TMUX_REAL" -L "$RG2" \
-        run-shell "TMUX_PANE=$RG2AP XDG_STATE_HOME=$(printf '%q' "$RGSTATE") '$DIR/scripts/review-gate' < $(printf '%q' "$1") > $(printf '%q' "$RGSTATE/out2") 2>&1" >/dev/null 2>&1
+        run-shell "TMUX_PANE=$RG2AP XDG_STATE_HOME=$(printf '%q' "$RGSTATE") '$DIR/scripts/agent-state' sub-reconcile < $(printf '%q' "$1") > $(printf '%q' "$RGSTATE/out2") 2>&1" >/dev/null 2>&1
 }
 rm -f "$RGSTATE"/tmux-cockpit/review/loop-* "$RGSTATE"/tmux-cockpit/review/concede-*
 TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
@@ -5066,28 +4920,22 @@ is "it counts its own" "1" \
 "$TMUX_REAL" -L "$RG" set -gu @cockpit_rewake_cap >/dev/null 2>&1
 "$TMUX_REAL" -L "$RG2" kill-server >/dev/null 2>&1
 unset -f rg_n rg_wait rg_run rg_rc rg2_run
-# #2530: a TMUX_PANE that lib/pane.sh's is_pane refuses, %1x too, is said on stderr with exit 1,
-# and the Stop hands over nothing and keeps no rewake count, though the payload is a rewake. An
-# empty TMUX_PANE is a worker's Stop: exit 0 and no word. Each Stop has a state folder of its own.
-rgp() {                       # <TMUX_PANE>: one rewake Stop -> rc|stdout|stderr|rewake counts
-    local rgp_st
-    rgp_st=$(mktmpd)
-    printf '%s\n' '{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":true}' |
-        TMUX="$SOCKDIR/$RG,0,0" TMUX_PANE="$1" XDG_STATE_HOME="$rgp_st" \
-        "$DIR/scripts/review-gate" > "$rgp_st/out" 2> "$rgp_st/err"
-    printf '%s|%s|%s|%s' "$?" "$(cat "$rgp_st/out")" "$(cat "$rgp_st/err")" \
-        "$(find "$rgp_st" -name 'loop-*' | wc -l | tr -d ' ')"
-    rm -rf "$rgp_st"
-}
-is "#2530: review-gate with TMUX_PANE=%1x says so on stderr, exits 1 and keeps no rewake count" \
-    "1||review-gate: %1x is no pane id, so this Stop handed over no queued review and kept no rewake count|0" \
-    "$(rgp %1x)"
-is "#2530: review-gate with an empty TMUX_PANE exits 0 and says nothing" "0|||0" "$(rgp '')"
-unset -f rgp
+# #2112: review-gate is no hook since the review-gate plugin took its Stop: a call without
+# --concede, as a Stop entry of an older install makes it, refuses with one stderr line that names
+# install.sh --hooks, exit 1, and keeps no rewake count, though the payload is a rewake. Its state
+# folder is its own.
+rgp_st=$(mktmpd)
+printf '%s\n' '{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":true}' |
+    TMUX="$SOCKDIR/$RG,0,0" TMUX_PANE="$RGAP" XDG_STATE_HOME="$rgp_st" \
+    "$DIR/scripts/review-gate" > "$rgp_st/out" 2> "$rgp_st/err"
+is "#2112: review-gate with no --concede refuses: exit 1, one stderr line naming install.sh --hooks, no rewake count" "1||1|1|0" \
+    "$?|$(cat "$rgp_st/out")|$(wc -l < "$rgp_st/err" | tr -d ' ')|$(grep -c 'run install.sh --hooks' "$rgp_st/err")|$(
+        find "$rgp_st" -name 'loop-*' | wc -l | tr -d ' ')"
+rm -rf -- "$rgp_st"; unset rgp_st
 "$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
 fi
 
-echo "== review-gate: in a shared checkout, ◆ leaves out files only another session wrote (#1658) =="
+echo "== review-gate plugin: in a shared checkout, ◆ leaves out files only another session wrote (#1658) =="
 if need_tmux "own writes (#1658)"; then :; else
 OW="cockpit-ow-$$"; SOCKS="$SOCKS $OW"; OWST=$(mktmpd); OWDIR=$(mktmpd)
 # git names the root by its real path, and the lists hold the path the tool was given.
@@ -10087,7 +9935,7 @@ exit 0
 STUB
 } > "$LHD/ct"
 chmod +x "$LHD/ct"
-jq '.hooks.Stop |= map(select(any(.hooks[]; .command | test("/review-gate$")) | not))' \
+jq '.hooks.Stop |= map(select(any(.hooks[]; .command | test("/agent-state sub-reconcile$")) | not))' \
     "$DIR/examples/claude-hooks.json" > "$LHD/lack.json"
 printf '{}\n' > "$LHD/empty.json"
 printf 'not json\n' > "$LHD/bad.json"
@@ -10113,7 +9961,7 @@ loaded_on "$LH" "a load on a wired Claude dir gives no hint (#1740)" &&
     is "a load on a wired Claude dir gives no hint (#1740)" "" "$(lh_hint)"
 lh_home lack "$LHD/lack.json"
 lh_load "$LHD/lack"
-is "a Claude dir without review-gate is named with Stop, the one-shot armed once (#1740)" \
+is "a Claude dir without sub-reconcile is named with Stop, the one-shot armed once (#1740)" \
    "tmux-cockpit: $(lh_set lack) lacks cockpit's hooks for: Stop. $lh_run|1" "$(lh_hint)|$(lh_hook)"
 # #2112: a line a release took out of the example, still installed, is named with the fix.
 jq --arg c '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state wake' \
@@ -10123,6 +9971,14 @@ lh_home old "$LHD/old.json"
 lh_load "$LHD/old"
 is "a Claude dir that still holds the retired wake line is named with it (#2112)" \
    "tmux-cockpit: $(lh_set old) holds a retired cockpit hook: TeammateIdle agent-state wake. $lh_run" \
+   "$(lh_hint)"
+jq --arg c '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/review-gate' \
+    '.hooks.Stop += [{matcher: "", hooks: [{type: "command", command: $c, timeout: 5}]}]' \
+    "$DIR/examples/claude-hooks.json" > "$LHD/rg.json"
+lh_home rg "$LHD/rg.json"
+lh_load "$LHD/rg"
+is "a Claude dir that still holds review-gate's Stop entry is named with it (#2112)" \
+   "tmux-cockpit: $(lh_set rg) holds a retired cockpit hook: Stop review-gate. $lh_run" \
    "$(lh_hint)"
 # One that holds the retired line alone is named with it, not as one with no cockpit hook.
 jq -n --arg c '"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state running' \
@@ -14073,10 +13929,10 @@ is "the user's other settings are untouched" "opus" \
 before=$(cat "$HK/.claude/settings.json")
 HOME="$HK" "$DIR/install.sh" --hooks >/dev/null 2>&1
 is "a second run changes nothing (idempotent)" "$before" "$(cat "$HK/.claude/settings.json")"
-is "the shipped Stop hooks are two groups (sub-reconcile, review-gate) beside the foreign one, no agent-state done, review-gate capped at 5 s" "3 0 5" \
+is "the shipped Stop hook is one group (sub-reconcile) beside the foreign one, no agent-state done, no review-gate" "2 0 0" \
    "$(jq -r '[(.hooks.Stop | length),
              ([.hooks.Stop[].hooks[].command | select(test("agent-state done"))] | length),
-             ([.hooks.Stop[].hooks[] | select(.command | test("review-gate")) | .timeout] | add)] | join(" ")' \
+             ([.hooks.Stop[].hooks[].command | select(test("review-gate"))] | length)] | join(" ")' \
        "$HK/.claude/settings.json")"
 # The same hook with and without an explicit matcher:"" is the SAME hook:
 # a live Stop entry carrying the key while the shipped one lacked it made
@@ -14086,17 +13942,15 @@ HKN=$(mktmpd); mkdir -p "$HKN/.claude"
 jq '.hooks.Stop[0] |= del(.matcher)' "$DIR/examples/claude-hooks.json" \
     | jq '{hooks: {Stop: .hooks.Stop}}' > "$HKN/.claude/settings.json"
 HOME="$HKN" "$DIR/install.sh" --hooks >/dev/null 2>&1
-# Two: the example's Stop groups are sub-reconcile's and review-gate's since done's line was retired
-# (#2112). A stacked twin would make three.
-is "a matcher-less twin does not duplicate" "2" \
+# One: the example's Stop group is sub-reconcile's since done's line and review-gate's entry were
+# retired (#2112). A stacked twin would make two.
+is "a matcher-less twin does not duplicate" "1" \
    "$(jq '.hooks.Stop | length' "$HKN/.claude/settings.json")"
 rm -rf "$HKN"
-# review-gate's own Stop entry is REPLACED on upgrade, not duplicated: seed a
-# settings.json holding an older shape (timeout 330) and assert the
-# merge leaves exactly one review-gate Stop entry, at the new timeout. A
-# second, FOREIGN entry that merely contains "/scripts/review-gate" as a
-# substring (not at the end of its command) must survive untouched -- the
-# drop clause is anchored, not a bare substring test.
+# #2112: review-gate's own Stop entry is retired, so --hooks strips it, whatever its timeout, and
+# --check names it before that. A FOREIGN entry that merely contains "/scripts/review-gate" as a
+# substring (not at the end of its command) survives untouched: the retired rule is anchored, not
+# a bare substring test.
 HKG=$(mktmpd); mkdir -p "$HKG/.claude"
 cat > "$HKG/.claude/settings.json" <<'EOF'
 { "hooks": { "Stop": [
@@ -14104,10 +13958,12 @@ cat > "$HKG/.claude/settings.json" <<'EOF'
     { "matcher": "", "hooks": [ { "type": "command", "command": "/usr/local/bin/mywrap --log /scripts/review-gate-audit.log" } ] }
   ] } }
 EOF
+is "#2112: install.sh --check names review-gate's Stop entry retired" "1" \
+   "$(HOME="$HKG" "$DIR/install.sh" --check 2>&1 | grep -c 'retired: Stop review-gate')"
 HOME="$HKG" "$DIR/install.sh" --hooks >/dev/null 2>&1
-is "an upgrade replaces the old review-gate Stop entry, not duplicates it" "1 5" \
+is "#2112: install.sh --hooks strips review-gate's Stop entry and adds sub-reconcile" "0 1" \
    "$(jq -r '[ ([.hooks.Stop[].hooks[] | select(.command | test("/scripts/review-gate$"))] | length),
-             ([.hooks.Stop[].hooks[] | select(.command | test("/scripts/review-gate$")) | .timeout] | add) ] | join(" ")' \
+             ([.hooks.Stop[].hooks[] | select(.command | test("/scripts/agent-state sub-reconcile$"))] | length) ] | join(" ")' \
        "$HKG/.claude/settings.json")"
 case "$(cat "$HKG/.claude/settings.json")" in
     *'/usr/local/bin/mywrap --log /scripts/review-gate-audit.log'*)
@@ -14376,9 +14232,8 @@ HOME="$HK7" "$DIR/install.sh" --hooks >/dev/null 2>&1
 jq -S . "$HK7/.claude/settings.json" > "$HK7/.claude/reformatted.json" &&
     mv "$HK7/.claude/reformatted.json" "$HK7/.claude/settings.json"
 HOME="$HK7" "$DIR/install.sh" --hooks >/dev/null 2>&1
-# Counted as duplicates WITHIN an event, not as "more than one group": Stop
-# ships two distinct groups (agent-state sub-reconcile, review-gate), and a length test
-# would call that legitimate pair a duplication.
+# Counted as duplicates WITHIN an event, not as "more than one group": an event may ship
+# distinct groups, and a length test would call such a pair a duplication.
 dupes=$(jq '[.hooks[] | length - (unique | length)] | add' "$HK7/.claude/settings.json")
 is "a reformat-then-merge leaves exactly one cockpit entry per event" "0" "$dupes"
 rm -rf "$HK7"
@@ -14500,8 +14355,8 @@ case "$out" in
     *"no cockpit hooks"*"nothing to remove"*) ok "no cockpit hooks is a no-op that says so" ;;
     *) bad "no cockpit hooks is a no-op that says so" "nothing to remove" "$out" ;; esac
 
-# --hooks replaces review-gate and strips a retired line only when it is cockpit's own, never a
-# foreign one.
+# --hooks strips a retired line, review-gate's Stop entry too, only when it is cockpit's own, never
+# a foreign one.
 UF=$(mktmpd); mkdir -p "$UF/.claude"
 cat > "$UF/.claude/settings.json" <<'EOF'
 { "hooks": {
@@ -14513,8 +14368,20 @@ is "a foreign review-gate survives --hooks" "1" \
    "$(jq '[.hooks.Stop[].hooks[].command | select(test("my dir/foo/scripts/review-gate"))] | length' "$UF/.claude/settings.json")"
 is "a foreign agent-state off survives --hooks" "1" \
    "$(jq '[.hooks.SessionStart[].hooks[].command | select(. == "/opt/x/scripts/agent-state off")] | length' "$UF/.claude/settings.json")"
-is "and cockpit's own review-gate was added beside it" "1" \
-   "$(jq '[.hooks.Stop[].hooks[].command | select(test("^\"\\$\\{TMUX_COCKPIT_DIR.*/scripts/review-gate$"))] | length' "$UF/.claude/settings.json")"
+is "and cockpit's own sub-reconcile was added beside it" "1" \
+   "$(jq '[.hooks.Stop[].hooks[].command | select(test("^\"\\$\\{TMUX_COCKPIT_DIR.*/scripts/agent-state sub-reconcile$"))] | length' "$UF/.claude/settings.json")"
+
+# #2112: review-gate's Stop entry is retired and still cockpit's, so --uninstall --hooks takes it
+# out with no --hooks run first, and a user's own Stop hook beside it stays.
+UR=$(mktmpd); mkdir -p "$UR/.claude"
+cat > "$UR/.claude/settings.json" <<'EOF'
+{ "hooks": {
+  "Stop": [ { "hooks": [ { "type": "command", "command": "my-own-tool" },
+                         { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/review-gate" } ] } ] } }
+EOF
+HOME="$UR" XDG_BIN_HOME="$UR/bin" PATH="$UHC:$PATH" "$DIR/install.sh" --uninstall --hooks >/dev/null 2>&1
+is "#2112: --uninstall --hooks removes review-gate's retired Stop entry and keeps the user's own Stop hook" \
+   '["my-own-tool"]' "$(jq -c '[.hooks.Stop[].hooks[].command]' "$UR/.claude/settings.json")"
 
 UB=$(mktmpd); mkdir -p "$UB/.claude"; printf '{ "hooks": [ broken' > "$UB/.claude/settings.json"
 out=$(HOME="$UB" XDG_BIN_HOME="$UB/bin" "$DIR/install.sh" --uninstall --hooks 2>&1); urc=$?
@@ -16571,7 +16438,7 @@ is "and refs/cockpit/reviewed/feat was never written" "" \
 # pane waits in the pane's tmux buffer with @cockpit_review_queued armed at it, and
 # ^A is allowed then (the guard only refuses PINNED comments, and the store is
 # empty once the batch went out). ^A ends the session dir by its named files and
-# leaves the queued review to review-gate's drain.
+# leaves the queued review to the review-gate plugin's drain.
 QSDIR=$(mktmpd)
 (
   cd "$QSDIR" || exit
@@ -19318,8 +19185,8 @@ echo "== tmux-review: a delivery into a busy pane is queued — the store is arc
 # the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
 # runs AFTER the popup is torn down -- but deliver() no longer refuses a busy
 # pane (needs-input, running): it queues the composed review in the pane's tmux
-# buffer and arms @cockpit_review_queued, and review-gate drains that buffer at
-# the agent's next Stop. Because deliver() now reports success (rc=0) even though
+# buffer and arms @cockpit_review_queued, and the review-gate plugin drains that buffer
+# at the agent's next Stop. Because deliver() now reports success (rc=0) even though
 # nothing was pasted, review_pane()'s chain still runs --done: the store is
 # archived into delivered.md like any other successful delivery, and only the
 # buffer -- not the store -- carries the review onward from here.
@@ -19435,8 +19302,8 @@ case "$(cat "$rksess/delivered.md" 2>/dev/null)" in
          "## src.go:3 (+) / keep me" "$(cat "$rksess/delivered.md" 2>/dev/null)" ;;
 esac
 # The buffer: deliver()'s own queue, the only copy of the review that survives
-# --done archiving the store out from under it. review-gate drains it at
-# RK_AGENT's next Stop.
+# --done archiving the store out from under it. The review-gate plugin drains it
+# at RK_AGENT's next Stop.
 rkbuf="cockpit-review-${RK_AGENT#%}"
 case "$("$TMUX_REAL" -L "$RK" show-buffer -b "$rkbuf" 2>/dev/null)" in
     "Code review of your changes"*"keep me"*) \
@@ -19444,7 +19311,7 @@ case "$("$TMUX_REAL" -L "$RK" show-buffer -b "$rkbuf" 2>/dev/null)" in
     *) bad "and the buffer holds the composed review with the pinned comment" \
          "composed header + keep me" "$("$TMUX_REAL" -L "$RK" show-buffer -b "$rkbuf" 2>&1)" ;;
 esac
-is "review-gate's handle is armed on the busy pane" "$rkbuf" \
+is "the review-gate plugin's handle is armed on the busy pane" "$rkbuf" \
    "$("$TMUX_REAL" -L "$RK" show-option -pqv -t "$RK_AGENT" @cockpit_review_queued)"
 case "$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RK_AGENT")" in
     *"keep me"*) bad "and nothing was pasted into the needs-input pane" \
@@ -20885,8 +20752,8 @@ unset -f chg_pick chg_has chg_lost chg_set
 fi
 unset -f chg_ord
 
-echo "== review-gate: a queued review is the Stop's whole additionalContext, once, and drains on a rewake too =="
-if need_tmux "review-gate queued review"; then :; else
+echo "== review-gate plugin: a queued review is the Stop's whole additionalContext, once, and drains on a rewake too =="
+if need_tmux "review-gate plugin queued review"; then :; else
 RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHSTATE=$(mktmpd); RHDIR=$(mktmpd)
 ( cd "$RHDIR" || exit
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -20908,12 +20775,12 @@ RHPAY2=$(mktmpf); sed 's/"stop_hook_active":false/"stop_hook_active":true/' "$RH
 # its ceiling on a command that actually finished at once.
 rh_n() { "$TMUX_REAL" -L "$RH" capture-pane -p -S - -J -t "$RHCTL" | grep -c 'HRC=[0-9]'; }
 rh_start() { "$TMUX_REAL" -L "$RH" send-keys \
-        -t "$RHCTL" "TMUX_PANE=$RHAP XDG_STATE_HOME=$(printf '%q' "$RHSTATE") '$DIR/scripts/review-gate' ${2:-} < $(printf '%q' "$1") > $(printf '%q' "$RHSTATE/out") 2>/dev/null; echo HRC=\$?" Enter
+        -t "$RHCTL" "TMUX_PANE=$RHAP XDG_STATE_HOME=$(printf '%q' "$RHSTATE") '$DIR/scripts/agent-state' sub-reconcile < $(printf '%q' "$1") > $(printf '%q' "$RHSTATE/out") 2>/dev/null; echo HRC=\$?" Enter
 }
 rh_wait() { local i; for i in $(seq 1 100); do [ "$(rh_n)" -gt "$1" ] && return 0; sleep 0.1; done
     return 1
 }
-rh_run() { local n0; n0=$(rh_n); rh_start "$1" "${2:-}"; rh_wait "$n0"; }
+rh_run() { local n0; n0=$(rh_n); rh_start "$1"; rh_wait "$n0"; }
 rh_queue() {                  # the buffer tmux-review --deliver leaves when the agent is busy
     printf 'Code review from the human\n\n## f:1 (+)\n> a\nREVIEW-MARKER\n\n' |
         "$TMUX_REAL" -L "$RH" load-buffer -b "cockpit-review-${RHAP#%}" - \; \
@@ -20937,12 +20804,10 @@ head -c 262144 /dev/zero | tr '\0' Z |
 rh_run "$RHPAY"
 is "#2112: a queued review of 256 KiB is handed over whole" "262144|1" \
     "$(tr -cd Z < "$RHSTATE/out" | wc -c | tr -d ' ')|$(grep -c additionalContext "$RHSTATE/out")"
-# #2112: the drain owns the option and the word "lost": a Stop's hooks run in parallel, so it may
-# run before the hook's review-gate plugin, or unset the option between the plugin's two reads. A
-# buffer gone before the drain runs, here with no plugin run at all, is said lost by the drain,
-# through hook_fault, which a tmux on PATH logs, and the option goes. So is an option that names
-# another pane's buffer, as a hand-set value does: the drain neither hands that buffer over nor
-# deletes it.
+# #2112: a buffer gone before the review-gate plugin's drain runs is said lost, as
+# sub-reconcile's error, which hook_run shows through hook_fault and a tmux on PATH logs, and the
+# option goes. So is an option that names another pane's buffer, as a hand-set value does: the
+# drain neither hands that buffer over nor deletes it.
 RHL=$(mktmpd)
 cat > "$RHL/tmux" <<RHLEOF
 #!/bin/sh
@@ -20950,34 +20815,28 @@ case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "
 exec $(printf '%q' "$SHIM/tmux") "\$@"
 RHLEOF
 chmod +x "$RHL/tmux"
-rh_lost() {                   # <option> [scripts dir] -> <stdout>|<option after>|<lines saying it lost, naming it>
+rh_lost() {                   # <option> -> <stdout>|<option after>|<lines saying it lost, naming it>
     : > "$RHL/said"
     "$TMUX_REAL" -L "$RH" set-option -p -t "$RHAP" @cockpit_review_queued "$1" >/dev/null 2>&1
     TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
-        "${2:-$DIR/scripts}/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+        "$DIR/scripts/agent-state" sub-reconcile < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
     printf '%s|%s|%s' "$(cat "$RHSTATE/out")" \
         "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)" \
-        "$(grep -cF "tmux-cockpit: review-gate: the review queued for " "$RHL/said" | tr -d ' ')$(
+        "$(grep -cF "tmux-cockpit: cockpit-tui hook sub-reconcile exited 1: cockpit-tui: hook: the review queued for " "$RHL/said" | tr -d ' ')$(
             grep -cF "is lost: tmux holds no buffer $1 for this pane" "$RHL/said" | tr -d ' ')"
 }
-is "#2112: a buffer gone before the drain runs is said lost by the drain, and its option goes" \
+is "#2112: a buffer gone before the drain runs is said lost, and its option goes" \
     "||11" "$(rh_lost "cockpit-review-${RHAP#%}")"
 printf 'OTHER PANE\n' | "$TMUX_REAL" -L "$RH" load-buffer -b cockpit-review-999999 - >/dev/null 2>&1
 is "#2112: an option naming another pane's buffer is said lost, and that buffer is neither handed over nor deleted" \
     "||11|OTHER PANE" "$(rh_lost cockpit-review-999999)|$("$TMUX_REAL" -L "$RH" show-buffer -b cockpit-review-999999 2>&1)"
 "$TMUX_REAL" -L "$RH" delete-buffer -b cockpit-review-999999 >/dev/null 2>&1
-# #2112: with no lib/label.sh the loss is still said, the pane named by its id and the line saying
-# why. A copy of scripts/ whose label.sh returns 1 stands for one that cannot load.
-RHC2=$(mktmpd); cp -r "$DIR"/scripts/. "$RHC2/"; printf 'return 1\n' > "$RHC2/lib/label.sh"
-rh_lost "cockpit-review-${RHAP#%}" "$RHC2" > /dev/null
-is "#2112: with no lib/label.sh the drain still says the review lost, naming the pane by its id" "1" \
-    "$(grep -cF "the review queued for $RHAP (lib/label.sh cannot load) is lost" "$RHL/said")"
-rm -rf -- "$RHC2"; unset RHC2
 # #2112: the drain's unset, read and delete are one tmux call, so a delivery's queue arm cannot land
-# between them. A tmux on PATH queues a newer review, its buffer and its option, just before any
-# call that reads the buffer. Split into calls, the drain handed the newer review over, deleted it,
-# and left its option set, which the next Stop read as lost. As one call, the newer review lands
-# before the unset: it is handed over, and neither its option nor its buffer is left.
+# between them. A tmux on PATH queues a newer review, its buffer and its option, just before the
+# drain's call, the one that holds show-buffer. Split into calls, the drain handed the newer review
+# over, deleted it, and left its option set, which the next Stop read as lost. As one call, the
+# newer review lands before the unset: it is handed over, and neither its option nor its buffer is
+# left.
 cat > "$RHL/tmux" <<RHLEOF
 #!/bin/sh
 case "\$*" in
@@ -20989,20 +20848,23 @@ RHLEOF
 chmod +x "$RHL/tmux"
 rh_queue
 TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
-    "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+    "$DIR/scripts/agent-state" sub-reconcile < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
 is "#2112: a review queued while the drain runs is handed over, with no option or buffer left behind" \
     "1||" "$(grep -c INTERLEAVED "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RH" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 "$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
-# #2112: a paste that lands between the drain's first read and its tmux call takes the review, its
-# option and its buffer. A tmux on PATH does what the paste arm does right after that read. The
-# drain decides again inside its one call, finds no option, and says nothing lost: the review was
-# delivered. Split into a read and a call, the drain said it lost.
+# #2112: a paste that lands between the dispatcher's one read and the drain's call takes the
+# review, its option and its buffer. A tmux on PATH does what the paste arm does right after that
+# read, the one that asks the switches and the plugins' pane reads (one show-options -g -F since
+# #2608), and logs that it took it. The drain decides again inside its one call, finds no option,
+# and says nothing lost: the review was delivered. Split into a read and a call, the drain said it
+# lost. The row wants the take's line, so a read of another shape fails it, not passes it untested.
 cat > "$RHL/tmux" <<RHLEOF
 #!/bin/sh
 case "\$*" in *'display-message '*'-l '*) printf '%s\n' "\$*" >> $(printf '%q' "$RHL/said") ;; esac
 case "\$*" in
-    'show-option -pqv -t '*' @cockpit_review_queued')
+    *'show-options -g -F '*'@cockpit_review_queued'*)
+        echo took >> $(printf '%q' "$RHL/took")
         $(printf '%q' "$SHIM/tmux") "\$@"; rc=\$?
         $(printf '%q' "$SHIM/tmux") set-option -pu -t $(printf '%q' "$RHAP") @cockpit_review_queued \; \
             delete-buffer -b $(printf '%q' "cockpit-review-${RHAP#%}") 2>/dev/null
@@ -21014,10 +20876,10 @@ chmod +x "$RHL/tmux"
 : > "$RHL/said"
 rh_queue
 TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE PATH="$RHL:$PATH" \
-    "$DIR/scripts/review-gate" < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
+    "$DIR/scripts/agent-state" sub-reconcile < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
 is "#2112: a review a paste took between the drain's read and its call is not said lost" \
-    "||0" "$(cat "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
-        grep -cF "is lost" "$RHL/said" | tr -d ' ')"
+    "||0|took" "$(cat "$RHSTATE/out")|$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)|$(
+        grep -cF "is lost" "$RHL/said" | tr -d ' ')|$(cat "$RHL/took" 2>/dev/null)"
 "$TMUX_REAL" -L "$RH" set-option -pu -t "$RHAP" @cockpit_review_queued >/dev/null 2>&1
 rm -rf -- "$RHL"; unset RHL; unset -f rh_lost
 
@@ -21030,37 +20892,6 @@ case "$(cat "$RHSTATE/out")" in
             "the review as additionalContext" "$(cat "$RHSTATE/out")" ;;
     esac
 is "and drains it" "" "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)"
-# --pretool is retired with no exit of its own (#1369): an older install's PreToolUse
-# hook that still passes it runs the Stop path, so a queued review is handed over.
-RHPRE=$(mktmpf)
-printf '{"session_id":"s","transcript_path":"/nonexistent","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"make test"}}\n' \
-    "$RHDIR" > "$RHPRE"
-RHLOOP="$RHSTATE/tmux-cockpit/review/loop-$(gate_key "$RH" "$RHAP")"
-rh_queue; printf 2 > "$RHLOOP"; rh_run "$RHPRE" --pretool
-case "$(cat "$RHSTATE/out")" in
-    *'"additionalContext":"Code review from the human'*'REVIEW-MARKER"'*) \
-            ok "review-gate --pretool takes the Stop path and hands over the queued review (#1369)" ;;
-    *) bad "review-gate --pretool takes the Stop path and hands over the queued review (#1369)" \
-            "the review as additionalContext" "$(cat "$RHSTATE/out")" ;;
-    esac
-is "and drains the queued option" "" \
-    "$("$TMUX_REAL" -L "$RH" show-option -pqv -t "$RHAP" @cockpit_review_queued)"
-# #1403: the drain's running request hands agent-state /dev/null, as cockpit-event does. Its own
-# stdin is the Stop hook's, past the payload review-gate read: a pipe Claude Code may keep
-# open, where a payload read would wait out its 2 s bound. A stub logs what it got.
-RHC=$(mktmpd); cp -r "$DIR"/scripts/. "$RHC/"
-cat > "$RHC/agent-state" <<RHSTUB
-#!/usr/bin/env bash
-if [ /dev/stdin -ef /dev/null ]; then i=nullin; else i=stdin; fi
-printf '%s %s %s\n' "\$1" "\$2" "\$i" >> $(printf '%q' "$RHC/calls")
-RHSTUB
-chmod +x "$RHC/agent-state"
-rh_queue
-TMUX="$SOCKDIR/$RH,0,0" TMUX_PANE=$RHAP XDG_STATE_HOME=$RHSTATE "$RHC/review-gate" \
-    < "$RHPAY" > "$RHSTATE/out" 2>/dev/null
-is "review-gate's running request reads /dev/null, not the Stop hook's stdin (#1403, #2112)" \
-    "request running nullin" "$(grep '^request ' "$RHC/calls" 2>/dev/null)"
-unset RHC
 unset -f rh_n rh_start rh_wait rh_run rh_queue
 "$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1
 fi
@@ -22112,21 +21943,6 @@ is "tui_state keeps a 3: two asks in one shell give 3 twice, and the board is as
    "3 3|--version" "$(COCKPIT_TUI_BIN="$TB/hang" bash -c \
        '. "$1/scripts/lib/tui.sh"; tui_state; r=$?; tui_state; echo "$r $?"' _ "$DIR")|$(
        paste -sd' ' "$TB/hang.log")"
-# review-gate's Stop can wait twice, tmux-review --delta's check and then its own (#2146), inside
-# the timeout examples/claude-hooks.json gives that hook: both numbers read from their files.
-if ! command -v jq >/dev/null 2>&1; then skip_ "twice TUI_BOUND fits in review-gate's Stop (no jq)"
-else
-    tb_b=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "${TUI_BOUND-}")
-    tb_t=$(jq -r '.hooks.Stop[].hooks[] | select(.command | endswith("/scripts/review-gate"))
-        | .timeout' "$DIR/examples/claude-hooks.json")
-    # Both as digits first: arithmetic on an empty one would say nothing of the bound (#1875).
-    is "twice TUI_BOUND fits inside review-gate's Stop timeout" "fits" \
-       "$(case $tb_b:$tb_t in
-              *[!0-9:]*|:*|*:) echo "[$tb_b] [$tb_t]" ;;
-              *) if [ $((2 * tb_b)) -lt "$tb_t" ]; then echo fits
-                 else echo "2 x $tb_b s against $tb_t s"; fi ;;
-          esac)"
-fi
 # tui-fetch reads the version through tui_check: a board that gives none within the bound is due
 # for a fetch, and the run ends inside a cap the board alone would pass.
 is "tui-fetch: a board silent on --version for 2 s is not current, and is not waited on" \
@@ -22531,11 +22347,13 @@ XSC=$(cd "$XD/cwd" && env -u XDG_STATE_HOME HOME=h TMUX="$XD/sock,1,0" TMUX_PANE
 is "no state folder: --concede refuses with 1 and records nothing" \
     "cockpit-tui concede: $XSMSG; nothing recorded
 rc=1|" "$XSC|$(xs_cwd)"
-# A Stop stays fail-open: it keeps no rewake count and reads no concession, and still runs.
+# A Stop stays fail-open: its review-gate plugin keeps no rewake count and reads no concession, and
+# the verb still runs, on the real board (#2112).
 xs_new
 printf '{"session_id":"s","transcript_path":"","hook_event_name":"Stop",%s}\n' \
     '"stop_hook_active":true' > "$XD/pay"
-xs_win "$XSNO TMUX_PANE=$XSP" "$(tq "$DIR/scripts/review-gate") < $(tq "$XD/pay")"
+xs_win "$XSNO COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") TMUX_PANE=$XSP" \
+    "$(tq "$DIR/scripts/agent-state") sub-reconcile < $(tq "$XD/pay")"
 is "no state folder: a rewake Stop exits 0, counts nothing and writes nothing" \
     "0||" "$(cat "$XD/done")|$(cat "$XD/err")|$(xs_cwd)"
 xs_new
@@ -22686,10 +22504,11 @@ ss_new
 SSRC=$(ss_hook srv 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
 is "the scrub on: --concede records in the server's folder" \
     "rc=0|srv/tmux-cockpit/review/concede-K " "$SSRC|$(ss_all)"
-# A Stop reads its rewake count and a concession in that folder too, and tmux-review inherits it.
+# A Stop's review-gate plugin reads its rewake count and a concession in that folder too, and
+# tmux-review inherits it.
 ss_new
 printf '{"session_id":"s","transcript_path":"","hook_event_name":"Stop",%s}\n' \
-    '"stop_hook_active":true' | ss_hook srv 1 "$DIR/scripts/review-gate" >/dev/null 2>&1
+    '"stop_hook_active":true' | ss_hook srv 1 "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
 is "the scrub on: a rewake Stop counts in the server's folder" "srv/tmux-cockpit/review/loop-K " \
     "$(cd "$SSD" && find srv home own -type f -name 'loop-*' 2>/dev/null |
         sed 's,/loop-.*,/loop-K,' | sort | tr '\n' ' ')"
@@ -29228,8 +29047,8 @@ is "agent-state notify in a bg worker: exit 0, no tmux call" "0 0" \
    "$(printf '%s' "$AVPAY" | av_bg "$DIR/scripts/agent-state" notify)"
 is "agent-state sub-end in a bg worker: exit 0, no tmux call" "0 0" \
    "$(printf '%s\n' '{"session_id":"s1","hook_event_name":"SessionEnd","reason":"other"}' | av_bg "$DIR/scripts/agent-state" sub-end)"
-is "review-gate Stop in a bg worker: exit 0, no tmux call" "0 0" \
-   "$(printf '%s' "$AVPAY" | av_bg "$DIR/scripts/review-gate")"
+is "agent-state sub-reconcile in a bg worker: exit 0, no tmux call" "0 0" \
+   "$(printf '%s\n' '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":true}' | av_bg "$DIR/scripts/agent-state" sub-reconcile)"
 is "agent-context in a bg worker: exit 0, no tmux call" "0 0" \
    "$(av_bg "$DIR/scripts/agent-context" < "$DIR/tests/fixtures/statusline.json")"
 # Its status line is the one the pane that shows the job draws: it carries the job marker, an
@@ -30008,7 +29827,7 @@ fi
 # pid_sig. It sees those named sites only, not a pid reaching a kill under another name or a new
 # site. Its own pattern line holds "kill(", which the pattern, wanting a blank after it, skips.
 SQRE='(^|[^A-Za-z_])kill( +-[A-Z1-9][A-Z0-9]*)? +"\$(SGP|SCP|ps_to|pc|AVNP|AVCH|AVA|AVB|'
-SQRE="${SQRE}AVC|AVL|AVTP|AVSLEEP|PDSLEEP|PSW1|PSW2|rg_holder|holder)\""
+SQRE="${SQRE}AVC|AVL|AVTP|AVSLEEP|PDSLEEP|PSW1|PSW2|holder)\""
 is "text-only revert guard: no bare kill of the named pid variables" "0" \
    "$(grep -cE "$SQRE" "$DIR/tests/run.sh")"
 
@@ -35962,8 +35781,8 @@ ss_one() {                    # <session_id> <pane> <script> [verb]: one Stop pa
         env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$2" XDG_STATE_HOME="$SSD/rg" \
         "$DIR/scripts/$3" ${4:+"$4"} >/dev/null 2>&1
 }
-ss_stop() {                   # <session_id> [pane]: both Stop hooks, in the example's order
-    ss_one "$1" "${2:-$SSP}" agent-state sub-reconcile; ss_one "$1" "${2:-$SSP}" review-gate
+ss_stop() {                   # <session_id> [pane]: the Stop hook, sub-reconcile
+    ss_one "$1" "${2:-$SSP}" agent-state sub-reconcile
 }
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
 'printf "%%s %%s\\n" "$*" "$TMUX_PANE" >> "${0%%/*}/tui.log"\n' > "$SSD/tui"
@@ -35987,11 +35806,10 @@ printf '{"session_id":"%s"}\n' $SSU1 | env -u TMUX_PANE COCKPIT_TUI_BIN="$SSD/tu
     "$DIR/scripts/agent-state" session "$SSQ"
 COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
 SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
-is "agent-state session runs the hook on TMUX_PANE; a Stop runs sub-reconcile, then review-gate's launch (#2112)" \
+is "agent-state session runs the hook on TMUX_PANE; a Stop runs sub-reconcile alone (#2112)" \
     "commits[1] tree[] ◆[]
 hook --abi $SSABI session $SSQ
-hook --abi $SSABI sub-reconcile $SSQ
-hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
+hook --abi $SSABI sub-reconcile $SSQ" "$(ss_hooks)"
 # #2112: a pane's own session hook (TMUX_PANE its pane, no pane argument) starts cockpit-tui once,
 # for hook session, which asks the launch gate itself. agent-state asks no launch before it.
 : > "$SSD/tui.log"
@@ -36001,12 +35819,11 @@ is "a pane's own session hook starts cockpit-tui once, for hook session, and ask
     "hook --abi $SSABI session $SSQ" "$(grep '^hook ' "$SSD/tui.log")"
 printf 'b\n' > "$SSR/new"; : > "$SSD/tui.log"
 COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
-# #2112: the ◆ and its recount are the real board's, under sub-reconcile, in one tmux call that
-# asks no launch of the stub: review-gate's own launch gate is the one it logs (#1992).
-is "a Stop that sets the pane's ◆ does it in sub-reconcile, and only review-gate's gate asks launch (#1992, #2112)" \
+# #2112: the ◆ and its recount are the real board's, under sub-reconcile, and no hook asks launch
+# of the stub: the review-gate script, which did, is no hook (#1992).
+is "a Stop that sets the pane's ◆ does it in sub-reconcile, and no hook asks launch (#1992, #2112)" \
     "commits[1] tree[?? new] ◆[pending]
-hook --abi $SSABI sub-reconcile $SSQ
-hook --abi $SSABI launch $SSQ" "$(ss_hooks)"
+hook --abi $SSABI sub-reconcile $SSQ" "$(ss_hooks)"
 # #2146: a board below TUI_MIN can still run the hook (its ABI is this one), so sub-reconcile's
 # review-gate plugin reaches tmux-review --delta, which refuses that board with exit 5. This board
 # answers --version with 0.8.3 and hands every other call to the real board. The ◆ stays as it
@@ -36355,7 +36172,7 @@ for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7"; do tmux kil
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
-echo "== agent-state, review-gate and agent-context: a nested claude -p leaves the pane (#1992) =="
+echo "== agent-state and agent-context: a nested claude -p leaves the pane (#1992) =="
 # #1750's stand-in: a copy of bash named claude, and nh.sh firing each event's hooks as Claude Code
 # does, in examples/claude-hooks.json's order, with CLAUDECODE=1 and CLAUDE_CODE_CHILD_SESSION=1 set
 # for each one. The pane's claude marks its pane running, as its UserPromptSubmit does. In the first
@@ -36398,7 +36215,7 @@ fire() {                      # <event> <session_id>: the event's hooks
         UserPromptSubmit) hook "$@" "$a" session ;;
         PermissionRequest) hook "$@" "$a" needs-input ;;
         SubagentStart) hook "$@" "$a" sub-start ;;
-        Stop) hook "$@" "$a" sub-reconcile; hook "$@" "$NH_DIR/scripts/review-gate" ;;
+        Stop) hook "$@" "$a" sub-reconcile ;;
     esac
 }
 case $1 in
@@ -36433,7 +36250,7 @@ is "a claude -p that the pane's claude runs leaves it running on its PermissionR
     "running|" "$(nh_pane_is "$NHP2" "$NHU2")"
 NHP3=$(nh_pane "$NHD/m3" nest "$NHU1" "$NHU2" Stop)
 until_file "$NHD/m3" ok
-is "and its Stop, through agent-state and review-gate, leaves it running (#1992)" \
+is "and its Stop, through agent-state, leaves it running (#1992)" \
     "running|" "$(nh_pane_is "$NHP3" "$NHU2")"
 NHP4=$(nh_pane "$NHD/m4" nest "$NHU1" "$NHU2" SubagentStart)
 until_file "$NHD/m4" ok
@@ -38792,8 +38609,8 @@ cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,
 cqF() { cqhook notify "$CQP" "$CQD/idle.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqG() { cqhook notify "$CQP" "$CQD/notice.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
-# swapped formats. A review is queued, its buffer there, so each walked Stop skips the ◆
-# (review_gate.rs's waits, #2112), and a session's end that deletes the buffer finds it.
+# swapped formats. A review is queued, its buffer there, so a session's end that deletes the
+# buffer finds it.
 cqreset() {
     local k a=(set -p -t "$CQP" @panestate "$1" \; set -w -t "$CQP" @cockpit_win_state "$1"
         \; set -p -t "$CQP" @cockpit_dir_before "$2" \; set -p -t "$CQP" @cockpit_dir /a
@@ -38835,8 +38652,8 @@ CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#
 # nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
 # format. Any other J is CQBAD in the write, with the first in CQ1, and CQRB before it, with the
-# first in CQR1. CQKEPT counts the Js that left the message as it was. CQCALLS names each call and
-# the clock calls before it.
+# first in CQR1 and every one in CQRJ. CQKEPT counts the Js that left the message as it was.
+# CQCALLS names each call and the clock calls before it.
 # <n> [w]: the Js a walk cuts at, of a run of n clock calls whose write is the w-th (n + 1 with no
 # write), with inv holding the run's calls: every J in each call's first and last 40 clock calls,
 # every 10th J, and every J from w - 5 on. The hook's one read takes every global option with no
@@ -38858,7 +38675,7 @@ cqjs() {
 }
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
-    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQKEPT=0
+    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
@@ -38888,7 +38705,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
                 ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then
                 echo "gone pane, nothing said" >> "$CQD/reasons"
             else
-                CQRB=$((CQRB + 1)); [ -n "$CQR1" ] || CQR1="J=$j [$g]"
+                CQRB=$((CQRB + 1)); [ -n "$CQR1" ] || CQR1="J=$j [$g]"; CQRJ="${CQRJ:+$CQRJ }$j"
             fi
             continue
         fi
@@ -38911,7 +38728,8 @@ cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
 # a pane read, and a cut line, which may have lost its name, names every option asked (#2608).
 cqopt="exited 1: cockpit-tui: hook: tmux cut the option read of @cockpit_trace,"
 cqopt+=" @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake,"
-cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes"
+cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes,"
+cqopt+=" @cockpit_rewake_cap"
 cqreset needs-input = ask ""; cqB
 cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
@@ -38936,12 +38754,21 @@ is "a PermissionRequest's write: the same, and only a cut on the ask key's own n
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+# The Stop's walk runs with the review-gate plugin off (@cockpit_plugin_review-gate, docs/reference/
+# options.md), so it holds pane-state's done alone, as its row says. On, the plugin hands a queued
+# review over, running in a call of its own after the write (crate::panestate::alone), or with none
+# queued runs the ◆, a tmux-review process between the read and the write. #2528 queued a buffer
+# in cqreset so the walked Stop skipped the ◆ while the plugin waited on it; #2112 drains it
+# instead. The switch is set before the walk, outside every armed run, so no J cuts it. The
+# "review-gate plugin: ..." blocks cover the drain, the hand-over and the ◆.
+cqt set -g @cockpit_plugin_review-gate off
 cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
-    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+    "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
+cqt set -gu @cockpit_plugin_review-gate
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
@@ -38959,7 +38786,9 @@ is "#2112: and a cut in its read writes nothing, the same way, a cut wait test t
 # sub-reconcile writes done, as cqE's walk above does; off, it writes nothing and says nothing.
 # Each J must run as off, the state and the window's sum still running, with nothing said, or
 # say a cut read as the read rows above collect it. A J that runs pane-state as on writes done.
-cqt set -g @cockpit_plugin_pane-state off
+# review-gate's switch is off too, as for cqE's walk above: on, the plugin drains the buffer cqreset
+# queues, and a cut inside that drain says the review lost, which is no read cut (#2112).
+cqt set -g @cockpit_plugin_pane-state off \; set -g @cockpit_plugin_review-gate off
 cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
@@ -38974,7 +38803,7 @@ for cqj in $(cqjs "$CQN"); do
     else cqon+=" J=$cqj [$cqg] [$cqw]"
     fi
 done
-cqt set -gu @cockpit_plugin_pane-state
+cqt set -gu @cockpit_plugin_pane-state \; set -gu @cockpit_plugin_review-gate
 is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
     "bad=none, an option cut said" \
     "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
@@ -40208,31 +40037,25 @@ hr_v() {                      # <stand-in>: how many --version one hook_run refu
 }
 is "one hook_run refusal asks --version once: exit 3, a signal, exit 1 (#2155)" "1|1|1" \
     "$(hr_v vthree)|$(hr_v vabort)|$(hr_v vone)"
-# #2155: review-gate's Stop on a board whose launch exits 3 at once and that does not answer
-# --version within TUI_BOUND. hook_run's checks share one wait, so the Stop ends inside the timeout
-# examples/claude-hooks.json gives it, with the error shown: three waits ran past it. The count and
-# the line hold whatever the box's load, and the cap is the Stop's own timeout.
+# #2155: sub-reconcile's Stop on a board that exits 3 at once and does not answer --version within
+# TUI_BOUND. hook_run's checks share one wait, so the Stop ends inside 5 s, the timeout review-gate's
+# Stop entry had, with the error shown: three waits ran past it. The count and the line hold
+# whatever the box's load.
 printf '#!/bin/sh\n[ "$1" != --version ] || { echo x >> "$HRV"; exec sleep 15; }\nexit 3\n' \
     > "$HRD/fake/vhang"
 chmod +x "$HRD/fake/vhang"
-if ! command -v jq >/dev/null 2>&1; then
-    skip_ "review-gate's Stop on a board whose launch fails ends in its timeout (no jq)"
-else
-    hr_t=$(jq -r '.hooks.Stop[].hooks[] | select(.command | endswith("/scripts/review-gate"))
-        | .timeout' "$DIR/examples/claude-hooks.json")
-    hr_vh="cockpit-tui at $HRD/fake/vhang did not answer --version within 2 s: $(
-        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")"
-    : > "$HRD/tmux.log"; : > "$HRD/v.log"
-    printf '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}\n' |
-        env HRLOG="$HRD/tmux.log" HRV="$HRD/v.log" PATH="$HRD/bin:$PATH" \
-        XDG_STATE_HOME="$HRD/state" TMUX="$HRD/tt/default,1,0" TMUX_PANE=%1 \
-        COCKPIT_TUI_BIN="$HRD/fake/vhang" timeout "$hr_t" "$DIR/scripts/review-gate" \
-        > /dev/null 2>&1
-    hr_rc=$?
-    is "review-gate's Stop on a board whose launch fails ends in its timeout, asks once (#2155)" \
-       "0|1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook launch exited 3; $hr_vh" \
-       "$hr_rc|$(grep -c . "$HRD/v.log")|$(cat "$HRD/tmux.log")"
-fi
+hr_vh="cockpit-tui at $HRD/fake/vhang did not answer --version within 2 s: $(
+    . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")"
+: > "$HRD/tmux.log"; : > "$HRD/v.log"
+printf '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}\n' |
+    env HRLOG="$HRD/tmux.log" HRV="$HRD/v.log" PATH="$HRD/bin:$PATH" \
+    XDG_STATE_HOME="$HRD/state" TMUX="$HRD/tt/default,1,0" TMUX_PANE=%1 \
+    COCKPIT_TUI_BIN="$HRD/fake/vhang" timeout 5 "$DIR/scripts/agent-state" sub-reconcile \
+    > /dev/null 2>&1
+hr_rc=$?
+is "sub-reconcile's Stop on a board that exits 3 and is silent ends inside 5 s, asks once (#2155, #2112)" \
+   "0|1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-reconcile exited 3; $hr_vh" \
+   "$hr_rc|$(grep -c . "$HRD/v.log")|$(cat "$HRD/tmux.log")"
 # #2120: an exit above 128 that kill -l names, from a board at TUI_MIN, is a death by that
 # signal. The error names the exit, the signal and its stderr's first line, control characters
 # made spaces as exit 1's are, and no stale fix. A binary that tui_check refuses, as the abort
@@ -40422,6 +40245,14 @@ jq -n --arg c "$SLWAKE" \
     '{hooks: {TeammateIdle: [{matcher: "", hooks: [{type: "command", command: $c}]}]}}' > "$SLH/.claude/settings.json"
 is "--check: a settings.json that holds the retired wake line alone has 0 merged and names it (#2112)" \
     "warn 0 cockpit hooks merged, retired: TeammateIdle agent-state wake install.sh --hooks" "$(slrow hooks)"
+# review-gate's Stop entry is retired since the review-gate plugin under sub-reconcile took its work.
+SLRG='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/review-gate'
+jq --arg c "$SLRG" '.hooks.Stop += [{matcher: "", hooks: [{type: "command", command: $c, timeout: 5}]}]' \
+    "$SLH/wired.json" > "$SLH/.claude/settings.json"
+is "--check: review-gate's Stop entry still installed is named retired in the hooks row (#2112)" \
+    "warn $slall cockpit hooks merged, retired: Stop review-gate re-run install.sh --hooks" \
+    "$(slrow hooks)"
+unset SLRG
 # The running line is retired under every event since post-tool, and the sub-taskstop line under
 # PostToolUse, so the walk keeps each hook's event.
 SLRUN='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-state running'
@@ -40525,9 +40356,9 @@ is "--check: a Claude dir this user cannot search is a fail hooks row that names
     "fail $slbad" "$(slrow hooks)"
 chmod "$sldm" "$SLH/.claude"
 # Each (event, command) pair of the example counts only under its own event (#1740).
-jq 'del(.. | objects | select((.command // "") | test("/scripts/review-gate$")))' \
+jq 'del(.. | objects | select((.command // "") | test("/scripts/agent-state sub-reconcile$")))' \
     "$SLH/wired.json" > "$SLSET"
-is "--check: a box without review-gate names Stop in the hooks row (#1740)" \
+is "--check: a box without sub-reconcile names Stop in the hooks row (#1740)" \
     "warn $((slall - 1)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
     "$(slrow hooks)"
 slrec=$(jq -r '[.hooks.Stop[].hooks[].command | select(test("agent-state sub-reconcile$"))][0]' "$SLEX")
@@ -40561,12 +40392,6 @@ is "--check: Stop entries whose hooks are an object hold no hook, and Stop lacks
 jq '.hooks.Stop += [{hooks: [5]}]' "$SLH/wired.json" > "$SLSET"
 is "--check: a hook that is no object is skipped, none lacking (#1740)" \
     "ok $slall cockpit hooks merged" "$(slrow hooks)"
-jq 'del(.. | objects
-    | select((.command // "") | test("/scripts/(review-gate|agent-state sub-reconcile)$")))' \
-    "$SLH/wired.json" > "$SLSET"
-is "--check: a box without sub-reconcile and review-gate names Stop once (#1740)" \
-    "warn $((slall - 2)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
-    "$(slrow hooks)"
 # A command at either root is compared with the root put as a stand-in no command holds.
 jq --arg c "$slrec" '(.hooks.Stop[].hooks[] | select(.command == $c) | .command)
     |= "@/scripts/agent-state sub-reconcile"' "$SLH/wired.json" > "$SLSET"
@@ -41303,8 +41128,8 @@ is "--check before: the hooks row names Stop and the retired TaskStop and done l
 tirun --hooks >/dev/null; TIONE=$(cat "$TIH/.claude/settings.json"); tirun --hooks >/dev/null
 is "upgrading a pre-#403 box: a second --hooks changes nothing" "$TIONE" \
     "$(cat "$TIH/.claude/settings.json")"
-is "and Stop drops the retired done, keeps the user's hook in place, then sub-reconcile and review-gate" \
-    "my-own-stop-hook sub-reconcile review-gate" \
+is "and Stop drops the retired done, keeps the user's hook in place, then sub-reconcile" \
+    "my-own-stop-hook sub-reconcile" \
    "$(jq -r '[.hooks.Stop[].hooks[].command | sub(".*/scripts/(agent-state )?"; "")] | join(" ")' \
        "$TIH/.claude/settings.json")"
 tin() { jq -r --arg ev "$1" --arg m "$2" --arg c \
@@ -41313,7 +41138,7 @@ tin() { jq -r --arg ev "$1" --arg m "$2" --arg c \
 is "--hooks twice: the retired sub-taskstop and running go, post-tool once, sub-reconcile once under Stop" \
     "0 0 1 1" \
    "$(tin PostToolUse TaskStop sub-taskstop) $(tin PostToolUse '' running) $(tin PostToolUse '' post-tool) $(tin Stop '' sub-reconcile)"
-is "and the user's own Stop hook and review-gate are still there, and the retired done is gone" "1 0 1" \
+is "and the user's own Stop hook is still there, the retired done is gone, and no review-gate is added" "1 0 0" \
    "$(jq '[.. | strings | select(. == "my-own-stop-hook")] | length' "$TIH/.claude/settings.json") $(tin Stop '' done) $(jq '[.hooks.Stop[].hooks[].command | select(test("review-gate$"))] | length' "$TIH/.claude/settings.json")"
 is "--check after: none lacking (#1740)" "ok $tiall cockpit hooks merged" "$(tihk)"
 fi
@@ -42988,8 +42813,8 @@ done | xargs -0 ln -s -t "$NT/bin" 2>/dev/null
 # runs the real one.
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$NT_TLOG"' 'exec "$NT_TMUX" "$@"' > "$NT/w/tmux"
 # claude logs each call to $NT_CLOG and the board to $NT_BLOG, when set. The board answers
-# --version, which lib/workdir.sh asks as it loads (#2146), and exits 0 on hook, as review-gate's
-# launch asks it. Both hang on anything else.
+# --version, which lib/workdir.sh asks as it loads (#2146), and exits 0 on hook. Both hang on
+# anything else.
 printf '%s\n' '#!/bin/sh' '[ -z "${NT_CLOG-}" ] || echo "$*" >> "$NT_CLOG"' 'exec sleep 20' \
     > "$NT/fake/claude"
 printf '%s\n' '#!/bin/sh' '[ -z "${NT_BLOG-}" ] || echo "$*" >> "$NT_BLOG"' \
@@ -43005,24 +42830,14 @@ NTP=$("$TMUX_REAL" -L "$NTS" display -p -t t '#{pane_id}')
 NTK=$("$TMUX_REAL" -L "$NTS" display -p '#{socket_path}')
 "$TMUX_REAL" -L "$NTS" set -g @cockpit_agents_glob '|claude|' \; \
     set -p -t "$NTP" @cockpit_agentview 1 >/dev/null 2>&1
-# review-gate's no-timeout Stop runs in a pane of its own: the poll beside it needs the agent view's
-# mark on the first pane to say why it read nothing. The
-# target is t:, since tmux tries a bare t as a window name in the current session before it tries
-# a session, and window 0's automatic name may start with t: new-window then takes index 0 and
-# fails. tmux.1 (3.8): "An empty window name specifies the next unused index if appropriate (for
-# example the new-window and link-window commands)". With no pane the Stop would run in none.
-NTQ=$("$TMUX_REAL" -L "$NTS" new-window -d -P -F '#{pane_id}' -t t: -c "$NT" 'sleep 300')
-[ -n "$NTQ" ] || fatal "the #746 block: tmux made no pane for the no-timeout Stop"
 # The words each site builds its line from, read from the lib.
 nt_bm=$(. "$DIR/scripts/lib/bound.sh"; printf '%s' "${BOUND_MISS-}")
 nt_bf=$(. "$DIR/scripts/lib/bound.sh"; printf '%s' "${BOUND_FIX-}")
 nt_line="$nt_bm, so cockpit-tui at $NT/fake/tui was not asked --version: $nt_bf"
-for nt_l in n1.blog n3.blog npoll.tlog npoll.clog nrg.tlog; do : > "$NT/$nt_l"; done
+for nt_l in n1.blog n3.blog npoll.tlog npoll.clog; do : > "$NT/$nt_l"; done
 nt_w="" nt_r=""
 # never: a fifo no site opens, as a site that fails before reading its stdin leaves (#930).
-for nt_f in nrg never; do
-    mkfifo "$NT/$nt_f"; (printf '{"x":1'; exec sleep 20) > "$NT/$nt_f" & nt_w="$nt_w $!"
-done
+mkfifo "$NT/never"; (printf '{"x":1'; exec sleep 20) > "$NT/never" & nt_w="$nt_w $!"
 nt_run() {                    # <name> <cap> <cmd...>: its exit status in $NT/<name>.rc
     local n=$1 c=$2; shift 2
     ( timeout "$c" "$@" >/dev/null 2>&1; echo $? > "$NT/$n.rc" ) & nt_r="$nt_r $!"
@@ -43037,10 +42852,6 @@ nt_run nworkdir 8 env PATH="$NT/bin" NT_BLOG="$NT/n3.blog" COCKPIT_TUI_BIN="$NT/
 nt_run npoll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/w:$NT/fake:$NT/bin" NT_TMUX="$TMUX_REAL" \
     NT_TLOG="$NT/npoll.tlog" NT_CLOG="$NT/npoll.clog" TMUX="$NTK,0,0" \
     "$COCKPIT_TUI_BIN" poll --once
-nt_run nrg 16 env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_KIND PATH="$NT/w:$NT/bin" \
-    NT_TMUX="$TMUX_REAL" NT_TLOG="$NT/nrg.tlog" TMUX="$NTK,0,0" TMUX_PANE="$NTQ" \
-    XDG_STATE_HOME="$NT/state" COCKPIT_TUI_BIN="$NT/fake/tui" \
-    bash -c 'exec "$1/scripts/review-gate" < "$2"' _ "$DIR" "$NT/nrg"
 # shellcheck disable=SC2086  # a list of pids
 wait $nt_r
 is "a PATH with no timeout (the rows on it test nothing otherwise)" "" \
@@ -43062,9 +42873,6 @@ is "#2255: the poller with no timeout on PATH still reads claude, ends it at 5 s
    "0|1|1" "$(cat "$NT/npoll.rc")|$(
        grep -cxF -- '-u set-option -g @cockpit_poll_err claude agents failed' "$NT/npoll.tlog")|$(
        wc -l < "$NT/npoll.clog")"
-# #2112: the ◆ and its reason are sub-reconcile's, so review-gate writes neither.
-is "review-gate's Stop with no timeout on PATH ends at once, and writes no ◆ or reason" "0|0" \
-    "$(cat "$NT/nrg.rc")|$(grep -cE "@cockpit_review(_err)? " "$NT/nrg.tlog")"
 is "tui-fetch with no timeout on PATH says tui_refusal 4's line, exits 1 and fetches nothing" \
    "1|tui-fetch: $nt_line" \
    "$(nt_o=$(timeout 8 env PATH="$NT/bin" TMUX="$NTK,0,0" COCKPIT_TUI_BIN="$NT/fake/tui" \
@@ -43098,7 +42906,7 @@ until_out '' sh -c 'for p; do kill -0 "$p" 2>/dev/null && echo "$p"; done' _ $nt
 is "no fifo writer outlives the block, the one no site opened included" "" \
    "$(for nt_p in $nt_w; do kill -0 "$nt_p" 2>/dev/null && echo "$nt_p"; done)"
 # Whatever the reap did: let a writer still blocked in open() through, so it ends; then reap.
-for nt_f in nrg never; do : 2>/dev/null <> "$NT/$nt_f"; done
+: 2>/dev/null <> "$NT/never"
 # shellcheck disable=SC2086  # a list of pids
 wait $nt_w 2>/dev/null
 # A pid in the list that is not this shell's child, as a recycled one would be, is left alone:
@@ -43113,7 +42921,7 @@ is "a listed pid whose parent is not this shell is not signalled" "0" \
    "$(cat "$NT/foreign.rc" 2>/dev/null)"
 "$TMUX_REAL" -L "$NTS" kill-server >/dev/null 2>&1
 unset -f nt_run nt_ppid nt_reap
-unset NT NTS NTP NTQ NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm nt_bf nt_line
+unset NT NTS NTP NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm nt_bf nt_line
 fi
 
 echo "== cmdname.sh: cmd_base cuts a path and leading dashes for the agent tests (#757) =="

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The hooks' stdin payload. Sourced, never run; only read_stop forks to read, and bash 3.2 safe:
-# agent-state and review-gate have no bash-4 floor.
+# The hooks' stdin payload. Sourced, never run, and bash 3.2 safe: agent-state and review-gate have
+# no bash-4 floor.
 
 # Bounded read, not `cat`: a hook must never wait on its writer. Claude Code 2.1.317 ends
 # the payload with a newline and closes stdin; nothing promises either.
@@ -14,25 +14,6 @@ read_payload() {              # <stop-cmd...>: ends the read early once it succe
 "; chunk=""
         "$@" && break
     done
-}
-
-# The Stop payload's first line, whole, into payload (#310). head, not read_payload: bash reads
-# a pipe a byte per syscall, about 2.4 s a MB, and a 2 s deadline then cut the array off a long
-# final message. The payload is compact JSON, one line: claude writes it with a newline and
-# closes stdin (2.1.317), so head returns. Bounded all the same, by <secs> (#320): a writer that
-# sends neither must not hold the Stop. 1 when the bound fires or the read cannot run, and 2 when
-# there is no timeout on PATH, so no read ran (#2154). payload is then empty: no part of a cut
-# line is read.
-read_stop() {                 # <secs>
-    local rc
-    payload=""
-    # shellcheck source=bound.sh
-    . "${BASH_SOURCE[0]%/*}/bound.sh" 2>/dev/null || return 1
-    payload=$(bound "$1" head -n 1 2>/dev/null) && return 0
-    rc=$?
-    payload=""
-    [ "$rc" != 125 ] || return 2
-    return 1
 }
 
 # "key":"value" in $payload -> REPLY, raw. Not a JSON parser: an escaped quote
@@ -82,6 +63,6 @@ $out
 EOF
     return 0
 }
-# shellcheck disable=SC2034  # read by review-gate
+# shellcheck disable=SC2034  # read by review-gate --concede
 SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
 SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"
