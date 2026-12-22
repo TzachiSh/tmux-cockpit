@@ -12,12 +12,24 @@ read_line() {                 # <dir> <path> <line> <sign> [base-rev]
     local line
     case "$3" in ''|*[!0-9]*) return 0 ;; esac   # anything else is a sed script
     if [ "$4" = "-" ]; then
-        line=$(git -C "$1" show "${5:-HEAD}:$2" 2>/dev/null | sed -n "${3}p")
+        # A failed git show is said in the quote, never an empty line that reads as a blank
+        # one (#2572).
+        line=$(git -C "$1" show "${5:-HEAD}:$2" 2>/dev/null | sed -n "${3}p"
+               exit "${PIPESTATUS[0]}") || line='[cockpit: git could not read this line]'
     else
         line=$(sed -n "${3}p" -- "$1/$2" 2>/dev/null)
     fi
     line=${line//[$'\001'-$'\037'$'\177']/}
     printf '%s\n' "${line:0:1000}"
+}
+
+# rev-parse -q --verify HEAD: 0 a commit, 1 none yet (an unborn branch), 2 any other failure, a
+# HEAD it cannot read (#2572).
+head_state() {                # <dir>
+    local rc=0
+    git -C "$1" --no-optional-locks rev-parse -q --verify HEAD >/dev/null 2>&1 || rc=$?
+    [ "$rc" -le 1 ] || return 2
+    return "$rc"
 }
 
 # The scratch beside a store, by name: the dir may also hold a queued delivery.
@@ -100,26 +112,48 @@ review_loop() {
     . "$LIBDIR/review-store.sh" || exit 3      # 3: could not load, never a verdict (#959)
 
     # 125: refused, so --request can tell it from "reviewed, no comments" (0). A pinned batch stays.
-    if git_refused "$dir"; then
+    # A filter read past its bound, or none run for want of timeout, is no review opened (124),
+    # said as that (#2572).
+    local frc=0
+    git_refused "$dir" || frc=$?
+    if [ "$frc" -eq 0 ]; then
         dmsg "$GIT_REFUSAL" 2>/dev/null
         printf '%s\n' "$GIT_REFUSAL" >&2
         [ -s "$store" ] || drop_store "$store"
         exit 125
     fi
+    if git_why "$frc" config; then
+        dmsg "cockpit: $REPLY, reading the filter drivers in $dir" 2>/dev/null
+        printf '%s, reading the filter drivers in %s\n' "$REPLY" "$dir" > "${store%/*}/revdiff.err"
+        [ -s "$store" ] || drop_store "$store"
+        exit 124
+    fi
 
     # The base chosen with b, kept beside the store so a resumed review keeps it.
     local base_line label mode nxt rev
     COCKPIT_REVIEW_BASE=$(cat -- "$store.base" 2>/dev/null); export COCKPIT_REVIEW_BASE
+    # head_state's 1, no HEAD yet, is uncommitted. Its 2, or a review_base or next_base that
+    # fails, is a base it cannot tell: no review opened, said as a diff it cannot read is below
+    # (#2572).
     set_base_line() {
-        if git -C "$dir" --no-optional-locks rev-parse -q --verify HEAD >/dev/null 2>&1; then
-            base_line=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}")
+        local hrc=0
+        head_state "$dir" || hrc=$?
+        if [ "$hrc" -eq 1 ]; then
+            label=uncommitted; mode=uncommitted; rev=HEAD; nxt=""
+            return 0
+        fi
+        if [ "$hrc" -eq 0 ] && base_line=$(review_base "$dir" "${COCKPIT_REVIEW_BASE:-auto}"); then
             label=$(cut -f2 <<<"$base_line"); mode=$(cut -f3 <<<"$base_line")
             rev=${base_line%%$'\t'*}
             # With one base holding, next_base wraps back to this mode.
-            nxt=$(next_base "$dir" "$mode"); [ "$nxt" = "$mode" ] && nxt=""
-        else
-            label=uncommitted; mode=uncommitted; rev=HEAD; nxt=""
+            if nxt=$(next_base "$dir" "$mode"); then
+                [ "$nxt" = "$mode" ] && nxt=""
+                return 0
+            fi
         fi
+        dmsg "cockpit: could not read the review base in $dir" 2>/dev/null
+        printf 'could not read the review base in %s\n' "$dir" > "${store%/*}/revdiff.err"
+        exit 124
     }
     set_base_line
 
@@ -142,19 +176,22 @@ review_loop() {
         dmsg "cockpit: resumed $(grep -c '^## ' -- "$store") pinned comment(s)" 2>/dev/null
     fi
 
-    local rc n key choice to msg errf="${store%/*}/revdiff.err"
+    local rc n key choice to msg hrc errf="${store%/*}/revdiff.err"
     local -a args rdx
     while :; do
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
         # Its 2 starts no revdiff: 124, never 0, which --request reads as a
         # review. The reason goes where --request prints it, the scratch as l's.
         # A ref base hands revdiff the branch's commits too: their big files (#708).
-        local why="" rrev=""
+        local why="" rrev="" rfc=0
         [ "$mode" = uncommitted ] || rrev=$rev
-        revdiff_files "$dir" "$rrev"
-        case $? in
+        revdiff_files "$dir" "$rrev" || rfc=$?
+        case $rfc in
             1) why="untracked files hidden: a big file's name starts or ends with whitespace" ;;
-            2) why="no review: a big tracked file's name starts or ends with whitespace"
+            2|3) case $rfc in
+                   2) why="no review: a big tracked file's name starts or ends with whitespace" ;;
+                   3) why="no review: git could not list the big files" ;;   # #2572
+               esac
                dmsg "cockpit: $why" 2>/dev/null
                printf 'cockpit: %s\n' "$why" > "$errf"
                if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
@@ -209,11 +246,15 @@ review_loop() {
                 d) [ "$n" -gt 0 ] || continue
                    drop_scratch "$store"; exit 20 ;;
                 a) [ "$n" -eq 0 ] || continue
-                   git -C "$dir" --no-optional-locks rev-parse -q --verify HEAD >/dev/null 2>&1 || {
+                   # Only 1 is no HEAD; a 2 is no answer, said as a failed approve (#2572).
+                   hrc=0
+                   head_state "$dir" || hrc=$?
+                   if [ "$hrc" -eq 1 ]; then
                        tmux display-message \
                            "cockpit: nothing to approve before the first commit" 2>/dev/null
-                       continue; }
-                   if approve "$dir"; then drop_store "$store"; exit 21; fi
+                       continue
+                   fi
+                   if [ "$hrc" -eq 0 ] && approve "$dir"; then drop_store "$store"; exit 21; fi
                    tmux display-message \
                        "cockpit: could not mark the branch reviewed" 2>/dev/null
                    continue ;;

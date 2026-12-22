@@ -5,6 +5,7 @@
 //! one the window never saw.
 
 use super::{Facts, State, activein, first_line, rfc3339, transcript};
+use crate::ask::model::Ask;
 use serde_json::Value;
 #[cfg(test)]
 use std::cell::Cell;
@@ -50,9 +51,9 @@ pub(super) struct Fold {
     /// An AskUserQuestion is open until a user row carries its tool_result:
     /// answers, dismissals and denials write one, an interrupt does not.
     asks: Vec<(u64, String)>,
-    /// #453: the newest tool_use's id and, for an AskUserQuestion, its question:
-    /// the row's message only while that ask is the one still open
-    last_use: At<(String, Option<String>)>,
+    /// #453, #1506: the newest tool_use's id and, for an AskUserQuestion, the ask read
+    /// whole: the pane's open ask only while that ask is the one still open
+    last_use: At<(String, Option<Ask>)>,
     /// #454: the id of the newest tool_use whose tool_result came back with
     /// `is_error` (a denial or a failed command alike), at that result's row
     failed: At<String>,
@@ -151,8 +152,8 @@ impl Fold {
                             if ask && !id.is_empty() {
                                 self.asks.push((off, id.clone()));
                             }
-                            let q = ask.then(|| crate::ask::model::parse(&id, &b["input"]).as_ref().and_then(transcript::question));
-                            self.last_use = Some((off, (id, q.flatten())));
+                            let q = ask.then(|| crate::ask::model::parse(&id, &b["input"])).flatten();
+                            self.last_use = Some((off, (id, q)));
                             if let Some(t) = ts {
                                 self.saw_dir(off, name, &b["input"], v["cwd"].as_str().unwrap_or(""), t);
                             }
@@ -213,7 +214,7 @@ impl Fold {
                 _ => State::Running,
             },
             cwd: since(&self.cwd, ws).cloned().unwrap_or_default(),
-            ask: ask.and_then(|(_, q)| q.clone()).unwrap_or_default(),
+            ask: ask.and_then(|(_, q)| q.clone()),
             tool_failed: failed,
             interrupted: over == Over::Interrupted,
             model: since(&self.usage, ws).map(|(m, _)| m.clone()).unwrap_or_default(),

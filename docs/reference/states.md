@@ -488,8 +488,11 @@ Beside it the same `Stop` writes `@cockpit_bg`, the number of entries that
 hold the pane (see [how-it-works.md](../how-it-works.md#background-work)): subagents, shells,
 monitors and workflows, counted together. It lives from a `Stop` to the
 next prompt: rewritten whole at every `Stop`, unset at 0, and unset at
-`UserPromptSubmit`, a typed prompt or a task's wake, since every turn opens
-with one and the `Stop` that ends the turn writes it again. `SessionStart`
+`UserPromptSubmit`, a typed prompt or a task's wake, and the `Stop` that ends
+the turn writes it again. With in-process teammates, a lead that a teammate's
+idle message wakes opens its turn with no `UserPromptSubmit` (see
+[Deliberately unwired](#deliberately-unwired)), so it keeps the count until
+that `Stop`. `SessionStart`
 and `SessionEnd` clear it too, and the idle notification keeps it. A turn cut
 with Esc fires no `Stop`, so nothing writes the count again after that
 prompt. Its one reader is the idle notification (`idle_prompt`): while
@@ -1195,7 +1198,7 @@ fields of the hook payload and writes them with `set-option -p`, which does not 
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
 | `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `CwdChanged`'s `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
-| `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart` of a process other than the one it names. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. Either first unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`, which were written for the claude before. The account mod's `loaded` mark copies it (#2290) |
+| `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart` of a process other than the one it names. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. Either first unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`, which were written for the claude before, but keeps a `loaded <pid>:<start>` mark that names the claude starting, which its mod may write before this hook runs (#2646). The account mod's `loaded` mark names its own claude by its `CLAUDE_PID` and does not read this (#2646) |
 | `@cockpit_resume_dir` | `CwdChanged`'s `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a

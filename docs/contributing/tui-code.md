@@ -124,11 +124,16 @@ id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
 subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
-role, allow: Option<Allowance>, account: Option<String>
+role, allow: Option<Allowance>, account: Option<String>, ask: Option<Ask>
 ```
 
 Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the three ages
-and the whole allowance, which change every tick and would defeat the redraw gate.
+and the whole allowance, which change every tick and would defeat the redraw gate. It takes
+`ask` by its `use_id` alone, as `msg` holds the text drawn.
+
+**`ask`:** the open main-thread AskUserQuestion, read whole by the transcript fold, the rule
+`data::transcript::open_ask` names (#1506). The board's ask popup opens from it, so the board
+reads no transcript at the key.
 
 **`ended`:** the hooks marked the pane (`@panestate` is set) but no process in it
 is an agent. It is never ended while the agent list (`@cockpit_agents_glob`) is
@@ -341,10 +346,10 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer and `split`, the one fence rule the panel's view and its reply parsing share |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state, unwired, nothing calls it. The file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder. `replace_file` and `create_file`. The private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason, with `euid` and `shown`. `hold`, a bounded `flock` |
-| `ask` | an agent's open AskUserQuestion (epic #1500, [docs/contributing/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it |
+| `ask` | an agent's open AskUserQuestion (epic #1500, [docs/contributing/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it; `ask::popup` is the board's read-only ask popup (#1506) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](../reference/states.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last`, `layout pinned` and `layout every`: the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](../layouts.md#layout-saves)). `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](../layouts.md#the-plan-of-a-restore), [The restore](../layouts.md#the-restore)) |
-| `resume` | `cockpit-tui resume running`, `resume live` and `resume command`: whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](../layouts.md#resume-rules)); `resume::in_folder`, what a pane runs to enter its folder before its program starts |
+| `resume` | `cockpit-tui resume running`, `resume live` and `resume command`: whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](../layouts.md#resume-rules)); `resume::in_folder`, what a pane runs to enter its folder before its program starts, and `resume::resume_line`, a layout restore's line that resumes a session with its flags under its account in its folder |
 | `panics` | the process's one panic hook: `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook. `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault in the trace |
 | `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()`: a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits. On stderr through `out::err_line()`, which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. A failed restore of a screen `backend::init()` opens goes through it too. A failed cursor show at a screen's exit goes through it too: the backend writes it and returns `Ok`, so ratatui-core's `Terminal` drop prints nothing |
 

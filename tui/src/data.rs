@@ -737,6 +737,10 @@ pub struct Pane {
     /// with one account or none, as there is no other to tell it from, none with that dir, or no
     /// hook state on the pane. Set by the fetch only
     pub account: Option<String>,
+    /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
+    /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
+    /// The ask popup opens from it and closes when it goes or another takes its place
+    pub ask: Option<crate::ask::model::Ask>,
 }
 
 /// #1600: one window of a status line reading, at the fetch: the share used, in whole
@@ -929,6 +933,7 @@ impl Hash for Pane {
             allow: _,
             account,
             state_from_transcript,
+            ask,
         } = self;
         [
             id, wher, name, cmd, title, msg, sess, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
@@ -937,6 +942,8 @@ impl Hash for Pane {
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
         state_from_transcript.hash(h);
+        // an ask is drawn by its text, in `msg`; its id says when another took its place
+        ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
         subs.hash(h);
     }
@@ -1072,8 +1079,8 @@ struct Facts {
     state: State,
     /// the newest main-thread row's `cwd`, else the one the last read kept (#452)
     cwd: String,
-    /// the newest open AskUserQuestion's question, `""` when none is open
-    ask: String,
+    /// the newest open AskUserQuestion read whole (#1506), `None` when none is open
+    ask: Option<crate::ask::model::Ask>,
     /// #454: the newest tool_use's result came back with `is_error`
     tool_failed: bool,
     /// #1330 A3: the newest turn row is the interrupt marker, nothing after it
@@ -1220,9 +1227,12 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
         p.state = State::Unknown;
     }
     // #453: the hook's text is generic; an open question says what is owed
-    if p.state == State::NeedsInput && !fa.ask.is_empty() {
-        p.msg = fa.ask;
+    if p.state == State::NeedsInput
+        && let Some(q) = fa.ask.as_ref().and_then(transcript::question)
+    {
+        p.msg = q;
     }
+    p.ask = fa.ask;
     p.doing = fa.tool;
     p.doing_failed = fa.tool_failed;
     p.model = fa.model;
@@ -2881,7 +2891,18 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + BILL.len()] = joined
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
 /// does (`panestate`), and a SessionStart of another claude process does
 /// (`hook::session::calls`). The one list of them.
-pub(crate) const BILL: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"];
+pub(crate) const BILL: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said"];
+
+/// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`
+/// ([`loaded_claude`]) or `held`. A SessionStart keeps a loaded mark that names the claude it
+/// starts (`hook::session::calls`).
+pub(crate) const BILL_MOD: &str = "@cockpit_bill_mod";
+
+/// #2290, #2646: the claude a loaded mark names, the `<pid>:<start>` after `loaded `, or `None` for
+/// any other mark. The one reader of that shape, for the switch and a SessionStart.
+pub(crate) fn loaded_claude(mark: &str) -> Option<&str> {
+    mark.strip_prefix("loaded ")
+}
 
 /// [`CLAUDE_RECORD`] but [`BILL`].
 const HOOKS_RECORD: &[&str] = &[
@@ -3283,6 +3304,15 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc;
 
+    /// #2646: a loaded mark names its claude after `loaded `; a held mark, or any other, names none.
+    #[test]
+    fn a_loaded_mark_names_its_claude() {
+        assert_eq!(loaded_claude("loaded 4242:987654"), Some("4242:987654"));
+        assert_eq!(loaded_claude("held"), None);
+        assert_eq!(loaded_claude(""), None);
+        assert_eq!(loaded_claude("loaded"), None, "no space, no claude");
+    }
+
     /// tmux answers `display-message -t` for a pane that is not there with an empty line and
     /// exit 0 (its `-t` may fail quietly), so the pane's own id says whether it answered.
     #[test]
@@ -3462,6 +3492,54 @@ mod tests {
             state,
             ..Default::default()
         }
+    }
+
+    /// #1506: the transcript fold puts the open main-thread AskUserQuestion on the pane, read
+    /// whole, and its question in `msg`; once a tool_result closes it, the pane holds none.
+    #[test]
+    fn the_fold_puts_the_open_ask_on_the_pane_and_a_closed_one_is_none() {
+        let root = std::env::temp_dir().join(format!("cockpit-ask-pane-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let path = root.join("p/s.jsonl");
+        let opt = path.display().to_string();
+        let q = serde_json::json!({"question": "Merge it?", "header": "Merge", "multiSelect": false,
+            "options": [{"label": "Yes", "description": "squash"}, {"label": "No", "description": "wait"}]});
+        let call = serde_json::json!({"type": "tool_use", "id": "toolu_1", "name": "AskUserQuestion", "input": {"questions": [q]}});
+        let ask = serde_json::json!({"type": "assistant", "message": {"content": [call]}});
+        std::fs::write(&path, format!("{ask}\n")).unwrap();
+        let mut p = pane("%1", State::NeedsInput);
+        read_transcript(&mut p, &opt, std::slice::from_ref(&root));
+        let got = p.ask.as_ref().expect("the open ask is on the pane");
+        assert_eq!((got.use_id.as_str(), got.questions.len()), ("toolu_1", 1));
+        assert_eq!(got.questions[0].options[1].label, "No");
+        assert_eq!(p.msg, "Merge it?");
+        let block = serde_json::json!({"type": "tool_result", "tool_use_id": "toolu_1", "content": "Yes"});
+        let result = serde_json::json!({"type": "user", "message": {"content": [block]}});
+        std::fs::write(&path, format!("{ask}\n{result}\n")).unwrap();
+        read_transcript(&mut p, &opt, std::slice::from_ref(&root));
+        assert_eq!(p.ask, None, "a closed ask is none");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1506: another ask in the place of the one shown changes the pane's hash, so the board's
+    /// redraw gate lets it through.
+    #[test]
+    fn another_ask_changes_the_panes_hash() {
+        let h = |p: &Pane| {
+            let mut s = DefaultHasher::new();
+            p.hash(&mut s);
+            s.finish()
+        };
+        let asking = |id: &str| Pane {
+            ask: Some(crate::ask::model::Ask {
+                use_id: id.into(),
+                questions: vec![],
+            }),
+            ..pane("%1", State::NeedsInput)
+        };
+        assert_ne!(h(&asking("toolu_1")), h(&asking("toolu_2")));
+        assert_ne!(h(&asking("toolu_1")), h(&pane("%1", State::NeedsInput)));
     }
 
     /// A fake scan: rev-parse places each path in a repo whose root is the path

@@ -130,9 +130,14 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
     c.arg("-C").arg(dir).args(SAFE);
     if let Some(i) = index {
         // A copy git splits gets its shared part written into the repo's git
-        // dir, not beside the copy (#2388). The real index never gets this
-        // flag, so a write leaves a user's split index split.
-        c.env("GIT_INDEX_FILE", i).args(["-c", "core.splitIndex=false"]);
+        // dir, not beside the copy (#2388). A sparse index copy is written
+        // full (git-config(1), index.sparse), since add -N in git before 2.56
+        // can crash collapsing an intent-to-add entry in a sparse folder
+        // (#2412). The real index never gets these flags, so a write leaves a
+        // user's split index split and a sparse index sparse. copy_git in
+        // scripts/lib/git.sh is this rule's shell half.
+        c.env("GIT_INDEX_FILE", i)
+            .args(["-c", "core.splitIndex=false", "-c", "index.sparse=false"]);
     }
     c.args(extra)
         .args(args)
@@ -230,6 +235,54 @@ const NOT_A_REPO: &str = "fatal: not a git repository";
 /// 128, and this one opens a line with [`NOT_A_REPO`].
 pub(crate) fn no_repo(code: Option<i32>, err: &str) -> bool {
     code == Some(128) && err.lines().any(|l| l.starts_with(NOT_A_REPO))
+}
+
+/// Whether `dir` or a folder above it holds a `.git`, a file, a folder or a symlink even when it
+/// dangles, up to the first ceiling of GIT_CEILING_DIRECTORIES (#2572). A port, step for step, of
+/// scripts/lib/review-diff.sh's `git_entry_above`, so the info screen reads git's 128 as
+/// tmux-review does: no exit code or output of git's tells "no repo" from "a repo git refused or
+/// cannot read", and a `.git` on the walk says the second. Both sides are physical paths, as
+/// git's are. The shell resolves `dir` with `cd -P`, whose chdir needs search permission on the
+/// folder itself. Here `dir` is canonicalized, and then `<dir>/.` must stat as a folder: the
+/// `.` is looked up in the folder, which needs that same search permission (#2660). libc's
+/// realpath drops a `.` without looking it up, so canonicalizing `<dir>/.` alone would not
+/// check it. A `dir` that fails either step is `true`, as the shell's failed `cd -P` is. A
+/// ceiling entry is resolved, and dropped when it is not absolute or does not resolve; after an
+/// empty entry the later ones are taken as written, as git(1) says. The walk never goes up into
+/// a ceiling. Each gap errs toward `true`, a repo git cannot read, as the shell's does:
+/// [`no_repo`]'s words are the branch popup's rule, not this one.
+pub(crate) fn git_entry_above(dir: &str) -> bool {
+    let mut d = match std::fs::canonicalize(dir) {
+        Ok(d) if d.join(".").is_dir() => d,
+        _ => return true,
+    };
+    let var = std::env::var_os("GIT_CEILING_DIRECTORIES").unwrap_or_default();
+    let (mut lit, mut ceil) = (false, Vec::new());
+    for raw in var.as_bytes().split(|b| *b == b':') {
+        let p = Path::new(OsStr::from_bytes(raw));
+        if raw.is_empty() {
+            lit = true;
+        } else if p.is_absolute() {
+            ceil.extend(if lit { Ok(p.to_path_buf()) } else { std::fs::canonicalize(p) });
+        }
+    }
+    // one trailing `/` off each side, as the shell's `${c%/}`: `/` itself is then empty
+    let bare = |p: &Path| {
+        let b = p.as_os_str().as_bytes();
+        b.strip_suffix(b"/").unwrap_or(b).to_vec()
+    };
+    loop {
+        if d.join(".git").symlink_metadata().is_ok() {
+            return true;
+        }
+        let Some(up) = d.parent() else {
+            return false;
+        };
+        if ceil.iter().any(|c| bare(c.as_path()) == bare(up)) {
+            return false;
+        }
+        d = up.to_path_buf();
+    }
 }
 
 /// A failed [`Said`] git in one line: git's first line, or its exit code when that line is

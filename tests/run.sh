@@ -4210,6 +4210,231 @@ is "worktree-remove of a tree with no .repo sidecar is quiet, not a bash error" 
    "$(printf '{"worktree_path":"%s"}' "$WCCACHE/cockpit-wt/nosidecar" |
        XDG_CACHE_HOME="$WCCACHE" "$DIR/scripts/worktree-remove" 2>&1; echo "$?:")"
 
+echo "== git.sh: a git past its bound is killed with its group and said (#2572) =="
+# A stand-in git first on PATH sleeps 30 s for the one subcommand $GBD/mode names, after it logs
+# its pid, and runs the real git for every other call: the filter-driver read included, unless
+# the mode is config. git.sh's git() runs both under bound; GIT_BOUND, set to 1 s after git.sh
+# is sourced, keeps the library rows short. The scripts source git.sh themselves, so their rows
+# wait out its 10 s. The sleep is waited for with pids_gone, and none is signalled here.
+GBD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$GBD/bin" "$GBD/bare" "$GBD/r"
+git -C "$GBD/r" init -q -b main
+git -C "$GBD/r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm i --allow-empty
+gb_git=$(command -v git)
+cat > "$GBD/bin/git" <<GBEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$GBD/calls"
+read -r gb_m < "$GBD/mode"
+case " \$* " in *" \$gb_m "*)
+    printf '%s\n' "\$\$" >> "$GBD/pids"; exec sleep 30 ;;
+esac
+exec "$gb_git" "\$@"
+GBEOF
+chmod +x "$GBD/bin/git"
+ln -s "$GBD/bin/git" "$GBD/bare/git"
+gb_lib() {                    # <mode> <git args...> -> rc|stderr, from git() at a 1 s bound
+    printf '%s\n' "$1" > "$GBD/mode"; shift
+    rm -f "$GBD/pids"
+    ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1
+      git -C "$GBD/r" "$@" > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" )
+}
+is "#2572: git() past its bound returns 124 and says which git" \
+   "124|git.sh: git status timed out after 1 s" "$(gb_lib status status)"
+is "#2572: and no stand-in sleep outlives it" "" "$(pids_gone "$GBD/pids" 3 sleep)"
+is "#2572: a filter-driver read past its bound refuses the call" \
+   "124|git.sh: refusing: git config timed out after 1 s, reading the filter drivers" \
+   "$(gb_lib --get-regexp diff)"
+printf '%s\n' --get-regexp > "$GBD/mode"; rm -f "$GBD/pids"
+# shellcheck disable=SC2034  # GIT_BOUND is read by git.sh's git_bound
+is "#2572: a timed-out filter read is not kept: the next call reads again" "2" \
+   "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1
+         git -C "$GBD/r" diff; git -C "$GBD/r" diff ) > /dev/null 2>&1; grep -c . "$GBD/pids")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+printf '%s\n' none > "$GBD/mode"; rm -f "$GBD/calls"
+is "#2572: with no timeout on PATH git() runs no git and says so" \
+   "125|git.sh: no timeout on PATH|none" \
+   "$(# shellcheck disable=SC2016  # the script's own $1..$3, expanded by the bash it starts
+       env PATH="$GBD/bare" "$BASH" -c '. "$1/git.sh"; git -C "$2" rev-parse HEAD > /dev/null 2> "$3"
+           printf "%s|%s|" "$?" "$(< "$3")"' _ "$DIR/scripts/lib" "$GBD/r" "$GBD/err"
+       [ -e "$GBD/calls" ] && printf 'ran' || printf 'none')"
+printf '%s\n' rev-parse > "$GBD/mode"; rm -f "$GBD/pids"
+is "#2572: tmux-branch names a rev-parse past its bound" \
+   "cockpit: git rev-parse timed out after 10 s in $GBD/r" \
+   "$(env -u TMUX PATH="$GBD/bin:$PATH" "$DIR/scripts/tmux-branch" "$GBD/r" < /dev/null 2>&1 |
+       grep -F 'timed out')"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+printf '%s\n' --get-regexp > "$GBD/mode"
+is "#2572: tmux-branch names a filter-driver read past its bound, not a refused repo" \
+   "cockpit: git config timed out after 10 s, reading the filter drivers in $GBD/r" \
+   "$(env -u TMUX PATH="$GBD/bin:$PATH" "$DIR/scripts/tmux-branch" "$GBD/r" < /dev/null 2>&1 |
+       grep -F 'timed out')"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+gb_wc() {                     # <mode> <name>: worktree-create's rc|its last stderr line
+    printf '%s\n' "$1" > "$GBD/mode"
+    ( cd "$GBD/r" && printf '{"hook_event_name":"WorktreeCreate","name":"%s"}' "$2" |
+      PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" \
+          > "$GBD/out" 2> "$GBD/err"; printf '%s|%s' "$?" "$(tail -n 1 "$GBD/err")" )
+}
+rm -f "$GBD/pids"
+is "#2572: worktree-create stops on a branch-name check past its bound, and says so" \
+   "1|worktree-create: git check-ref-format timed out after 10 s" "$(gb_wc check-ref-format gb-v)"
+is "#2572: worktree-create stops on a prune past its bound, and says so" \
+   "1|worktree-create: git worktree prune timed out after 10 s" "$(gb_wc prune gb-x)"
+mkdir -p "$GBD/cache/cockpit-wt/gb-l"
+is "#2572: worktree-create stops on a worktree list past its bound, and says so" \
+   "1|worktree-create: git worktree list timed out after 10 s" "$(gb_wc list gb-l)"
+is "#2572: worktree-create stops on a branch lookup past its bound, and says so" \
+   "1|worktree-create: git show-ref timed out after 10 s" "$(gb_wc show-ref gb-s)"
+is "#2572: worktree-create says a repo read past its bound, and still gives the tree" \
+   "0|worktree-create: git rev-parse timed out after 10 s, so worktree-remove will not find the repo of $GBD/cache/cockpit-wt/gb-c|$GBD/cache/cockpit-wt/gb-c" \
+   "$(gb_wc --git-common-dir gb-c)|$(tail -n 1 "$GBD/out")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+# a worktree add gets GIT_BOUND_WORKTREE: one that takes 12 s is not cut at git.sh's 10 s
+printf '%s\n' add > "$GBD/mode"; sed -i 's/exec sleep 30/exec sleep 12/' "$GBD/bin/git"
+is "#2572: worktree-create waits out a worktree add of 12 s" "0|$GBD/cache/cockpit-wt/gb-z" \
+   "$( ( cd "$GBD/r" && printf '{"hook_event_name":"WorktreeCreate","name":"gb-z"}' |
+         PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" \
+             > "$GBD/out" 2> /dev/null; printf '%s|%s' "$?" "$(tail -n 1 "$GBD/out")" ) )"
+sed -i 's/exec sleep 12/exec sleep 30/' "$GBD/bin/git"
+mkdir -p "$GBD/cache/cockpit-wt"
+printf '%s\n' "$GBD/r/.git" > "$GBD/cache/cockpit-wt/gb-y.repo"
+printf '%s\n' prune > "$GBD/mode"; rm -f "$GBD/pids"
+is "#2572: worktree-remove says a prune past its bound, and still exits 0" \
+   "0|worktree-remove: git worktree prune timed out after 10 s" \
+   "$( ( cd "$GBD/r" &&
+         printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}' "$GBD/cache/cockpit-wt/gb-y" |
+         PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-remove" \
+             > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(head -n 1 "$GBD/err")" ) )"
+is "#2572: and no stand-in sleep outlives the remove hook" "" "$(pids_gone "$GBD/pids" 3 sleep)"
+# A read runs under timeout --foreground, in its caller's process group: a HUP to that group
+# (a closed popup) reaches git at once, and the caller's trap runs with no wait. Under timeout's
+# own group, git would run on to its bound, here 20 s, and the trap with it.
+if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group (no setsid)"
+else
+    printf '%s\n' status > "$GBD/mode"; rm -f "$GBD/pids"
+    gb_t0=$(date +%s%N)
+    env PATH="$GBD/bin:$PATH" setsid "$BASH" -c '. "$1/git.sh"; GIT_BOUND=20; trap "exit 129" HUP
+        git -C "$2" status > /dev/null 2>&1; exit 0' _ "$DIR/scripts/lib" "$GBD/r" & gb_p=$!
+    for _ in $(seq 1 "$POLLS"); do [ -s "$GBD/pids" ] && break; sleep 0.1; done
+    kill -HUP -- "-$gb_p"
+    wait "$gb_p"; gb_rc=$?
+    gb_ms=$(( ($(date +%s%N) - gb_t0) / 1000000 ))
+    is "#2572: a HUP to the caller's group ends a read and the caller at once" "129|under 5 s|" \
+       "$gb_rc|$([ "$gb_ms" -lt 5000 ] && echo "under 5 s" || echo "$gb_ms ms")|$(pids_gone "$GBD/pids" 3 sleep)"
+fi
+# worktree add starts gits of its own, so its bound kills its whole group: a stand-in add whose
+# child sleeps leaves neither behind.
+mkdir -p "$GBD/kids"
+cat > "$GBD/kids/git" <<GBEOF
+#!/bin/sh
+case " \$* " in *" add "*)
+    sleep 30 & printf '%s\n' "\$!" >> "$GBD/pids"; wait; exit 0 ;;
+esac
+exec "$gb_git" "\$@"
+GBEOF
+chmod +x "$GBD/kids/git"
+rm -f "$GBD/pids"
+# shellcheck disable=SC2034  # GIT_BOUND_WORKTREE is read by git.sh's git_bound
+is "#2572: a worktree add past its bound is killed with the gits it started" \
+   "124|git.sh: git worktree add timed out after 1 s|" \
+   "$( ( PATH="$GBD/kids:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND_WORKTREE=1
+         git -C "$GBD/r" worktree add -b gb-k "$GBD/k" > /dev/null 2> "$GBD/err"
+         printf '%s|%s|' "$?" "$(cat "$GBD/err")" )
+       pids_gone "$GBD/pids" 3 sleep)"
+# worktree-create reads the filter drivers before its branch-name check, so a read past its
+# bound, or a refused repo, is said as that, not as the check's.
+is "#2572: worktree-create names a filter-driver read past its bound, not the branch-name check" \
+   "1|worktree-create: git config timed out after 10 s, reading the filter drivers" \
+   "$(gb_wc --get-regexp gb-g)"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+git -C "$GBD" init -q -b main q
+git -C "$GBD/q" config 'filter.a=b.clean' true
+is "#2572: worktree-create says a refused repo as refused, not as a bad branch name" \
+   "1|cockpit: refusing this repo: a git filter driver name contains '=' (see #331)" \
+   "$( ( cd "$GBD/q" && printf '{"hook_event_name":"WorktreeCreate","name":"gb-q"}' |
+         XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" > /dev/null 2> "$GBD/err"
+         printf '%s|%s' "$?" "$(tail -n 1 "$GBD/err")" ) )"
+# A read of the whole tree waits GIT_BOUND_TREE, not GIT_BOUND: an ls-files of 2 s ends.
+printf '%s\n' ls-files > "$GBD/mode"; sed -i 's/exec sleep 30/exec sleep 2/' "$GBD/bin/git"
+# shellcheck disable=SC2034  # GIT_BOUND and GIT_BOUND_TREE are read by git.sh's git_bound
+is "#2572: an ls-files gets GIT_BOUND_TREE, not GIT_BOUND" "0|" \
+   "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=5
+         git -C "$GBD/r" ls-files > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" ) )"
+sed -i 's/exec sleep 2 ;;/exec sleep 30 ;;/' "$GBD/bin/git"
+# add, diff and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
+# that child from its exec path, which it puts first on the child's PATH, so the stand-in goes
+# there too (GIT_EXEC_PATH=$GBD/bin), and the child is the one that sleeps. The bound kills the
+# whole group: neither git nor its child is left.
+git -C "$GBD" init -q -b main s
+git -C "$GBD/s" init -q -b main sub
+printf 'a\n' > "$GBD/s/sub/f"
+git -C "$GBD/s/sub" add f
+git -C "$GBD/s/sub" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+git -C "$GBD/s" add sub 2> /dev/null
+git -C "$GBD/s" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+printf 'b\n' > "$GBD/s/sub/f"
+gb_sm() {                     # <git args...> -> rc|stderr|pids left, git() at a 1 s tree bound
+    printf '%s\n' --porcelain=2 > "$GBD/mode"; rm -f "$GBD/pids"
+    # shellcheck disable=SC2034  # GIT_BOUND and GIT_BOUND_TREE are read by git.sh's git_bound
+    ( PATH="$GBD/bin:$PATH"; export GIT_EXEC_PATH="$GBD/bin"; . "$DIR/scripts/lib/git.sh"
+      GIT_BOUND=1 GIT_BOUND_TREE=1
+      git -C "$GBD/s" "$@" > /dev/null 2> "$GBD/err"; printf '%s|%s|' "$?" "$(cat "$GBD/err")" )
+    pids_gone "$GBD/pids" 3 sleep
+}
+is "#2572: an add whose submodule status hangs is killed at its bound with that child" \
+   "124|git.sh: git add timed out after 1 s|" "$(gb_sm add -A)"
+is "#2572: a diff whose submodule status hangs is killed at its bound with that child" \
+   "124|git.sh: git diff timed out after 1 s|" "$(gb_sm diff)"
+# A tree read that starts no child keeps --foreground: a HUP to the caller's group ends it at once.
+if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group ends an ls-files (no setsid)"
+else
+    printf '%s\n' ls-files > "$GBD/mode"; rm -f "$GBD/pids"
+    gb_t0=$(date +%s%N)
+    env PATH="$GBD/bin:$PATH" setsid "$BASH" -c '. "$1/git.sh"; GIT_BOUND_TREE=20; trap "exit 129" HUP
+        git -C "$2" ls-files > /dev/null 2>&1; exit 0' _ "$DIR/scripts/lib" "$GBD/r" & gb_p=$!
+    for _ in $(seq 1 "$POLLS"); do [ -s "$GBD/pids" ] && break; sleep 0.1; done
+    kill -HUP -- "-$gb_p"
+    wait "$gb_p"; gb_rc=$?
+    gb_ms=$(( ($(date +%s%N) - gb_t0) / 1000000 ))
+    is "#2572: a HUP to the caller's group ends an ls-files and the caller at once" "129|under 5 s|" \
+       "$gb_rc|$([ "$gb_ms" -lt 5000 ] && echo "under 5 s" || echo "$gb_ms ms")|$(pids_gone "$GBD/pids" 3 sleep)"
+fi
+# git_bound's table: each verb it names, and status for the default arm. Three distinct bounds
+# show the arm each verb takes, and GIT_HOW whether it keeps --foreground.
+# shellcheck disable=SC2034  # GIT_BOUND* are read by git.sh's git_bound
+is "#2572: git_bound gives each verb its bound and its mode" \
+   "worktree add=3
+worktree remove=3
+add=2
+diff=2
+diff-index=2
+diff-tree=--foreground 2
+ls-files=--foreground 2
+write-tree=--foreground 2
+cat-file=--foreground 2
+update-index=--foreground 2
+status=--foreground 1" \
+   "$( . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=2 GIT_BOUND_WORKTREE=3
+       for gbt_v in 'worktree add' 'worktree remove' add diff diff-index diff-tree ls-files \
+                   write-tree cat-file update-index status; do
+           read -ra gbt_a <<< "$gbt_v"; git_bound "${gbt_a[@]}"
+           printf '%s=%s\n' "$gbt_v" "${GIT_HOW[*]}"
+       done )"
+# review's --loop reads the filter drivers first (git_refused): a read past its bound opens no
+# review (124) and says the time-out, not a diff it cannot read after a second wait.
+mkdir -p "$GBD/rv" "$GBD/st"
+printf '#!/bin/sh\nexit 0\n' > "$GBD/rv/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$GBD/rv/revdiff"
+chmod +x "$GBD/rv/tmux" "$GBD/rv/revdiff"
+printf '%s\n' --get-regexp > "$GBD/mode"; rm -f "$GBD/pids"; : > "$GBD/st/comments.md"
+is "#2572: --loop, a filter-driver read past its bound opens no review (124) and says so" \
+   "124|git config timed out after 10 s, reading the filter drivers in $GBD/r" \
+   "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$GBD/rv:$GBD/bin:$PATH" \
+        "$DIR/scripts/tmux-review" --loop "$GBD/r" "$GBD/st/comments.md" < /dev/null > /dev/null 2>&1
+      printf '%s|%s' "$?" "$(cat "$GBD/st/revdiff.err" 2>/dev/null)")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+rm -rf "$GBD"; unset GBD gb_git gb_t0 gb_p gb_rc gb_ms
+
 echo "== review-gate plugin: hands a queued review over once, flags ◆ on a finished unreviewed diff, never blocks =="
 if need_tmux "review-gate"; then :; else
 RG="cockpit-rg-$$"; SOCKS="$SOCKS $RG"; RGSTATE=$(mktmpd); RGDIR=$(mktmpd)
@@ -4550,10 +4775,12 @@ unset -f rge_err rge_n rge_set; unset RGE RGELOG RGEC rge_pre rge_s
 # safe.directory=* there would hide the refusal. GIT_TEST_ASSUME_DIFFERENT_OWNER is git's
 # own switch for a repo another uid owns (setup.c, ensure_valid_ownership).
 RGO=$(mktmpd); : > "$RGO/gitconfig"
-mkdir -p "$RGO/none" "$RGO/badfile" "$RGO/top/ceil/plain" "$RGO/own/sub/api" "$RGO/home"
+mkdir -p "$RGO/none" "$RGO/badfile" "$RGO/top/ceil/plain" "$RGO/own/sub/api" "$RGO/home" \
+    "$RGO/bf/x/plain"
 git init -q "$RGO/own" >/dev/null 2>&1; git init -q "$RGO/top" >/dev/null 2>&1
 ln -s "$RGO/own/sub" "$RGO/home/work"; ln -s "$RGO/top/ceil" "$RGO/cl"
 printf 'gitdir: %s/gone\n' "$RGO" > "$RGO/badfile/.git"
+printf 'gitdir: %s/gone\n' "$RGO" > "$RGO/bf/.git"
 rgo_env="GIT_CONFIG_GLOBAL=$(printf '%q' "$RGO/gitconfig") GIT_CONFIG_NOSYSTEM=1"
 rgo_own="GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CEILING_DIRECTORIES=$(printf '%q' "$RGO")"
 rgo() {                       # <dir> <env...> -> D=<--delta's exit>
@@ -4592,6 +4819,18 @@ is "--delta never looks for a .git above a ceiling, as git does not (exit 1)" "D
 # git resolves a ceiling entry's symlinks before it compares (setup.c), so does the walk.
 is "--delta stops at a ceiling named through a symlink, as git does (exit 1)" "D=1" \
     "$(rgo "$RGO/top/ceil/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' "$RGO/cl")")"
+# #2660, the rows tui/tests/info_git_fail.rs has for the Rust walk, on a .git git rejects in
+# bf: git exits 128 below it either way, and the walk decides. A relative entry is dropped,
+# as setup.c drops it. This one climbs to / from any folder up to 64 deep and names bf/x, so
+# kept it would stop the walk there.
+rgo_rel=$(printf '../%.0s' {1..64})${RGO#/}/bf/x
+is "--delta drops a relative ceiling entry and walks on to the .git above (exit 2)" "D=2" \
+    "$(rgo "$RGO/bf/x/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' "$rgo_rel:$RGO")")"
+# One trailing / comes off a ceiling taken as written after an empty entry; a resolved one
+# never ends in /. Kept whole, it would match no folder, and the walk would reach bf's .git.
+rgo_p=$(cd -P -- "$RGO" && pwd -P)
+is "--delta stops at a ceiling written with a trailing / (exit 1)" "D=1" \
+    "$(rgo "$RGO/bf/x/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' ":$rgo_p/bf/x/")")"
 # After an empty entry git keeps a ceiling as written: the symlink then matches nothing,
 # and git walks on to the repo above and refuses it. The second ceiling assignment wins.
 if [ -n "$rgo_knob" ]; then
@@ -4611,7 +4850,7 @@ else
     skip_ "the Stop hook on a repo git refuses: $rgo_skip"
 fi
 "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_dir
-unset RGO rgo_env rgo_own rgo_knob rgo_skip; unset -f rgo rgo_git
+unset RGO rgo_env rgo_own rgo_knob rgo_skip rgo_rel rgo_p; unset -f rgo rgo_git
 # Only exit 1, no difference, clears a pending mark.
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 is "a clean tree clears a pending mark" "|GRC=0" \
@@ -8131,6 +8370,21 @@ is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fai
 dc_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
 is "and its fix is lib/tui.sh's TUI_ABI_MSG, as the load's hint is (#1949)" "1" \
    "$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# One at TUI_MIN that gives no answer to hook --abi (#2666): the doctor asks it within
+# TUI_BOUND, ends, and the row says it did not answer, with TUI_FIX, not TUI_ABI_MSG.
+printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n    hook) [ -n "$3" ] || exec sleep 15 ;;\n    *) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;;\nesac\n' \
+    "${dc_va% *}" > "$DC/abihang"
+chmod +x "$DC/abihang"
+dc_t0=$(date +%s%N)
+dcout=$(COCKPIT_TUI_BIN="$DC/abihang" dc "$DCP")
+dc_ms=$(( ($(date +%s%N) - dc_t0) / 1000000 ))
+dc_fast=fast; [ "$dc_ms" -lt 8000 ] || dc_fast="$dc_ms ms"
+dc_ah="cockpit-tui at $DC/abihang did not answer hook --abi within 2 s"
+is "install.sh --check: a hook --abi that does not answer: the row ends and names the silence, not the ABI" \
+   "1|1|0|fast" "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" |
+      grep -E '\] cockpit-tui +' | grep -cF -- "$dc_ah $dc_fix")|$(printf '%s\n' "$dcout" |
+      grep -cF -e "$dc_am")|$dc_fast"
+unset dc_ah dc_t0 dc_ms dc_fast
 # A board at TUI_MIN on hook ABI 5, as 0.8.4 to 0.8.5-rc.2 are, is from before a sub verb's fault
 # left a trace line (#2119).
 dc_abi 5
@@ -9536,6 +9790,22 @@ is "a load with a 9.9.9 binary that has no hook shows the hook ABI hint" "tmux-c
 hk_load "$HKD/other"
 is "a load with a binary on another hook ABI shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
+# A binary that gives no answer to hook --abi (#2666): the load asks it within TUI_BOUND, ends,
+# and says the binary did not answer, not that it is on another ABI, with the fix and the folder
+# it runs in, as the silent --version's line has them.
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) [ -n "$3" ] || exec sleep 15 ;; esac\n' \
+    > "$HKD/hang"
+chmod +x "$HKD/hang"
+hk_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+hk_dir=$(cd -P "$DIR" && pwd)
+hk_t0=$(date +%s%N)
+hk_load "$HKD/hang"
+hk_ms=$(( ($(date +%s%N) - hk_t0) / 1000000 ))
+hk_fast=fast; [ "$hk_ms" -lt 8000 ] || hk_fast="$hk_ms ms"
+is "a hook --abi that does not answer: the load ends and the hint names the silence, not the ABI" \
+   "tmux-cockpit: cockpit-tui at $HKD/hang did not answer hook --abi within 2 s: in $hk_dir, $hk_fix|fast" \
+   "$(hk_hint)|$hk_fast"
+unset hk_fix hk_dir hk_t0 hk_ms hk_fast
 hk_load "$HKD/abi"
 loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
     is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
@@ -9699,6 +9969,7 @@ PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PR
       save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
       refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it\n' >&2; exit 1 ;;
       answer) cat "${0%/*}/answer" ;;
+      hang) exec sleep 15 ;;
     esac ;;
 esac
 exit 0
@@ -9771,6 +10042,50 @@ printf save > "$PRED/mode"
 "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 is "a load after the refusal is fixed offers the save, the restore still undecided" \
    "$pre_want|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+# A layout pinned that gives no answer, as on a stuck drive under the state folder (#2666). The
+# load asks it within TUI_LOCK_BOUND, ends, and says the saves folder did not answer. The board
+# answered --version and hook --abi in the same load, so the line names the saves folder, not the
+# board, and the two ways out, in at most 120 columns. The restore stays undecided, as for a
+# refused one, so an automatic save of the still-empty server writes nothing and records why. The
+# save is the real binary's, on the block's own state folder.
+pre_t0=$(date +%s%N)
+pre_load hang
+pre_ms=$(( ($(date +%s%N) - pre_t0) / 1000000 ))
+pre_fast=fast; [ "$pre_ms" -lt 8000 ] || pre_fast="$pre_ms ms"
+is "a layout pinned that does not answer within its bound: the load ends and the hint says so" \
+   "tmux-cockpit: no answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips it|1|fast" \
+   "$(pre_hint)|$(pre_hook)|$pre_fast"
+if [ ! -x "$DIR/bin/cockpit-tui" ]; then
+    skip_ "and the restore stays undecided, so an automatic save writes nothing (no bin/cockpit-tui; run make tui)"
+else
+    "$TMUX_REAL" -L "$PREL" run-shell \
+        "XDG_STATE_HOME=$(tq "$PRED/hs") $(tq "$DIR/bin/cockpit-tui") layout save --auto event" \
+        >/dev/null 2>&1
+    is "and the restore stays undecided, so an automatic save writes nothing" \
+       "|event	skipped: the restore is not decided yet|0" \
+       "$(pre_dec)|$("$TMUX_REAL" -L "$PREL" show -gqv @cockpit_layout_last | cut -f2-)|$(
+          find "$PRED/hs" -name '*.json' 2>/dev/null | grep -c .)"
+fi
+# A layout pinned that waits on the saves folder's lock, held by another layout command past the
+# load's bound (#2666). The read's bound is past the lock's own 2 s wait, so the binary answers
+# first: the hint is its held line, not the silence, and the restore stays undecided.
+if [ ! -x "$DIR/bin/cockpit-tui" ] || ! command -v flock >/dev/null 2>&1; then
+    skip_ "a layout pinned on a held saves folder answers before its bound: the hint is the held line, the restore undecided (no bin/cockpit-tui or no flock)"
+else
+    exit_saves "$PRED/lk"
+    flock -x "$PRED/lk/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 6' sh "$PRED/lk-held" &
+    pre_lf=$!
+    until_out '?*' ls "$PRED/lk-held"
+    XDG_STATE_HOME="$PRED/lk" COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
+    "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+    is "a layout pinned on a held saves folder answers before its bound: the hint is the held line, the restore undecided" \
+       "tmux-cockpit: cockpit-tui: layout: another layout command held <dir> for 2 s|1|" \
+       "$(pre_hint | sed 's/held .* for 2 s$/held <dir> for 2 s/')|$(pre_hook)|$(pre_dec)"
+    wait "$pre_lf" 2>/dev/null
+    unset pre_lf
+fi
+unset pre_t0 pre_ms pre_fast
 # An answer with exit 0 that is not layout list's line, one line of four tab-separated fields
 # with none empty, is refused as a refused layout pinned is, by a line that names it, its
 # control characters as spaces (#1827). Each answer, then the words the line shows it by.
@@ -10195,9 +10510,11 @@ cr_repo() {   # <name>: a fresh repo at $CRD/<name>, its filter's marker $CRD/<n
 }
 mkdir "$CRD/self" "$CRD/parent"
 # self: the config git killed. parent: the shell around it killed too, so git.sh gets no rc.
+# git runs under timeout(1), so that shell is the parent of the stand-in's parent when the
+# latter's comm is timeout, read from /proc, where comm is one word (#2572).
 printf '#!/bin/sh\nfor a; do [ "$a" = config ] && kill -KILL $$; done\nexec %s "$@"\n' \
     "$(tq "$(command -v git)")" > "$CRD/self/git"
-printf '#!/bin/sh\nfor a; do [ "$a" = config ] && { kill -KILL $PPID; kill -KILL $$; }; done\nexec %s "$@"\n' \
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && { p=$PPID; read -r c < /proc/$p/comm; [ "$c" = timeout ] && read -r _ _ _ p _ < /proc/$p/stat; kill -KILL $p; kill -KILL $$; }; done\nexec %s "$@"\n' \
     "$(tq "$(command -v git)")" > "$CRD/parent/git"
 chmod +x "$CRD/self/git" "$CRD/parent/git"
 cr_repo ds
@@ -15522,8 +15839,8 @@ done
 rm -rf "$RV730"
 
 echo "== tmux-review --request: an inherited GIT_DIR or its kin never opens another repo's review (#475) =="
-# --request sources no diff engine: its git_root runs before any lib could
-# unset the four. The pane sits in a subfolder, so a GIT_DIR alone (the cwd as
+# tmux-review strips the four with lib/git-env.sh before any mode runs, --request's
+# git_root included. The pane sits in a subfolder, so a GIT_DIR alone (the cwd as
 # the tree) moves the root too. A tmux shim records the popup's command.
 # FAIL-first: on the old code GIT_DIR and GIT_WORK_TREE opened --loop on
 # another root. GIT_COMMON_DIR and GIT_INDEX_FILE do not move a --show-toplevel.
@@ -15924,8 +16241,29 @@ printf '#!/bin/sh\ncase " $* " in *" add "*) echo "fatal: add refused" >&2; exit
     "$(tq "$(command -v git)")" > "$TSP3.bin/git"; chmod +x "$TSP3.bin/git"
 is "#2636: an add that fails makes tree_diff fail, with no diff" "1|" \
    "$(PATH="$TSP3.bin:$PATH" tdiff "$TSP3" --numstat > "$TSP3.out" 2> /dev/null; printf '%s|' "$?"; cat "$TSP3.out")"
-rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin"
-unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3
+# git 2.53's add -N crashed (exit 139) on the index copy of a sparse index with an untracked file
+# in a collapsed folder, so tree_diff failed. copy_git writes the copy full (#2412).
+TSP4=$(tsp_repo sparse-index); printf 'n\n' > "$TSP4/in/n"
+is "#2412: tree_diff in a sparse-index repo with an untracked file in a collapsed folder lists the diff" \
+   "0|1	1	in/a|1	0	in/n|1	0	out/u" "$(tdiff "$TSP4" --numstat > "$TSP4.out"; printf '%s|' "$?"; paste -sd'|' "$TSP4.out")"
+# The row above passes on a git with git's own fix (2.56 and later) whatever copy_git passes. A git
+# first on PATH logs each call's GIT_INDEX_FILE and arguments: every git on the index copy, in
+# tree_diff and approve, passes -c index.sparse=false, and no other git does (#2412). git()'s
+# filter-driver read runs inside copy_git with the copy in its environment, but config reads no
+# index, so the row leaves config out.
+mkdir -p "$TSP4.bin"
+printf '#!/bin/sh\nprintf "%%s|%%s\\n" "${GIT_INDEX_FILE-}" "$*" >> %s\nexec %s "$@"\n' \
+    "$(tq "$TSP4.log")" "$(tq "$(command -v git)")" > "$TSP4.bin/git"; chmod +x "$TSP4.bin/git"
+PATH="$TSP4.bin:$PATH" tdiff "$TSP4" --numstat > /dev/null 2>&1
+PATH="$TSP4.bin:$PATH" tsp_approve "$TSP4" > /dev/null
+is "#2412: every git but config on the index copy passes -c index.sparse=false, and none on the real index does" \
+   "copy+flag|real" "$(awk -F'|' '{ a = " " substr($0, length($1) + 2) " " }
+       index(a, " config ") { next }
+       { k = ($1 == "" ? "real" : "copy") }
+       index(a, " -c index.sparse=false ") { k = k "+flag" }
+       { print k }' "$TSP4.log" | sort -u | paste -sd'|')"
+rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin" "$TSP4" "$TSP4.out" "$TSP4.bin" "$TSP4.log"
+unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3 TSP4
 
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)
@@ -17074,13 +17412,14 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER
   printf 'b\n' >> f ) >/dev/null 2>&1
 cat > "$TDK/bin/git" <<STUB
 #!/usr/bin/env bash
-case " \$* " in *" add "*) kill -"\${TDK_SIG:-TERM}" "\$PPID"; exit 0 ;; esac
+case " \$* " in *" add "*) kill -"\${TDK_SIG:-TERM}" "\$TDK_TO"; exit 0 ;; esac
 exec $(command -v git) "\$@"
 STUB
 chmod +x "$TDK/bin/git"
 # <signal> [sub] -> status|left in its TMPDIR. tree_diff runs in bash -c's main shell, or with sub
-# in a command substitution there, as review-revdiff.sh runs it. The shim sends the signal to its
-# parent, the shell that runs tree_diff. The signal is at its default for bash -c, so the trap
+# in a command substitution there, as review-revdiff.sh runs it. The shim sends the signal to the
+# shell that runs tree_diff, by the pid that shell exports in TDK_TO: git runs under timeout(1),
+# so the shim's parent is timeout, not that shell (#2572). The signal is at its default for bash -c, so the trap
 # that scratch_index arms takes it. A child that dies by a signal can make the shell that waits
 # on it print a line: none reaches the suite's output.
 td_kill() {
@@ -17089,11 +17428,11 @@ td_kill() {
     rm -rf "$TDK/tmp"; mkdir -p "$TDK/tmp"
     if [ "${2-}" = sub ]; then
         rc=$( { env "${d[@]}" TDK_SIG="$1" PATH="$TDK/bin:$PATH" TMPDIR="$TDK/tmp" bash -c \
-            '. "$1/git.sh"; . "$1/review-diff.sh"; o=$(tree_diff "$2"); echo "after rc=$?"' \
+            '. "$1/git.sh"; . "$1/review-diff.sh"; o=$(export TDK_TO=$BASHPID; tree_diff "$2"); echo "after rc=$?"' \
             _ "$DIR/scripts/lib" "$TDK/repo" 2>/dev/null; } 2>/dev/null)
     else
         { env "${d[@]}" TDK_SIG="$1" PATH="$TDK/bin:$PATH" TMPDIR="$TDK/tmp" bash \
-            -c '. "$1/git.sh"; . "$1/review-diff.sh"; tree_diff "$2"' _ "$DIR/scripts/lib" \
+            -c '. "$1/git.sh"; . "$1/review-diff.sh"; export TDK_TO=$$; tree_diff "$2"' _ "$DIR/scripts/lib" \
             "$TDK/repo" >/dev/null 2>&1; } 2>/dev/null; rc=$?
     fi
     printf '%s|%s' "$rc" "$(ls -A "$TDK/tmp")"
@@ -17119,6 +17458,207 @@ else is "an INT mid-diff ends the run by that signal (130), its temp index gone 
 fi
 unset -f td_kill; unset tdo
 rm -rf "$TDK"
+
+echo "== review's git reads say a failure instead of answering (#2572) =="
+# Each row runs a review function, or tmux-review --loop, with a stand-in git first on PATH. The
+# call whose words hold the row's pattern fails as a git that cannot read does: exit 128 with a
+# fatal line, or a crash (segv). With a skip count, that many matching calls pass first: only the
+# next one fails, and every later one passes, so a row can fail one read and let a second of the
+# same words answer. Every other call is the real git. The row reads the status, or what the review shows: a failure,
+# never an answer. git_root is tmux-review's own: the delta_mode rows stand it in, and the last
+# rows reach it through --request and the bare entry on a private server's pane. Elsewhere tmux
+# is a stand-in that logs: no other row reaches a server.
+RGF=$(mktmpd); mkdir -p "$RGF/bin" "$RGF/plain" "$RGF/s"
+(
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main "$RGF/repo" && cd "$RGF/repo" || exit
+  printf 'a\n' > f; git add -A; git commit -q -m init
+  git checkout -q -b topic; printf 'a\nb\n' > f; git commit -q -am topic
+  printf 'a\nb\nc\n' > f
+  printf 'big\n' > ' big.bin'; truncate -s 33M -- ' big.bin'
+  # A detached HEAD reads no branch row, so review_base reads HEAD itself.
+  git clone -q "$RGF/repo" "$RGF/det" && git -C "$RGF/det" checkout -q --detach origin/topic
+  # Two roots: merge-base exits 1, no merge base.
+  git init -q -b main "$RGF/nomb" && cd "$RGF/nomb" || exit
+  printf 'a\n' > f; git add -A; git commit -q -m init
+  git checkout -q --orphan o; printf 'o\n' > f; git add -A; git commit -q -m o
+) >/dev/null 2>&1
+cat > "$RGF/bin/git" <<STUB
+#!/usr/bin/env bash
+{ read -r k; IFS= read -r p; read -r n; } < "\$RGF_M" 2>/dev/null
+case " \$* " in *"\$p"*)
+    if [ -n "\$p" ]; then
+        c=\$(cat "\$RGF_M.count" 2>/dev/null); c=\$((\${c:-0} + 1)); echo "\$c" > "\$RGF_M.count"
+        if [ "\$c" -eq "\$((\${n:-0} + 1))" ]; then
+            [ "\$k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
+            echo "fatal: stand-in: \$p" >&2; exit 128
+        fi
+    fi ;;
+esac
+exec $(command -v git) "\$@"
+STUB
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$RGF/tmux.log")" > "$RGF/bin/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$RGF/bin/revdiff"
+chmod +x "$RGF/bin/git" "$RGF/bin/tmux" "$RGF/bin/revdiff"
+# Each row's mode file is its own, named in the env its gits inherit: a git a row left running,
+# a process substitution a function returned from early, reads its own row's mode and count,
+# never the next row's, whose one failure it would take.
+rgf_mode() {
+    export RGF_M=$RGF/mode.$BASHPID
+    printf '%s\n%s\n%s\n' "$1" "$2" "${3:-0}" > "$RGF_M"; rm -f "$RGF_M.count"
+}
+rgf() {                       # <128|segv> <pattern> <dir> <code> -> the code's output
+    rgf_mode "$1" "$2"
+    { PATH="$RGF/bin:$PATH" bash -c '. "$1/git.sh"; . "$1/review-diff.sh"
+        . "$1/review-revdiff.sh"; '"$4" _ "$DIR/scripts/lib" "$3" 2>/dev/null; } 2>/dev/null
+}
+RGFR=$RGF/repo
+is "#2572: review_base, a failed branch read is no answer" "rc=1" \
+   "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a failed for-each-ref is no 'uncommitted'" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a for-each-ref that crashes is no 'uncommitted'" "rc=1" \
+   "$(rgf segv for-each-ref "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, a failed merge-base is no 'uncommitted'" "rc=1" \
+   "$(rgf 128 merge-base "$RGFR" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: review_base, no merge base (merge-base's 1) is an answer: uncommitted" \
+   "HEAD	uncommitted	uncommitted|rc=0" \
+   "$(rgf 128 '' "$RGF/nomb" 'o=$(review_base "$2"); printf "%s|rc=%s" "$o" "$?"')"
+is "#2572: review_base, a failed HEAD read on a detached HEAD is no answer" "rc=1" \
+   "$(rgf 128 'rev-parse HEAD' "$RGF/det" 'review_base "$2"; echo "rc=$?"')"
+is "#2572: next_base, a review_base that fails fails it" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'next_base "$2" uncommitted; echo "rc=$?"')"
+is "#2572: tree_diff, a review_base that fails fails it" "rc=1" \
+   "$(rgf 128 for-each-ref "$RGFR" 'tree_diff "$2" --numstat >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed ls-files of the worktree fails it" "rc=1" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'big_list "$2" >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a diff-index that crashes fails it" "rc=1" \
+   "$(rgf segv diff-index "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
+# A rev other than HEAD: diff-tree reads the branch's commits too.
+is "#2572: big_list, a failed diff-tree of a branch's commits fails it" "rc=1" \
+   "$(rgf 128 diff-tree "$RGFR" 'big_list "$2" main >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed cat-file of the blob sizes fails it" "rc=1" \
+   "$(rgf 128 cat-file "$RGFR" 'big_list "$2" HEAD >/dev/null; echo "rc=$?"')"
+is "#2572: big_list, a failed --show-prefix fails it" "rc=1" \
+   "$(rgf 128 'rev-parse --show-prefix' "$RGFR" 'big_list "$2" >/dev/null; echo "rc=$?"')"
+is "#2572: tree_diff, a big_list that fails fails it" "rc=1" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'tree_diff "$2" --numstat >/dev/null; echo "rc=$?"')"
+is "#2572: revdiff_files, a failed is-it-tracked ls-files is 3, no review" "rc=3" \
+   "$(rgf 128 ':(literal)' "$RGFR" 'revdiff_files "$2"; echo "rc=$?"')"
+is "#2572: revdiff_files, a big_list that fails is 3, no review" "rc=3" \
+   "$(rgf 128 diff-index "$RGFR" 'revdiff_files "$2"; echo "rc=$?"')"
+is "#2572: read_line, a failed git show is said in the quote" \
+   "[cockpit: git could not read this line]" \
+   "$(rgf 128 'HEAD:f' "$RGFR" 'read_line "$2" f 1 - HEAD')"
+# git_root and pane_workdir stand in: the rows are delta_mode's reading of git_root's status.
+is "#2572: delta_mode, a git_root that cannot read the repo cannot tell (2)" "rc=2" \
+   "$(GIT_CEILING_DIRECTORIES=$RGF rgf 128 '' "$RGF/plain" 'cd "$2" || exit; pd=$2
+       pane_workdir() { printf "%s\n" "$pd"; }; git_root() { return 2; }; delta_mode %1; echo "rc=$?"')"
+is "#2572: delta_mode, git_root's no repo is nothing to review (1)" "rc=1" \
+   "$(GIT_CEILING_DIRECTORIES=$RGF rgf 128 '' "$RGF/plain" 'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }
+       git_root() { printf "%s\n" "$1"; return 1; }; delta_mode %1; echo "rc=$?"')"
+# --loop: no pane, so no board check. The first rev-parse -q --verify HEAD is set_base_line's,
+# the second the a key's. The first for-each-ref is set_base_line's review_base, the second
+# next_base's.
+rgf_loop() {                  # <pattern> <skip> <keys> -> status|revdiff.err
+    rgf_mode 128 "$1" "$2"
+    rm -f "$RGF/s/revdiff.err" "$RGF/tmux.log"; : > "$RGF/s/comments.md"
+    printf '%s' "$3" | env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$RGF/bin:$PATH" \
+        "$DIR/scripts/tmux-review" --loop "$RGFR" "$RGF/s/comments.md" >/dev/null 2>&1
+    printf '%s|%s' "$?" "$(cat "$RGF/s/revdiff.err" 2>/dev/null)"
+}
+is "#2572: --loop, a failed HEAD read opens no review (124), the reason in revdiff.err" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop 'rev-parse -q --verify HEAD' 0 '')"
+is "#2572: --loop, a next_base that fails opens no review (124)" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop for-each-ref 1 '')"
+# set_base_line's own review_base fails and next_base's, after it, answers: no base read is no
+# review either, not a loop on an empty base.
+is "#2572: --loop, a review_base that fails once opens no review (124)" \
+   "124|could not read the review base in $RGFR" "$(rgf_loop for-each-ref 0 '')"
+is "#2572: --loop, a failed big-file list opens no review (124), the reason in revdiff.err" \
+   "124|cockpit: no review: git could not list the big files" "$(rgf_loop ':(literal)' 0 '')"
+rgf_loop 'rev-parse -q --verify HEAD' 1 a >/dev/null
+is "#2572: --loop's a, a failed HEAD read is a failed approve, not 'before the first commit'" \
+   "0 1" "$(printf '%s %s' "$(grep -c 'nothing to approve before the first commit' "$RGF/tmux.log")" \
+            "$(grep -c 'could not mark the branch reviewed' "$RGF/tmux.log")")"
+# approve last: on the old code it writes a ref the rows above would read.
+rgf_ref() { command git -C "$RGFR" for-each-ref --format='%(refname)' refs/cockpit | tr '\n' ' '; }
+is "#2572: approve, a failed branch read writes no ref" "rc=1|" \
+   "$(rgf 128 'rev-parse --abbrev-ref HEAD' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
+is "#2572: approve, a big_list that fails writes no ref" "rc=1|" \
+   "$(rgf 128 'ls-files -o -m' "$RGFR" 'approve "$2"; printf "rc=%s" "$?"')|$(rgf_ref)"
+# git_root, tmux-review's own, through --request and the bare entry (the board's r) on a pane of
+# a private server: its rev-parse --show-toplevel fails in a repo, where the pane's folder is no
+# root to review. The stand-in tmux records the popup, logs each dmsg's text (display-message -l)
+# and answers session_attached; the board's own git, whose parent is cockpit-tui, is the real
+# one. revdiff is a stand-in that exits 0.
+if need_tmux "#2572: git_root under --request"; then :; else
+    RGQ="cockpit-rgq-$$"; SOCKS="$SOCKS $RGQ"; mkdir -p "$RGF/q" "$RGF/repo/sub"
+    "$TMUX_REAL" -L "$RGQ" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$RGFR/sub" \
+        'exec sleep 3600' > /dev/null 2>&1
+    RGQP=$("$TMUX_REAL" -L "$RGQ" list-panes -t t: -F '#{pane_id}' 2>/dev/null)
+    cat > "$RGF/q/tmux" <<RGQEOF
+#!/bin/sh
+case "\$1" in
+    display-popup) : > "$RGF/q/popup"; exit 0 ;;
+    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac
+        case " \$* " in *" -l "*) printf '%s\n' "\$a" >> "$RGF/q/dmsg"; exit 0 ;; esac ;;
+esac
+exec "$TMUX_REAL" -L "$RGQ" "\$@"
+RGQEOF
+    printf '#!/bin/sh\nexit 0\n' > "$RGF/q/revdiff"
+    cat > "$RGF/q/git" <<RGQEOF
+#!/bin/sh
+read -r rq_k < "$RGF/q/mode"
+read -r rq_pc < /proc/\$PPID/comm
+case "\$rq_pc \$* " in
+    "cockpit-tui "*) ;;
+    *" --show-toplevel "*)
+        [ "\$rq_k" != segv ] || { ulimit -c 0; kill -SEGV \$\$; }
+        echo "fatal: stand-in" >&2; exit 128 ;;
+esac
+exec $(command -v git) "\$@"
+RGQEOF
+    chmod +x "$RGF/q/tmux" "$RGF/q/git" "$RGF/q/revdiff"
+    rgq() {                   # <128|segv> -> status|lines saying the repo unread|popup or none
+        printf '%s\n' "$1" > "$RGF/q/mode"; rm -f "$RGF/q/popup"
+        PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q" "$DIR/scripts/tmux-review" --request "$RGQP" \
+            > /dev/null 2> "$RGF/q/err"
+        printf '%s|%s|%s' "$?" "$(grep -c '^tmux-review: git could not read the repo at ' "$RGF/q/err")" \
+            "$([ -e "$RGF/q/popup" ] && echo popup || echo none)"
+    }
+    is "#2572: --request, a git_root read that fails in a repo reviews nothing and says so" \
+       "1|1|none" "$(rgq 128)"
+    is "#2572: --request, a git_root read that crashes reviews nothing and says so" \
+       "1|1|none" "$(rgq segv)"
+    # The bare entry runs the review in the popup it is in: no store made is no review.
+    rgm() {                   # -> dmsg lines saying the repo unread|stores made
+        printf '128\n' > "$RGF/q/mode"; rm -rf "$RGF/q/dmsg" "$RGF/q/m"
+        PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q/m" timeout 30 "$DIR/scripts/tmux-review" \
+            -p "$RGQP" < /dev/null > /dev/null 2>&1
+        printf '%s|%s' \
+            "$(grep -c '^cockpit: git could not read the repo at ' "$RGF/q/dmsg" 2>/dev/null)" \
+            "$(find "$RGF/q/m" -name comments.md 2>/dev/null | grep -c .)"
+    }
+    is "#2572: the board's r, a git_root read that fails in a repo reviews nothing and says so" \
+       "1|0" "$(rgm)"
+    # --delta with the real git, on a pane whose folder git has no work tree for: a bare repo is
+    # no repo to review (1, the mark cleared), and inside a repo's .git the .git on the walk up
+    # cannot tell (2). Before, git_root gave the folder, and the add with no work tree failed: 2.
+    git init -q --bare "$RGF/bare.git" > /dev/null 2>&1; mkdir -p "$RGF/q/d"
+    rgd() {                   # <dir> -> D=<--delta's exit>
+        "$TMUX_REAL" -L "$RGQ" set-option -p -t "$RGQP" @cockpit_dir "$1" > /dev/null 2>&1
+        "$TMUX_REAL" -L "$RGQ" run-shell "GIT_CEILING_DIRECTORIES=$(tq "$RGF") \
+            XDG_STATE_HOME=$(tq "$RGF/q/d") $(tq "$DIR/scripts/tmux-review") --delta $RGQP; echo D=\$?" \
+            2> /dev/null | tail -1
+    }
+    is "#2572: --delta in a bare repo is nothing to review (exit 1)" "D=1" "$(rgd "$RGF/bare.git")"
+    is "#2572: --delta inside a repo's .git cannot tell (exit 2)" "D=2" "$(rgd "$RGFR/.git")"
+    unset -f rgq rgm rgd
+    "$TMUX_REAL" -L "$RGQ" kill-server > /dev/null 2>&1
+fi
+unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP RGF_M
+rm -rf "$RGF"
 
 echo "== scratch_index: once its EXIT trap runs, no HUP, INT or TERM stops the rm (#1400) =="
 # scripts/lib/review-diff.sh: scratch_index arms an EXIT trap that removes its temp dir, and
@@ -24468,6 +25008,83 @@ is "and nothing was written" "" "$(cat "$KG/act" 2>/dev/null)$(cat "$KG/act.expe
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
 
+echo "== the ask popup (#1506): a opens it on a waiting ask, jumps elsewhere, closes when answered, ↵ jumps =="
+# The real binary on a private server with two ▲ agents. AUQ's transcript, under the board's
+# CLAUDE_CONFIG_DIR, holds an open main-thread AskUserQuestion in Claude Code's rows; AUP has no
+# transcript, as a tool's permission prompt leaves it. Each board writes its action to its own
+# COCKPIT_ACTION file, as the wrapper sets it. A row's question shows on its line once the fetch
+# has read the ask, so a waits for that line before it is sent.
+if need_tmux "the ask popup"; then :; else
+AU="cockpit-au-$$"; SOCKS="$SOCKS $AU"; AUD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$AUD/state" "$AUD/cfg/projects/-p" "$AUD/q" "$AUD/p"
+AUT="$AUD/cfg/projects/-p/s.jsonl"
+au_ask() {                    # <tool_use id> <question>: an assistant row that asks it
+    local u='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s",'
+    u+='"name":"AskUserQuestion","input":{"questions":[{"question":"%s","header":"Merge",'
+    u+='"multiSelect":false,"options":[{"label":"Yes","description":"squash"},'
+    u+='{"label":"No","description":"wait"}]}]}}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1" "$2"
+}
+au_result() {                 # <tool_use id>: the user row that answers it in the pane
+    local u='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s",'
+    u+='"content":"Yes"}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1"
+}
+au_ask toolu_1 'Merge the au branch?' > "$AUT"
+"$TMUX_REAL" -L "$AU" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$AUD" \
+    'exec sleep 3600' >/dev/null 2>&1
+AUQ=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+AUP=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+"$TMUX_REAL" -L "$AU" set -p -t "$AUQ" @panestate needs-input \; \
+    set -p -t "$AUQ" @cockpit_transcript "$AUT" \; \
+    set -p -t "$AUP" @panestate needs-input \; \
+    set -p -t "$AUP" @panestate_msg 'Bash: git push' >/dev/null 2>&1
+au_open() {                   # <pane> <action-dir> -> AUW, a board on that pane
+    AUW=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+        "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$AUD/state") CLAUDE_CONFIG_DIR=$(tq "$AUD/cfg") \
+COCKPIT_ACTION=$(tq "$2/act") $(tq "$COCKPIT_TUI_BIN") board --select $1")
+    until_cap "$AU" "$AUW" '*board · 2 agents*'
+}
+au_cap() { "$TMUX_REAL" -L "$AU" capture-pane -p -J -t "$AUW" 2>/dev/null; }
+au_foot='read-only · answer in the pane · ↵ jump'
+au_row="#1506: a on a ▲ agent with an open ask opens the popup on its question"
+au_open "$AUQ" "$AUD/q"
+until_cap "$AU" "$AUW" '*Merge the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+if until_cap "$AU" "$AUW" "*$au_foot*" && [ -z "$(cat "$AUD/q/act" 2>/dev/null)" ]; then
+    case "$(au_cap)" in *'( ) Yes'*'( ) No'*) ok "$au_row" ;;
+        *) bad "$au_row" "the question's options, nothing picked" "$(au_cap)" ;; esac
+else bad "$au_row" "$au_foot, no action" "$(au_cap)|$(cat "$AUD/q/act" 2>/dev/null)"
+fi
+au_row="#1506: the ask answered in the pane closes the popup with a note on the next snapshot"
+au_result toolu_1 >> "$AUT"
+if until_cap "$AU" "$AUW" '*the question is no longer open*'; then
+    case "$(au_cap)" in *read-only*) bad "$au_row" "no popup" "$(au_cap)" ;;
+        *) ok "$au_row" ;; esac
+else bad "$au_row" "the question is no longer open" "$(au_cap)"
+fi
+au_row="#1506: ↵ in the popup jumps to its pane"
+au_ask toolu_2 'Ship the au branch?' >> "$AUT"
+until_cap "$AU" "$AUW" '*Ship the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_cap "$AU" "$AUW" "*$au_foot*" || bad "$au_row" "the popup on the newer ask" "$(au_cap)"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" Enter
+until_file "$AUD/q/act" 'jump*'
+is "$au_row" "jump $AUQ" "$(cat "$AUD/q/act" 2>/dev/null)"
+au_open "$AUP" "$AUD/p"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_file "$AUD/p/act" 'jump*'
+is "#1506: a on a ▲ agent with no open ask, a permission prompt, still jumps" "jump $AUP" \
+   "$(cat "$AUD/p/act" 2>/dev/null)"
+"$TMUX_REAL" -L "$AU" kill-server >/dev/null 2>&1
+unset -f au_ask au_result au_open au_cap
+unset au_foot au_row
+fi
+
 echo "== cockpit-board: folds survive a reopen (board.state fold lines) =="
 # Step 3 of the board design: the list folds by tmux session, and the folds
 # persist in board.state, so the next board opens folded the same way.
@@ -27661,7 +28278,8 @@ is "a new claude in the pane after that end restarts on a switch, as it has not 
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
 # #2290: agent-state session at the claude's SessionStart, with the claude's CLAUDE_PID, as Claude
-# Code runs its hook, names it in @cockpit_claude_pid, and account-mod loaded copies that.
+# Code runs its hook, names it in @cockpit_claude_pid. account-mod loaded names the claude by the
+# CLAUDE_PID the mod hands it from hookEnv, the same process (#2646).
 ams_start() {                 # [source] -> the pane's claude's SessionStart, startup by default
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"%s"}\n' \
         3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$amsd" "${1:-startup}" |
@@ -27670,8 +28288,8 @@ ams_start() {                 # [source] -> the pane's claude's SessionStart, st
     "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
 }
 ams_loaded() {
-    env TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" "$DIR/scripts/agent-state" account-mod "$amsp" \
-        loaded >/dev/null 2>&1
+    env TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" CLAUDE_PID="$(ams_pid)" \
+        "$DIR/scripts/agent-state" account-mod "$amsp" loaded >/dev/null 2>&1
 }
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
@@ -27694,19 +28312,28 @@ is "a new claude after a crash drops the bill, its file, the mod's mark and what
 is "a new claude after a crash restarts on a switch, as its SessionStart dropped the mark of the claude before it (#2290)" \
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
-# A claude whose SessionStart did not run: the option still names the claude before it, which
-# its mod's loaded mark copies.
+# #2646: a claude whose mod wrote its loaded mark before its SessionStart hook ran. The mark
+# names the claude the mod runs in, by its CLAUDE_PID, and that claude's SessionStart, which drops
+# what the mod said for the claude before, keeps it: the switch takes the mod's way.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_start
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
+    set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 ams_loaded
-is "a claude whose SessionStart did not run, its mod's mark naming the claude before it, restarts on a switch (#2290)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude is not the one that loaded the account mod" \
-    "$(ams_run "$amsp")"
+ams_start
+is "a claude whose mod marked it loaded before its SessionStart ran keeps that mark and is billed through the mod (#2646)" \
+    "||loaded $(ams_proc)|;cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_bill);$(ams_run "$amsp")"
+# That switch billed the pane to 2: a new claude's SessionStart drops the bill, as after a crash,
+# so the rows below find the pane as they did before it.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_start
 # #2331: a mod marked held, as Claude Code's built-in guard keeps the engine's requests from it,
 # would bill nothing: the switch restarts and names the guard, and forgets the mark.
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
@@ -27738,9 +28365,9 @@ echo "== agent-state account-mod writes what the account mod said, on its own pa
 # The account mod (mods/cockpit-events/hooks/account.js) runs agent-state account-mod for its own
 # pane: loaded and held go to @cockpit_bill_mod, on <account> and refused <account> <why> to
 # @cockpit_bill_said, and held also unsets the pane's bill, its file and what the mod said (#2331).
-# loaded copies the pane's @cockpit_claude_pid, "<pid>:<start>", which the session hook writes at
-# SessionStart (#2290). A pane with none, or one of another shape, gets no loaded mark: account-mod
-# says so and exits 1.
+# loaded names the claude the CLAUDE_PID in its environment names, "<pid>:<start>", which the mod
+# hands it from hookEnv and cockpit-tui's accounts claude reads (#2646). No CLAUDE_PID, an empty
+# one, and one that names no process give no loaded mark: account-mod says so and exits 1.
 # Two panes, and each write names the first: the second keeps nothing. A word
 # it does not know, a pane that is no pane id, an account name with a character accounts never
 # hold, a why with a control character, and a word with an argument too many or too few write
@@ -27752,9 +28379,13 @@ fresh_server -L "$AMM" -f /dev/null -- -d -s t -x 80 -y 24 -c "$ammd" 'exec slee
 amma=$("$TMUX_REAL" -L "$AMM" display -p -t t: '#{pane_id}' 2>/dev/null)
 ammb=$("$TMUX_REAL" -L "$AMM" split-window -d -P -F '#{pane_id}' -t t: -c "$ammd" \
     'exec sleep 3600' 2>/dev/null)
-amm_run() {                   # [AMM_TMUX=<TMUX>] <account-mod args> -> its output, then |rc=<exit>
+# [AMM_PID=<CLAUDE_PID>] [AMM_BIN=<board>] [AMM_DIR=<scripts>] <account-mod args> -> its output, then
+# |rc=<exit>. With no AMM_PID, account-mod runs with no CLAUDE_PID at all.
+amm_run() {
     local out rc
-    out=$(TMUX="${AMM_TMUX:-$SOCKDIR/$AMM,0,0}" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
+    out=$(if [ -n "${AMM_PID+set}" ]; then export CLAUDE_PID="$AMM_PID"; else unset CLAUDE_PID; fi
+          [ -z "${AMM_BIN:-}" ] || export COCKPIT_TUI_BIN="$AMM_BIN"
+          TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "${AMM_DIR:-$DIR/scripts}/agent-state" account-mod "$@" 2>&1)
     rc=$?
     printf '%s|rc=%s' "$out" "$rc"
 }
@@ -27762,35 +28393,53 @@ amm_opts() {
     "$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_bill_mod}/#{@cockpit_bill_said}' \
         2>/dev/null | paste -sd' '
 }
+# #2646: the first pane's own process stands in for the claude the mod runs in, and the pane's
+# @cockpit_claude_pid names another: loaded takes the CLAUDE_PID's process, not the option.
+ammpid=$("$TMUX_REAL" -L "$AMM" display -p -t "$amma" '#{pane_pid}' 2>/dev/null)
+ammcl="$ammpid:$(cut -d' ' -f22 "/proc/$ammpid/stat" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid '4242:987654' >/dev/null 2>&1
-ammo="$(amm_run "$amma" loaded) $(amm_opts)"
+ammo="$(AMM_PID="$ammpid" amm_run "$amma" loaded) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" on 2) $(amm_opts)"
 ammo="$ammo;$(amm_run "$amma" refused 2 'it was answered 401') $(amm_opts)"
-is "account-mod writes what the mod said on its own pane alone, loaded naming the pane's claude (#1817, #2290)" \
-    "|rc=0 $amma=loaded 4242:987654/ $ammb=/;|rc=0 $amma=loaded 4242:987654/on 2 $ammb=/;|rc=0 $amma=loaded 4242:987654/refused 2 it was answered 401 $ammb=/" \
+is "account-mod writes what the mod said on its own pane alone, loaded naming the claude its CLAUDE_PID names (#1817, #2646)" \
+    "|rc=0 $amma=loaded $ammcl/ $ammb=/;|rc=0 $amma=loaded $ammcl/on 2 $ammb=/;|rc=0 $amma=loaded $ammcl/refused 2 it was answered 401 $ammb=/" \
     "$ammo"
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
-# #2290: no @cockpit_claude_pid, and one of another shape, give no loaded mark.
-ammn="agent-state account-mod: $amma has no @cockpit_claude_pid, so loaded was not written|rc=1"
-"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
-ammo="$(amm_run "$amma" loaded)"
-for ammv in 4242 '4242:98x' '4242:987654:1' ' 4242:987654' '4242:987654 ' '4242 987654'; do
-    "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_claude_pid "$ammv" >/dev/null 2>&1
-    ammo="$ammo $(amm_run "$amma" loaded)"
-done
-"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_claude_pid >/dev/null 2>&1
-is "account-mod loaded on a pane with no claude pid, or one of another shape, writes nothing and says so (#2290)" \
-    "$ammn $ammn $ammn $ammn $ammn $ammn $ammn $amma=/ $ammb=/" "$ammo $(amm_opts)"
-# #2290: a tmux read of the claude pid that fails gives no loaded mark, and says the read failed
-# with exit 2. A pane that is gone: display-message answers every field empty and exits 0 (tmux
-# 3.8), so the read is known by the id it lacks, with no word from tmux. No server at TMUX: tmux's
-# error, "error connecting to <socket> (<why>)", comes first.
-ammo=$(amm_run %999 loaded)
-ammx=$(AMM_TMUX="$ammd/no-server,0,0" amm_run "$amma" loaded)
-is "account-mod loaded whose tmux read of the claude pid fails, of a gone pane or with no server, says so and exits 2 (#2290)" \
-    "agent-state account-mod: tmux did not read %999's @cockpit_claude_pid, so loaded was not written|rc=2 tmux-said agent-state account-mod: tmux did not read $amma's @cockpit_claude_pid, so loaded was not written|rc=2 $amma=/ $ammb=/" \
-    "$ammo $(case ${ammx%%$'\n'*} in "error connecting to $ammd/no-server "*) echo tmux-said ;; esac) ${ammx##*$'\n'} $(amm_opts)"
+# #2646: no CLAUDE_PID, an empty one, one that is no pid and the pid of a process that has ended
+# give no loaded mark, and say why.
+ammgone=$(bash -c 'printf %s "$$"')
+ammn='agent-state account-mod: CLAUDE_PID is not set, so loaded was not written|rc=1'
+ammg() { printf 'agent-state account-mod: CLAUDE_PID "%s" names no process whose start time can be read, so loaded was not written|rc=1' "$1"; }
+ammo="$(amm_run "$amma" loaded) $(AMM_PID='' amm_run "$amma" loaded)"
+ammo="$ammo $(AMM_PID=42x amm_run "$amma" loaded) $(AMM_PID="$ammgone" amm_run "$amma" loaded)"
+is "account-mod loaded with no CLAUDE_PID, or one that names no process, writes nothing and says why (#2646)" \
+    "$ammn $ammn $(ammg 42x) $(ammg "$ammgone") $amma=/ $ammb=/" "$ammo $(amm_opts)"
+# A board older than the plugin, which answers accounts claude with its accounts usage, and no
+# board at all write no loaded mark and exit 2 with the fix.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "cockpit-tui: accounts: usage: cockpit-tui accounts [pick]" >&2' 'exit 2' > "$ammd/old"
+chmod +x "$ammd/old"
+ammo="$(AMM_PID="$ammpid" AMM_BIN="$ammd/old" amm_run "$amma" loaded)"
+ammo="$ammo;$(AMM_PID="$ammpid" AMM_BIN="$ammd/nope" amm_run "$amma" loaded)"
+is "account-mod loaded on a board with no accounts claude, or with no board, writes nothing and says the fix (#2646)" \
+    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so loaded was not written|rc=2;agent-state account-mod: no cockpit-tui runs at $ammd/nope: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo $(amm_opts)"
+# A board that answers accounts claude with an exit other than 0 or 1, and a plugin copy whose
+# lib/tui.sh is gone, write no loaded mark and exit 2, naming what failed. bash's own line for
+# the missing file comes first, so the row reads the last line.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "it broke" >&2' 'exit 3' > "$ammd/bad"
+chmod +x "$ammd/bad"
+cp -R "$DIR/scripts" "$ammd/s" && rm -f "$ammd/s/lib/tui.sh"
+ammo="$(AMM_PID="$ammpid" AMM_BIN="$ammd/bad" amm_run "$amma" loaded)"
+ammt=$(AMM_PID="$ammpid" AMM_DIR="$ammd/s" amm_run "$amma" loaded)
+ammt=${ammt##*$'\n'}
+is "account-mod loaded whose accounts claude exits otherwise, or whose lib/tui.sh is missing, writes nothing and exits 2 (#2646)" \
+    "agent-state account-mod: cockpit-tui accounts claude exited 3: it broke, so loaded was not written|rc=2;agent-state account-mod: lib/tui.sh did not load, so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo;$ammt $(amm_opts)"
+unset -f ammg
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
@@ -34817,79 +35466,139 @@ BRP=$("$TMUX_REAL" -L "$BRS" list-panes -a -F '#{pane_id}' | head -1)
 BRO="cockpit-br246o-$$"; SOCKS="$SOCKS $BRO"
 "$TMUX_REAL" -L "$BRO" -f /dev/null new-session -d -s o -x 100 -y 32 \
     "TERM=xterm-256color exec $TMUX_REAL -L $BRS attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$BRS" list-clients -F '#{client_name}'
+until_out '?*' "$TMUX_REAL" -L "$BRS" list-clients -F '#{client_name}' ||
+    bad "a client attaches to the branch popup's server" "a client" "none"
 brn=0
-br_run() {                    # start the script in the pane; wait for the picker
+# Each wait names the row it serves and fails that row at once, with what it waited
+# for and the screen (#1325). A wait whose time-out went unread let the next keys go
+# to whatever held the pane: one timed-out wait typed the next row's command into an open
+# picker and turned eight rows red. A failed row skips its own later checks, and the
+# next br_run starts from a fresh shell when the last run did not print BRDONE.
+br_wait() {                   # br_wait <pattern>: the pane shows it, or $BRL fails here
+    until_cap "$BRS" "$BRP" "$1" && return 0
+    bad "$BRL" "the pane showing $1" "$(br_why)"
+    return 1
+}
+# What a timed-out wait saw, for a cause no run has shown yet: the pane's command, the
+# processes under its shell and the whole screen.
+br_why() {
+    local pp
+    pp=$("$TMUX_REAL" -L "$BRS" display -p -t "$BRP" '#{pane_pid} #{pane_current_command}')
+    printf 'pane pid and command: %s\n' "$pp"
+    ps -e -o pid=,ppid=,stat=,args= | awk -v r="${pp%% *}" '
+        { pid[NR] = $1; pp[NR] = $2; ln[NR] = $0 }
+        END { k[r] = 1
+              do { c = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in k) && (pp[i] in k)) { k[pid[i]] = 1; c = 1 } } while (c)
+              for (i = 1; i <= NR; i++) if (pid[i] in k) print "process:" ln[i] }'
+    br_cap
+}
+br_fresh() {                  # a new shell in the pane, which has run what was typed to it
+    "$TMUX_REAL" -L "$BRS" respawn-pane -k -t "$BRP" -c "$BRR"
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "echo BRFRESH$brn=\$((40+2))" Enter
+    br_wait "*BRFRESH$brn=42*"
+}
+br_run() {                    # br_run <row>: the script's picker drawn, the list in it
+    BRL=$1
+    if [ "$brn" -gt 0 ]; then
+        case "$(br_cap)" in
+            *"BRDONE$brn="[0-9]*) ;;
+            *) br_fresh || return 1 ;;
+        esac
+    fi
     brn=$((brn+1))
     "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" \
         "'$DIR/scripts/tmux-branch' '$BRR'; echo BRDONE$brn=\$?" Enter
-    until_cap "$BRS" "$BRP" '*branch>*'
+    br_wait '*branch> ▏*1/[0-9]*'
 }
-br_done() { until_cap "$BRS" "$BRP" "*BRDONE$brn=[0-9]*"; }
-br_type() { "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" -l "$1"; }
-br_key()  { "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "$@"; }
+# The filter's frame: the typed text and the count drawn for it, "<sel>/<k> of <n>", or
+# "0/0" when nothing matches: the picker draws text and count in one frame, so the count is
+# the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
+br_filter() { br_type "$1" && br_wait "*branch> $1▏*${2:-[0-9] of [0-9]}*"; }
+br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
+br_type() {
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" -l "$1" && return 0
+    bad "$BRL" "send-keys to type $1" "tmux refused it"; return 1
+}
+br_key() {
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "$@" && return 0
+    bad "$BRL" "send-keys to press $*" "tmux refused it"; return 1
+}
 br_cap()  { "$TMUX_REAL" -L "$BRS" capture-pane -p -J -t "$BRP"; }
 
-br_run; br_type old; until_cap "$BRS" "$BRP" '*branch> old*'; br_key Enter; br_done
-is "↵ on a local branch switches to it" "old" "$(br_cur "$BRR")"
+if br_run "↵ on a local branch switches to it" && br_filter old && br_key Enter && br_done; then
+    is "$BRL" "old" "$(br_cur "$BRR")"
+fi
 git -C "$BRR" switch -q main
 
-br_run; br_type only-remote; until_cap "$BRS" "$BRP" '*branch> only-remote*'; br_key Enter; br_done
-is "↵ on a remote-only branch creates a local one" "only-remote" "$(br_cur "$BRR")"
-is "and it tracks the remote" "origin/only-remote" \
-   "$(git -C "$BRR" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)"
+if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote &&
+    br_key Enter && br_done; then
+    is "$BRL" "only-remote" "$(br_cur "$BRR")"
+    is "and it tracks the remote" "origin/only-remote" \
+       "$(git -C "$BRR" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)"
+fi
 git -C "$BRR" switch -q main
 
-br_run; br_type newbr; until_cap "$BRS" "$BRP" '*branch> newbr*'; br_key M-Enter; br_done
-is "alt-↵ creates the branch named by the filter" "newbr" "$(br_cur "$BRR")"
+if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr 0/0 &&
+    br_key M-Enter && br_done; then
+    is "$BRL" "newbr" "$(br_cur "$BRR")"
+fi
 git -C "$BRR" switch -q main
 
-br_run; br_type held; until_cap "$BRS" "$BRP" '*branch> held*'
-case "$(br_cap)" in
-    *⑂*) ok "a branch held by another worktree wears ⑂" ;;
-    *) bad "a branch held by another worktree wears ⑂" "a ⑂ mark" "$(br_cap | sed -n 1,6p)" ;;
-esac
-br_key Enter; br_done
-# #303: not a note any more; with no pane in that worktree, a window opens there.
-# #566: its path reads empty until tmux finds its shell, so wait for it.
-br_win1_path() {
-    "$TMUX_REAL" -L "$BRS" list-panes -a -F '#{window_index} #{pane_current_path}' |
-        sed -n 's/^1 //p'
-}
-until_out "$(printf '%q' "$BRW")" br_win1_path
-is "↵ on it opens a window in that worktree (#303)" "$BRW" "$(br_win1_path)"
-"$TMUX_REAL" -L "$BRS" kill-window -t t:1; "$TMUX_REAL" -L "$BRS" select-window -t "$BRP"
-is "and nothing was switched" "main" "$(br_cur "$BRR")"
+if br_run "a branch held by another worktree wears ⑂" && br_filter held; then
+    case "$(br_cap)" in
+        *⑂*) ok "$BRL" ;;
+        *) bad "$BRL" "a ⑂ mark" "$(br_cap | sed -n 1,6p)" ;;
+    esac
+    BRL="↵ on it opens a window in that worktree (#303)"
+    if br_key Enter && br_done; then
+        # #303: not a note any more; with no pane in that worktree, a window opens there.
+        # #566: its path reads empty until tmux finds its shell, so wait for it.
+        br_win1_path() {
+            "$TMUX_REAL" -L "$BRS" list-panes -a -F '#{window_index} #{pane_current_path}' |
+                sed -n 's/^1 //p'
+        }
+        until_out "$(printf '%q' "$BRW")" br_win1_path
+        is "$BRL" "$BRW" "$(br_win1_path)"
+        "$TMUX_REAL" -L "$BRS" kill-window -t t:1; "$TMUX_REAL" -L "$BRS" select-window -t "$BRP"
+        is "and nothing was switched" "main" "$(br_cur "$BRR")"
+    fi
+fi
 
 # A name made of shell syntax: printed as itself, handled as itself.
 BRH='feat/$(touch${IFS}x);`id`'
-br_run; br_type 'feat/'; until_cap "$BRS" "$BRP" '*branch> feat/*'
-case "$(br_cap)" in
-    *'feat/$(touch${IFS}x);`id`'*) ok "a branch named with shell syntax is drawn exactly" ;;
-    *) bad "a branch named with shell syntax is drawn exactly" "$BRH" "$(br_cap | sed -n 1,5p)" ;;
-esac
-br_key Enter; br_done
-is "↵ switches to that exact ref" "$BRH" "$(br_cur "$BRR")"
-is "and no command in the name ran" "none" \
-    "$([ -e "$BRR/x" ] || [ -e "$HOME/x" ] && echo ran || echo none)"
+if br_run "a branch named with shell syntax is drawn exactly" && br_filter 'feat/'; then
+    case "$(br_cap)" in
+        *'feat/$(touch${IFS}x);`id`'*) ok "$BRL" ;;
+        *) bad "$BRL" "$BRH" "$(br_cap | sed -n 1,5p)" ;;
+    esac
+    BRL="↵ switches to that exact ref"
+    if br_key Enter && br_done; then
+        is "$BRL" "$BRH" "$(br_cur "$BRR")"
+        is "and no command in the name ran" "none" \
+            "$([ -e "$BRR/x" ] || [ -e "$HOME/x" ] && echo ran || echo none)"
+    fi
+fi
 git -C "$BRR" switch -q main
 
 # tmux formats: a name with #( ) or #{ } must stay text wherever it is shown. The
 # popup and git's "Switched to" line are drawn by the pane itself, so the proof is
 # that the literal survives to the screen and no #(...) ran.
 BRF='#(touch${IFS}F)#{pid}'
-br_run; br_type '#{pid}'; until_cap "$BRS" "$BRP" '*branch> #{pid}*'
-case "$(br_cap)" in
-    *'#(touch${IFS}F)#{pid}'*) ok "a #( ) #{ } branch name is drawn exactly" ;;
-    *) bad "a #( ) #{ } branch name is drawn exactly" "$BRF" "$(br_cap | sed -n 1,5p)" ;;
-esac
-br_key Enter; br_done
-is "↵ switches to that exact ref" "$BRF" "$(br_cur "$BRR")"
-case "$(br_cap)" in
-    *"Switched to branch '$BRF'"*) ok "git's message shows the name unexpanded" ;;
-    *) bad "git's message shows the name unexpanded" "Switched to branch '$BRF'" \
-            "$(br_cap | tail -5)" ;;
-esac
+if br_run "a #( ) #{ } branch name is drawn exactly" && br_filter '#{pid}'; then
+    case "$(br_cap)" in
+        *'#(touch${IFS}F)#{pid}'*) ok "$BRL" ;;
+        *) bad "$BRL" "$BRF" "$(br_cap | sed -n 1,5p)" ;;
+    esac
+    BRL="↵ switches to that exact ref"
+    if br_key Enter && br_done; then
+        is "$BRL" "$BRF" "$(br_cur "$BRR")"
+        case "$(br_cap)" in
+            *"Switched to branch '$BRF'"*) ok "git's message shows the name unexpanded" ;;
+            *) bad "git's message shows the name unexpanded" "Switched to branch '$BRF'" \
+                    "$(br_cap | tail -5)" ;;
+        esac
+    fi
+fi
 # The argv log is deterministic where the file check is not (#() runs async).
 is "and tmux was never handed the name" "0" "$(grep -c -e '#{pid}' -e 'touch' "$BRTL" 2>/dev/null)"
 is "(the shim saw the script's own tmux calls)" "yes" "$([ -s "$BRTL" ] && echo yes || echo no)"
@@ -34902,23 +35611,27 @@ git -C "$BRR" switch -q main
 # git's own refusal is the popup's ✕ note, verbatim, and the picker stays (#228):
 # no [any key] screen in between.
 echo dirty > "$BRR/a"
-br_run; br_type conf; until_cap "$BRS" "$BRP" '*branch> conf*'; br_key Enter
-if until_cap "$BRS" "$BRP" '*✕*overwritten*'; then ok "a refused switch is git's wording on the ✕ note"
-else bad "a refused switch is git's wording on the ✕ note" "✕ … overwritten" "$(br_cap | head -8)"; fi
-case "$(br_cap)" in
-    *'any key'*) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
-    *'branch> conf'*) ok "the picker stays, with no [any key] screen" ;;
-    *) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
-esac
-is "and the refused switch switched nothing" "main" "$(br_cur "$BRR")"
-br_key Escape; br_done
+if br_run "a refused switch is git's wording on the ✕ note" && br_filter conf && br_key Enter &&
+    br_wait '*✕*overwritten*'; then
+    ok "$BRL"
+    case "$(br_cap)" in
+        *'any key'*) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
+        *'branch> conf'*) ok "the picker stays, with no [any key] screen" ;;
+        *) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
+    esac
+    is "and the refused switch switched nothing" "main" "$(br_cur "$BRR")"
+    BRL="esc leaves the refused picker"
+    br_key Escape && br_done
+fi
 git -C "$BRR" checkout -q -- a
 
 # ctrl-n moves down: it never creates a branch from the filter text.
 before=$(git -C "$BRR" for-each-ref --format='%(refname)' refs/heads | sort | tr '\n' ' ')
-br_run; br_type zzz; until_cap "$BRS" "$BRP" '*branch> zzz*'; br_key C-n Escape; br_done
-is "ctrl-n after typing creates no branch" "$before" \
-   "$(git -C "$BRR" for-each-ref --format='%(refname)' refs/heads | sort | tr '\n' ' ')"
+if br_run "ctrl-n after typing creates no branch" && br_filter zzz 0/0 && br_key C-n Escape &&
+    br_done; then
+    is "$BRL" "$before" \
+       "$(git -C "$BRR" for-each-ref --format='%(refname)' refs/heads | sort | tr '\n' ' ')"
+fi
 "$TMUX_REAL" -L "$BRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$BRS" kill-server >/dev/null 2>&1
 git -C "$BRR" worktree remove --force "$BRW" >/dev/null 2>&1
@@ -40702,7 +41415,7 @@ slarow() {                    # <row> [env words...]: "<level> <row's text and f
     slarun "$@" | awk -v r="$r" '$4 == r { s = $2; for (i = 5; i <= NF; i++) s = s " " $i; print s }'
 }
 is "--check: an account folder with no settings.json gets a warn hooks/<name> row whose fix names it (#2062)" \
-    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR=$SLA/.claude-2 install.sh --hooks" \
+    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/.claude-2' install.sh --hooks" \
     "$(slarow hooks/2)"
 cp "$SLH/wired.json" "$SLA/.claude-2/settings.json"
 is "--check: a wired account folder is an ok hooks/<name> row, and the hooks row's own folder gets none (#2062)" \
@@ -40717,7 +41430,14 @@ chmod 000 "$SLA/.claude"
 is "--check: a main folder this user cannot search, with another account, gets no hooks/main row (#2062)" \
     "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
     "$(slarow hooks/main)|$(slarow hooks/2)"
-chmod 700 "$SLA/.claude"
+# An account folder this user cannot search either: resolve_link enters neither folder, so the
+# two still differ, and the account gets its own fail row. A dedupe that entered each folder
+# (cd -P) would get nothing for both, take them as one and drop the account's row.
+chmod 000 "$SLA/.claude-2"
+is "--check: an account folder this user cannot search, beside such a main folder, gets its own fail row (#2062)" \
+    "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/main)|$(slarow hooks/2)"
+chmod 700 "$SLA/.claude" "$SLA/.claude-2"
 # The board lists a ~/.claude that is a link by the folder it leads to, and the hooks row reads it
 # through the link: the two are one folder, so it gets no hooks/main row.
 mv "$SLA/.claude" "$SLA/main-real"; ln -s main-real "$SLA/.claude"
@@ -40743,6 +41463,55 @@ chmod +x "$SLA/board-3"
 is "--check: a board that fails its list and says nothing is a fail hooks/accounts row with its exit (#2062)" \
     "fail cockpit-tui accounts dirs exited 3 $SLA/board-3 accounts dirs says why" \
     "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-3")"
+# #2062: a board that meets TUI_MIN but has no accounts dirs, as 0.8.4, answers with accounts'
+# usage and exit 2. tui_stale reads that as an older board's, so the row warns with stale_fix's
+# line, as the layout-save row does, and names no usage line.
+slmin=$(sed -n 's/^TUI_MIN=//p' "$DIR/scripts/lib/tui.sh")
+cat > "$SLA/board-old" <<EOF
+#!/bin/sh
+[ "\$1" = --version ] && { echo "cockpit-tui $slmin"; exit 0; }
+if [ "\$1 \$2" = "accounts dirs" ]; then
+    echo "cockpit-tui: accounts: usage: cockpit-tui accounts [list | start NAME | switch %N NAME]" >&2
+    exit 2
+fi
+exec '$COCKPIT_TUI_BIN' "\$@"
+EOF
+chmod +x "$SLA/board-old"
+is "--check: a board too old for accounts dirs is a warn hooks/accounts row whose fix is make tui (#2062)" \
+    "warn account folders not read cockpit-tui is older than the plugin: run make tui" \
+    "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-old")"
+# #2062: the list has TUI_BOUND seconds, as the doctor's other board calls (#2666). A board that
+# answers it with nothing until after the bound is a warn hooks/accounts row in tui_silent's words,
+# and no account row, never an empty list read as no accounts. Its sleep ends on its own, so a
+# call with no bound still returns.
+cat > "$SLA/board-slow" <<EOF
+#!/bin/sh
+[ "\$1 \$2" = "accounts dirs" ] && exec sleep 3
+exec '$COCKPIT_TUI_BIN' "\$@"
+EOF
+chmod +x "$SLA/board-slow"
+slaslow=$(slarun COCKPIT_TUI_BIN="$SLA/board-slow" |
+    awk '$4 ~ /^hooks\// { s = $2 " " $4; for (i = 5; i <= NF; i++) s = s " " $i; print s }')
+is "--check: a board silent on accounts dirs past its bound is a warn hooks/accounts row and no account row (#2062)" \
+    "warn hooks/accounts account folders not read cockpit-tui at $SLA/board-slow did not answer accounts dirs within 2 s: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)" \
+    "$slaslow"
+# An empty list is one empty line to claude_accounts' loop: a home with no ~/.claude*, the hooks
+# row's folder named by CLAUDE_CONFIG_DIR. No row but the hooks row's own.
+mkdir "$SLA/empty-home"
+is "--check: an empty account list gives no hooks/<name> row (#2062)" "hooks" \
+    "$(slarun HOME="$SLA/empty-home" CLAUDE_CONFIG_DIR="$SLA/.claude" |
+        awk '$4 ~ /^hooks/ { r = r (r == "" ? "" : " ") $4 } END { print r }')"
+# A home with an account folder and no ~/.claude: the hooks and mod rows skip as before, and the
+# account's folder is still read.
+mkdir -p "$SLA/only/.claude-work"
+is "--check: account folders are read with no main folder, whose rows still skip (#2062)" \
+    "skip no Claude Code|warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/only/.claude-work' install.sh --hooks" \
+    "$(slarow hooks HOME="$SLA/only")|$(slarow hooks/work HOME="$SLA/only")"
+# The fix is pasted into a shell: a folder with a blank and a single quote comes out quoted (shq).
+mkdir -p "$SLA/a b'c/.claude" "$SLA/a b'c/.claude-2"
+is "--check: an account row's fix quotes a folder with a blank and a quote in it (#2062)" \
+    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/a b'\\''c/.claude-2' install.sh --hooks" \
+    "$(slarow hooks/2 HOME="$SLA/a b'c")"
 rm -rf "$SLA"
 unset -f slarun slarow
 fi

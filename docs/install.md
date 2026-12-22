@@ -188,7 +188,29 @@ or is older than `TUI_MIN`, or when there is no `timeout` on PATH to ask it with
 another binary. Loading the plugin runs one offline `--version` and says when the
 binary is missing, will not run, does not answer or is too old, or when there is no `timeout`
 on PATH, in `tui_refusal`'s words (#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s `--version` 2 s
-to answer, `TUI_BOUND` (#2152). The plugin's scripts name one fix for that, `TUI_FIX` in
+to answer, `TUI_BOUND` (#2152), and so does the load's `hook --abi`. The load's `layout
+pinned`, asked with no client on a session yet, has 4 s, `TUI_LOCK_BOUND`: it takes the saves
+folder's lock, which waits up to 2 s for another layout command, and a held lock is answered by
+its own line. A call with no answer within its bound ends the load's wait. A silent
+`--version` or `hook --abi` gets `cockpit-tui at <path> did not answer <verb> within 2 s`,
+with the plugin's folder and `TUI_FIX`. A silent `layout pinned` gets `tmux-cockpit: no answer
+from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips
+it` (#2666). The same board has just answered `--version` and `hook --abi`, so a rebuild would
+change nothing: the saves folder is likely on a slow or stuck drive. The restore stays
+undecided, as for a refused `layout pinned`, so each automatic save skips and writes nothing.
+`tm -r` restores a save and decides the restore. On a drive that is still stuck it waits as
+long as the drive does, as its read has no bound (#2688). A config reload with a client on a
+session decides the restore at once, without a restore and without asking the drive, and the
+automatic saves start. The save to restore stays in the folder for a later `tm -r <name>`: a
+prune never removes the save `layout pinned` names for the running server. The line is kept
+within 120 columns, as tmux cuts a message at the client's width. `tmux show-messages` holds
+the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for
+it on these calls, so it kills the process, and a read in a killable wait ends with it, as an
+NFS or 9p read does since Linux 2.6.25. A read in an uninterruptible wait does not end:
+`timeout` waits for its child, and the load waits with it. Two such cases are a local disk's
+read stuck in the block layer, and a FUSE read that the daemon has taken and never answers.
+The plugin's scripts name one fix for a board that is missing, silent on `--version` or too
+old, `TUI_FIX` in
 `scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
 [the reference](reference/cli.md#cockpit-tui-verbs), with the other refusal lines.
 With no `timeout` on PATH `tui_check` asks the board nothing, and
@@ -307,8 +329,8 @@ no fd 3 and reads as your own: put your command back and rerun `--wrap-statuslin
 command's output and exit status are the status line's, and the other keys of your `statusLine`,
 such as `padding`, stay. A `statusLine` that is no object, has no command, has a `type` other
 than `command`, or whose command ends in a backslash is refused, and the file stays as it was.
-`--check` reads the one config folder's `settings.json`: a `statusLine` set in a project's
-settings is not read. A `settings.json.bak`
+`--check`'s `statusline` row reads the one config folder's `settings.json`: a `statusLine` set in
+a project's settings is not read. A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten). Where
 there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
 (#2104).
@@ -432,7 +454,8 @@ the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the
 save leaves in `@cockpit_layout_last` ([Layout saves](layouts.md#layout-saves)). A save that
 failed warns, with that line, and `tm --save` shows why. An automatic save that skipped, before
 the restore is decided or while a restore held the saves, is `ok` with its line. A server whose
-`layout pinned` was refused as it started stays undecided past its first client ([The restore
+`layout pinned` was refused, or gave no answer within its bound, as it started stays undecided
+past its first client ([The restore
 decision](layouts.md#tm-and-layout-saves) in layouts.md), as with a save to restore that cannot be
 read, such as one 0.8.0 wrote in schema 1. Each automatic save on it skips, and the row stays
 `ok`, until a reload with a client on a session, `tm -r`, or a restore from the saves picker
