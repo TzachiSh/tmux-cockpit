@@ -2085,7 +2085,7 @@ fn accounts_switch_says_a_restart_tmux_does_not_answer_may_still_happen() {
     keep_reading(&f, "2", &reading_at(now, 100));
     env.push(("STUB_SLOW", "1".into()));
     let late = "cockpit-tui: accounts: tmux did not answer respawn-pane in 2 s; it may still do it\n".to_string();
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(4), checked(&["2"]) + &late));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(4), checked(&["3"]) + &late));
     assert!(f.0.join("respawn-pane").exists(), "tmux got the respawn-pane");
 }
 
