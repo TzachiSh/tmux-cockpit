@@ -3006,6 +3006,12 @@ fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
 /// prints `later`, as a read taken again finds it. A call that is no read prints nothing. The
 /// verb's exit, its stdout and its stderr, then the calls, each after a `\x1e`.
 fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, String), String) {
+    read_again_logged(name, first, later, "")
+}
+
+/// [`read_again`] with COCKPIT_LOG `log`, the path cockpit-tui's log is written at, none when
+/// empty (#2699).
+fn read_again_logged(name: &str, first: &str, later: &str, log: &str) -> ((Option<i32>, String, String), String) {
     let f = fixture(name);
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
@@ -3021,6 +3027,7 @@ fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, St
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
         ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("COCKPIT_LOG", log),
     ];
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
     let said = verb_said(&f.0.join("state"), "session", p, &env);
@@ -3096,6 +3103,68 @@ fn a_stray_record_is_not_read_again() {
     let head = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: ");
     assert!(code == Some(1) && err.starts_with(&head), "{code:?} {err}");
     assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
+}
+
+/// The lines of cockpit-tui's log at `p`, each without the stamp `data::log` puts first, its
+/// microseconds and a space, and none for a file that is not there (#2699). A line whose first
+/// word is not a number is kept whole, so a missing stamp shows.
+fn logged(p: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let line = |l: &str| match l.split_once(' ') {
+        Some((us, rest)) if !us.is_empty() && us.bytes().all(|b| b.is_ascii_digit()) => rest.to_string(),
+        _ => l.to_string(),
+    };
+    text.lines().map(line).collect()
+}
+
+/// A switch record with a second record of the same switch after it, which no clock cut prints,
+/// and the pane reads ([`READS`]): the verb refuses it (#2704).
+fn stray() -> String {
+    [
+        "printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_session\\037on\\0371\\n'\n",
+        READS,
+    ]
+    .concat()
+}
+
+/// #2699: a read tmux's format time limit cut once writes one line in cockpit-tui's log: the read,
+/// the pane and the try, and no word of tmux's answer. The verb runs on the second read.
+#[test]
+fn a_hook_read_cut_once_writes_one_try_line_with_its_pane() {
+    let f = fixture("log-cut-once-log");
+    let log = f.0.join("tui.log");
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, err), calls) = read_again_logged("log-cut-once", &cut, &whole(), log.to_str().unwrap());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(logged(&log), ["tmux cut hook read %1, try 1 of 3"], "{calls}");
+}
+
+/// #2699: a read tmux answers with a stray record fails the verb, and its one line in cockpit-tui's
+/// log names the verb, the pane and the kind, refused, and none of the error's words: no option
+/// name and no path.
+#[test]
+fn a_stray_record_fails_the_verb_with_a_refused_line() {
+    let f = fixture("log-stray-log");
+    let log = f.0.join("tui.log");
+    let ((code, _, _), calls) = read_again_logged("log-stray", &stray(), &whole(), log.to_str().unwrap());
+    assert_eq!(code, Some(1), "{calls}");
+    assert_eq!(logged(&log), ["hook session %1: failed, refused"], "{calls}");
+}
+
+/// #2699: a log that cannot be written, a folder at its path or a path in a folder that is not
+/// there, leaves the failed verb's exit, stdout and stderr as they are with no log, and makes
+/// nothing.
+#[test]
+fn a_log_that_cannot_be_written_changes_nothing() {
+    let f = fixture("log-unwritable-log");
+    let gone = f.0.join("gone").join("tui.log");
+    let none = read_again_logged("log-unwritable-none", &stray(), &whole(), "").0;
+    assert_eq!(none.0, Some(1), "{none:?}");
+    for (i, log) in [f.0.to_str().unwrap(), gone.to_str().unwrap()].into_iter().enumerate() {
+        let said = read_again_logged(&format!("log-unwritable-{i}"), &stray(), &whole(), log).0;
+        assert_eq!(said, none, "{log}");
+    }
+    assert!(!f.0.join("gone").exists(), "no folder made");
 }
 
 /// #2699: a hook whose read tmux's format time limit cut once counts both reads in its trace

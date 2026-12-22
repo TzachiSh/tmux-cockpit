@@ -3020,6 +3020,17 @@ lqp $'%1\nx'; lqrc=$?
 is "a TMUX_PANE holding a newline is said on the client in one whole line, the newline a space" \
     "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
     "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+# #2699: a verb that fails writes one line in cockpit-tui's log, the tui.log lib/xdg.sh's tui_log
+# names in the state folder, which hook_run hands the board: the verb, the pane and the kind, here
+# no answer, from a tmux that answers no read within the board's wait. No path, and none of the
+# error's words. The state folder has no tmux-cockpit/ before the call.
+printf '#!/bin/sh\nexec sleep 5\n' > "$LQD/slow"; chmod +x "$LQD/slow"
+printf '%s\n' '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' |
+    env -u COCKPIT_LOG PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$LQP" \
+    XDG_STATE_HOME="$LQD/fl" COCKPIT_TMUX="$LQD/slow" "$DIR/scripts/agent-state" sub-start \
+    > /dev/null 2>&1
+is "#2699: a verb that fails writes its line in tui.log with its pane and its kind, and no path" \
+    "hook sub-start $LQP: failed, no answer" "$(sed 's/^[0-9]* //' "$LQD/fl/tmux-cockpit/tui.log" 2>&1)"
 lqs whole "" "" account-auto $'%1\nx'; lqrc=$?
 is "account-auto with a pane holding a newline says so on the client in one whole line" \
     "0|1|$LQM account-auto: %1 x is no pane id, so auto mode moved nothing" \
@@ -22936,8 +22947,16 @@ XSC=$(cd "$XD/cwd" && HOME="$XD/home" TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
 is "--concede with no lib/tui.sh says so and records nothing" \
     "review-gate --concede: lib/tui.sh cannot load; nothing recorded
 rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
+# #2699: tui_log makes the log's folder when it is missing, and with the folder there gives the
+# same REPLY: tui.log in the state folder's tmux-cockpit/.
+xs_tl() { env -u COCKPIT_LOG XDG_STATE_HOME="$1" bash -c '. "$0/scripts/lib/xdg.sh" || exit 9
+    tui_log; printf "%s|%s" "$?" "$REPLY"' "$DIR"; }
+is "#2699: tui_log makes a missing log folder and names tui.log in it" \
+    "0|$XD/tl/tmux-cockpit/tui.log|dir" "$(xs_tl "$XD/tl")|$([ -d "$XD/tl/tmux-cockpit" ] && echo dir)"
+is "#2699: and with the folder there it gives the same REPLY" "0|$XD/tl/tmux-cockpit/tui.log" \
+    "$(xs_tl "$XD/tl")"
 "$TMUX_REAL" -L "$XS" kill-server >/dev/null 2>&1
-unset -f xs_new xs_cwd xs_ran xs_win
+unset -f xs_new xs_cwd xs_ran xs_win xs_tl
 fi
 
 echo "== under the env scrub a hook keeps its state in the tmux server's folder (#1622) =="
