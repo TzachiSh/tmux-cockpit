@@ -39476,7 +39476,8 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 # lone agent pane as the stock one does.
 if need_tmux "agent-state cut name"; then :; else
 CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
-cqt() { "$TMUX_REAL" -L "$CQ" "$@" 2>/dev/null; }
+# CQSTAND, when set, names a tmux stand-in that cqt runs in its place (#2489's rows below)
+cqt() { "${CQSTAND:-$TMUX_REAL}" -L "$CQ" "$@" 2>/dev/null; }
 cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600'; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
 elif [ "$cqr" != 0 ]; then
@@ -39793,6 +39794,35 @@ is "#2704: a subagent's approved tool whose PostToolUse read is cut twice is rea
     "running|, 3 reads" "$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}'), $cqrd reads"
 cqt set -gu @cockpit_plugin_review-gate
 unset -f cqtool cqbg; unset cqrr cqr1 cqrd cqj cqg
+# #2489, #2654: a walk's check read of the pane came back with no field at all on a loaded runner,
+# tmux's own 100 ms format limit or a failed call, and the walk counted that J bad. A stand-in for
+# that read alone, known by its format, which starts with CQF: with the empty file holding once, its
+# first answer is empty, and with all, every one. It counts each such read in checks, and runs
+# every other call on the cut server.
+cat > "$CQD/stand" <<CQSTANDEOF
+#!/bin/sh
+case "\$3:\$6:\$7" in
+display:$(tq "$CQP"):$(tq "$CQF")*)
+    echo read >> $(tq "$CQD/checks")
+    if [ -e $(tq "$CQD/empty") ]; then
+        [ "\$(cat $(tq "$CQD/empty"))" = all ] || rm -f $(tq "$CQD/empty")
+        exit 0
+    fi ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+CQSTANDEOF
+chmod +x "$CQD/stand"
+CQSTAND=$CQD/stand
+echo once > "$CQD/empty"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read that comes back empty once is read again: the walk runs as with none" \
+    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+echo all > "$CQD/empty"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read that never comes whole ends the walk in its own words, at three reads" \
+    "the walk's read of %P never came whole, 3 reads" \
+    "${CQNOREAD:-no such words}, $(wc -l < "$CQD/checks" | tr -d ' ') reads"
+rm -f "$CQD/empty" "$CQD/checks"; unset CQSTAND
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
