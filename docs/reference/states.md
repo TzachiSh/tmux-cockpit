@@ -967,9 +967,10 @@ warns with it on its `poller` row and points here, and the board's header ends w
   job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
   next good read takes it back. The poller also says it once in a message.
 - `tmux was slow to answer the poller`: a tick's `list-panes` gave no answer in 2 s
-  (`TMUX_WAIT`, #2364) while a pane waited on it at the last good scan (#2372). That tick
-  ends, and the poller keeps its slot and lists again at its next tick or poke. The next good
-  tick takes it back. The poller also says it once in a message.
+  (`TMUX_WAIT`, #2364), or came back cut by tmux's 100 ms format time limit at three reads in a
+  row (#2700), while a pane waited on it at the last good scan (#2372). That tick ends, and the
+  poller keeps its slot and lists again at its next tick or poke. The next good tick takes it
+  back. The poller also says it once in a message.
 - `tmux did not give the poller a pane's ask`: the read of what a needs-input pane's
   `@panestate_msg` holds failed, so the poller wrote the state but not the ask (#2112). The next
   good read takes it back. The poller also says it once in a message, and gives tmux's words on
@@ -1003,7 +1004,7 @@ warns with it on its `poller` row and points here, and the board's header ends w
   does not start. It says so in a message each time, as it cannot tell that the option holds it
   already, and gives tmux's words on stderr. `cockpit-tui poll --once` stops the same way.
 - `tmux gave the poller no panes`: a tick's `list-panes` failed, other than giving no answer in
-  2 s, or listed no pane (#2356). The poller ends, as it did before #2356, now says so once in a
+  2 s or coming back cut three times, or listed no pane (#2356). The poller ends, as it did before #2356, now says so once in a
   message and gives the failure on stderr: tmux's words, how tmux exited, or that tmux is not
   reachable. When the tmux server is gone, nothing is written.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
@@ -1183,15 +1184,18 @@ and no trace line. Its one read of the pane's options carries the pane's own id,
 when that id is the pane asked for: tmux answers that read for a pane it cannot find as for no
 pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
 cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
-end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`, where an empty
-id with the pid whole is a pane that is gone, and stays unsaid (#2414). The options in that read
+end was cut, so the hook makes the whole read again, up to three reads in all, each answer taken
+on its own (#2704). Only when the third is cut too does the verb write nothing and say `tmux cut
+the pane read of %N`. An empty id with the pid whole is a pane that is gone: it is not read again,
+and stays unsaid (#2414). The options in that read
 (`@cockpit_trace`, each plugin's switch) come from one `show-options -g` that names no option,
 a record for every global option: tmux expands a name as a format, and a cut there prints no
 record, which would read as unset (#2608). Each record ends in the pid too, and any line without
-it, an empty one too, is the verb's error `tmux cut the option read of <names>`, every option
-asked, so no plugin runs (#2596, #2608). A read that fails or is of
-no pane writes nothing and is the plugin's fault, which the trace line names. It reads these
-fields of the hook payload and writes them with `set-option -p`, which does not expand formats:
+it, an empty one too, is cut and read again the same way. A third cut is the verb's error `tmux cut
+the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). A read
+that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
+It reads these fields of the hook payload and writes them with `set-option -p`, which does not
+expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
@@ -1309,15 +1313,16 @@ one write, then puts a recorded dir back by `workdir --set`'s rule and write, wh
 name (#323, #2118, #2112): a dir set by hand before the agent started stays, and one set during
 the session, by the hooks, the agent or by hand, goes. A recorded dir that is gone, not absolute
 or holds a control character is not put back: the hook says so on its client and exits 1. A
-read of the record that tmux cuts short writes nothing, and the verb says so (#2414). When the
+read of the record that tmux cuts short is made again, up to three reads in all, and only a third
+cut writes nothing and says so (#2414, #2704). When the
 reason is `clear` or `resume`, a new session follows in the same pane at once, so nothing is
 restored and the record stays. That session's end puts it back.
 A session killed without `SessionEnd` leaves its record, so the next session's end restores the
 value the crashed session found at its start, which also undoes the crashed session's own
 writes. A dir set by hand between the crash and the next session is lost, as one set mid-session
 is. A session begun before this change has no record. Then the dir and its name go only if the
-dir equals `@cockpit_cwd`. A hook whose read of these options was cut short writes none of them
-and says so, and the next hook does (#2414).
+dir equals `@cockpit_cwd`. A hook whose read of these options was cut short reads them again, up
+to three reads in all. A hook cut three times writes none of them and says so (#2414, #2704).
 
 A value is refused, and the old option kept, when it is not a whole JSON string (a payload cut
 by the 256 KB cap, or by a writer that died), not absolute, holds a control character or a

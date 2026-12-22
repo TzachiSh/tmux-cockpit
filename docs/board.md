@@ -918,7 +918,9 @@ count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alo
 (#2459), or blank while a folder's first scan is
 under 1 s old (#2363, below). The stat of a repo with untracked files needs git
 2.34 or later, for `add --sparse`, which in a sparse checkout adds an untracked
-file outside the cone too. `prefix r`'s review still diffs untracked files in
+file outside the cone too. In a sparse-index repo the count and the review write
+their index copy full, as `add -N` in git before 2.56 can crash on a sparse one (#2412).
+`prefix r`'s review still diffs untracked files in
 full. The branch
 cell is `repo⑂branch` (`repo⑂@<short sha>` on a detached HEAD), plus
 ` · wt <name>` for a pane in a linked worktree (#312), the repo being the main

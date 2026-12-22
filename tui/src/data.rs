@@ -139,8 +139,11 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// format and each option's record end in [`READ_END`], which the answer gives back without, and
 /// every line's end is checked: one whose end is not whole was cut, and the error is `tmux cut
 /// the pane read of <pane>` (#2414) or `tmux cut the option read of <names>` (#2596, #2608), all
-/// the names asked, as a cut line may have lost its name. Nothing to read makes no call: tmux with
-/// no command at all is new-session.
+/// the names asked, as a cut line may have lost its name. A cut line, a cut read and a missing key
+/// are what tmux's format time limit leaves, so the whole call is made again by [`reread`], up to
+/// [`READ_TRIES`] calls in all, each answer read whole on its own, never joined to the records of
+/// an earlier one (#2704); a third cut is the error. Nothing to read makes no call: tmux with no
+/// command at all is new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -172,31 +175,79 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         }
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = tmux_said(&argv).map_err(|e| gave(&e.to_string()))?;
     let of = reads.map_or("", |(p, _)| p);
-    let (head, answers) = split_reads(&out, &keys).ok_or_else(|| format!("tmux gave no answer to the pane read of {of}"))?;
-    let answers = answers
-        .iter()
-        .map(String::as_str)
-        .map(read_whole)
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| format!("tmux cut the pane read of {of}"))?;
-    let values = records(head, names).map_err(|fault| match fault {
-        RecordFault::Stray(line) => gave(&format!("{line:?}")),
-        RecordFault::Empty => gave("no option record"),
-        RecordFault::Cut => format!("tmux cut the option read of {}", names.join(", ")),
-    })?;
-    Ok((values, answers))
+    let parse = |out: &str| -> Result<(Vec<String>, Vec<String>), Parsed> {
+        let (head, answers) =
+            split_reads(out, &keys).ok_or_else(|| Parsed::Cut(format!("tmux gave no answer to the pane read of {of}")))?;
+        let answers = answers
+            .iter()
+            .map(String::as_str)
+            .map(read_whole)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| Parsed::Cut(format!("tmux cut the pane read of {of}")))?;
+        let values = records(head, names).map_err(|fault| match fault {
+            RecordFault::Stray(line) => Parsed::Bad(gave(&format!("{line:?}"))),
+            RecordFault::Empty => Parsed::Bad(gave("no option record")),
+            RecordFault::Cut => Parsed::Cut(format!("tmux cut the option read of {}", names.join(", "))),
+        })?;
+        Ok((values, answers))
+    };
+    reread(&argv, parse).map_err(|e| match e {
+        Reread::Tmux(e) => gave(&e.to_string()),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })
+}
+
+/// The most calls [`reread`] makes for one read (#2704).
+pub(crate) const READ_TRIES: usize = 3;
+
+/// How [`reread`]'s `parse` read one answer it could not take.
+pub(crate) enum Parsed {
+    /// Cut by tmux's format time limit, so the read is made again: what to say if every try is.
+    Cut(String),
+    /// Any other fault, said at once.
+    Bad(String),
+}
+
+/// Why [`reread`] gave no value.
+pub(crate) enum Reread {
+    /// The tmux call failed ([`tmux_said`]).
+    Tmux(TmuxError),
+    /// Every try's answer was cut: the last cut's words.
+    Cut(String),
+    /// A fault [`Parsed::Bad`] names.
+    Bad(String),
+}
+
+/// tmux's answer to `args`, taken by `parse`, the call made again while `parse` finds the answer
+/// cut by tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms of real time, `format_check_time` in
+/// tmux's format.c): a stall on a busy machine cuts a read with no fault of its own, and a cut read
+/// the hook gives up on leaves a pane's state as it was until a later hook, which after a turn's
+/// last tool never comes (#2704). At most [`READ_TRIES`] calls. Each answer is parsed whole on its
+/// own, never joined to an earlier one, so no value is put together from two moments. A failed
+/// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three.
+pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<T, Reread> {
+    let mut cut = String::new();
+    for _ in 0..READ_TRIES {
+        let out = tmux_said(args).map_err(Reread::Tmux)?;
+        match parse(&out) {
+            Ok(v) => return Ok(v),
+            Err(Parsed::Cut(why)) => cut = why,
+            Err(Parsed::Bad(why)) => return Err(Reread::Bad(why)),
+        }
+    }
+    Err(Reread::Cut(cut))
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
-/// #2596): `\x1f` and the server's pid, a global format (`format_cb_pid` in tmux's format.c) that
-/// tmux fills for any target, a pane that is gone too, as display-message takes `-t` with
-/// CMD_FIND_CANFAIL. Once tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms,
-/// `format_check_time`) trips, the rest of the read is lost: the answer stops short, or what is left
-/// of it comes back empty (#707, #1450). Either way a read cut anywhere ends with no pid, where a
-/// gone pane leaves only the pane's own fields empty.
-const READ_END: &str = "\u{1f}#{pid}";
+/// #2596), and of each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
+/// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
+/// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
+/// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
+/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
+/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty, so a cut
+/// read is read again ([`reread`]) and a gone pane's is not.
+pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
 /// line's newline. None for a cut read.
@@ -206,7 +257,7 @@ fn read_whole(answer: &str) -> Option<String> {
 
 /// `text` without its [`READ_END`]: up to its last `\x1f`. None when what follows that `\x1f` is
 /// not a pid, all digits, as a cut read or record leaves it empty, or when there is no `\x1f`.
-fn unended(text: &str) -> Option<&str> {
+pub(crate) fn unended(text: &str) -> Option<&str> {
     let (body, pid) = text.rsplit_once('\u{1f}')?;
     (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(body)
 }
@@ -2059,7 +2110,8 @@ impl Field {
 
 const _: () = assert!(Field::ClaudePid.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter. On tmux
+/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and a field of the
+/// poller's listing, where a filter its time limit cut would drop the row whole (#2700). On tmux
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
@@ -3097,6 +3149,81 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
     fill_subs(&mut p, &f, &transcript::roots(listed));
     Some((p, account_of(&f, listed), login_of(&f, listed)))
+}
+
+/// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
+/// right before the switch writes: the switch can wait on claude in between (its login check), and
+/// a prompt sent then, or another run's restart, must not be cut by its write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// Its claude's turn was over for the asker ([`Pane::busy`], #2671), the one idle rule.
+    Idle(Asker),
+    /// Its claude, as [`claude_id`] names it.
+    Claude(String),
+    /// The account [`account_of`] named for it.
+    Account(String),
+}
+
+/// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
+/// `<pid>/<session>`. A restart (`respawn-pane -k`) gives the pane a new process and unsets the
+/// session, and the new claude's hooks write another. Not the claude's own pid and start time
+/// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
+/// claude cannot be found there would have no name to compare.
+pub(crate) fn claude_id(p: &Pane) -> String {
+    format!("{}/{}", p.pid, p.sess)
+}
+
+/// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
+/// ([`agent_at`]), in `seen`'s order. Else why, the first that differs, in words that end
+/// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
+/// turn is not over for the asker ([`Pane::busy`], the one idle rule the first read took too: it
+/// started working, or its background subagents run or cannot be read), it runs another claude, or
+/// it is on another account. An accounts list that
+/// cannot be read is its own reason.
+pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
+    let listed = accounts::read()?.accounts;
+    let Some((p, on, _)) = agent_at(pane, &listed).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
+        return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
+    };
+    let unread = subagents::take_unread();
+    for s in seen {
+        match s {
+            Seen::Idle(by) => {
+                if let Some(why) = &unread {
+                    return Err(format!(
+                        "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
+                    ));
+                }
+                if let Some(busy) = p.busy(*by) {
+                    let now = match busy {
+                        Busy::Running | Busy::Asking => p.state.as_str().to_string(),
+                        Busy::Subagents => "background subagents running".to_string(),
+                        Busy::NoState => "no state from its hooks".to_string(),
+                        Busy::Job => "a background job's session".to_string(),
+                        Busy::BgHeld => "background tasks that hold its turn".to_string(),
+                        Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
+                        Busy::ClaudeUnseen => "its hooks have not seen its claude start".to_string(),
+                        Busy::ClaudeOther => "another claude than its hooks saw start".to_string(),
+                        Busy::ClaudeBad(why) => why,
+                    };
+                    return Err(format!(
+                        "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
+                    ));
+                }
+            }
+            Seen::Claude(id) if claude_id(&p) != *id => {
+                return Err(format!(
+                    "{pane} runs another claude than when the switch read it, as it was restarted: nothing changed"
+                ));
+            }
+            Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
+                let now = on.as_deref().unwrap_or("no account");
+                return Err(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed"));
+            }
+            Seen::Claude(_) | Seen::Account(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent

@@ -463,6 +463,11 @@ mod tests {
     use super::*;
     use crate::hook::{Verb, event};
 
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../../../tests/fake/exec.rs");
+    }
+
     fn read(review: &str, err: &str, queued: &str) -> Read {
         Read::of(&format!("{review}\u{1f}{err}\u{1f}{queued}"))
     }
@@ -542,14 +547,12 @@ mod tests {
     /// or a gone pane. No delta runs for them, here a stand-in that finds a change.
     #[test]
     fn a_held_stop_or_no_pane_plans_nothing() {
-        use std::os::unix::fs::PermissionsExt;
         let stop = |tasks: &str| format!(r#"{{"hook_event_name":"Stop","session_id":"s1","background_tasks":[{tasks}]}}"#);
         let held = stop(r#"{"id":"b1","type":"shell"}"#);
         let plain = stop("");
         let f = crate::hook::apply::tests::fixture("rg-held");
         let tool = f.0.join("tmux-review");
-        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        exec::write_exec(&tool, "#!/bin/sh\nexit 0\n");
         let on = |p: &str, said: &str, pane: Option<&'static str>| {
             let ev = event::read(Verb::SubReconcile, p.as_bytes()).expect("the payload types");
             let cx = Ctx {
