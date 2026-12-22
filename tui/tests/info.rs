@@ -4,7 +4,7 @@
 #[allow(dead_code)] // for its Scratch guard only, not write_exec
 mod fake;
 
-use cockpit_tui::data::info::{Base, BaseRead, Doing, Facts, cksum, git_root, review_base};
+use cockpit_tui::data::info::{Base, BaseRead, Doing, Facts, GitRoot, cksum, git_root, review_base};
 use cockpit_tui::info::{self, Out, Screen};
 use cockpit_tui::theme::Theme;
 use crossterm::event::KeyCode;
@@ -229,7 +229,7 @@ fn review_base_three_modes() {
     let ds = d.to_str().unwrap();
     let main = rev(&d, "HEAD");
     assert_eq!(
-        review_base(ds, "auto", "", "").unwrap(),
+        the_base(review_base(ds, "auto", "", "")),
         Base {
             rev: "HEAD".into(),
             label: "uncommitted".into(),
@@ -239,28 +239,28 @@ fn review_base_three_modes() {
     sh(&d, &["checkout", "-q", "-b", "feat"]);
     std::fs::write(d.join("f"), "a\nb\n").unwrap();
     sh(&d, &["commit", "-q", "-am", "two"]);
-    let b = review_base(ds, "", "", "").unwrap();
+    let b = the_base(review_base(ds, "", "", ""));
     assert_eq!(
         (b.rev.as_str(), b.label.as_str(), b.mode.as_str()),
         (main.as_str(), "vs main", "branch")
     );
     let head = rev(&d, "HEAD");
     sh(&d, &["update-ref", "refs/cockpit/reviewed/feat", &head]);
-    let b = review_base(ds, "auto", "", "").unwrap();
+    let b = the_base(review_base(ds, "auto", "", ""));
     assert_eq!(
         (b.rev.as_str(), b.label.as_str(), b.mode.as_str()),
         (head.as_str(), "since last review", "since-review")
     );
     assert_eq!(
-        review_base(ds, "branch", "", "").unwrap().mode,
+        the_base(review_base(ds, "branch", "", "")).mode,
         "branch",
         "a forced mode skips the checkpoint"
     );
-    assert_eq!(review_base(ds, "uncommitted", "", "").unwrap().mode, "uncommitted");
+    assert_eq!(the_base(review_base(ds, "uncommitted", "", "")).mode, "uncommitted");
     // a checkpoint on another branch's name does not hold here
     sh(&d, &["update-ref", "-d", "refs/cockpit/reviewed/feat"]);
     assert_eq!(
-        review_base(ds, "since-review", "", "").unwrap().mode,
+        the_base(review_base(ds, "since-review", "", "")).mode,
         "branch",
         "since-review falls through"
     );
@@ -276,25 +276,30 @@ fn review_base_detached_and_upstream() {
     let head = rev(&d, "HEAD");
     sh(&d, &["checkout", "-q", "--detach"]);
     sh(&d, &["update-ref", "refs/cockpit/reviewed/HEAD", &head]);
-    assert_eq!(review_base(ds, "auto", "", "").unwrap().mode, "since-review");
+    assert_eq!(the_base(review_base(ds, "auto", "", "")).mode, "since-review");
 }
 
+/// A subdir's root is its worktree's top. A folder in no repo is a row of tests/info_git_fail.rs,
+/// which sets GIT_CEILING_DIRECTORIES under its lock, so a `.git` above changes no row (#2572).
 #[test]
-fn git_root_is_the_top_or_the_dir_itself() {
+fn git_root_is_the_worktrees_top() {
     let d = repo("root");
     let _g = Scratch(d.clone());
     std::fs::create_dir_all(d.join("a/b")).unwrap();
     let want = std::fs::canonicalize(&d).unwrap();
-    assert_eq!(git_root(d.join("a/b").to_str().unwrap()), Ok(want.to_str().unwrap().to_string()));
-    let plain = std::env::temp_dir().join(format!("cockpit-info-plain-{}", std::process::id()));
-    std::fs::create_dir_all(&plain).unwrap();
-    let _p = Scratch(plain.clone());
     assert_eq!(
-        git_root(plain.to_str().unwrap()),
-        Ok(plain.to_str().unwrap().to_string()),
-        "no repo: the dir"
+        git_root(d.join("a/b").to_str().unwrap()),
+        Ok(GitRoot::Root(want.to_str().unwrap().to_string()))
     );
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// [`review_base`]'s base, where a row's repo has one.
+fn the_base(read: BaseRead) -> Base {
+    match read {
+        BaseRead::Base(b) => b,
+        other => panic!("no base: {other:?}"),
+    }
 }
 
 /// A repo whose branch `feat` tracks a bare remote, for the upstream case of
@@ -318,7 +323,7 @@ fn tracked(tag: &str) -> (PathBuf, PathBuf) {
 fn review_base_upstream_at_head_is_uncommitted() {
     let (d, r) = tracked("upsame");
     let (_g, _h) = (Scratch(d.clone()), Scratch(r));
-    let b = review_base(d.to_str().unwrap(), "auto", "", "").unwrap();
+    let b = the_base(review_base(d.to_str().unwrap(), "auto", "", ""));
     assert_eq!((b.label.as_str(), b.mode.as_str()), ("uncommitted", "uncommitted"));
 }
 
@@ -331,7 +336,7 @@ fn review_base_ahead_of_upstream_is_vs_upstream() {
     let pushed = rev(&d, "HEAD");
     std::fs::write(d.join("f"), "a\nb\nc\n").unwrap();
     sh(&d, &["commit", "-q", "-am", "three"]);
-    let b = review_base(d.to_str().unwrap(), "auto", "", "").unwrap();
+    let b = the_base(review_base(d.to_str().unwrap(), "auto", "", ""));
     assert_eq!(
         (b.rev.as_str(), b.label.as_str(), b.mode.as_str()),
         (pushed.as_str(), "vs origin/feat", "branch")
@@ -345,7 +350,7 @@ fn review_base_gone_upstream_falls_back_to_main() {
     let (_g, _h) = (Scratch(d.clone()), Scratch(r));
     let main = rev(&d, "main");
     sh(&d, &["push", "-q", "origin", "--delete", "feat"]);
-    let b = review_base(d.to_str().unwrap(), "auto", "", "").unwrap();
+    let b = the_base(review_base(d.to_str().unwrap(), "auto", "", ""));
     assert_eq!(
         (b.rev.as_str(), b.label.as_str(), b.mode.as_str()),
         (main.as_str(), "vs main", "branch")
@@ -371,7 +376,7 @@ fn review_base_origin_head_when_no_main() {
     sh(&d, &["checkout", "-q", "-b", "topic"]);
     std::fs::write(d.join("f"), "a\nb\n").unwrap();
     sh(&d, &["commit", "-q", "-am", "topic"]);
-    let b = review_base(d.to_str().unwrap(), "auto", "", "").unwrap();
+    let b = the_base(review_base(d.to_str().unwrap(), "auto", "", ""));
     assert_eq!(
         (b.rev.as_str(), b.label.as_str(), b.mode.as_str()),
         (base.as_str(), "vs origin/develop", "branch")
@@ -399,7 +404,7 @@ fn review_base_origin_head_outranks_a_local_main() {
     sh(&d, &["checkout", "-q", "-b", "topic"]);
     std::fs::write(d.join("f"), "a\nb\nc\n").unwrap();
     sh(&d, &["commit", "-q", "-am", "topic"]);
-    let b = review_base(d.to_str().unwrap(), "auto", "", "").unwrap();
+    let b = the_base(review_base(d.to_str().unwrap(), "auto", "", ""));
     assert_eq!(
         (b.rev.as_str(), b.label.as_str(), b.mode.as_str()),
         (base.as_str(), "vs origin/develop", "branch")
@@ -427,7 +432,7 @@ fn review_base_origin_head_outranks_a_local_master() {
     sh(&d, &["checkout", "-q", "-b", "topic"]);
     std::fs::write(d.join("f"), "a\nb\nc\n").unwrap();
     sh(&d, &["commit", "-q", "-am", "topic"]);
-    let b = review_base(d.to_str().unwrap(), "auto", "", "").unwrap();
+    let b = the_base(review_base(d.to_str().unwrap(), "auto", "", ""));
     assert_eq!(
         (b.rev.as_str(), b.label.as_str(), b.mode.as_str()),
         (base.as_str(), "vs origin/develop", "branch")
