@@ -16320,8 +16320,17 @@ for s in s t u; do
     "$TMUX_REAL" -L "$PCS" -f /dev/null new-session -d -s "$s" -x 80 -y 24 -c "$PCD/r" \
         'exec sleep 300' >/dev/null 2>&1
 done
-PCP=$("$TMUX_REAL" -L "$PCS" list-panes -t s -F '#{pane_id}' 2>/dev/null)
-PCU=$("$TMUX_REAL" -L "$PCS" list-panes -t u -F '#{pane_id}' 2>/dev/null)
+# Every target names its session exactly (=s:, =s). A bare s is read first as a window name, a
+# prefix one too, in tmux's current session (cmd-find.c:341-354, 483-495), which from a shell is
+# the newest, u; automatic-rename names each window sleep within 500 ms (tmux.h:119, names.c:48-50),
+# so s then matched u's window. The block waits for the rename, so a bare target would fail here
+# every run, not only when it lands first.
+pc_names() { "$TMUX_REAL" -L "$PCS" list-windows -a -F '#{window_name}' 2>/dev/null | sort -u; }
+until_out sleep pc_names
+PCP=$("$TMUX_REAL" -L "$PCS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+PCU=$("$TMUX_REAL" -L "$PCS" list-panes -t =u: -F '#{pane_id}' 2>/dev/null)
+is "the block's pane is session s's, named by an exact target" "s" \
+    "$("$TMUX_REAL" -L "$PCS" display-message -p -t "$PCP" '#{session_name}' 2>/dev/null)"
 cat > "$PCD/bin/tmux" <<PCEOF
 #!/bin/sh
 case "\$1" in
@@ -16355,12 +16364,12 @@ is "and on C0 once C0 takes a key after it" "0||$PC0" "$(pc_req "$PCP")"
 # second; the got says when they never were.
 for _ in 1 2 3 4 5; do
     pc_key 0 "$PC0"; pc_key 1 "$PC1"
-    pc_secs=$("$TMUX_REAL" -L "$PCS" list-clients -t s -F '#{client_activity}' 2>/dev/null |
+    pc_secs=$("$TMUX_REAL" -L "$PCS" list-clients -t =s -F '#{client_activity}' 2>/dev/null |
         sort -u | grep -c .)
     [ "$pc_secs" != 1 ] || break
 done
 is "tmux 3.8: list-clients -O activity lists the client keyed later first, in the same second" \
-    "1 $PC1" "$pc_secs $("$TMUX_REAL" -L "$PCS" list-clients -t s -O activity \
+    "1 $PC1" "$pc_secs $("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity \
         -F '#{client_name}' 2>/dev/null | head -n 1)"
 is "#2630: a client keyed in the same second as the other, later, gets the popup" "0||$PC1" \
     "$(pc_req "$PCP")"
@@ -16374,11 +16383,11 @@ is "#2630: another session's client, keyed last, never gets the popup" "0||$PC1"
 # A new client's activity is its creation (server-client.c:289), so the control-mode client
 # attached now is the most recent of s; the got's first word says so.
 "$TMUX_REAL" -L "$PCO" new-window -d -t rc: \
-    "exec env -u TMUX -u TMUX_PANE TMUX_TMPDIR=$(tq "$TMUX_TMPDIR") $(tq "$TMUX_REAL") -L $(tq "$PCS") -C attach -t s" \
+    "exec env -u TMUX -u TMUX_PANE TMUX_TMPDIR=$(tq "$TMUX_TMPDIR") $(tq "$TMUX_REAL") -L $(tq "$PCS") -C attach -t =s" \
     >/dev/null 2>&1
 until_out 4 rc_count "$PCS"
 is "#2630: a control-mode client, attached last, never gets the popup" "1 0||$PC1" \
-    "$("$TMUX_REAL" -L "$PCS" list-clients -t s -O activity -F '#{client_control_mode}' \
+    "$("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity -F '#{client_control_mode}' \
         2>/dev/null | head -n 1) $(pc_req "$PCP")"
 pc_o=$(pc_req "$PCU")
 case $pc_o in
@@ -16397,7 +16406,7 @@ case $pc_o in
 esac
 "$TMUX_REAL" -L "$PCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PCS" kill-server >/dev/null 2>&1
-rm -rf "$PCD"; unset -f pc_best pc_key pc_req
+rm -rf "$PCD"; unset -f pc_best pc_key pc_req pc_names
 unset PCS PCO PCD PCP PCU PC0 PC1 PC2 pc_secs pc_o
 fi
 
