@@ -3606,6 +3606,22 @@ mod tests {
         );
     }
 
+    /// #2718: a conversation whose running cannot be told refuses the restore, and the line names
+    /// the pane and its claude before the reason, which says what to do. Before, the line was the
+    /// reason alone.
+    #[test]
+    fn a_conversation_whose_running_cannot_be_told_refuses_the_plan_and_names_its_pane() {
+        let (_t, w, r) = rig("untold", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        *w.running_err.borrow_mut() = Some("tmux cut the pane listing three times: run it again".into());
+        put(
+            &w,
+            one_window(vec![pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), Some(&b)))]),
+        );
+        let why = "s:0.0, claude 0b5e7c1a: whether it runs cannot be told: tmux cut the pane listing three times: run it again";
+        assert_eq!(go(&w, &["plan", "latest"]), Err(Fail::Refused(why.into())));
+    }
+
     /// #1691: a shell standing in for a conversation that runs elsewhere starts where the pane
     /// was. The save's start folder, account and transcript are not needed for it, so one with
     /// none of them (one saved while its pane held no `@cockpit_resume_dir`) still gets its shell.
