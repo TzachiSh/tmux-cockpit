@@ -29,7 +29,9 @@ branch=${path#"$cache/cockpit-wt/"}
 if [ -d "$path" ]; then
     git -C "$repo" worktree remove -- "$path" >&2 || exit 0
 fi
-git -C "$repo" worktree prune >/dev/null 2>&1
+git -C "$repo" worktree prune >/dev/null 2>&1; rc=$?
+# a prune past its bound is said; the hook still never fails claude's remove (#2572)
+! git_why "$rc" worktree prune || printf 'worktree-remove: %s\n' "$REPLY" >&2
 git -C "$repo" branch -d -- "$branch" >&2
 rm -f -- "$path.repo"
 exit 0
