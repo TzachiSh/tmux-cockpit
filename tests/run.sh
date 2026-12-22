@@ -39958,8 +39958,9 @@ unset -f cqtool cqbg; unset cqrr cqr1 cqrd cqj cqg
 # #2489, #2654: a walk's check read of the pane came back with no field at all on a loaded runner,
 # tmux's own 100 ms format limit or a failed call, and the walk counted that J bad. A stand-in for
 # that read alone, known by its format, which starts with CQF: with the empty file holding once, its
-# first answer is empty, and with all, every one. It counts each such read in checks, and runs
-# every other call on the cut server.
+# first answer is empty, and with all, every one. The fail file does the same with a call that exits
+# 1 and prints nothing. It counts each such read in checks, and runs every other call on the cut
+# server.
 cat > "$CQD/stand" <<CQSTANDEOF
 #!/bin/sh
 case "\$3:\$6:\$7" in
@@ -39968,6 +39969,10 @@ display:$(tq "$CQP"):$(tq "$CQF")*)
     if [ -e $(tq "$CQD/empty") ]; then
         [ "\$(cat $(tq "$CQD/empty"))" = all ] || rm -f $(tq "$CQD/empty")
         exit 0
+    fi
+    if [ -e $(tq "$CQD/fail") ]; then
+        [ "\$(cat $(tq "$CQD/fail"))" = all ] || rm -f $(tq "$CQD/fail")
+        exit 1
     fi ;;
 esac
 exec $(tq "$TMUX_REAL") "\$@"
@@ -39983,7 +39988,17 @@ cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read that never comes whole ends the walk in its own words, at three reads" \
     "the walk's read of %P never came whole, 3 reads" \
     "${CQNOREAD:-no such words}, $(wc -l < "$CQD/checks" | tr -d ' ') reads"
-rm -f "$CQD/empty" "$CQD/checks"; unset CQSTAND
+rm -f "$CQD/empty"
+echo once > "$CQD/fail"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read whose call fails once is read again: the walk runs as with none" \
+    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+echo all > "$CQD/fail"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read whose call always fails ends the walk in its own words, at three reads" \
+    "the walk's read of %P failed, 3 reads|3" \
+    "${CQNOREAD:-no such words}|$(wc -l < "$CQD/checks" | tr -d ' ')"
+rm -f "$CQD/fail" "$CQD/checks"; unset CQSTAND
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
