@@ -1751,6 +1751,53 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
     );
 }
 
+/// #2746, #1957: on a real tmux whose server `exit-empty off` keeps up with no session, tmux
+/// refuses `list-panes -a` with "no current target". The restore reads that as no pane, so the
+/// listing before its first make finds none: every saved pane is made, from new-session, and none
+/// fails.
+#[test]
+fn a_restore_on_a_server_with_no_session_makes_every_pane_on_a_real_tmux() {
+    let Some(mut r) = Rig::start("nosession") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a_s = r.dir.join("a").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a_s).arg("sleep 300");
+    }));
+    r.tmux(&["set-option", "-g", "exit-empty", "off"]);
+    r.tmux(&["kill-session", "-t", "=keep"]);
+    assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_id}"]), "", "a server with no session");
+    r.list_agents();
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{report}", text(&out.stderr));
+    for k in 0..2 {
+        assert!(report.contains(&format!("alpha:0.{k}  restored: shell in {a_s}\n")), "{report}");
+    }
+    assert!(
+        report.ends_with("restored 2 of 2 panes, 0 already there or running, 0 failed\n"),
+        "{report}"
+    );
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=alpha:0", "-F", "#{pane_id}"]).lines().count(),
+        2,
+        "{report}"
+    );
+}
+
 /// awk's edit of a pane listing as tmux's format time limit cuts it: its first row stops after its
 /// second field, so its end, a `\037` and the server's pid, is gone.
 const CUT: &str = r#"NR == 1 { split($0, f, "\037"); printf "%s\037%s\037\n", f[1], f[2]; next } { print }"#;

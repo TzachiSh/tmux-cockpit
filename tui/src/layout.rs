@@ -1529,8 +1529,9 @@ mod tests {
                 _ => None,
             }
         }
-        /// The server's start, its `@cockpit_layout_last`, or its sessions: the live panes'
-        /// first, then each one a `new-session` made, numbered `$0` on. A read whose format
+        /// The server's start, its `@cockpit_layout_last`, its sessions: the live panes'
+        /// first, then each one a `new-session` made, numbered `$0` on, or the panes the writes
+        /// made, which a server with no session ([`Fake::up`] `Ok(false)`) refuses to list. A read whose format
         /// ends in [`READ_END`] is answered as tmux answers it, with `\x1f` and a pid before the
         /// newline; the first of [`Fake::said`] stands in for the server's read or the record's.
         fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
@@ -1586,7 +1587,7 @@ mod tests {
             }
             if args.first() == Some(&"list-panes") {
                 let fields = format!(
-                    "{}\u{1f}#{{window_id}}\u{1f}#{{window_index}}\u{1f}#{{pane_id}}\u{1f}#{{session_name}}",
+                    "{}\u{1f}#{{window_id}}\u{1f}#{{window_index}}\u{1f}#{{pane_id}}",
                     crate::data::NOT_POPUP
                 );
                 assert_eq!(args, ["list-panes", "-a", "-F", fields.as_str()], "ended: {fmt:?}");
@@ -1597,10 +1598,14 @@ mod tests {
                 }
                 let end = if fmt.is_some() { "\u{1f}4242" } else { "" };
                 let windows = self.windows.borrow();
+                // a server with no session refuses the listing, as tmux does
+                if windows.is_empty() && *self.up.borrow() == Ok(false) {
+                    return Err(TmuxError::Failed("no current target".into()));
+                }
                 let rows = windows.iter().flat_map(|w| {
                     w.panes
                         .iter()
-                        .map(move |p| format!("1\u{1f}{}\u{1f}{}\u{1f}{p}\u{1f}{}{end}\n", w.id, w.index, w.session))
+                        .map(move |p| format!("1\u{1f}{}\u{1f}{}\u{1f}{p}{end}\n", w.id, w.index))
                 });
                 return Ok(rows.collect());
             }

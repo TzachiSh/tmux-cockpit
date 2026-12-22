@@ -808,13 +808,8 @@ fn announce(w: &dyn super::World, win: &WindowPlan, k: usize, starts: &mut Start
 /// ([`crate::resume::in_folder`], #1796), else as one that ended. One not running in
 /// [`START_WAIT`] is a note. Whether the pane is still there.
 fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str) -> bool {
-    let p = &win.panes[k];
-    // what runs, on the report's lines, the session id a Claude's pane is marked with, and the
-    // folder the plan checked
-    let (what, id) = match (&p.fate, &p.run) {
-        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), .. }) => (format!("claude {}", short(id)), Some(id.clone())),
-        (PaneFate::Restore { .. }, Run::Ssh(Some(_))) => ("ssh".to_string(), None),
-        _ => return true,
+    let Some((what, id)) = waited(&win.panes[k]) else {
+        return true;
     };
     // counted reads, not the clock: a restore runs at boot, when the clock may step
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();
@@ -827,7 +822,7 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
             Ok(Some(true)) => return true,
             Ok(Some(false)) => {}
             Ok(None) => {
-                closed(win, k, format!("{what} ended before it started: its pane closed"));
+                closed(win, k);
                 return false;
             }
             Err(said) => {
@@ -917,8 +912,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         }
         args.extend(command[first].clone());
         announce(w, win, first, starts);
-        let session = win.session.clone();
-        let found = match make(w, &args, |l| l.session == session, &format!("session {}", quoted(&session))) {
+        let found = match make(w, &args, None) {
             Ok(found) => found,
             Err(Unmade::Refused(said)) => return Added::Refused { said, made },
             Err(Unmade::Unlisted(why)) => {
@@ -935,7 +929,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             }
         };
         let Some(new) = found else {
-            closed(win, first, LISTED_GONE.into());
+            closed(win, first);
             made.remove(0);
             continue;
         };
@@ -954,7 +948,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         let mut split = ["split-window", "-d", "-t", &last, "-c", &dir[k]].map(String::from).to_vec();
         split.extend(command[k].clone());
         announce(w, win, k, starts);
-        match make(w, &split, |l| l.window == wid, &format!("window {wid}")) {
+        match make(w, &split, Some(wid.as_str())) {
             Ok(Some(new)) => {
                 if await_start(w, win, k, &new.pane) {
                     panes.push((k, new.pane));
@@ -966,7 +960,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                     }
                 }
             }
-            Ok(None) => closed(win, k, LISTED_GONE.into()),
+            Ok(None) => closed(win, k),
             Err(Unmade::Refused(said)) => win.panes[k].fate = PaneFate::Fail(said),
             Err(Unmade::Unlisted(why)) => win.panes[k].fate = PaneFate::Fail(format!("not made: {why}")),
             Err(Unmade::Lost(why)) => win.panes[k].fate = PaneFate::Fail(format!("made, but {why}")),
@@ -995,20 +989,36 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
     w.write(&args).map_err(|said| format!("tmux: {said}"))
 }
 
-/// Pane `k` of `win`, made, closed before it ran: it fails with the fault of its folder when
-/// [`folder_reason`] finds one, as its own `cd` then stopped it ([`crate::resume::in_folder`],
-/// #1796), else with `ended`.
-fn closed(win: &mut WindowPlan, k: usize, ended: String) {
+/// What pane `p` runs that the restore waits for ([`await_start`]), as the report names it, with
+/// the session id a Claude's pane is marked with. `None` for a pane not waited for.
+fn waited(p: &PanePlan) -> Option<(String, Option<String>)> {
+    match (&p.fate, &p.run) {
+        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), .. }) => Some((format!("claude {}", short(id)), Some(id.clone()))),
+        (PaneFate::Restore { .. }, Run::Ssh(Some(_))) => Some(("ssh".to_string(), None)),
+        _ => None,
+    }
+}
+
+/// Pane `k` of `win`, made, closed before it ran, found so by [`await_start`] or by the listing
+/// after its write ([`make`]): it fails with the fault of its folder when [`folder_reason`] finds
+/// one, as its own `cd` then stopped it ([`crate::resume::in_folder`], #1796), else as what it
+/// runs ([`waited`]) that ended, or with [`LISTED_GONE`].
+fn closed(win: &mut WindowPlan, k: usize) {
     let p = &win.panes[k];
     let folder = match &p.fate {
         PaneFate::Restore { folder, .. } | PaneFate::Running { folder, .. } => folder.as_str(),
         _ => "",
     };
+    let ended = waited(p).map_or_else(
+        || LISTED_GONE.to_string(),
+        |(what, _)| format!("{what} ended before it started: its pane closed"),
+    );
     let why = folder_reason(folder, p.home).unwrap_or(ended);
     win.panes[k].fate = PaneFate::Fail(why);
 }
 
-/// What a pane closed before the listing after its write ([`make`]) says, when its folder is fine.
+/// What a pane none of whose program is waited for ([`waited`]) says when it closed before the
+/// listing after its write ([`make`]), when its folder is fine.
 const LISTED_GONE: &str = "its pane closed before tmux listed it";
 
 /// One pane of [`make`]'s listing.
@@ -1016,7 +1026,6 @@ struct Listed {
     window: String,
     index: String,
     pane: String,
-    session: String,
 }
 
 /// Why [`make`] found nothing it made.
@@ -1030,26 +1039,29 @@ enum Unmade {
 }
 
 /// Write `args`, a `new-session`, `new-window` or `split-window` that makes one pane, between two
-/// listings of every pane, and find the pane it made: the one pane of `of` (the rows of a session,
-/// or of a window) that the second listing has and the first has not (#2746). No `-P`: tmux cuts
-/// its `-F` answer by its format time limit and makes the pane all the same, so an id read from
-/// it can be lost while the pane is there. `None` when there is no such pane: it closed before the
-/// second listing. Two or more are [`Unmade::Lost`], naming them: none is taken by a guess.
-/// `what` names `of` in those words.
-fn make(w: &dyn super::World, args: &[String], of: impl Fn(&Listed) -> bool, what: &str) -> Result<Option<Listed>, Unmade> {
-    let before: BTreeSet<String> = listing(w)
-        .map_err(Unmade::Unlisted)?
-        .into_iter()
-        .filter(&of)
-        .map(|l| l.pane)
-        .collect();
+/// listings of every pane, and find the pane it made (#2746): the one pane the second listing has
+/// and the first has not, in window `into` for a split, else in a window the first has not. tmux
+/// never gives an id twice, and the listing holds ids alone, so no name can break its rows. No
+/// `-P`: tmux cuts its `-F` answer by its format time limit and makes the pane all the same, so
+/// an id read from it can be lost while the pane is there. `None` when there is no such pane: it
+/// closed before the second listing. Two or more are [`Unmade::Lost`], naming them: none is
+/// taken by a guess.
+fn make(w: &dyn super::World, args: &[String], into: Option<&str>) -> Result<Option<Listed>, Unmade> {
+    let before = listing(w).map_err(Unmade::Unlisted)?;
+    let windows: BTreeSet<&str> = before.iter().map(|l| l.window.as_str()).collect();
+    let panes: BTreeSet<&str> = before.iter().map(|l| l.pane.as_str()).collect();
+    let of = |l: &Listed| match into {
+        Some(wid) => l.window == wid,
+        None => !windows.contains(l.window.as_str()),
+    };
     write(w, args).map_err(Unmade::Refused)?;
     let mut new: Vec<Listed> = listing(w)
         .map_err(Unmade::Lost)?
         .into_iter()
-        .filter(|l| of(l) && !before.contains(&l.pane))
+        .filter(|l| of(l) && !panes.contains(l.pane.as_str()))
         .collect();
     if new.len() > 1 {
+        let what = into.map_or_else(|| "new windows".to_string(), |wid| format!("window {wid}"));
         let ids: Vec<&str> = new.iter().map(|l| l.pane.as_str()).collect();
         return Err(Unmade::Lost(format!(
             "tmux listed {} new panes in {what}: {}",
@@ -1062,17 +1074,22 @@ fn make(w: &dyn super::World, args: &[String], of: impl Fn(&Listed) -> bool, wha
 
 /// Every pane of the server but cockpit's popups, for [`make`]: [`crate::data::pane_listing_by`]
 /// through the world, read again while tmux cuts it; a third cut is [`crate::data::listing_why`]'s.
+/// A server `exit-empty off` keeps up with no session has no pane, and tmux refuses `list-panes
+/// -a` there with "no current target" (#1893): a refused listing on a server
+/// [`super::World::server_up`] finds with no session is empty, as the plan reads it ([`plan_on`]).
 fn listing(w: &dyn super::World) -> Result<Vec<Listed>, String> {
-    // the session's name last: the one field a `\x1f` could be in
-    let fields = "#{window_id}\u{1f}#{window_index}\u{1f}#{pane_id}\u{1f}#{session_name}";
-    let rows = crate::data::pane_listing_by(|a| w.tmux(a), fields, '\u{1f}').map_err(crate::data::listing_why)?;
+    let fields = "#{window_id}\u{1f}#{window_index}\u{1f}#{pane_id}";
+    let rows = match crate::data::pane_listing_by(|a| w.tmux(a), fields, '\u{1f}') {
+        Ok(rows) => rows,
+        Err(Reread::Tmux(_)) if matches!(w.server_up(), Ok(false)) => Vec::new(),
+        Err(e) => return Err(crate::data::listing_why(e)),
+    };
     let row = |row: &String| {
-        let mut f = row.splitn(4, '\u{1f}');
+        let mut f = row.splitn(3, '\u{1f}');
         Some(Listed {
             window: f.next()?.into(),
             index: f.next()?.into(),
             pane: f.next()?.into(),
-            session: f.next()?.into(),
         })
     };
     rows.iter()
@@ -2773,7 +2790,7 @@ mod tests {
         );
         let (report, code) = restore(&w, "latest").unwrap();
         assert!(!writes(&w).iter().any(|a| a[0] == "split-window"), "{:?}", writes(&w));
-        let why = "tmux listed 2 new panes in session \"s\": %1 %2";
+        let why = "tmux listed 2 new panes in new windows: %1 %2";
         for want in [
             format!("s:0.1  failed: no window to split into: {why} (shell)\n"),
             format!("s:0    made, but {why}, so its layout, place and names are not set\n"),
@@ -2857,6 +2874,23 @@ mod tests {
         assert!(report.contains(&format!("s:0.0  failed: {LISTED_GONE} (shell)\n")), "{report}");
         assert!(report.contains(&format!("s:0.1  restored: shell in {b}\n")), "{report}");
         assert_eq!(code, 3);
+    }
+
+    /// #2746: a Claude first pane that closed before the listing after its new-session found it
+    /// fails as one that ended before it started, as when the read of its start finds it closed.
+    #[test]
+    fn a_claude_gone_before_its_listing_fails_as_one_that_ended() {
+        let (_t, w, r) = rig("goneclaude", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        w.vanish_on.borrow_mut().push("new-session".into());
+        put(
+            &w,
+            one_window(vec![pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b)))]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        let ended = format!("s:0.0  failed: claude 0b5e7c1a ended before it started: its pane closed (claude 0b5e7c1a ({acct}))\n");
+        assert!(report.contains(&ended), "{report}");
+        assert_eq!(code, 4);
     }
 
     /// #2406: each split halves the pane made last, so a window of many panes runs out of room.
