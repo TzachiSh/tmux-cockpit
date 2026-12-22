@@ -40762,20 +40762,29 @@ OL1=${RC_CLIENTS[1]:-}
 # <key> <line> -> C0 and C1, each 1 when its screen shows <line>. On red the got carries both
 # screens and the client tmux names as the most recent.
 ol_row() {
-    local c0 c1
+    local c0 c1 s0 s1
     rm -f "$OLD/ran" "$OLD/go"
     rc_keys "$OLO" 0 C-b "$1"
     until_file "$OLD/ran" x
     rc_keys "$OLO" 1 z
     until_out "$OL1" "$TMUX_REAL" -L "$OLS" display-message -p '#{client_name}'
     : > "$OLD/go"
-    if until_cap "$OLO" rc:0 "*$2*"; then c0=1; else c0=0; fi
-    c1=0; "$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:1 2>/dev/null | grep -qF -- "$2" && c1=1
+    # One capture of each client, taken once the line shows on either, and the count is read from
+    # those two captures, the ones the got prints: a second capture could see another moment.
+    until_out 1 ol_either "$2"
+    s0=$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0 2>/dev/null)
+    s1=$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:1 2>/dev/null)
+    c0=0; case $s0 in *"$2"*) c0=1 ;; esac
+    c1=0; case $s1 in *"$2"*) c1=1 ;; esac
     if [ "$c0$c1" = 10 ]; then echo "C0:1 C1:0"; return; fi
     printf 'C0:%s C1:%s|recent: %s|C0: %s|C1: %s' "$c0" "$c1" \
         "$("$TMUX_REAL" -L "$OLS" display-message -p '#{client_name}' 2>/dev/null)" \
-        "$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')" \
-        "$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:1 2>/dev/null | tr '\n' ';')"
+        "$(printf '%s' "$s0" | tr '\n' ';')" "$(printf '%s' "$s1" | tr '\n' ';')"
+}
+# <line> -> 1 when either client's screen shows <line>
+ol_either() {
+    { "$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0; "$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:1
+    } 2>/dev/null | grep -qF -- "$1" && echo 1
 }
 is "#2667: a board that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row w 'cockpit: the board exited 3')"
@@ -40797,7 +40806,7 @@ is "a server gone before the board's line puts the line alone on stderr, and the
 rc=0" "$(ol_gone "$OLD/dead,0,0")"
 "$TMUX_REAL" -L "$OLO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OLS" kill-server >/dev/null 2>&1
-unset -f ol_row ol_gone; unset ol_fix
+unset -f ol_row ol_either ol_gone; unset ol_fix
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
