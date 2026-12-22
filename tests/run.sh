@@ -42787,8 +42787,8 @@ echo "== agent names match in any case (#508) =="
 # entries are Cursor (a leading capital), OpenCode (mixed) and claude; the commands are cursor,
 # OPENCODE and CLAUDE, each in a window of its own, and a snooze pane is the non-agent control.
 # First the guard against a case-sensitive site coming back: in what the plugin ships, every
-# #{@cockpit_agents_glob} is the string side of a #{m/i:}. Counted per match, not per line:
-# tmux-jump holds two on one line.
+# #{@cockpit_agents_glob} is the string side of a #{m/i:}. Counted per match, not per line, so a
+# line that holds two is checked whole (tmux-jump held two until #2718).
 # The pattern lives outside the function: tests/par.sh ends a function where its braces balance.
 AC_RE='#[{]m/i:[^,]*,#[{]@cockpit_agents_glob[}]'
 ac_unfolded() {               # -> each shipped file holding a glob match that is not m/i
@@ -42801,9 +42801,10 @@ ac_unfolded() {               # -> each shipped file holding a glob match that i
         "$DIR/scripts" "$DIR/tui/src")
 }
 is "every agent-glob site matches in any case: no file holds a bare #{m:}" "" "$(ac_unfolded)"
-is "and the sweep reads the files that hold a site: 9 or more" "yes" \
+# 8 since tmux-jump reads the glob through cockpit-tui panes and holds no site of its own (#2718).
+is "and the sweep reads the files that hold a site: 8 or more" "yes" \
     "$([ "$(grep -rlF '#{@cockpit_agents_glob}' "$DIR/cockpit.tmux" "$DIR/examples" \
-        "$DIR/scripts" "$DIR/tui/src" | wc -l)" -ge 9 ] && echo yes)"
+        "$DIR/scripts" "$DIR/tui/src" | wc -l)" -ge 8 ] && echo yes)"
 unset -f ac_unfolded; unset AC_RE
 if need_tmux "agent names in any case"; then :; else
 AC="cockpit-ac508-$$"; SOCKS="$SOCKS $AC"; ACD=$(mktmpd)
@@ -45070,7 +45071,7 @@ is "a popup whose command exits 3 returns 3, and one that exits 0 returns 0" "3 
 # shellcheck source=../scripts/lib/fmt.sh
 . "$DIR/scripts/lib/fmt.sh"
 "$TMUX_REAL" -L "$MPX" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
-mpx_n() { "$TMUX_REAL" -L "$MPX" list-panes -a "$@" -F '#{pane_id}' | grep -c .; }
+mpx_n() { "$TMUX_REAL" -L "$MPX" list-panes -a -F '#{pane_id}' | grep -c .; }
 # The board's one pane listing (#2718), the one the scripts read through cockpit-tui panes.
 mpx_listed() { TMUX="$SOCKDIR/$MPX,0,0" "$COCKPIT_TUI_BIN" panes id | grep -c .; }
 mpx_open() {                  # mpx_open <command>: a popup on the client, nothing waits on it

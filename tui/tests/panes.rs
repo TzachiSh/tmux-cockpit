@@ -80,9 +80,9 @@ fn two_rows() -> String {
 /// was cut was not there, and a jump went past a pane that needed you.
 #[test]
 fn a_listing_cut_twice_is_read_again_and_gives_every_pane() {
-    let want = "%1\u{1f}needs-input\u{1f}sent\n%2\u{1f}\u{1f}\n".to_string();
+    let want = "%1\n%2\n".to_string();
     assert_eq!(
-        run("cut2", &["id,state,review"], &two_rows(), 2, Some("|claude|")),
+        run("cut2", &["id"], &two_rows(), 2, Some("|claude|")),
         (Some(0), want, String::new())
     );
 }

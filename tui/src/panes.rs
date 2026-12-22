@@ -11,16 +11,15 @@ const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, fro
 const NAMES: [&str; 6] = ["id", "session", "agent", "command", "state", "review"];
 
 /// One row per pane: its id, `@cockpit_session`, [`data::GLOB_FIELD`], `@panestate`,
-/// `@cockpit_review`, then its command last. An option's newline, tab and `\x1f` become spaces,
-/// so no value splits a row or a field. tmux 3.8 keeps none in a command (`clean_name` in tmux.c).
+/// `@cockpit_review`, then its command last. Each option goes through [`data::clean_option`], so
+/// no value splits a row or a field. tmux 3.8 keeps none in a command (`clean_name` in tmux.c).
 fn listing() -> String {
-    let clean = |option: &str| format!("#{{s/\n/ /:#{{s/\t/ /:#{{s/\u{1f}/ /:#{{{option}}}}}}}}}");
     [
         "#{pane_id}".to_string(),
-        clean("@cockpit_session"),
+        data::clean_option("@cockpit_session"),
         data::GLOB_FIELD.to_string(),
-        clean("@panestate"),
-        clean("@cockpit_review"),
+        data::clean_option("@panestate"),
+        data::clean_option("@cockpit_review"),
         "#{pane_current_command}".to_string(),
     ]
     .join("\u{1f}")
@@ -115,9 +114,12 @@ mod tests {
 
     #[test]
     fn the_listing_cleans_each_option_and_ends_with_the_command() {
-        let f: Vec<String> = listing().split('\u{1f}').map(String::from).collect();
-        assert_eq!(f[1], "#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_session}}}}");
-        assert_eq!(f[5], "#{pane_current_command}");
+        let l = listing();
+        for option in ["@cockpit_session", "@panestate", "@cockpit_review"] {
+            let field = format!("\u{1f}{}\u{1f}", data::clean_option(option));
+            assert!(l.contains(&field), "{option} is not cleaned in {l:?}");
+        }
+        assert!(l.ends_with("\u{1f}#{pane_current_command}"), "{l:?}");
     }
 
     #[test]

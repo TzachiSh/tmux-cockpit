@@ -1585,6 +1585,13 @@ pub(crate) fn version_shaped(s: &str) -> bool {
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
 
+/// A pane option `name` (such as `@cockpit_cfg`) as a list-panes field whose newline, tab and
+/// `\x1f` print as spaces, in one class, so a value cannot split a row or a field. The poller's
+/// scan (`poll::tick`) and `cockpit-tui panes` read their options through it (#2718).
+pub(crate) fn clean_option(name: &str) -> String {
+    format!("#{{s/[\n\t\u{1f}]/ /:#{{{name}}}}}")
+}
+
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
 pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
