@@ -1677,6 +1677,9 @@ until_cap "$MO" o '*New window*'
 # ##{pane_current_path} still reaches new-window as the pane's path: the new
 # window opens in the hostile directory itself.
 until_out '2' "$TMUX_REAL" -L "$MI" display-message -p -t t: '#{session_windows}' >/dev/null
+# tmux reads a new pane's folder only once it can read the pane's process: wait for it (#2690).
+until_out "$(printf '%q' "$MIHOSTILE")" "$TMUX_REAL" -L "$MI" display-message -p -t t: \
+    '#{pane_current_path}'
 is "and New window still opens in the pane's own directory" "$MIHOSTILE" \
    "$("$TMUX_REAL" -L "$MI" display-message -p -t t: '#{pane_current_path}')"
 # The sleep stays -- the assertion is that nothing ran, and an absence has no
@@ -23740,9 +23743,11 @@ printf '%s\n' \
   "{\"type\":\"assistant\",\"timestamp\":\"2026-08-27T10:00:00.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"col1\tcol2\"}}]}}" \
   > "$TJH/.claude/projects/$TJSLUG/$TJUUID.jsonl"
 "$TMUX_REAL" -L "$TJ" kill-pane -t "$TJB" >/dev/null 2>&1
-"$TMUX_REAL" -L "$TJ" new-window -d -t t: -c "$TJW" 'exec -a claude sleep 3600' >/dev/null 2>&1
-TJT=$("$TMUX_REAL" -L "$TJ" list-panes -a -F '#{pane_id} #{pane_current_path}' |
-    awk -v d="$TJW" '$2==d{print $1; exit}')
+# -P names the pane. --rows finds the transcript by the pane's folder, which tmux reads only
+# once it can read the pane's process: wait for it (#2690).
+TJT=$("$TMUX_REAL" -L "$TJ" new-window -d -t t: -P -F '#{pane_id}' -c "$TJW" 'exec -a claude sleep 3600' \
+    2>/dev/null)
+until_out "$(printf '%q' "$TJW")" "$TMUX_REAL" -L "$TJ" display-message -p -t "$TJT" '#{pane_current_path}'
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @panestate running          >/dev/null 2>&1
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @cockpit_session "$TJUUID"  >/dev/null 2>&1
 is "a TAB in a tool_use keeps --rows at 8 fields" "8" \
@@ -34678,6 +34683,8 @@ is "new-session - creates the .text name, cleaned of a leading dash and a space"
 # read a relative -c, so tm makes the folder absolute from its own first.
 mkdir -p "$SVD/h/rel/.git"; svh=$(cd "$SVD/h/rel" && pwd -P)
 svrun SV_LINE="new-session -" SV_TEXT=rel HOME=../h
+# tmux reads the new pane's folder only once it can read the pane's process: wait for it (#2690).
+until_out "$(printf '%q' "$svh")" "$TMUX_REAL" -L "$SVS" display-message -p -t rel: '#{pane_current_path}'
 is "a relative ~/NAME starts the session in that folder, read from where tm ran (#1796)" "$svh" \
    "$("$TMUX_REAL" -L "$SVS" display-message -p -t rel: '#{pane_current_path}' 2>/dev/null)"
 "$TMUX_REAL" -L "$SVS" kill-session -t rel
