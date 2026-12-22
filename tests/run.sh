@@ -10692,6 +10692,35 @@ is "#2512: a claude typed with another TERM gets no note, as tmux sets TERM in e
 "$TMUX_REAL" -L "$WCS" kill-server >/dev/null 2>&1
 fi
 
+echo "== layout save: a pane whose folder tmux cannot read is saved with no folder (#2689) =="
+# tmux reads a pane's folder from its process, so a dead pane (remain-on-exit) has none and
+# #{pane_current_path} prints nothing. The save holds null for it, as for a folder the read
+# spaced, and never "", which a restore took for a folder that is gone. Window 0 runs a sleep,
+# window 1 is the dead pane.
+if need_tmux "layout save of a pane with no folder"; then :; else
+NCD=$(mktmpd); NCS="cockpit-nc-$$"; SOCKS="$SOCKS $NCS"
+mkdir -p "$NCD/w" "$NCD/h" "$NCD/state"
+fresh_server -L "$NCS" -f /dev/null -- -d -s s -c "$NCD/w" 'exec sleep 300'
+"$TMUX_REAL" -L "$NCS" set -g remain-on-exit on >/dev/null 2>&1
+ncp=$("$TMUX_REAL" -L "$NCS" new-window -P -F '#{pane_id}' -t s: -c "$NCD/w" 'exit 0' 2>/dev/null)
+until_out 1 "$TMUX_REAL" -L "$NCS" display-message -p -t "$ncp" '#{pane_dead}'
+nc_dead=$("$TMUX_REAL" -L "$NCS" display-message -p -t "$ncp" '#{pane_dead}' 2>/dev/null)
+"$TMUX_REAL" -L "$NCS" set-option -g @cockpit_restore_decided 1 \; \
+    set-option -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+nc_out=$(env -u TMUX -u TMUX_PANE HOME="$NCD/h" XDG_STATE_HOME="$NCD/state" \
+    COCKPIT_TMUX="$TMUX_REAL -L $NCS" "$COCKPIT_TUI_BIN" layout save 2>&1)
+nc_f=$(ls "$NCD/state/tmux-cockpit/layouts/"*.json 2>/dev/null | tail -1)
+# window <n>'s first pane's cwd, as JSON
+nc_cwd() {
+    python3 -I -c 'import json, sys
+w = json.load(open(sys.argv[1]))["sessions"][0]["windows"][int(sys.argv[2])]
+print(json.dumps(w["panes"][0]["cwd"]))' "$nc_f" "$1" 2>&1
+}
+is "#2689: a dead pane, whose folder tmux cannot read, is saved with cwd null" \
+   "1|saved|null" "$nc_dead|${nc_out%% *}|$(nc_cwd 1)"
+"$TMUX_REAL" -L "$NCS" kill-server >/dev/null 2>&1
+fi
+
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
 # with a new session id (agent-state session and sub-reconcile's Stop, #1624, #2112) or a launch of
@@ -39744,6 +39773,72 @@ fi
 cqt kill-server
 fi
 
+echo "== cockpit-tui poll (#2700): a pane listing tmux's clock cuts ends the tick, not the poller =="
+# A one-pane server, so a cut row leaves no other row to read (#2700). Its tmux is a shim that
+# logs, for each list-panes of the tick's format, the clock calls (#736) that listing made, and
+# arms the clock at J before it while the file j is there, for the first listing alone while
+# the file once is there too. J walks every clock call of one listing. Each run is poll --once,
+# with the timed layout save off.
+if need_tmux "poll cut listing"; then :; else
+PC="cockpit-pcut-$$"; SOCKS="$SOCKS $PC"; PCD=$(mktmpd); mkdir -p "$PCD/bin" "$PCD/w" "$PCD/h"
+pct() { "$TMUX_REAL" -L "$PC" "$@" 2>/dev/null; }
+cut_server "$PCD" "$PC" -d -s t -x 80 -y 24 -c "$PCD/w" 'exec sleep 300'; pcr=$?
+if [ "$pcr" = 2 ]; then skip_ "poll cut listing ($CUT_WHY)"
+elif [ "$pcr" != 0 ]; then
+    bad "the poll block's cut server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+cat > "$PCD/bin/tmux" <<PCSHIM
+#!/bin/sh
+case " \$* " in
+    *" list-panes "*"@cockpit_poll_pid"*)
+        : > "$PCD/log"
+        [ ! -e "$PCD/j" ] || "$PCD/cutarm" "\$(cat "$PCD/j")"
+        [ ! -e "$PCD/once" ] || rm -f "$PCD/j" "$PCD/once"
+        "$TMUX_REAL" -L "$PC" "\$@"; rc=\$?
+        "$PCD/cutarm" 0; wc -l < "$PCD/log" | tr -d ' ' >> "$PCD/lp"
+        exit \$rc ;;
+esac
+exec "$TMUX_REAL" -L "$PC" "\$@"
+PCSHIM
+chmod +x "$PCD/bin/tmux"
+pct set -g @cockpit_layout_interval off
+pc_once() {                   # [J] [once]: one tick, "<listings>|<@cockpit_poll_err>|<lines said>"
+    rm -f "$PCD/j" "$PCD/once" "$PCD/lp"; pct set -gu @cockpit_poll_err
+    [ -z "${1:-}" ] || printf '%s\n' "$1" > "$PCD/j"
+    [ -z "${2:-}" ] || : > "$PCD/once"
+    env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PC,0,0" \
+        HOME="$PCD/h" XDG_STATE_HOME="$PCD/state" PATH="$PCD/bin:$PATH" \
+        timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>"$PCD/err"
+    rm -f "$PCD/j" "$PCD/once"
+    printf '%s|%s|%s' "$(cat "$PCD/lp" 2>/dev/null | grep -c .)" "$(pct show -gqv @cockpit_poll_err)" \
+        "$(grep -c 'cannot list the panes' "$PCD/err")"
+}
+is "#2700: an uncut one-pane listing is read once, and nothing is said" "1||0" "$(pc_once)"
+pc_once 1000000 >/dev/null; PCN=$(head -n 1 "$PCD/lp")
+pcb=0 pc1="" pcre=""
+for pcj in $(seq 1 "${PCN:-0}"); do
+    for pcm in once every; do
+        if [ "$pcm" = once ]; then pcg=$(pc_once "$pcj" 1); else pcg=$(pc_once "$pcj"); fi
+        case $pcg in
+            *"|tmux gave the poller no panes|"*)
+                pcb=$((pcb + 1)); [ -n "$pc1" ] || pc1="J=$pcj $pcm [$pcg]" ;;
+        esac
+        [ "${pcg%%|*}" -lt 2 ] || pcre="$pcre J=$pcj"
+    done
+done
+is "#2700: a one-pane listing the clock cuts at any J, once or at each read, never ends the poller" \
+    "bad=0" "bad=$pcb${pc1:+, first $pc1 of $PCN calls}"
+case $pcre in
+    " J="*) ok "#2700: the clock cuts the one-pane listing at some J, and it is read again" ;;
+    *) bad "#2700: the clock cuts the one-pane listing at some J, and it is read again" \
+           "read again at one J or more" "read again at none of ${PCN:-0} calls" ;;
+esac
+unset -f pc_once; unset pcb pc1 pcre pcj pcm pcg PCN pcr
+fi
+pct kill-server
+unset -f pct
+fi
+
 echo "== tmux-open-path (#366, #1872): plain_name drops each control, bidi and separator character, keeps the rest =="
 # One table, one row per character: removing any one from the helper fails its row.
 PNO=$(mktmpf)
@@ -41601,8 +41696,8 @@ is "--check: an empty account list gives no hooks/<name> row (#2062)" "hooks" \
     "$(slarun HOME="$SLA/empty-home" CLAUDE_CONFIG_DIR="$SLA/.claude" |
         awk '$4 ~ /^hooks/ { r = r (r == "" ? "" : " ") $4 } END { print r }')"
 # A home with an account folder and no ~/.claude: the hooks and mod rows skip as before, and the
-# account's folder is still read.
-mkdir -p "$SLA/only/.claude-work"
+# account's folder is still read. Its projects folder makes it one, as a session leaves it (#2714).
+mkdir -p "$SLA/only/.claude-work/projects"
 is "--check: account folders are read with no main folder, whose rows still skip (#2062)" \
     "skip no Claude Code|warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/only/.claude-work' install.sh --hooks" \
     "$(slarow hooks HOME="$SLA/only")|$(slarow hooks/work HOME="$SLA/only")"
