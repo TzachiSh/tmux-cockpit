@@ -209,7 +209,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// made itself ([`Run::calls`]), review-gate's drain. The calls of a start that runs a poller are
 /// not counted, and neither are a plugin's own reads, as review-gate's label for a line it says
 /// ([`crate::data::label_of`]): a display-message, and the first time in a process the agent
-/// list's show-option.
+/// list's show-option. The line is written before the states are sent, so a state write sent
+/// again after a cut (#2719, [`crate::panestate::send_with`]) is not counted either.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sub(
     env: &Env,

@@ -295,9 +295,19 @@ fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
 /// ([`quoted`]), runs only when `@panestate` still equals `held`, the state the mark showed, and
 /// `when` reads 1, both read whole ([`guard_whole`]). Unlike [`guard`], whose cut test runs a
 /// write that is due, a test the format time limit cuts writes nothing, as a resend that cannot read
-/// the state whole must never cover a newer hook's write.
+/// the state whole must never cover a newer hook's write. Over needs-input it also needs the ask's
+/// key and text unset, as the first call's body had just unset them ([`ask_unset`]): a key or text
+/// there is a newer hook's ask, whose needs-input its own guard refused as already there. A newer
+/// write of the same state the mark showed, as done over running and running again, is covered,
+/// and the next hook puts that right.
 fn resend(pane: &str, when: &str, held: &str, body: &str) -> Vec<String> {
-    guard_whole(pane, &format!("#{{&&:#{{==:#{{@panestate}},{held}}},{when}}}"), body)
+    let held_test = format!("#{{==:#{{@panestate}},{held}}}");
+    let held_test = if held == "needs-input" {
+        format!("#{{&&:{held_test},#{{==:#{{@panestate_ask}}#{{@panestate_msg}},}}}}")
+    } else {
+        held_test
+    };
+    guard_whole(pane, &format!("#{{&&:{held_test},{when}}}"), body)
 }
 
 /// An ask's text as `@panestate_msg` keeps it, the poller's and a Notification's alike: untrusted
@@ -1091,11 +1101,17 @@ fn sets(r: &Req) -> Option<&'static str> {
 }
 
 /// The `at`th mark in `said`, tmux's answer to a state write ([`mark_clause`]): the state it
-/// shows and whether the mark is whole, its last field the server's pid. None when the call printed
-/// no such mark, as a guard that refused prints none.
+/// shows and whether the mark is whole, its last field the server's pid. A mark the format time
+/// limit cut whole prints an empty line, and no other command of a state call prints one on a clean
+/// run (set-option, if-shell, `run-shell -b`, and `run-shell -C` of the boards' `wait-for -S`
+/// list print nothing), so with no such mark an empty line is a cut mark that shows no state. None
+/// when the call printed neither, as a guard that refused prints nothing. In a call with two marks,
+/// one refused and one cut whole, the refused one reads as cut too.
 fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
     let head = format!("{MARK}{at}:");
-    let rest = said.lines().find_map(|l| l.strip_prefix(head.as_str()))?;
+    let Some(rest) = said.lines().find_map(|l| l.strip_prefix(head.as_str())) else {
+        return said.lines().any(str::is_empty).then(|| (String::new(), false));
+    };
     let (state, pid) = rest.rsplit_once(':').unwrap_or((rest, ""));
     Some((state.to_string(), !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())))
 }
@@ -1105,9 +1121,11 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// other mark, a state the set did not leave or a mark tmux's format time limit cut, is a cut: it
 /// writes one line in the log and sends the guarded call alone again ([`resend`]), never the
 /// pane writes or the rest of the list, under a test that also needs `@panestate` to hold what
-/// the mark showed, so a newer hook's write stays. A set that did land and only lost its mark is
-/// refused by its own guard, which never passes over the state it sets. A cut mark that shows no
-/// state cannot tell whether the set landed: two cuts in one call, logged and not sent again. Up to
+/// the mark showed, so a newer hook's write of a different state stays ([`resend`]). A set that
+/// did land and only lost its mark is refused by its own guard, which never passes over the state
+/// it sets. A cut mark that shows no state cannot tell whether the set landed: two cuts in one
+/// call, or a mark cut whole, which is the verb's error, a false alarm when only the mark was cut,
+/// and is not sent again. Up to
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
 /// into a guard's format.
@@ -1120,8 +1138,9 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, own: Option<(&Own, u64)>, said:
             None => return Ok(()),
             Some((s, true)) if s == want => return Ok(()),
             Some((s, false)) if s.is_empty() => {
-                crate::data::log(&format!("tmux cut the state write {pane} and its mark, gave up"));
-                return Ok(());
+                return Err(format!(
+                    "tmux cut the state write of {pane} and its report, so it may not have landed"
+                ));
             }
             Some((s, _)) => s,
         };
@@ -1395,6 +1414,35 @@ mod tests {
         let test = format!("#{{&&:#{{==:#{{@panestate}},done}},{when}}}");
         assert_eq!(c, guard_whole("%3", &test, body));
         assert_eq!(c.len(), 6, "an if-shell with no else word: {c:?}");
+    }
+
+    /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook
+    /// sends for its own pane stays under 12000 bytes, so the pane writes before it keep room
+    /// under the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`).
+    #[test]
+    fn a_marked_state_call_leaves_room_under_tmux_s_limit() {
+        let size = |c: &[String]| c.iter().map(|w| w.len() + 1).sum::<usize>();
+        let own = Own::default();
+        let reqs = [
+            Req::Prompt,
+            Req::PreTool(Caller::Main),
+            Req::PostTool(Caller::Main, "Bash".into()),
+            Req::Failed(true),
+            Req::Stopped,
+            Req::Asked(None),
+        ];
+        for r in reqs {
+            let (with, without) = (
+                own_call("%3", r.clone(), 7, &own, Some(0)),
+                own_call("%3", r.clone(), 7, &own, None),
+            );
+            assert!(size(&with) - size(&without) < 100, "{r:?}: {} over {}", size(&with), size(&without));
+            assert!(size(&with) < 12_000, "{r:?}: {} bytes", size(&with));
+        }
+        for r in [Req::Running, Req::Wake, Req::Done, Req::Error, Req::NeedsInput] {
+            let c = request_call("%3", r.clone(), Some(7), Some(0));
+            assert!(size(&c) < 12_000, "{r:?}: {} bytes", size(&c));
+        }
     }
 
     /// POSIX cksum's own check values: the empty text, and 123456789 as `printf` hands it over.
