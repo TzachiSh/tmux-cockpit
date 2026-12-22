@@ -153,8 +153,9 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 // (`cockpit-tui state sweep`), and the hook's dispatcher after a relayed agent notification
 // ([`ensure_one`], #2112). It stays for the life of the server: nothing a background
 // job does may touch tmux (#174), so no hook could start it when a job appears. A tick whose
-// list-panes gets no answer in `TMUX_WAIT` (data.rs) keeps it, and one where tmux answers with no
-// pane ends it (E_PANES), as the server is going (#2372). It ticks every
+// list-panes gets no answer in `TMUX_WAIT` (data.rs), or comes back cut at all three reads
+// (#2700), keeps it, and one where tmux answers with no pane ends it (E_PANES), as the server is
+// going (#2372). It ticks every
 // @cockpit_bg_poll seconds ("off" ends it), and 250 ms after a poke on its wake FIFO, which
 // tmux's hooks send (push::poke). Each tick ([`tick`]) reads and writes the panes and keeps what
 // the next tick needs. The slot, the messages of its start and end and the timed layout save are
