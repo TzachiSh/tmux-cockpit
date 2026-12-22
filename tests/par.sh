@@ -200,7 +200,7 @@ run_shards() {                       # <parallelism> <shard file>...
         # on stderr, and a local run must show the same line (#1137, #1153). An ignored signal
         # stays ignored in every process the shard starts.
         trap "" PIPE
-        bash "$1" > "$PAR_WORK/out/$id.log" 2>&1; rc=$?
+        bash "$1" >> "$PAR_WORK/out/$id.log" 2>&1; rc=$?
         [ "$rc" -eq 0 ] || : > "$PAR_WORK/out/$id.fail"
         printf "par.sh: shard %s end rc=%s\n" "$id" "$rc" >&2
         exit 0      # never the last printf: a closed stderr must not read as a failed worker

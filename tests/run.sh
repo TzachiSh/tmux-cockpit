@@ -50,15 +50,18 @@ is()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
 # file has no writer; a here-string would add a newline. The group opens the file and unlinks
 # it before the command runs with it open, so a killed or backgrounded call leaves none. Bash
 # hands a prefix assignment (FOO=1 feed ...) to the function and what it runs.
-# Its own message goes to the suite's stderr, saved here, so a call that sends its stderr away
-# still says that its command never ran.
-exec {FEED_ERR}>&2
+# Its own message goes to the suite's stderr by its /proc path, opened only to write it, so a call
+# that sends its stderr away still says that its command never ran, and no child holds a copy
+# (tmux keeps every fd past 2 when it daemonizes). The message reopens that stderr with its own
+# offset: par.sh opens each shard's log with >>, so both writers append. A plain run.sh > file
+# truncates instead, and there the suite's next line can land on the message.
+FEED_ERR=/proc/$$/fd/2
 feed() {                      # <payload> <cmd> [args...]: <cmd> with <payload> on stdin, its status
     local feed_f
-    feed_f=$(mktemp) || { echo "feed: no file for the payload in ${TMPDIR:-/tmp}" >&"$FEED_ERR"
+    feed_f=$(mktemp) || { echo "feed: no file for the payload in ${TMPDIR:-/tmp}" >> "$FEED_ERR"
         return 1; }
     printf '%s' "$1" > "$feed_f" || { rm -f -- "$feed_f"
-        echo "feed: the payload could not be written to $feed_f" >&"$FEED_ERR"; return 1; }
+        echo "feed: the payload could not be written to $feed_f" >> "$FEED_ERR"; return 1; }
     shift
     # shellcheck disable=SC2094 # the group reads the file; the rm unlinks it, nothing writes it
     { rm -f -- "$feed_f"; "$@"; } < "$feed_f"
@@ -1394,7 +1397,22 @@ is "feed (#1861): and its command still reads the whole payload, leaving no file
 # shellcheck disable=SC2016 # sh expands it
 is "feed (#1861): a prefix assignment reaches the command" 1 \
    "$(TMPDIR="$FY/t" FYV=1 feed "" sh -c 'printf %s "${FYV:-}"')"
-rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s
+# A TMPDIR that is gone: feed fails and its command never runs. Its line goes to FEED_ERR, here
+# a file, though the call's own stderr goes to /dev/null.
+fy_e=$( FEED_ERR="$FY/err"; TMPDIR="$FY/gone" feed x touch "$FY/ran" 2>/dev/null; echo "$?" )
+is "feed (#1861): with TMPDIR gone it fails and its command does not run" "1|no" \
+   "$fy_e|$([ -e "$FY/ran" ] && echo ran || echo no)"
+is "feed (#1861): and says so on FEED_ERR when the call's stderr goes to /dev/null" \
+   "feed: no file for the payload in $FY/gone" "$(cat "$FY/err")"
+# The suite's stderr opened with >>, as par.sh opens a shard's log: a line, feed's message on the
+# /proc path, another line, and all three stay, in order.
+( exec 2>> "$FY/log"; FEED_ERR=/proc/$BASHPID/fd/2; echo one >&2
+  TMPDIR="$FY/gone" feed x true 2>/dev/null; echo two >&2 )
+is "feed (#1861): its message and the lines around it all stay in an appended log" \
+   "one|feed: no file for the payload in $FY/gone|two" "$(paste -sd'|' "$FY/log")"
+is "feed (#1861): par.sh appends to a shard's log" 1 \
+   "$(command grep -cF 'bash "$1" >> "$PAR_WORK/out/$id.log" 2>&1' "$DIR/tests/par.sh")"
+rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s fy_e
 
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions
