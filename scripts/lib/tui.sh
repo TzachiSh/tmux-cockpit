@@ -181,9 +181,9 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
 # the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
 # --abi) at the load and in install.sh --check's cockpit-tui row (#2666), and the doctor's
-# layout-save row (layout every, #2255) and hooks/accounts row (accounts dirs, #2062). pane_no_dir
-# words workdir's own bound, WORKDIR_BOUND, with no rebuild hint: a slow workdir is no sign of an
-# old board (#2640).
+# layout-save row (layout every, #2255). accounts_unread (lib/claudedir.sh) words accounts dirs'
+# silence as a drive's, and pane_no_dir words workdir's own bound, WORKDIR_BOUND, with no rebuild
+# hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
@@ -233,11 +233,11 @@ stale_fix() {
 # stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir,
 # review-gate --concede and tui_failed hand what they read in on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
-# counts only because its callers, agent-state's account arms, tm's accounts picker, install.sh
-# --check's hooks/accounts row and the load's lh_accounts (accounts dirs, #2062), give words a
-# current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set, and a
-# current board's usage line reads otherwise. So does layout's: its caller, install.sh's
-# layout-save row, gives layout every one value, which a current board never answers with usage. So does state's: its caller,
+# counts only because its callers, agent-state's account arms, tm's accounts picker and
+# accounts_unread (accounts dirs, #2062), give words a current board takes. So does
+# workdir's: its caller, agent-state's dir, gives workdir --set, and a current board's usage line
+# reads otherwise. So does layout's: its caller, install.sh's layout-save row, gives layout every
+# one value, which a current board never answers with usage. So does state's: its caller,
 # agent-state's request, gives state <verb> %N for a verb a current board takes, which it never
 # answers with usage, and the current board's usage line names each verb, so the two lines match
 # only an older board: one with recount and sweep alone, and one with running alone. A board below

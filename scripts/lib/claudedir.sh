@@ -32,7 +32,7 @@ resolve_link() {
 # never lists HOME itself. The call has TUI_BOUND seconds, through bound (lib/tui.sh and
 # lib/bound.sh, which install.sh and cockpit.tmux load first), as tui_check's --version,
 # hook_abi_ok's hook --abi and the doctor's layout every have (#2666): a list with no answer by
-# then ends with timeout's 124, which each caller words. It sets ca_names and ca_dirs, arrays
+# then ends with timeout's 124, which accounts_unread words. It sets ca_names and ca_dirs, arrays
 # in the list's order, each folder as the board printed it, resolved. The account whose
 # folder is claude_cfg, both resolved by resolve_link, is left out: that folder is read once. A
 # missing claude_cfg still resolves, by its parent, and matches no folder the board lists.
@@ -61,6 +61,24 @@ claude_accounts() {
         ca_dirs+=("$dir")
     done <<< "$out"
     return 0
+}
+
+# accounts_unread: after a claude_accounts that failed, 0 with REPLY the words when the list was
+# not given for a reason the board's own line would mislead about, the same for install.sh
+# --check's hooks/accounts row and the load's hint (#2062). A board that meets TUI_MIN but has no
+# accounts dirs answers with accounts' usage, which tui_stale reads as an older board's: REPLY is
+# stale_fix's line. A list with no answer within TUI_BOUND (bound's 124) is no sign of an old
+# board: the list reads HOME and each account folder, so a slow or stuck drive under them holds
+# it, and REPLY says so with no rebuild, as the load's layout pinned line names the saves folder
+# (#2666). 1 for any other failure, which the caller gives in the board's words.
+accounts_unread() {
+    if tui_stale "$ca_rc" /dev/stdin <<< "$ca_out"; then
+        stale_fix
+    elif [ "$ca_rc" = 124 ]; then
+        REPLY="no answer from them in $TUI_BOUND s: once their drive answers, install.sh --check reads them"
+    else
+        return 1
+    fi
 }
 
 # Claude Code is in use: claude_cfg_dir names a dir that is there. install.sh's --check rows and

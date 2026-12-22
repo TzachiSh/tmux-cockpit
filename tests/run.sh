@@ -10274,7 +10274,7 @@ lh_acct() {                   # <HOME name> <account> [settings.json to copy]: a
     [ $# -lt 3 ] || cp "$3" "$LHD/$1/.claude-$2/settings.json"
     printf '%s\t%s\n' "$2" "$LHD/$1/.claude-$2" >> "$LHD/$1/dirs"
 }
-lh_afix() { printf 'Run CLAUDE_CONFIG_DIR=%s %s/install.sh --hooks' "$LHD/$1/.claude-$2" "$LHP"; }
+lh_afix() { printf "Run CLAUDE_CONFIG_DIR='%s' %s/install.sh --hooks" "$LHD/$1/.claude-$2" "$LHP"; }
 lh_load() {                   # <HOME> [<board>]: one load of the plugin on a fresh server
     HOME=$1 COCKPIT_TUI_BIN=${2:-$LHD/ct} COCKPIT_NO_AUTOSTART=1 PATH=${LH_PATH:-$PATH} \
         CLAUDE_CONFIG_DIR=${LH_CFG:-} \
@@ -10446,7 +10446,16 @@ lh_acct a7 2 "$LHD/empty.json"
 : > "$LHD/a7/acc-slow"
 lh_load "$LHD/a7"
 is "a list with no answer within its bound is the hint that the account folders did not answer (#2062)" \
-   "tmux-cockpit: no answer from the account folders in 2 s: their cockpit hooks were not checked, the drive under it may be slow or stuck: run it again once it answers" \
+   "tmux-cockpit: account folders not read: no answer from them in 2 s: once their drive answers, install.sh --check reads them" \
+   "$(lh_hint)"
+# A home with an account folder and no ~/.claude, and no CLAUDE_CONFIG_DIR: the account folder is
+# read all the same, as install.sh --check reads it, and the hint names it. The config dir itself
+# says nothing.
+mkdir -p "$LHD/a8"
+lh_acct a8 work "$LHD/empty.json"
+lh_load "$LHD/a8"
+is "a load with account folders and no Claude dir names the folder that needs hooks (#2062)" \
+   "tmux-cockpit: $LHD/a8/.claude-work/settings.json has no cockpit hooks. $(lh_afix a8 work)" \
    "$(lh_hint)"
 lh_load "$LHD/a1" "$LHD/none/cockpit-tui"
 case $(lh_hint) in
@@ -41502,10 +41511,10 @@ chmod +x "$SLA/board-old"
 is "--check: a board too old for accounts dirs is a warn hooks/accounts row whose fix is make tui (#2062)" \
     "warn account folders not read cockpit-tui is older than the plugin: run make tui" \
     "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-old")"
-# #2062: the list has TUI_BOUND seconds, as the doctor's other board calls (#2666). A board that
-# answers it with nothing until after the bound is a warn hooks/accounts row in tui_silent's words,
-# and no account row, never an empty list read as no accounts. Its sleep ends on its own, so a
-# call with no bound still returns.
+# #2062: the list has TUI_BOUND seconds, as --version, hook --abi and layout every (#2666). A list
+# with nothing until after the bound is a warn hooks/accounts row in accounts_unread's words, which
+# name the account folders' drive and no rebuild, and no account row, never an empty list read as
+# no accounts. Its sleep ends on its own, so a call with no bound still returns.
 cat > "$SLA/board-slow" <<EOF
 #!/bin/sh
 [ "\$1 \$2" = "accounts dirs" ] && exec sleep 3
@@ -41515,7 +41524,7 @@ chmod +x "$SLA/board-slow"
 slaslow=$(slarun COCKPIT_TUI_BIN="$SLA/board-slow" |
     awk '$4 ~ /^hooks\// { s = $2 " " $4; for (i = 5; i <= NF; i++) s = s " " $i; print s }')
 is "--check: a board silent on accounts dirs past its bound is a warn hooks/accounts row and no account row (#2062)" \
-    "warn hooks/accounts account folders not read cockpit-tui at $SLA/board-slow did not answer accounts dirs within 2 s: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)" \
+    "warn hooks/accounts account folders not read no answer from them in 2 s: once their drive answers, install.sh --check reads them" \
     "$slaslow"
 # An empty list is one empty line to claude_accounts' loop: a home with no ~/.claude*, the hooks
 # row's folder named by CLAUDE_CONFIG_DIR. No row but the hooks row's own.

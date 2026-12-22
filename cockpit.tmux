@@ -648,8 +648,9 @@ fi
 # lh_hooks_said <prefix>: the hooks hint for the settings.json claude_hooks_read has just read, from
 # its ch_ globals, in REPLY: what is not wired, or else a line a release retired that is still
 # installed (#2112). Returns 1, REPLY empty, when it is wired with no retired line. <prefix> starts
-# the fix's command: empty for the config dir the server has, and CLAUDE_CONFIG_DIR=<folder> and a
-# space for an account's folder, so --hooks merges into that folder (#2062).
+# the fix's command: empty for the config dir the server has, and CLAUDE_CONFIG_DIR=<folder>, the
+# folder quoted by shq as install.sh --check's row quotes it, and a space for an account's folder,
+# so --hooks merges into that folder (#2062).
 lh_hooks_said() {             # <prefix>
     local fix="Run $1$DIR/install.sh --hooks"
     local old="tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $fix"
@@ -668,23 +669,14 @@ lh_hooks_said() {             # <prefix>
 # lh_accounts: the account folders' hooks hint (#2062), once the config dir's own gives none. Each
 # folder the board lists (cockpit-tui accounts dirs, through claude_accounts) other than that dir
 # is read as it is, in the list's order. The first that lacks a hook, holds a retired one or
-# cannot be read is named, and how many more do after it. A board that meets TUI_MIN but has no
-# accounts dirs answers with accounts' usage, which tui_stale reads as an older board's: the hint
-# is stale_fix's line, as install.sh --check's hooks/accounts row says it. A list with no answer
-# within TUI_BOUND is no sign of an old board: the list reads HOME and each account folder, so a
-# slow or stuck drive under them holds it, and the hint says so, never an empty list read as all
-# wired. Any other list the board cannot give is the hint, in the board's words. claude_cfg is
-# this function's own, so the dir the server has is left as it was.
+# cannot be read is named, and how many more do after it. A board too old for accounts dirs, or a
+# list with no answer within TUI_BOUND, is the hint in accounts_unread's words, as install.sh
+# --check's hooks/accounts row says it. Any other list the board cannot give is the hint, in the
+# board's words. claude_cfg is this function's own, so the dir the server has is left as it was.
 lh_accounts() {
     local claude_cfg=$claude_cfg k first='' n=0 more
     if ! claude_accounts "$COCKPIT_TUI_BIN"; then
-        if tui_stale "$ca_rc" /dev/stdin <<< "$ca_out"; then
-            stale_fix
-            lhint "tmux-cockpit: account folders not read: $REPLY"
-        elif [ "$ca_rc" = 124 ]; then
-            # STUB until #2705 merges: folder_silent "the account folders" "$TUI_BOUND", then
-            # lhint "tmux-cockpit: $REPLY: their cockpit hooks were not checked, $FOLDER_FIX".
-            tui_silent "accounts dirs"
+        if accounts_unread; then
             lhint "tmux-cockpit: account folders not read: $REPLY"
         else
             lhint "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
@@ -694,7 +686,7 @@ lh_accounts() {
     for k in "${!ca_dirs[@]}"; do
         claude_cfg=${ca_dirs[$k]}
         claude_hooks_read "$DIR"
-        lh_hooks_said "CLAUDE_CONFIG_DIR=$claude_cfg " || continue
+        lh_hooks_said "CLAUDE_CONFIG_DIR=$(shq "$claude_cfg") " || continue
         if [ -z "$first" ]; then first=$REPLY; else n=$((n + 1)); fi
     done
     [ -n "$first" ] || return 0
@@ -710,13 +702,16 @@ lh_accounts() {
 # Claude Code is in use: claude_here, with CLAUDE_CONFIG_DIR as this server has it, else
 # ~/.claude. claude_hooks_read reads its settings.json against examples/claude-hooks.json as
 # install.sh --check's hooks row does, and lh_hooks_said words the hint. When that dir gives none,
-# lh_accounts reads the account folders (#2062). A board that is missing, old or off the hook ABI
-# never gets here: its own hint above holds the slot. A claudedir.sh that did not load says so in
-# the same place.
+# lh_accounts reads the account folders (#2062). With no such dir, the account folders are read
+# all the same, as install.sh --check reads them, since a box can hold accounts alone: the dir
+# itself gives no hint, and with no jq neither does any folder. A board that is missing, old or
+# off the hook ABI never gets here: its own hint above holds the slot. A claudedir.sh that did not
+# load says so in the same place.
 if [ -n "$load_hint" ]; then :
 elif ! declare -F claude_hooks_read >/dev/null; then
     lhint "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git"
-elif ! claude_here; then :
+elif ! claude_here; then
+    if command -v jq >/dev/null 2>&1; then lh_accounts; fi
 elif ! command -v jq >/dev/null 2>&1; then
     lh_jq="tmux-cockpit: jq is missing, so cockpit cannot read Claude Code's hooks in $claude_cfg."
     lhint "$lh_jq Install jq, then run $DIR/install.sh --hooks"
