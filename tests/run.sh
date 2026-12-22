@@ -15569,6 +15569,7 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\n[ "$1" = --version ] && { 
     "$JQD" > "$JQD/low"
 chmod +x "$JQD/old" "$JQD/low"
 jq_run() {
+    "$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
     : > "$JQD/said"; : > "$JQD/argv"
     env PATH="$JQD/m:$PATH" TMUX="$SOCKDIR/$JJ,0,0" COCKPIT_TUI_BIN="$1" "$DIR/scripts/tmux-jump" "$JP1" jj-client \
         </dev/null >/dev/null 2>&1
@@ -15587,6 +15588,7 @@ is "#2718: an empty agent list moves nothing and is said on the client" \
    "rc=1|0|display-message -c jj-client -l cockpit: tmux-jump moved nothing: cockpit-tui panes id,state,review exited 1: cockpit-tui: panes: the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config" \
    "$(jq_run "$COCKPIT_TUI_BIN")"
 "$TMUX_REAL" -L "$JJ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+"$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
 unset -f jq_run; unset JQD jqv jqm
 "$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' $JP1 jj-client" Enter
 for i in $(seq 1 40); do
