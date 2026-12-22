@@ -15,7 +15,6 @@ use super::event::HookEvent;
 use super::plan::{Dir, Op};
 use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
-use crate::data::Fault;
 use crate::panestate::alone;
 use std::io::Write;
 use std::time::Instant;
@@ -225,9 +224,9 @@ pub fn sub(
     start: Instant,
     cut: bool,
     faulted: bool,
-    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), Fault>,
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), crate::data::Fault>,
     out: &mut dyn Write,
-) -> Result<(), Fault> {
+) -> Result<(), crate::data::Fault> {
     let at = super::now(super::clock())?;
     let (now, us) = (at.as_secs(), u64::try_from(at.as_micros()).unwrap_or(u64::MAX));
     let pane = env.tmux_pane();
@@ -337,7 +336,7 @@ pub fn sub(
         .and(healed)
         .and(printed)
         .and(said)
-        .map_err(Fault::from)
+        .map_err(crate::data::Fault::from)
 }
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
@@ -390,8 +389,8 @@ fn settings(
     plugins: &[&dyn Plugin],
     pane: Option<&str>,
     reads: &[&str],
-    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), Fault>,
-) -> Result<(Settings, u32), Fault> {
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), crate::data::Fault>,
+) -> Result<(Settings, u32), crate::data::Fault> {
     let options: Vec<String> = plugins.iter().map(|p| super::plugin::option(p.name())).collect();
     let mut names = vec![trace::OPTION];
     names.extend(options.iter().map(String::as_str));
@@ -519,7 +518,7 @@ mod tests {
 
     /// What the one read answers: a value for each option, an answer for each pane read, and the
     /// tmux calls it made.
-    type Said = Result<(Vec<String>, Vec<String>, u32), Fault>;
+    type Said = Result<(Vec<String>, Vec<String>, u32), crate::data::Fault>;
 
     /// The read of a call out of a tmux pane, which makes none.
     fn unread(_: &[&str], _: Option<&str>, _: &[&str]) -> Said {
