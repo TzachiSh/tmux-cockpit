@@ -269,10 +269,11 @@ fn with_the_agent_list_unread_the_save_is_refused() {
     };
     let stub = r.dir.join("tmux-stub");
     // the save's record takes: its outcome names the option too. The server's start, its
-    // restore decision and its kept count are read first, before the panes (#1691 task 6).
+    // restore decision and its kept count are read first, before the panes (#1691 task 6). The
+    // listing is one whole row, ended by \037 and the server's pid, so it is no cut (#2718).
     fake::stub_tmux(
         &stub,
-        "case \"$*\" in set-option*) ;; *list-panes*) echo row ;; *start_time*) printf '1\\0371\\037\\n' ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
+        "case \"$*\" in set-option*) ;; *list-panes*) printf '1\\037row\\0374242\\n' ;; *start_time*) printf '1\\0371\\037\\n' ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "save"])
@@ -1656,4 +1657,167 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
         a_s,
         "the window came back from its shell pane"
     );
+}
+
+/// awk's edit of a pane listing as tmux's format time limit cuts it: its first row stops after its
+/// second field, so its end, a `\037` and the server's pid, is gone.
+const CUT: &str = r#"NR == 1 { split($0, f, "\037"); printf "%s\037%s\037\n", f[1], f[2]; next } { print }"#;
+
+/// #2718: `layout` through a stand-in tmux that hands every call to the rig's server, but passes
+/// each of its first `edits` pane listings through the awk program `awk`. Its exit, stdout, stderr
+/// and how many listings it made.
+fn listed_layout(r: &Rig, edits: u32, awk: &str, args: &[&str], log: Option<&Path>) -> (Option<i32>, String, String, usize) {
+    let stub = r.dir.join("cut-tmux");
+    let d = r.dir.display();
+    let s = &r.sock;
+    fake::stub_tmux(
+        &stub,
+        &format!(
+            "case \"$1\" in\n\
+             list-panes) n=$(($(cat '{d}/n' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{d}/n'\n\
+             if [ \"$n\" -le {edits} ]; then\n\
+             tmux -L '{s}' \"$@\" | awk '{awk}'\n\
+             exit 0\n\
+             fi ;;\n\
+             esac\n\
+             exec tmux -L '{s}' \"$@\"\n"
+        ),
+    );
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+    c.arg("layout")
+        .args(args)
+        .env("COCKPIT_TMUX", &stub)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX");
+    match log {
+        Some(l) => c.env("COCKPIT_LOG", l),
+        None => c.env_remove("COCKPIT_LOG"),
+    };
+    let out = c.output().unwrap();
+    let n = std::fs::read_to_string(r.dir.join("n")).unwrap_or_default();
+    (
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr),
+        n.trim().parse().unwrap_or(0),
+    )
+}
+
+/// The panes of `save`'s first window.
+fn first_window_panes(save: &Path) -> usize {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(save).unwrap()).unwrap();
+    v["sessions"][0]["windows"][0]["panes"].as_array().map_or(0, Vec::len)
+}
+
+/// #2718: a save whose pane listing tmux's time limit cut lists again, and the save holds every
+/// pane. Before, the cut row was left out, and the save held one pane fewer.
+#[test]
+fn a_save_whose_pane_listing_was_cut_once_lists_again_and_saves_every_pane() {
+    let Some(r) = Rig::start("cutonce") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let (code, _, err, listings) = listed_layout(&r, 1, CUT, &["save"], None);
+    let saves = r.saves();
+    let panes = saves.first().map_or(0, |s| first_window_panes(s));
+    assert_eq!((code, listings, saves.len(), panes), (Some(0), 2, 1, 2), "{err}");
+}
+
+/// #2718: a save whose listing was cut at each of its three reads writes no save, says so, and
+/// records `cut:`, which the timer tries again a minute later.
+#[test]
+fn a_save_whose_pane_listing_was_cut_at_each_read_writes_none_and_records_a_cut() {
+    let Some(r) = Rig::start("cutthrice") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (code, _, err, listings) = listed_layout(&r, 3, CUT, &["save"], None);
+    let why = "tmux cut the pane listing three times; no save written";
+    let last = r.tmux(&["show-option", "-gqv", "@cockpit_layout_last"]);
+    assert_eq!(
+        (
+            code,
+            err,
+            listings,
+            r.saves().len(),
+            last.split_once('\t').map(|(_, kept)| kept.to_string())
+        ),
+        (
+            Some(1),
+            format!("cockpit-tui: layout: {why}\n"),
+            3,
+            0,
+            Some(format!("manual\tcut: {why}"))
+        )
+    );
+}
+
+/// #2718: an automatic save cut at each read prints nothing, as run-shell -b would show a client
+/// what it prints, writes one line in the log, and records `cut:`.
+#[test]
+fn an_automatic_save_cut_at_each_read_says_nothing_logs_one_line_and_records_a_cut() {
+    let Some(r) = Rig::start("cutauto") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    // decided, so the automatic save does not skip before it reads the panes
+    r.tmux(&["set-option", "-g", "@cockpit_restore_decided", "1"]);
+    let log = r.dir.join("tui.log");
+    let (code, out, err, _) = listed_layout(&r, 3, CUT, &["save", "--auto", "event"], Some(&log));
+    let why = "tmux cut the pane listing three times; no save written";
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let lines = logged
+        .lines()
+        .filter(|l| l.contains(&format!("layout save --auto event: {why}")))
+        .count();
+    let last = r.tmux(&["show-option", "-gqv", "@cockpit_layout_last"]);
+    assert_eq!(
+        (
+            code,
+            out,
+            err,
+            r.saves().len(),
+            last.split_once('\t').map(|(_, kept)| kept.to_string()),
+            lines
+        ),
+        (Some(0), String::new(), String::new(), 0, Some(format!("event\tcut: {why}")), 1),
+        "{logged}"
+    );
+}
+
+/// #2718: a plan whose live listing was cut at each of its three reads is refused, and says so.
+/// Before, the cut row was left out, and the plan said only that rows were.
+#[test]
+fn a_plan_whose_pane_listing_was_cut_at_each_read_is_refused_and_says_so() {
+    let Some(r) = Rig::start("cutplan") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let first = r.layout(&["save"]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let (code, _, err, listings) = listed_layout(&r, 3, CUT, &["plan", "latest"], None);
+    let why = "the live read: tmux cut the pane listing three times";
+    assert_eq!((code, err, listings), (Some(1), format!("cockpit-tui: layout: {why}\n"), 3));
+}
+
+/// #2718: a pane the listing's popup test marks as cockpit's own popup, its first field 0, is not
+/// saved. The test is a field of the row, not a `-f` filter, which tmux's time limit can cut and
+/// so drop a pane's row whole.
+#[test]
+fn a_pane_the_listing_marks_as_a_popup_is_not_saved() {
+    let Some(r) = Rig::start("popup") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let popup = r#"NR == 1 { sub("^1\037", "0\037") } { print }"#;
+    let (code, _, err, _) = listed_layout(&r, 9, popup, &["save"], None);
+    let saves = r.saves();
+    let panes = saves.first().map_or(0, |s| first_window_panes(s));
+    assert_eq!((code, saves.len(), panes), (Some(0), 1, 1), "{err}");
 }
