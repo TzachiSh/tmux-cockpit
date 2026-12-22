@@ -405,7 +405,7 @@ fn a_window_tmux_does_not_answer_may_still_open() {
     let w = r.p("w");
     assert_eq!(
         r.goto(&w, &Origin::default()),
-        Err("tmux did not answer new-window in 2 s; it may still do it".into())
+        Err("cockpit: tmux did not answer new-window in 2 s; it may still do it".into())
     );
     assert_eq!(r.writes().len(), 1, "tmux got the new-window");
 }

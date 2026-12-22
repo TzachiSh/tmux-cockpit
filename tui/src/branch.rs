@@ -392,7 +392,7 @@ pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
     args.extend(["-c", &at]);
     data::tmux_write_said(&args)
         .map(|_| String::new())
-        .map_err(|e| e.refused_as(|_| format!("cockpit: could not open a window in {path}")))
+        .map_err(|e| format!("cockpit: {}", e.refused_as(|_| format!("could not open a window in {path}"))))
 }
 
 /// Runs a chosen line: `goto <path>` through [`goto`], the rest through [`act`].

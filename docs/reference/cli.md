@@ -134,7 +134,7 @@ and the picker stays. goto checks its path the same way before it acts: a path t
 else `is gone`. A tree that can't be entered gets no new window, and the note is
 `<path> can't be entered`. A pane already in it is still selected. A new window tmux
 refuses is noted `cockpit: could not open a window in <path>`, and one tmux does not answer
-in 2 s `tmux did not answer new-window in 2 s; it may still do it`. A line the
+in 2 s `cockpit: tmux did not answer new-window in 2 s; it may still do it`. A line the
 binary prints on stdout is from one older than the plugin: the script acts on none, and
 refuses it with the stale-binary message.
 
