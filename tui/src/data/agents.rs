@@ -195,8 +195,29 @@ pub fn start_of(root: &Path, pid: &str) -> Option<String> {
     if !all_digits(pid) {
         return None;
     }
-    let s = std::fs::read_to_string(root.join(pid).join("stat")).ok()?;
-    stat_field(&s, 19).filter(|t| all_digits(t)).map(String::from)
+    read_start(root, pid).ok()?
+}
+
+/// The one read of `<root>/<pid>/stat` for its start time, field 22: the read's error, or None
+/// for a stat whose field 22 is not digits.
+fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
+    let s = std::fs::read_to_string(root.join(pid).join("stat"))?;
+    Ok(stat_field(&s, 19).filter(|t| all_digits(t)).map(String::from))
+}
+
+/// #2711: the process `mark` names, `pid:start` as [`proc_mark`] writes it, is gone: its stat
+/// under `root` is not there (NotFound, or ESRCH from a process that exits during the read), or
+/// it reads another start time, as for a pid the kernel handed on. Any other read error, as from
+/// a proc mounted with hidepid or out of file descriptors, a stat with no start time, and a mark
+/// that is not `pid:start` say nothing of it: false.
+pub fn mark_gone(root: &Path, mark: &str) -> bool {
+    let Some((pid, start)) = split_key(mark) else {
+        return false;
+    };
+    match read_start(root, pid) {
+        Ok(read) => read.is_some_and(|s| s != start),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH),
+    }
 }
 
 /// #2290: process `pid` under `root` as `@cockpit_claude_pid` and the account mod's loaded mark

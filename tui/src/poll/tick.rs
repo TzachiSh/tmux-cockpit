@@ -7,7 +7,7 @@ use super::{
 };
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
-use crate::data::agents::claude_agents;
+use crate::data::agents::{claude_agents, proc_root};
 use crate::data::{NOT_POPUP, Parsed, READ_END, Reread, TmuxError, cmd_base, reread, tmux, tmux_set, unended, version_shaped};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
@@ -24,9 +24,9 @@ const US: &str = "\x1f";
 
 /// list-panes' fields for the scan, tab-separated, the title last as it may hold anything: the
 /// pane, its command, whether @cockpit_agents_glob names it, its view mark, its foreground mark,
-/// its job's id, name, state and session, @panestate, the poller slot `slot` and the pane's dir.
-/// The title ends in [`READ_END`], so a row tmux's format time limit cut is told from a whole one
-/// (#2700): tmux keeps no tab or newline in a title (`clean_name` in tmux.c).
+/// its job's id, name, state and session, @panestate, the poller slot `slot`, the pane's dir and
+/// its claude's mark, `@cockpit_claude_pid`. The title ends in [`READ_END`], so a row tmux's
+/// format time limit cut is told from a whole one (#2700): tmux keeps no tab or newline in a title (`clean_name` in tmux.c).
 fn pane_fmt(slot: &str) -> String {
     let glob = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
     let owner = format!("#{{{slot}}}");
@@ -43,6 +43,7 @@ fn pane_fmt(slot: &str) -> String {
         "#{@panestate}",
         &owner,
         "#{@cockpit_cfg}",
+        "#{@cockpit_claude_pid}",
         &format!("#{{pane_title}}{READ_END}"),
     ]
     .join("\t")
@@ -236,7 +237,8 @@ impl Tick {
     /// read, or that it listed none. A row whose end is not its [`READ_END`] was cut, and the whole
     /// listing is read again ([`reread`], #2700). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude.
+    /// pane that runs no claude. A state whose claude is gone with no SessionEnd goes as the
+    /// sweep's does ([`panestate::gone`], #2711).
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = reread(&["list-panes", "-a", "-f", NOT_POPUP, "-F", &self.fmt], |out| {
             out.lines()
@@ -249,9 +251,10 @@ impl Tick {
         })?;
         let mut s = Scan::default();
         let mut seen = false;
+        let root = proc_root();
         for l in &rows {
-            let f: Vec<&str> = l.splitn(13, '\t').collect();
-            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, title] = f[..] else {
+            let f: Vec<&str> = l.splitn(14, '\t').collect();
+            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, mark, title] = f[..] else {
                 continue;
             };
             if id.is_empty() {
@@ -282,6 +285,12 @@ impl Tick {
             if !r.fg.is_empty() && !glob {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_fg"]);
                 r.fg.clear();
+            }
+            if !r.pstate.is_empty()
+                && let Some(c) = panestate::gone(&root, id, mark)
+            {
+                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                r.pstate.clear();
             }
             if r.marked {
                 s.live.push(r.id.clone());
@@ -602,9 +611,10 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_reads_thirteen_fields_the_title_last() {
+    fn the_scan_reads_fourteen_fields_the_title_last() {
         let f = pane_fmt("@cockpit_poll_pid_7");
-        assert_eq!(f.split('\t').count(), 13);
+        assert_eq!(f.split('\t').count(), 14);
+        assert_eq!(f.split('\t').nth(12), Some("#{@cockpit_claude_pid}"));
         assert_eq!(f.split('\t').nth(10), Some("#{@cockpit_poll_pid_7}"));
         assert!(f.ends_with(&format!("\t#{{pane_title}}{READ_END}")));
     }

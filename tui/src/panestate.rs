@@ -18,7 +18,7 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::agents::{all_digits, proc_mark, proc_root};
+use crate::data::agents::{all_digits, mark_gone, proc_root};
 use crate::data::{Launch, NOT_POPUP, TmuxError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::path::Path;
@@ -1037,18 +1037,14 @@ fn window_format(seq: Option<&str>) -> String {
 
 /// #2711: the call that ends the state of `pane`, whose `@cockpit_claude_pid` is `mark`, when that
 /// claude is gone with no SessionEnd, as after a crash or a SessionEnd hook that was killed: the
-/// mark, `pid:start` as SessionStart writes it, is no longer what [`proc_mark`] reads under `root`
-/// for its pid. A pid the kernel handed to another process has another start time, so that claude
-/// is gone too. The call is off's ([`Req::Gone`]) with the sums, and its guard tests the mark again
-/// in the server, so a new claude's SessionStart, which wrote its own mark meanwhile, keeps its
-/// state. None for a live mark, and for a mark that is not two runs of digits: nothing says which
-/// claude it names.
+/// mark, `pid:start` as SessionStart writes it, names no process under `root`, or one with another
+/// start time, as a pid the kernel handed on ([`mark_gone`]). The call is off's ([`Req::Gone`])
+/// with the sums, and its guard tests the mark again in the server, so a new claude's
+/// SessionStart, which wrote its own mark meanwhile, keeps its state. None for a live mark, for a
+/// stat that cannot be read for another reason, and for a mark that is not two runs of digits:
+/// nothing says that claude is gone.
 pub fn gone(root: &Path, pane: &str, mark: &str) -> Option<Vec<String>> {
-    let (pid, start) = mark.split_once(':')?;
-    if !all_digits(pid) || !all_digits(start) || proc_mark(root, pid).as_deref() == Some(mark) {
-        return None;
-    }
-    Some(call_with(pane, &Req::Gone(mark.into()), None, ""))
+    mark_gone(root, mark).then(|| call_with(pane, &Req::Gone(mark.into()), None, ""))
 }
 
 /// What a sweep did.
@@ -1737,7 +1733,8 @@ mod tests {
 
     /// #2711: a mark whose pid names no process, or a process with another start time (the pid
     /// handed on), is gone: off's body and the tail, under a test that the pane holds a state and
-    /// the mark is unchanged. A live mark, an empty one and one that is not `pid:start` keep it.
+    /// the mark is unchanged. A live mark, an unreadable stat, an empty mark and one that is not
+    /// `pid:start` keep it.
     #[test]
     fn a_dead_or_reused_mark_is_gone_and_a_live_one_is_not() {
         let root = std::env::temp_dir().join(format!("cockpit-gone-{}", std::process::id()));
@@ -1751,7 +1748,9 @@ mod tests {
             "another start"
         );
         assert!(gone(&root, "%3", "43:777").is_some(), "no such pid");
-        for m in ["42:777", "", "42", "x:777", "42:"] {
+        // A stat that cannot be read for another reason than a gone pid (here EISDIR) keeps it.
+        std::fs::create_dir_all(root.join("44/stat")).unwrap();
+        for m in ["42:777", "", "42", "x:777", "42:", "44:9"] {
             assert_eq!(gone(&root, "%3", m), None, "{m:?}");
         }
         std::fs::remove_dir_all(&root).unwrap();
