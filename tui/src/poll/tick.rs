@@ -252,7 +252,8 @@ impl Tick {
                         .ok_or_else(|| Parsed::Cut("tmux cut the poller's pane listing".into()))
                 })
                 .collect::<Result<Vec<String>, Parsed>>()
-        })?;
+        })?
+        .0;
         let mut s = Scan::default();
         let mut seen = false;
         let root = proc_root();
