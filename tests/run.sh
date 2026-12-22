@@ -10229,8 +10229,10 @@ echo "== a load names the Claude Code hooks cockpit lacks, after every other hin
 # last of the load's hints: a binary hint or the restore offer holds the one slot (#1740). With no
 # Claude dir there is no hint. When that dir gives none, the account folders the board lists are
 # read the same way (#2062): the stub board's accounts dirs prints $HOME/dirs, and fails with
-# $HOME/acc-fail on its stderr while that file is there. Each row loads the plugin once, on a fresh server whose HOME is a
-# folder of its own.
+# $HOME/acc-fail on its stderr while that file is there. With $HOME/acc-old it answers as a board
+# older than accounts dirs, with accounts' usage and exit 2, and with $HOME/acc-slow it sleeps past
+# the list's bound. Each row loads the plugin once, on a fresh server whose HOME is a folder of its
+# own.
 if need_tmux "the hooks load hint"; then :
 elif ! ( . "$DIR/scripts/lib/vnum.sh"
          v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
@@ -10249,6 +10251,8 @@ LH="cockpit-lh-$$"; SOCKS="$SOCKS $LH"; LHD=$(mktmpd); LHP=$(cd -P "$DIR" && pwd
         '2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)' ;;
   accounts)
     [ "$2" = dirs ] || exit 9
+    [ ! -e "$HOME/acc-old" ] || { echo 'cockpit-tui: accounts: usage: cockpit-tui accounts list | start NAME' >&2; exit 2; }
+    [ ! -e "$HOME/acc-slow" ] || exec sleep 3
     [ ! -e "$HOME/acc-fail" ] || { cat "$HOME/acc-fail" >&2; exit 3; }
     [ ! -e "$HOME/dirs" ] || cat "$HOME/dirs" ;;
 esac
@@ -10426,6 +10430,24 @@ is "a list of accounts the board cannot give is the hint, in its words or with i
    "tmux-cockpit: cockpit-tui: accounts: no account: HOME is not an absolute path, so the account folders' hooks were not read. $lh_chk;tmux-cockpit: cockpit-tui accounts dirs exited 3, so the account folders' hooks were not read. $lh_chk" \
    "$lh_a5;$(lh_hint)"
 rm "$LHD/a5/acc-fail"
+# A board that meets TUI_MIN but has no accounts dirs, as 0.8.4, answers with accounts' usage: the
+# hint is stale_fix's make tui, as --check's hooks/accounts row says, and not the usage line.
+lh_home a6 "$DIR/examples/claude-hooks.json"
+lh_acct a6 2 "$LHD/empty.json"
+: > "$LHD/a6/acc-old"
+lh_load "$LHD/a6"
+is "a board too old for accounts dirs is the hint with make tui, not its usage line (#2062)" \
+   "tmux-cockpit: account folders not read: cockpit-tui is older than the plugin: run make tui" \
+   "$(lh_hint)"
+# A list with no answer within TUI_BOUND is the hint that names the account folders' drive, never
+# an empty list read as all wired and never a rebuild.
+lh_home a7 "$DIR/examples/claude-hooks.json"
+lh_acct a7 2 "$LHD/empty.json"
+: > "$LHD/a7/acc-slow"
+lh_load "$LHD/a7"
+is "a list with no answer within its bound is the hint that the account folders did not answer (#2062)" \
+   "tmux-cockpit: account folders not read: no answer from them in 2 s: once their drive answers, install.sh --check reads them" \
+   "$(lh_hint)"
 lh_load "$LHD/a1" "$LHD/none/cockpit-tui"
 case $(lh_hint) in
     "tmux-cockpit: no cockpit-tui runs at $LHD/none/cockpit-tui: "*)
@@ -41480,10 +41502,10 @@ chmod +x "$SLA/board-old"
 is "--check: a board too old for accounts dirs is a warn hooks/accounts row whose fix is make tui (#2062)" \
     "warn account folders not read cockpit-tui is older than the plugin: run make tui" \
     "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-old")"
-# #2062: the list has TUI_BOUND seconds, as the doctor's other board calls (#2666). A board that
-# answers it with nothing until after the bound is a warn hooks/accounts row in tui_silent's words,
-# and no account row, never an empty list read as no accounts. Its sleep ends on its own, so a
-# call with no bound still returns.
+# #2062: the list has TUI_BOUND seconds, as --version, hook --abi and layout every (#2666). A list
+# with nothing until after the bound is a warn hooks/accounts row in accounts_unread's words, which
+# name the account folders' drive and no rebuild, and no account row, never an empty list read as
+# no accounts. Its sleep ends on its own, so a call with no bound still returns.
 cat > "$SLA/board-slow" <<EOF
 #!/bin/sh
 [ "\$1 \$2" = "accounts dirs" ] && exec sleep 3
@@ -41493,7 +41515,7 @@ chmod +x "$SLA/board-slow"
 slaslow=$(slarun COCKPIT_TUI_BIN="$SLA/board-slow" |
     awk '$4 ~ /^hooks\// { s = $2 " " $4; for (i = 5; i <= NF; i++) s = s " " $i; print s }')
 is "--check: a board silent on accounts dirs past its bound is a warn hooks/accounts row and no account row (#2062)" \
-    "warn hooks/accounts account folders not read cockpit-tui at $SLA/board-slow did not answer accounts dirs within 2 s: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)" \
+    "warn hooks/accounts account folders not read no answer from them in 2 s: once their drive answers, install.sh --check reads them" \
     "$slaslow"
 # An empty list is one empty line to claude_accounts' loop: a home with no ~/.claude*, the hooks
 # row's folder named by CLAUDE_CONFIG_DIR. No row but the hooks row's own.

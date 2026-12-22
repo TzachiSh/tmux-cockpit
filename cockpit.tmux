@@ -668,14 +668,18 @@ lh_hooks_said() {             # <prefix>
 # lh_accounts: the account folders' hooks hint (#2062), once the config dir's own gives none. Each
 # folder the board lists (cockpit-tui accounts dirs, through claude_accounts) other than that dir
 # is read as it is, in the list's order. The first that lacks a hook, holds a retired one or
-# cannot be read is named, and how many more do after it. A list the board cannot give is the
-# hint, in the board's words, as install.sh --check's hooks/accounts row says it. The list is not
-# bounded, as layout pinned above is not. claude_cfg is this function's own, so the dir the server
-# has is left as it was.
+# cannot be read is named, and how many more do after it. A board too old for accounts dirs, or a
+# list with no answer within TUI_BOUND, is the hint in accounts_unread's words, as install.sh
+# --check's hooks/accounts row says it. Any other list the board cannot give is the hint, in the
+# board's words. claude_cfg is this function's own, so the dir the server has is left as it was.
 lh_accounts() {
     local claude_cfg=$claude_cfg k first='' n=0 more
     if ! claude_accounts "$COCKPIT_TUI_BIN"; then
-        lhint "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
+        if accounts_unread; then
+            lhint "tmux-cockpit: account folders not read: $REPLY"
+        else
+            lhint "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
+        fi
         return
     fi
     for k in "${!ca_dirs[@]}"; do

@@ -354,13 +354,18 @@ lists them (`cockpit-tui accounts dirs`), in its order, leaving out that config
 dir. The hint names the first folder whose hooks are missing, retired or
 unreadable, and its fix runs `install.sh --hooks` with `CLAUDE_CONFIG_DIR` set
 to that folder. When more folders need it, the hint ends with how many, and
-`install.sh --check` names them. A list the board cannot give is the hint, in
-the board's words. The load waits for that list as it waits for
-`layout pinned`, with no time limit. `install.sh --check` reads the same
-folders. After its `hooks` row it gives a `hooks/<name>` row for each, read
-the same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix.
-With a board `--check` cannot use, one `hooks/accounts` row skips and says why,
-and a list the board cannot give is a `hooks/accounts` fail row in the board's
+`install.sh --check` names them. `install.sh --check` reads the same folders,
+and reads them when that config dir is not there too. After its `hooks` row it
+gives a `hooks/<name>` row for each, read the same way, with
+`CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix, the folder quoted.
+With a board `--check` cannot use, one `hooks/accounts` row skips and says why.
+The list has `TUI_BOUND`, as the board's `--version` and `hook --abi` and the
+doctor's `layout every` have. The load and `--check` say the same in two cases.
+A board too old to list the accounts is a hint, or a `hooks/accounts` warn row,
+whose fix is `make tui`. A list with no answer within the bound says no answer
+came from the account folders, as a slow or stuck drive under them holds it,
+and that `install.sh --check` reads them once it answers. Any other list the
+board cannot give is the hint, or a `hooks/accounts` fail row, in the board's
 words. Add account runs `install.sh --hooks` for a folder it makes. For one you
 logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
