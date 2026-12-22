@@ -153,8 +153,9 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 // (`cockpit-tui state sweep`), and the hook's dispatcher after a relayed agent notification
 // ([`ensure_one`], #2112). It stays for the life of the server: nothing a background
 // job does may touch tmux (#174), so no hook could start it when a job appears. A tick whose
-// list-panes gets no answer in `TMUX_WAIT` (data.rs) keeps it, and one where tmux answers with no
-// pane ends it (E_PANES), as the server is going (#2372). It ticks every
+// list-panes gets no answer in `TMUX_WAIT` (data.rs), or comes back cut at all three reads
+// (#2700), keeps it, and one where tmux answers with no pane ends it (E_PANES), as the server is
+// going (#2372). It ticks every
 // @cockpit_bg_poll seconds ("off" ends it), and 250 ms after a poke on its wake FIFO, which
 // tmux's hooks send (push::poke). Each tick ([`tick`]) reads and writes the panes and keeps what
 // the next tick needs. The slot, the messages of its start and end and the timed layout save are
@@ -374,7 +375,9 @@ fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
 /// trigger and an outcome split by tabs) is no save: the doctor warns about it, and it stays until
 /// a save by hand or an event writes a good one. Leading zeros are no octal, and a time of 19
 /// digits or more is in the future, so never due: `layout last` refuses one past 2^64 - 1 and
-/// reads the rest as in the future too (#1875).
+/// reads the rest as in the future too (#1875). A save tmux's cut pane listing refused, its record
+/// [`crate::layout::CUT`], is due again [`crate::layout::CUT_RETRY`] seconds after it, not a
+/// whole interval (#2718).
 fn due(now: &str, ival: &str, rec: &str) -> bool {
     let (Ok(Some(secs)), true) = (crate::layout::every(ival), all_digits(now)) else {
         return false;
@@ -383,14 +386,19 @@ fn due(now: &str, ival: &str, rec: &str) -> bool {
         return true;
     }
     let mut f = rec.split('\t');
-    let (Some(t), Some(_), Some(_)) = (f.next(), f.next(), f.next()) else {
+    let (Some(t), Some(_), Some(outcome)) = (f.next(), f.next(), f.next()) else {
         return false;
+    };
+    let wait = if outcome.starts_with(crate::layout::CUT) {
+        crate::layout::CUT_RETRY
+    } else {
+        secs
     };
     if !all_digits(t) {
         return false;
     }
     match (now.parse::<i128>(), t.parse::<i128>()) {
-        (Ok(now), Ok(t)) => now - t >= i128::from(secs),
+        (Ok(now), Ok(t)) => now - t >= i128::from(wait),
         _ => false,
     }
 }
@@ -1153,6 +1161,24 @@ mod tests {
         let stopped = pause(None, Duration::from_secs(5));
         STOP.store(0, Ordering::SeqCst);
         assert_eq!(stopped, Woke::Signal);
+    }
+
+    /// #2718: a save refused on a cut pane listing records `cut:`, and the timer tries again a
+    /// minute after it, not a whole interval later. A `failed:` record still waits the interval,
+    /// and with the timer off nothing is due.
+    #[test]
+    fn a_save_refused_on_a_cut_listing_is_tried_again_a_minute_later() {
+        let r = |ival: &str, rec: &str| read_interval(&format!("1060\x1f5\x1f{ival}\x1f{rec}\x1f\n"), true).1;
+        assert_eq!(
+            (
+                r("", "1000\ttimer\tcut: x"),
+                r("", "1001\ttimer\tcut: x"),
+                r("", "1000\tevent\tcut: x"),
+                r("", "1000\ttimer\tfailed: x"),
+                r("off", "1000\ttimer\tcut: x")
+            ),
+            (true, false, true, false, false)
+        );
     }
 
     #[test]

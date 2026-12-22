@@ -173,6 +173,20 @@ are:
 - `panes_named` in `tui/src/data.rs` reads with `-q`, so a cut name reads as empty for that
   one call.
 
+**A busy or paused tmux server cuts the pane listing.**
+A cut in a `list-panes` row leaves it without its end, `\037` and the server's pid. The layout
+save, its plan and the poller read every pane with one listing (`pane_listing` in
+`tui/src/data.rs`) and read a cut listing again up to three times (#2700, #2718). The save and the
+poller act only on a listing whole in every row. A plan's check of which pane runs a session
+(`resume::panes` in `tui/src/resume.rs`) reads its own listing with no such check yet (#2718). A
+save cut at each read writes no save. It records `cut: tmux cut the pane listing three times; no
+save written`, the timer tries it again a minute later, and the doctor's `layout-save` row warns.
+A plan or a restore is refused with `the live read: tmux cut the pane listing three times`.
+Cockpit's popups are told apart by a field of the row, not by a `-f` filter: tmux expands a filter
+apart from the row, and a cut filter drops the pane's row whole. A newline in a field would split
+its row, which reads as cut, so each field that can hold one, a pane option, turns it into a
+space.
+
 ## Full screen
 
 **A window shows the wrong border during or after full screen.**

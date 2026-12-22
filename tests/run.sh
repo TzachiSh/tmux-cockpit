@@ -8279,6 +8279,14 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded failure is a warn layout-save row, with the line and how to see why" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: tmux has no pane to save +tm --save shows why$')"
+    # #2718: a save tmux's time limit cut at each pane listing warns, and says the timer tries
+    # again: no "tm --save shows why", as the line says why.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last \
+        $'1700000000\ttimer\tcut: tmux cut the pane listing three times; no save written'
+    dcout=$(dc "$DCP")
+    is "a recorded cut is a warn layout-save row, saying the timer tries again within a minute" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(timer\): cut: tmux cut the pane listing three times; no save written +tmux was too slow to list the panes; the timer tries again within a minute$')"
     # A reason keeps a newline escaped, so it is one line (#1849). tmux and the row print its
     # backslash as it is.
     "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last \
@@ -40026,6 +40034,47 @@ unset -f pc_once; unset pcb pc1 pcre pcj pcm pcg PCN pcr
 fi
 pct kill-server
 unset -f pct
+fi
+
+echo "== cockpit-tui poll (#2718): a pane option with a newline leaves the poller's listing whole =="
+# tmux keeps a pane option's value as it was set, a newline too: no set-option cleans one (3.8
+# and master), so the poller's listing turns one into a space in each option whose writer may
+# leave one. A row split in two at it would read as cut at each read, and every tick would end
+# before its writes while the pane lives. Two panes that run no agent: the good one with a view
+# mark, which the tick takes off, and the odd one with a newline in one option at a time. One
+# poll --once each, with the timed layout save off.
+if need_tmux "poll odd option"; then :; else
+PO="cockpit-podd-$$"; SOCKS="$SOCKS $PO"; POD=$(mktmpd); mkdir -p "$POD/bin" "$POD/w" "$POD/h"
+pot() { "$TMUX_REAL" -L "$PO" "$@" 2>/dev/null; }
+pot -f /dev/null new-session -d -s t -x 80 -y 24 -c "$POD/w" 'exec sleep 300'
+POG=$(pot display -p -t t: '#{pane_id}')
+POO=$(pot split-window -d -P -F '#{pane_id}' -t t: -c "$POD/w" 'exec sleep 300')
+pot set -g @cockpit_layout_interval off
+cat > "$POD/bin/tmux" <<POSHIM
+#!/bin/sh
+case " \$* " in
+    *" list-panes "*"@cockpit_poll_pid"*) echo x >> "$POD/lp" ;;
+esac
+exec "$TMUX_REAL" -L "$PO" "\$@"
+POSHIM
+chmod +x "$POD/bin/tmux"
+po_once() {                   # <option>: "<listings>|<@cockpit_poll_err>|<good pane's view mark>"
+    rm -f "$POD/lp"; pot set -gu @cockpit_poll_err
+    pot set -p -t "$POG" @cockpit_agentview 1
+    pot set -p -t "$POO" "$1" "$(printf 'a\nb')"
+    env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PO,0,0" \
+        HOME="$POD/h" XDG_STATE_HOME="$POD/state" PATH="$POD/bin:$PATH" \
+        timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>"$POD/err"
+    pot set -pu -t "$POO" "$1"
+    printf '%s|%s|%s' "$(grep -c . "$POD/lp" 2>/dev/null)" "$(pot show -gqv @cockpit_poll_err)" \
+        "$(pot show -pqv -t "$POG" @cockpit_agentview)"
+}
+for poo in @cockpit_job_session @cockpit_job_name @cockpit_cfg; do
+    is "#2718: a pane whose $poo holds a newline leaves the poller's listing whole, and the good pane's view mark goes" \
+       "1||" "$(po_once "$poo")"
+done
+pot kill-server
+unset -f pot po_once; unset POG POO poo
 fi
 
 echo "== tmux-open-path (#366, #1872): plain_name drops each control, bidi and separator character, keeps the rest =="
