@@ -5,6 +5,7 @@
 mod fake;
 
 use cockpit_tui::data::Field;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -29,7 +30,19 @@ fn run(tag: &str, args: &[&str], rows: &str, cuts: u32) -> (Option<i32>, String,
     );
     // no agent in a pane's process tree: no proc under the root, and a ps that lists none
     fake::write_exec(&t.join("bin/ps"), "#!/bin/sh\n");
-    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+    // no controlling terminal, so a picker that goes on to draw finds no /dev/tty and exits
+    // rather than take the terminal the tests run in
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        c.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    };
+    let out = c
         .args(args)
         .env("PATH", format!("{s}/bin:{}", std::env::var("PATH").unwrap_or_default()))
         .env("COCKPIT_TMUX", format!("{s}/bin/cut-tmux"))
