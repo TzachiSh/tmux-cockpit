@@ -31944,8 +31944,10 @@ done
 # poller: it keeps its slot and lists again at its next tick. Its stall is said, as E_LATE, only
 # when the last good scan was serious, here the marked agent view. This tmux marks each tick's
 # list-panes in lp, and takes the first line of plan off for each: a "slow" one is marked in slow
-# and held past the wait. The poller runs on AVE3's PATH, which has no head or sed, so this tmux
-# uses only sh builtins and sleep. Each poller ticks every second.
+# and held past the wait. While saylate exists, it holds each display-message -l 1 s before tmux
+# runs it, so a message lands well after the option written before it (#2385). The poller runs on
+# AVE3's PATH, which has no head or sed, so this tmux uses only sh builtins and sleep. Each poller
+# ticks every second.
 AVSL=$(mktmpd)
 printf '#!/bin/sh
 case " $* " in *" list-panes -a "*)
@@ -31954,10 +31956,11 @@ case " $* " in *" list-panes -a "*)
 "; done; } < %s
     [ -z "$w" ] || printf "%%s" "$rest" > %s
     [ "$w" != slow ] || { echo x >> %s; exec sleep 10; } ;;
+*" display-message -l "*) [ ! -e %s ] || sleep 1 ;;
 esac
 exec %s "$@"
 ' "$(tq "$AVSL/lp")" "$(tq "$AVSL/plan")" "$(tq "$AVSL/plan")" "$(tq "$AVSL/slow")" \
-    "$(tq "$TMUX_REAL")" > "$AVSL/tmux"
+    "$(tq "$AVSL/saylate")" "$(tq "$TMUX_REAL")" > "$AVSL/tmux"
 chmod +x "$AVSL/tmux"
 AVL="tmux was slow to answer the poller"
 av_late() {                   # av_late [plan line...]: a poller on that tmux; sets AVCP AVCPS
@@ -31988,13 +31991,18 @@ is "#2372: a tick whose list-panes runs past TMUX_WAIT keeps the poller and its 
    "yes|own|live" "$AVUC"
 is "#2372: ...and with no good scan yet, so no pane seen waiting, it writes and says nothing" \
    "|0" "$AVH"
+# err writes the option, then says the message in a second tmux call: the count is waited for
+# (#2385), and read again once the good tick has taken the option back, to prove once.
 AVS0=$(av_said "$AVL")
+: > "$AVSL/saylate"
 av_late
 av_wait '[ "$(wc -l < "$AVHF/claude.log")" -ge 1 ]'
 echo slow > "$AVSL/plan"
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVL" ]' && AVR=yes || AVR=no
-AVR="$AVR|$(($(av_said "$AVL") - AVS0))"
-av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ]' && AVR="$AVR|yes" || AVR="$AVR|no"
+av_wait '[ $(($(av_said "$AVL") - AVS0)) -ge 1 ]'
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ]' && AVRB=yes || AVRB=no
+AVR="$AVR|$(($(av_said "$AVL") - AVS0))|$AVRB"
+rm -f "$AVSL/saylate"
 is "#2372: ...after a scan with a marked pane, it says E_LATE once and the next good tick takes it back" \
    "yes|1|yes" "$AVR"
 # #2372: TERM lands while the second stall is held; the tick ends whole, writes E_LATE again, and
@@ -32111,7 +32119,7 @@ unset -f av_ival
 unset AVIV AVI
 av_tm set-option -gu @cockpit_bg_poll
 unset -f av_late av_lives av_lend av_marks
-unset AVSL AVL AVS0 AVH AVRC
+unset AVSL AVL AVS0 AVH AVRC AVRB
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
 unset -f av_nopoll
 unset AVHF AVEH AVEP avnt AVR AVUC
