@@ -2935,8 +2935,8 @@ mod tests {
     /// #1796: the folder `r` and the report of a restore of the pane `pane` makes of `r`, alone in
     /// window `s:0`, which closes before it runs (tmux answers `%1` with no pane), while its folder
     /// `b` is removed as tmux makes it: after the plan's check, as a folder can go at any time.
-    /// With `home`, the folder removed is `r` itself, HOME and the saves' folder too (#2689).
-    fn closed_as_b_goes(name: &str, home: bool, pane: impl FnOnce(&str) -> Value) -> (String, String) {
+    /// With `home_goes`, the folder removed is `r` itself, HOME and the saves' folder too (#2689).
+    fn closed_as_b_goes(name: &str, home_goes: bool, pane: impl FnOnce(&str) -> Value) -> (String, String) {
         let (t, w, r) = rig(name, &[ID]);
         put(&w, one_window(vec![pane(&r)]));
         let (at, inside) = std::sync::mpsc::channel();
@@ -2951,7 +2951,7 @@ mod tests {
             restore(&w, "latest").map(|(report, _)| report)
         });
         inside.recv_timeout(Duration::from_secs(10)).expect("the restore made no step");
-        std::fs::remove_dir_all(if home { r.clone() } else { format!("{r}/b") }).unwrap();
+        std::fs::remove_dir_all(if home_goes { r.clone() } else { format!("{r}/b") }).unwrap();
         let_go.send(()).unwrap();
         let report = run.join().unwrap().unwrap();
         (r, report)
