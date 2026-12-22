@@ -534,9 +534,10 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// to log in to it ([`passed_words`]). With none left the switch moves nothing and says so. A
 /// check that gives no answer refuses the switch with why, and no other account is tried. `asked`
 /// holds the answers of this run, and `checking` is told each account before it is asked. Right
-/// before the write the pane is read once more ([`unchanged`](crate::data::unchanged)): its turn is
-/// still over, its claude and its account are the ones this read saw, and so is each of `extra`,
-/// what the caller saw. Else nothing is written, and the error says what changed.
+/// before the write the pane is read once more ([`unchanged`](crate::data::unchanged)): its claude
+/// is the one this read saw, its turn is still over and its account the same, in that order, and
+/// so is each of `extra`, what the caller saw. Else nothing is written, and the error says the
+/// first that changed.
 fn accounts_switch(
     pane: &str,
     note: &dyn Fn(&str),
@@ -576,10 +577,12 @@ fn accounts_switch(
     let on = on
         .filter(|n| n != accounts::UNSEEN)
         .ok_or_else(|| format!("the board names no account for {pane}, so the switch cannot tell which one it leaves"))?;
-    // #2696: what this read saw, for the look again right before the write, and what the caller saw
+    // #2696: what this read saw, for the look again right before the write, and what the caller saw.
+    // Its claude first: a restart unsets the pane's hook state, so a pane another run restarted
+    // would read as one that started working (#2695)
     let mut seen = vec![
-        crate::data::Seen::Idle,
         crate::data::Seen::Claude(crate::data::claude_id(&p)),
+        crate::data::Seen::Idle,
         crate::data::Seen::Account(on.clone()),
     ];
     seen.extend_from_slice(extra);

@@ -2187,6 +2187,18 @@ fn accounts_switch_leaves_a_pane_another_run_restarted_during_the_login_check() 
     refused_after(&f, &env, &["2"], why);
 }
 
+/// #2695: a pane another run restarted during the login check, whose new claude's hooks have not
+/// run yet, has no state: the switch names the restart, not a turn it started.
+#[test]
+fn accounts_switch_names_a_restart_whose_hooks_have_not_run_yet() {
+    let f = fixture("acct-switch-restart-fresh");
+    let (env, mut row) = switch_rig(&f);
+    row[Field::Pid.i()] = "999999999".into();
+    flip_at_check(&f, &row, Field::State, "");
+    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+}
+
 /// #2696: a pane that is on another account once the login check is done is left as it is.
 #[test]
 fn accounts_switch_leaves_a_pane_moved_to_another_account_during_the_login_check() {
