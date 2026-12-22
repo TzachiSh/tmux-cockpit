@@ -39373,26 +39373,31 @@ OCP=$("$TMUX_REAL" -L "$OCS" list-panes -t s -F '#{pane_id}' 2>/dev/null)
 rc_host "$OCS" "$OCO" 80x24 s s || bad "two real clients attach to the #2630 server" "2 clients" \
     "$(rc_count "$OCS") clients"
 OC0=${RC_CLIENTS[0]:-}
-# <its re-entry flag>: the popups the shim logged on C0 over the pane whose command re-enters
-# with that flag, C0 and the pane
+# <its re-entry flag> <pane>: the popups the shim logged on C0 over that pane whose command
+# re-enters with that flag, C0 and the pane
 oc_popups() {
-    grep -F -- "display-popup [display-popup] [-c] [$OC0] [-t] [$OCP] " "$OCD/calls" |
-        grep -cF -- "'$1' '$OC0' '$OCP']"
+    grep -F -- "display-popup [display-popup] [-c] [$OC0] [-t] [$2] " "$OCD/calls" |
+        grep -cF -- "'$1' '$OC0' '$2']"
 }
 # loading cockpit.tmux logged its own calls: each row reads only what its press logs
 : > "$OCD/calls"
 "$TMUX_REAL" -L "$OCS" switch-client -c "$OC0" -T cockpit >/dev/null 2>&1
 rc_keys "$OCO" 0 o
-until_out 1 oc_popups --browse
+until_out 1 oc_popups --browse "$OCP"
 is "#2630: o on C0 opens the files popup on C0, and its re-entry carries C0" "1" \
-    "$(oc_popups --browse)"
-# Ctrl+right-click on the pane's first row, under the top border, as the quoted-path block sends it
+    "$(oc_popups --browse "$OCP")"
+# The click gets a pane of its own, Q, in a new window that both clients then show. An o that
+# fails leaves its run-shell's exit in view mode on P, and a click on P would read that line, not
+# the names (mutant m1 of slot-2630-1 found it).
+OCQ=$("$TMUX_REAL" -L "$OCS" new-window -P -F '#{pane_id}' -t s: -c "$OCD/w" \
+    'printf "a.txt b.txt\n"; exec sleep 300' 2>/dev/null)
+# Ctrl+right-click on Q's first row, under the top border, as the quoted-path block sends it
 until_cap "$OCO" rc:0 '*a.txt b.txt*'
 : > "$OCD/calls"
 "$TMUX_REAL" -L "$OCO" send-keys -t rc:0 -H 1b 5b 3c 31 38 3b 32 3b 32 4d >/dev/null 2>&1
-until_out 1 oc_popups --pick
+until_out 1 oc_popups --pick "$OCQ"
 is "#2630: a Ctrl+right-click on C0 opens the path picker on C0, and its re-entry carries C0" "1" \
-    "$(oc_popups --pick)"
+    "$(oc_popups --pick "$OCQ")"
 "$TMUX_REAL" -L "$OCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OCS" kill-server >/dev/null 2>&1
 unset -f oc_popups
