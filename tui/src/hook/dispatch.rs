@@ -315,11 +315,7 @@ pub fn sub(
         Some(p) if edge && !matches!(p, Ok(n) if *n > 0) => crate::panestate::heal(),
         _ => Vec::new(),
     };
-    let healed = if refused.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("tmux refused a call of the heal: {}", refused.join("; ")))
-    };
+    let healed = if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) };
     let printed = match r.out.as_slice() {
         [] => Ok(()),
         [(_, line)] => writeln!(out, "{line}")

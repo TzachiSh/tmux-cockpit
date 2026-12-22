@@ -63,9 +63,11 @@ held Stop and a request write none of it, and the agent view's relay writes the 
 
 The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
 read (`#{pane_id}` first). A pane that is gone gets no write, and the verb exits 0. A call tmux
-refuses, or does not answer within 2 s, fails the verb with exit 1 and `cockpit-tui: hook: tmux
-refused the call: <tmux's words>` on stderr, which `hook_run` shows. The session plugin's
-writes fail the same way, after the files and the trace line are written.
+refuses fails the verb with exit 1 and `cockpit-tui: hook: tmux refused the call: <tmux's words>`
+on stderr, which `hook_run` shows. One it does not answer within 2 s fails it the same way with
+`cockpit-tui: hook: tmux did not answer <word> in 2 s; it may still do it`, as tmux may still
+make that write (#2695). The session plugin's writes fail the same way, after the files and the
+trace line are written.
 
 An `agent-state` line with no word, or with a word that is no verb of it such as `done`, `off`
 or `wake`, does nothing at hook time: it exits 0 once it has loaded `lib/fmt.sh` and before its
@@ -1142,8 +1144,9 @@ closes, and nothing otherwise. Its limits are in docs/accounts.md, "Auto mode".
 
 `acct-note` reads `@cockpit_switch` only at a closing edge, after the reading is kept. A value
 other than unset, `key` or `auto`, a read of it that tmux does not answer
-(`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
-(`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
+(`tmux gave no @cockpit_switch: <why>`), an `if-shell` that tmux refuses
+(`tmux started no account-auto-all for <name>: <why>`), or one it does not answer in 2 s
+(`tmux did not answer if-shell in 2 s; it may still do it`), ends the hook with exit 1 and that reason,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
 reading is kept (#2358), and a clock before 1970, with
 `the clock is before 1970, so the hook writes nothing`, the dispatched verbs' line, before the
