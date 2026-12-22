@@ -7,8 +7,8 @@
 //! and panic is one fault, and the plugins after it still run. `on` runs through
 //! [`crate::panics::in_plugin`], so its panic is caught, and a panic anywhere else still ends the
 //! process by SIGABRT. [`sub`] is the work of a `sub-*` verb and of `session` around it, which
-//! reads `@cockpit_trace` and the switches in one tmux call and writes the trace line the mode asks
-//! for ([`super::trace`]). A fault is that line's alone, and the verb is still done (ruling 5 on
+//! reads `@cockpit_trace` and the switches in one tmux call, made again when tmux cut its answer
+//! ([`crate::data::reread`]), and writes the trace line the mode asks for ([`super::trace`]). A fault is that line's alone, and the verb is still done (ruling 5 on
 //! #2119).
 use super::env::Env;
 use super::event::HookEvent;
