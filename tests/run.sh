@@ -39400,6 +39400,14 @@ case "\$1 \$2" in
     "-u show-options") [ ! -e "$CQD/every" ] || { "$CQD/cutarm" "\$(head -n 1 "$CQD/every")"
         [ "\$(wc -l < "$CQD/every")" -lt 2 ] || sed -i 1d "$CQD/every"; } ;;
 esac
+# #2719: while a between file holds a count, each call that writes running adds one, and the
+# second, a state write sent again, finds needs-input written just before it, as a newer hook's.
+if [ -e "$CQD/between" ]; then
+    case "\$*" in *"@panestate running"*)
+        n=\$((\$(cat "$CQD/between") + 1)); echo "\$n" > "$CQD/between"
+        [ "\$n" != 2 ] || "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate needs-input ;;
+    esac
+fi
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
 chmod +x "$CQD/bin/tmux"
@@ -39438,6 +39446,11 @@ cqD() { cqhook needs-input "$CQP" "$CQD/ask.json" "" "$SOCKDIR/$CQ,0,0"; }
 cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqF() { cqhook notify "$CQP" "$CQD/idle.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqG() { cqhook notify "$CQP" "$CQD/notice.json" "" "$SOCKDIR/$CQ,0,0"; }
+# #2719: the asking agent's PostToolUse of the tool it asked for: post-tool's hook writes running
+# over its needs-input, its key a1/Bash passing the test.
+printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"},"tool_response":{}}' \
+    > "$CQD/post.json"
+cqH() { cqhook post-tool "$CQP" "$CQD/post.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
 # swapped formats. A review is queued, its buffer there, so a session's end that deletes the
 # buffer finds it.
@@ -39505,19 +39518,19 @@ cqjs() {
           } }' "$CQD/inv"
     } | sort -nu
 }
-cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
-    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
+cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record] [ask key]
+    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} k0=${9:-} j g st win msg since ask tl t0="" w
     CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
     : > "$CQD/reasons"
-    cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
+    cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
     CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
     for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
-        cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"
+        cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"
         # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
         if [ "$j" -lt "${CQW:-$((CQN + 1))}" ]; then cqevery "$j" "$run"; else cqat "$j" "$run"; fi
         g=$(cqt display -p -t "$CQP" "$CQF")
@@ -39531,11 +39544,11 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
         if [ "$j" -lt "${CQW:-1}" ]; then
             if [ "$st|$win" = "$s1|$w1" ] && [ -n "$tl" ] &&
                 { [ "$verb" != needs-input ] || [ "$ask" = a1/Bash ]; }; then :
-            elif [ "$st|$win|$msg|$since|$ask" = "$s0|$s0|$m0|$t0|" ] &&
+            elif [ "$st|$win|$msg|$since|$ask" = "$s0|$s0|$m0|$t0|$k0" ] &&
                 grep -q "tmux-cockpit: cockpit-tui hook $verb " "$CQD/inv"; then
                 sed -n "s/.*tmux-cockpit: cockpit-tui hook $verb //p" \
                     "$CQD/inv" | sed "s/$CQP/%P/g" >> "$CQD/reasons"
-            elif [ "$st|$win|$msg|$since|$ask" = "$s0|$s0|$m0|$t0|" ] &&
+            elif [ "$st|$win|$msg|$since|$ask" = "$s0|$s0|$m0|$t0|$k0" ] &&
                 ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then
                 echo "gone pane, nothing said" >> "$CQD/reasons"
             else
@@ -39577,14 +39590,14 @@ cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
 is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
     "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 cqwalk_hook cqA error needs-input ask running msg
-is "a failed tool's running with a config dir, in the hook's write: the same" \
-    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+is "a failed tool's running with a config dir, in the hook's write: a cut on @panestate's own name is written again (#2719)" \
+    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqD needs-input running "" needs-input since
-is "a PermissionRequest's write: the same, and only a cut on the ask key's own name loses the key" \
-    "bad=0 own=1 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
+is "a PermissionRequest's write: a cut on @panestate's own name is written again (#2719), and only a cut on the ask key's own name loses the key" \
+    "bad=0 own=0 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
@@ -39597,8 +39610,8 @@ is "and a cut in its read writes nothing, the same way" \
 # "review-gate plugin: ..." blocks cover the drain, the hand-over and the ◆.
 cqt set -g @cockpit_plugin_review-gate off
 cqwalk_hook cqE sub-reconcile running "" done unstamp
-is "a Stop's done in the hook's write: the same" \
-    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+is "a Stop's done in the hook's write: a cut on @panestate's own name is written again (#2719)" \
+    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
@@ -39610,11 +39623,59 @@ is "#2112: and a cut in the idle's read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqG notify running "" needs-input since
-is "#2112: a Notification's needs-input in the hook's write: the same" \
-    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+is "#2112: a Notification's needs-input in the hook's write: a cut on @panestate's own name is written again (#2719)" \
+    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in its read writes nothing, the same way, a cut wait test too (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+# #2719: a PostToolUse over needs-input with its key, a1/Bash, writes running. A cut on
+# @panestate's own name used to leave the ▲ (own=1); the write's mark shows the old state, and
+# the guarded call is sent again.
+cqwalk_hook cqH post-tool needs-input ask running msg running =/b a1/Bash
+is "#2719: a PostToolUse's running over a keyed ▲: a cut on @panestate's own name is written again" \
+    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+# #2719: the resend writes only while @panestate still holds the state its mark showed. Over done,
+# each J of the write that sends the state again finds needs-input written just before the
+# resend, as a newer hook's (the shim's between file), and the ▲ stays.
+cqreset done =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqH)
+CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
+cqfired=0 cqlost=0 cqlost1=""
+for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
+    [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
+    cqreset done =/b "" ""; echo 0 > "$CQD/between"
+    cqat "$j" cqH
+    [ "$(cat "$CQD/between")" -ge 2 ] || continue
+    cqfired=$((cqfired + 1))
+    st=$(cqt display -p -t "$CQP" '#{@panestate}')
+    [ "$st" = needs-input ] || { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j [$st]"; }
+done
+rm -f "$CQD/between"
+is "#2719: a needs-input written between a cut state write and its resend stays" "sent again lost=0" \
+    "$([ "$cqfired" -gt 0 ] && echo 'sent again' || echo "never sent again in $CQN calls") lost=$cqlost${cqlost1:+, first $cqlost1}"
+# #2719: a Stop's list runs account-auto after its guarded call (auto_part). A resend is that
+# call alone, so each J of the write runs account-auto once at most. @cockpit_state_cmd names a
+# stand-in that logs its first word, the J, for each run.
+printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\n' "$(tq "$CQD/auto")" > "$CQD/autocmd"
+chmod +x "$CQD/autocmd"
+cqt set -g @cockpit_plugin_review-gate off \; set -g @cockpit_switch auto \; \
+    set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") 0"
+cqreset running =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqE)
+CQW=$(awk 'index($0, "@panestate done") { print $1 + 1; exit }' "$CQD/inv")
+: > "$CQD/auto"
+for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
+    [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
+    cqreset running =/b "" ""; cqt set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j"
+    cqat "$j" cqE
+done
+# the runs are run-shell -b jobs: the log is read once it holds still for half a second
+cqa=-1
+for _ in $(seq 1 20); do
+    n=$(wc -l < "$CQD/auto"); [ "$n" = "$cqa" ] && break; cqa=$n; sleep 0.5
+done
+cqdup=$(sort "$CQD/auto" | uniq -d | paste -sd' ')
+is "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" \
+    "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup"
+cqt set -gu @cockpit_plugin_review-gate \; set -gu @cockpit_switch \; set -gu @cockpit_state_cmd
 # #2608: a cut that falls on an option's name in the hook's read is said, and never reads that
 # option as unset. pane-state's switch is set off outside every armed run: on, a Stop's
 # sub-reconcile writes done, as cqE's walk above does; off, it writes nothing and says nothing.
