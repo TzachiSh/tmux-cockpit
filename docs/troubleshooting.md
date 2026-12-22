@@ -97,7 +97,7 @@ changing. A hook whose cockpit-tui never ran writes no line: a binary that is
 missing, older than the plugin or on another hook ABI is said on the tmux
 client alone. A hook that Claude Code's timeout killed writes none either
 (#2711). Nor does a cut on `@panestate`'s own name, below: tmux takes the call,
-and nothing reads the state back.
+and nothing reads the state back (#2719).
 
 ## A busy tmux server
 
@@ -158,7 +158,7 @@ are:
 - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
   `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
   event. The rest of the list still runs. The hook exits 0 and writes no line in `tui.log`,
-  since nothing reads the state back.
+  since nothing reads the state back (#2719).
 - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
   the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
   `scripts/agent-context`: a cut name drops that put's retest, so a session's or the
