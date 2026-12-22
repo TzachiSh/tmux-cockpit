@@ -244,7 +244,8 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
-/// #2596), and of each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
+/// #2596), of the restore's start read of one pane ([`crate::layout`]'s `pane_read`, #2701), and of
+/// each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
 /// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
 /// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -254,9 +255,11 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane: the
-/// one listing of all panes for a layout save and for the poller (#2718). [`NOT_POPUP`] is the
-/// row's first field and [`READ_END`] its end, and both are taken off. A row without its end was
-/// cut by tmux's format time limit, and the whole listing is read again ([`reread`]). The popup
+/// one listing of all panes for a layout save, the poller, the check of which pane runs a session
+/// (`resume::panes`), the sweep's list of config dirs, goto's and msg's list ([`pane_dirs`]) and
+/// the accounts' ([`agents_on`]) (#2718). [`NOT_POPUP`] is the row's first field and
+/// [`READ_END`] its end, and both are taken off. A row without its end was cut by tmux's format
+/// time limit, and the whole listing is read again ([`reread`]). The popup
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
 /// limit cut drops the pane's row whole, and a one-pane listing comes back empty, as if no pane
 /// were there (cmd-list-panes.c, tmux 3.8). No line is no pane, and an empty line is a row cut
@@ -288,9 +291,9 @@ fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     Ok(rows)
 }
 
-/// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
-/// line's newline. None for a cut read.
-fn read_whole(answer: &str) -> Option<String> {
+/// A pane read's answer, from [`split_reads`] or a lone `display-message` (`layout::pane_read`),
+/// without its [`READ_END`] ([`unended`]), and the line's newline. None for a cut read.
+pub(crate) fn read_whole(answer: &str) -> Option<String> {
     unended(answer.strip_suffix('\n').unwrap_or(answer)).map(|body| format!("{body}\n"))
 }
 
@@ -2187,8 +2190,9 @@ pub struct Fleet {
 /// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
 /// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
 /// [`ReadFail::Call`] that names it, its word off the call's own argv (#2378), and a listing tmux
-/// cut at each read gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it waits for the git scans it starts ([`fill_git_at`]):
-/// the board passes none, as its next read takes what lands.
+/// cut at each read gives [`ReadFail::Listing`], as a row cut short would leave its pane out.
+/// `wait` is how long it waits for the git scans it starts ([`fill_git_at`]): the board passes
+/// none, as its next read takes what lands.
 pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
     let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
@@ -2560,7 +2564,12 @@ const _: () = assert!(READ_TRIES == 3, "LISTING_CUT says three");
 
 /// Why [`pane_listing`] gave no rows, in words: [`LISTING_CUT`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
-/// and msg's list of the panes ([`pane_dirs`]) and the accounts' ([`agents_on`]) pass it on.
+/// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
+/// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
+/// (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own for one
+/// arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words the
+/// same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
+/// [`LISTING_CUT`], and each arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
         Reread::Cut(_) => LISTING_CUT.to_string(),

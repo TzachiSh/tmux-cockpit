@@ -542,7 +542,8 @@ set*\ @catppuccin_window_current_text\ *)
 
     # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
     # save leaves on the server. A failed save warns. So does one tmux cut the pane listing of at
-    # each read, which the timer tries again a minute later (#2718). A skipped one is ok, with its
+    # each read, which the timer tries again a minute later (#2718), and with no timed saves the
+    # row says what saves instead, its own fix. A skipped one is ok, with its
     # line: an automatic save skips during a restore and before the restore is decided.
     # On a server whose `layout pinned` was refused as it started, or gave no answer within
     # TUI_LOCK_BOUND (#2666), that lasts past the first client, until a
@@ -583,7 +584,7 @@ set*\ @catppuccin_window_current_text\ *)
         case $lsave in
             '') [ "$lrow" = warn ] || lrow=skip
                 row "$lrow" layout-save 'no save on this server yet' "$lfix" ;;
-            *'): cut: '*) row warn layout-save "$lsave" 'tmux was too slow to list the panes; the timer tries again within a minute' ;;
+            *'): cut: '*) row warn layout-save "$lsave" "${lfix:-tmux was too slow to list the panes; the timer tries again within a minute}" ;;
             *'): failed: '*) row warn layout-save "$lsave" 'tm --save shows why' ;;
             *) row "$lrow" layout-save "$lsave" "$lfix" ;;
         esac
@@ -869,7 +870,8 @@ if [ "$hooks" -eq 1 ]; then
     settings_one "$settings"
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
-    # exists. norm makes an absent matcher equal "".
+    # exists. norm makes an absent matcher equal "" and drops each hook's timeout, so a line of
+    # ours whose timeout the user raised is not appended a second time (#2711).
     # A line a release took out of the example, ours_jq's retired($e) under its own event, is
     # stripped, and the user's own hooks on that event stay (#2112).
     # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
@@ -892,7 +894,11 @@ if [ "$hooks" -eq 1 ]; then
             exit 1; }
     fi
     merged=$(jq -s "$ours_jq"'
-        def norm: if type == "object" then . + {matcher: (.matcher // "")} else . end;
+        def norm: if type == "object"
+            then . + {matcher: (.matcher // "")}
+                | .hooks |= (if type == "array"
+                    then map(if type == "object" then del(.timeout) else . end) else . end)
+            else . end;
         .[0].hooks as $mine | .[1] as $theirs
         | (.[0].statusLine // error("examples/claude-hooks.json holds no statusLine")) as $line
         | ($theirs.hooks // {} | with_entries(.key as $k | .value |=
