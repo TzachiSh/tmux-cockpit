@@ -243,3 +243,131 @@ fn goldens() {
     keys(&mut p, &[KeyCode::Char('c')]);
     golden("ask-popup-check", &draw(80, 20, &Theme::fixed(), &p));
 }
+
+/// One question of `options`, headed `header`.
+fn one(header: &str, text: &str, options: Vec<Choice>) -> Question {
+    Question {
+        text: text.into(),
+        header: header.into(),
+        multi: false,
+        options,
+    }
+}
+
+/// `n` words, `word01` on, as one description.
+fn words(n: usize) -> String {
+    (1..=n).map(|i| format!("word{i:02}")).collect::<Vec<_>>().join(" ")
+}
+
+/// #2669 finding 1: a description longer than the room beside its label is drawn whole, wrapped
+/// under the label, at 80 columns and at 45, where the old gloss was cut or not drawn at all.
+#[test]
+fn a_long_description_shows_whole_at_80_and_45_columns() {
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Merge",
+            "Merge the lane's PR now?",
+            vec![
+                choice("Merge", &format!("squash-merge it at the head, then {}", words(12))),
+                choice("Wait", "hold until CI is green"),
+            ],
+        )],
+    };
+    let p = Popup::open(a);
+    for w in [80, 45] {
+        let s = draw(w, 20, &Theme::fixed(), &p);
+        for word in ["squash-merge", "word12", "hold until CI is green"] {
+            assert!(s.contains(word), "{w} columns: no {word:?}:\n{s}");
+        }
+        golden(&format!("ask-popup-long-{w}"), &s);
+    }
+}
+
+/// #2669 finding 1: an option taller than the popup scrolls a line per ↓ until its last line
+/// shows, and only the next ↓ moves the cursor; ↑ from the first option scrolls back up to the
+/// question's first line.
+#[test]
+fn an_option_taller_than_the_popup_scrolls_before_the_cursor_moves() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one of the two?",
+            vec![choice("First", &words(60)), choice("Second", "the other one")],
+        )],
+    };
+    let mut p = Popup::open(a);
+    assert!(!draw(60, 12, &th, &p).contains("word60"), "the option fits after all");
+    for _ in 0..20 {
+        if draw(60, 12, &th, &p).contains("word60") {
+            break;
+        }
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+        assert_eq!(p.cur[0], 0, "↓ left the option before its last line showed");
+    }
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("word60"), "↓ never reached the option's last line:\n{s}");
+    p.key(&th, KeyCode::Down, area);
+    assert_eq!(p.cur[0], 1, "the ↓ after the last line moves the cursor");
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Second") && !s.contains("Pick one of the two?"), "{s}");
+    for _ in 0..20 {
+        p.key(&th, KeyCode::Up, area);
+    }
+    assert_eq!((p.cur[0], p.top[0]), (0, 0));
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Pick one of the two?"), "↑ never reached the question:\n{s}");
+}
+
+/// #2669 finding 2: `?` opens the help, ↓ scrolls it on an area too short for its rows, and
+/// any other key closes it.
+#[test]
+fn the_help_opens_scrolls_and_closes() {
+    let th = Theme::fixed();
+    let mut p = Popup::open(ask("toolu_01"));
+    assert_eq!(p.key(&th, KeyCode::Char('?'), AREA), Step::Stay);
+    assert_eq!(p.help, Some(0));
+    let s = draw(80, 24, &th, &p);
+    assert!(s.contains("move, and scroll a long option"), "no help row:\n{s}");
+    assert_eq!(p.key(&th, KeyCode::Down, Rect::new(0, 0, 80, 9)), Step::Stay);
+    assert_eq!(p.help, Some(1), "↓ scrolls a help taller than the area");
+    assert_eq!(p.key(&th, KeyCode::Char('x'), AREA), Step::Stay);
+    assert_eq!(p.help, None, "another key closes the help");
+}
+
+/// #2669 finding 2: under 40 columns or 10 rows the popup draws the floor card, and any key
+/// there closes it.
+#[test]
+fn under_the_floor_the_card_shows_and_any_key_closes() {
+    let th = Theme::fixed();
+    for (w, h) in [(39, 20), (40, 9)] {
+        let p = Popup::open(ask("toolu_01"));
+        let s = draw(w, h, &th, &p);
+        assert!(s.contains("make the window larger or rotate"), "{w}x{h}: no floor card:\n{s}");
+        for k in [KeyCode::Down, KeyCode::Char(' '), KeyCode::Enter] {
+            let mut p = Popup::open(ask("toolu_01"));
+            assert_eq!(p.key(&th, k, Rect::new(0, 0, w, h)), Step::Close, "{w}x{h}: {k:?}");
+        }
+    }
+}
+
+/// #2669 finding 4: four 12-column headers at 60 columns wrap the step line, and the check
+/// step keeps its mark.
+#[test]
+fn the_step_line_wraps_and_keeps_the_mark() {
+    let th = Theme::fixed();
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: (1..=4)
+            .map(|k| one(&format!("Header {k:05}"), "Which one?", vec![choice("Yes", ""), choice("No", "")]))
+            .collect(),
+    };
+    let mut p = Popup::open(a);
+    keys(&mut p, &[KeyCode::Char('c')]);
+    let s = draw(60, 20, &th, &p);
+    assert!(s.contains(&format!("{}check", th.g.active)), "the check's mark is cut:\n{s}");
+    golden("ask-popup-steps-60", &s);
+}

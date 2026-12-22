@@ -119,8 +119,8 @@ The rules that follow:
   until its timeout.
 - On SIGTERM the hook clears `.wait` in its handler and exits.
 - The popup takes its pane's ask from every board snapshot, which the transcript fold reads
-  each tick, closes on the `tool_result`, and checks again just before `put`. Both use fold's rule, the one rule for "this ask is still
-  open".
+  each tick, closes on the `tool_result`, and checks again just before `put`. Both use
+  fold's rule, the one rule for "this ask is still open".
 - A popup answer that loses a race with the pane is a late `allow`, which C3 shows Claude Code
   ignores.
 

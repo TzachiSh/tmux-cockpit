@@ -755,14 +755,15 @@ popup reads no transcript and starts no process. It is read-only: the footer say
 
 The top line lists each question's header, then `check`. The one on screen is marked by `▎`
 (`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
-"question k of N" when there are several, and its options as the panel draws them. Each option
-has a mark: `[ ]` on a multi-select question, `( )` on another, and `[x]` or `(x)` once
-picked. Nothing is picked when it opens. The picks stay in the popup only and fill the check
-step, which lists every question by its digit with its picks, or `— not answered`.
+"question k of N" when there are several, and its options as the panel draws them, each
+option's description wrapped in full under its label. Each option has a mark: `[ ]` on a
+multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is picked
+when it opens. The picks stay in the popup only and fill the check step, which lists every
+question by its digit with its picks, or `— not answered`.
 
 | key | does |
 |-----|------|
-| `↑` `↓` `j` `k` | move between the options |
+| `↑` `↓` `j` `k` | move between the options. An option taller than the popup scrolls a line at a time before the cursor leaves it, and `↑` on the first option scrolls up to the question. On the check step they scroll it |
 | `space` | pick the option: a multi-select question toggles it, another replaces its pick |
 | `←` `→` `⇥` `⇧⇥` | the previous / next question. `→` past the last is the check step |
 | `c` | the check step |
@@ -771,8 +772,9 @@ step, which lists every question by its digit with its picks, or `— not answer
 | `esc` `q` | close the popup |
 | `?` | the keys |
 
-When a new read finds the pane's ask gone, the popup closes with the note `answered in the
-pane`; when it finds another ask in its place, with `a newer ask replaced it`. A board too
+When a new read finds the pane's ask gone (answered or dismissed in the pane, or the pane
+closed), the popup closes with the note `the question is no longer open`; when it finds
+another ask in its place, with `a newer ask replaced it`. A board too
 small for the popup shows `make the window larger or rotate`, and any key closes it.
 
 ## The info screen

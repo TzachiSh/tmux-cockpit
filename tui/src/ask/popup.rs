@@ -13,6 +13,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use std::ops::Range;
+use unicode_width::UnicodeWidthStr;
 
 /// Narrower or shorter than this the options have no room.
 const MIN_W: u16 = 40;
@@ -28,6 +30,33 @@ pub struct Popup {
     pub picks: Vec<Vec<usize>>,
     /// the `?` help's scroll offset while it is open
     pub help: Option<usize>,
+    /// each question's first line on screen, then the check step's; 0 at open
+    pub top: Vec<usize>,
+}
+
+/// The popup laid out for an area, by [`Popup::lay`] for its keys and its draw alike: the box,
+/// the text inside it, the step line's rows, the step's lines (a question's head and options,
+/// or the check), each option's lines among them, and the rows they get under the step line.
+struct Laid {
+    frame: Rect,
+    foot: Rect,
+    inner: Rect,
+    steps: Vec<Line<'static>>,
+    lines: Vec<Line<'static>>,
+    options: Vec<Range<usize>>,
+    rows: usize,
+}
+
+/// The first line on screen that brings option `r` into view from `top`: its start when it
+/// is above, or below and taller than `rows`; its end at the bottom when it is below and fits.
+fn shown(top: usize, r: &Range<usize>, rows: usize) -> usize {
+    if r.start < top {
+        r.start
+    } else if r.end > top + rows {
+        if r.len() <= rows { r.end - rows } else { r.start }
+    } else {
+        top
+    }
 }
 
 /// What a key asks of the board.
@@ -52,7 +81,7 @@ fn mark(multi: bool, picked: bool) -> &'static str {
 fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
     let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
     vec![
-        kv("↑ ↓ j k", "move"),
+        kv("↑ ↓ j k", "move, and scroll a long option"),
         kv("space", "pick: a multi-select question toggles it, another replaces its pick"),
         kv("← → ⇥ ⇧⇥", "change question"),
         kv("c", "check: every question and its picks"),
@@ -73,14 +102,16 @@ impl Popup {
             cur: vec![0; n],
             picks: vec![Vec::new(); n],
             help: None,
+            top: vec![0; n + 1],
         }
     }
 
-    /// Why the popup closes, now that its pane holds the ask `now`: none open is answered in the
-    /// pane, one with another `use_id` replaced it. The same ask keeps it open.
+    /// Why the popup closes, now that its pane holds the ask `now`: none open is no longer open,
+    /// whether answered, dismissed or its pane gone; one with another `use_id` replaced it. The
+    /// same ask keeps it open.
     pub fn gone(&self, now: Option<&Ask>) -> Option<&'static str> {
         match now {
-            None => Some("answered in the pane"),
+            None => Some("the question is no longer open"),
             Some(a) if a.use_id != self.ask.use_id => Some("a newer ask replaced it"),
             Some(_) => None,
         }
@@ -110,15 +141,45 @@ impl Popup {
                     self.step = q;
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') if s < n => self.cur[s] = self.cur[s].saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') if s < n => {
-                let last = self.ask.questions[s].options.len().saturating_sub(1);
-                self.cur[s] = (self.cur[s] + 1).min(last);
-            }
+            KeyCode::Up | KeyCode::Char('k') => self.mv(th, area, true),
+            KeyCode::Down | KeyCode::Char('j') => self.mv(th, area, false),
             KeyCode::Char(' ') if s < n => self.pick(s),
             _ => {}
         }
         Step::Stay
+    }
+
+    /// ↑ (`up`) or ↓ over `area`. On a question: a line within the cursor's option while it runs
+    /// past the view, else the cursor to the next option, brought into view; ↑ on the first
+    /// option scrolls on up to the question's head. On the check step: a line.
+    fn mv(&mut self, th: &Theme, area: Rect, up: bool) {
+        let b = self.lay(th, area);
+        let s = self.step;
+        let max = b.lines.len().saturating_sub(b.rows);
+        let t = self.top[s].min(max);
+        let t = if s == self.ask.questions.len() {
+            if up { t.saturating_sub(1) } else { t + 1 }
+        } else {
+            let c = self.cur[s];
+            let at = b.options.get(c).cloned().unwrap_or(0..0);
+            if up && at.start < t {
+                t - 1
+            } else if !up && at.end > t + b.rows {
+                t + 1
+            } else if up && c == 0 {
+                t.saturating_sub(1)
+            } else {
+                let next = if up { c - 1 } else { c + 1 };
+                match b.options.get(next) {
+                    Some(r) => {
+                        self.cur[s] = next;
+                        shown(t, r, b.rows)
+                    }
+                    None => t,
+                }
+            }
+        };
+        self.top[s] = t.min(max);
     }
 
     /// The cursor's option in question `s`: a multi-select question toggles it, another
@@ -143,26 +204,35 @@ impl Popup {
     }
 
     /// The step line: each question's header, then the check, the one on screen marked by the
-    /// selection glyph and reverse video, never colour alone.
-    fn steps(&self, th: &Theme) -> Line<'static> {
+    /// selection glyph and reverse video, never colour alone. It wraps between steps at `w`, and a
+    /// step wider than `w` is cut at its end, so its mark stays.
+    fn steps(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
         let names = self.ask.questions.iter().map(|q| clean(&q.header)).chain(["check".to_string()]);
-        let mut spans = vec![];
+        let (mut out, mut spans, mut used) = (vec![], vec![], 0);
         for (i, name) in names.enumerate() {
             let (cur, st) = if i == self.step {
                 (th.g.active, Style::new().fg(th.accent).add_modifier(Modifier::REVERSED))
             } else {
                 (" ", Style::new().fg(th.label))
             };
-            if i > 0 {
-                spans.push(Span::raw(" "));
+            let step = th.g.trunc(&format!("{cur}{name}"), w);
+            if !spans.is_empty() && used + 1 + step.width() > w {
+                out.push(Line::from(std::mem::take(&mut spans)));
+                used = 0;
             }
-            spans.push(Span::styled(format!("{cur}{name}"), st));
+            if !spans.is_empty() {
+                spans.push(Span::raw(" "));
+                used += 1;
+            }
+            used += step.width();
+            spans.push(Span::styled(step, st));
         }
-        Line::from(spans)
+        out.push(Line::from(spans));
+        out
     }
 
-    /// The question on screen, through the one question view, and the rows its cursor's option takes.
-    fn question(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, std::ops::Range<usize>) {
+    /// The question on screen, through the one question view, and the lines each option takes.
+    fn question(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
         let (s, n) = (self.step, self.ask.questions.len());
         let q = &self.ask.questions[s];
         let rows: Vec<chrome::Row> = q
@@ -176,11 +246,9 @@ impl Popup {
             })
             .collect();
         let (mut lines, options) = chrome::question(th, &clean_lines(&q.text), (s + 1, n), &rows, self.cur[s], w, 0);
-        let mut at = 0..0;
-        for (i, o) in options.into_iter().enumerate() {
-            if i == self.cur[s] {
-                at = lines.len()..lines.len() + o.len();
-            }
+        let mut at = vec![];
+        for o in options {
+            at.push(lines.len()..lines.len() + o.len());
             lines.extend(o);
         }
         (lines, at)
@@ -201,6 +269,35 @@ impl Popup {
         out
     }
 
+    /// The popup over `area`, as both [`Popup::key`] and [`Popup::render`] see it.
+    fn lay(&self, th: &Theme, area: Rect) -> Laid {
+        let [frame, foot] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+        let inner = Block::new().borders(Borders::ALL).inner(frame);
+        let inner = Rect {
+            x: inner.x + 1,
+            width: inner.width.saturating_sub(2),
+            ..inner
+        };
+        let w = inner.width as usize;
+        let steps = self.steps(th, w);
+        let (lines, options) = if self.step < self.ask.questions.len() {
+            self.question(th, w)
+        } else {
+            (self.check(th, w), vec![])
+        };
+        // the step line, then a blank one
+        let rows = (inner.height as usize).saturating_sub(steps.len() + 1);
+        Laid {
+            frame,
+            foot,
+            inner,
+            steps,
+            lines,
+            options,
+            rows,
+        }
+    }
+
     pub fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
         if area.width < MIN_W || area.height < MIN_H {
             chrome::floor(f, area, th, "ask", "make the window larger or rotate", "esc or q closes");
@@ -210,35 +307,23 @@ impl Popup {
             chrome::help(f, area, th, &help_rows(&th.g), top);
             return;
         }
-        let [body, foot] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+        let b = self.lay(th, area);
         let block = Block::new()
             .borders(Borders::ALL)
             .border_set(th.g.round)
             .border_style(Style::new().fg(th.label))
             .title(Line::from(Span::styled(" ask ", Style::new().fg(th.accent))));
-        let inner = block.inner(body);
-        let inner = Rect {
-            x: inner.x + 1,
-            width: inner.width.saturating_sub(2),
-            ..inner
-        };
         f.render_widget(Clear, area);
-        f.render_widget(block, body);
-        let [steps, _, rest] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).areas(inner);
-        f.render_widget(Paragraph::new(self.steps(th)), steps);
-        let w = inner.width as usize;
-        let (lines, at) = if self.step < self.ask.questions.len() {
-            self.question(th, w)
-        } else {
-            (self.check(th, w), 0..0)
-        };
-        // the cursor's option stays on screen
-        let top = at.end.saturating_sub(rest.height as usize).min(at.start);
-        f.render_widget(Paragraph::new(lines.into_iter().skip(top).collect::<Vec<_>>()), rest);
+        f.render_widget(block, b.frame);
+        let n = b.steps.len() as u16;
+        let [steps, _, rest] = Layout::vertical([Constraint::Length(n), Constraint::Length(1), Constraint::Min(0)]).areas(b.inner);
+        f.render_widget(Paragraph::new(b.steps), steps);
+        let top = self.top[self.step].min(b.lines.len().saturating_sub(b.rows));
+        f.render_widget(Paragraph::new(b.lines.into_iter().skip(top).collect::<Vec<_>>()), rest);
         let g = &th.g;
         let say = format!("read-only {} answer in the pane {} {} jump", g.dot, g.dot, g.key_enter);
         let say = format!(" {}", g.trunc(&say, (area.width as usize).saturating_sub(1)));
-        f.render_widget(Paragraph::new(Line::from(Span::styled(say, Style::new().fg(th.value)))), foot);
+        f.render_widget(Paragraph::new(Line::from(Span::styled(say, Style::new().fg(th.value)))), b.foot);
     }
 }
 
@@ -269,12 +354,12 @@ mod tests {
         }
     }
 
-    /// #1506: a new snapshot with no open ask closes the popup as answered in the pane, one with
+    /// #1506: a new snapshot with no open ask closes the popup as no longer open, one with
     /// another `use_id` as replaced, and the same ask keeps it open.
     #[test]
     fn the_popup_closes_when_the_ask_is_answered_or_replaced() {
         let p = Popup::open(ask("toolu_1", &[false]));
-        assert_eq!(p.gone(None), Some("answered in the pane"));
+        assert_eq!(p.gone(None), Some("the question is no longer open"));
         assert_eq!(p.gone(Some(&ask("toolu_2", &[false]))), Some("a newer ask replaced it"));
         assert_eq!(p.gone(Some(&ask("toolu_1", &[false]))), None);
     }

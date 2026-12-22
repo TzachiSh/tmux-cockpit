@@ -24660,10 +24660,10 @@ else bad "$au_row" "$au_foot, no action" "$(au_cap)|$(cat "$AUD/q/act" 2>/dev/nu
 fi
 au_row="#1506: the ask answered in the pane closes the popup with a note on the next snapshot"
 au_result toolu_1 >> "$AUT"
-if until_cap "$AU" "$AUW" '*answered in the pane*'; then
+if until_cap "$AU" "$AUW" '*the question is no longer open*'; then
     case "$(au_cap)" in *read-only*) bad "$au_row" "no popup" "$(au_cap)" ;;
         *) ok "$au_row" ;; esac
-else bad "$au_row" "answered in the pane" "$(au_cap)"
+else bad "$au_row" "the question is no longer open" "$(au_cap)"
 fi
 au_row="#1506: ↵ in the popup jumps to its pane"
 au_ask toolu_2 'Ship the au branch?' >> "$AUT"
