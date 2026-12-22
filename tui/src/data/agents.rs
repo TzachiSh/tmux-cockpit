@@ -213,7 +213,8 @@ fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
 /// are wrong for a claude that still runs: with hidepid=2 another user's pid is not there, so it
 /// reads as gone, and a claude in another pid namespace, as in a container, wrote a pid this proc
 /// does not name, or names as another process. The caller asks only for a pane that runs no
-/// agent (`panestate::gone`), so neither matters while that claude runs in the pane.
+/// agent (`panestate::gone`), but a container's pane shows its wrapper (docker, bwrap), not an
+/// agent, so a live claude in one has its state ended once, until its next hook writes one.
 pub fn mark_gone(root: &Path, mark: &str) -> bool {
     let Some((pid, start)) = split_key(mark) else {
         return false;
