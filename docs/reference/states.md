@@ -1197,6 +1197,34 @@ record, which would read as unset (#2608). Each record ends in the pid too, and 
 it, an empty one too, is cut and read again the same way. A third cut is the verb's error `tmux cut
 the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). A read
 that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
+A state write that sets `@panestate` (running, needs-input, error or done) prints a mark right after
+the set, `cockpit-mark:<n>:` with `@panestate` as it stands and the server's pid, `:` apart, `<n>`
+its place among the call's marks. The hook reads tmux's answer, so the mark never reaches Claude
+Code or the board. A cut on `@panestate`'s own name ends only that set, so the mark shows the old
+state. The hook then sends that state's guarded call again on its own, without the pane writes or
+the auto-mode run after it. Its test also needs `@panestate` to hold the state the mark showed, so
+a newer hook's write of a different state in between stays. It writes only on a test read whole as
+1. Its else body only shows: nothing for a test read whole as 0, and for a cut test a mark with
+`@panestate` and no pid, so a cut test writes nothing and the call is sent again. Over needs-input the test also needs the ask's key and text unset,
+as the first call had just unset them: a newer hook's ask writes them before its own needs-input,
+which its guard refuses as already there, and its ▲ stays. A newer write of the state the mark
+showed, as running again after a lost done, is covered, and the next hook puts it right. A mark
+with no pid at its end was cut and is sent again the same way. A guard that refuses prints no
+mark, and that write is done. Only a third cut is the verb's error `tmux cut the state write of %N
+3 times` (#2719). Two cuts in one call, one on the set and one on the mark before its state, are
+not healed: such a mark, or a mark cut whole, which prints an empty line, cannot tell whether the
+set landed. The hook sends nothing again, and the verb's error is `tmux cut the state write of %N
+and its report, so it may not have landed`, a false alarm when only the mark was cut. A cut on
+`@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
+the new ▲ (#2719). When the set's name and the unset of the ask's key or text are both cut in
+one call, the old text still stands, the call sent again refuses, and the ▲ stays with no word:
+two cuts in one call, accepted. So is a cut on `@cockpit_fg`'s own name in the first call, which
+the call sent again does not write: the next hook writes it. A write the mark reports as maybe not landed, and a call sent
+again that tmux refuses or does not answer, ends nothing: the hook still sends its other state
+calls, the put back and the poller start, then fails. The
+poller's writes print no mark, as it writes again on each good read. The
+writes that unset `@panestate` (off, a session's end, idle, interrupted, input-ended and gone)
+carry no `-q`, so a cut there fails the whole call, and the verb says so.
 It reads these fields of the hook payload and writes them with `set-option -p`, which does not
 expand formats:
 
@@ -1382,10 +1410,13 @@ A session two panes publish has a line for each. The panes are the ones the boar
 same list (#1668). `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the
 board's rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
-reads the server's `@cockpit_agents_glob`. A row that a newline in a field cuts short is no pane,
-here as on the board (#1374). The branch is what `git symbolic-ref --quiet --short HEAD` prints in
-the folder, git run in C and without `GIT_DIR` or the other variables that point it at another
-repository (#475, #683). A detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
+reads the server's `@cockpit_agents_glob`. Each field that can hold a newline turns it into a space,
+so no newline cuts a row short. A row with no end, as tmux's format time limit leaves it, makes the
+whole listing read again, up to three times, and a listing cut at each read is refused with
+`cannot list the panes of this tmux server: tmux cut the pane listing three times` (#2718). The
+branch is what `git symbolic-ref --quiet --short HEAD` prints in the folder, git run in C and
+without `GIT_DIR` or the other variables that point it at another repository (#475, #683). A
+detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
 repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
 The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
 not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
@@ -1402,7 +1433,9 @@ Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <r
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control, bidi, line separator and paragraph
 separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
-there. A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
+there. With no list of the panes, who and send say why:
+`cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
+`tmux cut the pane listing three times` (#2718). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
 names the `msg_id` of the message it stored. A read writes its marker only after the body is
 printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
 the marker exits 1 after the body.
