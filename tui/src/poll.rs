@@ -935,9 +935,11 @@ impl Poller {
 #[cfg(test)]
 mod tests {
     use super::{File, STOP, Woke, alive, equals, jobs, key_of, pause, read_interval, slot_of, start_cmd, unmarked};
-    use std::io::Write;
+    use std::io::{BufRead, BufReader, Write};
     use std::os::fd::OwnedFd;
+    use std::process::Stdio;
     use std::sync::atomic::Ordering;
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     /// [`jobs`]'s answer as lines: `W <worst> <name>`, then `M <pane> <id> <state> .<sessionId>
@@ -1090,22 +1092,44 @@ mod tests {
         assert!(!alive("../self"));
         // This test's own process runs, under the test binary's name.
         assert!(!alive(&std::process::id().to_string()));
-        // The kernel names a process after the file it ran: a sleep run through a link named
-        // cockpit-poll is a live poller by its comm, as the poller is by its PR_SET_NAME.
+        // The kernel names a process after the file it ran: a sh run through a link named
+        // cockpit-poll is a live poller by its comm, as the poller is by its PR_SET_NAME. spawn()
+        // can return before the exec has set the comm (#2390), so the test waits for the link's sh
+        // to say "up": code of the new image runs only after the exec named it. A gate sh holds
+        // the exec until the test writes a line, so the read before that line is always a read
+        // before the exec.
         let d = std::env::temp_dir().join(format!("cockpit-alive-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let sleep = ["/bin/sleep", "/usr/bin/sleep"]
-            .into_iter()
-            .find(|p| std::path::Path::new(p).exists())
+        std::os::unix::fs::symlink("/bin/sh", d.join("cockpit-poll")).unwrap();
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "read _ && exec \"$0\" -c 'echo up; read _'"])
+            .arg(d.join("cockpit-poll"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
             .unwrap();
-        std::os::unix::fs::symlink(sleep, d.join("cockpit-poll")).unwrap();
-        let mut child = std::process::Command::new(d.join("cockpit-poll")).arg("30").spawn().unwrap();
         let pid = child.id().to_string();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = out.read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        let before = alive(&pid);
+        child.stdin.as_mut().unwrap().write_all(b"\n").expect("the gate took no go");
+        let up = rx.recv_timeout(Duration::from_secs(10));
         let live = alive(&pid);
         child.kill().unwrap();
         child.wait().unwrap();
         std::fs::remove_dir_all(&d).unwrap();
+        assert!(!before, "a child that has not exec'd the link is no poller");
+        assert_eq!(
+            up.as_deref(),
+            Ok("up\n"),
+            "cockpit-poll {pid} said nothing in 10 s: its exec never ran"
+        );
         assert!(live);
         assert!(!alive(&pid));
     }
