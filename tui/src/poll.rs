@@ -374,7 +374,9 @@ fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
 /// trigger and an outcome split by tabs) is no save: the doctor warns about it, and it stays until
 /// a save by hand or an event writes a good one. Leading zeros are no octal, and a time of 19
 /// digits or more is in the future, so never due: `layout last` refuses one past 2^64 - 1 and
-/// reads the rest as in the future too (#1875).
+/// reads the rest as in the future too (#1875). A save tmux's cut pane listing refused, its record
+/// [`crate::layout::CUT`], is due again [`crate::layout::CUT_RETRY`] seconds after it, not a
+/// whole interval (#2718).
 fn due(now: &str, ival: &str, rec: &str) -> bool {
     let (Ok(Some(secs)), true) = (crate::layout::every(ival), all_digits(now)) else {
         return false;
@@ -383,14 +385,19 @@ fn due(now: &str, ival: &str, rec: &str) -> bool {
         return true;
     }
     let mut f = rec.split('\t');
-    let (Some(t), Some(_), Some(_)) = (f.next(), f.next(), f.next()) else {
+    let (Some(t), Some(_), Some(outcome)) = (f.next(), f.next(), f.next()) else {
         return false;
+    };
+    let wait = if outcome.starts_with(crate::layout::CUT) {
+        crate::layout::CUT_RETRY
+    } else {
+        secs
     };
     if !all_digits(t) {
         return false;
     }
     match (now.parse::<i128>(), t.parse::<i128>()) {
-        (Ok(now), Ok(t)) => now - t >= i128::from(secs),
+        (Ok(now), Ok(t)) => now - t >= i128::from(wait),
         _ => false,
     }
 }

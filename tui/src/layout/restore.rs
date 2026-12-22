@@ -2,8 +2,8 @@
 //! live server, per window and per pane, adding only what is missing, and the restore that does
 //! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
-use crate::data::LayoutPane;
 use crate::data::accounts::MAIN;
+use crate::data::{LISTING_CUT, LayoutPane, Unlisted};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -120,7 +120,10 @@ fn missing(save: &str) -> String {
 /// The plan, with the folder's lock held by the caller.
 fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, String> {
     let (name, v) = read_named(dir, save)?;
-    let (live, left_out) = w.panes()?;
+    let (live, left_out) = w.panes().map_err(|e| match e {
+        Unlisted::Cut => format!("the live read: {LISTING_CUT}"),
+        Unlisted::Failed(why) => why,
+    })?;
     if left_out > 0 {
         let rows = super::left_out_rows(left_out);
         return Err(format!("the live read {rows}: what is there cannot be told"));
