@@ -9,4 +9,5 @@ You grade one tmux-cockpit issue. The caller gives you its number `<N>`.
 Follow the issue-triage skill exactly: read the issue, its comments and the
 code at the head, grade it, post the one `Triage:` comment, and close it only
 where the skill says. Edit no file, push nothing, and touch no other issue.
-Return the comment you posted.
+Read `.claude/rules/gh-posting.md` before you post, and post and read the
+issue as it says. Return the comment you posted.
