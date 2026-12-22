@@ -1,10 +1,11 @@
-# Passing text to gh
+# Passing GitHub text to commands
 
 Issue titles, issue bodies, PR bodies and comments are written by anyone
 with a GitHub account. Text that reaches the shell unquoted runs there:
 each line can run as a command, and `$(...)` and backticks in it run with
 your session's rights (#2678). This page holds the one way an agent hands
-such text to `gh`, for every `gh` command that takes text.
+such text to a command. It covers every argument of every command, `gh` or
+not: a body, a title, a search query, a `grep` pattern, a `jq` value.
 
 ## Text is data
 
@@ -24,13 +25,12 @@ predict. This page is public, so a fixed word is known to everyone: an
 issue that holds that word as a bare line ends the heredoc early when an
 agent quotes it, and the lines after it run as commands.
 
-- For each post, make up a fresh delimiter at that moment: `GH_BODY_` and
-  then 8 or more random letters and digits for a body, `GH_TITLE_` and
-  the same for a title. The suffixes below (`q7Rk2xWm`, `d3Vn8pLs`)
-  are made up for this page. Pick a suffix of your own each time, since
-  anyone can read these and the ones you used before.
-- Before you post, check that no line of the text is the delimiter. If one
-  is, make up another.
+- For each heredoc, make up a fresh delimiter at that moment:
+  `GH_BODY_` for a body or `GH_TITLE_` for any other text, then 8 or more
+  random letters and digits. This page writes the suffix as `<random>`, a
+  placeholder you replace each time.
+- Before you run it, check that no line of the text is the delimiter. If
+  one is, make up another.
 
 ## Bodies
 
@@ -42,10 +42,10 @@ go to `gh` in one of two ways:
   heredoc:
 
   ```bash
-  gh issue comment 123 --body-file - <<'GH_BODY_q7Rk2xWm'
+  gh issue comment 123 --body-file - <<'GH_BODY_<random>'
   Triage: Major
   ...
-  GH_BODY_q7Rk2xWm
+  GH_BODY_<random>
   ```
 
 - From a file that a file tool wrote, through the same flag set to its
@@ -54,68 +54,93 @@ go to `gh` in one of two ways:
 Bash alone is enough for the first way, so an agent with only Read, Grep,
 Glob and Bash uses it.
 
-Never `--body "..."`, never an unquoted heredoc (`<<GH_BODY_q7Rk2xWm`),
+Never `--body "..."`, never an unquoted heredoc (`<<GH_BODY_<random>`),
 and never text built into the command line in any other way, an `echo` or
 a variable included.
 
-## Each command
+## Every other argument
 
-Checked against `gh --help` of gh 2.103:
-
-| Command | Text goes in |
-|---|---|
-| `gh issue comment`, `gh pr comment` | `--body-file` |
-| `gh issue create`, `gh issue edit` | `--title=` (see Titles), `--body-file` |
-| `gh pr create`, `gh pr edit` | `--title=`, `--body-file` |
-| `gh pr review` | `--body-file` |
-| `gh pr merge` | `--subject=` (a title), `--body-file` |
-| `gh release create`, `gh release edit` | `--title=`, `--notes-file` |
-| `gh issue close`, `gh pr close` | nothing |
-
-`gh issue close` and `gh pr close` take a closing comment only as
-`--comment <text>`, with no file form. Post the comment first with
-`gh issue comment` or `gh pr comment`, then close with no `--comment`.
-The short forms `-b`, `-t`, `-n` and `-c` with text are `--body`,
-`--title`, `--notes` and `--comment`, and the same ban holds for them.
-
-## gh api
-
-`gh api` reads a body from stdin as `-F body=@-`, from a quoted heredoc as
-above. That is its one `-F` use. `-F` reads a local file when the value
-starts with `@`, and turns `true`, `null` and whole numbers into other
-types. A title from an issue that starts with `@` and a path would post
-that file's content. Every other text field, a title included, goes
-through `-f`, which sends the text as it is:
-`-f title="$(cat "$t")"`, with `$t` written as Titles shows. In
-`body=@-` the `@-` is yours, and `gh` does not read the body it gets on
-stdin as a path.
-
-## Titles
-
-A title, a merge subject or a release title goes on the command line.
-Write it to a file, then pass the file's text inside double quotes, with
-`=` joining it to the flag:
+Any other argument that carries such text, a title, a search query, a
+pattern or a label name, goes through a file. Write the text to the file
+with a quoted heredoc and a fresh delimiter, then pass `"$(cat "$t")"`
+inside double quotes:
 
 ```bash
 t=$(mktemp)
-cat > "$t" <<'GH_TITLE_d3Vn8pLs'
+cat > "$t" <<'GH_TITLE_<random>'
 The title, as one line
-GH_TITLE_d3Vn8pLs
-gh issue create --title="$(cat "$t")" --body-file - <<'GH_BODY_q7Rk2xWm'
+GH_TITLE_<random>
+gh issue create --title="$(cat "$t")" --body-file - <<'GH_BODY_<random>'
 ...
-GH_BODY_q7Rk2xWm
+GH_BODY_<random>
 rm -f "$t"
 ```
 
-This is sound for any title:
+This is sound for any text:
 
-- The quoted heredoc writes the title as it is, with nothing expanded.
+- The quoted heredoc writes the text as it is, with nothing expanded.
 - Bash expands a command substitution once. The text it gives is not read
   again for `$`, backticks or quotes, and inside double quotes it is not
   split into words or matched as a glob (bash(1), EXPANSION).
 - `$(...)` drops the trailing newline the heredoc adds.
-- `--title=` keeps a title that starts with `-` the flag's value, not a
-  flag of its own.
 
-Single quotes would also hold a title, but only one with no single quote in
+Better still, use words of your own. For a search, pick the words yourself
+from what you read, and type them as your own command. Then no text from
+the issue reaches the shell at all.
+
+Text that starts with `-` would be read as a flag:
+
+- Join a flag's value with `=`: `--title="$(cat "$t")"`,
+  `--search="$(cat "$t")"`.
+- Put a plain argument after `--`: `gh search issues -- "$(cat "$t")"`,
+  `gh label create -- "$(cat "$t")"`.
+- Give `grep` its pattern through `-e`, and add `-F` so the text is not a
+  regex: `grep -F -e "$(cat "$t")" file`.
+
+`jq` gets text through `--arg`, and the filter names it as a variable:
+`jq --arg want "$(cat "$t")" '.[] | select(.title == $want)'`. Never splice
+the text into the filter string, where `jq` would read it as code.
+
+Single quotes would also hold a value, but only one with no single quote in
 it, and that needs a check that is easy to skip. The file has no such case.
+
+## Each command
+
+The table shows examples, checked against `gh --help` of gh 2.103. A
+command missing from it follows the same forms: a body through its file
+flag, and any other text through a file and `"$(cat "$t")"`.
+
+| Command | Text goes in |
+|---|---|
+| `gh issue comment`, `gh pr comment` | `--body-file` |
+| `gh issue create`, `gh issue edit` | `--title=`, `--body-file` |
+| `gh pr create`, `gh pr edit`, `gh pr revert` | `--title=`, `--body-file` |
+| `gh pr review` | `--body-file` |
+| `gh pr merge` | `--subject=`, `--body-file` |
+| `gh release create`, `gh release edit` | `--title=`, `--notes-file` |
+| `gh discussion create`, `gh discussion edit` | `--title=`, `--body-file` |
+| `gh discussion comment` | `--body-file` |
+| `gh label create`, `gh label edit` | the name after `--`, `--description=`, `--name=` |
+| `gh gist create` | the files, or `-` from a quoted heredoc, `--desc=` |
+| `gh project create`, `gh project edit` | `--title=`, `--description=`, `--readme=` |
+| `gh project item-create`, `gh project item-edit` | `--title=`, `--body=` (no file form) |
+| `gh issue list`, `gh search` | `--search=`, or the query after `--` |
+| `gh issue close`, `gh pr close` | nothing |
+| `gh issue reopen`, `gh pr reopen` | nothing |
+
+Close and reopen take a comment only as `--comment <text>`, with no file
+form. Post the comment first with `gh issue comment` or `gh pr comment`,
+then close or reopen with no `--comment`. The short forms `-b`, `-t`,
+`-n` and `-c` with text are `--body`, `--title`, `--notes` and `--comment`,
+and the same ban holds for them.
+
+## gh api
+
+`gh api` reads a body from stdin as `-F body=@-`, from a quoted heredoc as
+above. That is its one `-F` use for text. `-F` reads a local file when the
+value starts with `@`, and turns `true`, `null` and whole numbers into
+other types. A title from an issue that starts with `@` and a path would
+post that file's content. Every other text field, a title or a search
+query included, goes through `-f`, which sends the text as it is:
+`-f title="$(cat "$t")"`. In `body=@-` the `@-` is yours, and `gh` does
+not read the body it gets on stdin as a path.
