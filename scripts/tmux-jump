@@ -13,7 +13,7 @@ case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal (#2521)
 # shellcheck source=lib/tui.sh
-. "$d/lib/tui.sh" || exit 1   # tui_state, tui_refusal, tui_failed (#2718)
+. "$d/lib/tui.sh" || exit 1   # tui_panes (#2718)
 
 # The bind passes the pane: run-shell sets no $TMUX_PANE (#45). And the client: a
 # bare switch-client moves the most recently active one, which may be another (#296).
@@ -28,22 +28,11 @@ if [ -z "$client" ]; then
     printf '%s\n' "cockpit: tmux-jump needs the client the key was pressed in, so nothing moved" >&2
     exit 1
 fi
-# The panes come from cockpit-tui panes, the one pane listing: cockpit's own popups left out, a
-# listing tmux's format time limit cut read again, and state and review read only on a pane that
-# runs an agent by the board's rule (#2718). A board tui_state refuses runs no verb, and
-# tui_refusal's line says why. A failed verb gets tui_failed's words: stale_fix's line for a board
-# older than the plugin, one with no panes, else the verb's own, such as an agent list that is
-# empty or a listing tmux cut at each read. Either way the client is told and nothing moves. The
-# verb prints nothing on stderr when it exits 0, so 2>&1 keeps the rows apart from its words.
-if ! tui_state; then
-    tui_refusal "$TUI_RC" "$TUI_VER"
-    dmsg -c "$client" "cockpit: tmux-jump moved nothing: $REPLY" 2>/dev/null
-    exit 1
-fi
-rows=$("$COCKPIT_TUI_BIN" panes id,state,review 2>&1)
-rc=$?
-if [ "$rc" != 0 ]; then
-    tui_failed "$rc" "panes id,state,review" "$rows"
+# The panes come from tui_panes, the one pane listing: cockpit's own popups left out, a listing
+# tmux's format time limit cut read again, and state and review read only on a pane that runs an
+# agent by the board's rule (#2718). When the board cannot give it, the client is told why and
+# nothing moves.
+if ! tui_panes id,state,review; then
     dmsg -c "$client" "cockpit: tmux-jump moved nothing: $REPLY" 2>/dev/null
     exit 1
 fi
@@ -65,7 +54,7 @@ while IFS= read -r line; do
     elif [ "$review" = pending ]; then
         review_pending+=("$id")
     fi
-done < <(printf '%s\n' "$rows" | sort -t% -k2 -n)
+done < <(printf '%s\n' "$PANE_ROWS" | sort -t% -k2 -n)
 
 # Order of urgency: blocked agents, unsent reviews, then unread diffs.
 # The +alternate form: bash < 4.4 reads an empty array as unset under set -u.
