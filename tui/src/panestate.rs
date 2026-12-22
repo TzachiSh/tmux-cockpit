@@ -1343,6 +1343,30 @@ pub fn poll(pane: &str, st: State, ask: Option<&str>) -> Result<(), TmuxError> {
 mod tests {
     use super::*;
 
+    /// #2719: a state write sent again is its guarded call alone, and neither its if-shell nor the
+    /// inner if has an else body, so a test the format time limit cuts, which reads empty, writes
+    /// nothing. [`guard`]'s else body runs on a cut test, which is right for a due write only.
+    #[test]
+    fn a_resend_has_no_else_body_at_either_level() {
+        let held = Some(Mark { at: 0, held: Some("done") });
+        let c = call_with("%3", &Req::PostTool(Caller::Main, "Bash".into()), None, "", held);
+        let when = keyed(&ask_test(&Caller::Main, Some("Bash")));
+        let test = format!("#{{&&:#{{==:#{{@panestate}},done}},{when}}}");
+        assert_eq!(c.len(), 6, "an if-shell with no else body: {c:?}");
+        assert_eq!(c[..5], ["if-shell", "-F", "-t", "%3", test.as_str()]);
+        let body = c[5]
+            .strip_prefix(&format!("if -F -t %3 '{test}' \""))
+            .expect("the inner if and its test");
+        assert!(
+            body.starts_with("set-option -pq -t %3 @panestate running ; display-message -p"),
+            "{body}"
+        );
+        assert!(
+            body.ends_with('"') && !body.contains("' '' \""),
+            "the inner if has one body: {body}"
+        );
+    }
+
     /// POSIX cksum's own check values: the empty text, and 123456789 as `printf` hands it over.
     #[test]
     fn cksum_gives_posix_values() {
