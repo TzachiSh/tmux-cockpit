@@ -33,8 +33,8 @@ TUI_BOUND=2
 # tui/src/layout.rs), the board's own wait for a lock another layout command holds, plus
 # TUI_BOUND's 2 s that any board call gets. So the board's "another layout command held" answer
 # comes before the bound ends it. Only for calls that take that lock: the load's layout pinned
-# (#2666).
-# shellcheck disable=SC2034  # read by cockpit.tmux
+# (#2666) and tm's offer (scripts/tm, #2688).
+# shellcheck disable=SC2034  # read by cockpit.tmux and scripts/tm
 TUI_LOCK_BOUND=4
 # The seconds install.sh --check's reconcile row gives cockpit-tui subs reconcile, which reads the
 # tail of every log in the hooks' subs folder (#2705). Measured on a release board: medians of
