@@ -256,8 +256,10 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
 /// limit cut drops the pane's row whole, and a one-pane listing comes back empty, as if no pane
 /// were there (cmd-list-panes.c, tmux 3.8). No line is no pane, and an empty line is a row cut
-/// before its first field. tmux keeps no newline in a name or a title (`clean_name` in tmux.c), and
-/// a field that can hold one turns it into a space in its format, as [`FIELDS`]' do.
+/// before its first field. A row split at a newline would read as cut at each read, for as long as
+/// its pane lives, so every field that can hold one turns it into a space in its format, as
+/// [`FIELDS`]' do: an option keeps the value it was set to, and tmux 3.6 printed an argv0 raw.
+/// tmux 3.8 keeps none in a name or a title (`clean_name` in tmux.c).
 pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
     let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
     reread(&["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep))
@@ -1886,9 +1888,19 @@ pub(crate) const SEP: char = '\u{1f}';
 
 /// Split on `\037`, not tab: a tab in a cwd shifts every later field. tmux never
 /// escapes format output, so free-form fields strip NL, TAB and US in-format;
-/// `#{q:}` would pass control characters raw.
+/// `#{q:}` would pass control characters raw. A newline left in a row splits it, and
+/// [`pane_listing`] reads a split row as cut at each read (#2718). The command is stripped too:
+/// tmux 3.6 printed an argv0 holding one raw (`parse_window_name` in names.c), and 3.8 cleans it
+/// (`clean_name` in tmux.c). Left raw: tmux's ids, numbers and layout, the session and window
+/// names, which `clean_name` refuses or escapes with a control character in them, and options
+/// only cockpit writes, each with a value that holds none: @panestate a state word
+/// (`panestate::poll_call`), @cockpit_session an id `board::is_session_id` checked
+/// (`hook::session::seen`), @cockpit_review a word (`plan` in hook/plugins/review_gate.rs and
+/// `deliver` in scripts/lib/review-deliver.sh) and @cockpit_review_queued a buffer name
+/// (`deliver`).
 const FIELDS: &str = concat!(
-    "#{pane_id}\u{1f}#{session_name}:#{window_index}\u{1f}#{window_name}\u{1f}#{pane_current_command}",
+    "#{pane_id}\u{1f}#{session_name}:#{window_index}\u{1f}#{window_name}",
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{pane_current_command}}}}",
     "\u{1f}#{?#{@panestate},#{@panestate},-}",
     "\u{1f}#{?#{@cockpit_title},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_title}}}},-}",
     "\u{1f}#{?#{@panestate_msg},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_msg}}}},-}",
@@ -2486,9 +2498,8 @@ pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
 }
 
 /// [`layout_panes`]' parse of [`pane_listing`]'s `rows`. A row that opens with a pane id but
-/// does not parse is left out and counted: a `\037` that tmux printed raw, as
-/// `#{pane_current_command}` can for an argv0 holding one, shifted its fields. The rows share
-/// one [`Procs`], so the agent test forks at most one `ps` for the list (#2159).
+/// does not parse is left out and counted. The rows share one [`Procs`], so the agent test forks
+/// at most one `ps` for the list (#2159).
 fn layout_rows(rows: &[String]) -> (Vec<LayoutPane>, usize) {
     let (mut panes, mut left_out, mut procs_t) = (vec![], 0, None);
     for row in rows.iter().map(|l| l.split(SEP).collect::<Vec<_>>()) {
