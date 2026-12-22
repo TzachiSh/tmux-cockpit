@@ -9,11 +9,12 @@ mod fake;
 use cockpit_tui::poll::poll_main;
 use std::path::Path;
 
-/// One pane's row as the tick's format asks it: 13 tab-separated fields, the title last, ended by
-/// \x1f and the server's pid.
-fn whole(cmd: &str, glob: &str, view: &str, job: &str) -> String {
+/// A pane's row as the tick's format asks it: 14 tab-separated fields, whether it is no cockpit
+/// popup second, the title last, ended by \x1f and the server's pid.
+fn row(id: &str, shown: &str, cmd: &str, glob: &str, view: &str, job: &str) -> String {
     let f = [
-        "%1",
+        id,
+        shown,
         cmd,
         glob,
         view,
@@ -30,11 +31,16 @@ fn whole(cmd: &str, glob: &str, view: &str, job: &str) -> String {
     format!("{}\u{1f}4242\n", f.join("\t"))
 }
 
-/// A row cut in its third field, as tmux leaves it: the pane id and two tabs (#2700's triage).
-const CUT: &str = "%1\tsleep\t\n";
+/// Pane %1's row, whole.
+fn whole(cmd: &str, glob: &str, view: &str, job: &str) -> String {
+    row("%1", "1", cmd, glob, view, job)
+}
 
-/// A row cut at its title: all 13 fields, the title empty and no end after it.
-const TITLE_CUT: &str = "%1\tsleep\t0\t\t\t\t\t\t\t\t\t\t\n";
+/// A row cut in its third field, as tmux leaves it: the pane id and two tabs (#2700's triage).
+const CUT: &str = "%1\t1\t\n";
+
+/// A row cut at its title: all 14 fields, the title empty and no end after it.
+const TITLE_CUT: &str = "%1\t1\tsleep\t0\t\t\t\t\t\t\t\t\t\t\n";
 
 /// One tick of the poller (--once) on the stand-in. Its list-panes calls, and whether it wrote
 /// E_LATE and E_PANES to @cockpit_poll_err.
@@ -97,6 +103,27 @@ fn a_row_cut_at_its_title_is_read_again() {
     let w = whole("sleep", "0", "", "");
     let (n, late, panes, calls) = tick("title", &[TITLE_CUT, &w]);
     assert_eq!((n, late, panes), (2, false, false), "read again: {calls}");
+}
+
+/// A listing of one empty line, as tmux prints a row whose format it cut before its first field, is
+/// a cut: the line has no end.
+#[test]
+fn a_listing_of_one_empty_line_is_a_cut() {
+    let (n, late, panes, calls) = tick("blank", &["\n"]);
+    assert_eq!((n, late, panes), (3, false, false), "read three times, the tick ended: {calls}");
+}
+
+/// The listing asks every pane, with no `-f` filter: tmux expands a filter apart from the row, and
+/// one it cut drops the row whole, so a one-pane listing came back empty, as if no pane were there.
+/// A cockpit popup is told by its row's second field instead, and the scan leaves it alone: its
+/// view mark on a pane that runs no agent is not taken off.
+#[test]
+fn the_listing_asks_every_pane_and_skips_a_popup_by_its_row() {
+    let w = format!("{}{}", row("%2", "0", "sleep", "0", "1", ""), whole("sleep", "0", "", ""));
+    let (_, _, panes, calls) = tick("popup", &[&w]);
+    let listing = calls.lines().find(|l| l.starts_with("list-panes ")).unwrap_or_default();
+    let unmarked = calls.contains("set-option -pu -t %2 @cockpit_agentview");
+    assert_eq!((listing.contains(" -f "), unmarked, panes), (false, false, false), "{calls}");
 }
 
 /// An empty listing is no cut: no row came back at all, and the poller ends with E_PANES.
