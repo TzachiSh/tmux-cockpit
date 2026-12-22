@@ -5473,8 +5473,8 @@ printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"exit"}\n' "$
 ow "$OWB" "$DIR/scripts/agent-state" sub-end
 is "#1658: SessionEnd drops its session's list and the lists past 7 days, and nothing else" \
     "$OWU1" "$(if [ -d "$OWL" ]; then ls "$OWL"; else echo "no writes folder"; fi)"
-# A native install's claude renames itself to its version, which no agent glob names:
-# version_cmd is what tells its pane runs an agent.
+# A native install's claude renames itself to its version, which no agent glob names: the pane
+# listing's agent field, by the board's rule, is what tells its pane runs an agent.
 git -C "$OWDIR" checkout -q -- f
 OWC=$("$TMUX_REAL" -L "$OW" split-window -t t -c "$OWDIR" -P -F '#{pane_id}' 'exec -a 2.1.318 bash')
 ow_cmd() { "$TMUX_REAL" -L "$OW" display-message -p -t "$OWC" '#{pane_current_command}'; }
@@ -35471,7 +35471,7 @@ is "the size options are ceilings, percent or cells" "-w 120 -h 10" \
 is "and never floors" "-w 140 -h 14" "$(tpsize '7|3||90%|40|' 200 50)"
 # #2547: ceiling spells its digits out, so a size option with a non-ASCII digit is said and not
 # used, whatever the bash. bash +O globasciiranges runs tm as bash 4 does, and the row first proves
-# the glob range widens there, as version_cmd's rows do (#830).
+# the glob range widens there, as is_pane's rows do (#830).
 if TPLOC=$(utf8_loc); then
     for tpd in ² ١; do
         tpw="5$tpd%"
@@ -44513,7 +44513,7 @@ av_bindrow "...and with underscores (2_1_318)" 2_1_318 "aa|alpha|running"
 av_bindrow "digits with one dot (3.11) are no version title: no bind" 3.11 "||"
 av_bindrow "...nor a version with a letter in it (2.1.3a)" 2.1.3a "||"
 # tmux keeps a relative path (it cuts only a name that starts with /) and shows /x/--2.1.318
-# as --2.1.318 (dashes first): version_cmd and claude_cmd read them through cmd_base (#757).
+# as --2.1.318 (dashes first): version_shaped and claude_cmd read them through cmd_base (#757).
 av_bindrow "a pane running ./2.1.318 binds its job: the path is cut" ./2.1.318 "aa|alpha|running"
 av_bindrow "a pane running /x/--2.1.318 binds its job: the dashes are cut" /x/--2.1.318 \
     "aa|alpha|running"
@@ -44553,7 +44553,7 @@ av_tm set -g @cockpit_agents_glob '|codex|'; av_once bind.json >/dev/null
 is "...and with claude dropped from the glob, its bind ends: job, name, job state, state" \
     "|||" "$(avo @cockpit_job "$BGB")|$(avo @cockpit_job_name "$BGB")|$(avo @cockpit_job_state "$BGB")|$(avo @panestate "$BGB")"
 av_tm kill-pane -t "$BGB"
-# The glob flag comes from version_cmd, not claude_cmd: a claude pane the glob leaves out is
+# The glob flag comes from version_shaped, not claude_cmd: a claude pane the glob leaves out is
 # no agent, so its agent-view mark goes. claude_cmd there would keep it.
 BGV=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "exec -a claude sleep 300")
 av_tm set-option -p -t "$BGV" @cockpit_agentview 1
@@ -44707,7 +44707,7 @@ mkdir -p "$DS/notail"
 printf '#!/bin/sh\ncase " $* " in *" --pid="*) exit 1 ;; esac\nexec %s "$@"\n' \
     "$(tq "$(command -v tail)")" > "$DS/notail/tail"; chmod +x "$DS/notail/tail"
 ( cd "$DIR" && PATH="$DS/notail:$PATH" TMPDIR="$DST" TMUX_TMPDIR="$DSS" \
-    exec tests/only.sh '^cmdname.sh: cmd_base cuts' ) </dev/null >"$DS/log" 2>&1
+    exec tests/only.sh '^pane.sh: is_pane, is_session and is_window' ) </dev/null >"$DS/log" 2>&1
 dsr=$?; [ "$dsr" = 0 ] || dsr="$dsr: $(tail -3 "$DS/log" | tr '\n' ' ')"
 is "the nested run of one block under a TMPDIR holding \$, \` and ' passes" "0" "$dsr"
 dsl=$(listeners_in "$DSS"); dsf=$(find "$DSS" -type s 2>/dev/null)
@@ -44996,46 +44996,12 @@ unset -f nt_run nt_ppid nt_reap
 unset NT NTS NTP NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm nt_bf nt_line
 fi
 
-echo "== cmdname.sh: cmd_base cuts a path and leading dashes for the agent tests (#757) =="
-# The functions themselves, beside the pane rows in the poller's bind blocks. tmux's
-# parse_window_name (format.c) drops leading dashes, then cuts a path
-# only when the name starts with /, so ./2.1.318 and /x/--2.1.318 (shown as --2.1.318) reach
-# these cuts from a pane. The Rust twin is pinned through claude_cmd in
-# tui/tests/basket_claude_cmd.rs. A subshell keeps CMD_BASE and the functions out of the suite.
-cn_run() {                    # cn_run <fn> <names...>: one word per name, 1|0 or CMD_BASE
-    (
-        . "$DIR/scripts/lib/cmdname.sh" || exit 1
-        f=$1; shift; out=
-        for n in "$@"; do
-            if [ "$f" = cmd_base ]; then cmd_base "$n"; out+=" $CMD_BASE"
-            elif "$f" "$n"; then out+=" 1"; else out+=" 0"; fi
-        done
-        printf '%s' "${out# }"
-    )
-}
-is "cmd_base: /x/2.1.318, -claude and --2.1.318 lose the path and the dashes" \
-   "2.1.318 claude 2.1.318" "$(cn_run cmd_base /x/2.1.318 -claude --2.1.318)"
-is "version_cmd reads the cut name: /x/2.1.318 and --2.1.318 are version titles, -claude not" \
-   "1 0 1" "$(cn_run version_cmd /x/2.1.318 -claude --2.1.318)"
-# A glob range [0-9] matches ² in en_US.UTF-8 when globasciiranges is off, as in bash before 5;
-# version_cmd spells its digits out, so it counts ASCII digits whatever the bash (#830). utf8_loc
-# proves the regex range widens; the row first proves the glob range does too, or it answers
-# "the glob range does not widen" and fails, never passing against a version_cmd it can't test
-# (#757).
-if CNLOC=$(utf8_loc); then
-    for cnd in ² ١; do
-        is "with globasciiranges off in en_US.UTF-8, version_cmd: 1.$cnd.1 is no version title" \
-           "no" "$(env LOCPATH="$CNLOC" LC_ALL=en_US.UTF-8 bash -c 'shopt -u globasciiranges
-                case $2 in [0-9]) ;; *) echo "the glob range does not widen"; exit ;; esac
-                . "$1"; if version_cmd "1.$2.1"; then echo yes; else echo no; fi' _ \
-                "$DIR/scripts/lib/cmdname.sh" "$cnd" 2>/dev/null)"
-    done
-else
-    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
-        "loaded" "none"
-fi
-# #2530: is_pane spells its digits out too, so %² and %١ are no pane ids whatever the bash. The row
-# first proves the glob range widens with globasciiranges off, as version_cmd's does.
+echo "== pane.sh: is_pane, is_session and is_window spell their digits out (#2530, #2536) =="
+# A glob range [0-9] matches ² in en_US.UTF-8 when globasciiranges is off, as in bash before 5, so
+# each id check spells its digits out and counts ASCII digits whatever the bash (#830). utf8_loc
+# proves the regex range widens, and each row first proves the glob range does too, or it answers
+# "the glob range does not widen" and fails, never passing against a check it cannot test.
+# #2530: is_pane: %² and %١ are no pane ids whatever the bash.
 if PNLOC=$(utf8_loc); then
     for pnd in ² ١; do
         is "#2530: with globasciiranges off in en_US.UTF-8, is_pane: %$pnd is no pane id" \

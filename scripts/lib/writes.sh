@@ -31,25 +31,30 @@ writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
 # at <root>, is another live session's and not the pane's own session's. Then the change is
 # the other pane's to review. 1 when one file is the pane's session's or nobody's. 2 when the
 # panes cannot be read: cockpit-tui's pane listing, which gives tmux's list whole or fails
-# (#2718), failed, and its words are on stderr. A row tmux cut would have made a live session's
-# files nobody's, or the pane's own another session's. A session is
-# live while a pane of this server holds its id in @cockpit_session and runs an agent: its
-# command in the agent glob, read by tmux's m/i, or a name shaped like a Claude version. Its
-# caller has version_cmd, which tmux-review loads at its top. A file is another session's while
+# (#2718), failed, and stderr has "the pane list cannot be read: <its words>". A row tmux cut
+# would have made a live session's files nobody's, or the pane's own another session's. A
+# session is live while a pane of this server holds its id in @cockpit_session and runs an agent
+# by the board's rule, the listing's agent field. A file is another session's while
 # that session's newest line for it is newer than the file. Whatever else cannot be read, a path
 # git quotes, a file stat cannot see, a missing list, leaves the file nobody's.
 writes_elsewhere() {
-    local pane=$1 root=$2 dir own="" id p t m line g cmd rows us=$'\037'
+    local pane=$1 root=$2 dir own="" id p t m line g out us=$'\037'
     local -A live=() other=() mine=() mtime=()
     local -a want=()
     writes_dir || return 1; dir=$REPLY
     [ -d "$dir" ] || return 1
-    rows=$("$COCKPIT_TUI_BIN" panes id,session,agent,command) || return 2
-    while IFS=$us read -r p id g cmd; do
+    # One call, its stderr with its rows: a listing that fails prints no row, and a line it says
+    # beside its rows holds no \037, so it reads as no pane's.
+    if ! out=$("$COCKPIT_TUI_BIN" panes id,session,agent 2>&1); then
+        line=${out%%$'\n'*}
+        printf 'the pane list cannot be read: %s\n' "${line#cockpit-tui: panes: }" >&2
+        return 2
+    fi
+    while IFS=$us read -r p id g; do
         case $id in ''|*[!A-Za-z0-9_-]*) continue ;; esac
         if [ "$p" = "$pane" ]; then own=$id
-        elif [ "$g" = 1 ] || version_cmd "$cmd"; then live[$id]=1; fi
-    done <<< "$rows"
+        elif [ "$g" = 1 ]; then live[$id]=1; fi
+    done <<< "$out"
     [ -z "$own" ] || unset 'live[$own]'
     for id in "${!live[@]}"; do
         [ -f "$dir/$id" ] && [ ! -L "$dir/$id" ] || continue
