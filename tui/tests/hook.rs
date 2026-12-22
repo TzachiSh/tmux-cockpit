@@ -3242,9 +3242,9 @@ fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, St
 fn read_again_logged(name: &str, first: &str, later: &str, log: &str) -> ((Option<i32>, String, String), String) {
     let f = fixture(name);
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
-    let (log, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
+    let (calls, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
     let body = [
-        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", log.display()),
+        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", calls.display()),
         "[ \"$1\" = show-options ] || exit 0\n".to_string(),
         format!("n=$(($(cat '{0}' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{0}'\n", n.display()),
         format!("if [ \"$n\" = 1 ]; then\n{first}\nelse\n{later}\nfi\n"),
@@ -3259,7 +3259,7 @@ fn read_again_logged(name: &str, first: &str, later: &str, log: &str) -> ((Optio
     ];
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
     let said = verb_said(&f.0.join("state"), "session", p, &env);
-    (said, std::fs::read_to_string(&log).unwrap_or_default())
+    (said, std::fs::read_to_string(&calls).unwrap_or_default())
 }
 
 /// The switch record whole, as [`read_again`]'s reads print it, and the pane reads ([`READS`]).
