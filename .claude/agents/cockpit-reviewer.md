@@ -96,6 +96,10 @@ show `HEAD is now at ... Merge H into M` and a totals line. Compare each
 total with the same job's total on master's latest run. Skipped jobs have
 no log; ignore them. Read the tmux-master job's own conclusion, since it
 runs with continue-on-error. A run on an older master is not a pass.
+The mod-tests legs have no suite totals. A pinned leg must pass, and the
+"Ran N tests across M files" line in its log must have N at least master's.
+The newest legs run with continue-on-error like tmux-master: read their
+conclusion and name the version their log prints, but do not require them.
 
 Then look for plain bugs in the changed lines: wrong logic, a path
 unquoted in a command string, a missed error path, a race, a test that
@@ -155,9 +159,9 @@ reviewer's.
 
 1. Lint the comment you will post in step 4, the same text, on stdin:
 
-       python3 -I <linter> --body <<'GH_BODY_w4Tz9cHb'
+       python3 -I <linter> --body <<'GH_BODY_<random>'
        <the comment>
-       GH_BODY_w4Tz9cHb
+       GH_BODY_<random>
 
    Reword each line it names until it prints `prose ok`. Change only how
    a line is worded. The verdict, the sha, each finding's severity, mark,
@@ -191,13 +195,13 @@ reviewer's.
 4. Otherwise post the text step 1 linted, as `.claude/rules/gh-posting.md`
    says:
 
-       gh pr comment <N> --body-file - <<'GH_BODY_k2Mx7rQe'
+       gh pr comment <N> --body-file - <<'GH_BODY_<random>'
        <name>, reviewer for #<N>
 
        VERDICT: ...
 
        <!-- cockpit-review pr=<N> sha=<H> by=<name> -->
-       GH_BODY_k2Mx7rQe
+       GH_BODY_<random>
 
 5. Find your comment with the command from step 3, the owner check
    included, and end your reply with the URL it prints.
