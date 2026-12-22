@@ -482,6 +482,8 @@ the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the
 save leaves in `@cockpit_layout_last` ([Layout saves](layouts.md#layout-saves)). A save that
 failed warns, with that line, and `tm --save` shows why. A save whose pane listing tmux cut
 at each read warns with its `cut:` line, and says the timer tries again within a minute (#2718).
+With `@cockpit_bg_poll` or `@cockpit_layout_interval` off, no timer runs, so the row says that
+only event and exit saves run, and with an interval `layout every` refuses it gives that warning.
 An automatic save that skipped, before
 the restore is decided or while a restore held the saves, is `ok` with its line. A server whose
 `layout pinned` was refused, or gave no answer within its bound, as it started stays undecided

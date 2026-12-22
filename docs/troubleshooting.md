@@ -177,11 +177,16 @@ the call and the hook says so. These stay as they are:
 **A busy or paused tmux server cuts the pane listing.**
 A cut in a `list-panes` row leaves it without its end, `\037` and the server's pid. The layout
 save, its plan and the poller read every pane with one listing (`pane_listing` in
-`tui/src/data.rs`) and read a cut listing again up to three times (#2700, #2718). The save and the
-poller act only on a listing whole in every row. A plan's check of which pane runs a session
-(`resume::panes` in `tui/src/resume.rs`) reads its own listing with no such check yet (#2718). A
-save cut at each read writes no save. It records `cut: tmux cut the pane listing three times; no
-save written`, the timer tries it again a minute later, and the doctor's `layout-save` row warns.
+`tui/src/data.rs`) and read a cut listing again up to three times (#2700, #2718). So do the check
+of which pane runs a session (`resume::panes` in `tui/src/resume.rs`), behind a restore and the
+board's `o`, and the sweep's list of the panes' config dirs. Each acts only on a listing whole in
+every row. A session whose running a listing cut at each read leaves untold is resumed nowhere:
+`cockpit-tui resume` says `tmux cut the pane listing three times: run it again`, and a restore is
+refused with the pane and its claude named first. A sweep whose list of dirs is cut at each read
+starts no poller and takes back no slot, and a poller that runs goes on.
+A save cut at each read writes no save. It records `cut: tmux cut the pane listing three times; no
+save written`, the timer, when timed saves run, tries it again a minute later, and the doctor's
+`layout-save` row warns.
 A plan or a restore is refused with `the live read: tmux cut the pane listing three times`.
 Cockpit's popups are told apart by a field of the row, not by a `-f` filter: tmux expands a filter
 apart from the row, and a cut filter drops the pane's row whole. A newline in a field would split
