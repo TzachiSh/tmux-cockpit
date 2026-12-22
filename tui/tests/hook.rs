@@ -837,7 +837,7 @@ fn accounts_takes_a_pooled_folder_and_dirs_reads_no_pool() {
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
     let skipped = format!(
-        "cockpit-tui: accounts: skipped {0}: never used, no login in its .claude.json and no projects folder: log in once with 'CLAUDE_CONFIG_DIR={0}' claude, or name mem in @cockpit_pool\n",
+        "cockpit-tui: accounts: skipped {0}: never used, no login in its .claude.json and no projects folder: log in once with CLAUDE_CONFIG_DIR='{0}' claude, or name mem in @cockpit_pool\n",
         mem.display()
     );
     let (code, out, err) = accounts_out(&[], &env);
