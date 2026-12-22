@@ -1381,23 +1381,20 @@ mod tests {
     /// nothing. [`guard`]'s else body runs on a cut test, which is right for a due write only.
     #[test]
     fn a_resend_has_no_else_body_at_either_level() {
-        let held = Some(Mark { at: 0, held: Some("done") });
-        let c = call_with("%3", &Req::PostTool(Caller::Main, "Bash".into()), None, "", held);
-        let when = keyed(&ask_test(&Caller::Main, Some("Bash")));
-        let test = format!("#{{==:#{{&&:#{{==:#{{@panestate}},done}},{when}}},1}}");
-        assert_eq!(c.len(), 6, "an if-shell with no else body: {c:?}");
-        assert_eq!(c[..5], ["if-shell", "-F", "-t", "%3", test.as_str()]);
-        let body = c[5]
-            .strip_prefix(&format!("if -F -t %3 '{test}' \""))
-            .expect("the inner if and its test");
+        let r = Req::PostTool(Caller::Main, "Bash".into());
+        // the body as the first send's guard() holds it, in its inner if's double quotes
+        let first = call_with("%3", &r, None, "", Some(Mark { at: 0, held: None }));
+        let (_, body) = first[6].rsplit_once("' '' \"").expect("guard()'s inner if");
+        let body = body.strip_suffix('"').expect("the body's closing quote");
         assert!(
             body.starts_with("set-option -pq -t %3 @panestate running ; display-message -p"),
             "{body}"
         );
-        assert!(
-            body.ends_with('"') && !body.contains("' '' \""),
-            "the inner if has one body: {body}"
-        );
+        let c = call_with("%3", &r, None, "", Some(Mark { at: 0, held: Some("done") }));
+        let when = keyed(&ask_test(&Caller::Main, Some("Bash")));
+        let test = format!("#{{&&:#{{==:#{{@panestate}},done}},{when}}}");
+        assert_eq!(c, guard_whole("%3", &test, body));
+        assert_eq!(c.len(), 6, "an if-shell with no else word: {c:?}");
     }
 
     /// POSIX cksum's own check values: the empty text, and 123456789 as `printf` hands it over.
