@@ -1448,6 +1448,16 @@ is "run-lint (#1861): a kept pipe with a reason passes" "0|" \
    "$(rl kept "$rl_old   # pipe kept: a reader that drips")"
 is "run-lint (#1861): a kept pipe with no reason fails" "1|$RL/bare.sh:1: $rl_old   # pipe kept:" \
    "$(rl bare "$rl_old   # pipe kept:")"
+# The reader's own assignment can hold a quoted $( ) over lines, with quotes inside it.
+cat > "$RL/gg.sh" <<'RL_GG'
+printf '%s' "$p" \
+    | TMUX="$S,0,0" TMUX_PANE="$("$TMUX_REAL" -L "$G" display-message -p -t "s:$1" \
+        '#{pane_id}')" \
+      "$DIR/scripts/agent-context" >/dev/null 2>&1
+RL_GG
+rl_g=$("$DIR/tests/run-lint.sh" "$RL/gg.sh" 2>/dev/null)
+is "run-lint (#1861): a reader whose assignment is a quoted \$( ) over lines is still named" \
+   "1|$RL/gg.sh:1: printf '%s' \"\$p\" \\" "$?|$rl_g"
 is "run-lint (#1861): tests/run.sh pipes no payload" "" \
    "$("$DIR/tests/run-lint.sh" "$DIR/tests/run.sh" 2>&1)"
 # The reader carries quote, $( ) and here-doc state from line to line, so a slip anywhere in
@@ -1462,7 +1472,7 @@ RLL=$rl_old awk -v m="$rl_m" 'NR == m { print ENVIRON["RLL"] } { print }' "$DIR/
     > "$RL/mid.sh"
 is "run-lint (#1861): an old pipe before a block title past run.sh's middle is named by its number" \
    "$RL/mid.sh:$rl_m: $rl_old" "$("$DIR/tests/run-lint.sh" "$RL/mid.sh" 2>/dev/null)"
-rm -rf "$RL"; unset -f rl; unset RL rl_old rl_n rl_m
+rm -rf "$RL"; unset -f rl; unset RL rl_old rl_n rl_m rl_g
 
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions

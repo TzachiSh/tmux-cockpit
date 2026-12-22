@@ -21,10 +21,11 @@ function producer(t) {
     while (sub(/^([ \t({!]|[A-Za-z_][A-Za-z0-9_]*=)/, "", t)) ;
     return t ~ /^(printf|echo|cat)([ \t]|$)/
 }
-# reader <text after a pipe>: after a cd, env, its options, timeout and assignments, a script
+# reader <text after a pipe>: after a cd, env, its options, timeout and assignments (one whose
+# value is a quoted $( ) skips to its ), past the quotes inside it), a script
 # under scripts/, cockpit-tui, head or a listed helper
 function reader(t,   w) {
-    while (sub(/^([ \t({]|env([ \t]+-u[ \t]*[A-Za-z_0-9]+|[ \t]+-i)*[ \t]|timeout([ \t]+-[a-z][ \t]*[0-9.]+)*[ \t]+[0-9.]+[smh]?[ \t]|[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'"'"'[^'"'"']*'"'"'|[^ \t"'"'"']*)[ \t]|"\$@"[ \t]|cd[ \t]+[^ \t]+[ \t]*\001)/, "", t)) ;
+    while (sub(/^([ \t({]|env([ \t]+-u[ \t]*[A-Za-z_0-9]+|[ \t]+-i)*[ \t]|timeout([ \t]+-[a-z][ \t]*[0-9.]+)*[ \t]+[0-9.]+[smh]?[ \t]|[A-Za-z_][A-Za-z0-9_]*=("\$\([^)]*\)"|"[^"]*"|'"'"'[^'"'"']*'"'"'|[^ \t"'"'"']*)[ \t]|"\$@"[ \t]|cd[ \t]+[^ \t]+[ \t]*\001)/, "", t)) ;
     if (t ~ /^"?(\$DIR|\$\{DIR\})\/scripts\// || t ~ /^"?[^ \t"]*scripts\//) return 1
     if (t ~ /^"?(\$COCKPIT_TUI_BIN|\$\{COCKPIT_TUI_BIN\})/ || t ~ /^"?[^ \t"]*cockpit-tui"?([ \t;)]|$)/) return 1
     w = t; sub(/[ \t;)].*/, "", w)
