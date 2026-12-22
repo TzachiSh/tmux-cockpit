@@ -1562,7 +1562,7 @@ done <<'RL_ROWS'
 0|0|a name that only starts with cockpit-tui passes|printf p | "$X/cockpit-tui-x" b
 1|1|${COCKPIT_TUI_BIN} in braces is named|printf p | "${COCKPIT_TUI_BIN}" hook
 1|1|a ( ) inside a $( ) in double quotes keeps the quote in its place|x="$( (cd a); printf p | "$DIR/scripts/a" b )"
-1|2|an ANSI-C string with an escaped quote closes at its end|x=a\'b'~~printf p | "$DIR/scripts/a"
+1|2|an ANSI-C string with an escaped quote closes at its end|x=$'a\'b'~~printf p | "$DIR/scripts/a"
 0|0|a double bar is no pipe|true || "$DIR/scripts/a" b
 0|0|an escaped pipe is no pipe|echo a \| "$DIR/scripts/a"
 0|0|an escaped quote inside double quotes keeps them open|echo "a \" | $DIR/scripts/a"
