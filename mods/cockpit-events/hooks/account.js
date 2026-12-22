@@ -35,6 +35,10 @@ const NO_TURN = "cockpit: the account mod wrote no mark at this turn's end: its 
 // What a mark's line says in place of its why for a run of agent-state that rejects (refused by a
 // hook, not started, or still running at RUN_MS: API types, $.process.run).
 const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
+// What the loaded mark's line says in place of its why when $.process.hookEnv() rejects: it
+// "rejects when it cannot" make the plugin's data folder (API types), so no CLAUDE_PID names this
+// claude.
+const NO_HOOK_ENV = "Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this claude"
 // What a mark's line, a deny and a refused mark say in place of a why that $.session.redact
 // rejected.
 const NO_MASK = 'its why could not be masked'
@@ -89,16 +93,31 @@ async function tell($, pane, option, words, how = {}) {
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
   const key = `${pane} ${words[0]}`
   let why
-  try {
-    const r = await $.process.run(argv, { timeoutMs: RUN_MS })
-    if (r.exitCode === 0) {
-      failing.delete(key)
-      told.set(at, word)
-      return true
+  const init = { timeoutMs: RUN_MS }
+  // #2646: loaded names the claude this module runs in by its CLAUDE_PID, which hookEnv gives "as
+  // its command hook gets them", while run sets none of them (API types of Claude Code 2.1.330,
+  // $.process.hookEnv). An env value is "set over the host process's own environment"
+  // (ProcessRunInit), so it replaces a CLAUDE_PID this claude inherited from the claude that
+  // started it, and is empty when hookEnv gives none, which agent-state refuses.
+  if (words[0] === 'loaded') {
+    try {
+      init.env = { CLAUDE_PID: (await $.process.hookEnv()).CLAUDE_PID ?? '' }
+    } catch {
+      why = NO_HOOK_ENV
     }
-    why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
-  } catch {
-    why = REJECTED
+  }
+  if (why === undefined) {
+    try {
+      const r = await $.process.run(argv, init)
+      if (r.exitCode === 0) {
+        failing.delete(key)
+        told.set(at, word)
+        return true
+      }
+      why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
+    } catch {
+      why = REJECTED
+    }
   }
   const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, was not written on ${pane}:`
   const then = how.then === undefined ? '' : `. ${how.then}`

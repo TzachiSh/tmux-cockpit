@@ -512,23 +512,26 @@ after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
 agent-state takes no such name and writes nothing.
 
-agent-state writes `loaded` as `loaded <pid>:<start>`, the pane's
-`@cockpit_claude_pid` copied after it: the claude process the session hook named
-at its `SessionStart`, from Claude Code's `CLAUDE_PID`, which the env-vars page
-gives as set "to its own process ID in the subprocesses it spawns: Bash and
-PowerShell tool commands and hook commands", and that process's start time
-(#2290). The mod sends the bare word, and its own record of the mark keeps it. A
-pane with no `@cockpit_claude_pid`, or one that is not two numbers joined by a
-colon, gets no `loaded` mark: `account-mod` prints
-`agent-state account-mod: %N has no @cockpit_claude_pid, so loaded was not written`
-and exits 1. A tmux read of the option that fails, or whose answer is not that
-pane's, writes no mark either (from a shell, `display-message` answers a pane
-that is gone with every field empty and exit 0, on tmux 3.8). It prints
-tmux's error when it gave one, then
-`agent-state account-mod: tmux did not read %N's @cockpit_claude_pid, so loaded was not written`,
-and exits 2. The mod says either as it says any write that failed. The switch
-takes the mod's way only while the pane's claude is the process the mark names
-(docs/accounts.md).
+agent-state writes `loaded` as `loaded <pid>:<start>`: the claude process the
+mod runs in, and that process's start time (#2290, #2646). The mod names its claude
+by the `CLAUDE_PID` that `$.process.hookEnv()` gives, the variables "as its
+command hook gets them", which `$.process.run` sets none of (API types of Claude
+Code 2.1.330, `process.hookEnv`). It passes that one value as the run's `env`,
+which is "set over the host process's own environment", so a `CLAUDE_PID` its
+claude inherited from a claude that started it does not count, and it passes it
+empty when `hookEnv` gives none. So the mark names the claude the mod runs in
+even when the mod's first engine request comes before that claude's
+`SessionStart` hook, and that hook keeps a mark that names its own claude while it
+drops the rest of the bill. agent-state has `cockpit-tui accounts claude` read that
+process's start time. The mod sends the bare word, and its own record of the mark
+keeps it. With no `CLAUDE_PID`, or an empty one, `account-mod` prints
+`agent-state account-mod: CLAUDE_PID is not set, so loaded was not written` and
+exits 1, and with one that names no process whose start time can be read,
+`agent-state account-mod: CLAUDE_PID "<pid>" names no process whose start time can be read, so loaded was not written`.
+A board that `lib/tui.sh` refuses, or one older than the plugin, writes no mark:
+`account-mod` prints why and exits 2. When `hookEnv` rejects, no run is made.
+The mod says each as it says any write that failed (below). The switch takes the mod's way only while the pane's claude is the
+process the mark names (docs/accounts.md).
 
 `account-mod` writes on the named pane alone. For a pane that is not
 `%<digits>`, an account with a character other than letters, digits, `_` and
@@ -594,10 +597,14 @@ names the mark's first word and its option, never the account or the why:
   exit.
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
   <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
-  account-mod writes only its fixed usage line, its line for a pane with no
-  `@cockpit_claude_pid` (#2290), tmux's error, which comes first when its read
-  of that option fails with one (#2290), or bash's own error when its
-  source of `lib/pane.sh` fails.
+  account-mod writes only its fixed usage line, its `loaded` lines for a
+  `CLAUDE_PID` it cannot name a claude by and for a board it cannot run
+  (#2646), or bash's own error when its source of `lib/pane.sh` or
+  `lib/tui.sh` fails.
+- A `loaded` write whose `$.process.hookEnv()` rejects, which it does when it
+  cannot make the plugin's data folder (API types): `... was not written on %N:
+  Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this
+  claude`. That text is fixed, and no run of agent-state is made (#2646).
 - A line that `$.session.redact` rejects: `... was not written on %N: its why
   could not be masked`, with no stderr in it.
 
