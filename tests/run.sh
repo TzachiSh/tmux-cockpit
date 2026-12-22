@@ -629,13 +629,15 @@ tq() {
 # agent glob's flag, or a version-shaped command. It fails as the verb does, exit 1 and
 # "cockpit-tui: panes: <why>" on stderr, when agent is asked with no agent list, and when
 # <mode-file> holds cut, for a listing tmux cut three times: those words hold a tab, which the
-# reader's cleaning must blank. A name it does not know, one asked twice, or none is exit 2. Any
-# other call goes to <binary>, and with none it fails.
+# reader's cleaning must blank. With stale it answers as a board older than the plugin does, exit
+# 2 and "cockpit-tui: unknown screen panes". A name it does not know, one asked twice, or none is
+# exit 2. Any other call goes to <binary>, and with none it fails.
 panes_stand() {
     { printf '#!/bin/sh\nif [ "$1" != panes ]; then\n'
       if [ -n "${3:-}" ]; then printf '    exec %s "$@"\n' "$(tq "$3")"; else printf '    exit 127\n'; fi
-      printf 'fi\nif [ "$(cat %s 2>/dev/null)" = cut ]; then\n' "$(tq "$2")"
-      printf '    printf "cockpit-tui: panes: tmux cut the pane listing\\tthree times\\n" >&2; exit 1\nfi\n'
+      printf 'fi\ncase "$(cat %s 2>/dev/null)" in\n' "$(tq "$2")"
+      printf '    cut) printf "cockpit-tui: panes: tmux cut the pane listing\\tthree times\\n" >&2; exit 1 ;;\n'
+      printf '    stale) echo "cockpit-tui: unknown screen panes" >&2; exit 2 ;;\nesac\n'
       cat <<'PANESEOF'
 case ",$2," in ,,|*,,*) echo "cockpit-tui: panes: no name" >&2; exit 2 ;; esac
 seen=,
@@ -5425,6 +5427,11 @@ is "#2718: with no agent list the pane list cannot be read: A's mark stays as it
     "$(ow_stop "$OWA" "$OWU1")|$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
 "$TMUX_REAL" -L "$OW" set -g @cockpit_agents_glob \
     '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
+echo stale > "$OWST/pmode"
+is "#2718: a board with no pane listing keeps A's mark as it was, and the reason names the fix" \
+    "|the pane list cannot be read: cockpit-tui is older than the plugin: run make tui" \
+    "$(ow_stop "$OWA" "$OWU1")|$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
+rm -f "$OWST/pmode"
 is "#1658: the pane of the session that wrote it gets the ◆" "pending" "$(ow_stop "$OWB" "$OWU2")"
 printf 'b\n' > "$OWDIR/g"
 is "#1658: a changed file in no list flags every pane on the tree" "pending" \
@@ -33702,6 +33709,15 @@ KV_SHIM=; rm -f "$KD/pmode" "$KD/nokill"
 is "#2718: and the pane is still there" "alive" "$(kv_alive "$P")"
 is "#2718: and the log names no kill of it, and has the listing's words" "0 1" \
     "$(grep -c -F "killed pane $P " "$KD/tui.log") $(grep -c -F 'cockpit-tui: panes: tmux cut the pane listing' "$KD/tui.log")"
+# #2718: a board older than the plugin has no pane listing: the kill lands, but the note cannot
+# tell, and the log line has stale_fix's fix.
+P2=$(kv_win vic-old); P2W=$(kv_id "$P2"); echo stale > "$KD/pmode"
+is "#2718: after a kill, a board with no pane listing says it cannot tell, the pane by its label" \
+    "✕ cockpit: could not tell if lbl${P2#%} closed: look for it on the board" \
+    "$(kv_run "kill $P2" "$P2 $P2W")"
+rm -f "$KD/pmode"
+is "#2718: and the log line has the fix for a board older than the plugin" "1" \
+    "$(grep -c -F "could not tell if pane $P2 in window $P2W (lbl${P2#%}) closed: cockpit-tui is older than the plugin: run make tui" "$KD/tui.log")"
 
 V=$(kv_win vic-two)
 case "$(kv_run "kill $V" "$V $BW")" in
