@@ -2549,10 +2549,10 @@ const _: () = assert!(READ_TRIES == 3, "LISTING_CUT says three");
 /// Why [`pane_listing`] gave no rows, in words: [`LISTING_CUT`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
 /// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the sweep's list of
-/// config dirs (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own
-/// for one arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words
-/// the same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
-/// [`LISTING_CUT`], and each arm also tells whether the tick ends late.
+/// config dirs (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its
+/// own for one arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`)
+/// words the same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`,
+/// not [`LISTING_CUT`], and each arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
         Reread::Cut(_) => LISTING_CUT.to_string(),
