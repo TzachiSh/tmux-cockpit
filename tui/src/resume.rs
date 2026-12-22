@@ -21,10 +21,8 @@ const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let said = match a[..] {
-        ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))).map_err(String::from),
-        ["live"] => live()
-            .map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect()))
-            .map_err(String::from),
+        ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
+        ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
         ["command", id, folder, pane]
             if crate::board::is_session_id(id) && std::path::Path::new(folder).is_absolute() && crate::board::is_pane_id(pane) =>
         {
@@ -54,25 +52,35 @@ fn usage() -> i32 {
 }
 
 /// The pane that runs session `id` now, or `None`. `Err` when tmux or the agent list cannot be
-/// read, or the list is empty, as no answer is no "not running".
-pub(crate) fn running(id: &str) -> Result<Option<String>, &'static str> {
+/// read, the list is empty, or tmux cut the pane listing at each read, as no answer is no "not
+/// running".
+pub(crate) fn running(id: &str) -> Result<Option<String>, String> {
     Ok(running_in(&panes()?, id))
 }
 
 /// Every session that runs now, each id once, in the order of its first pane: the list #1719
 /// moves `writes_elsewhere` onto. `Err` as for [`running`].
-pub(crate) fn live() -> Result<Vec<String>, &'static str> {
+pub(crate) fn live() -> Result<Vec<String>, String> {
     Ok(live_in(&panes()?))
 }
 
-/// One `list-panes -a`, then the agent list's read: while that is unread, [`data::agentish`]
-/// names no command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
-/// version-shaped one.
-fn panes() -> Result<String, &'static str> {
-    let out = data::tmux(&["list-panes", "-a", "-F", PANES]).ok_or(data::UNREACHABLE)?;
+/// The panes off [`data::pane_listing`], one line each, which reads a listing tmux's format time
+/// limit cut again (#2718): a row cut short read alone would leave out its pane, and a session
+/// that runs would read as none, so the board's `o` and a layout restore would resume a second
+/// copy of it. Then the agent list's read: while that is unread, [`data::agentish`] names no
+/// command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
+/// version-shaped one. A listing cut at each read says why ([`data::listing_why`]) and to run it
+/// again. A failed call says tmux is not reachable, resume's own rule: "run it again" is no fix for
+/// a server that is gone, and the board's `o` and `cockpit-tui resume` name a gone server so.
+fn panes() -> Result<String, String> {
+    let rows = data::pane_listing(PANES, SEP).map_err(|e| match e {
+        data::Reread::Tmux(_) => data::UNREACHABLE.to_string(),
+        e @ data::Reread::Cut(_) => format!("{}: run it again", data::listing_why(e)),
+        e => data::listing_why(e),
+    })?;
     data::agents_read()?;
     data::agents_named()?;
-    Ok(out)
+    Ok(rows.join("\n"))
 }
 
 /// Each pane of list-panes' `out` whose session runs by [`data::session_runs`], the one rule of

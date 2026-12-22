@@ -317,7 +317,13 @@ per event only where missing, and re-running after an upgrade only adds what's
 new (a reformatted settings.json, e.g. from `jq -S` or Claude Code rewriting
 its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
-version no longer ships. It also sets cockpit's `statusLine`, which writes the
+version no longer ships. SessionEnd's `agent-state sub-end` has a `timeout` of 15 s, which
+raises Claude Code's SessionEnd budget from 1.5 s, so a slow tmux does not cancel the hook
+before it ends the pane's session (#2711). The run puts it on a `sub-end` line that has no
+timeout or a shorter one, and `install.sh --check` and the load's hooks hint name such a line
+(`SessionEnd agent-state sub-end with no timeout`, or `with a timeout under 15 s`). The run
+replaces such a line whole with the example's, so a field you added to it is not kept. A longer
+timeout of yours stays. It also sets cockpit's `statusLine`, which writes the
 context fill, the usage reading and the session's title, in a `settings.json`
 that has none. One that is there stays, and the run says so (#1813). Only
 `scripts/agent-context` writes the title and usage, and cockpit reads your `statusLine`'s
@@ -458,16 +464,17 @@ server `skip`. The board's header shows the same text while it is set.
 
 The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hooks' subagent
 logs (#407, #1946): `ok` with the sessions it read, `warn` when a session's newest `Stop`
-bailed, or `skip` with no session logs and the folder it read. It reads `subs/` only as a
+bailed, or `skip` with no session logs and the folder it read. It reads the hooks' subs folder,
+`$XDG_STATE_HOME/tmux-cockpit/subs` (`~/.local/state` if not absolute), only as a
 private folder (`store::present_dir`). One that is a link, another user's or open to others
 warns with the store's line, which says what to do, and nothing in it is read. A log or
 `.live` file it cannot read warns too, with `cannot read <file>: <error>`, and so does one it
 cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it does not open, in
 the words the board's footer uses (#2038). The read has 10 s, `RECONCILE_BOUND`, about four
-times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk. No answer in time
-warns with `no answer from the hooks' subs folder in 10 s` and the fix `the drive under it may be
-slow or stuck: run install.sh --check again once it answers`, and the check goes on to its later
-rows (#2705).
+times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk with the inodes
+cached. No answer in time warns with `no answer from the hooks' subs folder in 10 s` and the fix
+`the drive under it may be slow or stuck: run install.sh --check again once it answers`, and the
+check goes on to its later rows (#2705).
 The bound ends the read with `timeout`'s SIGTERM, which ends a read in a killable wait, as an NFS
 read. A read that does not end on that signal holds the check, as `timeout` waits for its child:
 a local disk's read of a directory or inode block stuck in the block layer, a FUSE read the daemon
@@ -482,6 +489,8 @@ the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the
 save leaves in `@cockpit_layout_last` ([Layout saves](layouts.md#layout-saves)). A save that
 failed warns, with that line, and `tm --save` shows why. A save whose pane listing tmux cut
 at each read warns with its `cut:` line, and says the timer tries again within a minute (#2718).
+With `@cockpit_bg_poll` or `@cockpit_layout_interval` off, no timer runs, so the row says that
+only event and exit saves run, and with an interval `layout every` refuses it gives that warning.
 An automatic save that skipped, before
 the restore is decided or while a restore held the saves, is `ok` with its line. A server whose
 `layout pinned` was refused, or gave no answer within its bound, as it started stays undecided
