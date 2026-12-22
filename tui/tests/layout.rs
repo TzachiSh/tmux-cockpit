@@ -938,6 +938,97 @@ fn a_folder_that_cant_be_entered_fails_each_kind_of_pane() {
     assert_eq!(there, "alpha\nalpha", "nothing is made");
 }
 
+/// The restore of the latest save, run from `cwd` with `home` as its HOME.
+fn restore_from(r: &Rig, cwd: &Path, home: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .current_dir(cwd)
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("HOME", home)
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap()
+}
+
+/// #2689: a save that holds no folder for a pane, `null` or an empty folder, has it start in your
+/// home folder, the restore's HOME, which the restore names to tmux: run from another folder,
+/// tmux would start it there. So a window whose only pane had no folder comes back. Each line
+/// and the counts say so, and the restore exits 0.
+#[test]
+fn a_window_whose_only_pane_had_no_folder_comes_back_in_your_home_folder() {
+    let Some(r) = Rig::start("homeonly") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (c, h) = (r.dir.join("c"), r.dir.join("h"));
+    std::fs::create_dir_all(&h).unwrap();
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    // that save, with one session in place of its sessions: two windows of one shell pane each,
+    // window 0's folder null and window 1's empty
+    let file = r.saves().remove(0);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let layout = v["sessions"][0]["windows"][0]["layout"].clone();
+    let pane0 = json!({ "index": 0, "cwd": null, "role": "", "run": null });
+    let pane1 = json!({ "index": 0, "cwd": "", "role": "", "run": null });
+    let w0 = json!({ "index": 0, "name": "w0", "auto_name": true, "layout": layout, "panes": [pane0] });
+    let w1 = json!({ "index": 1, "name": "w1", "auto_name": true, "layout": layout, "panes": [pane1] });
+    v["sessions"] = json!([{ "name": "w", "windows": [w0, w1] }]);
+    std::fs::write(&file, v.to_string()).unwrap();
+    let out = restore_from(&r, &c, &h);
+    let h_s = h.display().to_string();
+    let want = format!(
+        "w:0.0  restored: shell in {h_s}, in your home folder: none was saved\n\
+         w:1.0  restored: shell in {h_s}, in your home folder: none was saved\n\
+         restored 2 of 2 panes, 0 already there or running, 0 failed, 2 in your home folder\n"
+    );
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), want), "{}", text(&out.stderr));
+    fake::folders(&r.sock, "=w");
+    let f = "#{window_index}.#{pane_index} #{pane_current_path}";
+    assert_eq!(r.tmux(&["list-panes", "-s", "-t", "=w", "-F", f]), format!("0.0 {h_s}\n1.0 {h_s}"));
+}
+
+/// #2689: a second pane with no folder saved splits in your home folder, though the pane it
+/// splits is in another, where tmux would start it: the restore names the folder to tmux.
+#[test]
+fn a_second_pane_with_no_folder_saved_splits_in_your_home_folder() {
+    let Some(r) = Rig::start("homesplit") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, h) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("h"));
+    std::fs::create_dir_all(&h).unwrap();
+    let (a_s, h_s) = (a.display().to_string(), h.display().to_string());
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    // that save, with one session in place of its sessions: alpha's window of two shell panes,
+    // the first in a and the second with no folder
+    let file = r.saves().remove(0);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let layout = v["sessions"][0]["windows"][0]["layout"].clone();
+    let panes = json!([
+        { "index": 0, "cwd": a_s, "role": "", "run": null },
+        { "index": 1, "cwd": null, "role": "", "run": null }
+    ]);
+    let window = json!({ "index": 0, "name": "w0", "auto_name": true, "layout": layout, "panes": panes });
+    v["sessions"] = json!([{ "name": "w", "windows": [window] }]);
+    std::fs::write(&file, v.to_string()).unwrap();
+    let out = restore_from(&r, &c, &h);
+    let want = format!(
+        "w:0.0  restored: shell in {a_s}\n\
+         w:0.1  restored: shell in {h_s}, in your home folder: none was saved\n\
+         restored 2 of 2 panes, 0 already there or running, 0 failed, 1 in your home folder\n"
+    );
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), want), "{}", text(&out.stderr));
+    fake::folders(&r.sock, "=w");
+    let f = "#{pane_index} #{pane_current_path}";
+    assert_eq!(r.tmux(&["list-panes", "-t", "=w:0", "-F", f]), format!("0 {a_s}\n1 {h_s}"));
+}
+
 /// #1796: a save with a Claude pane and an ssh pane, restored on a server started from a folder
 /// that was removed first, as `tm -r` run from such a folder starts one. tmux 3.8 then starts
 /// each new pane in that removed folder, whatever its `-c` says. Each pane's command enters
