@@ -116,7 +116,9 @@ with one account or none too.
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it, with your own Anthropic
 configuration folder, since a sign-in to a Console account without an API key is kept there as a
-profile (#2612). Once the login ends, by itself, by
+profile (#2612). If tmux refuses that window, the folder goes again. If tmux does not answer in
+2 s, the window may still open, so the folder stays, and Add account names it and says it is
+empty and safe to remove if no Add account window opens (#2695). Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
 profile from your environment, and Anthropic profiles read from the same empty
@@ -153,7 +155,9 @@ folder's path into the new folder's `.claude.json`, and nothing else of that fil
 writes only while the board sees no claude on the new folder. The board does not see one started
 outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
 started on it before its hooks were installed. The window waits for Enter, so you can read what it
-did.
+did. A folder you logged in by hand has no cockpit hooks until you run `install.sh --hooks` with
+`CLAUDE_CONFIG_DIR` set to it. A load of the plugin names the account of the first such folder,
+and `install.sh --check` names each folder (#2062).
 
 Before that, the window offers a setup-token for the new account, for a switch through the account
 mod ([An account's setup-token](#an-accounts-setup-token)). Enter skips it, the default, and says

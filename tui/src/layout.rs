@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Runs, TmuxError, Wrapper, pane_answer};
+use crate::data::{LISTING_CUT, LayoutPane, Runs, TmuxError, Unlisted, Wrapper, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -83,9 +83,9 @@ trait World {
     fn var(&self, name: &str) -> Option<String>;
     /// A tmux read ([`crate::data::tmux_said`]): its output, or how it failed, by its kind (#2374).
     fn tmux(&self, args: &[&str]) -> Result<String, TmuxError>;
-    /// Every pane off one list-panes, and how many rows it left out; `Err` names the read
-    /// that failed.
-    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String>;
+    /// Every pane off one list-panes, and how many rows it left out; `Err` says tmux cut the
+    /// listing at each read, or names the read that failed.
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted>;
     fn now(&self) -> SystemTime;
     /// The pane that runs Claude Code session `id` now ([`crate::resume::running`]).
     fn running(&self, id: &str) -> Result<Option<String>, String>;
@@ -125,8 +125,8 @@ impl World for Os {
         crate::data::tmux_said(args)
     }
 
-    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
-        crate::data::layout_panes().map_err(String::from)
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
+        crate::data::layout_panes()
     }
 
     fn now(&self) -> SystemTime {
@@ -134,7 +134,7 @@ impl World for Os {
     }
 
     fn running(&self, id: &str) -> Result<Option<String>, String> {
-        crate::resume::running(id).map_err(String::from)
+        crate::resume::running(id)
     }
 
     fn server_up(&self) -> Result<bool, String> {
@@ -209,7 +209,7 @@ impl World for Serverless<'_> {
     fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
         self.0.tmux(args)
     }
-    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
         Ok((Vec::new(), 0))
     }
     fn now(&self) -> SystemTime {
@@ -406,6 +406,18 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail>
     Ok(code)
 }
 
+/// The seconds in a minute, the unit of @cockpit_layout_interval ([`every`]).
+const MINUTE: u64 = 60;
+
+/// The outcome a save records when tmux cut its pane listing at each read ([`Unlisted::Cut`]).
+pub(crate) const CUT: &str = "cut: ";
+
+/// The seconds after a [`CUT`] record that the poller's timer tries the save again, whatever the
+/// interval: the cut came from a stall, not from the layout (#2718).
+pub(crate) const CUT_RETRY: u64 = MINUTE;
+
+const _: () = assert!(CUT_RETRY <= MINUTE, "a cut save's retry is never later than the shortest interval");
+
 /// @cockpit_layout_interval's rule (#1691 task 6): the seconds between the poller's timed saves for
 /// the value `v`, or None for off. Minutes, 15 when unset, from 1 to 999999, leading zeros
 /// allowed. Any other value is Err with the words that say so: the poller then runs no timed save,
@@ -413,11 +425,11 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail>
 pub(crate) fn every(v: &str) -> Result<Option<u64>, String> {
     match v {
         "off" => return Ok(None),
-        "" => return Ok(Some(900)),
+        "" => return Ok(Some(15 * MINUTE)),
         _ => {}
     }
     match v.trim_start_matches('0').parse::<u64>() {
-        Ok(m) if v.bytes().all(|b| b.is_ascii_digit()) && (1..=999_999).contains(&m) => Ok(Some(m * 60)),
+        Ok(m) if v.bytes().all(|b| b.is_ascii_digit()) && (1..=999_999).contains(&m) => Ok(Some(m * MINUTE)),
         _ => Err(format!("@cockpit_layout_interval is '{v}': minutes from 1 to 999999, or off")),
     }
 }
@@ -953,6 +965,24 @@ fn now_ms(w: &dyn World) -> Result<u64, String> {
     Ok(since.as_millis() as u64)
 }
 
+/// Why [`save`] wrote no save: tmux cut its pane listing at each read, which [`record`] keeps as
+/// [`CUT`], or any other refusal, kept as `failed:`.
+enum Refused {
+    Cut,
+    Failed(String),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Refused {
+        Refused::Failed(why)
+    }
+}
+
+/// What a save says when tmux cut its pane listing at each read.
+fn no_save() -> String {
+    format!("{LISTING_CUT}; no save written")
+}
+
 /// Why [`lock`] did not take the folder.
 #[derive(Debug)]
 enum Unlocked {
@@ -985,14 +1015,21 @@ fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
 /// in [`LAST`], whatever came of it, with the time [`World::now`] gives. The record goes out while
 /// the save still holds the folder, so of two saves at once the later record is the later save's.
 /// The save's line, or why it was refused. When tmux does not take the record, those stay as they
-/// are, and a save by hand says so in one line on stderr.
+/// are, and a save by hand says so in one line on stderr. An automatic save that tmux's cut pane
+/// listing refused, which prints nothing, says so in one line in the log (#2718).
 fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     let mut held = None;
     let said = save(w, trigger, &mut held);
     let outcome = match &said {
         Ok((outcome, _)) => outcome.clone(),
-        Err(why) => format!("failed: {why}"),
+        Err(Refused::Cut) => format!("{CUT}{}", no_save()),
+        Err(Refused::Failed(why)) => format!("failed: {why}"),
     };
+    if trigger != Trigger::Manual
+        && let Err(Refused::Cut) = said
+    {
+        crate::data::log(&format!("layout save --auto {}: {}", trigger.word(), no_save()));
+    }
     let kept = record(w, trigger, &outcome);
     drop(held);
     if let Err(why) = kept
@@ -1003,7 +1040,10 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
             restore::escaped(&why)
         ));
     }
-    said.map(|(_, line)| line)
+    said.map(|(_, line)| line).map_err(|r| match r {
+        Refused::Cut => no_save(),
+        Refused::Failed(why) => why,
+    })
 }
 
 /// A save's record in [`LAST`]: the time [`World::now`] gives in seconds, `trigger` and
@@ -1040,7 +1080,7 @@ fn saves_dir(w: &dyn World) -> Result<PathBuf, String> {
 /// restore is decided, as a save of a server still empty must not become the newest one, and
 /// when another layout command held the folder past the wait, as a restore does from its plan to
 /// its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
-fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
+fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), Refused> {
     let dir = saves_dir(w)?;
     *held = match lock(&dir, libc::LOCK_EX) {
         Ok(h) => Some(h),
@@ -1048,21 +1088,25 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
             let skipped = format!("skipped: {why}");
             return Ok((skipped.clone(), skipped));
         }
-        Err(u) => return Err(u.into()),
+        Err(u) => return Err(String::from(u).into()),
     };
     let (start, decided, keep) = server(w)?;
     if trigger != Trigger::Manual && !decided {
         let skipped = String::from("skipped: the restore is not decided yet");
         return Ok((skipped.clone(), skipped));
     }
-    let (panes, left_out) = w.panes()?;
+    let (panes, left_out) = match w.panes() {
+        Ok(p) => p,
+        Err(Unlisted::Cut) => return Err(Refused::Cut),
+        Err(Unlisted::Failed(why)) => return Err(why.into()),
+    };
     // never left out quietly: each outcome names them
     let left = match left_out {
         0 => String::new(),
         n => format!("; {}", left_out_rows(n)),
     };
     if panes.is_empty() {
-        return Err(format!("tmux has no pane to save{left}"));
+        return Err(format!("tmux has no pane to save{left}").into());
     }
     let sessions = sessions(&panes);
     let mut note = String::new();
@@ -1088,8 +1132,8 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     let tmp = dir.join(format!(".{name}.{}.new", std::process::id()));
     match create_file(&dir, &tmp, &dir.join(&name), format!("{doc}\n").as_bytes()) {
         Ok(true) => {}
-        Ok(false) => return Err(format!("a save named {name} is there already")),
-        Err((p, e)) => return Err(format!("cannot write {}: {e}", shown(&p))),
+        Ok(false) => return Err(format!("a save named {name} is there already").into()),
+        Err((p, e)) => return Err(format!("cannot write {}: {e}", shown(&p)).into()),
     }
     let (pruned, unsure) = prune(&dir, keep, start).map_err(|why| format!("saved {name}, but {why}"))?;
     let pruned = if pruned > 0 {
@@ -1306,6 +1350,8 @@ mod tests {
         now: RefCell<SystemTime>,
         /// the sessions [`World::running`] finds, and the pane each runs in
         pub(super) running: RefCell<Vec<(String, String)>>,
+        /// what [`World::running`] says in place of an answer, when set
+        pub(super) running_err: RefCell<Option<String>>,
         pub(super) up: RefCell<Result<bool, String>>,
         /// every write, in order
         pub(super) writes: RefCell<Vec<Vec<String>>>,
@@ -1358,6 +1404,7 @@ mod tests {
                 server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
                 running: RefCell::new(Vec::new()),
+                running_err: RefCell::new(None),
                 up: RefCell::new(Ok(true)),
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
@@ -1431,15 +1478,22 @@ mod tests {
                 .clone()
                 .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()))
         }
-        fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
+        fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
             self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let panes = self.panes.borrow().clone().ok_or("tmux is not reachable")?;
+            let panes = self
+                .panes
+                .borrow()
+                .clone()
+                .ok_or_else(|| Unlisted::Failed("tmux is not reachable".into()))?;
             Ok((panes, self.left_out.get()))
         }
         fn now(&self) -> SystemTime {
             *self.now.borrow()
         }
         fn running(&self, id: &str) -> Result<Option<String>, String> {
+            if let Some(why) = self.running_err.borrow().clone() {
+                return Err(why);
+            }
             Ok(self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone()))
         }
         fn server_up(&self) -> Result<bool, String> {

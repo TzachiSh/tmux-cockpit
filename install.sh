@@ -436,19 +436,13 @@ set*\ @catppuccin_window_current_text\ *)
     # (cockpit-tui accounts dirs, the one rule for which ~/.claude-<name> is an account), a
     # hooks/<name> row each, read as the hooks row reads its own, whose fix names the folder
     # quoted (shq). They are read with no main folder too: a box can hold accounts alone, and the
-    # hooks row's skip says nothing of them. A board tui_check refuses lists none. One that meets
-    # TUI_MIN but has no accounts dirs answers with accounts' usage, which tui_stale reads as an
-    # older board's: the row warns with stale_fix's line, as the layout-save row does. One with no
-    # answer within TUI_BOUND warns with tui_silent's line, as that row does too. Any other list
-    # the board cannot give is a fail row in its words. claude_cfg is left at the last
-    # account's folder: nothing after this reads it.
+    # hooks row's skip says nothing of them. A board tui_check refuses lists none. A board too old
+    # for accounts dirs, or a list with no answer within TUI_BOUND, warns in accounts_unread's
+    # words, the load hint's too. Any other list the board cannot give is a fail row in its words.
+    # claude_cfg is left at the last account's folder: nothing after this reads it.
     if ! command -v jq >/dev/null 2>&1 || ! tui_gate hooks/accounts; then :
     elif ! claude_accounts "$COCKPIT_TUI_BIN"; then
-        if tui_stale "$ca_rc" /dev/stdin <<< "$ca_out"; then
-            stale_fix
-            row warn hooks/accounts 'account folders not read' "$REPLY"
-        elif [ "$ca_rc" = 124 ]; then
-            tui_silent "accounts dirs"
+        if accounts_unread; then
             row warn hooks/accounts 'account folders not read' "$REPLY"
         else
             row fail hooks/accounts "${ca_said:-cockpit-tui accounts dirs exited $ca_rc}" \
@@ -547,10 +541,12 @@ set*\ @catppuccin_window_current_text\ *)
     fi
 
     # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
-    # save leaves on the server. A failed save warns. A skipped one is ok, with its line: an
-    # automatic save skips during a restore and before the restore is decided. On a server whose
-    # `layout pinned` was refused as it started, or gave no answer within TUI_LOCK_BOUND (#2666),
-    # that lasts past the first client, until a
+    # save leaves on the server. A failed save warns. So does one tmux cut the pane listing of at
+    # each read, which the timer tries again a minute later (#2718), and with no timed saves the
+    # row says what saves instead, its own fix. A skipped one is ok, with its
+    # line: an automatic save skips during a restore and before the restore is decided.
+    # On a server whose `layout pinned` was refused as it started, or gave no answer within
+    # TUI_LOCK_BOUND (#2666), that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
     # board missing or older than TUI_MIN runs no verb: the row skips (#1899). One on another
     # hook ABI still answers `layout last`. The timed saves run in the default poller: with
@@ -588,6 +584,7 @@ set*\ @catppuccin_window_current_text\ *)
         case $lsave in
             '') [ "$lrow" = warn ] || lrow=skip
                 row "$lrow" layout-save 'no save on this server yet' "$lfix" ;;
+            *'): cut: '*) row warn layout-save "$lsave" "${lfix:-tmux was too slow to list the panes; the timer tries again within a minute}" ;;
             *'): failed: '*) row warn layout-save "$lsave" 'tm --save shows why' ;;
             *) row "$lrow" layout-save "$lsave" "$lfix" ;;
         esac

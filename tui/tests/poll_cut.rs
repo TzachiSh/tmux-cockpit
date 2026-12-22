@@ -10,14 +10,14 @@ mod fake;
 use cockpit_tui::poll::poll_main;
 use std::path::Path;
 
-/// A pane's row as the tick's format asks it: 15 tab-separated fields, whether it is no cockpit
-/// popup second, the title last, ended by \x1f and the server's pid. `state` is its @panestate,
-/// `mark` its @cockpit_claude_pid.
+/// A pane's row as the tick's listing asks it (data::pane_listing): 15 tab-separated fields,
+/// whether it is no cockpit popup first, the pane second, the title last, ended by \x1f and the
+/// server's pid. `state` is its @panestate, `mark` its @cockpit_claude_pid.
 #[allow(clippy::too_many_arguments)]
 fn row(id: &str, shown: &str, cmd: &str, glob: &str, view: &str, job: &str, state: &str, mark: &str) -> String {
     let f = [
-        id,
         shown,
+        id,
         cmd,
         glob,
         view,
@@ -40,11 +40,12 @@ fn whole(cmd: &str, glob: &str, view: &str, job: &str, state: &str, mark: &str) 
     row("%1", "1", cmd, glob, view, job, state, mark)
 }
 
-/// A row cut in its third field, as tmux leaves it: the pane id and two tabs (#2700's triage).
-const CUT: &str = "%1\t1\t\n";
+/// A row cut in its third field, as tmux leaves it: the popup test, the pane id and two tabs
+/// (#2700's triage).
+const CUT: &str = "1\t%1\t\n";
 
 /// A row cut at its title: all 15 fields, the title empty and no end after it.
-const TITLE_CUT: &str = "%1\t1\tsleep\t0\t\t\t\t\t\t\t\t\t\t\t\n";
+const TITLE_CUT: &str = "1\t%1\tsleep\t0\t\t\t\t\t\t\t\t\t\t\t\n";
 
 /// One tick of the poller (--once) on the stand-in, with `procs`, each a pid and its stat line, under
 /// a fake proc root. Its list-panes calls, and whether it wrote E_LATE and E_PANES to
@@ -131,7 +132,7 @@ fn a_listing_of_one_empty_line_is_a_cut() {
 
 /// The listing asks every pane, with no `-f` filter: tmux expands a filter apart from the row, and
 /// one it cut drops the row whole, so a one-pane listing came back empty, as if no pane were there.
-/// A cockpit popup is told by its row's second field instead, and the scan leaves it alone: its
+/// A cockpit popup is told by its row's first field instead, and the scan leaves it alone: its
 /// view mark on a pane that runs no agent is not taken off.
 #[test]
 fn the_listing_asks_every_pane_and_skips_a_popup_by_its_row() {
