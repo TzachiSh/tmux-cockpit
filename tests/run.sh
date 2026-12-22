@@ -40758,33 +40758,37 @@ OLP=$("$TMUX_REAL" -L "$OLS" list-panes -t s -F '#{pane_id}' 2>/dev/null)
 "$TMUX_REAL" -L "$OLS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 rc_host "$OLS" "$OLO" 80x24 s s || bad "two real clients attach to the #2619 server" "2 clients" \
     "$(rc_count "$OLS") clients"
-OL1=${RC_CLIENTS[1]:-}
-# <key> <line> -> C0 and C1, each 1 when its screen shows <line>. On red the got carries both
-# screens and the client tmux names as the most recent.
+OL0=${RC_CLIENTS[0]:-}; OL1=${RC_CLIENTS[1]:-}
+# The rows read tmux's message log, not a screen: a status-line message is logged as
+# "<client> message: <text>" (tmux 3.8 status.c:361-362), and text a popup draws, such as a board's
+# stderr in key-popup's popup, is not. The log is the server's and keeps earlier lines, newest
+# first in show-messages (cmd-show-messages.c:96), so each row counts the lines before its key and
+# reads only the ones logged after. message-limit is raised so no line drops meanwhile.
+"$TMUX_REAL" -L "$OLS" set -g message-limit 100000 >/dev/null 2>&1
+ol_log() { "$TMUX_REAL" -L "$OLS" show-messages 2>/dev/null; }
+ol_new() { local l n; l=$(ol_log); n=$(printf '%s\n' "$l" | grep -c ''); printf '%s\n' "$l" | head -n "$((n - ol_n0))"; }
+ol_said() { ol_new | grep -qE -- " message: cockpit: " && echo 1; }
+# <key> <line> -> C0 and C1, each the count of its log lines with <line> since the key. On red the
+# got carries those log lines and the client tmux names as the most recent.
 ol_row() {
-    local c0 c1 s0 s1
+    local c0 c1 l
     rm -f "$OLD/ran" "$OLD/go"
+    ol_n0=$(ol_log | grep -c '')
     rc_keys "$OLO" 0 C-b "$1"
     until_file "$OLD/ran" x
     rc_keys "$OLO" 1 z
     until_out "$OL1" "$TMUX_REAL" -L "$OLS" display-message -p '#{client_name}'
     : > "$OLD/go"
-    # One capture of each client, taken once the line shows on either, and the count is read from
-    # those two captures, the ones the got prints: a second capture could see another moment.
-    until_out 1 ol_either "$2"
-    s0=$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0 2>/dev/null)
-    s1=$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:1 2>/dev/null)
-    c0=0; case $s0 in *"$2"*) c0=1 ;; esac
-    c1=0; case $s1 in *"$2"*) c1=1 ;; esac
+    # Once a cockpit message is logged for any client, the new lines are read once, and each
+    # client's count comes from that read, which the got prints.
+    until_out 1 ol_said
+    l=$(ol_new)
+    c0=$(printf '%s\n' "$l" | grep -cF -- "$OL0 message: $2")
+    c1=$(printf '%s\n' "$l" | grep -cF -- "$OL1 message: $2")
     if [ "$c0$c1" = 10 ]; then echo "C0:1 C1:0"; return; fi
-    printf 'C0:%s C1:%s|recent: %s|C0: %s|C1: %s' "$c0" "$c1" \
+    printf 'C0:%s C1:%s|recent: %s|log: %s' "$c0" "$c1" \
         "$("$TMUX_REAL" -L "$OLS" display-message -p '#{client_name}' 2>/dev/null)" \
-        "$(printf '%s' "$s0" | tr '\n' ';')" "$(printf '%s' "$s1" | tr '\n' ';')"
-}
-# <line> -> 1 when either client's screen shows <line>
-ol_either() {
-    { "$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0; "$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:1
-    } 2>/dev/null | grep -qF -- "$1" && echo 1
+        "$(printf '%s' "$l" | tr '\n' ';')"
 }
 is "#2667: a board that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row w 'cockpit: the board exited 3')"
@@ -40806,7 +40810,7 @@ is "a server gone before the board's line puts the line alone on stderr, and the
 rc=0" "$(ol_gone "$OLD/dead,0,0")"
 "$TMUX_REAL" -L "$OLO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OLS" kill-server >/dev/null 2>&1
-unset -f ol_row ol_either ol_gone; unset ol_fix
+unset -f ol_row ol_log ol_new ol_said ol_gone; unset ol_fix ol_n0
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
