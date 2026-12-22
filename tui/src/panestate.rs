@@ -301,7 +301,9 @@ fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
 /// key and text unset, as the first call's body had just unset them ([`ask_unset`]): a key or text
 /// there is a newer hook's ask, whose needs-input its own guard refused as already there. A newer
 /// write of the same state the mark showed, as done over running and running again, is covered,
-/// and the next hook puts that right.
+/// and the next hook puts that right. The resend carries no `@cockpit_fg` refresh, as the first
+/// call's body, where only the set was cut, already wrote it: a cut on `@cockpit_fg`'s own name
+/// in that body is left to the next hook, as the ask text's is.
 fn resend(pane: &str, when: &str, held: &str, body: &str) -> Vec<String> {
     let held_test = format!("#{{==:#{{@panestate}},{held}}}");
     let held_test = if held == "needs-input" {
@@ -1442,6 +1444,8 @@ mod tests {
         assert_eq!((&c[..5], &c[6]), (&whole[..5], &e));
         assert_eq!(c[5], format!("{} \"{}\"", whole[5], quoted(&e)));
         assert!(!e.contains("set-option") && e.contains("display-message -p"), "{e}");
+        // with no pid, the else's mark can never read as a whole one (mark_of)
+        assert!(!e.contains("#{pid}"), "{e}");
     }
 
     /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook

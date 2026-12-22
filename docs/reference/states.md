@@ -1215,7 +1215,8 @@ and its report, so it may not have landed`, a false alarm when only the mark was
 `@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
 the new ▲ (#2719). When the set's name and the unset of the ask's key or text are both cut in
 one call, the old text still stands, the call sent again refuses, and the ▲ stays with no word:
-two cuts in one call, accepted. A write the mark reports as maybe not landed, and a call sent
+two cuts in one call, accepted. So is a cut on `@cockpit_fg`'s own name in the first call, which
+the call sent again does not write: the next hook writes it. A write the mark reports as maybe not landed, and a call sent
 again that tmux refuses or does not answer, ends nothing: the hook still sends its other state
 calls, the put back and the poller start, then fails. The
 poller's writes print no mark, as it writes again on each good read. The
