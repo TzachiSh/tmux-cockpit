@@ -199,8 +199,9 @@ const E_CLAUDE: &str = "no claude on PATH";
 const E_FAIL: &str = "claude agents failed";
 const E_JSON: &str = "claude agents gave unreadable json";
 const E_CAP: &str = "tmux could not read the claude panes' screens";
-/// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372): that tick ends, and the
-/// poller stays and lists again at its next tick or poke.
+/// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372), or came back cut by tmux's
+/// format time limit at each of its reads (#2700): that tick ends, and the poller stays and lists
+/// again at its next tick or poke.
 const E_LATE: &str = "tmux was slow to answer the poller";
 /// The read of a pane's ask before its write failed (#2112): that ask is not written, and the
 /// state is.

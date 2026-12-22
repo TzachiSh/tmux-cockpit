@@ -967,9 +967,10 @@ warns with it on its `poller` row and points here, and the board's header ends w
   job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
   next good read takes it back. The poller also says it once in a message.
 - `tmux was slow to answer the poller`: a tick's `list-panes` gave no answer in 2 s
-  (`TMUX_WAIT`, #2364) while a pane waited on it at the last good scan (#2372). That tick
-  ends, and the poller keeps its slot and lists again at its next tick or poke. The next good
-  tick takes it back. The poller also says it once in a message.
+  (`TMUX_WAIT`, #2364), or came back cut by tmux's 100 ms format time limit at three reads in a
+  row (#2700), while a pane waited on it at the last good scan (#2372). That tick ends, and the
+  poller keeps its slot and lists again at its next tick or poke. The next good tick takes it
+  back. The poller also says it once in a message.
 - `tmux did not give the poller a pane's ask`: the read of what a needs-input pane's
   `@panestate_msg` holds failed, so the poller wrote the state but not the ask (#2112). The next
   good read takes it back. The poller also says it once in a message, and gives tmux's words on
@@ -1003,7 +1004,7 @@ warns with it on its `poller` row and points here, and the board's header ends w
   does not start. It says so in a message each time, as it cannot tell that the option holds it
   already, and gives tmux's words on stderr. `cockpit-tui poll --once` stops the same way.
 - `tmux gave the poller no panes`: a tick's `list-panes` failed, other than giving no answer in
-  2 s, or listed no pane (#2356). The poller ends, as it did before #2356, now says so once in a
+  2 s or coming back cut three times, or listed no pane (#2356). The poller ends, as it did before #2356, now says so once in a
   message and gives the failure on stderr: tmux's words, how tmux exited, or that tmux is not
   reachable. When the tmux server is gone, nothing is written.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
