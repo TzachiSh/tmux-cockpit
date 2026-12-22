@@ -36329,8 +36329,9 @@ if br_run "a #( ) #{ } branch name is drawn exactly" && br_filter '#{pid}'; then
         esac
     fi
 fi
-# The argv log is deterministic where the file check is not (#() runs async).
-is "and tmux was never handed the name" "0" "$(grep -c -e '#{pid}' -e 'touch' "$BRTL" 2>/dev/null)"
+# The argv log is deterministic where the file check is not (#() runs async). It looks for what only
+# the name holds, the whole name or its touch: a pane listing's format ends with #{pid} too (#2718).
+is "and tmux was never handed the name" "0" "$(grep -c -F -e "$BRF" -e 'touch' "$BRTL" 2>/dev/null)"
 is "(the shim saw the script's own tmux calls)" "yes" "$([ -s "$BRTL" ] && echo yes || echo no)"
 # #(...) from a client-side format runs in the SERVER's start dir, not the pane's.
 is "and no #( ) in it ran, in the repo, the home dir or the server's start dir" "none" \
