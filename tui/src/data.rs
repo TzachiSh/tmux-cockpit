@@ -634,10 +634,21 @@ pub(crate) fn roll(f: File, path: &std::path::Path, cap: u64, open: impl FnOnce(
     f
 }
 
+/// One line in the log COCKPIT_LOG names, after its stamp, the microseconds since 1970; nothing
+/// with none set. A folder that is not there is made on the line's first open, with the umask's
+/// mode as `mkdir -p` makes it, since lib/xdg.sh's tui_log only spells the path (#2699). Any
+/// failure writes nothing and is not said.
 pub fn log(s: &str) {
     let Ok(p) = std::env::var("COCKPIT_LOG") else { return };
     let open = || OpenOptions::new().append(true).create(true).open(&p);
-    let Ok(f) = open() else { return };
+    let f = match open() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::path::Path::new(&p).parent().map(std::fs::create_dir_all);
+            open()
+        }
+        f => f,
+    };
+    let Ok(f) = f else { return };
     let mut f = roll(f, std::path::Path::new(&p), LOG_CAP, open);
     let us = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

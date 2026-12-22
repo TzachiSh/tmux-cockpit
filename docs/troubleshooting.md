@@ -33,7 +33,9 @@ the command exits, so a panic disappears with it. The log is at
 `scripts/cockpit-board` and `scripts/cockpit-panel` name it to the binary by `tui_log`
 (`scripts/lib/xdg.sh`) and append its stderr to it, and `scripts/tm` names it to the accounts
 picker by `tui_log` too. The poller's start (`start_cmd` in `tui/src/poll.rs`, #2544) runs
-`tui_log` and names the log to the poller it starts. `tui_log` also makes the log's folder. Past 1 MiB the binary
+`tui_log` and names the log to the poller it starts. `tui_log` only spells the path: the binary
+makes the log's folder when it has a line to write, and the board's and the panel's scripts make
+it first with `log_dir`, as they append to it (#2699). Past 1 MiB the binary
 moves it to `tui.log.1` and starts a new one. The board logs a tick only when the fetch
 took over 500 ms or the read started or stopped failing.
 
@@ -98,6 +100,13 @@ missing, older than the plugin or on another hook ABI is said on the tmux
 client alone. A hook that Claude Code's timeout killed writes none either
 (#2711). Nor does a cut on `@panestate`'s own name, below: tmux takes the call,
 and nothing reads the state back (#2719).
+
+A hook on a clean read touches no file for the log. A line is written when it
+has one, and on a drive that does not answer that write waits with it: a hook
+whose read was cut, or that failed, then hangs until Claude Code's hook timeout
+ends it (#2711). No such hook has written under the state folder before its
+line, and the binary cannot write the line after the client's message, which
+`hook_run` shows once the binary has ended.
 
 ## A busy tmux server
 

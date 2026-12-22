@@ -17,12 +17,12 @@ me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
 DIR="$(cd -P "$(dirname "$me")/.." && pwd)" || exit 1
 # shellcheck source=lib/xdg.sh
 . "$DIR/scripts/lib/xdg.sh" || exit 1
-# The state folder (#1588), the hidden panels' folder, and the log, by lib/xdg.sh's tui_log,
-# which makes its folder (#2004, #2017). With no state folder the panel refuses below, once it
-# can say so.
+# The state folder (#1588), the hidden panels' folder, and the log, by lib/xdg.sh's tui_log, its
+# folder made by log_dir, as this script appends to it (#2004, #2017, #2699). With no state folder
+# the panel refuses below, once it can say so.
 STATE='' LOG=''
 ! state_home || STATE=$REPLY
-! tui_log || LOG=$REPLY
+! tui_log || { LOG=$REPLY; log_dir "$LOG"; }
 # shellcheck source=lib/pane.sh
 . "$DIR/scripts/lib/pane.sh" || exit 1
 # shellcheck source=lib/tui.sh
