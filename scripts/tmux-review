@@ -61,7 +61,7 @@ LIBDIR=${d%/*}/lib
 # status 1 and the dir itself, only when git says so, 128 with no .git on the walk up
 # (lib/review-diff.sh's git_entry_above, #1286). Any other failure, a repo git refuses or cannot
 # read, a crash or a git.sh refusal, is no answer: status 2 and nothing, and the caller says so
-# (#2572).
+# (#2572). tui/src/data/info.rs's git_root is its Rust port, for the info screen (#2660).
 git_root() {
     local dir=$1 root rc=0
     root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || rc=$?
