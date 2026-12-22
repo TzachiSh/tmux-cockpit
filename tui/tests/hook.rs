@@ -1182,7 +1182,8 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 /// `@cockpit_tui_cmd` with `'/b/c t'` unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
 /// list-panes, under `STUB_OPTFAIL` its show-options, which reads `@cockpit_tui_cmd`, and under
 /// `STUB_GLOBFAIL` its show-option of the agent list, fail with words of their own. It writes
-/// new-window's arguments to `new-window`, and fails it under `STUB_FAIL`. Its
+/// new-window's arguments to `new-window`, fails it under `STUB_FAIL`, and answers it past the
+/// 2 s tmux gets under `STUB_SLOW` (#2695). Its
 /// `TMUX_COCKPIT_DIR` is a plugin folder whose install.sh writes its arguments and
 /// CLAUDE_CONFIG_DIR to `install.log`, and fails under `INSTALL_FAIL`. Its `COCKPIT_CLAUDE` is a
 /// stub by full path, `zz-claude`, that adds to `claude.log` a line of its arguments, its
@@ -1213,7 +1214,8 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
              [ -n \"$STUB_NOGLOB\" ] || printf '|claude|\\n' ;;\n\
            *) printf '|claude|\\n' ;;\n\
          esac ;;\n\
-         new-window) printf '%s\\n' \"$@\" > '{d}/new-window'; [ -z \"$STUB_FAIL\" ] ;;\n\
+         new-window) printf '%s\\n' \"$@\" > '{d}/new-window'; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
+           [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
@@ -1328,6 +1330,25 @@ fn accounts_add_makes_the_next_folder_and_logs_in_in_a_window_after_the_pane() {
     said(&["add", "%5"], &env, "tmux opened no window to log in");
     assert!(!f.0.join(".claude-5").exists(), "the folder goes with the window");
     assert!(Path::new(&four).is_dir(), "the first add's folder stays");
+}
+
+/// #2695: when tmux does not answer the login window's new-window, the window may still open and
+/// log in under the folder, so Add account keeps it, empty, names it and exits 1.
+#[test]
+fn accounts_add_keeps_the_folder_for_a_window_tmux_did_not_answer() {
+    let f = fixture("acct-add-late");
+    let mut env = add_rig(&f);
+    env.push(("STUB_SLOW", "1".into()));
+    let n = (2..).find(|n| !f.0.join(format!(".claude-{n}")).exists()).unwrap();
+    let dir = f.0.join(format!(".claude-{n}"));
+    let (code, out) = accounts_on(&["add", "%5"], &env);
+    let want = format!(
+        "tmux did not answer new-window in 2 s; it may still do it. {} is kept for its login. If no Add account window opens, it is empty and safe to remove",
+        dir.display()
+    );
+    assert!(code == Some(1) && out.contains(&want), "{code:?} {out}");
+    assert_eq!(std::fs::read_dir(&dir).map(|d| d.count()).ok(), Some(0), "kept, empty");
+    assert!(f.0.join("new-window").exists(), "the window was asked for");
 }
 
 /// #1815: when tmux does not answer for `@cockpit_tui_cmd`, Add account says so in tmux's words,

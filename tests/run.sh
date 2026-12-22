@@ -27764,6 +27764,35 @@ case $alsl in
 esac
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
 rm -f "$alsd/out.quick" "$alsd/out.slow"
+# #2695: a login window whose new-window tmux answers late may still open, so Add account keeps
+# its folder, says so and exits 1, and the window opens and logs in under the folder. One whose
+# new-window tmux refuses opens none, and the folder goes. A shim in front of tmux, as
+# COCKPIT_TMUX, runs the new-window and holds its answer 3 s under late, past the 2 s the board
+# waits, and refuses it with words of its own under no. als_late prints the add's stderr and exit.
+printf '%s\n' '#!/bin/sh' 'case "${ALSFAIL-}:$*" in' \
+    "    late:*new-window*) '$TMUX_REAL' \"\$@\"; sleep 3; exit 0 ;;" \
+    '    no:*new-window*) echo zz no window >&2; exit 1 ;;' 'esac' "exec '$TMUX_REAL' \"\$@\"" \
+    > "$alsd/zztmux"
+chmod +x "$alsd/zztmux"
+als_late() {
+    local said
+    said=$(HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" ALSFAIL=$1 \
+        COCKPIT_TMUX="$alsd/zztmux" "$COCKPIT_TUI_BIN" accounts add "$alsp" 2>&1 >/dev/null)
+    printf '%s|%s' "$said" "$?"
+}
+rm -rf "$alsh/.claude-2"
+rm -f "$alsd/out.up"
+alsr=$(als_late late)
+until_file "$alsd/out.up" up
+is "an Add account whose window tmux answered late keeps the folder for its login and says so, and the window opens (#2695)" \
+    "cockpit-tui: accounts: tmux did not answer new-window in 2 s; it may still do it. $alsh/.claude-2 is kept for its login. If no Add account window opens, it is empty and safe to remove|1|kept|add account 2" \
+    "$alsr|$([ -d "$alsh/.claude-2" ] && echo kept)|$("$TMUX_REAL" -L "$ALS" display -p -t t:1 '#{window_name}' 2>/dev/null)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 >/dev/null 2>&1
+until_out gone als_gone
+rm -rf "$alsh/.claude-2"
+is "an Add account whose window tmux refused removes the folder and gives tmux's words (#2695)" \
+    "cockpit-tui: accounts: tmux opened no window to log in: zz no window|1|gone" \
+    "$(als_late no)|$(als_gone)"
 # A hangup with a terminal still there to write to and read from: here the board's stdout is a
 # file and its stdin a FIFO this shell holds open, so a read of it would wait. The board ends the
 # login, runs the steps, which remove the folder, and ends with no Enter wait: by then its stdin
@@ -28328,7 +28357,7 @@ is "an offer whose read fails says why, keeps nothing and runs no setup-token (#
     set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
 rm -rf "$alsd"
-unset -f als_add als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
+unset -f als_add als_late als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
     als_said als_nofile als_bended
 unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode alstv alstf alsts alstc \
     alstb alstt alstk alsta alstr
