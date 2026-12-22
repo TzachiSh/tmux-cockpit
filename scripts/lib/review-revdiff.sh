@@ -104,7 +104,9 @@ review_loop() {
     command -v revdiff >/dev/null 2>&1 || {
         # display-message too: under display-popup -E, stderr of a command that
         # exits at once reaches nobody.
-        say_to "$REVIEW_CLIENT" "cockpit: revdiff not found: install it, see #233"
+        # With no client say_to would print on stderr too, beside the line below: once is enough.
+        [ -z "$REVIEW_CLIENT" ] ||
+            say_to "$REVIEW_CLIENT" "cockpit: revdiff not found: install it, see #233"
         printf 'revdiff not found: install it, see #233\n' >&2
         exit 127
     }
@@ -117,7 +119,7 @@ review_loop() {
     local frc=0
     git_refused "$dir" || frc=$?
     if [ "$frc" -eq 0 ]; then
-        say_to "$REVIEW_CLIENT" "$GIT_REFUSAL"
+        [ -z "$REVIEW_CLIENT" ] || say_to "$REVIEW_CLIENT" "$GIT_REFUSAL"   # stderr has it below
         printf '%s\n' "$GIT_REFUSAL" >&2
         [ -s "$store" ] || drop_store "$store"
         exit 125
@@ -221,7 +223,8 @@ review_loop() {
                     [ "$choice" = y ] && rm -f -- "$store"
                 fi ;;
             *)  # Kept, for --request to print once the popup is gone.
-                say_to "$REVIEW_CLIENT" "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)"
+                [ -z "$REVIEW_CLIENT" ] ||   # stderr has it below
+                    say_to "$REVIEW_CLIENT" "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)"
                 printf 'revdiff exited %s\n' "$rc" >&2; cat -- "$errf" >&2 2>/dev/null
                 drop_scratch "$store"; exit 126 ;;
         esac

@@ -16709,7 +16709,7 @@ FAKERD
 # The loop with keys typed at its after-revdiff prompt; prints its exit code.
 rd_loop() {                   # <keys> <repo> <store> [PATH]
     local rc
-    feed "$1" env PATH="${4:-$RDB:$PATH}" FAKE_RD_DIR="$RDW" \
+    feed "$1" env PATH="${4:-$RDB:$PATH}" FAKE_RD_DIR="$RDW" REVIEW_CLIENT="${RD_CLIENT-rdc}" \
         "$DIR/scripts/tmux-review" --loop "$2" "$3" >/dev/null 2>"$RDW/stderr"
     rc=$?; printf '%s' "$rc"
 }
@@ -17111,7 +17111,7 @@ ra_shell() { local p       # waited for on its process: the name reads bash earl
 RACTL=$(ra_shell)
 RASESS="$RASTATE/tmux-cockpit/review/${RAAP#%}-$(printf '%s' "$RADIR" | cksum | cut -d' ' -f1)"
 "$TMUX_REAL" -L "$RA" send-keys -t "$RACTL" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP -c rac" Enter
 review_enter "$RA" "$RACTL"
 # One pinned comment (revdiff's first launch wrote it): a must refuse --
 # approve means "nothing more to say".
@@ -17145,7 +17145,7 @@ is "the store itself is gone" "absent" \
     "$([ -e "$RASESS/comments.md" ] && echo present || echo absent)"
 RACTL2=$(ra_shell)
 "$TMUX_REAL" -L "$RA" send-keys -t "$RACTL2" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP -c rac" Enter
 review_enter "$RA" "$RACTL2"
 # approve() works on a COPY of the index (scratch_index, shared with tree_diff) --
 # the agent's real index must read back byte-unchanged mtime-wise.
@@ -17204,7 +17204,7 @@ SRAP=$("$TMUX_REAL" -L "$RA" new-window -d -t t: -c "$SRDIR" -P -F '#{pane_id}' 
 SRSESS="$RASTATE/tmux-cockpit/review/${SRAP#%}-$(printf '%s' "$SRDIR" | cksum | cut -d' ' -f1)"
 SRCTL=$(ra_shell)
 "$TMUX_REAL" -L "$RA" send-keys -t "$SRCTL" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $SRAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $SRAP -c rac" Enter
 review_enter "$RA" "$SRCTL"
 "$TMUX_REAL" -L "$RA" send-keys -t "$SRCTL" a
 # Nothing to poll FOR -- a refusal leaves the same file on disk a success
@@ -17237,7 +17237,7 @@ QSAP=$("$TMUX_REAL" -L "$RA" new-window -d -t t: -c "$QSDIR" -P -F '#{pane_id}' 
 QSSESS="$RASTATE/tmux-cockpit/review/${QSAP#%}-$(printf '%s' "$QSDIR" | cksum | cut -d' ' -f1)"
 QSCTL=$(ra_shell)
 "$TMUX_REAL" -L "$RA" send-keys -t "$QSCTL" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $QSAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $QSAP -c rac" Enter
 review_enter "$RA" "$QSCTL"
 # The picker is up, so review_pane has made the dir: leave what a queued delivery
 # leaves behind, then approve.
@@ -17719,6 +17719,7 @@ for wd_v in '' 0.8.3; do
         : > "$WD/vt.log"; wd_e="cockpit: $wd_w: $wd_fix"
         case $wd_m in
             --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver "$WDP" "$WD/st"); wd_e='' ;;
+            -p) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 -p "$WDP" -c wdc) ;;
             *) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 "$wd_m" "$WDP") ;;
         esac
         is "tmux-review $wd_m: a board that answers --version with [$wd_v] is refused, exit 5" \
@@ -20111,7 +20112,7 @@ FD_AGENT=$("$TMUX_REAL" -L "$FD" list-panes -t t:1 -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$FD" display-message -p -t "$FD_AGENT" '#{pane_current_command}'
 
 # What r on a board row runs: main_entry() with -p, straight into review_pane().
-"$TMUX_REAL" -L "$FD" send-keys -t "$CTL2" "'$DIR/scripts/tmux-review' -p $FD_AGENT" Enter
+"$TMUX_REAL" -L "$FD" send-keys -t "$CTL2" "'$DIR/scripts/tmux-review' -p $FD_AGENT -c fdc" Enter
 rvup=0
 for i in 1 2 3 4 5 6 7 8 9 10; do
     case "$("$TMUX_REAL" -L "$FD" capture-pane -p -t "$CTL2")" in
@@ -20235,7 +20236,7 @@ for i in $(seq 1 20); do
     sleep 0.1
 done
 
-"$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" "'$DIR/scripts/tmux-review' -p $RK_AGENT" Enter
+"$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" "'$DIR/scripts/tmux-review' -p $RK_AGENT -c rkc" Enter
 for i in $(seq 1 20); do
     case "$("$TMUX_REAL" -L "$RK" capture-pane -p -t "$RKCTL")" in
         *"1 comment(s) pinned"*) break ;;
@@ -33114,7 +33115,8 @@ is "and leaves no .bak behind" "comments.md" "$(ls -A "$RDS")"
 
 # 6. revdiff missing: one clear message, a non-zero exit, no fallback.
 rd_reset; cp "$RDS/comments.md" "$RDW/before"
-is "revdiff not on PATH: exit 127" "127" "$(rd_loop l "$RD" "$RDS/comments.md" "$NORD")"
+# With no client the line is said once, on stderr (#2630): the next row reads it whole.
+is "revdiff not on PATH: exit 127" "127" "$(RD_CLIENT='' rd_loop l "$RD" "$RDS/comments.md" "$NORD")"
 is "and the message says what to do" "revdiff not found: install it, see #233" \
     "$(cat "$RDW/stderr")"
 cmp -s "$RDS/comments.md" "$RDW/before" && ok "and the store is untouched" ||
@@ -33181,6 +33183,12 @@ is "revdiff exit 3: the loop exits 126, not 'left for later'" "126" \
 is "revdiff's stderr is kept for the caller" "boom: bad flag" \
     "$(cat "$RDS/revdiff.err" 2>/dev/null)"
 is "and the loop says it failed" "revdiff exited 3" "$(head -1 "$RDW/stderr")"
+rm -f "$RDS/revdiff.err"
+# With no client the failure is said once, on stderr, and not again as a cockpit: line (#2630).
+rd_reset; echo 3 > "$RDW/rc.1"; echo "boom: bad flag" > "$RDW/err.1"
+RD_CLIENT='' rd_loop l "$RD" "$RDS/comments.md" >/dev/null
+is "#2630: with no client a revdiff that fails is said once, on stderr" "0|1" \
+   "$(grep -c '^cockpit: revdiff exited' "$RDW/stderr")|$(grep -cx 'revdiff exited 3' "$RDW/stderr")"
 rm -f "$RDS/revdiff.err"
 
 # 11. what revdiff 1.13.0 does with pinned comments loaded (#700), one row per
@@ -40834,6 +40842,10 @@ is "tmux-review with no -p and no mode refuses, exit 2, and says what it needs" 
    "2|tmux-review: no pane: give -p, the pane the key was pressed in, and -c, its client" \
    "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID "$DIR/scripts/tmux-review" -c c1 </dev/null \
         2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
+is "tmux-review -p with no -c refuses, exit 2, and says it needs the client" \
+   "2|tmux-review: no client: give -c, the client the key was pressed in, with -p" \
+   "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID -u REVIEW_CLIENT "$DIR/scripts/tmux-review" -p %1 \
+        </dev/null 2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
 rm -f "$STATE/rv2630.err"
 # Two real clients from rc_host on one session, C0 and C1. C0 presses the board key; the
 # stand-in board waits on a file, then writes "review <pane>". Meanwhile C1 takes a key, which
@@ -40851,11 +40863,12 @@ printf '#!/bin/sh\nexit 0\n' > "$CRD/bin/revdiff"
   printf '        echo x > %s\n' "$(tq "$CRD/ran")"
   printf '        while [ ! -e %s ]; do sleep 0.1; done\n' "$(tq "$CRD/go")"
   printf '        printf "review %%s\\n" "$CR_PANE" > "$COCKPIT_ACTION" ;;\n'
+  printf '    nested-repos) ;;\n'
   printf '    *) exit 1 ;;\nesac\n'; } > "$CRD/tui"
 chmod +x "$CRD/tui" "$CRD/bin/revdiff"
 "$TMUX_REAL" -L "$CRS" -f /dev/null new-session -d -s s -x 200 -y 24 -c "$CRD/r" \
     'exec sleep 300' >/dev/null 2>&1
-CRP=$("$TMUX_REAL" -L "$CRS" list-panes -t s -F '#{pane_id}' 2>/dev/null)
+CRP=$("$TMUX_REAL" -L "$CRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
 "$TMUX_REAL" -L "$CRS" set -g display-time 0 \; set-environment -g COCKPIT_TUI_BIN "$CRD/tui" \; \
     set-environment -g COCKPIT_LOG "$CRD/log" \; set-environment -g XDG_STATE_HOME "$CRD/state" \; \
     set-environment -g CR_PANE "$CRP" \; set-environment -g PATH "$CRD/bin:$PATH" >/dev/null 2>&1
@@ -40863,26 +40876,32 @@ CRP=$("$TMUX_REAL" -L "$CRS" list-panes -t s -F '#{pane_id}' 2>/dev/null)
 rc_host "$CRS" "$CRO" 200x24 s s || bad "two real clients attach to the #2630 review server" \
     "2 clients" "$(rc_count "$CRS") clients"
 CR1=${RC_CLIENTS[1]:-}
-# The folder as git names its top level, every link resolved.
-cr_want="cockpit: no uncommitted changes in $(cd "$CRD/r" && pwd -P)"
+# A prefix a 200-column status line holds whole.
+cr_want="cockpit: no uncommitted changes in"
+# <N>: one capture of client N's screen
+cr_cap() { "$TMUX_REAL" -L "$CRO" capture-pane -p -t "rc:$1" 2>/dev/null; }
+cr_either() { { cr_cap 0; cr_cap 1; } | grep -qF -- 'cockpit: ' && echo 1; }
 rc_keys "$CRO" 0 C-b w
 until_file "$CRD/ran" x
 rc_keys "$CRO" 1 z
 until_out "$CR1" "$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}'
 : > "$CRD/go"
-if until_cap "$CRO" rc:0 "*$cr_want*"; then cr0=1; else cr0=0; fi
-cr1=0; "$TMUX_REAL" -L "$CRO" capture-pane -p -t rc:1 2>/dev/null | grep -qF -- "$cr_want" && cr1=1
+# Once a cockpit line shows on either client, one capture of each, and the count is read from
+# those two, the ones the got prints.
+until_out 1 cr_either
+cr_s0=$(cr_cap 0); cr_s1=$(cr_cap 1)
+cr0=0; case $cr_s0 in *"$cr_want"*) cr0=1 ;; esac
+cr1=0; case $cr_s1 in *"$cr_want"*) cr1=1 ;; esac
 # On red the got carries both screens and the client tmux names as the most recent.
 if [ "$cr0$cr1" = 10 ]; then cr_got="C0:1 C1:0"; else
     cr_got="C0:$cr0 C1:$cr1|recent: $("$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}' \
-        2>/dev/null)|C0: $("$TMUX_REAL" -L "$CRO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')"
-    cr_got+="|C1: $("$TMUX_REAL" -L "$CRO" capture-pane -p -t rc:1 2>/dev/null | tr '\n' ';')"
+        2>/dev/null)|C0: $(printf '%s' "$cr_s0" | tr '\n' ';')|C1: $(printf '%s' "$cr_s1" | tr '\n' ';')"
 fi
 is "#2630: the review's loop says its line on the client that pressed, not the most recent one" \
     "C0:1 C1:0" "$cr_got"
 "$TMUX_REAL" -L "$CRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$CRS" kill-server >/dev/null 2>&1
-rm -rf "$CRD"; unset CRS CRO CRD CRP CR1 cr_want cr0 cr1 cr_got
+rm -rf "$CRD"; unset -f cr_cap cr_either; unset CRS CRO CRD CRP CR1 cr_want cr0 cr1 cr_got cr_s0 cr_s1
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
@@ -42594,7 +42613,7 @@ RD9SHIM=$(mktmpd)
 printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
 chmod +x "$RD9SHIM/tmux"
 feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
-    "$DIR/scripts/tmux-review" -p "$RD9P" >/dev/null 2>&1
+    "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
 RD9ROOT=$(git -C "$RD9R" rev-parse --show-toplevel)
 if until_cap "$RD9" "$RD9P" '*RD9-MARKER*'; then ok "the review is delivered through run-shell"
 else
@@ -42629,7 +42648,7 @@ RRFSHIM=$(mktmpd)
 printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RRF" > "$RRFSHIM/tmux"
 chmod +x "$RRFSHIM/tmux"
 feed d env PATH="$RRFSHIM:$RRFB:$PATH" FAKE_RD_DIR="$RRFW" XDG_STATE_HOME=$RRFS \
-    "$DIR/scripts/tmux-review" -p "$RRFP" >/dev/null 2>&1
+    "$DIR/scripts/tmux-review" -p "$RRFP" -c rrfc >/dev/null 2>&1
 # run-shell -b forks the job before the client returns, so it has started by now.
 rrf_job() {
     pgrep -P "$("$TMUX_REAL" -L "$RRF" display-message -p '#{pid}')" -f 'tmux-review --deliver' \
