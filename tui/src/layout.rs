@@ -1423,6 +1423,9 @@ mod tests {
         pub(super) action: RefCell<Option<String>>,
         /// tmux's words when it refuses `list-sessions`, as when no server runs
         pub(super) sessions_unread: RefCell<Option<String>>,
+        /// how many of the next `list-sessions` answers tmux's format time limit cuts: each row
+        /// comes back empty, with no end mark, as tmux 3.8 gives it (#2746)
+        pub(super) sessions_cut: std::cell::Cell<usize>,
         /// each session a `new-session` made, by its `-s`
         sessions_made: RefCell<Vec<String>>,
         /// the server's `@cockpit_layout_last`, `""` while unset
@@ -1467,6 +1470,7 @@ mod tests {
                 made: RefCell::new(Vec::new()),
                 action: RefCell::new(None),
                 sessions_unread: RefCell::new(None),
+                sessions_cut: std::cell::Cell::new(0),
                 sessions_made: RefCell::new(Vec::new()),
                 last: RefCell::new(String::new()),
                 said: RefCell::new(std::collections::VecDeque::new()),
@@ -1547,7 +1551,14 @@ mod tests {
                         names.push(s);
                     }
                 }
-                return Ok(names.iter().enumerate().map(|(i, n)| format!("${i}\u{1f}{n}\n")).collect());
+                let cut = self.sessions_cut.get();
+                self.sessions_cut.set(cut.saturating_sub(1));
+                let row = |(i, n): (usize, &String)| match (cut, fmt) {
+                    (1.., _) => "\n".to_string(),
+                    (0, Some(_)) => format!("${i}\u{1f}{n}\u{1f}4242\n"),
+                    (0, None) => format!("${i}\u{1f}{n}\n"),
+                };
+                return Ok(names.iter().enumerate().map(row).collect());
             }
             assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
             self.server

@@ -992,7 +992,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   When that is not the save's first session, the report says so, `the save's first session "g"
   is not there: the session to attach to is "s"`. With none of them there it writes nothing. One
   it cannot pass on is a line of the report, `the session to attach to was not passed on: <why>`,
-  with tmux's words for a read it refused, and the exit code stays what the panes make it. With
+  with tmux's words for a read it refused, and the exit code stays what the panes make it. Each
+  row of its `list-sessions` ends in the server's pid, and a listing with a row cut short is read
+  again (#2746): one cut at all three reads is `tmux cut the session listing three times`. With
   `COCKPIT_ACTION` unset it writes nothing: stdout is the report.
 - **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
   last step, up to 30 s per Claude it starts. A save, `layout list` or `layout plan` meanwhile
