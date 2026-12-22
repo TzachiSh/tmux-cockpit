@@ -109,3 +109,79 @@ jobs:
               exit 1
           fi
           echo "nothing of the suite's in $d"
+
+  mod-tests:
+    # The cockpit-events mod's own tests and `claude plugin validate` (#1914). Both need
+    # no sign-in, network or model (docs/mod.md, "Testing it"). The pinned leg is
+    # required. The pin is named only in .github/claude-code/package.json, and npm ci
+    # checks each package against the sha512 in the lockfile next to it. The newest leg
+    # runs the last published version with only the registry's own integrity check, and
+    # it does not hold the workflow, the same as shell-suite-tmux-master.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+        claude: [pinned, newest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.claude == 'newest' }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      MOD: mods/cockpit-events
+      LEG: ${{ matrix.claude }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installed under RUNNER_TEMP, so the checkout stays clean. The postinstall
+      # script stays on, because it puts the native binary in place.
+      # cc-clean runs claude with an empty HOME and config folder and nothing else
+      # from the runner's environment, so no token or CLAUDE* variable reaches it.
+      - name: Install Claude Code
+        run: |
+          cc="$RUNNER_TEMP/cc"; mkdir -p "$cc" "$RUNNER_TEMP/home"
+          if [ "$LEG" = pinned ]; then
+            want=$(jq -r '.dependencies["@anthropic-ai/claude-code"]' .github/claude-code/package.json)
+            cp .github/claude-code/package.json .github/claude-code/package-lock.json "$cc/"
+            npm ci --prefix "$cc" --no-audit --no-fund
+          else
+            want=$(npm view @anthropic-ai/claude-code versions --json | jq -r 'last')
+            npm install --prefix "$cc" --no-save --no-package-lock --no-audit --no-fund \
+              "@anthropic-ai/claude-code@$want"
+          fi
+          cat > "$cc/cc-clean" <<EOF
+          #!/bin/sh
+          exec env -i PATH="$cc/node_modules/.bin:/usr/bin:/bin" HOME="$RUNNER_TEMP/home" \\
+            CLAUDE_CONFIG_DIR="$RUNNER_TEMP/home/.claude" DISABLE_AUTOUPDATER=1 claude "\$@"
+          EOF
+          chmod 755 "$cc/cc-clean"
+          echo "CC_CLEAN=$cc/cc-clean" >> "$GITHUB_ENV"
+          got=$("$cc/cc-clean" --version)
+          echo "Claude Code ($LEG leg): wanted $want, runs $got"
+          case "$got" in "$want"|"$want "*) ;; *) echo "not the wanted version"; exit 1;; esac
+      - name: claude plugin validate
+        run: '"$CC_CLEAN" plugin validate "$MOD"'
+      # plugin test exits 1 on a failed test. The count check after it fails on
+      # anything else that is not a full run: no summary line, no test, a pass count
+      # below the run count, a file that did not run, or any count other than pass
+      # and fail (skip, todo) above 0.
+      - name: claude plugin test, and its count
+        run: |
+          out="$RUNNER_TEMP/plugin-test.out"
+          "$CC_CLEAN" plugin test "$MOD" 2>&1 | tee "$out"
+          txt=$(sed 's/\x1b\[[0-9;]*m//g' "$out")
+          ran=$(printf '%s\n' "$txt" |
+            sed -n 's/^Ran \([0-9]*\) tests\{0,1\} across \([0-9]*\) files\{0,1\}\..*/\1 \2/p')
+          [ -n "$ran" ] || { echo "no 'Ran N tests across M files' line"; exit 1; }
+          read -r n m <<< "$ran"
+          pass=$(printf '%s\n' "$txt" | sed -n 's/^ *\([0-9]*\) pass$/\1/p')
+          files=$(find "$MOD" -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) | wc -l)
+          other=$(printf '%s\n' "$txt" | grep -E '^ *[0-9]+ [a-z]+$' |
+            grep -vE '^ *[0-9]+ (pass|fail)$' | grep -vE '^ *0 ' || true)
+          echo "ran $n tests in $m of $files files, $pass pass"
+          [ "$n" -gt 0 ] || { echo "no test ran"; exit 1; }
+          [ "$pass" = "$n" ] || { echo "pass count $pass is not the $n that ran"; exit 1; }
+          [ "$m" = "$files" ] || { echo "$m files ran, $files test files exist"; exit 1; }
+          [ -z "$other" ] || { echo "counts other than pass and fail: $other"; exit 1; }
