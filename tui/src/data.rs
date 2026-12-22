@@ -1493,13 +1493,13 @@ pub(crate) fn version_shaped(s: &str) -> bool {
 
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
-pub(crate) const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
+pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
 
 /// Whether a pane runs an agent now, from its [`GLOB_FIELD`] as read and its command: the glob
 /// names it, or the command is version-shaped, as a live claude renames itself. The poller's
 /// scan and the gone test (`panestate::gone`, #2711) ask it, and [`no_agent`] is its twin
 /// inside the server.
-pub(crate) fn runs_agent(glob: &str, cmd: &str) -> bool {
+pub fn runs_agent(glob: &str, cmd: &str) -> bool {
     glob == "1" || version_shaped(&cmd_base(cmd))
 }
 
@@ -1508,7 +1508,7 @@ pub(crate) fn runs_agent(glob: &str, cmd: &str) -> bool {
 /// which is [`version_shaped`]'s rule on [`cmd_base`]: any leading dashes, a digit, then only
 /// digits, dots and underscores, two or more of them dots or underscores (case cannot matter to
 /// digits). The two copies of that rule live side by side here (#2711).
-pub(crate) fn no_agent() -> String {
+pub fn no_agent() -> String {
     format!("#{{&&:#{{==:{GLOB_FIELD},0}},#{{==:#{{m/r:^-*[0-9]+[._][0-9]*[._][0-9._]*$,#{{b:pane_current_command}}}},0}}}}")
 }
 
