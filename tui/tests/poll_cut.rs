@@ -57,6 +57,10 @@ fn tick(name: &str, answers: &[&str], procs: &[(&str, &str)]) -> (usize, bool, b
         std::fs::write(s.join(format!("l{}", i + 1)), a).unwrap();
     }
     std::fs::write(s.join("last"), answers.last().copied().unwrap_or_default()).unwrap();
+    // The poller asks `claude agents --json --all` for a pane that runs an agent: this rig's own
+    // claude answers with no agents, so no developer's claude starts (#972).
+    fake::write_exec(&s.join("bin/claude"), "#!/bin/sh\nprintf '[]'\n");
+    let path = fake::rig_path(&s.join("bin"));
     for (pid, stat) in procs {
         std::fs::create_dir_all(s.join("proc").join(pid)).unwrap();
         std::fs::write(s.join("proc").join(pid).join("stat"), stat).unwrap();
@@ -79,10 +83,12 @@ fn tick(name: &str, answers: &[&str], procs: &[(&str, &str)]) -> (usize, bool, b
     unsafe {
         fake::set_var(&held, "COCKPIT_TMUX", format!("{d}/stub-tmux"));
         fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{d}/proc"));
+        fake::set_var(&held, "PATH", path);
         fake::remove_var(&held, "COCKPIT_POLL_KEY");
         fake::remove_var(&held, "COCKPIT_READONLY");
         fake::remove_var(&held, "CLAUDE_CONFIG_DIR");
     }
+    fake::assert_claude_is_the_rigs(&s);
     assert_eq!(poll_main(&["--once".into()]), 0);
     drop(held);
     let calls = std::fs::read_to_string(s.join("calls")).unwrap_or_default();
