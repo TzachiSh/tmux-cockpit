@@ -40297,6 +40297,26 @@ cqjs() {
           } }' "$CQD/inv"
     } | sort -nu
 }
+# <J> <run> <cqreset's args>: one run of a walk from the pane's reset, the clock armed at J. A J
+# before the write (CQW) cuts each read the hook takes (#2704), one in the write cuts once. A run
+# whose hook says tmux did not answer in 2 s, with or without the call's word (data::no_answer's
+# words for data::TMUX_WAIT, the bound the hook puts on each tmux call), met a stall of a busy
+# machine and not the cut (#2755): tests/cutclock.c moves only the server's clock, only forward,
+# so tmux's 100 ms format limit ends a format sooner and no answer comes later, while the hook
+# times its 2 s by its own clock. Such a run is made again from the reset, up to three runs in
+# all. With exit 1 it prints the row's words for the third.
+cqstep() {
+    local j=$1 run=$2 n=0
+    shift 2
+    while [ $((n += 1)) -le 3 ]; do
+        cqreset "$@"; : > "$CQD/inv"
+        if [ "$j" -lt "${CQW:-$((CQN + 1))}" ]; then cqevery "$j" "$run"; else cqat "$j" "$run"; fi
+        grep -qE 'tmux-cockpit: cockpit-tui hook .*tmux did not answer( [^ ]+)? in 2 s' "$CQD/inv" ||
+            return 0
+    done
+    echo "the walk's run of $run at J=$j: tmux did not answer in 2 s, 3 runs"
+    return 1
+}
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record] [ask key]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} k0=${9:-} j g st win msg since ask tl t0="" w
     CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0 CQNOREAD=""
@@ -40309,10 +40329,10 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
     for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
-        cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"
-        # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
-        if [ "$j" -lt "${CQW:-$((CQN + 1))}" ]; then cqevery "$j" "$run"; else cqat "$j" "$run"; fi
-        # a check read that never comes whole ends the walk, its words in the rows
+        # a run that meets tmux's own bound three times, or a check read that never comes whole,
+        # ends the walk, its words in the rows
+        g=$(cqstep "$j" "$run" "$s0" "$rec" "$m0" "$k0" "$t0") ||
+            { CQNOREAD=$g; echo "$g" >> "$CQD/reasons"; break; }
         g=$(cqread "$CQF") || { CQNOREAD=$g; echo "$g at J=$j" >> "$CQD/reasons"; break; }
         IFS='|' read -r st win msg since ask <<<"$g"
         tl=1
