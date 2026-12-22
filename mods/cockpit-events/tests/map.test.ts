@@ -13,7 +13,7 @@ const BASE = { schema_version: 2, agent: 'claude', pane: '%12', session: HEX, at
 const line = (outcome: string) => ({ ...BASE, kind: 'turn.end', outcome })
 
 test('map: aborted and error on the main loop give a turn.end line', () => {
-  expect(toEvent('turn.complete', done('aborted'), CTX)).toStrictEqual(line('error'))
+  expect(toEvent('turn.complete', done('aborted'), CTX)).toStrictEqual(line('aborted'))
   expect(toEvent('turn.complete', done('error'), CTX)).toStrictEqual(line('error'))
 })
 
