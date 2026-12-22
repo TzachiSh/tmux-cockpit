@@ -1894,12 +1894,12 @@ mod tests {
         std::fs::write(&summary, "hi\n").unwrap();
         let not_b = no(&format!("message {ID} is not addressed to session {HB}"));
         assert_eq!(list_b(&t), (not_b, String::new()));
-        let no_time = no(&format!("message {ID} names no sender or no time"));
+        let no_time = || no(&format!("message {ID} names no sender or no time"));
         let ts = r#""timestamp":"2026-11-28T08:07:05Z""#;
         stored(&t, &ENVELOPE.replacen(ts, r#""timestamp":7"#, 1), "b\n");
-        assert_eq!(list_b(&t), (no_time.clone(), String::new()));
+        assert_eq!(list_b(&t), (no_time(), String::new()));
         stored(&t, &ENVELOPE.replacen(&format!(r#""from":"{HA}""#), r#""from":null"#, 1), "b\n");
-        assert_eq!(list_b(&t), (no_time, String::new()));
+        assert_eq!(list_b(&t), (no_time(), String::new()));
         stored(&t, ENVELOPE, "b\n");
         std::fs::write(&summary, "run `ls`\n").unwrap();
         let tick = no(&format!("message {ID}: the summary holds a backtick"));
