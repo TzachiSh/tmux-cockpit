@@ -8,14 +8,17 @@
 //! child's fd still writes to it. So the bytes go to a side file, a `cp` child
 //! writes the file that runs, and this process never opens that file for writing.
 //!
-//! Also the shared [`Scratch`] guard (#544), the one environment a test
-//! binary can take for itself ([`fixed_env`], #957), the `claude` a rig
-//! answers a lookup with ([`rig_path`], #972), the rigs' private tmux servers
-//! ([`Server`], #1066), the waits for a pane's start-up ([`held_pane`],
-//! [`named_pane`] and [`settle`], #1056, #1184), the environment lock every check
-//! reads under ([`env_lock`], #1110), the canary a row holds set under it
-//! beside a child's start ([`beside_a_held_canary`], #1142), and the stream-json
-//! events a stand-in claude prints for a reading call ([`result_event`], #1881).
+//! Also the shared [`Scratch`] guard (#544), this thread's bytes written
+//! ([`thread_wrote`], #1764), the one environment a test binary can take for
+//! itself ([`fixed_env`], #957), the `claude` a rig answers a lookup with
+//! ([`rig_path`], #972), the rigs' private tmux servers ([`Server`], #1066),
+//! the waits for a pane's start-up ([`held_pane`], [`named_pane`] and
+//! [`settle`], #1056, #1184), the wait until tmux reads each pane's folder
+//! ([`folders`] and [`folders_within`], #2076), the environment lock every
+//! check reads under ([`env_lock`], #1110), the canary a row holds set under it
+//! beside a child's start ([`beside_a_held_canary`], #1142), and the
+//! stream-json events a stand-in claude prints for a reading call
+//! ([`result_event`], #1881).
 use cockpit_tui::data::Field;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -1562,6 +1565,48 @@ pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
 fn tmux_on(sock: &str, args: &[&str]) -> String {
     let out = std::process::Command::new("tmux").args(["-L", sock]).args(args).output().unwrap();
     String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+}
+
+/// Waits until tmux can read the folder of every pane of session `target` on the private
+/// server `sock` (#2076). tmux 3.8 enters the pane's folder before it forks the pane's process
+/// (spawn.c:469, `if (chdir(new_wp->cwd) == 0)`, before the fork at :478), and reads
+/// `pane_current_path` from the /proc cwd of the process that holds the pane's terminal: the
+/// folder is empty until the child has taken that terminal, which can come after the command
+/// that made the pane has returned, and then it is the pane's folder. If tmux cannot enter the
+/// folder, the child starts in HOME or "/" (spawn.c:471-474), so this waits only for a folder,
+/// and the caller's own assert checks its value. Polled `tries` times, 20 ms apart; `Err` names
+/// the panes whose folder it still cannot read, or says that tmux listed none: [`tmux_on`]
+/// drops a failed listing's error, so an empty one is no answer.
+#[allow(dead_code)]
+pub fn folders_within(sock: &str, target: &str, tries: usize) -> Result<(), String> {
+    let f = "#{window_index}.#{pane_index}#{?pane_current_path,,-}";
+    let mut out = String::new();
+    for _ in 0..tries {
+        out = tmux_on(sock, &["list-panes", "-s", "-t", target, "-F", f]);
+        if !out.is_empty() && !out.lines().any(|l| l.ends_with('-')) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ms = tries * 20;
+    let left: Vec<&str> = out.lines().filter_map(|l| l.strip_suffix('-')).collect();
+    let why = if out.is_empty() {
+        format!("tmux listed no pane of {target} in {ms} ms (#2076)")
+    } else {
+        format!(
+            "panes {} of {target} have no folder after {ms} ms: tmux cannot read their process's cwd yet (#2076)",
+            left.join(" ")
+        )
+    };
+    Err(why)
+}
+
+/// [`folders_within`] for 10 s, red with its `Err`.
+#[allow(dead_code)]
+pub fn folders(sock: &str, target: &str) {
+    if let Err(e) = folders_within(sock, target, 500) {
+        panic!("{e}");
+    }
 }
 
 /// As a basket_claude test's `Server::pane`, a new window on the private server
