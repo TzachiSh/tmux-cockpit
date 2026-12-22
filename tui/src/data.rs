@@ -253,6 +253,41 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 /// read is read again ([`reread`]) and a gone pane's is not.
 pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
+/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane: the
+/// one listing of all panes for a layout save and for the poller (#2718). [`NOT_POPUP`] is the
+/// row's first field and [`READ_END`] its end, and both are taken off. A row without its end was
+/// cut by tmux's format time limit, and the whole listing is read again ([`reread`]). The popup
+/// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
+/// limit cut drops the pane's row whole, and a one-pane listing comes back empty, as if no pane
+/// were there (cmd-list-panes.c, tmux 3.8). No line is no pane, and an empty line is a row cut
+/// before its first field. A row split at a newline would read as cut at each read, for as long as
+/// its pane lives, so every field that can hold one turns it into a space in its format, as
+/// [`FIELDS`]' do: an option keeps the value it was set to. tmux 3.8 keeps none in a name, a title
+/// or a command (`clean_name` in tmux.c).
+/// `panestate::sweep`'s list of marked panes stays off it: its `-f` is the marked-pane test, not
+/// the popup test, so a cut filter only leaves a pane to the next sweep. A row cut short is skipped,
+/// or meets `gone`'s guard, which clears only on a test read whole in the server
+/// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
+/// command, hold no newline.
+pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+    let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
+    reread(&["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
+}
+
+/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its popup test and its end,
+/// a popup's left out.
+fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
+    let mut rows = Vec::new();
+    for line in out.lines() {
+        let cut = || Parsed::Cut("tmux cut the pane listing".into());
+        let (shown, row) = unended(line).and_then(|l| l.split_once(sep)).ok_or_else(cut)?;
+        if shown == "1" {
+            rows.push(row.to_string());
+        }
+    }
+    Ok(rows)
+}
+
 /// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
 /// line's newline. None for a cut read.
 fn read_whole(answer: &str) -> Option<String> {
@@ -1932,9 +1967,19 @@ pub(crate) const SEP: char = '\u{1f}';
 
 /// Split on `\037`, not tab: a tab in a cwd shifts every later field. tmux never
 /// escapes format output, so free-form fields strip NL, TAB and US in-format;
-/// `#{q:}` would pass control characters raw.
+/// `#{q:}` would pass control characters raw. A newline left in a row splits it, and
+/// [`pane_listing`] reads a split row as cut at each read (#2718). Left raw: tmux's ids, numbers
+/// and layout, the session and window names and the command, which `clean_name` refuses or escapes
+/// with a control character in them (below), and options
+/// only cockpit writes, each with a value that holds none: @panestate a state word
+/// (`panestate::poll_call`), @cockpit_session an id `board::is_session_id` checked
+/// (`hook::session::seen`), @cockpit_review a word (`plan` in hook/plugins/review_gate.rs and
+/// `deliver` in scripts/lib/review-deliver.sh) and @cockpit_review_queued a buffer name
+/// (`deliver`).
 const FIELDS: &str = concat!(
-    "#{pane_id}\u{1f}#{session_name}:#{window_index}\u{1f}#{window_name}\u{1f}#{pane_current_command}",
+    "#{pane_id}\u{1f}#{session_name}:#{window_index}\u{1f}#{window_name}",
+    // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
+    "\u{1f}#{pane_current_command}",
     "\u{1f}#{?#{@panestate},#{@panestate},-}",
     "\u{1f}#{?#{@cockpit_title},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_title}}}},-}",
     "\u{1f}#{?#{@panestate_msg},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_msg}}}},-}",
@@ -2058,8 +2103,9 @@ impl Field {
 
 const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and a field of the
-/// poller's listing, where a filter its time limit cut would drop the row whole (#2700). On tmux
+/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and the first
+/// field of [`pane_listing`]'s rows, where a filter its time limit cut would drop the row whole
+/// (#2700, #2718). On tmux
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
@@ -2492,24 +2538,50 @@ pub struct LayoutPane {
     pub resume_dir: Option<String>,
 }
 
-/// Every pane but cockpit's own popups (#1248), for a layout save, and how many it left out.
-/// `Err` names the read that failed, or an agent list that is empty ([`agents_named`], #2066):
-/// without the list, a claude with no @panestate would be saved as a shell.
-pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
-    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or(UNREACHABLE)?;
-    agents_read()?;
-    agents_named()?;
-    Ok(layout_rows(&out))
+/// What [`layout_panes`] says when tmux cut its listing at each of [`READ_TRIES`] reads.
+pub(crate) const LISTING_CUT: &str = "tmux cut the pane listing three times";
+
+const _: () = assert!(READ_TRIES == 3, "LISTING_CUT says three");
+
+/// Why [`layout_panes`] gave no panes.
+#[derive(Debug)]
+pub enum Unlisted {
+    /// tmux's format time limit cut the listing at each read: [`LISTING_CUT`]
+    Cut,
+    /// the read that failed, or an agent list that is empty
+    Failed(String),
 }
 
-/// [`layout_panes`]' parse of list-panes' `out`. A row that opens with a pane id but does not
-/// parse is left out and counted: a `\n` or `\037` that tmux printed raw, as
-/// `#{pane_current_command}` can for an argv0 holding one, split or shifted its fields. The
-/// rest of a row a `\n` split opens with no pane id, and is that row's. The rows share one
-/// [`Procs`], so the agent test forks at most one `ps` for the list (#2159).
-fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
+impl std::fmt::Display for Unlisted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unlisted::Cut => f.write_str(LISTING_CUT),
+            Unlisted::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Every pane but cockpit's own popups, for a layout save, and how many it left out, off
+/// [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that failed,
+/// or an agent list that is empty ([`agents_named`], #2066): without the list, a claude with no
+/// @panestate would be saved as a shell.
+pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
+    let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
+        Reread::Cut(_) => Unlisted::Cut,
+        Reread::Tmux(_) => Unlisted::Failed(UNREACHABLE.into()),
+        Reread::Bad(why) => Unlisted::Failed(why),
+    })?;
+    agents_read().map_err(|e| Unlisted::Failed(e.into()))?;
+    agents_named().map_err(|e| Unlisted::Failed(e.into()))?;
+    Ok(layout_rows(&rows))
+}
+
+/// [`layout_panes`]' parse of [`pane_listing`]'s `rows`. A row that opens with a pane id but
+/// does not parse is left out and counted. The rows share one [`Procs`], so the agent test forks
+/// at most one `ps` for the list (#2159).
+fn layout_rows(rows: &[String]) -> (Vec<LayoutPane>, usize) {
     let (mut panes, mut left_out, mut procs_t) = (vec![], 0, None);
-    for row in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
+    for row in rows.iter().map(|l| l.split(SEP).collect::<Vec<_>>()) {
         match layout_pane(&row, &mut procs_t) {
             Some(p) => panes.push(p),
             None if crate::board::is_pane_id(row[Field::Id.i()]) => left_out += 1,
@@ -4737,8 +4809,8 @@ mod tests {
         assert_eq!(shell_env_of("1", None), Err("no foreground job".into()));
     }
 
-    /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
-    /// row, which opens with no pane id, counts for nothing.
+    /// #1691: a row the read shifted is left out and counted once. A row a \n split ends without
+    /// its end, so [`pane_listing`] reads the listing again and never hands it here (#2718).
     #[test]
     fn layout_rows_count_each_pane_whose_row_does_not_parse_once() {
         let mut f = ["-"; FIELDS_N];
@@ -4757,12 +4829,11 @@ mod tests {
             f[Field::AutoRename.i()],
         ) = ("2", "lay", "0", "1");
         let good = f.join("\u{1f}");
-        // a command holding a \n splits its row in two, one holding a \037 adds a field
-        let split = good.replacen("%7", "%8", 1).replacen("zsh", "z\nsh", 1);
+        // a command holding a \037 adds a field
         let shifted = good.replacen("%7", "%9", 1).replacen("zsh", "z\u{1f}sh", 1);
-        let (panes, left_out) = layout_rows(&[good.as_str(), &split, &shifted].join("\n"));
-        assert_eq!((panes.len(), left_out), (1, 2));
-        assert_eq!(layout_rows(""), (vec![], 0));
+        let (panes, left_out) = layout_rows(&[good, shifted]);
+        assert_eq!((panes.len(), left_out), (1, 1));
+        assert_eq!(layout_rows(&[]), (vec![], 0));
     }
 
     /// #2374: a call that [`refuses`] turned down runs no tmux, and says so by its kind.
