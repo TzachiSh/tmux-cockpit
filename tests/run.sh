@@ -623,29 +623,45 @@ tq() {
     done
     printf '%s' "$out'"
 }
-# <file> <mode-file> [binary]: a stand-in at <file> for cockpit-tui's pane listing verb (#2718),
-# "panes <fields>". It answers from the tmux on PATH, each field by the verb's own format, one
-# row a pane, \037 apart, until <mode-file> holds cut: then it fails as the verb does when tmux
-# cut its listing three times, exit 1 and its words on stderr. Any other call goes to <binary>,
-# and with none it fails.
+# <file> <mode-file> [binary]: a stand-in at <file> for cockpit-tui's pane listing (#2718),
+# "panes <name>[,<name>...]" with id, session, agent and command. It answers from the tmux on
+# PATH, one row a pane, the fields \037 apart in the order asked, agent by the board's rule: the
+# agent glob's flag, or a version-shaped command. It fails as the verb does, exit 1 and
+# "cockpit-tui: panes: <why>" on stderr, when agent is asked with no agent list, and when
+# <mode-file> holds cut, for a listing tmux cut three times: those words hold a tab, which the
+# reader's cleaning must blank. A name it does not know, one asked twice, or none is exit 2. Any
+# other call goes to <binary>, and with none it fails.
 panes_stand() {
     { printf '#!/bin/sh\nif [ "$1" != panes ]; then\n'
       if [ -n "${3:-}" ]; then printf '    exec %s "$@"\n' "$(tq "$3")"; else printf '    exit 127\n'; fi
       printf 'fi\nif [ "$(cat %s 2>/dev/null)" = cut ]; then\n' "$(tq "$2")"
-      printf '    echo "tmux cut the pane listing three times" >&2; exit 1\nfi\n'
+      printf '    printf "cockpit-tui: panes: tmux cut the pane listing\\tthree times\\n" >&2; exit 1\nfi\n'
       cat <<'PANESEOF'
-us=$(printf '\037') fmt=
+case ",$2," in ,,|*,,*) echo "cockpit-tui: panes: no name" >&2; exit 2 ;; esac
+seen=,
 for f in $(printf '%s\n' "$2" | tr , ' '); do
-    case $f in
-        id) x='#{pane_id}' ;;
-        session) x='#{@cockpit_session}' ;;
-        agent) x='#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}' ;;
-        command) x='#{pane_current_command}' ;;
-        *) echo "no such field: $f" >&2; exit 2 ;;
-    esac
-    fmt=$fmt${fmt:+$us}$x
+    case $f in id|session|agent|command) ;; *) echo "cockpit-tui: panes: no such name: $f" >&2; exit 2 ;; esac
+    case $seen in *,"$f",*) echo "cockpit-tui: panes: $f asked twice" >&2; exit 2 ;; esac
+    seen=$seen$f,
 done
-exec tmux list-panes -a -F "$fmt"
+case $seen in *,agent,*)
+    [ -n "$(tmux show-options -gqv @cockpit_agents_glob)" ] ||
+        { echo "cockpit-tui: panes: the agent list is empty" >&2; exit 1; } ;;
+esac
+us=$(printf '\037')
+tmux list-panes -a -F "#{pane_id}$us#{@cockpit_session}$us#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}$us#{pane_current_command}" |
+while IFS=$us read -r id session glob command; do
+    b=${command##*/}
+    while case $b in -*) true ;; *) false ;; esac; do b=${b#-}; done
+    agent=$glob
+    case $b in *[!0123456789._]*) ;; [0123456789]*[._]*[._]*) agent=1 ;; esac
+    row= sep=
+    for f in $(printf '%s\n' "$2" | tr , ' '); do
+        eval "v=\$$f"
+        row=$row$sep$v sep=$us
+    done
+    printf '%s\n' "$row"
+done
 PANESEOF
     } > "$1" && chmod +x "$1"
 }
@@ -5402,7 +5418,13 @@ is "#1658: a PostToolUse Edit records its file_path" "$OWDIR/f" \
 is "#1658: a pane's ◆ leaves out a file only another live session wrote" "" \
     "$(ow_stop "$OWA" "$OWU1")"
 is "#2718: B's row cut in the pane list keeps A's mark as it was and says why" \
-    "|tmux cut the pane listing three times" "$(ow_cut "$OWB")"
+    "|the pane list cannot be read: tmux cut the pane listing three times" "$(ow_cut "$OWB")"
+"$TMUX_REAL" -L "$OW" set -gu @cockpit_agents_glob
+is "#2718: with no agent list the pane list cannot be read: A's mark stays as it was and says why" \
+    "|the pane list cannot be read: the agent list is empty" \
+    "$(ow_stop "$OWA" "$OWU1")|$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
+"$TMUX_REAL" -L "$OW" set -g @cockpit_agents_glob \
+    '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
 is "#1658: the pane of the session that wrote it gets the ◆" "pending" "$(ow_stop "$OWB" "$OWU2")"
 printf 'b\n' > "$OWDIR/g"
 is "#1658: a changed file in no list flags every pane on the tree" "pending" \
@@ -5424,7 +5446,7 @@ is "#1658: a file both sessions wrote flags both panes, the earlier writer's too
 # is cut, which would make the file B's alone.
 ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
 is "#2718: A's own row cut in the pane list keeps A's mark as it was and says why" \
-    "pending|tmux cut the pane listing three times" "$(ow_cut "$OWA")"
+    "pending|the pane list cannot be read: tmux cut the pane listing three times" "$(ow_cut "$OWA")"
 rm -f -- "$OWL/$OWU1"
 printf 'e\n' > "$OWDIR/f"
 ow_tool PostToolUse "$OWU2" Write file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
@@ -33679,7 +33701,7 @@ is "#2718: a pane listing cut after the kill says it cannot tell, the pane by it
 KV_SHIM=; rm -f "$KD/pmode" "$KD/nokill"
 is "#2718: and the pane is still there" "alive" "$(kv_alive "$P")"
 is "#2718: and the log names no kill of it, and has the listing's words" "0 1" \
-    "$(grep -c -F "killed pane $P " "$KD/tui.log") $(grep -c -F 'tmux cut the pane listing three times' "$KD/tui.log")"
+    "$(grep -c -F "killed pane $P " "$KD/tui.log") $(grep -c -F 'cockpit-tui: panes: tmux cut the pane listing' "$KD/tui.log")"
 
 V=$(kv_win vic-two)
 case "$(kv_run "kill $V" "$V $BW")" in
