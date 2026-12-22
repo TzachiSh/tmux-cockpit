@@ -290,8 +290,14 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
 /// command, hold no newline.
 pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+    pane_listing_by(tmux_said, fields, sep)
+}
+
+/// [`pane_listing`], each read made by `call` ([`reread_by`]): a restore lists every pane
+/// through its world, before and after each pane it makes (`restore::make`, #2746).
+pub(crate) fn pane_listing_by(call: impl Fn(&[&str]) -> Result<String, TmuxError>, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
     let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
-    reread(&["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
+    reread_by(call, &["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
 }
 
 /// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`

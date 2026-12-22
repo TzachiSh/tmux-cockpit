@@ -921,7 +921,16 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
   window name and every folder go through `fesc`: a window named `#Sales` would come back as
   `ales`, and a `#(…)` in a name would run. `fesc` also escapes a trailing `;`, which tmux
-  would read as the end of the command (#1795). A `new-session` or `new-window` tmux refuses
+  would read as the end of the command (#1795). None of the three asks tmux to print what it
+  made (`-P`): tmux cuts that answer by its format time limit and still makes the pane (#2746).
+  The restore finds the pane instead, by the one listing of every pane (`list-panes -a`,
+  cockpit's popups left out) just before and just after each, each row ending in the server's
+  pid and read again while a row comes back cut: the one pane of the session (of the window,
+  for a split) that only the second has. Two such panes, as when another client made one too,
+  fail the pane with both ids, none taken by a guess; none means it closed at once, and it fails
+  as a pane that closed does. A listing cut at all three reads makes nothing when it comes
+  before; after a window is made, its first pane stays and the rest fail with the listing's
+  words. A `new-session` or `new-window` tmux refuses
   is followed by a read of the server (#2429, #2431): when the session is there then, as when
   tmux-continuum made it, or a window at the planned index, during the restore, its windows are
   matched as a live session's are, each window this restore made at the index it was made at.

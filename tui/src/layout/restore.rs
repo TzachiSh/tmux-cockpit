@@ -811,11 +811,9 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
     let p = &win.panes[k];
     // what runs, on the report's lines, the session id a Claude's pane is marked with, and the
     // folder the plan checked
-    let (what, id, folder) = match (&p.fate, &p.run) {
-        (PaneFate::Restore { folder, .. }, Run::Claude { id: Some(id), .. }) => {
-            (format!("claude {}", short(id)), Some(id.clone()), folder.clone())
-        }
-        (PaneFate::Restore { folder, .. }, Run::Ssh(Some(_))) => ("ssh".to_string(), None, folder.clone()),
+    let (what, id) = match (&p.fate, &p.run) {
+        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), .. }) => (format!("claude {}", short(id)), Some(id.clone())),
+        (PaneFate::Restore { .. }, Run::Ssh(Some(_))) => ("ssh".to_string(), None),
         _ => return true,
     };
     // counted reads, not the clock: a restore runs at boot, when the clock may step
@@ -829,8 +827,7 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
             Ok(Some(true)) => return true,
             Ok(Some(false)) => {}
             Ok(None) => {
-                let ended = || format!("{what} ended before it started: its pane closed");
-                win.panes[k].fate = PaneFate::Fail(folder_reason(&folder, win.panes[k].home).unwrap_or_else(ended));
+                closed(win, k, format!("{what} ended before it started: its pane closed"));
                 return false;
             }
             Err(said) => {
@@ -918,56 +915,49 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         if let Some((x, y)) = size {
             args.extend(["-x".into(), x.to_string(), "-y".into(), y.to_string()]);
         }
-        let format = if new_session {
-            "#{window_id} #{pane_id} #{window_index}"
-        } else {
-            "#{window_id} #{pane_id}"
-        };
-        args.extend(["-P".into(), "-F".into(), format.into()]);
         args.extend(command[first].clone());
         announce(w, win, first, starts);
-        let made_window = match write(w, &args) {
-            Ok(out) => out,
-            Err(said) => return Added::Refused { said, made },
-        };
-        let ids: Vec<&str> = made_window.split_whitespace().collect();
-        // the window and pane tmux names, each tested by its own rule: a reply with either one bad
-        // names no target
-        let named = match (ids.first(), ids.get(1)) {
-            (Some(&w), Some(&p)) if crate::board::is_window_id(w) && crate::board::is_pane_id(p) => Some((w, p)),
-            _ => None,
-        };
-        let Some((wid, pid)) = named else {
-            let said = quoted(&made_window);
-            for &k in &made[1..] {
-                unstarted(win, k, format!("tmux named no window and pane: {said}"), starts);
+        let session = win.session.clone();
+        let found = match make(w, &args, |l| l.session == session, &format!("session {}", quoted(&session))) {
+            Ok(found) => found,
+            Err(Unmade::Refused(said)) => return Added::Refused { said, made },
+            Err(Unmade::Unlisted(why)) => {
+                fail_made(win, &made, format!("not made: {why}"), starts);
+                return Added::NotMade;
             }
-            win.notes.push(format!(
-                "made, but tmux named no window and pane: {said}, so its layout, place and names are not set"
-            ));
-            return Added::Made;
+            Err(Unmade::Lost(why)) => {
+                for &k in &made[1..] {
+                    unstarted(win, k, format!("no window to split into: {why}"), starts);
+                }
+                win.notes
+                    .push(format!("made, but {why}, so its layout, place and names are not set"));
+                return Added::Made;
+            }
         };
-        if let Some(at) = ids.get(2).filter(|i| new_session && **i != index.to_string()) {
-            if let Err(said) = write(w, &["move-window", "-s", wid, "-t", &target].map(String::from)) {
-                win.notes.push(format!("left at {at}: {said}"));
+        let Some(new) = found else {
+            closed(win, first, LISTED_GONE.into());
+            made.remove(0);
+            continue;
+        };
+        if new_session && new.index != index.to_string() {
+            if let Err(said) = write(w, &["move-window", "-s", &new.window, "-t", &target].map(String::from)) {
+                win.notes.push(format!("left at {}: {said}", new.index));
             }
         }
-        if await_start(w, win, first, pid) {
-            break (wid.to_string(), vec![(first, pid.to_string())]);
+        if await_start(w, win, first, &new.pane) {
+            break (new.window, vec![(first, new.pane)]);
         }
         made.remove(0);
     };
     for &k in &made[1..] {
         let last = panes.last().map(|(_, id)| id.clone()).unwrap_or_default();
-        let mut split = ["split-window", "-d", "-t", &last, "-c", &dir[k], "-P", "-F", "#{pane_id}"]
-            .map(String::from)
-            .to_vec();
+        let mut split = ["split-window", "-d", "-t", &last, "-c", &dir[k]].map(String::from).to_vec();
         split.extend(command[k].clone());
         announce(w, win, k, starts);
-        match write(w, &split) {
-            Ok(id) if crate::board::is_pane_id(id.trim()) => {
-                if await_start(w, win, k, id.trim()) {
-                    panes.push((k, id.trim().to_string()));
+        match make(w, &split, |l| l.window == wid, &format!("window {wid}")) {
+            Ok(Some(new)) => {
+                if await_start(w, win, k, &new.pane) {
+                    panes.push((k, new.pane));
                     // each split halves the pane made last: tiled gives the next one room (#2406),
                     // and the saved layout below still gives the window its shape and size
                     if let Err(said) = write(w, &["select-layout", "-t", &wid, "tiled"].map(String::from)) {
@@ -976,8 +966,10 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                     }
                 }
             }
-            Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {}", quoted(&id))),
-            Err(said) => win.panes[k].fate = PaneFate::Fail(said),
+            Ok(None) => closed(win, k, LISTED_GONE.into()),
+            Err(Unmade::Refused(said)) => win.panes[k].fate = PaneFate::Fail(said),
+            Err(Unmade::Unlisted(why)) => win.panes[k].fate = PaneFate::Fail(format!("not made: {why}")),
+            Err(Unmade::Lost(why)) => win.panes[k].fate = PaneFate::Fail(format!("made, but {why}")),
         }
     }
     if let Err(said) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
@@ -1001,6 +993,91 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
 fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     w.write(&args).map_err(|said| format!("tmux: {said}"))
+}
+
+/// Pane `k` of `win`, made, closed before it ran: it fails with the fault of its folder when
+/// [`folder_reason`] finds one, as its own `cd` then stopped it ([`crate::resume::in_folder`],
+/// #1796), else with `ended`.
+fn closed(win: &mut WindowPlan, k: usize, ended: String) {
+    let p = &win.panes[k];
+    let folder = match &p.fate {
+        PaneFate::Restore { folder, .. } | PaneFate::Running { folder, .. } => folder.as_str(),
+        _ => "",
+    };
+    let why = folder_reason(folder, p.home).unwrap_or(ended);
+    win.panes[k].fate = PaneFate::Fail(why);
+}
+
+/// What a pane closed before the listing after its write ([`make`]) says, when its folder is fine.
+const LISTED_GONE: &str = "its pane closed before tmux listed it";
+
+/// One pane of [`make`]'s listing.
+struct Listed {
+    window: String,
+    index: String,
+    pane: String,
+    session: String,
+}
+
+/// Why [`make`] found nothing it made.
+enum Unmade {
+    /// The listing before the write failed, in these words: nothing was made.
+    Unlisted(String),
+    /// tmux refused the write, in these words.
+    Refused(String),
+    /// tmux made it, but the listing after it names no one pane: why.
+    Lost(String),
+}
+
+/// Write `args`, a `new-session`, `new-window` or `split-window` that makes one pane, between two
+/// listings of every pane, and find the pane it made: the one pane of `of` (the rows of a session,
+/// or of a window) that the second listing has and the first has not (#2746). No `-P`: tmux cuts
+/// its `-F` answer by its format time limit and makes the pane all the same, so an id read from
+/// it can be lost while the pane is there. `None` when there is no such pane: it closed before the
+/// second listing. Two or more are [`Unmade::Lost`], naming them: none is taken by a guess.
+/// `what` names `of` in those words.
+fn make(w: &dyn super::World, args: &[String], of: impl Fn(&Listed) -> bool, what: &str) -> Result<Option<Listed>, Unmade> {
+    let before: BTreeSet<String> = listing(w)
+        .map_err(Unmade::Unlisted)?
+        .into_iter()
+        .filter(&of)
+        .map(|l| l.pane)
+        .collect();
+    write(w, args).map_err(Unmade::Refused)?;
+    let mut new: Vec<Listed> = listing(w)
+        .map_err(Unmade::Lost)?
+        .into_iter()
+        .filter(|l| of(l) && !before.contains(&l.pane))
+        .collect();
+    if new.len() > 1 {
+        let ids: Vec<&str> = new.iter().map(|l| l.pane.as_str()).collect();
+        return Err(Unmade::Lost(format!(
+            "tmux listed {} new panes in {what}: {}",
+            ids.len(),
+            ids.join(" ")
+        )));
+    }
+    Ok(new.pop())
+}
+
+/// Every pane of the server but cockpit's popups, for [`make`]: [`crate::data::pane_listing_by`]
+/// through the world, read again while tmux cuts it; a third cut is [`crate::data::listing_why`]'s.
+fn listing(w: &dyn super::World) -> Result<Vec<Listed>, String> {
+    // the session's name last: the one field a `\x1f` could be in
+    let fields = "#{window_id}\u{1f}#{window_index}\u{1f}#{pane_id}\u{1f}#{session_name}";
+    let rows = crate::data::pane_listing_by(|a| w.tmux(a), fields, '\u{1f}').map_err(crate::data::listing_why)?;
+    let row = |row: &String| {
+        let mut f = row.splitn(4, '\u{1f}');
+        Some(Listed {
+            window: f.next()?.into(),
+            index: f.next()?.into(),
+            pane: f.next()?.into(),
+            session: f.next()?.into(),
+        })
+    };
+    rows.iter()
+        .map(|r| row(r).ok_or_else(|| format!("tmux listed a pane in no known shape: {}", quoted(r))))
+        .collect()
 }
 
 /// What a pane the restore makes runs: the resume of its conversation under its account
@@ -1855,27 +1932,28 @@ mod tests {
                 none_of(&w)
             ),
         );
-        let fmt3 = "#{window_id} #{pane_id} #{window_index}";
-        let mut first = vec!["new-session", "-d", "-s", "s", "-n", "api", "-c", &b, "-x", "120", "-y", "40"];
-        first.extend(["-P", "-F", fmt3, &resume]);
+        let first = [
+            "new-session",
+            "-d",
+            "-s",
+            "s",
+            "-n",
+            "api",
+            "-c",
+            &b,
+            "-x",
+            "120",
+            "-y",
+            "40",
+            &resume,
+        ];
         let want = vec![
             argv(&first),
-            argv(&["split-window", "-d", "-t", "%1", "-c", &a, "-P", "-F", "#{pane_id}"]),
+            argv(&["split-window", "-d", "-t", "%1", "-c", &a]),
             argv(&["select-layout", "-t", "@1", "tiled"]),
             argv(&["select-layout", "-t", "@1", LAY0]),
             argv(&["set", "-p", "-t", "%1", "@cockpit_role", "api"]),
-            argv(&[
-                "new-window",
-                "-d",
-                "-t",
-                "=s:2",
-                "-c",
-                &a,
-                "-P",
-                "-F",
-                "#{window_id} #{pane_id}",
-                &entered(&a, "'ssh' '-p' '2222' 'u@h'"),
-            ]),
+            argv(&["new-window", "-d", "-t", "=s:2", "-c", &a, &entered(&a, "'ssh' '-p' '2222' 'u@h'")]),
             argv(&["select-layout", "-t", "@6", LAY2]),
         ];
         let (report, code) = restore(&w, "latest").unwrap();
@@ -1905,11 +1983,10 @@ mod tests {
             { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
         );
         let (_, code) = restore(&w, "latest").unwrap();
-        let fmt3 = "#{window_id} #{pane_id} #{window_index}";
         assert_eq!(
             writes(&w),
             [
-                argv(&["new-session", "-d", "-s", "s", "-c", &a, "-x", "100", "-y", "30", "-P", "-F", fmt3]),
+                argv(&["new-session", "-d", "-s", "s", "-c", &a, "-x", "100", "-y", "30"]),
                 argv(&["move-window", "-s", "@1", "-t", "=s:0"]),
                 argv(&["select-layout", "-t", "@1", LAY2]),
             ]
@@ -2223,13 +2300,14 @@ mod tests {
         );
     }
 
-    /// A Claude pane that cannot be split into a window tmux named no ids for is taken off the
-    /// progress total.
+    /// A Claude pane that cannot be split into a window the listing after it could not find
+    /// (#2746) is taken off the progress total.
     #[test]
     fn a_claude_with_no_window_to_split_into_comes_off_the_total() {
         let (_t, w, r) = rig("noidstotal", &[ID, ID2]);
         let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
-        w.say_on.borrow_mut().push(("new-session".into(), "\n".into()));
+        // the listing after new-session, cut at each of its three reads
+        w.cut_lists.borrow_mut().extend([1, 2, 3]);
         put(
             &w,
             json!([{ "name": "s", "windows": [
@@ -2626,12 +2704,13 @@ mod tests {
         assert_eq!(code, 0);
     }
 
-    /// With no ids in tmux's answer the window is made, but no further pane can be split into it.
+    /// #2746: when the listing after new-session is cut at each read, the window is made but not
+    /// found: its first pane stays, no further pane can be split into it, and each says why.
     #[test]
-    fn a_window_tmux_names_no_ids_for_fails_the_panes_it_cannot_split() {
+    fn a_window_its_listing_cannot_find_fails_the_panes_it_cannot_split() {
         let (_t, w, r) = rig("noids", &[]);
         let a = format!("{r}/a");
-        w.say_on.borrow_mut().push(("new-session".into(), "\n".into()));
+        w.cut_lists.borrow_mut().extend([1, 2, 3]);
         put(
             &w,
             one_window(vec![
@@ -2644,21 +2723,23 @@ mod tests {
             report,
             format!(
                 "s:0.0  restored: shell in {a}\n\
-                 s:0.1  failed: tmux named no window and pane: \"\\n\" (shell)\n\
+                 s:0.1  failed: no window to split into: tmux cut the pane listing three times (shell)\n\
                  s:0    layout from the save, 1 of 2 panes\n\
-                 s:0    made, but tmux named no window and pane: \"\\n\", so its layout, place and names are not set\n\
+                 s:0    made, but tmux cut the pane listing three times, so its layout, place and names are not set\n\
                  restored 1 of 2 panes, 0 already there or running, 1 failed\n"
             )
         );
         assert_eq!(code, 3);
     }
 
-    /// A split that names no pane fails that pane; the next split goes from the last pane made.
+    /// #2746: a split after which the listing finds two new panes in its window, as when another
+    /// client split it too, fails that pane with both ids: none is taken by a guess. The next split
+    /// goes from the last pane made.
     #[test]
-    fn a_split_tmux_names_no_pane_for_fails_that_pane_alone() {
+    fn a_split_the_listing_finds_two_new_panes_for_fails_that_pane_alone() {
         let (_t, w, r) = rig("nopane", &[]);
         let (a, b) = (format!("{r}/a"), format!("{r}/b"));
-        w.say_on.borrow_mut().push((format!("split-window -d -t %1 -c {b}"), "\n".into()));
+        w.twin_on.borrow_mut().push(format!("split-window -d -t %1 -c {b}"));
         put(
             &w,
             one_window(vec![
@@ -2668,69 +2749,114 @@ mod tests {
             ]),
         );
         let (report, code) = restore(&w, "latest").unwrap();
-        assert!(report.contains("s:0.1  failed: tmux named no pane: \"\\n\" (shell)\n"), "{report}");
+        let failed = "s:0.1  failed: made, but tmux listed 2 new panes in window @1: %2 %3 (shell)\n";
+        assert!(report.contains(failed), "{report}");
         assert!(report.contains(&format!("s:0.2  restored: shell in {a}\n")), "{report}");
         let from: Vec<String> = writes(&w).iter().filter(|a| a[0] == "split-window").map(|a| a[3].clone()).collect();
-        assert_eq!(from, ["%1", "%1"], "the third pane splits from the first, not from \"\"");
+        assert_eq!(from, ["%1", "%1"], "the third pane splits from the first, not from either new one");
         assert_eq!(code, 3);
     }
 
-    /// #2532: a split reply that is no pane id by [`crate::board::is_pane_id`] fails that pane, as
-    /// one that names none does, with the reply on its line. The next split goes from the last pane
-    /// made, never from the reply.
+    /// #2746: a new session in which the listing after it finds two new panes is made, but no pane
+    /// is split into either, and the window and the pane after it say so with both ids.
     #[test]
-    fn a_split_reply_that_is_no_pane_id_fails_that_pane() {
-        for (i, said) in ["%", "%1x", "%1 x"].into_iter().enumerate() {
-            let (_t, w, r) = rig(&format!("badpane{i}"), &[]);
-            let (a, b) = (format!("{r}/a"), format!("{r}/b"));
-            w.say_on
-                .borrow_mut()
-                .push((format!("split-window -d -t %1 -c {b}"), format!("{said}\n")));
+    fn a_window_the_listing_finds_two_new_panes_for_fails_the_panes_it_cannot_split() {
+        let (_t, w, r) = rig("twowindows", &[]);
+        let a = format!("{r}/a");
+        w.twin_on.borrow_mut().push("new-session".into());
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(!writes(&w).iter().any(|a| a[0] == "split-window"), "{:?}", writes(&w));
+        let why = "tmux listed 2 new panes in session \"s\": %1 %2";
+        for want in [
+            format!("s:0.1  failed: no window to split into: {why} (shell)\n"),
+            format!("s:0    made, but {why}, so its layout, place and names are not set\n"),
+        ] {
+            assert!(report.contains(&want), "{want}\n{report}");
+        }
+        assert_eq!(code, 3);
+    }
+
+    /// #2746: the listing that finds what each of new-session, split-window and new-window made,
+    /// cut once, is read again: each pane is found and made once, with no second write.
+    #[test]
+    fn a_cut_listing_after_a_make_is_read_again_and_makes_nothing_twice() {
+        // the listings, two per make: new-session's 0 and 1, the split's 2 and 3, new-window's 4
+        // and 5; the one after each make is cut
+        for (cut, made) in [(1, "new-session"), (3, "split-window"), (5, "new-window")] {
+            let (_t, w, r) = rig(&format!("cutfind{cut}"), &[]);
+            let a = format!("{r}/a");
+            w.cut_lists.borrow_mut().push(cut);
             put(
                 &w,
-                one_window(vec![
-                    pane_json(0, Some(&a), "", Value::Null),
-                    pane_json(1, Some(&b), "", Value::Null),
-                    pane_json(2, Some(&a), "", Value::Null),
-                ]),
+                json!([{ "name": "s", "windows": [
+                    { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
+                        pane_json(0, Some(&a), "", Value::Null), pane_json(1, Some(&a), "", Value::Null) ] },
+                    { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
+                        pane_json(0, Some(&a), "", Value::Null) ] } ] }]),
             );
             let (report, code) = restore(&w, "latest").unwrap();
-            let from: Vec<String> = writes(&w).iter().filter(|a| a[0] == "split-window").map(|a| a[3].clone()).collect();
-            assert_eq!(from, ["%1", "%1"], "{said:?}: the third pane splits from the first");
-            let failed = format!("s:0.1  failed: tmux named no pane: {} (shell)\n", quoted(&format!("{said}\n")));
-            assert!(report.contains(&failed), "{said:?}: {report}");
-            assert_eq!(code, 3, "{said:?}");
+            let ws = writes(&w);
+            for step in ["new-session", "split-window", "new-window"] {
+                assert_eq!(ws.iter().filter(|a| a[0] == step).count(), 1, "{made} cut: {step}: {ws:?}");
+            }
+            assert!(
+                report.ends_with("restored 3 of 3 panes, 0 already there or running, 0 failed\n"),
+                "{made} cut: {report}"
+            );
+            assert_eq!(code, 0, "{made} cut");
         }
     }
 
-    /// #2532: a new session's reply whose window is no window id ([`crate::board::is_window_id`]) or
-    /// whose pane is no pane id names no target. The window is made, nothing splits from the reply,
-    /// and the pane after it fails, as with a reply that names none, the reply on each line.
+    /// #2746: the listing before a make cut at each of its three reads makes nothing: the window's
+    /// panes fail with the listing's words, and no new-session is written.
     #[test]
-    fn a_window_reply_with_a_bad_id_fails_the_panes_it_cannot_split() {
-        for (i, said) in ["@ %1 0", "@1x %1 0", "@1 % 0", "@1 %1x 0"].into_iter().enumerate() {
-            let (_t, w, r) = rig(&format!("badids{i}"), &[]);
-            let a = format!("{r}/a");
-            w.say_on.borrow_mut().push(("new-session".into(), format!("{said}\n")));
-            put(
-                &w,
-                one_window(vec![
-                    pane_json(0, Some(&a), "", Value::Null),
-                    pane_json(1, Some(&a), "", Value::Null),
-                ]),
-            );
-            let (report, code) = restore(&w, "latest").unwrap();
-            let split = writes(&w).iter().any(|a| a[0] == "split-window");
-            assert!(!split, "{said:?}: nothing splits from the reply: {:?}", writes(&w));
-            let q = quoted(&format!("{said}\n"));
-            for want in [
-                format!("s:0.1  failed: tmux named no window and pane: {q} (shell)\n"),
-                format!("s:0    made, but tmux named no window and pane: {q}, so its layout, place and names are not set\n"),
-            ] {
-                assert!(report.contains(&want), "{said:?}: {want}\n{report}");
-            }
-            assert_eq!(code, 3, "{said:?}");
+    fn a_listing_before_a_make_cut_three_times_makes_nothing() {
+        let (_t, w, r) = rig("cutbefore", &[]);
+        let a = format!("{r}/a");
+        w.cut_lists.borrow_mut().extend([0, 1, 2]);
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(writes(&w).is_empty(), "{:?}", writes(&w));
+        let why = "not made: tmux cut the pane listing three times";
+        for k in 0..2 {
+            assert!(report.contains(&format!("s:0.{k}  failed: {why} (shell)\n")), "{report}");
         }
+        assert_eq!(code, 4);
+    }
+
+    /// #2746: a first pane that closed before the listing after its new-session found it fails as
+    /// one that closed, and the next pane makes the session again.
+    #[test]
+    fn a_first_pane_gone_before_its_listing_fails_and_the_next_makes_the_window() {
+        let (_t, w, r) = rig("gonefirst", &[]);
+        let (a, b) = (format!("{r}/a"), format!("{r}/b"));
+        w.vanish_on.borrow_mut().push("new-session".into());
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&b), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        let sessions = writes(&w).iter().filter(|a| a[0] == "new-session").count();
+        assert_eq!(sessions, 2, "{:?}", writes(&w));
+        assert!(report.contains(&format!("s:0.0  failed: {LISTED_GONE} (shell)\n")), "{report}");
+        assert!(report.contains(&format!("s:0.1  restored: shell in {b}\n")), "{report}");
+        assert_eq!(code, 3);
     }
 
     /// #2406: each split halves the pane made last, so a window of many panes runs out of room.
@@ -2742,7 +2868,7 @@ mod tests {
         let a = format!("{r}/a");
         put(&w, one_window((0..3).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
         let (_, code) = restore(&w, "latest").unwrap();
-        let split = |from: &str| argv(&["split-window", "-d", "-t", from, "-c", &a, "-P", "-F", "#{pane_id}"]);
+        let split = |from: &str| argv(&["split-window", "-d", "-t", from, "-c", &a]);
         let tiled = argv(&["select-layout", "-t", "@1", "tiled"]);
         let ws = writes(&w);
         assert_eq!(ws[0][0], "new-session", "{ws:?}");
@@ -4464,10 +4590,6 @@ mod tests {
             ..live("s\u{301}", 3, "h\u{301}", false)
         }]);
         w.fail_on.borrow_mut().push(("set -p".into(), "no".into()));
-        w.say_on.borrow_mut().push(("new-session -d -s no".into(), "n\u{301}".into()));
-        w.say_on
-            .borrow_mut()
-            .push((format!("split-window -d -t %1 -c {b}"), "p\u{301}".into()));
         put(
             &w,
             json!([
@@ -4484,12 +4606,9 @@ mod tests {
         let (report, _) = restore(&w, "latest").unwrap();
         for want in [
             "role \"r\u{301}\" held by ",
-            "tmux named no pane: \"p\u{301}\" (shell)\n",
-            "tmux named no window and pane: \"n\u{301}\" (shell)\n",
             "index 3 held by \"h\u{301}\"\n",
             "role \"q\u{301}\" not set on %",
             "the saved layout \"l\u{301}\" gives none\n",
-            "made, but tmux named no window and pane: \"n\u{301}\", so ",
             "the save's first session \"g\u{301}\" is not there",
             "the session to attach to is \"s\u{301}\"\n",
         ] {

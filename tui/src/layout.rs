@@ -1399,8 +1399,20 @@ mod tests {
         pub(super) writes: RefCell<Vec<Vec<String>>>,
         /// a write whose words start so fails with these words of tmux's
         pub(super) fail_on: RefCell<Vec<(String, String)>>,
-        /// a write whose words start so answers these words in place of the ids
-        pub(super) say_on: RefCell<Vec<(String, String)>>,
+        /// the windows the writes made, each with its panes: what a restore's listing of every
+        /// pane finds (#2746)
+        windows: RefCell<Vec<Made>>,
+        /// a write whose words start so makes two windows or panes, as when another client made
+        /// one at the same time
+        pub(super) twin_on: RefCell<Vec<String>>,
+        /// the listings of every pane, counted from 0 in the order they are read, that tmux's
+        /// format time limit cuts: each comes back as one empty row, with no end mark (#2746)
+        pub(super) cut_lists: RefCell<Vec<usize>>,
+        /// how many listings of every pane were read
+        lists: std::cell::Cell<usize>,
+        /// a write whose words start so makes a pane the listings never find, as one that closed
+        /// at once; each is taken by the first write it matches
+        pub(super) vanish_on: RefCell<Vec<String>>,
         /// the program [`World::claude`] names
         pub(super) claude: RefCell<String>,
         pub(super) readonly: std::cell::Cell<bool>,
@@ -1458,7 +1470,11 @@ mod tests {
                 up: RefCell::new(Ok(true)),
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
-                say_on: RefCell::new(Vec::new()),
+                windows: RefCell::new(Vec::new()),
+                twin_on: RefCell::new(Vec::new()),
+                cut_lists: RefCell::new(Vec::new()),
+                lists: std::cell::Cell::new(0),
+                vanish_on: RefCell::new(Vec::new()),
                 claude: RefCell::new("claude".into()),
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
@@ -1488,6 +1504,14 @@ mod tests {
             let t = *self.now.borrow() + Duration::from_secs(secs);
             *self.now.borrow_mut() = t;
         }
+    }
+
+    /// A window a write made in the fake: its session, id, index and panes.
+    pub(super) struct Made {
+        session: String,
+        id: String,
+        index: String,
+        panes: Vec<String>,
     }
 
     /// An answer [`Fake::said`] holds: one read whole, which gets the end mark as tmux's does, or
@@ -1560,6 +1584,26 @@ mod tests {
                 };
                 return Ok(names.iter().enumerate().map(row).collect());
             }
+            if args.first() == Some(&"list-panes") {
+                let fields = format!(
+                    "{}\u{1f}#{{window_id}}\u{1f}#{{window_index}}\u{1f}#{{pane_id}}\u{1f}#{{session_name}}",
+                    crate::data::NOT_POPUP
+                );
+                assert_eq!(args, ["list-panes", "-a", "-F", fields.as_str()], "ended: {fmt:?}");
+                let k = self.lists.get();
+                self.lists.set(k + 1);
+                if self.cut_lists.borrow().contains(&k) {
+                    return Ok("\n".into());
+                }
+                let end = if fmt.is_some() { "\u{1f}4242" } else { "" };
+                let windows = self.windows.borrow();
+                let rows = windows.iter().flat_map(|w| {
+                    w.panes
+                        .iter()
+                        .map(move |p| format!("1\u{1f}{}\u{1f}{}\u{1f}{p}\u{1f}{}{end}\n", w.id, w.index, w.session))
+                });
+                return Ok(rows.collect());
+            }
             assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
             self.server
                 .borrow()
@@ -1618,21 +1662,59 @@ mod tests {
             {
                 self.sessions_made.borrow_mut().push(unfesc(name));
             }
-            if let Some((_, said)) = self.say_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
-                return Ok(said.clone());
-            }
             let n = self.ids.get() + 1;
             self.ids.set(n);
             if ["new-session", "new-window", "split-window"].contains(&args[0]) {
                 let command = args.last().map_or(String::new(), |c| c.to_string());
                 self.made.borrow_mut().push((format!("%{n}"), command));
+                let at = |flag: &str| {
+                    args.iter()
+                        .position(|a| *a == flag)
+                        .and_then(|i| args.get(i + 1))
+                        .copied()
+                        .unwrap_or("")
+                };
+                let vanish = {
+                    let mut on = self.vanish_on.borrow_mut();
+                    let at = on.iter().position(|p| line.starts_with(p.as_str()));
+                    at.map(|i| on.remove(i)).is_some()
+                };
+                let mut ns = if vanish { Vec::new() } else { vec![n] };
+                if self.twin_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                    self.ids.set(n + 1);
+                    ns.push(n + 1);
+                }
+                let mut windows = self.windows.borrow_mut();
+                // a new-session tmux takes makes a session of that name afresh
+                if args[0] == "new-session" {
+                    windows.retain(|w| w.session != unfesc(at("-s")));
+                }
+                for n in ns {
+                    let (session, index) = match args[0] {
+                        "split-window" => {
+                            let into = windows.iter_mut().find(|w| w.panes.iter().any(|p| p == at("-t")));
+                            into.expect("a split of a pane made").panes.push(format!("%{n}"));
+                            continue;
+                        }
+                        "new-session" => (unfesc(at("-s")), self.base_index.get().to_string()),
+                        _ => {
+                            let (s, i) = at("-t")
+                                .strip_prefix('=')
+                                .and_then(|t| t.rsplit_once(':'))
+                                .expect("=<session>:<index>");
+                            (s.to_string(), i.to_string())
+                        }
+                    };
+                    windows.push(Made {
+                        session,
+                        id: format!("@{n}"),
+                        index,
+                        panes: vec![format!("%{n}")],
+                    });
+                }
             }
-            Ok(match args[0] {
-                "new-session" => format!("@{n} %{n} {}\n", self.base_index.get()),
-                "new-window" => format!("@{n} %{n}\n"),
-                "split-window" => format!("%{n}\n"),
-                _ => String::new(),
-            })
+            // no -P: tmux says nothing of what it made
+            Ok(String::new())
         }
         fn readonly(&self) -> bool {
             self.readonly.get()
