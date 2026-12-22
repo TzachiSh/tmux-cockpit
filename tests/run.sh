@@ -41134,8 +41134,10 @@ OL0=${RC_CLIENTS[0]:-}; OL1=${RC_CLIENTS[1]:-}
 # reads only the ones logged after. message-limit is raised so no line drops meanwhile.
 "$TMUX_REAL" -L "$OLS" set -g message-limit 100000 >/dev/null 2>&1
 ol_log() { "$TMUX_REAL" -L "$OLS" show-messages 2>/dev/null; }
-ol_new() { local l n; l=$(ol_log); n=$(printf '%s\n' "$l" | grep -c ''); printf '%s\n' "$l" | head -n "$((n - ol_n0))"; }
-ol_said() { ol_new | grep -qE -- " message: cockpit: " && echo 1; }
+# Each reads the log it was handed from a here-string, not a pipe: a writer upstream of a head or
+# grep -q that exits early gets EPIPE, and its "write error: Broken pipe" is a stray line.
+ol_new() { local l n; l=$(ol_log); n=$(grep -c '' <<< "$l"); head -n "$((n - ol_n0))" <<< "$l"; }
+ol_said() { grep -qE -- " message: cockpit: " <<< "$(ol_new)" && echo 1; }
 # <key> <line> -> C0 and C1, each the count of its log lines with <line> since the key. On red the
 # got carries those log lines and the client tmux names as the most recent.
 ol_row() {
