@@ -228,6 +228,23 @@ resume it. The pane then runs claude directly, as a window from the picker does,
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
 
+Before a restart, the switch asks the account it picked whether its folder is logged in, with
+`claude auth status` as the accounts picker asks it, for up to 10 s (#2696). It asks that account
+alone, and only for a restart: a bill through the account mod goes out on the account's
+setup-token, not the folder's login. A folder claude says is not logged in is passed over, and the
+switch takes the next open account of the pool. Its line then ends with `; passed over <b>, not
+logged in: start a claude under it from the accounts picker and run /login`. With no account
+left it moves nothing and says `no other account in @cockpit_pool is open: <b> not logged in, …;
+to log in, start a claude under it from the accounts picker and run /login`. A check that gives
+no answer in time, or one it cannot read, moves nothing either: `%N was not restarted under <b>:
+no word on whether <b> is logged in, as <why>`, and no other account is tried. The check comes
+after the restart's other refusals and before the switch writes anything. Each account asked can
+take up to 10 s, and the board's `m` shows `cockpit: checking the login of <b> (up to 10 s)` while
+it waits. Since the pane can change in that time, the switch reads it once more right before it
+writes, and moves nothing when its claude started working, was restarted by another switch, or
+is on another account than when the switch first read it. Its line then says which, and ends
+`nothing changed`.
+
 A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
 `settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
 (`managed-settings.json` and the `*.json` files in `managed-settings.d/`), set `apiKeyHelper`:
@@ -254,9 +271,10 @@ It moves only a claude whose turn is over, done or stopped on an error, which is
 hits its limit ends, and none of whose background subagents still runs, since a restart would
 lose a turn still running and end those subagents, and through the account mod one turn's
 requests go out on one account. Otherwise it moves nothing and says why. The
-reasons include no pool, the pane's account left out of it, no other account open, a reading it
-cannot read, a pane that is busy, still runs background subagents or has subagent files it cannot
-read, runs no claude or has no account (`?`), and a folder tmux could not enter.
+reasons include no pool, the pane's account left out of it, no other account open or logged in,
+a login check with no answer, a reading it cannot read, a pane that is busy, still runs
+background subagents or has subagent files it cannot read, runs no claude or has no account
+(`?`), and a folder tmux could not enter.
 
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only
 on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
@@ -378,8 +396,9 @@ when the pane's account is closed by its kept reading. A pane whose account is o
 board names no account for, stays, and nothing is said. A reading that cannot be read, or that is
 no reading, leaves auto mode unable to tell, so the pane stays and the log says why. A move shows
 `cockpit: <pane> moved from <a> to <b>: <a> closed <time>`, with `, restarted: <why>` after it
-when the move took the restart, and goes to the log, as does each refusal and why the move copied
-no trust. Any other value of `@cockpit_switch` is an error in the
+when the move took the restart, and `; passed over <b>, not logged in: …` after that when the
+switch passed over an account that is not logged in. It goes to the log, as does each refusal and
+why the move copied no trust. Any other value of `@cockpit_switch` is an error in the
 log, and nothing moves.
 
 A pane that is already idle when its account closes has no turn end to wait for. Auto mode moves
@@ -387,7 +406,9 @@ it at the closing edge: when a pane's status line passes a reading that closes i
 the reading kept before it did not, tmux runs `cockpit-tui accounts auto-all <account>`. That takes
 each pane the board names that account for through the same move: an idle one moves, and the
 switch refuses a busy one, whose own turn end moves it later. An account's first reading counts as
-an edge when it already closes the account, as the board has just learned it is closed.
+an edge when it already closes the account, as the board has just learned it is closed. The run
+asks each account's login once, however many of its panes pick it, so it waits at most 10 s for
+each account it picks. Nothing of those answers is kept after the run.
 
 Auto mode acts on the kept reading alone. No run has shown whether the status line's reading
 reaches 100% before a turn fails on its limit. If it does not, the turn stops on an error while

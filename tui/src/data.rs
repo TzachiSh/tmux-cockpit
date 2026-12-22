@@ -3017,6 +3017,77 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
     Some((p, account_of(&f, listed), login_of(&f, listed)))
 }
 
+/// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
+/// right before the switch writes: the switch can wait on claude in between (its login check), and
+/// a prompt sent then, or another run's restart, must not be cut by its write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// Its claude's turn was over ([`Pane::turn_over`]).
+    Idle,
+    /// Its claude, as [`claude_id`] names it.
+    Claude(String),
+    /// The account [`account_of`] named for it.
+    Account(String),
+}
+
+/// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
+/// `<pid>/<session>`. A restart (`respawn-pane -k`) gives the pane a new process and unsets the
+/// session, and the new claude's hooks write another. Not the claude's own pid and start time
+/// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
+/// claude cannot be found there would have no name to compare.
+pub(crate) fn claude_id(p: &Pane) -> String {
+    format!("{}/{}", p.pid, p.sess)
+}
+
+/// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
+/// ([`agent_at`]), in `seen`'s order. Else why, the first that differs, in words that end
+/// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
+/// turn is not over ([`Pane::turn_over`]: it started working, or its background subagents run or
+/// cannot be read), it runs another claude, or it is on another account. An accounts list that
+/// cannot be read is its own reason.
+pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
+    let listed = accounts::read()?.accounts;
+    let Some((p, on, _)) = agent_at(pane, &listed).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
+        return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
+    };
+    let unread = subagents::take_unread();
+    for s in seen {
+        match s {
+            Seen::Idle => {
+                if let Some(why) = &unread {
+                    return Err(format!(
+                        "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
+                    ));
+                }
+                if !p.turn_over() {
+                    let now = if p.subs_running() > 0 {
+                        "background subagents running"
+                    } else {
+                        match p.state.as_str() {
+                            "" => "no state from its hooks",
+                            s => s,
+                        }
+                    };
+                    return Err(format!(
+                        "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
+                    ));
+                }
+            }
+            Seen::Claude(id) if claude_id(&p) != *id => {
+                return Err(format!(
+                    "{pane} runs another claude than when the switch read it, as it was restarted: nothing changed"
+                ));
+            }
+            Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
+                let now = on.as_deref().unwrap_or("no account");
+                return Err(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed"));
+            }
+            Seen::Claude(_) | Seen::Account(_) => {}
+        }
+    }
+    Ok(())
+}
+
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
 /// runs, not ended, by its own read and agent test ([`row_pane`]). A claude started outside tmux,
 /// or one whose hooks have not run or saw no dir, is no such pane. `Err` when the board cannot
