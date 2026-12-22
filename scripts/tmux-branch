@@ -68,9 +68,8 @@ fi
 . "${d%/*}/lib/fmt.sh" || exit 1
 # shellcheck source=lib/tmpdir.sh
 . "${d%/*}/lib/tmpdir.sh" || exit 1
-# git_entry_above, the rule that tells a repo git refuses from no repo (#1286, #2748). Not
-# followed by shellcheck: its functions' "local -a from" would read as this script's $from.
-# shellcheck source=/dev/null
+# git_entry_above, the rule that tells a repo git refuses from no repo (#1286, #2748).
+# shellcheck source=lib/review-diff.sh
 . "${d%/*}/lib/review-diff.sh" || exit 1
 
 # The popup closes when this script exits, taking any error with it.
@@ -85,19 +84,20 @@ DIR="${1:-}"
 # no folder of its own (no @cockpit_dir), a tmux that fails a read, and a cockpit-tui workdir
 # that timed out or failed (#2640) each stop here, where $PWD would be the popup's start folder
 # (#1810). Outside tmux the folder is $PWD, as the usage says. Without -p the read names only
-# the folder's pane, in from: PANE_ID stays -p's, goto's origin, since a bare display-message
-# can name another client's pane.
+# the folder's pane, in origin_pane: PANE_ID stays -p's, goto's origin, since a bare
+# display-message can name another client's pane.
 if [ -z "$DIR" ] && [ -n "${TMUX:-}" ]; then
-    from=$PANE_ID
-    if [ -z "$from" ]; then
-        if ! from=$(tmux display-message -p '#{pane_id}' 2>/dev/null) || [ -z "$from" ]; then
+    origin_pane=$PANE_ID
+    if [ -z "$origin_pane" ]; then
+        if ! origin_pane=$(tmux display-message -p '#{pane_id}' 2>/dev/null) ||
+            [ -z "$origin_pane" ]; then
             fail "cockpit: tmux could not name the pane the popup came from"
         fi
     fi
-    DIR=$(pane_workdir "$from"); rc=$?
-    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$from")"; fi
+    DIR=$(pane_workdir "$origin_pane"); rc=$?
+    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$origin_pane")"; fi
     [ -n "$PANE_CMD" ] ||
-        PANE_CMD=$(tmux display-message -p -t "$from" '#{pane_current_command}' 2>/dev/null)
+        PANE_CMD=$(tmux display-message -p -t "$origin_pane" '#{pane_current_command}' 2>/dev/null)
 fi
 DIR="${DIR:-$PWD}"
 
