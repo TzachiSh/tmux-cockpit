@@ -984,7 +984,7 @@ fn a_window_whose_only_pane_had_no_folder_comes_back_in_your_home_folder() {
          restored 2 of 2 panes, 0 already there or running, 0 failed, 2 in your home folder\n"
     );
     assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), want), "{}", text(&out.stderr));
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     let f = "#{window_index}.#{pane_index} #{pane_current_path}";
     assert_eq!(r.tmux(&["list-panes", "-s", "-t", "=w", "-F", f]), format!("0.0 {h_s}\n1.0 {h_s}"));
 }
@@ -1001,7 +1001,7 @@ fn a_second_pane_with_no_folder_saved_splits_in_your_home_folder() {
     std::fs::create_dir_all(&h).unwrap();
     let (a_s, h_s) = (a.display().to_string(), h.display().to_string());
     r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a_s, "sleep 300"]);
-    r.folders("=alpha");
+    fake::folders(&r.sock, "=alpha");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
     // that save, with one session in place of its sessions: alpha's window of two shell panes,
@@ -1023,7 +1023,7 @@ fn a_second_pane_with_no_folder_saved_splits_in_your_home_folder() {
          restored 2 of 2 panes, 0 already there or running, 0 failed, 1 in your home folder\n"
     );
     assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), want), "{}", text(&out.stderr));
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     let f = "#{pane_index} #{pane_current_path}";
     assert_eq!(r.tmux(&["list-panes", "-t", "=w:0", "-F", f]), format!("0 {a_s}\n1 {h_s}"));
 }
