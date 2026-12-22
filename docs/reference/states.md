@@ -63,9 +63,11 @@ held Stop and a request write none of it, and the agent view's relay writes the 
 
 The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
 read (`#{pane_id}` first). A pane that is gone gets no write, and the verb exits 0. A call tmux
-refuses, or does not answer within 2 s, fails the verb with exit 1 and `cockpit-tui: hook: tmux
-refused the call: <tmux's words>` on stderr, which `hook_run` shows. The session plugin's
-writes fail the same way, after the files and the trace line are written.
+refuses fails the verb with exit 1 and `cockpit-tui: hook: tmux refused the call: <tmux's words>`
+on stderr, which `hook_run` shows. One it does not answer within 2 s fails it the same way with
+`cockpit-tui: hook: tmux did not answer <word> in 2 s; it may still do it`, as tmux may still
+make that write (#2695). The session plugin's writes fail the same way, after the files and the
+trace line are written.
 
 An `agent-state` line with no word, or with a word that is no verb of it such as `done`, `off`
 or `wake`, does nothing at hook time: it exits 0 once it has loaded `lib/fmt.sh` and before its

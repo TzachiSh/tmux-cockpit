@@ -490,7 +490,7 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
         return Err(format!("no window opened for {name}: {why}"));
     }
     let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
-    launch(name, dir, set.is_some(), &args, &stderr_note).map_err(|_| format!("tmux opened no window for {name}"))
+    launch(name, dir, set.is_some(), &args, &stderr_note).map_err(|e| e.refused_as(|_| format!("tmux opened no window for {name}")))
 }
 
 /// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
@@ -1539,8 +1539,9 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
 /// window's own, `TMUX_PANE`, taken only as a pane id ([`is_pane_id`](crate::board::is_pane_id)),
 /// since `-t` takes a session name too and would clear that session's active pane; the call is the
 /// board's tmux write ([`tmux_write_said`](crate::data::tmux_write_said)). Err is the line that
-/// says the screen stays: the pane's refusal ([`pane_refusal`](crate::board::pane_refusal)), or
-/// `the setup-token's screen could not be cleared: <why>` when the tmux call fails.
+/// says the screen may stay: the pane's refusal ([`pane_refusal`](crate::board::pane_refusal)), or
+/// `the setup-token's screen could not be cleared: <why>` when tmux refuses the call, or the line
+/// that says tmux did not answer it, which may still clear the screen.
 fn clear_window() -> Result<(), String> {
     let pane = std::env::var("TMUX_PANE").unwrap_or_default();
     if !crate::board::is_pane_id(&pane) {
@@ -1548,7 +1549,7 @@ fn clear_window() -> Result<(), String> {
     }
     crate::data::tmux_write_said(&["send-keys", "-R", "-t", &pane, ";", "clear-history", "-t", &pane])
         .map(drop)
-        .map_err(|why| format!("the setup-token's screen could not be cleared: {why}"))
+        .map_err(|e| e.refused_as(|why| format!("the setup-token's screen could not be cleared: {why}")))
 }
 
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy

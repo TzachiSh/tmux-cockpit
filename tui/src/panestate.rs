@@ -19,7 +19,7 @@
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{all_digits, mark_gone, proc_root};
-use crate::data::{GLOB_FIELD, Launch, NOT_POPUP, TmuxError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{GLOB_FIELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -302,11 +302,9 @@ pub fn recount_call(pane: &str) -> Vec<String> {
     guard(pane, "1", &tail(pane)[" ; ".len()..])
 }
 
-/// [`recount_call`] sent, with tmux's words when it refuses it or does not answer.
-pub fn recount(pane: &str) -> Result<(), String> {
-    tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>())
-        .map(|_| ())
-        .map_err(String::from)
+/// [`recount_call`] sent, with why it failed when tmux refuses it or does not answer.
+pub fn recount(pane: &str) -> Result<(), WriteError> {
+    tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
 }
 
 /// A request with a pane argument (#2112): `cockpit-tui state <verb> %N`, which cockpit-event
@@ -1018,7 +1016,7 @@ pub fn alone(r: &Req) -> bool {
 fn sent(argv: &[String]) -> Result<(), String> {
     tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|_| ())
-        .map_err(|e| format!("tmux refused the call: {e}"))
+        .map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))
 }
 
 /// A request's exit for what it did: 0 when tmux took its call, 4 when a nested claude asked and
@@ -1087,7 +1085,7 @@ pub fn gone(root: &Path, pane: &str, mark: &str, glob: &str, cmd: &str) -> Optio
 pub enum Swept {
     /// It walked, and tmux took every batch.
     Walked,
-    /// It walked, and tmux refused these calls, each in its words.
+    /// It walked, and tmux refused these calls, or gave no answer to them, each line as said.
     Refused(Vec<String>),
     /// It walked nothing: no server, no window, or a newer event's seq.
     Nothing,
@@ -1100,7 +1098,8 @@ pub enum Swept {
 /// digits it waits [`SWEEP_PAUSE`] first and walks only if no newer event bumped
 /// `@cockpit_sweep_seq` meanwhile, so the newest one of a burst walks, after the last event. A
 /// window list tmux fails is no server, and walks nothing. One that tmux gives no answer to
-/// within `TMUX_WAIT` is refused, so the sweep says it. Each batch is sent even after one is
+/// within `TMUX_WAIT` is refused, so the sweep says it, and a batch it gives no answer to may
+/// still land, which the sweep says instead ([`WriteError`]). Each batch is sent even after one is
 /// refused. No lock: a sweep that dies leaves the counts stale until the next event, never stuck.
 /// A session id goes quoted, as tmux's parser leaves `$<digit>` alone today and the id need not
 /// rely on it.
@@ -1110,7 +1109,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     }
     let listed = match tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) {
         Ok(l) => l,
-        Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("list-windows: {}", TmuxError::NoAnswer)]),
+        Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("tmux refused a call: list-windows: {}", TmuxError::NoAnswer)]),
         Err(TmuxError::Failed(_) | TmuxError::Unreachable) => return Swept::Nothing,
     };
     let windows: Vec<&str> = listed.split_whitespace().collect();
@@ -1132,22 +1131,22 @@ pub fn sweep(seq: Option<&str>) -> Swept {
                 _ => None,
             }) {
                 if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
-                    refused.push(e.to_string());
+                    refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
                 }
             }
         }
-        Err(e) => refused.push(format!("list-panes: {e}")),
+        Err(e) => refused.push(format!("tmux refused a call: list-panes: {e}")),
     }
     let mut clauses = vec![format!(" ; {}", defs())];
     clauses.extend(windows.iter().map(|&w| win_sums(w)));
     match tmux_said(&["list-sessions", "-F", "#{session_id}"]) {
         Ok(s) => clauses.extend(s.split_whitespace().map(|s| sess_sums(&format!("'{s}'")))),
-        Err(e) => refused.push(format!("list-sessions: {e}")),
+        Err(e) => refused.push(format!("tmux refused a call: list-sessions: {e}")),
     }
     clauses.push(fleet_sums(last));
     for b in batches(&clauses) {
         if let Err(e) = tmux_write_said(&["if-shell", "-F", "1", &b[" ; ".len()..]]) {
-            refused.push(e.to_string());
+            refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
     }
     if refused.is_empty() {
@@ -1180,7 +1179,8 @@ pub fn main(args: &[String]) -> i32 {
         [v, pane] if v == "recount" && is_pane_id(pane) => match recount(pane) {
             Ok(()) => 0,
             Err(e) => {
-                out::err_line(format_args!("cockpit-tui state recount: tmux refused the call: {e}"));
+                let e = e.refused_as(|said| format!("tmux refused the call: {said}"));
+                out::err_line(format_args!("cockpit-tui state recount: {e}"));
                 1
             }
         },
@@ -1191,7 +1191,7 @@ pub fn main(args: &[String]) -> i32 {
             }
             Swept::Refused(said) => {
                 for e in said {
-                    out::err_line(format_args!("cockpit-tui state sweep: tmux refused a call: {e}"));
+                    out::err_line(format_args!("cockpit-tui state sweep: {e}"));
                 }
                 crate::poll::ensure();
                 1

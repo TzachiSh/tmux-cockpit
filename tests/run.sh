@@ -4011,6 +4011,15 @@ case "$rcrc|$(cat "$RCB/said")" in
     "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: "*"refused here"*) ok "#2112: a recount tmux refuses is said, and agent-state exits 0" ;;
     *) bad "#2112: a recount tmux refuses is said, and agent-state exits 0" "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: ...refused here" "$rcrc|$(cat "$RCB/said")" ;;
 esac
+# #2695: a recount tmux does not answer in 2 s may still land: it is said as one, not as refused.
+# The stand-in holds the guarded call 3 s.
+mkdir "$RCB/l"; : > "$RCB/said"
+u_shim "$RCB/l/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && sleep 3
+[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$RCB/said")"
+PATH="$RCB/l:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" st recount "$PANE"; rcrc=$?
+is "#2695: a recount tmux does not answer is said as one that may still land" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: cockpit-tui state recount: tmux did not answer if-shell in 2 s; it may still do it" \
+    "$rcrc|$(cat "$RCB/said")"
 unset rcrc
 # #2112: agent-state request running %N runs cockpit-tui state running on the pane, which writes
 # running. On its own pane it writes no fg mark: the pane's own part is the hook verbs'.
@@ -4050,7 +4059,7 @@ u_shim "$RCB/n/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && sleep 3
 PATH="$RCB/n:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
     st request running "$PANE"; rcrc=$?
 is "#2112: a request tmux gives no answer to is said, and agent-state exits 0" \
-    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: tmux did not answer if-shell in 2 s; it may still do it" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux did not answer if-shell in 2 s; it may still do it" \
     "$rcrc|$(cat "$RCB/said5")"
 # #2112: a board older than the plugin that meets TUI_MIN answers state running %N with state's old
 # usage line, exit 2. agent-state says make tui's fix through hook_fault, and exits 0. A stand-in
@@ -14051,6 +14060,17 @@ bsout=$(PATH="$BSB:$PATH" TMUX="$SOCKDIR/$BS,0,0" "$DIR/scripts/agent-state" swe
 case "$bsrc|$bsout" in
     "1|cockpit-tui state sweep: tmux refused a call: "*refused\ here*) ok "#2112: a batch tmux refuses is named, and the sweep exits 1" ;;
     *) bad "#2112: a batch tmux refuses is named, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: ...refused here" "$bsrc|$bsout" ;;
+esac
+# #2695: a batch tmux does not answer in 2 s may still land: the sweep says so, not that it was
+# refused, and exits 1. This stand-in holds each batch 3 s.
+mkdir "$BSB/late"
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$BSB/late/tmux" "$SHIM/tmux" '[ "$1 $2 $3" = "if-shell -F 1" ] && sleep 3'
+bsout=$(PATH="$BSB/late:$PATH" TMUX="$SOCKDIR/$BS,0,0" "$DIR/scripts/agent-state" sweep 2>&1); bsrc=$?
+case "$bsrc|$bsout" in
+    *refused*) bad "#2695: a batch tmux does not answer is said as one that may still land" "no refused" "$bsrc|$bsout" ;;
+    "1|cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it"*) ok "#2695: a batch tmux does not answer is said as one that may still land" ;;
+    *) bad "#2695: a batch tmux does not answer is said as one that may still land" "1|cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it" "$bsrc|$bsout" ;;
 esac
 # #2112: a window list tmux gives no answer to within TMUX_WAIT is said, and the sweep exits 1. The
 # shell's list had no bound and said nothing. A failed session list is said the same way.
@@ -27835,6 +27855,30 @@ is "with the board's tmux writes refused the token is kept, and the window says 
     "$alsta|$alstr|$(cat "$alstf" 2>/dev/null)|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zzexact)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_READONLY \; \
     delete-buffer -b zzexact >/dev/null 2>&1
+# #2695: a clear that tmux makes but does not answer in 2 s may have cleared the screen: the window
+# says so, not that the screen could not be cleared. A shim as the board's COCKPIT_TMUX runs the
+# clear, then holds its answer 3 s, past the 2 s the board waits.
+printf '%s\n' '#!/bin/sh' 'case "$*" in' \
+    "    *'send-keys -R'*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" 'esac' \
+    "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzclear"
+chmod +x "$alsd/zzclear"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzclear" >/dev/null 2>&1
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"could not be cleared"*) alstc=refused ;;
+    *"tmux did not answer send-keys in 2 s; it may still do it; close this window to drop it"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "a clear tmux does not answer is said as one that may still land, not as one that could not (#2695)" \
+    "said" "$alstc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX >/dev/null 2>&1
 # A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
 # name, which -t would take as that session's active pane: the add's own window, as tmux makes a
 # new window the current one. The clear is refused and said, and the window keeps the lines it
@@ -41035,10 +41079,10 @@ esac
 : > "$TWD/said"
 twr=$(twi PATH="$TWD/n:$PATH")
 case "$twr|$(cat "$TWD/said")" in
-    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux refused the call: tmux did not answer if-shell in 2 s; it may still do it")
+    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux did not answer if-shell in 2 s; it may still do it")
         ok "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" ;;
     *) bad "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" \
-           "rc=0|display-message ... tmux refused the call: tmux did not answer if-shell in 2 s; it may still do it" "$twr|$(cat "$TWD/said")" ;;
+           "rc=0|display-message ... hook: tmux did not answer if-shell in 2 s; it may still do it" "$twr|$(cat "$TWD/said")" ;;
 esac
 unset twk twr
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1

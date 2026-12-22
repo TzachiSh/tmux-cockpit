@@ -991,7 +991,7 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 /// names (`w/a b'c`, which is there, #1796), and `%7` with nothing, as tmux does for a pane that
 /// is gone; and the board's FIELDS read with `row` when that file is there. It gives the agent list
 /// as `|claude|` (#2056). Each new-window it gets goes to a file named for it, one argument a line,
-/// and fails under `STUB_FAIL`.
+/// fails under `STUB_FAIL`, and is answered past the 2 s tmux gets under `STUB_SLOW` (#2695).
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
     claude_dir(&f.0, "2");
@@ -1008,7 +1008,8 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
          esac ;;\n\
-         new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
+         new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
+           [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
@@ -1080,6 +1081,19 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     said(&["start", "2", "%7"], &env, "%7 is not there");
     env.push(("STUB_FAIL", "1".into()));
     said(&["start", "2", "%5"], &env, "tmux opened no window for 2");
+}
+
+/// #2695: a window tmux does not answer in 2 s may still open: `accounts start` says so, not that
+/// tmux opened no window, so a second try from the picker is not made blind. The stand-in took the
+/// new-window first.
+#[test]
+fn accounts_start_says_a_window_tmux_does_not_answer_may_still_open() {
+    let f = fixture("acct-start-late");
+    let mut env = start_rig(&f);
+    env.push(("STUB_SLOW", "1".into()));
+    let late = "cockpit-tui: accounts: tmux did not answer new-window in 2 s; it may still do it\n".to_string();
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(1), late));
+    assert!(f.0.join("new-window").exists(), "tmux got the new-window");
 }
 
 #[test]
@@ -2381,6 +2395,20 @@ fn accounts_auto_all_moves_the_idle_panes_on_the_account_and_logs_the_busy_one()
             && log[1].starts_with(moves),
         "{log:?}"
     );
+}
+
+/// #2695: auto mode's restart that tmux does not answer in 2 s may still happen: its line says
+/// so, and not that the pane stays.
+#[test]
+fn accounts_auto_says_a_restart_tmux_does_not_answer_may_still_happen() {
+    let f = fixture("acct-auto-late");
+    let (mut env, _) = auto_rig(&f, Some("auto"), true);
+    env.push(("STUB_SLOW", "1".into()));
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    let late = "accounts auto %5: tmux did not answer respawn-pane in 2 s; it may still do it";
+    assert!(log.iter().any(|l| l == late) && !log.iter().any(|l| l.contains("stays")), "{log:?}");
+    assert!(f.0.join("respawn-pane").exists(), "tmux got the respawn-pane");
 }
 
 /// #2696: auto mode's line names the account the switch passed over as not logged in, and how to
