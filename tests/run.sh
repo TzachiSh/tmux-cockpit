@@ -1458,6 +1458,36 @@ RL_GG
 rl_g=$("$DIR/tests/run-lint.sh" "$RL/gg.sh" 2>/dev/null)
 is "run-lint (#1861): a reader whose assignment is a quoted \$( ) over lines is still named" \
    "1|$RL/gg.sh:1: printf '%s' \"\$p\" \\" "$?|$rl_g"
+# A filter between the writer and the reader passes the writer on; head behind a filter is text
+# work on a value the suite holds. A group's close, with its redirections, writes a payload, and
+# so does one into the fake adapter under tests/adapters/.
+cat > "$RL/sed.sh" <<'RL_SED'
+printf '%s' "$p" | sed 's/a/b/' | "$DIR/scripts/agent-state" session
+RL_SED
+rl_g=$("$DIR/tests/run-lint.sh" "$RL/sed.sh" 2>/dev/null)
+is "run-lint (#1861): a filter between the writer and the reader is named" \
+   "1|$RL/sed.sh:1: printf '%s' \"\$p\" | sed 's/a/b/' | \"\$DIR/scripts/agent-state\" session" \
+   "$?|$rl_g"
+cat > "$RL/hd.sh" <<'RL_HD'
+x=$(printf '%s\n' "$v" | grep a | head -1)
+RL_HD
+rl_g=$("$DIR/tests/run-lint.sh" "$RL/hd.sh" 2>/dev/null)
+is "run-lint (#1861): head behind a filter passes" "0|" "$?|$rl_g"
+cat > "$RL/grp.sh" <<'RL_GRP'
+{ printf a; head -c 9 /dev/zero | tr '\0' x
+    printf b; } \
+    | env HOME="$h" "$DIR/scripts/agent-state" session "$p"
+RL_GRP
+rl_g=$("$DIR/tests/run-lint.sh" "$RL/grp.sh" 2>/dev/null)
+is "run-lint (#1861): a group over lines piped into a script is named at the line it closes on" \
+   "1|$RL/grp.sh:2:     printf b; } \\" "$?|$rl_g"
+cat > "$RL/ad.sh" <<'RL_AD'
+{ printf '%s\n' "$@"; } 2>/dev/null \
+    | TMUX_PANE="$p" "$DIR/tests/adapters/fake/adapter.sh"
+RL_AD
+rl_g=$("$DIR/tests/run-lint.sh" "$RL/ad.sh" 2>/dev/null)
+is "run-lint (#1861): a group with its stderr sent away, into the fake adapter, is named" \
+   "1|$RL/ad.sh:1: { printf '%s\\n' \"\$@\"; } 2>/dev/null \\" "$?|$rl_g"
 is "run-lint (#1861): tests/run.sh pipes no payload" "" \
    "$("$DIR/tests/run-lint.sh" "$DIR/tests/run.sh" 2>&1)"
 # The reader carries quote, $( ) and here-doc state from line to line, so a slip anywhere in
@@ -4347,7 +4377,7 @@ held=$( { printf '{"name":"held"}\n'; sleep 3; } | ( cd "$WCREPO" &&
     XDG_CACHE_HOME="$WCCACHE" timeout 2 "$DIR/scripts/worktree-create" 2>/dev/null ); echo "rc=$?" )
 is "worktree-create returns while claude holds stdin open" "$WCCACHE/cockpit-wt/held
 rc=0" "$held"
-held=$( { printf '{"worktree_path":"/nonexistent/x"}\n'; sleep 3; } |
+held=$( { printf '{"worktree_path":"/nonexistent/x"}\n'; sleep 3; } |   # pipe kept: held stdin
     ( XDG_CACHE_HOME="$WCCACHE" timeout 2 "$DIR/scripts/worktree-remove" 2>/dev/null ); \
     echo "rc=$?" )
 is "worktree-remove returns while claude holds stdin open" "rc=0" "$held"
