@@ -755,11 +755,12 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 - **A pane with no folder saved** (`cwd` null, or an empty folder) starts in your home folder,
   the restore's `HOME`, when that is a full path (#2689). This holds for a shell, an ssh pane
   and a shell standing in for a conversation that runs already. The restore always names the
-  folder to tmux, so tmux never picks one. The pane's line ends
-  `, in your home folder: none was saved`, as in
-  `shell in /h, in your home folder: none was saved`, and the counts line ends with how
-  many panes started there, as in `, 2 in your home folder`. A conversation to resume does not
-  read `cwd`, so it is not one of them.
+  folder to tmux, so tmux never picks one. The pane's line says so right after the folder,
+  before any other note, as in `shell in /h, in your home folder: none was saved`, and the
+  counts line ends with how many panes started there, as in `, 2 in your home folder`. A pane
+  that fails there says it was your home folder after the reason, as in
+  `fail: folder gone: /h, your home folder: none was saved (shell)`. A conversation to resume
+  does not read `cwd`, so it is not one of them.
 - **A conversation saved with no start folder** (`dir` null) takes the one its transcript
   names (#2406). The hooks record that folder only for a new session id or a
   `claude --resume` launch, so a session that ran before the plugin was updated is saved

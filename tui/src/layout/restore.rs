@@ -1055,8 +1055,9 @@ fn lines(p: &Plan, done: bool) -> String {
                 Run::Claude { dir_read: true, .. } => ", folder from its transcript",
                 _ => "",
             };
-            // #2689: a made pane that starts in your home folder, none being saved for it
+            // #2689: a pane that starts in your home folder, none being saved for it, or failed there
             let home = if pane.home { ", in your home folder: none was saved" } else { "" };
+            let home_failed = if pane.home { ", your home folder: none was saved" } else { "" };
             let line = match &pane.fate {
                 PaneFate::Restore { role_held_by, folder } => {
                     (restore, made, homes) = (restore + 1, made + 1, homes + usize::from(pane.home));
@@ -1066,7 +1067,7 @@ fn lines(p: &Plan, done: bool) -> String {
                     let without = without(&pane.run);
                     let folder = flag_word(folder);
                     format!(
-                        "{}: {} in {folder}{read}{without}{held}{home}",
+                        "{}: {} in {folder}{home}{read}{without}{held}",
                         word("restore", "restored"),
                         what(&pane.run)
                     )
@@ -1081,7 +1082,12 @@ fn lines(p: &Plan, done: bool) -> String {
                 }
                 PaneFate::Fail(why) => {
                     fail += 1;
-                    format!("{}: {} ({}){read}", word("fail", "failed"), escaped(why), what(&pane.run))
+                    format!(
+                        "{}: {}{home_failed} ({}){read}",
+                        word("fail", "failed"),
+                        escaped(why),
+                        what(&pane.run)
+                    )
                 }
                 PaneFate::There { missing } => {
                     there += 1;
@@ -3671,22 +3677,27 @@ mod tests {
     }
 
     /// #2689: a shell or ssh pane with no folder saved starts in your home folder, and its line
-    /// says so; the counts name how many do, and a pane with its folder saved is not one of them.
+    /// says so right after the folder, before a role's note; the counts name how many do, and a
+    /// pane with its folder saved is not one of them.
     #[test]
     fn the_counts_say_how_many_panes_start_in_your_home_folder() {
         let (_t, w, r) = rig("homecounts", &[]);
         let a = format!("{r}/a");
         let ssh = json!({ "ssh": { "argv": ["ssh", "h"] } });
+        *w.panes.borrow_mut() = Some(vec![LayoutPane {
+            role: "api".into(),
+            ..live("t", 0, "w0", true)
+        }]);
         put(
             &w,
             one_window(vec![
-                pane_json(0, None, "", Value::Null),
+                pane_json(0, None, "api", Value::Null),
                 pane_json(1, None, "", ssh),
                 pane_json(2, Some(&a), "", Value::Null),
             ]),
         );
         let want = format!(
-            "s:0.0  restore: shell in {r}, in your home folder: none was saved\n\
+            "s:0.0  restore: shell in {r}, in your home folder: none was saved, role \"api\" held by t:0.0, left off\n\
              s:0.1  restore: ssh h in {r}, in your home folder: none was saved\n\
              s:0.2  restore: shell in {a}\n\
              restore 3 of 3 panes, 0 already there or running, 0 fail, 2 in your home folder\n"
@@ -3711,15 +3722,20 @@ mod tests {
     }
 
     /// #2689: your home folder, taken for a pane with no folder saved, is checked as any folder
-    /// is: one that is gone fails the pane.
+    /// is: one that is gone fails the pane, and its line says that folder was your home folder.
     #[test]
     fn a_home_folder_that_is_gone_fails_as_any_folder_does() {
         let (_t, w, r) = rig("homegone", &[]);
         let gone = format!("{r}/gone");
-        let mut p = saved_pane(&pane_json(0, None, "", Value::Null)).unwrap();
+        put(&w, one_window(vec![pane_json(0, None, "", Value::Null)]));
+        let mut p = plan(&w, "latest").unwrap();
+        let pane = &mut p.windows[0].panes[0];
+        let fate = pane_fate(&w, pane, Some(gone.as_str()), &w.managed(), &[], &mut Vec::new(), "s:0.0".into());
+        assert_eq!(fate, Ok(PaneFate::Fail(format!("folder gone: {gone}"))));
+        pane.fate = fate.unwrap();
         assert_eq!(
-            pane_fate(&w, &mut p, Some(gone.as_str()), &w.managed(), &[], &mut Vec::new(), "s:0.0".into()),
-            Ok(PaneFate::Fail(format!("folder gone: {gone}")))
+            plan_lines(&p).lines().next(),
+            Some(format!("s:0.0  fail: folder gone: {gone}, your home folder: none was saved (shell)").as_str())
         );
     }
 
