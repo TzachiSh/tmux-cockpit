@@ -622,9 +622,9 @@ fi
 # answer in time names the saves folder, not the board and not TUI_FIX: this board just answered
 # --version and hook --abi, so a rebuild changes nothing. The restore stays undecided, as for a
 # refused one, so the automatic saves skip (#2666). The line names both ways out, within 120
-# columns, as a client narrower than the line cuts its end: tm -r restores and decides
-# (scripts/tm:198-202), and a reload with a client on a session decides without a restore (the
-# lh_clients test at cockpit.tmux:693). tm -r waits on a drive that is still stuck (#2688). With
+# columns, as a client narrower than the line cuts its end: tm -r restores and decides (tm's
+# restore()), and a reload with a client on a session decides without a restore (the lh_clients
+# test of the restore decision below). tm -r waits on a drive that is still stuck (#2688). With
 # no timeout on PATH it is tui_refusal's line, and nothing is read.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then

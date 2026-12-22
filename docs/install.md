@@ -204,10 +204,11 @@ session decides the restore at once, without a restore and without asking the dr
 automatic saves start. The save to restore stays in the folder for a later `tm -r <name>`: a
 prune never removes the save `layout pinned` names for the running server. The line is kept
 within 120 columns, as tmux cuts a message at the client's width. `tmux show-messages` holds
-the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for it on these
-calls, so it kills the process, and a read in a killable wait ends with it, as an NFS or FUSE
-read does since Linux 2.6.25. A read in an uninterruptible wait, such as a local disk's stuck in
-the block layer, does not end: `timeout` waits for its child, and the load waits with it.
+the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for
+it on these calls, so it kills the process, and a read in a killable wait ends with it, as an
+NFS or 9p read does since Linux 2.6.25. A read in an uninterruptible wait does not end:
+`timeout` waits for its child, and the load waits with it. Two such cases are a local disk's
+read stuck in the block layer, and a FUSE read that the daemon has taken and never answers.
 The plugin's scripts name one fix for a board that is missing, silent on `--version` or too
 old, `TUI_FIX` in
 `scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
