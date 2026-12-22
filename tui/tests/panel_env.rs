@@ -1527,8 +1527,7 @@ fn a_repo_block_whose_config_read_fails_runs_no_filter() {
         "#!/bin/sh\nfor a; do [ \"$a\" = config ] && kill -KILL $$; done\nexec '{}' \"$@\"\n",
         real.display()
     );
-    std::fs::write(&fake, body).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&fake, &body);
     let mut p = std::ffi::OsString::from(&bin);
     p.push(":");
     p.push(&path);
