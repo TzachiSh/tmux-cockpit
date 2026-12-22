@@ -14635,13 +14635,22 @@ esac
 rm -rf "$HKG"
 # #2711: SessionEnd's sub-end with no timeout keeps Claude Code's 1.5 s budget, which a slow tmux
 # outlasts. --check names it, and --hooks puts the example's line, with its timeout, in its place:
-# one sub-end, not two. A longer timeout of the user's stays, and --hooks adds no second line.
+# one sub-end, not two, and so for a timeout under 15 s. A longer timeout of the user's stays, and
+# --hooks adds no second line.
 HKE=$(mktmpd); mkdir -p "$HKE/.claude"
 jq '.hooks.SessionEnd[0].hooks[0] |= del(.timeout)' "$DIR/examples/claude-hooks.json" > "$HKE/.claude/settings.json"
 is "#2711: install.sh --check names a SessionEnd sub-end with no timeout" "1" \
    "$(HOME="$HKE" "$DIR/install.sh" --check 2>&1 | grep -c 'retired: SessionEnd agent-state sub-end with no timeout')"
 HOME="$HKE" "$DIR/install.sh" --hooks >/dev/null 2>&1
 is "#2711: install.sh --hooks gives a sub-end with no timeout the example's, as one line" "1 15" \
+   "$(jq -r '[.hooks.SessionEnd[].hooks[] | select(.command | test("/scripts/agent-state sub-end$"))]
+             | "\(length) \(map(.timeout) | join(","))"' "$HKE/.claude/settings.json")"
+# A timeout under the example's is named as one, and --hooks gives the line the example's, as one.
+jq '.hooks.SessionEnd[0].hooks[0].timeout = 14' "$DIR/examples/claude-hooks.json" > "$HKE/.claude/settings.json"
+is "#2711: install.sh --check names a SessionEnd sub-end whose timeout is under 15 s" "1" \
+   "$(HOME="$HKE" "$DIR/install.sh" --check 2>&1 | grep -c 'retired: SessionEnd agent-state sub-end with a timeout under 15 s')"
+HOME="$HKE" "$DIR/install.sh" --hooks >/dev/null 2>&1
+is "#2711: install.sh --hooks gives a sub-end whose timeout is under 15 s the example's, as one line" "1 15" \
    "$(jq -r '[.hooks.SessionEnd[].hooks[] | select(.command | test("/scripts/agent-state sub-end$"))]
              | "\(length) \(map(.timeout) | join(","))"' "$HKE/.claude/settings.json")"
 jq '.hooks.SessionEnd[0].hooks[0].timeout = 30' "$DIR/examples/claude-hooks.json" > "$HKE/.claude/settings.json"
