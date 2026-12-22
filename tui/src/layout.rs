@@ -3527,6 +3527,13 @@ mod tests {
     /// n-th call with the n-th of `answers`, the last for any later one: what it read, how many
     /// calls it made, and whether each call's words ended in [`READ_END`].
     fn read_on(name: &str, which: &str, answers: &[&str]) -> (String, usize, bool) {
+        let (read, calls, ended, _) = read_on_logged(name, which, answers);
+        (read, calls, ended)
+    }
+
+    /// [`read_on`], with the lines the read wrote to its log, `COCKPIT_LOG`, each without its
+    /// stamp (#2699).
+    fn read_on_logged(name: &str, which: &str, answers: &[&str]) -> (String, usize, bool, Vec<String>) {
         let d = std::env::temp_dir().join(format!("cockpit-layout-read-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -3546,6 +3553,7 @@ mod tests {
             .env("LAYOUT_READ_CHILD", which)
             .env("LAYOUT_READ_OUT", d.join("read"))
             .env("COCKPIT_TMUX", &stub)
+            .env("COCKPIT_LOG", d.join("log"))
             .env_remove("TMUX")
             .stdin(std::process::Stdio::null())
             .output()
@@ -3553,8 +3561,10 @@ mod tests {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
         let read = std::fs::read_to_string(d.join("read")).unwrap();
         let calls = std::fs::read_to_string(d.join("calls")).unwrap_or_default();
+        let log = std::fs::read_to_string(d.join("log")).unwrap_or_default();
+        let log = log.lines().map(|l| l.split_once(' ').map_or(l, |(_, t)| t).to_string()).collect();
         let _ = std::fs::remove_dir_all(&d);
-        (read, calls.lines().count(), calls.lines().all(|c| c.ends_with(READ_END)))
+        (read, calls.lines().count(), calls.lines().all(|c| c.ends_with(READ_END)), log)
     }
 
     /// The session a restored Claude's pane is marked with, in [`read_on`]'s rows.
@@ -3576,12 +3586,19 @@ mod tests {
         assert_eq!((read.as_str(), calls, ended), ("Ok(Some(\"ssh\"))", 2, true));
     }
 
-    /// #2701: a read tmux cut each of three times is an error that says so, not a gone pane.
+    /// #2701: a read tmux cut each of three times is an error that says so, not a gone pane. Each
+    /// cut writes its line in the log, with the read's label and its pane (#2699).
     #[test]
     fn a_read_cut_three_times_is_an_error() {
-        let (read, calls, _) = read_on("thrice", "session", &["%1\u{1f}\u{1f}\n"]);
+        let (read, calls, _, log) = read_on_logged("thrice", "session", &["%1\u{1f}\u{1f}\n"]);
         let cut = "Err(\"tmux cut the read of pane %1 three times\")";
         assert_eq!((read.as_str(), calls), (cut, 3));
+        let want = [
+            "tmux cut restore read %1, try 1 of 3",
+            "tmux cut restore read %1, try 2 of 3",
+            "tmux cut restore read %1, gave up after 3",
+        ];
+        assert_eq!(log, want);
     }
 
     /// #2701: a gone pane, which tmux 3.8 answers with exit 0, its fields empty and the end there,
