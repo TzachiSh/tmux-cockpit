@@ -3555,7 +3555,8 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
 /// the `@cockpit_trace` record cut at its end, as tmux's format time limit leaves it (#2704).
 /// When `mark` is set, the stub answers each state write, a call that holds a mark (#2719), with
 /// a mark tmux's format time limit cut, `running` and no pid, and with a whole one from its fifth
-/// such call on. With `mark` `empty` it answers each with an empty line, a mark cut whole.
+/// such call on. With `mark` `empty` it answers each with an empty line, a mark cut whole, and
+/// with `bogus` with a whole mark of a state no state write leaves.
 fn routed_with(
     name: &str,
     trace: &str,
@@ -3578,7 +3579,7 @@ fn routed_with(
          esac\n\
          [ -z \"$STUB_MARK\" ] || for a; do case $a in *cockpit-mark:*)\n\
          n=$(($(cat '{d}/marks' 2>/dev/null || echo 0) + 1)); echo $n > '{d}/marks'\n\
-         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
+         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
          break ;; esac; done\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
@@ -3620,6 +3621,14 @@ fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
 #[test]
 fn a_mark_cut_whole_fails_the_verb_and_sends_nothing_again() {
     let (code, calls, _, _) = routed_with("mark-cut-whole", "", "", WHOLE, "", "empty");
+    assert_eq!((code, calls.matches("cockpit-mark:").count()), (Some(1), 1), "{calls}");
+}
+
+/// #2719: a whole mark whose state no state write leaves, as another writer's `@panestate` would
+/// show, fails the verb after its one call: that value never goes into a resend's format.
+#[test]
+fn a_mark_with_a_foreign_state_fails_the_verb_and_sends_nothing_again() {
+    let (code, calls, _, _) = routed_with("mark-foreign", "", "", WHOLE, "", "bogus");
     assert_eq!((code, calls.matches("cockpit-mark:").count()), (Some(1), 1), "{calls}");
 }
 
@@ -3976,7 +3985,11 @@ fn stated_out(
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
          esac\n\
-         [ -z \"${{STUB_DONECUT-}}\" ] || case \"$*\" in *'@panestate done'*) echo ;; esac\n"
+         [ -z \"${{STUB_DONECUT-}}\" ] || case \"$*\" in *'@panestate done'*)\n\
+           if [ \"$STUB_DONECUT\" != refuse ]; then echo\n\
+           elif [ -e '{d}/resent' ]; then echo 'refused here' >&2; exit 1\n\
+           else : > '{d}/resent'; echo cockpit-mark:0:running:; fi ;;\n\
+         esac\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let stub = f.0.join("stub-tmux");
@@ -4703,6 +4716,28 @@ fn a_done_whose_report_is_cut_still_sends_the_lone_running() {
         "{calls}"
     );
     assert!(err.contains("tmux cut the state write of %5 and its report"), "{err}");
+}
+
+/// #2719: a done whose mark tmux cut is sent again, and when tmux refuses that resend
+/// (`STUB_DONECUT` refuse) the list goes on: the handed-over running is still sent in its call of
+/// its own, and then the verb fails with tmux's words.
+#[test]
+fn a_refused_resend_still_sends_the_lone_running() {
+    use cockpit_tui::panestate::{Req, request_call};
+    let more = [("STUB_QUEUED", "look at x\n\n"), ("STUB_DONECUT", "refuse")];
+    let (code, _, err, calls, _) = drained("rq-resend-refused", "", "cockpit-review-5", &more, |_| ());
+    let lines: Vec<&str> = calls.lines().collect();
+    let n: u64 = calls
+        .split_once("@cockpit_fg ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .expect("the call writes @cockpit_fg's second");
+    let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
+    assert_eq!(
+        (code, lines.len(), lines.last().copied()),
+        (Some(1), 5, Some(running.as_str())),
+        "{calls}"
+    );
+    assert!(err.contains("refused here"), "{err}");
 }
 
 /// #2112: a review whose buffer is gone, and an option that names another buffer, are said lost by

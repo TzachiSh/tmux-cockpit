@@ -39506,7 +39506,8 @@ if [ -e "$CQD/between" ]; then
             # with an ask file, a newer hook's ask: its key and text, then its needs-input
             [ ! -e "$CQD/ask" ] || "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate_ask a1/Bash \; \
                 set -p -t "$CQP" @panestate_msg 'second ask'
-            "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate needs-input
+            # with a quiet file, no newer write at all
+            [ -e "$CQD/quiet" ] || "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate needs-input
             # and with a second file, the clock is armed again for the call sent again
             [ ! -e "$CQD/second" ] || "$CQD/cutarm" "\$(cat "$CQD/second")"
         fi ;;
@@ -39757,10 +39758,10 @@ done
 rm -f "$CQD/between"
 is "#2719: a needs-input written between a cut state write and its resend stays" "sent again lost=0" \
     "$([ "$cqfired" -gt 0 ] && echo 'sent again' || echo "never sent again in $CQN calls") lost=$cqlost${cqlost1:+, first $cqlost1}"
-# #2719: the call sent again tests @panestate with no else body, so a test the clock cuts reads
-# empty and skips. Each J that sent again above is run again with the resend's own first clock
-# calls cut in turn, K: the needs-input written before it stays, where a guard, which runs its body
-# on a cut test, would write running over it.
+# #2719: the call sent again writes only on a test read whole, and its else body only shows a mark,
+# so a test the clock cuts writes nothing. Each J that sent again above is run again with the
+# resend's own first clock calls cut in turn, K: the needs-input written before it stays, where a
+# guard, which runs its body on a cut test, would write running over it.
 cqlost=0 cqlost1="" cqk=0
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
@@ -39775,6 +39776,27 @@ done
 rm -f "$CQD/between" "$CQD/second"
 is "#2719: a resend whose test the clock cuts writes nothing" "cut lost=0" \
     "$([ "$cqk" -gt 0 ] && echo cut || echo 'never sent again') lost=$cqlost${cqlost1:+, first $cqlost1}"
+# #2719: with no newer write, a resend whose test the clock cuts shows a mark with no pid from its
+# else body, which writes nothing, so the state write is sent a third time and lands. Each J that
+# sent again above, with the resend's first clock calls cut in turn, K, and nothing written between
+# (the shim's quiet file), ends running, and some K makes the third call.
+cqlost=0 cqlost1="" cqk=0 cqthird=0
+: > "$CQD/quiet"
+for j in "${cqfj[@]}"; do
+    for k in 1 2 3 4 5 6; do
+        cqreset done =/b "" ""; echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"
+        cqat "$j" cqH
+        [ "$(cat "$CQD/between")" -ge 2 ] || continue
+        cqk=$((cqk + 1))
+        [ "$(cat "$CQD/between")" -lt 3 ] || cqthird=$((cqthird + 1))
+        st=$(cqt display -p -t "$CQP" '#{@panestate}')
+        [ "$st" = running ] || { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j K=$k [$st]"; }
+    done
+done
+rm -f "$CQD/between" "$CQD/second" "$CQD/quiet"
+is "#2719: a resend whose test the clock cuts, with no newer write, is sent a third time and lands" \
+    "third lost=0" \
+    "$([ "$cqthird" -gt 0 ] && echo third || echo "no third call in $cqk resends") lost=$cqlost${cqlost1:+, first $cqlost1}"
 # #2719: over a keyed ▲, the first call's body unsets the ask's key and text, so the resend also
 # needs them unset. Each J of the write that sends the state again finds a newer ask written just
 # before the resend, the same key a1/Bash with its text, its needs-input refused as already there
