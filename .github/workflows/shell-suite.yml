@@ -153,13 +153,12 @@ jobs:
             cp .github/claude-code/package.json .github/claude-code/package-lock.json "$cc/"
             npm ci --prefix "$cc" --ignore-scripts --no-audit --no-fund
           else
-            # The job runs the native package, which npm can list some minutes after the
-            # main one (#2738), so the newest version is the native package's last.
-            want=$(npm view @anthropic-ai/claude-code-linux-x64 versions --json | jq -r 'last')
-            npm view @anthropic-ai/claude-code versions --json | jq -e --arg v "$want" 'index($v)' >/dev/null ||
-              { echo "@anthropic-ai/claude-code does not list $want, the native package's last"; exit 1; }
+            # The leg runs only the native package, which npm can list minutes after the
+            # main one (#2738). One install resolves and fetches its latest, so no list
+            # read can lag behind it, and the version comes from what was installed.
             npm install --prefix "$cc" --ignore-scripts --no-save --no-package-lock \
-              --no-audit --no-fund "@anthropic-ai/claude-code@$want"
+              --no-audit --no-fund "@anthropic-ai/claude-code-linux-x64@latest"
+            want=$(jq -r .version "$cc/node_modules/@anthropic-ai/claude-code-linux-x64/package.json")
           fi
           bin="$cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude"
           [ -x "$bin" ] || { echo "npm did not install the native package: $bin"; exit 1; }

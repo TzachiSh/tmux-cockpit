@@ -632,10 +632,10 @@ no test, and when the mod has no test file. The pinned version's kit has no
 - `pinned` is required. It installs the exact version that
   `.github/claude-code/package.json` names, with `npm ci` against the
   `package-lock.json` beside it. No other file names the version.
-- `newest` installs the last entry of `npm view
-  @anthropic-ai/claude-code-linux-x64 versions`, the native package the job
-  runs, and fails unless `@anthropic-ai/claude-code` lists that version too. npm
-  can list the main package some minutes before its native one (#2738). It carries `continue-on-error`, so a red run leaves the workflow
+- `newest` installs `@anthropic-ai/claude-code-linux-x64@latest`, the native
+  package the job runs, and reads the version from what it installed. npm can
+  list the main package some minutes before its native one, so the leg does not
+  read either list (#2738). It carries `continue-on-error`, so a red run leaves the workflow
   green while its check reads `fail` in `gh pr checks`. A red newest leg does
   not hold a merge. The reviewer reads its conclusion and the version its log
   prints.
