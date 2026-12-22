@@ -600,7 +600,8 @@ does its job, except `esc`, which only dismisses it. The note ends with
 `✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
 after the kill fails (#2718), the note is
 `✕ cockpit: could not tell if <label> closed: look for it on the board`, and the board's log
-line has the listing's words. An extra-action key
+line has the listing's words, or `cockpit-tui is older than the plugin: run make tui` for a
+board with no listing. An extra-action key
 pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 

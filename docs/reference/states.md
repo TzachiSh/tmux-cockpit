@@ -310,7 +310,8 @@ the pane option `@cockpit_review_err`, as the poller does in `@cockpit_poll_err`
 ([Agent view and background jobs](#agent-view-and-background-jobs)): `the diff cannot be
 read` (exit 2: the diff, the pane's work dir or its repo),
 `the pane list cannot be read: <why>` (exit 2: cockpit-tui's pane listing failed, its words
-after the colon, #2718), `tmux-review cannot load` (exit 3), `tui_refusal`'s line (exit 5: no
+after the colon, or `cockpit-tui is older than the plugin: run make tui` for a board with no
+listing, #2718), `tmux-review cannot load` (exit 3), `tui_refusal`'s line (exit 5: no
 board that runs, or one below `TUI_MIN`, #2146),
 or `tmux-review cannot run (exit N)` (4 with no state folder, 126, 127 or a
 signal). With such a board the `◆` no longer follows the pane's tree from `@cockpit_dir` or

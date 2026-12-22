@@ -193,11 +193,15 @@ while :; do
                 # What is left is read through cockpit-tui's pane listing, which gives tmux's list
                 # whole or fails (#2718): a row tmux cut read as a pane gone, and the note said
                 # killed. A listing that fails cannot tell, and the log line has its words.
-                if ! ids=$("$BIN" panes id 2>"$d/panes-why"); then
+                # A board older than the plugin has no listing and says so (tui_stale): the log
+                # line then has stale_fix's fix, else the listing's own words.
+                ids=$("$BIN" panes id 2>"$d/panes-why"); lrc=$?
+                if [ "$lrc" != 0 ]; then
                     printf '✕ cockpit: could not tell if %s closed: look for it on the board\n' "$lbl" \
                         > "$note"
-                    log "could not tell if pane $target in window $want ($lbl) closed:" \
-                        "$(head -n 1 -- "$d/panes-why")"
+                    if tui_stale "$lrc" "$d/panes-why"; then stale_fix
+                    else REPLY=$(head -n 1 -- "$d/panes-why"); fi
+                    log "could not tell if pane $target in window $want ($lbl) closed: $REPLY"
                 elif grep -qx -- "$target" <<< "$ids"; then
                     printf '✕ cockpit: not killed: %s left the window you confirmed or would not close\n' \
                         "$lbl" > "$note"

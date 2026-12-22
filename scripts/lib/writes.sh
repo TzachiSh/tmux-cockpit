@@ -31,23 +31,26 @@ writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
 # at <root>, is another live session's and not the pane's own session's. Then the change is
 # the other pane's to review. 1 when one file is the pane's session's or nobody's. 2 when the
 # panes cannot be read: cockpit-tui's pane listing, which gives tmux's list whole or fails
-# (#2718), failed, and stderr has "the pane list cannot be read: <its words>". A row tmux cut
+# (#2718), failed, and stderr has "the pane list cannot be read: <its words>", or stale_fix's fix
+# for a board older than the plugin. A row tmux cut
 # would have made a live session's files nobody's, or the pane's own another session's. A
 # session is live while a pane of this server holds its id in @cockpit_session and runs an agent
 # by the board's rule, the listing's agent field. A file is another session's while
 # that session's newest line for it is newer than the file. Whatever else cannot be read, a path
 # git quotes, a file stat cannot see, a missing list, leaves the file nobody's.
 writes_elsewhere() {
-    local pane=$1 root=$2 dir own="" id p t m line g out us=$'\037'
+    local pane=$1 root=$2 dir own="" id p t m line g out rc us=$'\037'
     local -A live=() other=() mine=() mtime=()
     local -a want=()
     writes_dir || return 1; dir=$REPLY
     [ -d "$dir" ] || return 1
     # One call, its stderr with its rows: a listing that fails prints no row, and a line it says
-    # beside its rows holds no \037, so it reads as no pane's.
-    if ! out=$("$COCKPIT_TUI_BIN" panes id,session,agent 2>&1); then
-        line=${out%%$'\n'*}
-        printf 'the pane list cannot be read: %s\n' "${line#cockpit-tui: panes: }" >&2
+    # beside its rows holds no \037, so it reads as no pane's. A board older than the plugin has no
+    # listing and says so (tui_stale): the line then has stale_fix's fix.
+    out=$("$COCKPIT_TUI_BIN" panes id,session,agent 2>&1); rc=$?
+    if [ "$rc" != 0 ]; then
+        if tui_stale "$rc" /dev/stdin <<< "$out"; then stale_fix; else REPLY=${out%%$'\n'*}; fi
+        printf 'the pane list cannot be read: %s\n' "${REPLY#cockpit-tui: panes: }" >&2
         return 2
     fi
     while IFS=$us read -r p id g; do
