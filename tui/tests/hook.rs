@@ -1975,7 +1975,8 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// was asked for, the last part of `CLAUDE_CONFIG_DIR` or `main` with none, to `auth.log`, and
 /// answers by the file `auth-<folder>`: `out` not logged in, `slow` nothing for 60 s,
 /// `garbled` an exit 1 with words that are no JSON, and logged in with no such file.
-/// A file `flip` takes the place of the row first ([`flip_at_check`]).
+/// A file `flip` takes the place of the row first ([`flip_at_check`]), and a file `flip-pool`
+/// then becomes `poolfail`, under which each show-options fails (#2714).
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");
@@ -1992,6 +1993,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          esac ;;\n\
          show-options) n=$(($(cat '{d}/shows' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{d}/shows'\n\
            [ \"$n\" != \"${{STUB_POOLFAIL-0}}\" ] || {{ echo 'zz no pool' >&2; exit 1; }}\n\
+           [ ! -f '{d}/poolfail' ] || {{ echo 'zz no pool' >&2; exit 1; }}\n\
            printf '@cockpit_pool\\037%s\\0371\\n' \"$(cat '{d}/pool')\"\n\
            [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          show-option) case \"$*\" in\n\
@@ -2010,6 +2012,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          n=${{CLAUDE_CONFIG_DIR:-main}}; n=${{n##*/}}\n\
          echo \"$n\" >> '{d}/auth.log'\n\
          [ ! -f '{d}/flip' ] || mv '{d}/flip' '{d}/row'\n\
+         [ ! -f '{d}/flip-pool' ] || mv '{d}/flip-pool' '{d}/poolfail'\n\
          case $(cat '{d}/auth-'\"$n\" 2>/dev/null) in\n\
            out) echo '{{\"authMethod\":\"none\"}}'; exit 1 ;;\n\
            slow) exec sleep 60 ;;\n\
@@ -2231,6 +2234,43 @@ fn accounts_switch_leaves_a_pane_moved_to_another_account_during_the_login_check
     flip_at_check(&f, &row, Field::Cfg, &three);
     let why = "%5 is on 3, not main as when the switch read it: nothing changed";
     refused_after(&f, &env, &["2"], why);
+}
+
+/// #2714: a pane moved during the login check to an account only the pool lets in, while the
+/// pool cannot be read, reads as on no account, and the refusal says the pool could not be read.
+#[test]
+fn accounts_switch_leaves_a_pane_moved_to_a_pool_only_account_and_says_the_pool_could_not_be_read() {
+    let f = fixture("acct-switch-pool-moved");
+    let (env, row) = switch_rig(&f);
+    let work = claude_dir(&f.0, "work");
+    std::fs::write(f.0.join("pool"), "main 2 3 work\n").unwrap();
+    flip_at_check(&f, &row, Field::Cfg, &work.display().to_string());
+    std::fs::write(f.0.join("flip-pool"), "").unwrap();
+    let (code, out) = accounts_on(&["switch", "%5"], &env);
+    let said = format!(
+        "{}cockpit-tui: accounts: %5 is on no account, not main as when the switch read it: nothing changed (a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux gave no @cockpit_pool",
+        checked(&["2"])
+    );
+    assert!(code == Some(1) && out.starts_with(&said), "{code:?} {out}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #2714: a pane on an account only the pool lets in, when the list's read of @cockpit_pool
+/// fails, reads as on no account, and the refusal says the pool could not be read. The stub
+/// fails its first show-options, the list's.
+#[test]
+fn accounts_switch_on_a_pane_of_a_pool_only_account_says_the_pool_could_not_be_read() {
+    let f = fixture("acct-switch-pool-pane");
+    let (mut env, mut row) = switch_rig(&f);
+    let work = claude_dir(&f.0, "work");
+    std::fs::write(f.0.join("pool"), "main 2 3 work\n").unwrap();
+    row[Field::Cfg.i()] = work.display().to_string();
+    put_row(&f, &row);
+    env.push(("STUB_POOLFAIL", "1".into()));
+    let (code, out) = accounts_on(&["switch", "%5"], &env);
+    let said = "cockpit-tui: accounts: the board names no account for %5, so the switch cannot tell which one it leaves (a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux gave no @cockpit_pool";
+    assert!(code == Some(1) && out.starts_with(said), "{code:?} {out}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
 /// #2696: two accounts passed over are named in pool order, with how to log in to each.

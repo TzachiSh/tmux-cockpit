@@ -490,7 +490,8 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// other state, a done or error one whose subagents still run ([`Pane::subs_running`]) or whose
 /// subagent files it cannot all read or whose `@cockpit_subs` is not a count (#2029)
 /// ([`take_unread`](crate::data::subagents::take_unread)), one
-/// the board names no account for, no pool or one that leaves the pane's account out, no other
+/// the board names no account for (with the pool's note when the pool cannot be read, #2714), no
+/// pool or one that leaves the pane's account out, no other
 /// open account or a reading it cannot read, a restart onto an account whose settings set an
 /// `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606), and a folder
 /// tmux could not enter ([`folder_refused`]). [`launch`] restarts it, and the same tmux call then
@@ -559,9 +560,11 @@ fn accounts_switch(
         };
         return Err(format!("{pane} {busy}"));
     }
-    let on = on
-        .filter(|n| n != accounts::UNSEEN)
-        .ok_or_else(|| format!("the board names no account for {pane}, so the switch cannot tell which one it leaves"))?;
+    let on = on.filter(|n| n != accounts::UNSEEN).ok_or_else(|| {
+        found.with_pool_note(format!(
+            "the board names no account for {pane}, so the switch cannot tell which one it leaves"
+        ))
+    })?;
     // #2696: what this read saw, for the look again right before the write, and what the caller saw
     let mut seen = vec![
         crate::data::Seen::Idle,
