@@ -44,6 +44,21 @@ bad()  { fail=$((fail+1))
         "${2//$'\n'/$m}" "${3//$'\n'/$m}"
 }
 is()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
+# A payload on a command's stdin as a file, never a pipe (#1861). A command that exits before it
+# reads all of a piped payload leaves the writer an EPIPE, and with SIGPIPE ignored, as on
+# GitHub's runners, printf then prints "write error: Broken pipe", a stray line to par.sh. A
+# file has no writer; a here-string would add a newline. The group opens the file and unlinks
+# it before the command runs with it open, so a killed or backgrounded call leaves none. Bash
+# hands a prefix assignment (FOO=1 feed ...) to the function and what it runs.
+feed() {                      # <payload> <cmd> [args...]: <cmd> with <payload> on stdin, its status
+    local feed_f
+    feed_f=$(mktemp) || return 1
+    printf '%s' "$1" > "$feed_f" || { rm -f -- "$feed_f"
+        echo "feed: the payload could not be written to $feed_f" >&2; return 1; }
+    shift
+    # shellcheck disable=SC2094 # the group reads the file; the rm unlinks it, nothing writes it
+    { rm -f -- "$feed_f"; "$@"; } < "$feed_f"
+}
 
 plain() { sed 's/#\[[^]]*\]//g'; }
 # Columns, not bytes and not characters-if-the-locale-happens-to-be-UTF-8. The
@@ -1333,6 +1348,50 @@ unset -f ro_run
 "$TMUX_REAL" -L "$RO" kill-server >/dev/null 2>&1
 fi
 
+echo "== feed: a hook that exits at once never gets a Broken pipe line (#1861) =="
+# A stand-in hook that exits without reading, as agent-state does past its gate. SIGPIPE is
+# ignored as on GitHub's runners, and 300 KB is past a 64 KiB pipe, so the old pipe's printf
+# always blocks and gets EPIPE: its row shows that this block sees the line.
+FY=$(mktmpd); mkdir "$FY/t"
+printf '#!/bin/sh\nexit 0\n' > "$FY/quit"; printf '#!/bin/sh\nexit 3\n' > "$FY/three"
+# hold <file>: its pid into <file>, then a sleep. slow <n> <up>: marks <up>, waits, then counts
+# its stdin into <n>.
+# shellcheck disable=SC2016 # expanded by the stand-ins
+printf '#!/bin/sh\necho $$ > "$1.n"; mv "$1.n" "$1"; exec sleep 30\n' > "$FY/hold"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n: > "$2"; sleep 0.2; wc -c > "$1"\n' > "$FY/slow"
+chmod +x "$FY/quit" "$FY/three" "$FY/hold" "$FY/slow"
+FYBIG=$(head -c 300000 /dev/zero | tr '\0' x)
+fy_up() { local _; for _ in $(seq 1 100); do [ -e "$1" ] && return; sleep 0.05; done; }   # <file>
+fy_out=$( { trap '' PIPE; printf '%s' "$FYBIG" | "$FY/quit"; } 2>&1 )
+case $fy_out in
+    *'write error'*) ok "feed (#1861): the old pipe into it prints a write error" ;;
+    *) bad "feed (#1861): the old pipe into it prints a write error" \
+         "a write error" "$fy_out" ;;
+esac
+is "feed (#1861): 200 calls into it print nothing, SIGPIPE ignored" "" \
+   "$(trap '' PIPE; for _ in $(seq 1 200); do TMPDIR="$FY/t" feed "$FYBIG" "$FY/quit"; done 2>&1)"
+is "feed (#1861): and leave no file in TMPDIR" "" "$(ls -A "$FY/t")"
+is "feed (#1861): the command's exit status is feed's" 3 \
+   "$(TMPDIR="$FY/t" feed x "$FY/three"; echo "$?")"
+is "feed (#1861): the payload's bytes reach the command, no newline added" 3 \
+   "$(TMPDIR="$FY/t" feed abc wc -c)"
+# The shell that runs feed is killed while its command runs: the file went before the command
+# started. 2>/dev/null takes bash's notice of the killed job.
+fy_k=$( { ( TMPDIR="$FY/t" feed "$FYBIG" "$FY/hold" "$FY/pid" ) & fy_s=$!
+          fy_up "$FY/pid"; kill -KILL "$fy_s"; wait "$fy_s"; printf '%s|' "$?"
+          kill "$(cat "$FY/pid")"; } 2>/dev/null; ls -A "$FY/t" )
+is "feed (#1861): a call whose shell is killed mid-command leaves no file" "137|" "$fy_k"
+fy_b=$( TMPDIR="$FY/t" feed "$FYBIG" "$FY/slow" "$FY/n" "$FY/up" & fy_s=$!
+        fy_up "$FY/up"; ls -A "$FY/t"; wait "$fy_s" )
+is "feed (#1861): a backgrounded call's file is gone while its command runs" "" "$fy_b"
+is "feed (#1861): and its command still reads the whole payload, leaving no file" "300000|" \
+   "$(tr -d ' ' < "$FY/n")|$(ls -A "$FY/t")"
+# shellcheck disable=SC2016 # sh expands it
+is "feed (#1861): a prefix assignment reaches the command" 1 \
+   "$(TMPDIR="$FY/t" FYV=1 feed "" sh -c 'printf %s "${FYV:-}"')"
+rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s
+
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions
 # queried the USER'S running server, so a regression in the repo's own formats
@@ -2331,7 +2390,7 @@ if [ "$bg_iso" != ok ]; then skip_ "background subagents: the rest, not isolated
 "$TMUX_REAL" -L "$BG" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 BGP=$("$TMUX_REAL" -L "$BG" list-panes -t t -F '#{pane_id}')
 bgst() {                      # <verb> <payload>: one hook, its payload on stdin
-    printf '%s\n' "$2" | HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
+    feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
         TMUX_PANE="$BGP" "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
 bgo() { "$TMUX_REAL" -L "$BG" display-message -p -t "$BGP" "#{$1}"; }
 bgis() {                      # <name> <pane> <window> <session needs-input count>
@@ -2435,7 +2494,7 @@ is "an empty array after a 1 MB message is done" done "$(bgo @panestate)"
 # release). The hook's read ends at the close of the payload's JSON value.
 BGF="$(mktmpd)/hold"; mkfifo "$BGF"; BGIN="${BGF%/*}/in"; mkfifo "$BGIN"
 bgheld() {                    # <payload> <end>: the Stop's hook on a held pipe
-    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <> "$BGF"; } > "$BGIN" &
+    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <> "$BGF"; } > "$BGIN" &   # pipe kept: held stdin
     local w=$!
     TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
         < "$BGIN" >/dev/null 2>&1
@@ -2667,7 +2726,7 @@ chmod +x "$BGL/tmux"
 bgbad() {                     # <copy> <payload> <args...>: bgst, run from a copy that lacks a lib
     local c=$1 p=$2; shift 2
     : > "$BGLLOG"
-    printf '%s\n' "$p" | PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+    feed "$p"$'\n' env PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
         TMUX="$SOCKDIR/$BG,0,0" "$BGL/$c/scripts/agent-state" "$@" >/dev/null 2>&1; }
 BGLM='display-message -d 0 -l tmux-cockpit: agent-state'
 bgst session "$BGU"; bgbad nohook "$BGSF" error "$BGP"
@@ -2752,7 +2811,7 @@ chmod +x "$BQF/tmux"
 bqold() {                     # <payload>: an old running line's hook: its tmux calls|exit|stderr
     local rc=0
     : > "$BQF/calls"
-    printf '%s\n' "$1" | PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+    feed "$1"$'\n' env PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
         TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" running "$BGP" \
         >/dev/null 2>"$BQF/err" || rc=$?
     printf '%s|%s|%s' "$(tr -cd '\036' < "$BQF/calls" | wc -c | tr -d ' ')" "$rc" "$(cat "$BQF/err")"; }
@@ -2931,7 +2990,7 @@ lq_no=""
 lqs() {                       # <copy> <payload> <TMUX_PANE> <args...>: one call, its exit status
     local c=$1 p=$2 tp=$3; shift 3
     : > "$LQLOG"
-    printf '%s\n' "$p" | PATH="$LQD:$PATH" LQNO="$lq_no" TMUX="$SOCKDIR/$LQ,0,0" \
+    feed "$p"$'\n' env PATH="$LQD:$PATH" LQNO="$lq_no" TMUX="$SOCKDIR/$LQ,0,0" \
         TMUX_PANE="$tp" COCKPIT_TUI_BIN="$LQD/board" XDG_STATE_HOME="$LQD/state" \
         "$LQD/$c/scripts/agent-state" "$@" > "$LQD/out" 2>/dev/null
 }
@@ -3087,7 +3146,7 @@ chmod +x "$LGD/tmux"
 lgr() {                       # <dir> <script> <payload> [args...]: one call, its exit status
     local s=$1 c=$2 p=$3; shift 3
     : > "$LGLOG"
-    printf '%s\n' "$p" | PATH="$LGD:$PATH" TMUX="$SOCKDIR/$LG,0,0" TMUX_PANE="$LGP" \
+    feed "$p"$'\n' env PATH="$LGD:$PATH" TMUX="$SOCKDIR/$LG,0,0" TMUX_PANE="$LGP" \
         COCKPIT_TUI_BIN="$LGD/board" XDG_STATE_HOME="$LGD/state" \
         "$s/$c" "$@" > "$LGD/out" 2> "$LGD/err"
 }
@@ -4011,6 +4070,15 @@ case "$rcrc|$(cat "$RCB/said")" in
     "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: "*"refused here"*) ok "#2112: a recount tmux refuses is said, and agent-state exits 0" ;;
     *) bad "#2112: a recount tmux refuses is said, and agent-state exits 0" "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: ...refused here" "$rcrc|$(cat "$RCB/said")" ;;
 esac
+# #2695: a recount tmux does not answer in 2 s may still land: it is said as one, not as refused.
+# The stand-in holds the guarded call 3 s.
+mkdir "$RCB/l"; : > "$RCB/said"
+u_shim "$RCB/l/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && sleep 3
+[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$RCB/said")"
+PATH="$RCB/l:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" st recount "$PANE"; rcrc=$?
+is "#2695: a recount tmux does not answer is said as one that may still land" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: cockpit-tui state recount: tmux did not answer if-shell in 2 s; it may still do it" \
+    "$rcrc|$(cat "$RCB/said")"
 unset rcrc
 # #2112: agent-state request running %N runs cockpit-tui state running on the pane, which writes
 # running. On its own pane it writes no fg mark: the pane's own part is the hook verbs'.
@@ -4050,7 +4118,7 @@ u_shim "$RCB/n/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && sleep 3
 PATH="$RCB/n:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
     st request running "$PANE"; rcrc=$?
 is "#2112: a request tmux gives no answer to is said, and agent-state exits 0" \
-    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: tmux did not answer in 2 s" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux did not answer if-shell in 2 s; it may still do it" \
     "$rcrc|$(cat "$RCB/said5")"
 # #2112: a board older than the plugin that meets TUI_MIN answers state running %N with state's old
 # usage line, exit 2. agent-state says make tui's fix through hook_fault, and exits 0. A stand-in
@@ -14052,6 +14120,17 @@ case "$bsrc|$bsout" in
     "1|cockpit-tui state sweep: tmux refused a call: "*refused\ here*) ok "#2112: a batch tmux refuses is named, and the sweep exits 1" ;;
     *) bad "#2112: a batch tmux refuses is named, and the sweep exits 1" "1|cockpit-tui state sweep: tmux refused a call: ...refused here" "$bsrc|$bsout" ;;
 esac
+# #2695: a batch tmux does not answer in 2 s may still land: the sweep says so, not that it was
+# refused, and exits 1. This stand-in holds each batch 3 s.
+mkdir "$BSB/late"
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$BSB/late/tmux" "$SHIM/tmux" '[ "$1 $2 $3" = "if-shell -F 1" ] && sleep 3'
+bsout=$(PATH="$BSB/late:$PATH" TMUX="$SOCKDIR/$BS,0,0" "$DIR/scripts/agent-state" sweep 2>&1); bsrc=$?
+case "$bsrc|$bsout" in
+    *refused*) bad "#2695: a batch tmux does not answer is said as one that may still land" "no refused" "$bsrc|$bsout" ;;
+    "1|cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it"*) ok "#2695: a batch tmux does not answer is said as one that may still land" ;;
+    *) bad "#2695: a batch tmux does not answer is said as one that may still land" "1|cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it" "$bsrc|$bsout" ;;
+esac
 # #2112: a window list tmux gives no answer to within TMUX_WAIT is said, and the sweep exits 1. The
 # shell's list had no bound and said nothing. A failed session list is said the same way.
 mkdir "$BSB/hang" "$BSB/nols"
@@ -14132,6 +14211,22 @@ u_shim "$GND/t/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) '"$(tq "$S
     sed "s/^'"$GNE"' 1 \(.*\) claude\$/'"$GNE"' 0 \1 sh/"; exit 0 ;; esac'
 is "#2711: ...and an agent the pane list missed keeps its state" "rc=0|needs-input" \
     "$(PATH="$GND/t:$PATH" gn_sweep)|$(gn display -p -t e: '#{@panestate}')"
+# #2695: a gone claude's call tmux does not answer in 2 s may still land: the sweep says so, not
+# that tmux refused it, and exits 1. This tmux holds that call 3 s, then makes it.
+mkdir -p "$GND/l"
+gn set -p -t a: @panestate needs-input \; set -p -t a: @cockpit_claude_pid 4242:9 >/dev/null 2>&1
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$GND/l/tmux" "$SHIM/tmux" 'case "$1 $5" in "if-shell "*@cockpit_claude_pid*) sleep 3 ;; esac'
+gnl=$(PATH="$GND/l:$PATH" gn_sweep)
+case $gnl in
+    *refused*) bad "#2695: a gone claude's call tmux does not answer is said as one that may still land" \
+           "no refused" "$gnl" ;;
+    *"cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it"*rc=1)
+        ok "#2695: a gone claude's call tmux does not answer is said as one that may still land" ;;
+    *) bad "#2695: a gone claude's call tmux does not answer is said as one that may still land" \
+           "cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it ... rc=1" "$gnl" ;;
+esac
+unset gnl
 gn kill-server >/dev/null 2>&1
 fi
 
@@ -27835,6 +27930,30 @@ is "with the board's tmux writes refused the token is kept, and the window says 
     "$alsta|$alstr|$(cat "$alstf" 2>/dev/null)|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zzexact)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_READONLY \; \
     delete-buffer -b zzexact >/dev/null 2>&1
+# #2695: a clear that tmux makes but does not answer in 2 s may have cleared the screen: the window
+# says so, not that the screen could not be cleared. A shim as the board's COCKPIT_TMUX runs the
+# clear, then holds its answer 3 s, past the 2 s the board waits.
+printf '%s\n' '#!/bin/sh' 'case "$*" in' \
+    "    *'send-keys -R'*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" 'esac' \
+    "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzclear"
+chmod +x "$alsd/zzclear"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzclear" >/dev/null 2>&1
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+case $(als_text) in
+    *"could not be cleared"*) alstc=refused ;;
+    *"tmux did not answer send-keys in 2 s; it may still do it; close this window to drop it"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "a clear tmux does not answer is said as one that may still land, not as one that could not (#2695)" \
+    "said" "$alstc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX >/dev/null 2>&1
 # A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
 # name, which -t would take as that session's active pane: the add's own window, as tmux makes a
 # new window the current one. The clear is refused and said, and the window keeps the lines it
@@ -28301,10 +28420,12 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 amspid=$(ams_pid)
 # A switch moves nothing, and says why, when tmux does not answer the read of the mod's marks or
 # answers it with no separator, and when tmux does not take the bill or its drop. A shim in front
-# of tmux, as COCKPIT_TMUX, refuses those calls alone.
+# of tmux, as COCKPIT_TMUX, refuses those calls alone, or under late runs the bill's call and then
+# holds its answer 3 s, past the 2 s the board waits (#2695).
 printf '%s\n' '#!/bin/sh' 'case "${AMSFAIL-}:$*" in' \
     '    marks:*@cockpit_bill_mod*) exit 1 ;;' '    nous:*@cockpit_bill_mod*) echo loaded; exit 0 ;;' \
-    '    bill:*set-option*@cockpit_bill*) exit 1 ;;' 'esac' "exec '$TMUX_REAL' \"\$@\"" \
+    '    bill:*set-option*@cockpit_bill*) exit 1 ;;' \
+    "    late:*set-option*@cockpit_bill*) '$TMUX_REAL' \"\$@\"; sleep 3; exit 0 ;;" 'esac' "exec '$TMUX_REAL' \"\$@\"" \
     > "$amsd/zztmux"
 chmod +x "$amsd/zztmux"
 ams_fail() { AMSFAIL=$1 COCKPIT_TMUX="$amsd/zztmux" ams_run "$amsp"; }
@@ -28320,6 +28441,17 @@ amso="$amso;$(ams_fail bill);$(ams_bill)"
 is "a switch whose bill or its drop tmux does not take moves nothing, and says so (#1817)" \
     "cockpit-tui: accounts: tmux did not bill $amsp to 2;||$amsm|;cockpit-tui: accounts: tmux did not bill $amsp to main;2|$amsd/cfg/t|$amsm|on 2" \
     "$amso"
+# #2695: a bill or a drop that tmux makes but does not answer in 2 s says that it may still land,
+# not that tmux did not bill the pane, and the bill, then its drop, is there.
+"$TMUX_REAL" -L "$AMS" set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
+    set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+ams_done loaded
+amslate="cockpit-tui: accounts: tmux did not answer set-option in 2 s; it may still do it"
+amso="$(ams_fail late);$(ams_bill)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+amso="$amso;$(ams_fail late);$(ams_bill)"
+is "a switch whose bill or its drop tmux does not answer says it may still land, and it lands (#2695)" \
+    "$amslate;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|;$amslate;||$amsm|" "$amso"
 # <reason>: agent-state sub-end at the pane's SessionEnd for that reason, as its claude's hook runs it
 ams_end() {
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' \
@@ -28695,7 +28827,7 @@ atp=$("$TMUX_REAL" -L "$ATR" display -p -t t: '#{pane_id}' 2>/dev/null)
     set-environment -g COCKPIT_TUI_BIN "$atd/tui" \; set-environment -g ATRD "$atd" \; \
     set-environment -g COCKPIT_LOG "$atd/log" >/dev/null 2>&1
 atr() {                       # <state> <payload>: one hook of the pane's own claude
-    printf '%s\n' "$2" | env -u CLAUDE_CONFIG_DIR HOME="$atd" XDG_STATE_HOME="$atd/st" \
+    feed "$2"$'\n' env -u CLAUDE_CONFIG_DIR HOME="$atd" XDG_STATE_HOME="$atd/st" \
         TMUX="$SOCKDIR/$ATR,0,0" TMUX_PANE="$atp" COCKPIT_TUI_BIN="$atd/tui" \
         "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
 atc() { cat "$atd/calls" 2>/dev/null; }
@@ -29917,7 +30049,7 @@ is "under --pass in a bg worker the marker goes to fd 3, the payload to stdout u
 # TMUX_PANE unset.
 avgate() {                    # avgate [NAME=value...]: agent-context, "<its line>|<tmux calls>"
     : > "$AVLOG"
-    avout=$(printf '%s' "$AVCTX" | env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR \
+    avout=$(feed "$AVCTX" env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR \
         PATH="$AVREC:$PATH" XDG_STATE_HOME="$AVREC/state" "$@" "$DIR/scripts/agent-context" \
         2>/dev/null)
     printf '%s|%s' "$avout" "$(wc -l < "$AVLOG" | tr -d ' ')"
@@ -30190,8 +30322,8 @@ is "a pane a foreground session owns keeps its state when the bind ends" "||runn
 # A foreground session's pane is its hooks': its own status line shows no marker, so no job's
 # state overwrites what they write, whatever its title says.
 av_fg() {                     # av_fg <pane> <notification type> [message]: a hook of that session
-    printf '{"notification_type":"%s","message":"%s"}' "$2" "${3:-}" \
-        | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
+    feed "$(printf '{"notification_type":"%s","message":"%s"}' "$2" "${3:-}")" \
+        env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 AVF1=$(av_mk ""); av_tm select-pane -t "$AVF1" -T "alpha"
@@ -30208,8 +30340,8 @@ is "...and a title change then does not wipe its state" "||needs-input|perm fg" 
 av_fgoff() {                  # av_fgoff <pane> <event>: that session's off, session's hook at
     # SessionStart and sub-end's at SessionEnd (#2112)
     local v=sub-end; [ "$2" != SessionStart ] || v=session
-    printf '{"session_id":"s","cwd":"/x","hook_event_name":"%s","source":"startup"}' "$2" \
-        | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
+    feed "$(printf '{"session_id":"s","cwd":"/x","hook_event_name":"%s","source":"startup"}' "$2")" \
+        env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
             "$DIR/scripts/agent-state" "$v" >/dev/null 2>&1
 }
 av_fgst() {                   # av_fgst <pane> <verb>: that session's state hook
@@ -30489,8 +30621,8 @@ av_tm set-environment -g AV_RC 1
 av_tm set-option -g @cockpit_bg_poll 3600
 av_hook() {                   # av_hook <type>: a front end's relayed notification, as a hook
     : > "$AVLOG"
-    printf '{"notification_type":"%s","message":"m1"}' "$1" \
-        | env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+    feed "$(printf '{"notification_type":"%s","message":"m1"}' "$1")" \
+        env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
@@ -30759,7 +30891,7 @@ av_plain() {                  # av_plain <verb> [args]: a hook of the pane's own
     local p='{"notification_type":"permission_prompt","message":"Claude needs your permission"}'
     [ -z "${AVPAY_PLAIN:-}" ] || p=$AVPAY_PLAIN
     : > "$AVLOG"
-    printf '%s' "$p" | env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+    feed "$p" env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
         "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1
 }
 av_hook agent_needs_input
@@ -33877,8 +34009,9 @@ echo "== cockpit-board: switch %N runs accounts switch on the pane, its answer t
 # it refuses as the real one does, its reason on stderr's last line and exit 1, after a line the
 # arm must not show. Else it moves the pane, and its last line says how, after a line the note
 # must not show: a restart and why not through the account mod, or with SW_MOD set a bill
-# through the mod (#1817). The board comes back on the pane with the answer as its note: ✓ and
-# how it moved, ✕ and the switch's reason on a refusal, the pane named by its label (#1407),
+# through the mod (#1817). With SW_LATE it exits 4, as for a write tmux did not answer (#2695).
+# The board comes back on the pane with the answer as its note: ✓ and how it moved, ✕ and the
+# switch's reason on a refusal, or its line alone on exit 4, the pane named by its label (#1407),
 # which the board keeps until a key. The stub's switch says on stdout that it checks a login, and
 # the board's own stdout is kept in a file (#2696).
 if need_tmux "the board's switch verb"; then :; else
@@ -33895,6 +34028,9 @@ if [ "\$1 \${2:-}" = "accounts switch" ]; then
     echo 'cockpit-tui: accounts: claude runs on account 3 in %9, so no trust was copied' >&2
     if [ -n "\${SW_MOD:-}" ]; then
         echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod" >&2; exit 0
+    fi
+    if [ -n "\${SW_LATE:-}" ]; then
+        echo "cockpit-tui: accounts: tmux did not answer set-option in 2 s; it may still do it" >&2; exit 4
     fi
     if [ -z "\${SW_NO:-}" ]; then
         echo "cockpit-tui: accounts: \$3 restarts under 2, not through the account mod: its claude has not loaded the account mod" >&2
@@ -33957,6 +34093,14 @@ case $swo in
         ok "a refused switch comes back as a ✕ note with its reason alone (#1725)" ;;
     *) bad "a refused switch comes back as a ✕ note with its reason alone (#1725)" \
            "board --select $SWP --note <file>, then $swno" "$swo" ;;
+esac
+swlate="✕ cockpit: tmux did not answer set-option in 2 s; it may still do it"
+swo=$(SW_ENV=SW_LATE=1 sw_run)
+case $swo in
+    "board --select $SWP --note "*$'\n'"$swlate")
+        ok "a switch whose write tmux did not answer comes back as a ✕ note with no not switched (#2695)" ;;
+    *) bad "a switch whose write tmux did not answer comes back as a ✕ note with no not switched (#2695)" \
+           "board --select $SWP --note <file>, then $swlate" "$swo" ;;
 esac
 "$TMUX_REAL" -L "$SWB" kill-server >/dev/null 2>&1
 unset -f sw_run
@@ -37272,7 +37416,7 @@ is "a payload that ends inside the cwd (its writer died) is not saved" "$SCD/w" 
 sc_cut() {                    # <bytes before the cut> <tail>
     local pre='{"hook_event_name":"UserPromptSubmit","pad":"' sfx="\",\"cwd\":\"$SCD/cut" pad
     pad=$(head -c $(( $1 - ${#pre} - ${#sfx} )) /dev/zero | tr '\0' x)
-    printf '%s%s%s%s"}\n' "$pre" "$pad" "$sfx" "$2" | sc_raw; }
+    feed "$(printf '%s%s%s%s"}' "$pre" "$pad" "$sfx" "$2")"$'\n' sc_raw; }
 sc_clear; sc_cut 262143 '"'
 is "a cwd whose closing quote is byte 262144 is saved" "$SCD/cut" "$(sc_dir)"
 sc_clear; sc_cut 262144 '/deeper"'
@@ -37525,7 +37669,7 @@ is "#2118: a board that answers workdir --set with its old usage says run make t
 # old line (#2112).
 sc_endp() {                   # <payload> [word]: agent-state with that word through $SCF's tmux
     : > "$SCF/shown"
-    printf '%s\n' "$1" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
+    feed "$1"$'\n' env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
         TMUX="$SOCKDIR/$SUITE_SOCK,0,0" PATH="$SCF:$PATH" "$DIR/scripts/agent-state" "${@:2}"
 }
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"
@@ -40852,7 +40996,7 @@ echo "== agent-state sub-*: the documented subagent hooks append to a per-sessio
 SLD=$(mktmpd); SLS=aaaaaaaa-1111-4222-8333-444444444444; SLT=bbbbbbbb-1111-4222-8333-444444444444
 SLDIR="$SLD/state/tmux-cockpit/subs"
 sl() {                        # <cmd> <json>  one payload through the hook, exit status last
-    printf '%s\n' "$2" | env XDG_STATE_HOME="$SLD/state" "$DIR/scripts/agent-state" "$1" 2>&1
+    feed "$2"$'\n' env XDG_STATE_HOME="$SLD/state" "$DIR/scripts/agent-state" "$1" 2>&1
     echo "rc=$?"
 }
 slp() { printf '{"session_id":"%s","hook_event_name":"%s","agent_id":"%s","agent_type":"x"}' "$1" \
@@ -41057,10 +41201,10 @@ esac
 : > "$TWD/said"
 twr=$(twi PATH="$TWD/n:$PATH")
 case "$twr|$(cat "$TWD/said")" in
-    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux refused the call: tmux did not answer in 2 s")
+    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux did not answer if-shell in 2 s; it may still do it")
         ok "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" ;;
     *) bad "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" \
-           "rc=0|display-message ... tmux refused the call: tmux did not answer in 2 s" "$twr|$(cat "$TWD/said")" ;;
+           "rc=0|display-message ... hook: tmux did not answer if-shell in 2 s; it may still do it" "$twr|$(cat "$TWD/said")" ;;
 esac
 unset twk twr
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
@@ -42083,7 +42227,7 @@ echo "== agent-state post-tool's TaskStop and sub-reconcile: a TaskStop in the s
 TSD=$(mktmpd); TSS=abb33da9-fbf7-4833-820e-2c21cad69dac
 TSLOG="$TSD/state/tmux-cockpit/subs/$TSS.log"
 ts() {                        # <cmd> <json>  one payload through the hook, exit status last
-    printf '%s\n' "$2" | env XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" "$1" 2>&1
+    feed "$2"$'\n' env XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" "$1" 2>&1
     echo "rc=$?"
 }
 TSLIVE="$TSD/state/tmux-cockpit/subs/$TSS.live"
@@ -43013,8 +43157,8 @@ pd_tm set-environment -g TMUX_COCKPIT_DIR "$DIR"
 PD1=$(pd_tm list-panes -t t -F '#{pane_id}')
 PD2=$(pd_tm new-window -d -P -F '#{pane_id}' -c "$PD" 'exec -a claude bash')
 pd_hook() {                   # pd_hook <pane> [env...]: a relayed agent_needs_input from <pane>
-    printf '{"notification_type":"agent_needs_input","message":"m"}' \
-        | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART "${@:2}" TMUX="$PDT" TMUX_PANE="$1" \
+    feed '{"notification_type":"agent_needs_input","message":"m"}' \
+        env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART "${@:2}" TMUX="$PDT" TMUX_PANE="$1" \
             PATH="$AVREC:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 pd_key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
@@ -43144,8 +43288,8 @@ kc_tm set -g @cockpit_agents_glob '|claude|'
 chmod +x "$KCD/bin/tmux"
 kc_hook() {                   # [J]: a relayed agent_needs_input, the hook's call armed at J
     [ -z "${1:-}" ] || printf '%s\n' "$1" > "$KCD/cutj"
-    printf '{"notification_type":"agent_needs_input","message":"m"}' \
-        | env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB COCKPIT_NO_AUTOSTART=1 \
+    feed '{"notification_type":"agent_needs_input","message":"m"}' \
+        env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB COCKPIT_NO_AUTOSTART=1 \
             CLAUDE_CONFIG_DIR="$KCD/cfg" TMUX="$SOCKDIR/$KCS,0,0" TMUX_PANE="$KCP" \
             PATH="$KCD/bin:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
     rm -f "$KCD/cutj"
@@ -43502,6 +43646,25 @@ is "#2421: ...and one whose slot a poller took before tmux refused stays" \
    "1|needs-input|$PF/r4|4242" "$(pf_rs "$PF/claim" "$PF/r4" PF_SLOT="@cockpit_poll_pid_$PFK4" PF_PID=4242)"
 "$TMUX_REAL" -L "$PFS" set -gu "@cockpit_poll_dir_$PFK3" \; set -gu "@cockpit_poll_dir_$PFK4" \; \
     set -gu "@cockpit_poll_pid_$PFK4"
+# #2695: a run-shell tmux does not answer in 2 s may still start the poller: a sweep's start says
+# so, not that its run-shell did not run. This tmux logs each call, and holds a run-shell's answer
+# 3 s, past the 2 s the board waits, running none.
+mkdir -p "$PF/late"
+cat > "$PF/late/tmux" <<PFLEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$PFLOG"
+[ "\$1 \$2" = "-u run-shell" ] && { sleep 3; exit 0; }
+exec "$TMUX_REAL" "\$@"
+PFLEOF
+chmod +x "$PF/late/tmux"
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid \; set -gu @cockpit_cfg_any \; set-option -pu -t "$PFP" @cockpit_cfg
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" PATH="$PF/late:$PATH" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>"$PF/late.err"
+is "#2695: a sweep whose run-shell tmux does not answer says it may still run, not that it did not" "1|1|0" \
+   "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
+       'cockpit-tui poll: tmux did not answer run-shell in 2 s; it may still do it' "$PF/late.err")|$(
+       grep -c 'did not run' "$PF/late.err")"
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
@@ -43624,8 +43787,8 @@ for rdbad in "newline:"$'\n' "ESC:"$'\e'; do
         set-environment -g CLAUDE_CONFIG_DIR "$RD/S" \; set-environment -g TMUX_COCKPIT_DIR "$DIR"
     RDP=$(rd_tm list-panes -t t -F '#{pane_id}'); : > "$RDLOG"
     # A relayed agent_completed: the view part, and no state of its own on the pane.
-    printf '{"notification_type":"agent_completed"}' \
-        | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART CLAUDE_CONFIG_DIR="$RD/a${rdbad#*:}b" \
+    feed '{"notification_type":"agent_completed"}' \
+        env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART CLAUDE_CONFIG_DIR="$RD/a${rdbad#*:}b" \
             TMUX="$SOCKDIR/$RDS,0,0" TMUX_PANE="$RDP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
     av_wait rd_live
@@ -44584,8 +44747,8 @@ na_srv() {                    # na_srv <tag>: a fresh server of av_srv's, with n
 }
 na_hook() {                   # na_hook <type> [env args...]: a relayed notification, as a hook
     : > "$AVLOG"
-    printf '{"notification_type":"%s","message":"m1"}' "$1" \
-        | env -u CLAUDE_CONFIG_DIR "${@:2}" TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+    feed "$(printf '{"notification_type":"%s","message":"m1"}' "$1")" \
+        env -u CLAUDE_CONFIG_DIR "${@:2}" TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 na_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
@@ -45040,7 +45203,7 @@ ieend() {                     # the mod's line at a main turn's answer
         "$IEP" "$IESA" | TMUX="$SOCKDIR/$IE,0,0" "$DIR/scripts/cockpit-event" >/dev/null 2>&1
 }
 iehook() {                    # <request> <payload>: one settings hook of the pane, its payload on stdin
-    printf '%s\n' "$2" | TMUX="$SOCKDIR/$IE,0,0" TMUX_PANE="$IEP" "$DIR/scripts/agent-state" "$1" \
+    feed "$2"$'\n' env TMUX="$SOCKDIR/$IE,0,0" TMUX_PANE="$IEP" "$DIR/scripts/agent-state" "$1" \
         >/dev/null 2>&1
 }
 ieclear() {                   # a running pane with no ask and no mark
