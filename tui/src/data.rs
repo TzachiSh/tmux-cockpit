@@ -3050,10 +3050,12 @@ pub(crate) fn claude_id(p: &Pane) -> String {
 /// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
 /// turn is not over ([`Pane::turn_over`]: it started working, or its background subagents run or
 /// cannot be read), it runs another claude, or it is on another account. An accounts list that
-/// cannot be read is its own reason.
+/// cannot be read is its own reason. A pane on another account carries the pool's note
+/// ([`accounts::Found::with_pool_note`], #2714), as one billed to an account only the pool lets
+/// in reads as on no account when the pool cannot be read.
 pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
-    let listed = accounts::read()?.accounts;
-    let Some((p, on, _)) = agent_at(pane, &listed).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
+    let found = accounts::read()?;
+    let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
         return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
     };
     let unread = subagents::take_unread();
@@ -3086,7 +3088,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
             }
             Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed"));
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed")));
             }
             Seen::Claude(_) | Seen::Account(_) => {}
         }
@@ -3104,11 +3106,12 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
     let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
     agents_read()?;
     agents_named()?;
-    let listed = accounts::read()?.accounts;
+    let found = accounts::read()?;
+    let listed = &found.accounts;
     if !listed.iter().any(|(n, _)| n == name) {
-        return Err(format!(
+        return Err(found.with_pool_note(format!(
             "account {name} is not listed (cockpit-tui accounts says why), so no pane is named for it"
-        ));
+        )));
     }
     let (mut procs_t, mut skipped) = (None, 0);
     let on: Vec<String> = out
@@ -3121,7 +3124,7 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
                 return None;
             }
             let (p, _) = row_pane(&f, &mut procs_t, true)?;
-            (!p.ended && account_of(&f, &listed).as_deref() == Some(name)).then_some(p.id)
+            (!p.ended && account_of(&f, listed).as_deref() == Some(name)).then_some(p.id)
         })
         .collect();
     skipped_rows("accounts list-panes", skipped);
