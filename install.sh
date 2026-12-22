@@ -349,6 +349,10 @@ set*\ @catppuccin_window_current_text\ *)
         fi
     fi
 
+    # hooks_row's words, for the hooks row and the account rows below. Exit 6 is one_value's, and
+    # the statusline row says it as the hooks row does (#2035).
+    one="does not hold one JSON value"
+    jqv=$(jq --version 2>/dev/null)
     if ! claude_here; then
         row skip hooks 'no Claude Code'
         row skip mod 'no Claude Code'
@@ -357,9 +361,6 @@ set*\ @catppuccin_window_current_text\ *)
         # claude_hooks_read (lib/claudedir.sh) reads settings.json against the example, and
         # hooks_row says what it found. The statusline row reads the ch_set it sets, and the mod
         # row its ch_rc, ch_n and ch_set, so the account folders are read after both (#2062).
-        # Exit 6 is one_value's, and the statusline row says it as the hooks row does (#2035).
-        one="does not hold one JSON value"
-        jqv=$(jq --version 2>/dev/null)
         claude_hooks_read "$DIR"
         hooks_row hooks ''
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603) and the
@@ -425,23 +426,31 @@ set*\ @catppuccin_window_current_text\ *)
                 *) row fail mod "cannot read $ch_set" "jq . $ch_set says why" ;;
             esac
         fi
-        # #2062: each account's folder but the one the hooks row read, as the board lists them
-        # (cockpit-tui accounts dirs, the one rule for which ~/.claude-<name> is an account), a
-        # hooks/<name> row each, read as the hooks row reads its own. A board tui_check refuses
-        # lists none, and a list the board cannot give is a fail row in its words.
-        if ! tui_gate hooks/accounts; then :
-        elif ! claude_accounts "$COCKPIT_TUI_BIN"; then
+    fi
+    # #2062: each account's folder but the one the hooks row read, as the board lists them
+    # (cockpit-tui accounts dirs, the one rule for which ~/.claude-<name> is an account), a
+    # hooks/<name> row each, read as the hooks row reads its own, whose fix names the folder
+    # quoted (shq). They are read with no main folder too: a box can hold accounts alone, and the
+    # hooks row's skip says nothing of them. A board tui_check refuses lists none. One that meets
+    # TUI_MIN but has no accounts dirs answers with accounts' usage, which tui_stale reads as an
+    # older board's: the row warns with stale_fix's line, as the layout-save row does. Any other
+    # list the board cannot give is a fail row in its words. claude_cfg is left at the last
+    # account's folder: nothing after this reads it.
+    if ! command -v jq >/dev/null 2>&1 || ! tui_gate hooks/accounts; then :
+    elif ! claude_accounts "$COCKPIT_TUI_BIN"; then
+        if tui_stale "$ca_rc" /dev/stdin <<< "$ca_out"; then
+            stale_fix
+            row warn hooks/accounts 'account folders not read' "$REPLY"
+        else
             row fail hooks/accounts "${ca_said:-cockpit-tui accounts dirs exited $ca_rc}" \
                 "$COCKPIT_TUI_BIN accounts dirs says why"
-        else
-            ca_main=$claude_cfg
-            for ca_k in "${!ca_dirs[@]}"; do
-                claude_cfg=${ca_dirs[$ca_k]}
-                claude_hooks_read "$DIR"
-                hooks_row "hooks/${ca_names[$ca_k]}" "CLAUDE_CONFIG_DIR=$claude_cfg "
-            done
-            claude_cfg=$ca_main
         fi
+    else
+        for ca_k in "${!ca_dirs[@]}"; do
+            claude_cfg=${ca_dirs[$ca_k]}
+            claude_hooks_read "$DIR"
+            hooks_row "hooks/${ca_names[$ca_k]}" "CLAUDE_CONFIG_DIR=$(shq "$claude_cfg") "
+        done
     fi
 
     # The Stop reconcile (#407). A Stop whose background_tasks sub-reconcile cannot take leaves

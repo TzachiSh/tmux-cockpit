@@ -40872,7 +40872,7 @@ slarow() {                    # <row> [env words...]: "<level> <row's text and f
     slarun "$@" | awk -v r="$r" '$4 == r { s = $2; for (i = 5; i <= NF; i++) s = s " " $i; print s }'
 }
 is "--check: an account folder with no settings.json gets a warn hooks/<name> row whose fix names it (#2062)" \
-    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR=$SLA/.claude-2 install.sh --hooks" \
+    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/.claude-2' install.sh --hooks" \
     "$(slarow hooks/2)"
 cp "$SLH/wired.json" "$SLA/.claude-2/settings.json"
 is "--check: a wired account folder is an ok hooks/<name> row, and the hooks row's own folder gets none (#2062)" \
@@ -40913,6 +40913,40 @@ chmod +x "$SLA/board-3"
 is "--check: a board that fails its list and says nothing is a fail hooks/accounts row with its exit (#2062)" \
     "fail cockpit-tui accounts dirs exited 3 $SLA/board-3 accounts dirs says why" \
     "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-3")"
+# #2062: a board that meets TUI_MIN but has no accounts dirs, as 0.8.4, answers with accounts'
+# usage and exit 2. tui_stale reads that as an older board's, so the row warns with stale_fix's
+# line, as the layout-save row does, and names no usage line.
+slmin=$(sed -n 's/^TUI_MIN=//p' "$DIR/scripts/lib/tui.sh")
+cat > "$SLA/board-old" <<EOF
+#!/bin/sh
+[ "\$1" = --version ] && { echo "cockpit-tui $slmin"; exit 0; }
+if [ "\$1 \$2" = "accounts dirs" ]; then
+    echo "cockpit-tui: accounts: usage: cockpit-tui accounts [list | start NAME | switch %N NAME]" >&2
+    exit 2
+fi
+exec '$COCKPIT_TUI_BIN' "\$@"
+EOF
+chmod +x "$SLA/board-old"
+is "--check: a board too old for accounts dirs is a warn hooks/accounts row whose fix is make tui (#2062)" \
+    "warn account folders not read cockpit-tui is older than the plugin: run make tui" \
+    "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-old")"
+# An empty list is one empty line to claude_accounts' loop: a home with no ~/.claude*, the hooks
+# row's folder named by CLAUDE_CONFIG_DIR. No row but the hooks row's own.
+mkdir "$SLA/empty-home"
+is "--check: an empty account list gives no hooks/<name> row (#2062)" "hooks" \
+    "$(slarun HOME="$SLA/empty-home" CLAUDE_CONFIG_DIR="$SLA/.claude" |
+        awk '$4 ~ /^hooks/ { r = r (r == "" ? "" : " ") $4 } END { print r }')"
+# A home with an account folder and no ~/.claude: the hooks and mod rows skip as before, and the
+# account's folder is still read.
+mkdir -p "$SLA/only/.claude-work"
+is "--check: account folders are read with no main folder, whose rows still skip (#2062)" \
+    "skip no Claude Code|warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/only/.claude-work' install.sh --hooks" \
+    "$(slarow hooks HOME="$SLA/only")|$(slarow hooks/work HOME="$SLA/only")"
+# The fix is pasted into a shell: a folder with a blank and a single quote comes out quoted (shq).
+mkdir -p "$SLA/a b'c/.claude" "$SLA/a b'c/.claude-2"
+is "--check: an account row's fix quotes a folder with a blank and a quote in it (#2062)" \
+    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/a b'\\''c/.claude-2' install.sh --hooks" \
+    "$(slarow hooks/2 HOME="$SLA/a b'c")"
 rm -rf "$SLA"
 unset -f slarun slarow
 fi

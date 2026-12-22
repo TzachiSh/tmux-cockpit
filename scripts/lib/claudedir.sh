@@ -30,26 +30,29 @@ resolve_link() {
 # board's rule (data::accounts::find), so this asks <tui>, cockpit-tui, for its `accounts dirs`
 # list, "<name><tab><folder>" a line, and never lists HOME itself. It sets ca_names and ca_dirs,
 # arrays in the list's order, each folder as the board printed it, resolved. The account whose
-# folder is claude_cfg, both resolved by resolve_link, is left out: that folder is read once.
+# folder is claude_cfg, both resolved by resolve_link, is left out: that folder is read once. A
+# missing claude_cfg still resolves, by its parent, and matches no folder the board lists.
 # resolve_link gives a folder that is there the path the board's realpath(3), Rust's
 # fs::canonicalize, gives it: every link followed, a link as the last part too. It enters only
-# the parent, so a folder this user cannot search still matches. ca_rc is
-# the board's exit, and on one that is not 0 ca_said is the last line it printed, its stdout and
-# stderr together, as a failed list prints nothing on stdout. Returns ca_rc.
+# the parent, so a folder this user cannot search still matches. An empty list is one empty line
+# to the loop, and a line with no name is skipped. ca_rc is the board's exit, and on one that is
+# not 0 ca_out is all it printed, its stdout and stderr together, as a failed list prints nothing
+# on stdout, and ca_said its last line. Returns ca_rc.
 # shellcheck disable=SC2034  # install.sh reads the ca_ globals
 claude_accounts() {
     local out name dir me
-    ca_names=() ca_dirs=() ca_said=
+    ca_names=() ca_dirs=() ca_said='' ca_out=''
     me=$(resolve_link "$claude_cfg" 2>/dev/null)
     out=$("$1" accounts dirs 2>&1)
     ca_rc=$?
     if [ "$ca_rc" -ne 0 ]; then
+        ca_out=$out
         ca_said=${out##*$'\n'}
         return "$ca_rc"
     fi
     while IFS=$'\t' read -r name dir; do
         [ -n "$name" ] || continue
-        [ -n "$me" ] && [ "$(resolve_link "$dir" 2>/dev/null)" = "$me" ] && continue
+        [ "$(resolve_link "$dir" 2>/dev/null)" = "$me" ] && continue
         ca_names+=("$name")
         ca_dirs+=("$dir")
     done <<< "$out"

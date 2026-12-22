@@ -216,8 +216,8 @@ stale_fix() {
 # stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir,
 # review-gate --concede and tui_failed hand what they read in on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
-# counts only because its callers, agent-state's account arms and tm's accounts picker, give words
-# a current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set,
+# counts only because its callers, agent-state's account arms, tm's accounts picker and install.sh
+# --check's hooks/accounts row (accounts dirs, #2062), give words a current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set,
 # and a current board's usage line reads otherwise. So does layout's: its caller,
 # install.sh's layout-save row, gives layout every one value, which a current board never answers
 # with usage. So does state's: its caller, agent-state's request, gives state <verb> %N for a

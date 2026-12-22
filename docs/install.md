@@ -307,8 +307,8 @@ no fd 3 and reads as your own: put your command back and rerun `--wrap-statuslin
 command's output and exit status are the status line's, and the other keys of your `statusLine`,
 such as `padding`, stay. A `statusLine` that is no object, has no command, has a `type` other
 than `command`, or whose command ends in a backslash is refused, and the file stays as it was.
-`--check` reads the one config folder's `settings.json`: a `statusLine` set in a project's
-settings is not read. A `settings.json.bak`
+`--check`'s `statusline` row reads the one config folder's `settings.json`: a `statusLine` set in
+a project's settings is not read. A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten). Where
 there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
 (#2104).
@@ -330,9 +330,12 @@ at all when that config dir is not there. It does not read the account
 folders, `~/.claude-<name>`, but `install.sh --check` does (#2062): after the
 `hooks` row it gives a `hooks/<name>` row for each account the board lists
 (`cockpit-tui accounts dirs`) whose folder is not that config dir, read the
-same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix. With
-a board `--check` cannot use, one `hooks/accounts` row skips and says why, and a
-list the board cannot give is a `hooks/accounts` fail row in the board's words.
+same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix, the
+folder quoted. It reads them when that config dir is not there too. With a board
+`--check` cannot use, one `hooks/accounts` row skips and says why. A board too
+old to list them gets a `hooks/accounts` warn row whose fix is `make tui`, and
+any other list the board cannot give is a `hooks/accounts` fail row in the
+board's words.
 Add account runs `install.sh --hooks` for a folder it makes. For one you logged
 in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
