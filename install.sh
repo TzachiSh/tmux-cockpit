@@ -155,7 +155,7 @@ if [ "$check" -eq 1 ]; then
         0) hook_abi_ok
            case $? in
                0) row ok cockpit-tui "$v" ;;
-               3) tui_silent "$TUI_BOUND" "hook --abi"; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
+               3) tui_silent "hook --abi"; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
                4) tui_refusal 4; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
                *) row fail cockpit-tui "$v" "$TUI_ABI_MSG" ;;
            esac ;;
@@ -530,7 +530,7 @@ set*\ @catppuccin_window_current_text\ *)
                 stale_fix
                 lrow=warn lfix=$REPLY
             elif [ "$lrc" = 124 ]; then
-                tui_silent "$TUI_BOUND" "layout every"
+                tui_silent "layout every"
                 lrow=warn lfix=$REPLY
             elif [ "$lrc" != 0 ]; then
                 lrow=warn lfix=${lival#cockpit-tui: layout: }

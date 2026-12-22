@@ -450,7 +450,7 @@ case $tui_rc in
     0) hook_abi_ok
        case $? in
            0) ;;
-           3) tui_silent "$TUI_BOUND" "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
+           3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
        esac ;;

@@ -177,16 +177,14 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
-# tui_silent SECS VERB: a board that gave no answer to VERB within SECS, the bound that applied,
-# which bound ends with 124: TUI_WHY names it by its path and SECS, TUI_HOW is TUI_FIX, and REPLY
-# is the line. It words the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version),
-# hook_abi_ok's 3 (hook --abi) at the load and in install.sh --check's cockpit-tui row, and the
-# doctor's layout-save row (layout every, #2255). The load's layout pinned, bound by
-# TUI_LOCK_BOUND, words its own silence: that board has just answered --version and hook --abi,
-# so TUI_FIX would change nothing (#2666). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
+# tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
+# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
+# the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
+# --abi) at the load and in install.sh --check's cockpit-tui row (#2666), and the doctor's
+# layout-save row (layout every, #2255). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
 # with no rebuild hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
-    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $2 within $1 s"
+    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
     REPLY="$TUI_WHY: $TUI_HOW"
 }
@@ -206,7 +204,7 @@ tui_refusal() {
     TUI_HOW=$TUI_FIX
     case ${1:-} in
         2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;
-        3) tui_silent "$TUI_BOUND" --version ;;
+        3) tui_silent --version ;;
         4) TUI_WHY="$BOUND_MISS, so cockpit-tui at $COCKPIT_TUI_BIN was not asked --version"
            TUI_HOW=$BOUND_FIX ;;
         *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN" ;;
