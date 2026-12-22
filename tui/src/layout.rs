@@ -195,7 +195,7 @@ fn ended_read(w: &dyn World, pane: Option<&str>, fmt: &str, what: &str) -> Resul
 /// when the pane is not there ([`pane_answer`]). A third cut is the error `tmux cut the read of
 /// pane <pane> three times`, and a failed call is tmux's words.
 fn pane_read(pane: &str, field: &str) -> Result<Option<String>, String> {
-    // tmux 3.8, display-message on a dead pane: exit 0, empty fields, end mark present. So a gone
+    // tmux 3.8, display-message on a pane that is gone: exit 0, empty fields, end mark present. So a gone
     // pane's answer is whole with an empty id, and reads as gone at once, never as a cut.
     let (fmt, what) = (format!("#{{pane_id}}\u{1f}{field}"), format!("read of pane {pane}"));
     let body = ended_read(&Os, Some(pane), &fmt, &what).map_err(|e| match e {
