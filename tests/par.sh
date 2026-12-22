@@ -156,12 +156,14 @@ for f in "$WORK"/list/*; do
         # run.sh prints its own totals and exits; the shard reports to the
         # merger instead, so drop them wherever the last block lands.
         /^flop_left$/ { next }             # the tail below calls it once
+        /^feed_left$/ { next }             # and this one
         /^printf .  %d passed/ { next }
         /^\[ "\$fail" -eq 0 \]/ { next }
         /^echo "== / { n++; keep = (index(want, "," n ",") > 0); kept += keep }
         keep { print }
         END { if (!kept) exit 3            # a shard with no block in it: its list was not read
               print "flop_left"
+              print "feed_left"
               print "printf %d,%d,%d\\\\n \"$pass\" \"$fail\" \"$skipped\" > \"$PAR_COUNT\""
               print "[ \"$fail\" -eq 0 ] || exit 1" }
     ' "$WORK/run.snap" > "$SH.$id" || {
@@ -200,7 +202,7 @@ run_shards() {                       # <parallelism> <shard file>...
         # on stderr, and a local run must show the same line (#1137, #1153). An ignored signal
         # stays ignored in every process the shard starts.
         trap "" PIPE
-        bash "$1" >> "$PAR_WORK/out/$id.log" 2>&1; rc=$?
+        bash "$1" > "$PAR_WORK/out/$id.log" 2>&1; rc=$?
         [ "$rc" -eq 0 ] || : > "$PAR_WORK/out/$id.fail"
         printf "par.sh: shard %s end rc=%s\n" "$id" "$rc" >&2
         exit 0      # never the last printf: a closed stderr must not read as a failed worker
