@@ -1,12 +1,6 @@
 //! Fake commands for the tests to exec, written so a fork cannot make that exec
-//! fail ETXTBSY.
-//!
-//! A child forked by any thread holds a copy of every fd its parent had open
-//! until it execs, and the kernel refuses to exec a file that has a writer. A
-//! fake this process wrote itself is busy for as long as any such child lives.
-//! A rename does not help: the new name points at the same file, and the
-//! child's fd still writes to it. So the bytes go to a side file, a `cp` child
-//! writes the file that runs, and this process never opens that file for writing.
+//! fail ETXTBSY ([`write_exec`] and [`copy_exec`], in `exec.rs`, which the lib's test
+//! modules share, #2698).
 //!
 //! Also the shared [`Scratch`] guard (#544), this thread's bytes written
 //! ([`thread_wrote`], #1764), the one environment a test binary can take for
@@ -27,6 +21,10 @@ use std::sync::Once;
 #[allow(unused_imports)]
 pub use test_env::{EnvHeld, env_lock, env_poisoned, remove_var, set_var};
 
+mod exec;
+#[allow(unused_imports)]
+pub use exec::{copy_exec, write_exec};
+
 /// The lock's token as a rig keeps it: its own, taken for the rig's life, or lent by a
 /// holder that outlives the rig, for one built inside another (#1132).
 #[allow(dead_code)]
@@ -46,39 +44,12 @@ impl Held<'_> {
     }
 }
 
-fn beside(path: &Path, ext: &str) -> PathBuf {
-    let mut s = path.as_os_str().to_owned();
-    s.push(ext);
-    PathBuf::from(s)
-}
-
-/// `body` as an executable at `path`, replacing whatever was there.
-pub fn write_exec(path: &Path, body: &str) {
-    let src = beside(path, ".src");
-    std::fs::write(&src, body).unwrap();
-    copy_exec(&src, path);
-    std::fs::remove_file(&src).unwrap();
-}
-
 /// A stub `tmux` at `path` running `body` in sh. cockpit-tui runs tmux with `-u` after the
 /// COCKPIT_TMUX words (`data::split_tmux_argv`); the stub drops it first, so `$1` is the tmux
 /// command each stub reads.
 #[allow(dead_code)]
 pub fn stub_tmux(path: &Path, body: &str) {
     write_exec(path, &format!("#!/bin/sh\n[ \"$1\" = -u ] && shift\n{body}"));
-}
-
-/// A copy of `from` as an executable at `to`, replacing whatever was there: a `cp`
-/// child writes it beside `to`, and it is renamed in, so this process never opens
-/// the file that runs for writing (#541, #1339).
-#[allow(dead_code)]
-pub fn copy_exec(from: &Path, to: &Path) {
-    let new = beside(to, ".new");
-    let st = std::process::Command::new("cp").arg(from).arg(&new).status().unwrap();
-    assert!(st.success(), "cp {} {}: {st}", from.display(), new.display());
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A new file under the old name: a fake still running keeps the one it had.
-    std::fs::rename(&new, to).unwrap();
 }
 
 /// This thread's count of bytes written, wchar in /proc/thread-self/io: a row reads
