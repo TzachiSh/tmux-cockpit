@@ -278,22 +278,29 @@ tui_stale() {
 # PANE_ROWS: one row per pane, its fields joined by \x1f. A board tui_state refuses runs no verb,
 # and REPLY is tui_refusal's line. A failed call gives tui_failed's line in REPLY: stale_fix's for a
 # board older than the plugin, one with no panes, else the verb's own words, such as an empty agent
-# list or a listing tmux cut at each read. Either way it returns 1 and the caller says REPLY. The
-# verb prints nothing on stderr when it exits 0, so 2>&1 keeps the rows apart from its words. Call
-# it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on its
-# client.
+# list or a listing tmux cut at each read, from the verb's stderr. Either way it returns 1 and the
+# caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads),
+# removed before it returns, so no line on it becomes a row. Call it plainly: inside $( ) both
+# variables are lost with the subshell. tmux-jump says REPLY on its client.
 tui_panes() {
-    local out rc
+    local out rc err
     if ! tui_state; then
         tui_refusal "$TUI_RC" "$TUI_VER"
         return 1
     fi
-    out=$("$COCKPIT_TUI_BIN" panes "$1" 2>&1)
-    rc=$?
-    if [ "$rc" != 0 ]; then
-        tui_failed "$rc" "panes $1" "$out"
+    if ! own_tmpfile err; then
+        # shellcheck disable=SC2154  # set by own_tmpfile, which the caller loads
+        REPLY="no temp file for cockpit-tui panes' errors (own_tmpfile: $own_tmpfile_why)"
         return 1
     fi
+    out=$("$COCKPIT_TUI_BIN" panes "$1" 2>"$err")
+    rc=$?
+    if [ "$rc" != 0 ]; then
+        tui_failed "$rc" "panes $1" "$(<"$err")"
+        rm -f -- "$err"
+        return 1
+    fi
+    rm -f -- "$err"
     # shellcheck disable=SC2034  # read by tmux-jump
     PANE_ROWS=$out
 }

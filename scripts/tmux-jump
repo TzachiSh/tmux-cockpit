@@ -12,6 +12,8 @@ case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 . "$d/lib/fmt.sh" || exit 1   # dmsg (#1096)
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal (#2521)
+# shellcheck source=lib/tmpdir.sh
+. "$d/lib/tmpdir.sh" || exit 1  # own_tmpfile, for tui_panes
 # shellcheck source=lib/tui.sh
 . "$d/lib/tui.sh" || exit 1   # tui_panes (#2718)
 

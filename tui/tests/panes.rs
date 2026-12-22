@@ -128,6 +128,19 @@ fn an_unread_agent_list_refuses_the_agent_fields() {
     );
 }
 
+/// #2718: a pane whose command is version-shaped, as a live claude renames itself, runs an agent
+/// though the glob does not name it: agent 1, and its state and review read. Before, tmux-jump
+/// read the state only where the glob named the command, so such a claude waiting on you was
+/// never jumped to.
+#[test]
+fn a_version_shaped_command_runs_an_agent_without_the_glob() {
+    let rows = row(["%3", "", "0", "needs-input", "sent", "2.1.3"]) + "\n";
+    assert_eq!(
+        run("version", &["id,agent,state,review"], &rows, 0, Some("|claude|")),
+        (Some(0), "%3\u{1f}1\u{1f}needs-input\u{1f}sent\n".to_string(), String::new())
+    );
+}
+
 /// #2718: no names, a name the verb does not know, one asked twice, or two arguments is usage.
 #[test]
 fn a_name_unknown_repeated_or_missing_is_usage() {
