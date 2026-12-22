@@ -136,9 +136,11 @@ jobs:
         with:
           persist-credentials: false
       # npm drops an optional package whose download or sha512 check fails and still
-      # exits 0, and the main package's postinstall then leaves a stub (#1914). So
-      # install scripts stay off, and the job runs the binary from the platform
-      # package itself, the one npm checked. A missing package fails the step.
+      # exits 0. The main package's postinstall runs before npm removes it, and puts
+      # that unchecked binary in place, so a run with scripts on goes green on a
+      # tarball the lockfile rejects (#1914). So install scripts stay off, and the job
+      # runs the binary from the platform package itself, the one npm checked. A
+      # missing package fails the step.
       # cc-clean runs it with an empty HOME and config folder and nothing else from
       # the runner's environment, so no token or CLAUDE* variable reaches it.
       - name: Install Claude Code
@@ -170,7 +172,7 @@ jobs:
       - name: claude plugin validate
         run: '"$CC_CLEAN" plugin validate "$MOD"'
       # plugin test exits 1 when a test fails, when a test file declares no test,
-      # and when the mod has no test file. Its kit has no test.skip or test.todo
-      # (2.1.354), so no test can skip.
+      # and when the mod has no test file. The pinned version's kit has no test.skip
+      # or test.todo, so no test can skip.
       - name: claude plugin test
         run: '"$CC_CLEAN" plugin test "$MOD"'
