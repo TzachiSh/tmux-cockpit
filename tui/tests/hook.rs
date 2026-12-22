@@ -856,8 +856,9 @@ fn accounts_dirs_refuses_a_folder_a_line_cannot_carry() {
     let f = fixture("acct-dirs-nl");
     let env = acct_rig(&f, "");
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
+    // its projects folder makes the link's folder an account (#2714)
     let nl = f.0.join("a\nb");
-    std::fs::create_dir_all(&nl).unwrap();
+    std::fs::create_dir_all(nl.join("projects")).unwrap();
     std::os::unix::fs::symlink(&nl, f.0.join(".claude-x")).unwrap();
     let (code, out, err) = accounts_out(&["dirs"], &env);
     // the reason names the folder as store::shown gives it, which drops the newline
