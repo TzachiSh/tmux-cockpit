@@ -175,12 +175,17 @@ if [ "$check" -eq 1 ]; then
 
     # Required (#199): the board and the panel run on it. One at the floor answers the scripts'
     # hook ABI too, which the load asks as well (#1944). A refusal is tui_refusal's words, version
-    # included, with its fix, TUI_HOW, in its own column (#2102, #2154).
+    # included, with its fix, TUI_HOW, in its own column (#2102, #2154). A hook --abi with no
+    # answer within TUI_BOUND is tui_silent's, not TUI_ABI_MSG (#2666).
     v=$(tui_check); tui_rc=$?
     case $tui_rc in
-        0) if hook_abi_ok; then row ok cockpit-tui "$v"
-           else row fail cockpit-tui "$v" "$TUI_ABI_MSG"
-           fi ;;
+        0) hook_abi_ok
+           case $? in
+               0) row ok cockpit-tui "$v" ;;
+               3) tui_silent "hook --abi"; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
+               4) tui_refusal 4; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
+               *) row fail cockpit-tui "$v" "$TUI_ABI_MSG" ;;
+           esac ;;
         *) tui_refusal "$tui_rc" "$v"; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
     esac
 
@@ -533,7 +538,8 @@ set*\ @catppuccin_window_current_text\ *)
     # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
     # save leaves on the server. A failed save warns. A skipped one is ok, with its line: an
     # automatic save skips during a restore and before the restore is decided. On a server whose
-    # `layout pinned` was refused as it started, that lasts past the first client, until a
+    # `layout pinned` was refused as it started, or gave no answer within TUI_LOCK_BOUND (#2666),
+    # that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
     # board missing or older than TUI_MIN runs no verb: the row skips (#1899). One on another
     # hook ABI still answers `layout last`. The timed saves run in the default poller: with

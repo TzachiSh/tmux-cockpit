@@ -8370,6 +8370,21 @@ is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fai
 dc_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
 is "and its fix is lib/tui.sh's TUI_ABI_MSG, as the load's hint is (#1949)" "1" \
    "$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# One at TUI_MIN that gives no answer to hook --abi (#2666): the doctor asks it within
+# TUI_BOUND, ends, and the row says it did not answer, with TUI_FIX, not TUI_ABI_MSG.
+printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n    hook) [ -n "$3" ] || exec sleep 15 ;;\n    *) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;;\nesac\n' \
+    "${dc_va% *}" > "$DC/abihang"
+chmod +x "$DC/abihang"
+dc_t0=$(date +%s%N)
+dcout=$(COCKPIT_TUI_BIN="$DC/abihang" dc "$DCP")
+dc_ms=$(( ($(date +%s%N) - dc_t0) / 1000000 ))
+dc_fast=fast; [ "$dc_ms" -lt 8000 ] || dc_fast="$dc_ms ms"
+dc_ah="cockpit-tui at $DC/abihang did not answer hook --abi within 2 s"
+is "install.sh --check: a hook --abi that does not answer: the row ends and names the silence, not the ABI" \
+   "1|1|0|fast" "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" |
+      grep -E '\] cockpit-tui +' | grep -cF -- "$dc_ah $dc_fix")|$(printf '%s\n' "$dcout" |
+      grep -cF -e "$dc_am")|$dc_fast"
+unset dc_ah dc_t0 dc_ms dc_fast
 # A board at TUI_MIN on hook ABI 5, as 0.8.4 to 0.8.5-rc.2 are, is from before a sub verb's fault
 # left a trace line (#2119).
 dc_abi 5
@@ -9775,6 +9790,22 @@ is "a load with a 9.9.9 binary that has no hook shows the hook ABI hint" "tmux-c
 hk_load "$HKD/other"
 is "a load with a binary on another hook ABI shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
+# A binary that gives no answer to hook --abi (#2666): the load asks it within TUI_BOUND, ends,
+# and says the binary did not answer, not that it is on another ABI, with the fix and the folder
+# it runs in, as the silent --version's line has them.
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) [ -n "$3" ] || exec sleep 15 ;; esac\n' \
+    > "$HKD/hang"
+chmod +x "$HKD/hang"
+hk_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+hk_dir=$(cd -P "$DIR" && pwd)
+hk_t0=$(date +%s%N)
+hk_load "$HKD/hang"
+hk_ms=$(( ($(date +%s%N) - hk_t0) / 1000000 ))
+hk_fast=fast; [ "$hk_ms" -lt 8000 ] || hk_fast="$hk_ms ms"
+is "a hook --abi that does not answer: the load ends and the hint names the silence, not the ABI" \
+   "tmux-cockpit: cockpit-tui at $HKD/hang did not answer hook --abi within 2 s: in $hk_dir, $hk_fix|fast" \
+   "$(hk_hint)|$hk_fast"
+unset hk_fix hk_dir hk_t0 hk_ms hk_fast
 hk_load "$HKD/abi"
 loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
     is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
@@ -9938,6 +9969,7 @@ PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PR
       save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
       refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it\n' >&2; exit 1 ;;
       answer) cat "${0%/*}/answer" ;;
+      hang) exec sleep 15 ;;
     esac ;;
 esac
 exit 0
@@ -10010,6 +10042,50 @@ printf save > "$PRED/mode"
 "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 is "a load after the refusal is fixed offers the save, the restore still undecided" \
    "$pre_want|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+# A layout pinned that gives no answer, as on a stuck drive under the state folder (#2666). The
+# load asks it within TUI_LOCK_BOUND, ends, and says the saves folder did not answer. The board
+# answered --version and hook --abi in the same load, so the line names the saves folder, not the
+# board, and the two ways out, in at most 120 columns. The restore stays undecided, as for a
+# refused one, so an automatic save of the still-empty server writes nothing and records why. The
+# save is the real binary's, on the block's own state folder.
+pre_t0=$(date +%s%N)
+pre_load hang
+pre_ms=$(( ($(date +%s%N) - pre_t0) / 1000000 ))
+pre_fast=fast; [ "$pre_ms" -lt 8000 ] || pre_fast="$pre_ms ms"
+is "a layout pinned that does not answer within its bound: the load ends and the hint says so" \
+   "tmux-cockpit: no answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips it|1|fast" \
+   "$(pre_hint)|$(pre_hook)|$pre_fast"
+if [ ! -x "$DIR/bin/cockpit-tui" ]; then
+    skip_ "and the restore stays undecided, so an automatic save writes nothing (no bin/cockpit-tui; run make tui)"
+else
+    "$TMUX_REAL" -L "$PREL" run-shell \
+        "XDG_STATE_HOME=$(tq "$PRED/hs") $(tq "$DIR/bin/cockpit-tui") layout save --auto event" \
+        >/dev/null 2>&1
+    is "and the restore stays undecided, so an automatic save writes nothing" \
+       "|event	skipped: the restore is not decided yet|0" \
+       "$(pre_dec)|$("$TMUX_REAL" -L "$PREL" show -gqv @cockpit_layout_last | cut -f2-)|$(
+          find "$PRED/hs" -name '*.json' 2>/dev/null | grep -c .)"
+fi
+# A layout pinned that waits on the saves folder's lock, held by another layout command past the
+# load's bound (#2666). The read's bound is past the lock's own 2 s wait, so the binary answers
+# first: the hint is its held line, not the silence, and the restore stays undecided.
+if [ ! -x "$DIR/bin/cockpit-tui" ] || ! command -v flock >/dev/null 2>&1; then
+    skip_ "a layout pinned on a held saves folder answers before its bound: the hint is the held line, the restore undecided (no bin/cockpit-tui or no flock)"
+else
+    exit_saves "$PRED/lk"
+    flock -x "$PRED/lk/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 6' sh "$PRED/lk-held" &
+    pre_lf=$!
+    until_out '?*' ls "$PRED/lk-held"
+    XDG_STATE_HOME="$PRED/lk" COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
+    "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+    is "a layout pinned on a held saves folder answers before its bound: the hint is the held line, the restore undecided" \
+       "tmux-cockpit: cockpit-tui: layout: another layout command held <dir> for 2 s|1|" \
+       "$(pre_hint | sed 's/held .* for 2 s$/held <dir> for 2 s/')|$(pre_hook)|$(pre_dec)"
+    wait "$pre_lf" 2>/dev/null
+    unset pre_lf
+fi
+unset pre_t0 pre_ms pre_fast
 # An answer with exit 0 that is not layout list's line, one line of four tab-separated fields
 # with none empty, is refused as a refused layout pinned is, by a line that names it, its
 # control characters as spaces (#1827). Each answer, then the words the line shows it by.
