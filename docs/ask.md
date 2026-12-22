@@ -14,18 +14,20 @@ amends this page in its own PR and says so in the PR body.
      hook (the pane-state plugin, #2112). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
-4. On the board, `a` on that ▲ row opens the ask popup (D1). The popup reads the ask from the
-   transcript when it opens (R5). It offers submit only while the hook still waits on that ask.
-   Otherwise it shows the ask read-only and says to answer in the pane: a box without the hook, a
-   hook that timed out, or a board started after the ask.
+4. On the board, `a` on that ▲ row opens the ask popup (D1), on the ask the board's transcript
+   fold carries for that pane (R5). Until #1507 it is read-only: its footer says
+   `read-only · answer in the pane · ↵ jump`, and `↵` jumps to the pane. It offers submit
+   only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
+   to answer in the pane: a box without the hook, a hook that timed out, or a board started
+   after the ask.
 5. The user answers in one of two places:
    - **The popup.** The answer goes to the hook through the store (see
      [contributing/ask.md](contributing/ask.md#the-answer-channel)).
      The hook prints its decision, the dialog closes, and `PostToolUse` clears ▲ through
      the keyed guard of its running (`panestate::ask_test`), as after a pane answer.
    - **The pane.** Claude Code applies the answer at once, and the transcript gets the ask's
-     `tool_result`. The popup closes with "answered in the pane", and the hook exits with no
-     output (see
+     `tool_result`. The popup closes with "the question is no longer open", and the hook
+     exits with no output (see
      [contributing/ask.md](contributing/ask.md#a-pane-answer-while-the-hook-waits)).
 
 A subagent's ask has no popup. The board's transcript reader skips subagent rows
@@ -191,19 +193,20 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
 "Modules"), so no module is added:
 
 - `chrome::Row { label: String, note: String, mark: String }`, one option as drawn. The mark
-  goes before the label, and a wrapped label pads under it, so it is one glyph. The panel
+  goes before the label, and a wrapped label pads under it. The panel
   passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11), or a blank.
 - `chrome::question(th: &Theme, text: &str, place: (usize, usize), rows: &[Row], sel: usize,
   w: usize, inset: usize) -> (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines
   ("question k of N" when N is more than 1, the text, a blank line) and each option's lines,
-  drawn by `chrome::tile`. The text wraps at `w` and each option at `w - inset`, the room
-  inside the caller's box around it. Each option comes back on its own, since a box changes
-  its line count.
+  drawn by `chrome::tile` with each note wrapped in full under its label. The text wraps at
+  `w` and each option at `w - inset`, the room inside the caller's box around it. Each option
+  comes back on its own, since a box changes its line count.
 
 The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the columns its
 tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
-`golden_tablet_question` pins the tablet question. #1506 adds what the popup needs with its
-first caller: the picked options of a multiSelect question, and where the text tags go.
+`golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
+pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. Where
+the text tags go comes with #1506's second PR, after #1505.
 
 ## Defaults
 

@@ -147,8 +147,8 @@ pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-/// One option as [`question`] draws it: the label, the gloss after it, and the
-/// mark before it (the panel's ★, or a blank).
+/// One option as [`question`] draws it: the label, the note wrapped in full
+/// under it, and the mark before it (the panel's ★, or a blank).
 pub struct Row {
     pub label: String,
     pub note: String,
@@ -186,6 +186,8 @@ pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str
 /// A question as the panel and the ask popup draw it: "question k of N" when
 /// `place` holds more than one, the text, a blank line, then each option's
 /// tile, `inset` columns narrower than `w` for the caller's box around it.
+/// An option's note is wrapped whole under its label, at the label's column,
+/// at every width: a cut description cannot tell two options apart (#1506).
 /// Returns the head's lines and each option's, so the caller lays them out.
 pub fn question(
     th: &Theme,
@@ -207,7 +209,16 @@ pub fn question(
     let options = rows
         .iter()
         .enumerate()
-        .map(|(i, r)| tile(th, i == sel, i + 1, &format!("{} ", r.mark), &r.label, &r.note, tw))
+        .map(|(i, r)| {
+            let mark = format!("{} ", r.mark);
+            let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
+            if !r.note.is_empty() {
+                let cur = if i == sel { th.g.active } else { " " };
+                let pad = " ".repeat(format!("{cur}{} {mark}", i + 1).width());
+                out.extend(many(&r.note, tw, &pad, Style::new().fg(th.meta)));
+            }
+            out
+        })
         .collect();
     (head, options)
 }

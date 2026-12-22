@@ -24848,6 +24848,83 @@ is "and nothing was written" "" "$(cat "$KG/act" 2>/dev/null)$(cat "$KG/act.expe
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
 
+echo "== the ask popup (#1506): a opens it on a waiting ask, jumps elsewhere, closes when answered, ↵ jumps =="
+# The real binary on a private server with two ▲ agents. AUQ's transcript, under the board's
+# CLAUDE_CONFIG_DIR, holds an open main-thread AskUserQuestion in Claude Code's rows; AUP has no
+# transcript, as a tool's permission prompt leaves it. Each board writes its action to its own
+# COCKPIT_ACTION file, as the wrapper sets it. A row's question shows on its line once the fetch
+# has read the ask, so a waits for that line before it is sent.
+if need_tmux "the ask popup"; then :; else
+AU="cockpit-au-$$"; SOCKS="$SOCKS $AU"; AUD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$AUD/state" "$AUD/cfg/projects/-p" "$AUD/q" "$AUD/p"
+AUT="$AUD/cfg/projects/-p/s.jsonl"
+au_ask() {                    # <tool_use id> <question>: an assistant row that asks it
+    local u='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s",'
+    u+='"name":"AskUserQuestion","input":{"questions":[{"question":"%s","header":"Merge",'
+    u+='"multiSelect":false,"options":[{"label":"Yes","description":"squash"},'
+    u+='{"label":"No","description":"wait"}]}]}}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1" "$2"
+}
+au_result() {                 # <tool_use id>: the user row that answers it in the pane
+    local u='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s",'
+    u+='"content":"Yes"}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1"
+}
+au_ask toolu_1 'Merge the au branch?' > "$AUT"
+"$TMUX_REAL" -L "$AU" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$AUD" \
+    'exec sleep 3600' >/dev/null 2>&1
+AUQ=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+AUP=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+"$TMUX_REAL" -L "$AU" set -p -t "$AUQ" @panestate needs-input \; \
+    set -p -t "$AUQ" @cockpit_transcript "$AUT" \; \
+    set -p -t "$AUP" @panestate needs-input \; \
+    set -p -t "$AUP" @panestate_msg 'Bash: git push' >/dev/null 2>&1
+au_open() {                   # <pane> <action-dir> -> AUW, a board on that pane
+    AUW=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+        "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$AUD/state") CLAUDE_CONFIG_DIR=$(tq "$AUD/cfg") \
+COCKPIT_ACTION=$(tq "$2/act") $(tq "$COCKPIT_TUI_BIN") board --select $1")
+    until_cap "$AU" "$AUW" '*board · 2 agents*'
+}
+au_cap() { "$TMUX_REAL" -L "$AU" capture-pane -p -J -t "$AUW" 2>/dev/null; }
+au_foot='read-only · answer in the pane · ↵ jump'
+au_row="#1506: a on a ▲ agent with an open ask opens the popup on its question"
+au_open "$AUQ" "$AUD/q"
+until_cap "$AU" "$AUW" '*Merge the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+if until_cap "$AU" "$AUW" "*$au_foot*" && [ -z "$(cat "$AUD/q/act" 2>/dev/null)" ]; then
+    case "$(au_cap)" in *'( ) Yes'*'( ) No'*) ok "$au_row" ;;
+        *) bad "$au_row" "the question's options, nothing picked" "$(au_cap)" ;; esac
+else bad "$au_row" "$au_foot, no action" "$(au_cap)|$(cat "$AUD/q/act" 2>/dev/null)"
+fi
+au_row="#1506: the ask answered in the pane closes the popup with a note on the next snapshot"
+au_result toolu_1 >> "$AUT"
+if until_cap "$AU" "$AUW" '*the question is no longer open*'; then
+    case "$(au_cap)" in *read-only*) bad "$au_row" "no popup" "$(au_cap)" ;;
+        *) ok "$au_row" ;; esac
+else bad "$au_row" "the question is no longer open" "$(au_cap)"
+fi
+au_row="#1506: ↵ in the popup jumps to its pane"
+au_ask toolu_2 'Ship the au branch?' >> "$AUT"
+until_cap "$AU" "$AUW" '*Ship the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_cap "$AU" "$AUW" "*$au_foot*" || bad "$au_row" "the popup on the newer ask" "$(au_cap)"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" Enter
+until_file "$AUD/q/act" 'jump*'
+is "$au_row" "jump $AUQ" "$(cat "$AUD/q/act" 2>/dev/null)"
+au_open "$AUP" "$AUD/p"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_file "$AUD/p/act" 'jump*'
+is "#1506: a on a ▲ agent with no open ask, a permission prompt, still jumps" "jump $AUP" \
+   "$(cat "$AUD/p/act" 2>/dev/null)"
+"$TMUX_REAL" -L "$AU" kill-server >/dev/null 2>&1
+unset -f au_ask au_result au_open au_cap
+unset au_foot au_row
+fi
+
 echo "== cockpit-board: folds survive a reopen (board.state fold lines) =="
 # Step 3 of the board design: the list folds by tmux session, and the folds
 # persist in board.state, so the next board opens folded the same way.
