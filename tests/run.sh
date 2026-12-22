@@ -53,6 +53,9 @@ is()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
 # A feed that cannot hand over its payload removes FEED_OK, a marker the prelude makes, and says
 # why on stderr. A caller may send that stderr away, so feed_left fails the run at its end when
 # the marker is gone: a lost message cannot pass for green, and no child holds anything open.
+# A payload file this shell just wrote that then cannot be opened for reading makes bash say so
+# and skip the group, with the status the command's own failure would have; the two cannot be
+# told apart by status, so that one case is left to bash's line.
 FEED_OK=$STATE/feed-ok
 : > "$FEED_OK"
 feed() {                      # <payload> <cmd> [args...]: <cmd> with <payload> on stdin, its status
@@ -1409,6 +1412,12 @@ is "feed (#1861): and removes the marker, its stderr sent away" gone \
    "$([ -e "$FY/ok" ] && echo kept || echo gone)"
 ( FEED_OK="$FY/ok2"; : > "$FY/ok2"; TMPDIR="$FY/t" feed x true 2>/dev/null )
 is "feed (#1861): a good call keeps the marker" kept "$([ -e "$FY/ok2" ] && echo kept || echo gone)"
+# A write that fails (no room: a file-size limit of 0, SIGXFSZ ignored) removes the marker and
+# runs nothing. The status comes back through $( ), a pipe the limit does not reach.
+fy_w=$( FEED_OK="$FY/ok3"; : > "$FY/ok3"; ulimit -f 0; trap '' XFSZ
+    TMPDIR="$FY/t" feed x touch "$FY/ran3" 2>/dev/null; echo "$?" )
+is "feed (#1861): a payload it cannot write fails, runs nothing and removes the marker" "1|no|gone" \
+   "$fy_w|$([ -e "$FY/ran3" ] && echo ran || echo no)|$([ -e "$FY/ok3" ] && echo kept || echo gone)"
 # shellcheck disable=SC2034 # feed_left's bad counts in the subshell's fail
 is "feed (#1861): feed_left fails the run when the marker is gone" 1 \
    "$( FEED_OK="$FY/none"; fail=0; feed_left > /dev/null; echo "$fail" )"
@@ -1416,7 +1425,7 @@ is "feed (#1861): the run's end calls feed_left, as do par.sh's shards and only.
    "1|1|1" "$(command grep -c '^feed_left$' "$DIR/tests/run.sh")|$(
        command grep -cF 'print "feed_left"' "$DIR/tests/par.sh")|$(
        command grep -cF 'print "feed_left"' "$DIR/tests/only.sh")"
-rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s fy_e
+rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s fy_e fy_w
 
 echo "== run-lint (#1861): a payload piped into a program under test is refused =="
 # Each made-up run.sh holds one line: the old pipe, a feed call, and a kept pipe with a reason
@@ -20882,7 +20891,7 @@ pq_body='mkfifo "$PQ_H/pf"; exec 9<>"$PQ_H/pf"; trap -p HUP INT TERM > "$PQ_H/tr
 pq_body="${pq_body}: > \"\$PQ_H/started\"; read -r -t 20 -u 9 _"
 pq_mk() {                     # <checkout> <its one block's body>
     mkdir -p "$PQ/$1/tests"
-    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\n'
+    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\nfeed_left() { :; }\n'
       awk '/^ok\(\) /, /^is\(\) / { print } /^skip_\(\) / { print }' "$DIR/tests/run.sh"
       printf 'echo %s== pq1 ==%s\n%s\n' "$Q" "$Q" "$2"
     } > "$PQ/$1/tests/run.sh"
@@ -21124,7 +21133,7 @@ oc_in='[ -p "$OC_H/pf" ] || mkfifo "$OC_H/pf"; exec 9<>"$OC_H/pf"; : > "$OC_H/in
 oc_in="${oc_in}read -r -t 20 -u 9 _; "
 oc_body='mkfifo "$OC_H/pf"; exec 9<>"$OC_H/pf"; trap -p HUP INT TERM > "$OC_H/traps"; '
 oc_body="${oc_body}: > \"\$OC_H/started\"; read -r -t 20 -u 9 _"
-printf '%s\n' 'pass=0; fail=0; skipped=0' 'flop_left() { :; }' 'echo "== oc1 =="' : \
+printf '%s\n' 'pass=0; fail=0; skipped=0' 'flop_left() { :; }' 'feed_left() { :; }' 'echo "== oc1 =="' : \
     > "$OC/c/fx.sh"
 printf '%s\n' 'echo "== syntax =="' '# tests: scripts/tool' 'echo "== tool =="' \
     > "$OC/c/tests/run.sh"
@@ -44619,7 +44628,7 @@ PK=$(mktmpd); Q='"'; mkdir -p "$PK/t" "$PK/p/a=b c"
 pk_mk() {                     # <checkout>
     mkdir -p "$PK/$1/tests"
     cp "$DIR/tests/par.sh" "$PK/$1/tests/par.sh"
-    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\n'
+    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\nfeed_left() { :; }\n'
       awk '/^ok\(\) /, /^is\(\) / { print } /^skip_\(\) / { print }' "$DIR/tests/run.sh"
       awk -v q="$Q" 'NR == 1 || /^--$/ { n++; printf "\necho %s== pk%d ==%s\n", q, n, q }
                      !/^--$/'
