@@ -14228,7 +14228,7 @@ mkdir -m 700 "$GND/st" "$GND/st/tmux-cockpit" "$GND/st/tmux-cockpit/wake" "$GND/
 # shellcheck disable=SC2016 # the shim's own words, read when it runs
 u_shim "$GND/l/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) echo x >> '"$(tq "$GND/lp")"' ;; esac'
 gn_hook() {                   # <verb> <event> <payload rest> [env...]: a hook in e, "rc=N"
-    printf '{"session_id":"%s","hook_event_name":"%s"%s}\n' "$GNU" "$2" "$3" |
+    feed "$(printf '{"session_id":"%s","hook_event_name":"%s"%s}' "$GNU" "$2" "$3")" \
         env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_PID TMUX="$SOCKDIR/$GN,0,0" TMUX_PANE="$GNE" \
             XDG_STATE_HOME="$GND/st" COCKPIT_PROC_DIR="$GND/proc" PATH="$GND/l:$PATH" "${@:4}" \
             "$COCKPIT_TUI_BIN" hook --abi "$GNABI" "$1" >/dev/null 2>&1
