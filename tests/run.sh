@@ -15790,8 +15790,8 @@ is "under the scrub a pane its hooks marked unseen keeps no reading (#1603)" "41
 # context figure yet, as early in a session, still writes it, and draws no status line.
 cxt() { "$TMUX_REAL" -L "$CX" show-option -pqv -t "$CXP" @cockpit_title; }
 "$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @cockpit_title 'set by hand'
-sed '1s/^{$/{"session_name":"Fix the parser",/' "$DIR/tests/fixtures/statusline.json" |
-    TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
+feed "$(sed '1s/^{$/{"session_name":"Fix the parser",/' "$DIR/tests/fixtures/statusline.json")"$'\n' \
+    env TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
 is "#2091: the payload's session_name becomes the pane's @cockpit_title" "Fix the parser" "$(cxt)"
 "$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @cockpit_title 'set by hand'
 cx_fix
