@@ -270,7 +270,7 @@ fn pane_fate(
             },
         },
     };
-    if let Some(why) = folder_reason(&folder) {
+    if let Some(why) = folder_reason(&folder, p.home) {
         return fail(why);
     }
     match (&running, &p.run) {
@@ -307,11 +307,18 @@ fn pane_fate(
 }
 
 /// Why a pane fails in `folder`, one tmux could not enter ([`folder_fault`], #1796), or `None`
-/// when it could: the plan's reason, and that of a pane that closed before it ran.
-fn folder_reason(folder: &str) -> Option<String> {
-    Some(match folder_fault(folder)? {
+/// when it could: the plan's reason, and that of a pane that closed before it ran. When `home`,
+/// `folder` is your home folder, taken as none was saved for the pane (#2689), and the reason
+/// says so: only this failure is one of that folder.
+fn folder_reason(folder: &str, home: bool) -> Option<String> {
+    let why = match folder_fault(folder)? {
         FolderFault::Gone => format!("folder gone: {folder}"),
         FolderFault::NoEntry => format!("folder can't be entered: {folder}"),
+    };
+    Some(if home {
+        format!("{why}, your home folder: none was saved")
+    } else {
+        why
     })
 }
 
@@ -814,7 +821,7 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
             Ok(Some(false)) => {}
             Ok(None) => {
                 let ended = || format!("{what} ended before it started: its pane closed");
-                win.panes[k].fate = PaneFate::Fail(folder_reason(&folder).unwrap_or_else(ended));
+                win.panes[k].fate = PaneFate::Fail(folder_reason(&folder, win.panes[k].home).unwrap_or_else(ended));
                 return false;
             }
             Err(said) => {
@@ -1055,9 +1062,8 @@ fn lines(p: &Plan, done: bool) -> String {
                 Run::Claude { dir_read: true, .. } => ", folder from its transcript",
                 _ => "",
             };
-            // #2689: a pane that starts in your home folder, none being saved for it, or failed there
+            // #2689: a pane that starts in your home folder, none being saved for it
             let home = if pane.home { ", in your home folder: none was saved" } else { "" };
-            let home_failed = if pane.home { ", your home folder: none was saved" } else { "" };
             let line = match &pane.fate {
                 PaneFate::Restore { role_held_by, folder } => {
                     (restore, made, homes) = (restore + 1, made + 1, homes + usize::from(pane.home));
@@ -1082,12 +1088,7 @@ fn lines(p: &Plan, done: bool) -> String {
                 }
                 PaneFate::Fail(why) => {
                     fail += 1;
-                    format!(
-                        "{}: {}{home_failed} ({}){read}",
-                        word("fail", "failed"),
-                        escaped(why),
-                        what(&pane.run)
-                    )
+                    format!("{}: {} ({}){read}", word("fail", "failed"), escaped(why), what(&pane.run))
                 }
                 PaneFate::There { missing } => {
                     there += 1;
@@ -3731,11 +3732,36 @@ mod tests {
         let mut p = plan(&w, "latest").unwrap();
         let pane = &mut p.windows[0].panes[0];
         let fate = pane_fate(&w, pane, Some(gone.as_str()), &w.managed(), &[], &mut Vec::new(), "s:0.0".into());
-        assert_eq!(fate, Ok(PaneFate::Fail(format!("folder gone: {gone}"))));
+        assert_eq!(
+            fate,
+            Ok(PaneFate::Fail(format!("folder gone: {gone}, your home folder: none was saved")))
+        );
         pane.fate = fate.unwrap();
         assert_eq!(
             plan_lines(&p).lines().next(),
             Some(format!("s:0.0  fail: folder gone: {gone}, your home folder: none was saved (shell)").as_str())
+        );
+    }
+
+    /// #2689: a pane in your home folder that fails for another reason than that folder has no
+    /// home note: an ssh pane saved with no command, and a split tmux refuses.
+    #[test]
+    fn a_home_pane_failed_by_another_cause_has_no_home_note() {
+        let (_t, w, _r) = rig("homeother", &[]);
+        put(&w, one_window(vec![pane_json(0, None, "", json!({ "ssh": { "argv": [] } }))]));
+        let p = plan(&w, "latest").unwrap();
+        assert!(p.windows[0].panes[0].home, "{p:?}");
+        assert_eq!(plan_lines(&p).lines().next(), Some("s:0.0  fail: no ssh command saved (ssh)"));
+        w.fail_on.borrow_mut().push(("split-window".into(), "split-window refused".into()));
+        put(
+            &w,
+            one_window(vec![pane_json(0, None, "", Value::Null), pane_json(1, None, "", Value::Null)]),
+        );
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report.lines().nth(1),
+            Some("s:0.1  failed: tmux: split-window refused (shell)"),
+            "{report}"
         );
     }
 
