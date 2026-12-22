@@ -93,6 +93,10 @@ restored save's preview shows that report:
 restored 48 of 51 panes, 0 already there or running, 3 failed · prefix a l
 ```
 
+When the restore started panes in your home folder, the counts say how many, as in
+`restored 51 of 51 panes, 0 already there or running, 0 failed, 2 in your home folder`
+(#2689).
+
 `prefix a l` is the ≡ menu's `Layouts…` row, behind the key bound as the menu
 (`@cockpit_menu_key`). With no menu key bound, `off` or one tmux refused, the line ends at its
 counts.
@@ -618,9 +622,10 @@ on top.
   `Field::PathOdd` whether the folder holds a newline, a tab or `\037`. The board's field
   turns those into spaces, so such a folder is saved as `null`, never as the spaced copy. A
   folder tmux could not read, which it prints as nothing, as for a dead pane, is saved as
-  `null` too (#2689). Its `Field::AutoRename` is `#{automatic-rename}`, which tmux prints as
-  `1` or `0`. A row with anything else there is left out. `Field::ResumeDir` is
-  `@cockpit_resume_dir`, its newlines, tabs and `\037`s turned into spaces as in `Field::Cfg`.
+  `null` too (#2689), and a restore starts such a pane in your home folder. Its
+  `Field::AutoRename` is `#{automatic-rename}`, which tmux prints as `1` or `0`. A row with
+  anything else there is left out. `Field::ResumeDir` is `@cockpit_resume_dir`, its newlines,
+  tabs and `\037`s turned into spaces as in `Field::Cfg`.
   A read of the agent list (`@cockpit_agents_glob`) that fails refuses the save, and so does
   a list that is empty, as on a server where cockpit.tmux never ran (#2066): without it a
   claude with no `@panestate` would be saved as a shell. The empty list's refusal names the
@@ -743,6 +748,14 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   `claude --resume` finds it. Its pane's `cwd`, which follows a `cd`, is not read. A shell
   standing in for a conversation that runs already, and every other pane, starts in its `cwd`,
   where the pane was.
+- **A pane with no folder saved** (`cwd` null, or an empty folder) starts in your home folder,
+  the restore's `HOME`, when that is a full path (#2689). This holds for a shell, an ssh pane
+  and a shell standing in for a conversation that runs already. The restore always names the
+  folder to tmux, so tmux never picks one. The pane's line ends
+  `, in your home folder: none was saved`, as in
+  `shell in /h, in your home folder: none was saved`, and the counts line ends with how
+  many panes started there, as in `, 2 in your home folder`. A conversation to resume does not
+  read `cwd`, so it is not one of them.
 - **A conversation saved with no start folder** (`dir` null) takes the one its transcript
   names (#2406). The hooks record that folder only for a new session id or a
   `claude --resume` launch, so a session that ran before the plugin was updated is saved
@@ -780,8 +793,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   folder saved is checked for its account first, as below, then `no start folder for <id8>:
   no transcript under <config dir>/projects`, `...: its projects folder cannot be read: <why>`,
   `...: its transcript cannot be read: <why>` or `...: its transcript names no folder in its
-  first 8 MB` (#2406). Every pane: the folder it starts in, `no folder saved` (`null`, or an
-  empty folder, which names none, #2689), `folder gone: <dir>` (missing, or not a folder,
+  first 8 MB` (#2406). Every pane: the folder it starts in, `no folder was saved, and HOME is not
+  set to a full path` (no folder saved, `null` or an empty folder, and a `HOME` that is unset,
+  empty or not a full path, #2689), `folder gone: <dir>` (missing, or not a folder,
   after links are followed) and `folder can't be entered: <dir>` (no permission to enter it,
   or to reach it through its parents, #1796).
   Read permission is not needed. A conversation to resume: `account unknown` (the hooks
@@ -791,7 +805,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   `/etc/claude-code/`, #2606)
   and `no transcript of <id8> for <dir>` (`claude --resume` finds a session only under the
   folder it started in), then its flags, as "The flags of a conversation to resume" says. ssh:
-  `no ssh command saved`. Nothing else takes its place.
+  `no ssh command saved`. Nothing else takes its place, but your home folder for a pane with no
+  folder saved (#2689, above).
 - **What the folder check can't see** (#1796). The folder can still go away before tmux enters
   it. tmux then starts the pane in another folder and reports no error. In tmux 3.8, when the
   folder the tmux server was started in has been deleted, tmux ignores even a good folder, and
@@ -860,7 +875,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 
 `cockpit-tui layout restore <save>` makes that plan's windows and panes, then prints the same
 lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane restored`, and
-`restored 3 of 7 panes, 3 already there or running, 1 failed`.
+`restored 3 of 7 panes, 3 already there or running, 1 failed`, which ends
+`, 1 in your home folder` when one pane started in your home folder.
 
 - **Its steps, per window it adds.** `new-session -d -s <session>` for a session that is not
   live, sized to the saved layout (`<w>x<h>` of a classic one, `"w"`/`"h"` of a JSON one), and
@@ -949,10 +965,10 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
 - **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
   last step, up to 30 s per Claude it starts. A save, `layout list` or `layout plan` meanwhile
   waits 2 s for the folder, then refuses: `another layout command held <dir> for 2 s`.
-- **Exit codes.** 0 when no pane failed, nothing to do included; 3 when some panes failed and
-  some were restored; 4 when every pane to restore failed; 1 refused before any step, with one
-  line on stderr: `COCKPIT_READONLY is set: nothing restored`, or the plan's refusals; 2
-  usage.
+- **Exit codes.** 0 when no pane failed, nothing to do included (a pane started in your home
+  folder did not fail); 3 when some panes failed and some were restored; 4 when every pane to
+  restore failed; 1 refused before any step, with one line on stderr: `COCKPIT_READONLY is set:
+  nothing restored`, or the plan's refusals; 2 usage.
 
 ### The saves picker
 
