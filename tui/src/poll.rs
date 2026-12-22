@@ -9,7 +9,7 @@ mod tick;
 
 use crate::branch::{fesc, semi_esc};
 use crate::data::agents::all_digits;
-use crate::data::{global_option, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{LISTING_CUT, Reread, global_option, pane_listing, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
 use crate::out;
 use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
@@ -573,16 +573,25 @@ pub fn ensure() {
 /// A poller for each config dir a pane's hook recorded ([`ensure_one`]). Then the slot and the
 /// dir option of a key no pane holds are taken back once its poller is gone: a compare-and-set on
 /// the pid read, never a signal, as the number may name another process by now (AGENTS.md). A
-/// read tmux fails is said on stderr, and the pass stops there.
+/// read tmux fails is said on stderr, and the pass stops there. The dirs come off
+/// [`pane_listing`], which reads a list tmux's format time limit cut again (#2718): a row cut
+/// mid-dir read alone would start a poller for a dir no pane holds. A list cut at each read stops
+/// the pass too, so it starts nothing and takes nothing back, and a poller that runs goes on. The
+/// dir is raw: its one writer records no dir with a control character (`panestate::Own::from_env`).
 fn ensure_dirs() {
-    let listed = match tmux_said(&["list-panes", "-a", "-F", "#{@cockpit_cfg}"]) {
+    let listed = match pane_listing("#{@cockpit_cfg}", '\u{1f}') {
         Ok(l) => l,
         Err(e) => {
-            said(format_args!("cannot list the panes' config dirs: {e}"));
+            let why = match e {
+                Reread::Tmux(e) => e.to_string(),
+                Reread::Cut(_) => LISTING_CUT.to_string(),
+                Reread::Bad(why) => why,
+            };
+            said(format_args!("cannot list the panes' config dirs: {why}"));
             return;
         }
     };
-    let dirs: std::collections::BTreeSet<&str> = listed.split('\n').filter(|d| !d.is_empty()).collect();
+    let dirs: std::collections::BTreeSet<&str> = listed.iter().map(String::as_str).filter(|d| !d.is_empty()).collect();
     let keys: std::collections::BTreeSet<String> = dirs.iter().map(|d| key_of(d)).collect();
     for d in dirs {
         if let Err(e) = ensure_one(Some(d)) {
