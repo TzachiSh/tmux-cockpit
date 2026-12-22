@@ -156,12 +156,14 @@ for f in "$WORK"/list/*; do
         # run.sh prints its own totals and exits; the shard reports to the
         # merger instead, so drop them wherever the last block lands.
         /^flop_left$/ { next }             # the tail below calls it once
+        /^feed_left$/ { next }             # and this one
         /^printf .  %d passed/ { next }
         /^\[ "\$fail" -eq 0 \]/ { next }
         /^echo "== / { n++; keep = (index(want, "," n ",") > 0); kept += keep }
         keep { print }
         END { if (!kept) exit 3            # a shard with no block in it: its list was not read
               print "flop_left"
+              print "feed_left"
               print "printf %d,%d,%d\\\\n \"$pass\" \"$fail\" \"$skipped\" > \"$PAR_COUNT\""
               print "[ \"$fail\" -eq 0 ] || exit 1" }
     ' "$WORK/run.snap" > "$SH.$id" || {
