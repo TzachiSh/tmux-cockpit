@@ -1820,3 +1820,42 @@ fn a_pane_the_listing_marks_as_a_popup_is_not_saved() {
     let panes = saves.first().map_or(0, |s| first_window_panes(s));
     assert_eq!((code, saves.len(), panes), (Some(0), 1, 1), "{err}");
 }
+
+/// #2718: a pane whose command tmux prints with a newline in it, beside a good pane: the save holds
+/// both. A row split in two at the newline would read as cut at each read and refuse every save
+/// while the pane lives, so the listing turns a newline in the command into a space. tmux 3.6
+/// printed an argv0 holding one raw (`parse_window_name` in names.c). 3.8 and later clean it
+/// (`clean_name` in tmux.c), so a stand-in puts the newline into the second pane's field.
+#[test]
+fn a_save_holds_a_pane_whose_command_holds_a_newline_beside_a_good_one() {
+    let Some(r) = Rig::start("oddcmd") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let stub = r.dir.join("odd-tmux");
+    fake::write_exec(
+        &stub,
+        &format!(
+            "#!/bin/bash\n[ \"$1\" = -u ] && shift\n\
+             if [ \"$1\" = list-panes ]; then\n\
+             odd='#{{?#{{==:#{{pane_index}},1}},odd'$'\\n''name,#{{pane_current_command}}}}'\n\
+             set -- \"${{@//'#{{pane_current_command}}'/$odd}}\"\n\
+             fi\n\
+             exec tmux -L '{}' \"$@\"\n",
+            r.sock
+        ),
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "save"])
+        .env("COCKPIT_TMUX", &stub)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    let saves = r.saves();
+    let panes = saves.first().map_or(0, |s| first_window_panes(s));
+    assert_eq!((out.status.code(), saves.len(), panes), (Some(0), 1, 2), "{}", text(&out.stderr));
+}
