@@ -436,13 +436,19 @@ set*\ @catppuccin_window_current_text\ *)
     # (cockpit-tui accounts dirs, the one rule for which ~/.claude-<name> is an account), a
     # hooks/<name> row each, read as the hooks row reads its own, whose fix names the folder
     # quoted (shq). They are read with no main folder too: a box can hold accounts alone, and the
-    # hooks row's skip says nothing of them. A board tui_check refuses lists none. A board too old
-    # for accounts dirs, or a list with no answer within TUI_BOUND, warns in accounts_unread's
-    # words, the load hint's too. Any other list the board cannot give is a fail row in its words.
-    # claude_cfg is left at the last account's folder: nothing after this reads it.
+    # hooks row's skip says nothing of them. A board tui_check refuses lists none. One that meets
+    # TUI_MIN but has no accounts dirs answers with accounts' usage, which tui_stale reads as an
+    # older board's: the row warns with stale_fix's line, as the layout-save row does. One with no
+    # answer within TUI_BOUND warns with tui_silent's line, as that row does too. Any other list
+    # the board cannot give is a fail row in its words. claude_cfg is left at the last
+    # account's folder: nothing after this reads it.
     if ! command -v jq >/dev/null 2>&1 || ! tui_gate hooks/accounts; then :
     elif ! claude_accounts "$COCKPIT_TUI_BIN"; then
-        if accounts_unread; then
+        if tui_stale "$ca_rc" /dev/stdin <<< "$ca_out"; then
+            stale_fix
+            row warn hooks/accounts 'account folders not read' "$REPLY"
+        elif [ "$ca_rc" = 124 ]; then
+            tui_silent "accounts dirs"
             row warn hooks/accounts 'account folders not read' "$REPLY"
         else
             row fail hooks/accounts "${ca_said:-cockpit-tui accounts dirs exited $ca_rc}" \

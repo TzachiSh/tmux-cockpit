@@ -360,14 +360,14 @@ gives a `hooks/<name>` row for each, read the same way, with
 `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix, the folder quoted.
 With a board `--check` cannot use, one `hooks/accounts` row skips and says why.
 The list has `TUI_BOUND`, as the board's `--version` and `hook --abi` and the
-doctor's `layout every` have. The load and `--check` say the same in two cases.
-A board too old to list the accounts is a hint, or a `hooks/accounts` warn row,
-whose fix is `make tui`. A list with no answer within the bound says no answer
-came from the account folders, as a slow or stuck drive under them holds it,
-and that `install.sh --check` reads them once it answers. Any other list the
-board cannot give is the hint, or a `hooks/accounts` fail row, in the board's
-words. Add account runs `install.sh --hooks` for a folder it makes. For one you
-logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
+doctor's `layout every` have. A board too old to list the accounts is a hint,
+or a `hooks/accounts` warn row, whose fix is `make tui`. At load, a list with no
+answer within the bound is a hint that no answer came from the account folders,
+whose hooks were not checked, as a slow or stuck drive under them holds it, and
+in `--check` a `hooks/accounts` warn row that says so. Any other list the board
+cannot give is the hint, or a `hooks/accounts` fail row, in the board's words.
+Add account runs `install.sh --hooks` for a folder it makes. For one you logged
+in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
