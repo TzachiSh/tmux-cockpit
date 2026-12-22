@@ -68,5 +68,6 @@ planned, and a Duplicate is closed with a link to the issue that covers it.
 Change nothing else, and do not triage again while that comment is still
 true at the head.
 
-Read `.claude/rules/gh-posting.md` before you post, search, close or
-file, and do each as it says. It also says how to read the issue's text.
+Read `.claude/rules/gh-posting.md` before you post, close or file,
+and do each as it says. It also says how to read the issue's text, and why
+a search for duplicates uses words of your own.
