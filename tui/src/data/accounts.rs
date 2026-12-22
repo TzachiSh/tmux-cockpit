@@ -960,64 +960,141 @@ mod tests {
         assert_eq!(got.skipped, [(h.0.join(".claude"), "not a folder".to_string())]);
     }
 
-    /// #2714: a `.claude-<name>` folder no add made is an account once it shows use: a login in
-    /// its `.claude.json` or a `projects` folder. Or when `@cockpit_pool` names it. One another
-    /// tool made, with only its `settings.json`, is none, nor is one whose `.claude.json` holds no
-    /// login, as `claude auth status` leaves it. Each is skipped with why and the two ways in.
+    /// #2714: the two ways in that end the reason a folder never used is skipped.
+    const WAYS: &str = ": start claude there once, or name it in @cockpit_pool";
+    /// #2714: why a folder never used is skipped, `more` said before the two ways in.
+    fn never_used(more: &str) -> String {
+        format!("never used, no login in its .claude.json and no projects folder{more}{WAYS}")
+    }
+    /// The folder `.claude-<n>` under `h`, holding each of `files`, a name and its text.
+    fn folder_with(h: &Path, n: &str, files: &[(&str, &str)]) {
+        claude_dir(h, n);
+        for (f, text) in files {
+            std::fs::write(h.join(format!(".claude-{n}/{f}")), text).unwrap();
+        }
+    }
+    /// A pool that names no account.
+    fn empty_pool() -> Result<String, String> {
+        Ok(String::new())
+    }
+    fn is_listed(found: &super::Found, n: &str) -> bool {
+        found.accounts.iter().any(|(a, _)| a == n)
+    }
+    /// Why `find` skipped `.claude-<n>` under `h`, if it did.
+    fn why_skipped<'a>(found: &'a super::Found, h: &Path, n: &str) -> Option<&'a str> {
+        let entry = h.join(format!(".claude-{n}"));
+        found.skipped.iter().find(|(p, _)| *p == entry).map(|(_, w)| w.as_str())
+    }
+
+    /// #2714: a folder another tool made, holding only its `settings.json`, is no account.
     #[test]
-    fn a_folder_no_add_made_is_an_account_once_used_or_pooled() {
-        let h = home("use");
-        for n in ["mem", "st", "o", "p/projects", "q", "bad", "5", "0042"] {
+    fn a_foreign_folder_with_only_its_settings_is_no_account() {
+        let h = home("foreign");
+        folder_with(&h.0, "mem", &[("settings.json", "{}")]);
+        let found = find(&h.0, &empty_pool).unwrap();
+        assert!(!is_listed(&found, "mem"));
+        assert_eq!(why_skipped(&found, &h.0, "mem"), Some(never_used("").as_str()));
+    }
+
+    /// #2714: the same with a `.claude.json` that holds no login, as `claude auth status` leaves
+    /// it, is no account either.
+    #[test]
+    fn a_claude_json_with_no_login_is_no_account() {
+        let h = home("status");
+        folder_with(
+            &h.0,
+            "st",
+            &[("settings.json", "{}"), (".claude.json", r#"{"numStartups":0,"userID":"u"}"#)],
+        );
+        let found = find(&h.0, &empty_pool).unwrap();
+        assert!(!is_listed(&found, "st"));
+        assert_eq!(why_skipped(&found, &h.0, "st"), Some(never_used("").as_str()));
+    }
+
+    /// #2714: a folder named as Add account names one is an account whatever it holds: empty, or
+    /// with only its `settings.json`.
+    #[test]
+    fn a_folder_add_account_names_is_one_whatever_it_holds() {
+        let h = home("made");
+        claude_dir(&h.0, "5");
+        folder_with(&h.0, "7", &[("settings.json", "{}")]);
+        let found = find(&h.0, &empty_pool).unwrap();
+        assert!(is_listed(&found, "5") && is_listed(&found, "7"), "{:?}", found.skipped);
+    }
+
+    /// #2714: a folder never used is an account when `@cockpit_pool` names it.
+    #[test]
+    fn a_folder_the_pool_names_is_one() {
+        let h = home("pool");
+        claude_dir(&h.0, "q");
+        let found = find(&h.0, &|| Ok("main q".into())).unwrap();
+        assert!(is_listed(&found, "q"), "{:?}", found.skipped);
+    }
+
+    /// #2714: a login in a folder's `.claude.json` makes it an account.
+    #[test]
+    fn a_login_in_its_claude_json_makes_a_folder_one() {
+        let h = home("login");
+        folder_with(&h.0, "o", &[(".claude.json", r#"{"oauthAccount":{"emailAddress":"a@b.c"}}"#)]);
+        let found = find(&h.0, &empty_pool).unwrap();
+        assert!(is_listed(&found, "o"), "{:?}", found.skipped);
+    }
+
+    /// #2714: a `projects` folder, as a session on any login leaves, makes a folder an account.
+    #[test]
+    fn a_projects_folder_makes_a_folder_one() {
+        let h = home("projects");
+        claude_dir(&h.0, "p/projects");
+        let found = find(&h.0, &empty_pool).unwrap();
+        assert!(is_listed(&found, "p"), "{:?}", found.skipped);
+    }
+
+    /// #2714: a hand-named folder never used and not in the pool is out, `.claude-0042` too, whose
+    /// number Add account spells with no zero, and each says the two ways to let it in.
+    #[test]
+    fn a_hand_named_folder_never_used_and_not_pooled_says_both_ways_in() {
+        let h = home("hand");
+        for n in ["x", "0042"] {
             claude_dir(&h.0, n);
         }
-        let file = |d: &str, f: &str, text: &str| std::fs::write(h.0.join(format!(".claude-{d}/{f}")), text).unwrap();
-        file("mem", "settings.json", "{}");
-        file("st", "settings.json", "{}");
-        file("st", ".claude.json", r#"{"numStartups":0,"userID":"u"}"#);
-        file("o", ".claude.json", r#"{"oauthAccount":{"emailAddress":"a@b.c"}}"#);
-        file("bad", ".claude.json", "{not json");
-        let found = find(&h.0, &|| Ok("main q 2".into())).unwrap();
-        let got: Vec<&str> = found.accounts.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(got, ["main", "2", "5", "10", "b", "o", "p", "q"]);
-        let unused = "never used, no login in its .claude.json and no projects folder";
-        let ways = ": start claude there once, or name it in @cockpit_pool";
-        let bad = &found.skipped[1];
+        let found = find(&h.0, &|| Ok("main".into())).unwrap();
+        for n in ["x", "0042"] {
+            assert!(!is_listed(&found, n), "{n}");
+            assert_eq!(why_skipped(&found, &h.0, n), Some(never_used("").as_str()), "{n}");
+        }
+    }
+
+    /// #2714: a `.claude.json` that cannot be read is said in the reason.
+    #[test]
+    fn a_claude_json_that_cannot_be_read_is_said_in_the_reason() {
+        let h = home("badjson");
+        folder_with(&h.0, "bad", &[(".claude.json", "{not json")]);
+        let found = find(&h.0, &empty_pool).unwrap();
+        let why = why_skipped(&found, &h.0, "bad").unwrap_or_default();
         let cut = format!(
-            "{unused}, {}: it is not a JSON object (line 1, column ",
+            "never used, no login in its .claude.json and no projects folder, {}: it is not a JSON object (line 1, column ",
             h.0.join(".claude-bad/.claude.json").display()
         );
-        assert!(
-            bad.0 == h.0.join(".claude-bad") && bad.1.starts_with(&cut) && bad.1.ends_with(ways),
-            "{bad:?}"
-        );
-        let want: Vec<(PathBuf, String)> = [
-            (".claude-0042", format!("{unused}{ways}")),
-            (".claude-bad", bad.1.clone()),
-            (".claude-mem", format!("{unused}{ways}")),
-            (".claude-st", format!("{unused}{ways}")),
-        ]
-        .into_iter()
-        .map(|(f, w)| (h.0.join(f), w))
-        .collect();
-        assert_eq!(found.skipped, want);
-        // the pool read once for all the folders that need it, and a pool tmux cannot give is said
+        assert!(why.starts_with(&cut) && why.ends_with(WAYS), "{why}");
+    }
+
+    /// #2714: the pool is read once for all the folders that need it, and a pool tmux cannot give
+    /// is said in each one's reason.
+    #[test]
+    fn the_pool_is_read_once_and_a_pool_tmux_cannot_give_is_said() {
+        let h = home("shut");
+        folder_with(&h.0, "mem", &[("settings.json", "{}")]);
+        claude_dir(&h.0, "x");
         let reads = std::cell::Cell::new(0);
-        let shut = find(&h.0, &|| {
+        let found = find(&h.0, &|| {
             reads.set(reads.get() + 1);
             Err("tmux is gone".into())
         })
         .unwrap();
         assert_eq!(reads.get(), 1);
-        let mem = shut
-            .skipped
-            .iter()
-            .find(|(p, _)| p.ends_with(".claude-mem"))
-            .map(|(_, w)| w.as_str());
-        assert_eq!(
-            mem,
-            Some(format!("{unused}, and @cockpit_pool cannot be read, tmux is gone{ways}").as_str())
-        );
-        assert!(!shut.accounts.iter().any(|(n, _)| n == "q"), "q came in by the pool alone");
+        let said = never_used(", and @cockpit_pool cannot be read, tmux is gone");
+        assert_eq!(why_skipped(&found, &h.0, "mem"), Some(said.as_str()));
+        assert_eq!(why_skipped(&found, &h.0, "x"), Some(said.as_str()));
     }
 
     /// #2714: a pool that names a folder never used lets it in, so the pool's own check takes it.
