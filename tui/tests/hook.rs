@@ -2187,6 +2187,21 @@ fn accounts_switch_leaves_a_pane_another_run_restarted_during_the_login_check() 
     refused_after(&f, &env, &["2"], why);
 }
 
+/// #2695: the switch copies main's trust into the account it restarts under before its last look
+/// at the pane, so only that look stands between the copy and the restart. A switch the look
+/// refuses keeps the copy, which grants nothing main does not.
+#[test]
+fn accounts_switch_takes_its_last_look_after_the_trust_copy() {
+    let f = fixture("acct-switch-trust-first");
+    let (env, row) = switch_rig(&f);
+    let (target, own) = untrusted(&f.0, &f.0.join(".claude-2"));
+    flip_at_check(&f, &row, Field::State, "running");
+    let why = "%5 started working (running) after the switch read it, so its account was not switched: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+    let copied = text_of(&target).filter(|t| t.as_str() != own && t.contains("/p/a"));
+    assert!(copied.is_some(), "the copy came before the look: {:?}", text_of(&target));
+}
+
 /// #2695: a pane another run restarted during the login check, whose new claude's hooks have not
 /// run yet, has no state: the switch names the restart, not a turn it started.
 #[test]

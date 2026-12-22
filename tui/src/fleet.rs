@@ -490,7 +490,10 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
         return Err(format!("no window opened for {name}: {why}"));
     }
     let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
-    launch(name, dir, set.is_some(), &args, &stderr_note).map_err(|_| format!("tmux opened no window for {name}"))
+    if set.is_some() {
+        trust_said(name, dir, &stderr_note);
+    }
+    launch(&args).map_err(|_| format!("tmux opened no window for {name}"))
 }
 
 /// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
@@ -651,6 +654,11 @@ fn accounts_switch(
     // #2696: the login check above can wait on claude, so the pane is read once more right before
     // the write, and a pane that started a turn, was restarted by another run or moved to another
     // account in the meantime is left as it is
+    // #2695: the trust copy, for a restart onto an account other than main, comes before that
+    // look, so nothing but the look stands between it and the write
+    if let Go::Restart { dir, set: Some(_), .. } = &go {
+        trust_said(&next, dir, note);
+    }
     crate::data::unchanged(pane, &seen)?;
     match go {
         Go::Mod => {
@@ -704,11 +712,10 @@ fn accounts_switch(
                 passed,
             })
         }
-        Go::Restart { why, dir, set, none, path } => {
+        Go::Restart { why, set, none, path, .. } => {
             let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
             args.extend(crate::data::forget_claude(pane));
-            launch(&next, dir, set.is_some(), &args, note)
-                .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane} under {next}"))))?;
+            launch(&args).map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane} under {next}"))))?;
             Ok(Moved {
                 said: format!("{pane} restarts under {next}, not through the account mod: {why}{also}"),
                 to: next,
@@ -1048,16 +1055,22 @@ fn folder_refused(dir: &str) -> Option<String> {
     Some(format!("{} {why}", crate::store::shown(std::path::Path::new(dir))))
 }
 
-/// #1724, #1725: tmux runs `args`, which start claude for account `name` at `dir`
-/// ([`start_args`], [`switch_args`]). An account other than main, `copy`, first takes main's new
-/// trust values ([`trust_from_main`], #1816), and main is never written. The start goes on
-/// whatever that did, and only why it copied none is said, through `note`: on stderr for a start
-/// or a switch by hand ([`stderr_note`]), in the log for auto mode (#1604). `Err` when tmux
-/// refuses `args` or does not answer ([`tmux_write_said`](crate::data::tmux_write_said)).
-fn launch(name: &str, dir: &std::path::Path, copy: bool, args: &[String], note: &dyn Fn(&str)) -> Result<(), crate::data::WriteError> {
-    if copy && let Err(e) = trust_from_main(name, dir).copy {
+/// #1816: main's new trust values into account `name` at `dir`, an account other than main, before
+/// claude starts under it ([`trust_from_main`]); main is never written. The start goes on whatever
+/// that did, and only why it copied none is said, through `note`: on stderr for a start or a switch
+/// by hand ([`stderr_note`]), in the log for auto mode (#1604). A switch copies before its last
+/// look at the pane (#2695), so one that look refuses can leave the account trusting folders main
+/// already trusts, as its next start would.
+fn trust_said(name: &str, dir: &std::path::Path, note: &dyn Fn(&str)) {
+    if let Err(e) = trust_from_main(name, dir).copy {
         note(&e);
     }
+}
+
+/// #1724, #1725: tmux runs `args`, which start claude for an account ([`start_args`],
+/// [`switch_args`]). `Err` when tmux refuses `args` or does not answer
+/// ([`tmux_write_said`](crate::data::tmux_write_said)).
+fn launch(args: &[String]) -> Result<(), crate::data::WriteError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     crate::data::tmux_write_said(&args).map(drop)
 }
