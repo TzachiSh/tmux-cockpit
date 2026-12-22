@@ -61,14 +61,19 @@ until it restarts.
 
 **A turn that starts with no hook keeps its old state while the model thinks.**
 `UserPromptSubmit` fires for a typed prompt and for turns Claude Code starts
-on its own: a session-scoped scheduled task, a `/loop` iteration included, a
-background subagent's report-back and another session's message
-(<https://code.claude.com/docs/en/hooks.md>, "UserPromptSubmit"). Each one
-sets the pane `running`. A teammate's idle message wakes its lead with no
-hook of its own, and `TeammateIdle` lifts the lead's pane from `done` or no
-state to `running` in its place. A turn that starts with neither fires no hook
-until its first tool call, so the pane keeps its last state, `done` or idle,
-while the model thinks.
+on its own: a session-scoped scheduled task, a `/loop` iteration included,
+and another session's message
+(<https://code.claude.com/docs/en/hooks.md>, "UserPromptSubmit"), and the
+wake of background work: a subagent's report-back, a shell's end or a
+monitor's event ([docs/how-it-works.md](how-it-works.md#background-work)).
+Each one sets the pane `running`. With in-process teammates, the default, a
+teammate's idle message wakes its lead with no hook of its own, and
+`TeammateIdle` lifts the lead's pane from `done` or no state to `running` in
+its place. In split-pane team mode that hook lands on the teammate's own pane
+([docs/reference/states.md](reference/states.md#deliberately-unwired)), and
+whether the lead's wake fires any hook there is not known: if none does, the
+lead's pane keeps its last state, `done` or idle, until its first tool call.
+No other turn that starts with no hook is known.
 
 ## A busy tmux server
 
