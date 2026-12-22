@@ -14189,6 +14189,8 @@ until_out 1 sh -c "'$TMUX_REAL' -L '$GN' list-panes -a -F '#{pane_current_comman
 for s in a b c d e; do gn set -p -t "$s:" @panestate needs-input >/dev/null 2>&1; done
 GNA=$(gn display -p -t a: '#{pane_id}'); GNE=$(gn display -p -t e: '#{pane_id}')
 GNQ="cockpit-review-${GNA#%}"
+# The proc root names each pane's own process, as the server's /proc does (#2711).
+for s in a b c d e; do mkdir -p "$GND/proc/$(gn display -p -t "$s:" '#{pane_pid}')"; done
 gn set -p -t a: @cockpit_claude_pid 4242:9 \; set -p -t b: @cockpit_claude_pid 4242:777 \
     \; set -p -t d: @cockpit_claude_pid 4343:9 \; set -p -t e: @cockpit_claude_pid 4242:9 \
     \; set -p -t a: @cockpit_review_queued "$GNQ" \; set-buffer -b "$GNQ" review >/dev/null 2>&1
@@ -14202,6 +14204,14 @@ is "#2711: ...and a live mark, an unreadable stat, and a pane with no mark, keep
 is "#2711: ...and so does a pane that runs an agent under a dead mark" "needs-input|4242:9|1" \
     "$(gn display -p -t e: '#{@panestate}')|$(gn display -p -t e: '#{@cockpit_claude_pid}')|$(
         gn display -p -t e: '#{@cockpit_sess_nb}')"
+# A pane whose own pid the proc root does not name keeps its state under a dead mark: that proc,
+# as a hook's in a container, cannot see the pane's processes. f's pid is not under $GND/proc.
+gn new-session -d -s f 'exec sleep 300' \; set -p -t f: @panestate needs-input \
+    \; set -p -t f: @cockpit_claude_pid 4242:9 >/dev/null 2>&1
+is "#2711: ...and a pane whose own pid the proc root does not name keeps its state under a dead mark" \
+    "rc=0|needs-input|4242:9" "$(gn_sweep)|$(gn display -p -t f: '#{@panestate}')|$(
+        gn display -p -t f: '#{@cockpit_claude_pid}')"
+gn kill-session -t f >/dev/null 2>&1
 # A new claude's SessionStart that writes its own mark between the sweep's pane list and its
 # call keeps its state: the call tests the mark again in the server. This tmux writes the live
 # mark right after the list.
@@ -14227,11 +14237,11 @@ GNU=bbbbbbbb-2711-4222-8333-444444444444; GNABI=$("$COCKPIT_TUI_BIN" hook --abi)
 mkdir -m 700 "$GND/st" "$GND/st/tmux-cockpit" "$GND/st/tmux-cockpit/wake" "$GND/f" "$GND/l"
 # shellcheck disable=SC2016 # the shim's own words, read when it runs
 u_shim "$GND/l/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) echo x >> '"$(tq "$GND/lp")"' ;; esac'
-gn_hook() {                   # <verb> <event> <payload rest> [env...]: a hook in e, "rc=N"
+gn_hook() {                   # <verb> <event> <payload rest> [env...]: a hook in e, "rc=N", stderr in err
     feed "$(printf '{"session_id":"%s","hook_event_name":"%s"%s}' "$GNU" "$2" "$3")" \
         env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_PID TMUX="$SOCKDIR/$GN,0,0" TMUX_PANE="$GNE" \
             XDG_STATE_HOME="$GND/st" COCKPIT_PROC_DIR="$GND/proc" PATH="$GND/l:$PATH" "${@:4}" \
-            "$COCKPIT_TUI_BIN" hook --abi "$GNABI" "$1" >/dev/null 2>&1
+            "$COCKPIT_TUI_BIN" hook --abi "$GNABI" "$1" >/dev/null 2>"$GND/err"
     echo "rc=$?"
 }
 gn_dead() { : > "$GND/lp"; gn set -p -t a: @panestate needs-input \; set -p -t a: @cockpit_claude_pid 4242:9 \
@@ -14263,6 +14273,16 @@ gn set -g @cockpit_plugin_wake off >/dev/null 2>&1
 GNR=$(gn_hook session UserPromptSubmit ',"prompt":"go"')"|$(gn_ae)|$(gn_lists)"
 gn set -gu @cockpit_plugin_wake >/dev/null 2>&1
 is "#2711: ...and a hook with the wake plugin off makes no poke and ends none" "rc=0|needs-input|4242:9|running|0" "$GNR"
+# A poke that fails, here as wake/ is a file, is the verb's error, and woke no poller: the hook
+# still heals. wake/ is a folder again after.
+gn_dead
+GNW="$GND/st/tmux-cockpit/wake"; rm -rf "$GNW"; : > "$GNW"
+GNR=$(gn_hook session UserPromptSubmit ',"prompt":"go"')"|$(gn_ae)|$(gn_lists)|$(
+    grep -Fxc "cockpit-tui: hook: cannot read $GNW: Not a directory (os error 20)" "$GND/err")"
+rm -f "$GNW"; mkdir -m 700 "$GNW"
+is "#2711: ...and a poke that failed is the verb's error and still ends a gone claude's state" \
+    "rc=1|||running|1|1" "$GNR"
+unset GNW
 unset -f gn_hook gn_dead gn_ae gn_lists
 # #2695: a gone claude's call tmux does not answer in 2 s may still land: the sweep says so, not
 # that tmux refused it, and exits 1. This tmux holds that call 3 s, then makes it.

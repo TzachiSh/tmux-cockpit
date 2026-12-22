@@ -4044,7 +4044,7 @@ fn stated_out(
 fn heal_list() -> String {
     let glob = cockpit_tui::data::GLOB_FIELD;
     format!(
-        "list-panes -a -f #{{&&:#{{@panestate}},#{{@cockpit_claude_pid}}}} -F #{{pane_id}} {glob} #{{@cockpit_claude_pid}} #{{pane_current_command}}"
+        "list-panes -a -f #{{&&:#{{@panestate}},#{{@cockpit_claude_pid}}}} -F #{{pane_id}} {glob} #{{pane_pid}} #{{@cockpit_claude_pid}} #{{pane_current_command}}"
     )
 }
 
