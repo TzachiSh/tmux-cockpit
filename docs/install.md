@@ -355,9 +355,10 @@ folders, `~/.claude-<name>`, but `install.sh --check` does (#2062): after the
 same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix, the
 folder quoted. It reads them when that config dir is not there too. With a board
 `--check` cannot use, one `hooks/accounts` row skips and says why. A board too
-old to list them gets a `hooks/accounts` warn row whose fix is `make tui`, and
-any other list the board cannot give is a `hooks/accounts` fail row in the
-board's words.
+old to list them gets a `hooks/accounts` warn row whose fix is `make tui`. The
+list has `TUI_BOUND`, as the other board calls do, and a board with no answer
+within it gets a `hooks/accounts` warn row that says so. Any other list the
+board cannot give is a `hooks/accounts` fail row in the board's words.
 Add account runs `install.sh --hooks` for a folder it makes. For one you logged
 in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 

@@ -28,7 +28,10 @@ resolve_link() {
 # claude_accounts <tui>: the account folders other than claude_cfg, as claude_cfg_dir sets it, for
 # install.sh --check's hooks/<name> rows (#2062). Which ~/.claude-<name> folders are accounts is the
 # board's rule (data::accounts::find), so this asks <tui>, cockpit-tui, for its `accounts dirs`
-# list, "<name><tab><folder>" a line, and never lists HOME itself. It sets ca_names and ca_dirs,
+# list, "<name><tab><folder>" a line, and never lists HOME itself. The call has TUI_BOUND
+# seconds, through bound (lib/tui.sh and lib/bound.sh, which install.sh and cockpit.tmux load
+# first), as the doctor's other board calls do (#2666): a board with no answer by then ends with
+# timeout's 124, which the caller words with tui_silent. It sets ca_names and ca_dirs,
 # arrays in the list's order, each folder as the board printed it, resolved. The account whose
 # folder is claude_cfg, both resolved by resolve_link, is left out: that folder is read once. A
 # missing claude_cfg still resolves, by its parent, and matches no folder the board lists.
@@ -43,7 +46,7 @@ claude_accounts() {
     local out name dir me
     ca_names=() ca_dirs=() ca_said='' ca_out=''
     me=$(resolve_link "$claude_cfg" 2>/dev/null)
-    out=$("$1" accounts dirs 2>&1)
+    out=$(bound "$TUI_BOUND" "$1" accounts dirs 2>&1)
     ca_rc=$?
     if [ "$ca_rc" -ne 0 ]; then
         ca_out=$out
