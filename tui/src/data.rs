@@ -2395,7 +2395,7 @@ pub struct LayoutPane {
     pub auto_name: bool,
     pub pane: u32,
     /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
-    /// carry whole
+    /// carry whole, and when it is empty: tmux could not read the folder, as for a dead pane (#2689)
     pub cwd: Option<String>,
     pub runs: Runs,
     /// #2169: the wrapper the pane's claude runs under, when tmux names the pane by another program
@@ -2490,8 +2490,9 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
             _ => return None,
         },
         pane: f[Field::PaneIndex.i()].parse().ok()?,
-        // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
-        cwd: (f[Field::PathOdd.i()] == "0").then(|| f[Field::Path.i()].to_string()),
+        // a mark that is not 0 says the folder lost a \n, \t or \037 to the read, and an empty
+        // one is a folder tmux could not read (#2689)
+        cwd: (f[Field::PathOdd.i()] == "0" && !f[Field::Path.i()].is_empty()).then(|| f[Field::Path.i()].to_string()),
         runs,
         wrapper,
         shell_env,
@@ -4391,6 +4392,9 @@ mod tests {
         assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
         f[Field::CfgUnseen.i()] = "1";
         assert_eq!(cfg(&f), None, "marked unseen, @panestate set");
+        f[Field::Path.i()] = "";
+        assert_eq!(layout_pane(&f, &mut None).unwrap().cwd, None, "#2689: a folder tmux could not read");
+        f[Field::Path.i()] = "/w";
         f[Field::PathOdd.i()] = "1";
         assert_eq!(layout_pane(&f, &mut None).unwrap().cwd, None, "a folder the read spaced");
         // no /proc/999999999: no argv to read
