@@ -10,7 +10,11 @@
 # A here-doc's body is not read: a script run.sh writes that way runs in a shell of its own,
 # with no feed, and hands its payloads over with <<<, which bash writes whole before the
 # command starts.
-# Usage: tests/run-lint.sh [file], tests/run.sh by default. Exit 1 when a line is named.
+# Not seen either: a pipe into a command held in a variable, eval or an alias, into a function
+# that is not on the list below, or into a reader in another file; a process substitution; a
+# writer that a file or a fifo feeds.
+# Usage: tests/run-lint.sh [file], tests/run.sh by default. Exit 1 when a line is named, 2 when the file ends
+# inside an open here-doc, quote or command, as a stray << in $(( )) would leave it.
 set -u
 # The suite's helpers that hand their own stdin to a hook or a program under test. A new
 # helper that does so goes on this list, so a pipe into it is refused as well.
@@ -20,10 +24,10 @@ f=${1:-$(dirname "$0")/run.sh}
 awk -v helpers="$helpers" -v file="$f" '
 BEGIN { n = split(helpers, h, " "); for (i = 1; i <= n; i++) hk[h[i]] = 1 }
 # reader <text after a pipe>: after a cd, env, its options, timeout and assignments (one whose
-# value is a quoted $( ) skips to its ), past the quotes inside it), a script
+# value is a quoted $( ) skips to its ), past the quotes inside it), "$@", "${@:N}" and exec, a script
 # under scripts/ or tests/adapters/, cockpit-tui or a listed helper
 function reader(t,   w) {
-    while (sub(/^([ \t({]|env([ \t]+-u[ \t]*[A-Za-z_0-9]+|[ \t]+-i)*[ \t]|timeout([ \t]+-[a-z][ \t]*[0-9.]+)*[ \t]+[0-9.]+[smh]?[ \t]|[A-Za-z_][A-Za-z0-9_]*=("\$\([^)]*\)"|"[^"]*"|'"'"'[^'"'"']*'"'"'|[^ \t"'"'"']*)[ \t]|"\$@"[ \t]|cd[ \t]+[^ \t]+[ \t]*\001)/, "", t)) ;
+    while (sub(/^([ \t({]|env([ \t]+-u[ \t]*[A-Za-z_0-9]+|[ \t]+-i)*[ \t]|timeout([ \t]+-[a-z][ \t]*[0-9.]+)*[ \t]+[0-9.]+[smh]?[ \t]|[A-Za-z_][A-Za-z0-9_]*=("\$\([^)]*\)"|"[^"]*"|'"'"'[^'"'"']*'"'"'|[^ \t"'"'"']*)[ \t]|"\$@"[ \t]|"\$\{@:[0-9]+\}"[ \t]|exec[ \t]|cd[ \t]+[^ \t]+[ \t]*\001)/, "", t)) ;
     if (t ~ /^"?(\$DIR|\$\{DIR\})\/(scripts|tests\/adapters)\// || t ~ /^"?[^ \t"]*scripts\//) return 1
     if (t ~ /^"?(\$COCKPIT_TUI_BIN|\$\{COCKPIT_TUI_BIN\})/ || t ~ /^"?[^ \t"]*cockpit-tui"?([ \t;)]|$)/) return 1
     w = t; sub(/[ \t;)].*/, "", w)
@@ -67,12 +71,19 @@ function mask(s,   o, i, ch) {
     raw = raw " " line
     c = mask(line)
     cont = q != ""
-    if (c ~ /\\$/) { sub(/\\$/, "", c); cont = 1 } else if (c ~ /(\||&&)[ \t]*$/) cont = 1
+    # A line that ends in | && || goes on, past blank and comment lines, as bash reads it.
+    if (c ~ /\\$/) { sub(/\\$/, "", c); cont = 1 } else if (c ~ /(\||&&)[ \t]*$/ || (pipe && c ~ /^[ \t]*$/)) cont = 1
+    pipe = c ~ /(\||&&)[ \t]*$/ || (pipe && c ~ /^[ \t]*$/)
     text = text " " c
     if (q == "" && c ~ /<<-?[ \t]*["'"'"'\\]?[A-Za-z_][A-Za-z_0-9]*/ && c !~ /<<</) {
         delim = c; sub(/.*<<-?[ \t]*["'"'"'\\]?/, "", delim); sub(/[^A-Za-z_0-9].*/, "", delim)
     }
     if (!cont) { check(); text = "" }
 }
-END { if (bad) { print "run-lint: " bad " line(s) pipe a payload; use feed (#1861) or mark \"# pipe kept: <reason>\"" > "/dev/stderr"; exit 1 } }
+END {
+    if (delim != "" || q != "" || text != "") {
+        print "run-lint: " file " ends inside an open here-doc, quote or command" > "/dev/stderr"; exit 2
+    }
+    if (bad) { print "run-lint: " bad " line(s) pipe a payload; use feed (#1861) or mark \"# pipe kept: <reason>\"" > "/dev/stderr"; exit 1 }
+}
 ' "$f"

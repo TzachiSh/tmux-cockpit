@@ -5,7 +5,8 @@
 #   make check-par    lint beside a sharded suite: make -j2 check-par
 #   make gate         the pre-commit gate; a stamp skips it when nothing changed
 #   make test-changed only the blocks a change could have broken
-#   make lint         shellcheck every shell file (skipped if not installed)
+#   make lint         run-lint (no payload piped into a program under test), then shellcheck
+#                     every shell file (shellcheck skipped if not installed)
 #   make check        lint + test, the merge gate
 #   make tui-bin      build the required cockpit-tui into bin/ (the tests run it first)
 #   make tui          the same, then print its version
