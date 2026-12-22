@@ -3,7 +3,7 @@
 //! so every test here holds fake's environment lock.
 mod fake;
 
-use cockpit_tui::data::info::{Facts, cksum, gather, git_root};
+use cockpit_tui::data::info::{Facts, GitRoot, cksum, gather, git_root};
 use cockpit_tui::data::workdir::Source;
 use cockpit_tui::data::{Field, list_panes};
 use fake::EnvHeld;
@@ -131,8 +131,8 @@ fn the_work_dir_follows_the_board_order_and_root_follows_it() {
     let x = facts(&g, &t, &cwd, "", &wt);
     assert_eq!((x.work.as_str(), x.source), (wt.as_str(), Source::Session));
     // #500: root follows the work dir, as `prefix r` does once it reads `workdir`
-    assert_eq!(Ok(x.root.clone()), git_root(&wt), "root follows the work dir");
-    assert_ne!(Ok(x.root), git_root(&cwd));
+    assert_eq!(Ok(GitRoot::Root(x.root.clone())), git_root(&wt), "root follows the work dir");
+    assert_ne!(Ok(GitRoot::Root(x.root)), git_root(&cwd));
     let x = facts(&g, &t, &cwd, &opt, &wt);
     assert_eq!((x.work.as_str(), x.source), (opt.as_str(), Source::Declared));
     let x = facts(&g, &t, &cwd, "", "/no/such/wt");
@@ -566,7 +566,7 @@ fn a_relative_xdg_state_home_is_ignored_for_the_review_dir() {
     let t = Tmp::new("xdgrel");
     let (wt, cwd) = (t.sub("wt"), t.sub("cwd"));
     let mut env = rig(&t, &cwd, "", &wt);
-    let key = format!("1-{}", cksum(git_root(&wt).unwrap().as_bytes()));
+    let key = format!("1-{}", cksum(git_root(&wt).unwrap().shown(&wt).unwrap().as_bytes()));
     let sess = t.0.join("home/.local/state/tmux-cockpit/review").join(key);
     std::fs::create_dir_all(&sess).unwrap();
     env.push(("XDG_STATE_HOME", "rel".into()));
@@ -607,8 +607,27 @@ fn stand_in(t: &Tmp, on: &str) {
     let body = format!("#!/bin/sh\nfor a; do {on}; done\nexec '{}' \"$@\"\n", real.display());
     let bin = t.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("git"), body).unwrap();
-    std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fake::write_exec(&bin.join("git"), &body);
+}
+
+/// #2698: [`stand_in`]'s git is written by a `cp` child (`fake::write_exec`) and renamed in,
+/// so this process never opens the file that runs for writing. A fork on any other thread holds
+/// a copy of each fd this process has open until it execs, a writer on the script among them,
+/// and a run of the script is then ETXTBSY. That race cannot be held, so the row reads its
+/// cause: a file already at the path is linked from elsewhere, and its bytes stay as they were,
+/// so the stand-in was put in place as a new file, not written into the one there.
+#[test]
+fn a_stand_in_git_is_put_in_place_not_written_into() {
+    let _g = fake::env_lock();
+    let t = Tmp::new("stand-in-new");
+    let old = t.0.join("old");
+    std::fs::write(&old, "old\n").unwrap();
+    std::fs::create_dir_all(t.0.join("bin")).unwrap();
+    std::fs::hard_link(&old, t.0.join("bin/git")).unwrap();
+    stand_in(&t, "true");
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "old\n", "written in place");
+    let git = std::fs::read_to_string(t.0.join("bin/git")).unwrap();
+    assert!(git.starts_with("#!/bin/sh\nfor a; do true; done\n"), "{git}");
 }
 
 /// #2367: info's `root` and `base` rows for a pane in a one-commit repo, under a git that
@@ -713,12 +732,12 @@ fn read_head_once(hits: &[String]) {
 }
 
 /// #2277: git failing to read HEAD (exit 128) shows in the base row, never as
-/// a repo with no commit.
+/// a repo with no commit, in the words of a failed base read (#2572).
 #[test]
 fn a_head_git_fails_to_read_shows_in_the_base_row() {
     let g = fake::env_lock();
     let (base, hits) = base_under_verify(&g, "verify128", Some(128));
-    assert_eq!(base, ["git: failed to read HEAD"]);
+    assert_eq!(base, ["git could not read the review base"]);
     read_head_once(&hits);
 }
 
@@ -727,7 +746,10 @@ fn a_head_git_fails_to_read_shows_in_the_base_row() {
 fn a_head_git_fails_to_read_shows_in_info_text() {
     let g = fake::env_lock();
     let (_, text, _) = base_and_text_under_verify(&g, "verify128text", Some(128));
-    assert!(text.len() == 1 && text[0].ends_with("git: failed to read HEAD"), "{text:?}");
+    assert!(
+        text.len() == 1 && text[0].ends_with("git could not read the review base"),
+        "{text:?}"
+    );
 }
 
 /// #2277, a green control: rev-parse --verify exiting 1 is a repo with no commit

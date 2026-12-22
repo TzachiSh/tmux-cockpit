@@ -11,6 +11,77 @@ claude_cfg_dir() {
     [ -n "$claude_cfg" ]
 }
 
+# resolve_link <path>: the path with each link of its chain followed and its parent resolved by
+# cd -P, for install.sh's settings.json writes and claude_accounts. readlink -f is GNU-only, so the
+# chain is resolved by hand. At most 40 links, as the kernel follows: 1 and no output for a cycle
+# or a longer chain (#1288).
+resolve_link() {
+    local p="$1" d b n=0
+    while [ -L "$p" ]; do
+        [ "$((n += 1))" -le 40 ] || return 1
+        d=$(dirname "$p"); b=$(readlink "$p")
+        case "$b" in /*) p="$b" ;; *) p="$d/$b" ;; esac
+    done
+    printf '%s/%s\n' "$(cd -P "$(dirname "$p")" && pwd)" "$(basename "$p")"
+}
+
+# claude_accounts <tui>: the account folders other than claude_cfg, as claude_cfg_dir sets it, for
+# install.sh --check's hooks/<name> rows and the load's hooks hint (cockpit.tmux's lh_accounts,
+# #2062). Which ~/.claude-<name> folders are accounts is the board's rule (data::accounts::find), so
+# this asks <tui>, cockpit-tui, for its `accounts dirs` list, "<name><tab><folder>" a line, and
+# never lists HOME itself. The call has TUI_BOUND seconds, through bound (lib/tui.sh and
+# lib/bound.sh, which install.sh and cockpit.tmux load first), as tui_check's --version,
+# hook_abi_ok's hook --abi and the doctor's layout every have (#2666): a list with no answer by
+# then ends with timeout's 124, which accounts_unread words. It sets ca_names and ca_dirs, arrays
+# in the list's order, each folder as the board printed it, resolved. The account whose
+# folder is claude_cfg, both resolved by resolve_link, is left out: that folder is read once. A
+# missing claude_cfg still resolves, by its parent, and matches no folder the board lists.
+# resolve_link gives a folder that is there the path the board's realpath(3), Rust's
+# fs::canonicalize, gives it: every link followed, a link as the last part too. It enters only
+# the parent, so a folder this user cannot search still matches. An empty list is one empty line
+# to the loop, and a line with no name is skipped. ca_rc is the board's exit, and on one that is
+# not 0 ca_out is all it printed, its stdout and stderr together, as a failed list prints nothing
+# on stdout, and ca_said its last line. Returns ca_rc.
+# shellcheck disable=SC2034  # install.sh reads the ca_ globals
+claude_accounts() {
+    local out name dir me
+    ca_names=() ca_dirs=() ca_said='' ca_out=''
+    me=$(resolve_link "$claude_cfg" 2>/dev/null)
+    out=$(bound "$TUI_BOUND" "$1" accounts dirs 2>&1)
+    ca_rc=$?
+    if [ "$ca_rc" -ne 0 ]; then
+        ca_out=$out
+        ca_said=${out##*$'\n'}
+        return "$ca_rc"
+    fi
+    while IFS=$'\t' read -r name dir; do
+        [ -n "$name" ] || continue
+        [ "$(resolve_link "$dir" 2>/dev/null)" = "$me" ] && continue
+        ca_names+=("$name")
+        ca_dirs+=("$dir")
+    done <<< "$out"
+    return 0
+}
+
+# accounts_unread: after a claude_accounts that failed, 0 with REPLY the words when the list was
+# not given for a reason the board's own line would mislead about, the same for install.sh
+# --check's hooks/accounts row and the load's hint (#2062). A board that meets TUI_MIN but has no
+# accounts dirs answers with accounts' usage, which tui_stale reads as an older board's: REPLY is
+# stale_fix's line. Only --check meets that board, as a load holds any board off the hook ABI. A
+# list with no answer within TUI_BOUND (bound's 124) is no sign of an old board: the list reads
+# HOME and each account folder, so a slow or stuck drive under them holds it, and REPLY says so
+# with no rebuild, as the load's layout pinned line names the saves folder (#2666). 1 for any
+# other failure, which the caller gives in the board's words.
+accounts_unread() {
+    if tui_stale "$ca_rc" /dev/stdin <<< "$ca_out"; then
+        stale_fix
+    elif [ "$ca_rc" = 124 ]; then
+        REPLY="no answer from them in $TUI_BOUND s: once their drive answers, install.sh --check reads them"
+    else
+        return 1
+    fi
+}
+
 # Claude Code is in use: claude_cfg_dir names a dir that is there. install.sh's --check rows and
 # skills links, bootstrap.sh's hooks step and cockpit.tmux's hooks hint ask it.
 claude_here() {
@@ -113,12 +184,16 @@ def one_value: [inputs] | if length == 1 then .[0] else "not one JSON value\n" |
 # filter (#481). Not there is no file and no link at that name, in a Claude dir this user can
 # search: a link that leads nowhere, or a dir that hides the file, is jq's exit 2. Each row that
 # reads the file names any exit but 0 and 3: no JSON, or a file this user cannot read, is never a
-# count of 0 (#2031), and exit 6 is a file that does not hold one JSON value.
+# count of 0 (#2031), and exit 6 is a file that does not hold one JSON value. With ch_bound set,
+# as the load's account hint sets it (#2062), jq runs under bound for that many seconds, and a
+# read with no answer by then is timeout's 124.
 ch_jq() {
+    local jqcmd=(jq -n)
+    [ -z "${ch_bound:-}" ] || jqcmd=(bound "$ch_bound" jq -n)
     if [ ! -e "$ch_set" ] && [ ! -L "$ch_set" ] && [ -x "$claude_cfg" ]; then
-        jq -n "$@" 2>/dev/null <<< null
+        "${jqcmd[@]}" "$@" 2>/dev/null <<< null
     else
-        jq -n "$@" "$ch_set" 2>/dev/null
+        "${jqcmd[@]}" "$@" "$ch_set" 2>/dev/null
     fi
 }
 # claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read

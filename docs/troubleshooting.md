@@ -59,11 +59,21 @@ effect"). The exception the page names is a settings file created in a
 folder that did not exist when the session started. Such a pane stays grey
 until it restarts.
 
-**A turn that starts with no prompt keeps its old state while the model thinks.**
-A turn that starts with no prompt fires no hook until its first tool call, so
-the pane keeps its last state, `done` or idle, while the model thinks.
-`TeammateIdle` covers a teammate's wake, and a background subagent's
-report-back fires `UserPromptSubmit`.
+**A turn that starts with no hook keeps its old state while the model thinks.**
+`UserPromptSubmit` fires for a typed prompt and for turns Claude Code starts
+on its own: a session-scoped scheduled task, a `/loop` iteration included,
+and another session's message
+(<https://code.claude.com/docs/en/hooks.md>, "UserPromptSubmit"), and the
+wake of background work: a subagent's report-back, a shell's end or a
+monitor's event ([docs/how-it-works.md](how-it-works.md#background-work)).
+Each one sets the pane `running`. With in-process teammates, the default, a
+teammate's idle message wakes its lead with no hook of its own, and
+`TeammateIdle` lifts the lead's pane from `done` or no state to `running` in
+its place. In split-pane team mode that hook lands on the teammate's own pane
+([docs/reference/states.md](reference/states.md#deliberately-unwired)), and
+whether the lead's wake fires any hook there is not known: if none does, the
+lead's pane keeps its last state, `done` or idle, until its first tool call.
+No other turn that starts with no hook is known.
 
 ## A busy tmux server
 
@@ -118,7 +128,9 @@ line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So th
 (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
 unbind unsets `@cockpit_job` last. A `show-options -q` of a cut name prints nothing, as for an
 unset option, so cockpit-tui reads the global options it needs with one `show-options -g` that
-names none, and checks the end of every line (#2608). These stay as they are:
+names none, and checks the end of every line (#2608). A hook's read that comes back cut is made
+again, up to three reads in all, and only a third cut fails the hook (#2704). These stay as they
+are:
 - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
   `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
   event. The rest of the list still runs.
@@ -160,6 +172,25 @@ names none, and checks the end of every line (#2608). These stay as they are:
   roles again without the client's theme, so that board draws dark.
 - `panes_named` in `tui/src/data.rs` reads with `-q`, so a cut name reads as empty for that
   one call.
+
+**A busy or paused tmux server cuts the pane listing.**
+A cut in a `list-panes` row leaves it without its end, `\037` and the server's pid. The layout
+save, its plan and the poller read every pane with one listing (`pane_listing` in
+`tui/src/data.rs`) and read a cut listing again up to three times (#2700, #2718). So do the check
+of which pane runs a session (`resume::panes` in `tui/src/resume.rs`), behind a restore and the
+board's `o`, and the sweep's list of the panes' config dirs. Each acts only on a listing whole in
+every row. A session whose running a listing cut at each read leaves untold is resumed nowhere:
+`cockpit-tui resume` says `tmux cut the pane listing three times: run it again`, and a restore is
+refused with the pane and its claude named first. A sweep whose list of dirs is cut at each read
+starts no poller and takes back no slot, and a poller that runs goes on.
+A save cut at each read writes no save. It records `cut: tmux cut the pane listing three times; no
+save written`, the timer, when timed saves run, tries it again a minute later, and the doctor's
+`layout-save` row warns.
+A plan or a restore is refused with `the live read: tmux cut the pane listing three times`.
+Cockpit's popups are told apart by a field of the row, not by a `-f` filter: tmux expands a filter
+apart from the row, and a cut filter drops the pane's row whole. A newline in a field would split
+its row, which reads as cut, so each field that can hold one, a pane option, turns it into a
+space.
 
 ## Full screen
 

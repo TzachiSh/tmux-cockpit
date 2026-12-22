@@ -48,7 +48,10 @@
 #                                          its review mark changes: cockpit-tui state recount
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448): cockpit-tui
-#                                          state sweep, which checks the poller after a walk
+#                                          state sweep, which first ends the state of each pane
+#                                          whose claude is gone with no SessionEnd (#2711), and
+#                                          checks the poller after a walk; exit 1 when tmux
+#                                          refused a call or the pane list
 #          agent-state request <verb> <pane-id>   the verb's state on the pane, as cockpit-event
 #                                          asks for each agent-event line: cockpit-tui state
 #                                          <verb>

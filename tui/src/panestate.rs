@@ -18,9 +18,10 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::agents::all_digits;
-use crate::data::{Launch, NOT_POPUP, TmuxError, acts, tmux_said, tmux_set, tmux_write_said};
+use crate::data::agents::{all_digits, mark_gone, proc_root};
+use crate::data::{GLOB_FIELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A pane's agent state as the poller writes it: claude's job state, mapped (`poll::tick`). The
@@ -196,6 +197,19 @@ pub fn guard(pane: &str, when: &str, body: &str) -> Vec<String> {
         .into()
 }
 
+/// [`guard`] for a write that is due only on a whole test (#2711, [`Req::Gone`]): `body` runs
+/// only when `when` reads 1 whole, so a test that a #707 cut reads "" writes nothing: the 1 is
+/// chosen after the compare, as in [`put`], since a bare `#{==:...}` cut after its sides split
+/// compares two empty sides and reads 1. The inner
+/// `if` is there for `body`, which stands as it goes inside tmux's double quotes as [`guard`]'s.
+pub fn guard_whole(pane: &str, when: &str, body: &str) -> Vec<String> {
+    let run = format!("#{{?#{{==:{when},1}},1,0}}");
+    let inner = format!("if -F -t {pane} '{run}' \"{body}\"");
+    ["if-shell", "-F", "-t", pane, run.as_str(), inner.as_str()]
+        .map(String::from)
+        .into()
+}
+
 /// Off's body: `@panestate` unset only while it is set.
 pub fn off_unset(pane: &str) -> String {
     format!("if -F -t {pane} '#{{?#{{@panestate}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate }}")
@@ -288,8 +302,8 @@ pub fn recount_call(pane: &str) -> Vec<String> {
     guard(pane, "1", &tail(pane)[" ; ".len()..])
 }
 
-/// [`recount_call`] sent, with tmux's words when it refuses it or does not answer.
-pub fn recount(pane: &str) -> Result<(), String> {
+/// [`recount_call`] sent, with why it failed when tmux refuses it or does not answer.
+pub fn recount(pane: &str) -> Result<(), WriteError> {
     tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
 }
 
@@ -305,7 +319,7 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// Idle and Relayed are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
 /// PostToolUse or PostToolUseFailure, PermissionRequest, StopFailure, Stop, SessionEnd and
 /// Notification (#2112), and Recount is the review-gate plugin's, for a Stop that changes the ◆.
-/// No word names them.
+/// Gone is the sweep's, the poller's and the hook's dispatcher's ([`gone`], [`heal`], #2711). No word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -320,6 +334,11 @@ pub enum Req {
     /// folder the session found put back as [`End`] says ([`end_part`], #323, #1817, #2112), then
     /// the queued review's buffer deleted, as off's.
     Ended(End, Option<String>),
+    /// A pane whose claude is gone with no SessionEnd ([`gone`], #2711): off's body and the mark
+    /// unset, under a test that reads 1 whole ([`guard_whole`]) only while the pane holds a state,
+    /// `@cockpit_claude_pid` is still this mark and the pane runs no agent ([`no_agent`]), with
+    /// the queued review's buffer deleted first under the same test.
+    Gone(String),
     Interrupted,
     InputEnded,
     Wake,
@@ -484,7 +503,8 @@ pub fn ended_unset(pane: &str) -> String {
 /// A SessionEnd's folder clauses for `end`, each ending with tmux's `;`, ahead of off's guard, as
 /// agent-state off wrote them (#323, #2116, #1817). [`End::Keep`] has none. A record drops
 /// `@cockpit_dir` and `@cockpit_folder`, and no record drops them only when `@cockpit_dir` is
-/// `@cockpit_cwd`, a test that reads 1 only when whole. Then `@cockpit_cwd` and the record go, and
+/// `@cockpit_cwd`, a test that reads 1 only when whole. Then `@cockpit_cwd`, the record and
+/// `@cockpit_claude_pid` go (#2711: a mark left behind would outlive the claude it names), and
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod.
 fn end_part(pane: &str, end: &End) -> Vec<String> {
@@ -507,7 +527,10 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
             .to_vec()
         }
     };
-    for o in ["@cockpit_cwd", "@cockpit_dir_before"].into_iter().chain(crate::data::BILL) {
+    for o in ["@cockpit_cwd", "@cockpit_dir_before", "@cockpit_claude_pid"]
+        .into_iter()
+        .chain(crate::data::BILL)
+    {
         c.extend(unset(o));
     }
     c
@@ -836,6 +859,13 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
         Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
+        Req::Gone(m) => (
+            format!(
+                "#{{&&:#{{@panestate}},#{{&&:#{{==:#{{@cockpit_claude_pid}},{m}}},{}}}}}",
+                no_agent()
+            ),
+            off_unset(pane) + &ended_unset(pane) + &format!(" ; set-option -pqu -t {pane} @cockpit_claude_pid"),
+        ),
         Req::Idle => (
             "#{?#{||:#{m/r:^(done|needs-input|error)$,#{@panestate}},#{@cockpit_bg}},0,1}".into(),
             off_unset(pane),
@@ -851,13 +881,22 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         body += &ask_unset(pane);
     }
     body += more;
-    let call = guard(pane, &when, &format!("{}{}", quoted(&body), tail(pane)));
+    let body = format!("{}{}", quoted(&body), tail(pane));
+    let call = match r {
+        Req::Gone(_) => guard_whole(pane, &when, &body),
+        _ => guard(pane, &when, &body),
+    };
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
         Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
         Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
-        Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain(buffer_drop(pane, b)).collect(),
+        Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
+        Req::Gone(_) => {
+            let b = crate::hook::queued(pane);
+            let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
+            buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).chain(call).collect()
+        }
         _ => call,
     }
 }
@@ -877,13 +916,14 @@ fn auto_part(pane: &str, limit: bool) -> Vec<String> {
     [";", "if-shell", "-F", "-t", pane, on, run.as_str()].map(String::from).into()
 }
 
-/// The delete of `name`, the buffer a review queued for `pane` waits in, after off's call
-/// unset its option (#2112). It runs in an `if` body of its own: a buffer the user deleted fails
-/// the command, and tmux drops the rest of the failing command's list, which here is the body
-/// alone, so the writes after it in the call still run.
-fn buffer_drop(pane: &str, name: &str) -> Vec<String> {
+/// The delete of `name`, the buffer a review queued for `pane` waits in, when the format `when`
+/// reads true: `1` after off's call unset its option (#2112), and ahead of gone's call its own
+/// test with the option still naming the buffer (#2711). It runs in an `if` body of its own: a
+/// buffer the user deleted fails the command, and tmux drops the rest of the failing command's
+/// list, which here is the body alone, so the writes around it in the call still run.
+fn buffer_drop(pane: &str, when: &str, name: &str) -> Vec<String> {
     let drop = format!("delete-buffer -b {name}");
-    [";", "if-shell", "-F", "-t", pane, "1", drop.as_str()].map(String::from).into()
+    ["if-shell", "-F", "-t", pane, when, drop.as_str()].map(String::from).into()
 }
 
 /// Running's body: the state set, and the review mark dropped, as entering running means a turn
@@ -976,7 +1016,7 @@ pub fn alone(r: &Req) -> bool {
 fn sent(argv: &[String]) -> Result<(), String> {
     tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|_| ())
-        .map_err(|e| format!("tmux refused the call: {e}"))
+        .map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))
 }
 
 /// A request's exit for what it did: 0 when tmux took its call, 4 when a nested claude asked and
@@ -1025,24 +1065,69 @@ fn window_format(seq: Option<&str>) -> String {
     }
 }
 
+/// #2711: the call that ends the state of `pane`, whose `@cockpit_claude_pid` is `mark`, when that
+/// claude is gone with no SessionEnd, as after a crash or a SessionEnd hook that was killed: the
+/// pane runs no agent now ([`runs_agent`] of `glob`, its [`GLOB_FIELD`], and `cmd`, its command),
+/// and the mark, `pid:start` as SessionStart writes it, names no process under `root`, or one with
+/// another start time, as a pid the kernel handed on ([`mark_gone`]). A dead mark alone says
+/// nothing: the mark outlives a claude that exits clean, so a `claude agents` run after it in the
+/// same pane, or a claude whose SessionStart was lost, runs under the old one. The call is off's
+/// ([`Req::Gone`]) with the sums, and its guard tests the mark and the agent again in the server,
+/// so a new claude's SessionStart, which wrote its own mark meanwhile, or an agent that started
+/// meanwhile, keeps its state. None for a pane that runs an agent, a live mark, a stat that cannot
+/// be read for another reason, and a mark that is not two runs of digits.
+pub fn gone(root: &Path, pane: &str, mark: &str, glob: &str, cmd: &str) -> Option<Vec<String>> {
+    (!runs_agent(glob, cmd) && mark_gone(root, mark)).then(|| call_with(pane, &Req::Gone(mark.into()), None, ""))
+}
+
+/// The heal (#2711): [`gone`]'s call for each pane with a state and a mark whose claude is gone
+/// and that runs no agent, from one pane list. The sweep runs it, and so does the hook's dispatcher
+/// at a turn's edge that woke no poller (crate::hook::dispatch). A pane whose own pid has no entry under the
+/// proc root is left alone: that proc, as a hook's in a container, cannot see the pane's processes. The list or
+/// each call that tmux refused or gave no answer to, in its words.
+pub fn heal() -> Vec<String> {
+    // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
+    // out of this list and the next heal sends its call. A row cut short can send gone's call, but its guard
+    // clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
+    let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
+    let row = format!("#{{pane_id}} {GLOB_FIELD} #{{pane_pid}} #{{@cockpit_claude_pid}} #{{pane_current_command}}");
+    let l = match tmux_said(&["list-panes", "-a", "-f", marked, "-F", &row]) {
+        Ok(l) => l,
+        Err(e) => return vec![format!("tmux refused a call: list-panes: {e}")],
+    };
+    let root = proc_root();
+    let mut refused = Vec::new();
+    let rows = l.lines().map(|r| r.splitn(5, ' ').collect::<Vec<_>>());
+    for c in rows.filter_map(|f| match f[..] {
+        [p, g, pid, m, cmd] if root.join(pid).exists() => gone(&root, p, m, g, cmd),
+        _ => None,
+    }) {
+        if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
+            refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
+        }
+    }
+    refused
+}
+
 /// What a sweep did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Swept {
     /// It walked, and tmux took every batch.
     Walked,
-    /// It walked, and tmux refused these calls, each in its words.
+    /// It walked, and tmux refused these calls, or gave no answer to them, each line as said.
     Refused(Vec<String>),
     /// It walked nothing: no server, no window, or a newer event's seq.
     Nothing,
 }
 
-/// The sweep: the formats' write, then every window's sums, every session's and the fleet's, in
-/// batches under [`BATCH_MAX`], each one `if-shell -F 1` call. tmux's hooks run it for what moves
+/// The sweep: first the [`heal`], then the formats' write, every window's sums, every session's and the
+/// fleet's, in batches under [`BATCH_MAX`], each one `if-shell -F 1` call. tmux's hooks run it for what moves
 /// or ends panes with no transition (cockpit.tmux), and the load runs it with no seq. With a seq of
 /// digits it waits [`SWEEP_PAUSE`] first and walks only if no newer event bumped
 /// `@cockpit_sweep_seq` meanwhile, so the newest one of a burst walks, after the last event. A
 /// window list tmux fails is no server, and walks nothing. One that tmux gives no answer to
-/// within `TMUX_WAIT` is refused, so the sweep says it. Each batch is sent even after one is
+/// within `TMUX_WAIT` is refused, so the sweep says it, and a batch it gives no answer to may
+/// still land, which the sweep says instead ([`WriteError`]). Each batch is sent even after one is
 /// refused. No lock: a sweep that dies leaves the counts stale until the next event, never stuck.
 /// A session id goes quoted, as tmux's parser leaves `$<digit>` alone today and the id need not
 /// rely on it.
@@ -1052,24 +1137,24 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     }
     let listed = match tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) {
         Ok(l) => l,
-        Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("list-windows: {}", TmuxError::NoAnswer)]),
+        Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("tmux refused a call: list-windows: {}", TmuxError::NoAnswer)]),
         Err(TmuxError::Failed(_) | TmuxError::Unreachable) => return Swept::Nothing,
     };
     let windows: Vec<&str> = listed.split_whitespace().collect();
     let Some(last) = windows.last() else {
         return Swept::Nothing;
     };
-    let mut refused = Vec::new();
+    let mut refused = heal();
     let mut clauses = vec![format!(" ; {}", defs())];
     clauses.extend(windows.iter().map(|&w| win_sums(w)));
     match tmux_said(&["list-sessions", "-F", "#{session_id}"]) {
         Ok(s) => clauses.extend(s.split_whitespace().map(|s| sess_sums(&format!("'{s}'")))),
-        Err(e) => refused.push(format!("list-sessions: {e}")),
+        Err(e) => refused.push(format!("tmux refused a call: list-sessions: {e}")),
     }
     clauses.push(fleet_sums(last));
     for b in batches(&clauses) {
         if let Err(e) = tmux_write_said(&["if-shell", "-F", "1", &b[" ; ".len()..]]) {
-            refused.push(e);
+            refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
     }
     if refused.is_empty() {
@@ -1102,7 +1187,8 @@ pub fn main(args: &[String]) -> i32 {
         [v, pane] if v == "recount" && is_pane_id(pane) => match recount(pane) {
             Ok(()) => 0,
             Err(e) => {
-                out::err_line(format_args!("cockpit-tui state recount: tmux refused the call: {e}"));
+                let e = e.refused_as(|said| format!("tmux refused the call: {said}"));
+                out::err_line(format_args!("cockpit-tui state recount: {e}"));
                 1
             }
         },
@@ -1113,7 +1199,7 @@ pub fn main(args: &[String]) -> i32 {
             }
             Swept::Refused(said) => {
                 for e in said {
-                    out::err_line(format_args!("cockpit-tui state sweep: tmux refused a call: {e}"));
+                    out::err_line(format_args!("cockpit-tui state sweep: {e}"));
                 }
                 crate::poll::ensure();
                 1
@@ -1457,6 +1543,7 @@ mod tests {
         let tail = [
             "@cockpit_cwd",
             "@cockpit_dir_before",
+            "@cockpit_claude_pid",
             "@cockpit_bill",
             "@cockpit_bill_file",
             "@cockpit_bill_mod",
@@ -1633,12 +1720,18 @@ mod tests {
         assert_eq!(off.len(), 7, "a request's off deletes no buffer");
         // #2112: the plugin's off deletes the queued review's buffer, last in the call
         let gone = request_call("%3", Req::Off(Some("cockpit-review-3".into())), None);
-        assert_eq!((gone[..7].to_vec(), &gone[7..]), (off, &buffer_drop("%3", "cockpit-review-3")[..]));
-        let ended = own_call("%3", Req::Ended(End::Keep, Some("cockpit-review-3".into())), 7, &Own::default());
-        assert_eq!(ended[ended.len() - 7..], buffer_drop("%3", "cockpit-review-3")[..]);
         assert_eq!(
-            buffer_drop("%3", "cockpit-review-3"),
-            [";", "if-shell", "-F", "-t", "%3", "1", "delete-buffer -b cockpit-review-3"]
+            (gone[..8].to_vec(), &gone[8..]),
+            ([off, vec![";".into()]].concat(), &buffer_drop("%3", "1", "cockpit-review-3")[..])
+        );
+        let ended = own_call("%3", Req::Ended(End::Keep, Some("cockpit-review-3".into())), 7, &Own::default());
+        assert_eq!(
+            ended[ended.len() - 7..],
+            [&[";".to_string()][..], &buffer_drop("%3", "1", "cockpit-review-3")].concat()[..]
+        );
+        assert_eq!(
+            buffer_drop("%3", "1", "cockpit-review-3"),
+            ["if-shell", "-F", "-t", "%3", "1", "delete-buffer -b cockpit-review-3"]
         );
         // tail()'s fleet sum reads #{@cockpit_subs} in every call, so the test is for the unsets
         for r in [Req::Interrupted, Req::InputEnded] {
@@ -1694,5 +1787,49 @@ mod tests {
         for s in [None, Some(""), Some("5a"), Some("-1")] {
             assert_eq!(window_format(s), "#{window_id}", "{s:?}");
         }
+    }
+
+    /// #2711: on a pane that runs no agent, a mark whose pid names no process, or a process with
+    /// another start time (the pid handed on), is gone: the queued review's buffer deleted, then
+    /// off's body, the mark unset and the tail, each under a test that reads 1 whole only while
+    /// the pane holds a state, the mark is unchanged and the pane runs no agent, so a cut test
+    /// clears nothing. A pane that runs an agent, by its glob or a version-shaped command, a live
+    /// mark, an unreadable stat, an empty mark and one that is not `pid:start` keep it.
+    #[test]
+    fn a_dead_or_reused_mark_is_gone_and_a_live_one_is_not() {
+        let root = std::env::temp_dir().join(format!("cockpit-gone-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("42")).unwrap();
+        std::fs::write(root.join("42/stat"), "42 (claude) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777 0\n").unwrap();
+        let mark = " ; set-option -pqu -t %3 @cockpit_claude_pid";
+        let off = format!(
+            "{}{}{mark}{}{}",
+            off_unset("%3"),
+            ended_unset("%3"),
+            since_clear("%3"),
+            ask_unset("%3")
+        );
+        let when = format!(
+            "#{{&&:#{{@panestate}},#{{&&:#{{==:#{{@cockpit_claude_pid}},42:9}},{}}}}}",
+            no_agent()
+        );
+        let drop = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},cockpit-review-3}}}},1}},1,0}}");
+        let run = format!("#{{?#{{==:{when},1}},1,0}}");
+        let inner = format!("if -F -t %3 '{run}' \"{off}{}\"", tail("%3"));
+        let want = ["if-shell", "-F", "-t", "%3", &drop, "delete-buffer -b cockpit-review-3", ";"]
+            .into_iter()
+            .chain(["if-shell", "-F", "-t", "%3", &run, &inner])
+            .map(String::from)
+            .collect::<Vec<_>>();
+        assert_eq!(gone(&root, "%3", "42:9", "0", "sleep"), Some(want), "another start");
+        assert!(gone(&root, "%3", "43:777", "", "bash").is_some(), "no such pid");
+        // A stat that cannot be read for another reason than a gone pid (here EISDIR) keeps it.
+        std::fs::create_dir_all(root.join("44/stat")).unwrap();
+        for m in ["42:777", "", "42", "x:777", "42:", "44:9"] {
+            assert_eq!(gone(&root, "%3", m, "0", "sleep"), None, "{m:?}");
+        }
+        for (glob, cmd) in [("1", "claude"), ("0", "2.1.246")] {
+            assert_eq!(gone(&root, "%3", "42:9", glob, cmd), None, "an agent runs: {cmd}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
