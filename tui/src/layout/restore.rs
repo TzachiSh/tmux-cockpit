@@ -214,7 +214,8 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 /// marked so (#2689): a made pane's folder is always named, so tmux never picks one. No other
 /// fallback: a folder tmux could not enter ([`folder_fault`], #1796), or an account, a
 /// transcript, a flag to pass again ([`check_flags`]) or an ssh command that is not there, fails
-/// the pane.
+/// the pane. When whether its conversation runs cannot be told, the plan is refused, and the
+/// line names the pane and its claude before the reason (#2718).
 fn pane_fate(
     w: &dyn super::World,
     p: &mut PanePlan,
@@ -235,7 +236,10 @@ fn pane_fate(
             return fail("no session id saved".into());
         };
         let first = || started.iter().find(|(s, _)| s == id).map(|(_, at)| at.clone());
-        running = w.running(id)?.or_else(first);
+        running = w
+            .running(id)
+            .map_err(|e| format!("{target}, claude {}: whether it runs cannot be told: {e}", short(id)))?
+            .or_else(first);
     }
     let folder = match (&running, &mut p.run) {
         (
@@ -3676,6 +3680,22 @@ mod tests {
             first_line(&w, pane()),
             format!("s:0.0  fail: no transcript of 0b5e7c1a for {a} {read}")
         );
+    }
+
+    /// #2718: a conversation whose running cannot be told refuses the restore, and the line names
+    /// the pane and its claude before the reason, which says what to do. Before, the line was the
+    /// reason alone.
+    #[test]
+    fn a_conversation_whose_running_cannot_be_told_refuses_the_plan_and_names_its_pane() {
+        let (_t, w, r) = rig("untold", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        *w.running_err.borrow_mut() = Some("tmux cut the pane listing three times: run it again".into());
+        put(
+            &w,
+            one_window(vec![pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), Some(&b)))]),
+        );
+        let why = "s:0.0, claude 0b5e7c1a: whether it runs cannot be told: tmux cut the pane listing three times: run it again";
+        assert_eq!(go(&w, &["plan", "latest"]), Err(Fail::Refused(why.into())));
     }
 
     /// #1691: a shell standing in for a conversation that runs elsewhere starts where the pane

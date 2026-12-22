@@ -135,7 +135,7 @@ impl World for Os {
     }
 
     fn running(&self, id: &str) -> Result<Option<String>, String> {
-        crate::resume::running(id).map_err(String::from)
+        crate::resume::running(id)
     }
 
     fn server_up(&self) -> Result<bool, String> {
@@ -1372,6 +1372,8 @@ mod tests {
         now: RefCell<SystemTime>,
         /// the sessions [`World::running`] finds, and the pane each runs in
         pub(super) running: RefCell<Vec<(String, String)>>,
+        /// what [`World::running`] says in place of an answer, when set
+        pub(super) running_err: RefCell<Option<String>>,
         pub(super) up: RefCell<Result<bool, String>>,
         /// every write, in order
         pub(super) writes: RefCell<Vec<Vec<String>>>,
@@ -1424,6 +1426,7 @@ mod tests {
                 server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
                 running: RefCell::new(Vec::new()),
+                running_err: RefCell::new(None),
                 up: RefCell::new(Ok(true)),
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
@@ -1510,6 +1513,9 @@ mod tests {
             *self.now.borrow()
         }
         fn running(&self, id: &str) -> Result<Option<String>, String> {
+            if let Some(why) = self.running_err.borrow().clone() {
+                return Err(why);
+            }
             Ok(self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone()))
         }
         fn server_up(&self) -> Result<bool, String> {

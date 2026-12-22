@@ -872,9 +872,11 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   before its Claude Code starts.
 - **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
   that an earlier pane of the same restore starts, is not started again: that pane is a shell in
-  its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags
-  are not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A
-  window that is there uses none of them either.
+  its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags are
+  not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A window
+  that is there uses none of them either. When whether it runs cannot be told, the plan is
+  refused, and the line names the pane and its claude first: `<session>:<window>.<pane>, claude
+  <id>: whether it runs cannot be told: <why>` (#2718).
 - **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
   pane <name>` keeps one owner.
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
@@ -1065,7 +1067,9 @@ and the `o` key agree on which sessions run (#1719).
   tree, so a claude off the list whose `@panestate` SessionStart or idle cleared runs no session
   here. One `list-panes -a`.
   When tmux or the agent list cannot be read, or the list is empty (#2066), it refuses, exit 1
-  with one line on stderr: no answer is no "not running".
+  with one line on stderr: no answer is no "not running". The listing is `data::pane_listing`'s,
+  which reads a listing tmux's format time limit cut again, up to three times (#2718). Cut at each
+  read, it refuses with `tmux cut the pane listing three times: run it again`.
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
 - **command** (#1796) prints the line that resumes the session in `<folder>`,
