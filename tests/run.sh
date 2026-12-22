@@ -23743,11 +23743,10 @@ printf '%s\n' \
   "{\"type\":\"assistant\",\"timestamp\":\"2026-08-27T10:00:00.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"col1\tcol2\"}}]}}" \
   > "$TJH/.claude/projects/$TJSLUG/$TJUUID.jsonl"
 "$TMUX_REAL" -L "$TJ" kill-pane -t "$TJB" >/dev/null 2>&1
-# -P names the pane. --rows finds the transcript by the pane's folder, which tmux reads only
-# once it can read the pane's process: wait for it (#2690).
+# -P names the pane: a list filtered by its folder missed it while tmux could not yet read
+# that folder (#2690). --rows needs no folder, as it finds the transcript by @cockpit_session.
 TJT=$("$TMUX_REAL" -L "$TJ" new-window -d -t t: -P -F '#{pane_id}' -c "$TJW" 'exec -a claude sleep 3600' \
     2>/dev/null)
-until_out "$(printf '%q' "$TJW")" "$TMUX_REAL" -L "$TJ" display-message -p -t "$TJT" '#{pane_current_path}'
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @panestate running          >/dev/null 2>&1
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @cockpit_session "$TJUUID"  >/dev/null 2>&1
 is "a TAB in a tool_use keeps --rows at 8 fields" "8" \
@@ -34683,8 +34682,6 @@ is "new-session - creates the .text name, cleaned of a leading dash and a space"
 # read a relative -c, so tm makes the folder absolute from its own first.
 mkdir -p "$SVD/h/rel/.git"; svh=$(cd "$SVD/h/rel" && pwd -P)
 svrun SV_LINE="new-session -" SV_TEXT=rel HOME=../h
-# tmux reads the new pane's folder only once it can read the pane's process: wait for it (#2690).
-until_out "$(printf '%q' "$svh")" "$TMUX_REAL" -L "$SVS" display-message -p -t rel: '#{pane_current_path}'
 is "a relative ~/NAME starts the session in that folder, read from where tm ran (#1796)" "$svh" \
    "$("$TMUX_REAL" -L "$SVS" display-message -p -t rel: '#{pane_current_path}' 2>/dev/null)"
 "$TMUX_REAL" -L "$SVS" kill-session -t rel
