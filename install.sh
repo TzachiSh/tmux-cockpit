@@ -869,7 +869,8 @@ if [ "$hooks" -eq 1 ]; then
     settings_one "$settings"
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
-    # exists. norm makes an absent matcher equal "".
+    # exists. norm makes an absent matcher equal "" and drops each hook's timeout, so a line of
+    # ours whose timeout the user raised is not appended a second time (#2711).
     # A line a release took out of the example, ours_jq's retired($e) under its own event, is
     # stripped, and the user's own hooks on that event stay (#2112).
     # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
@@ -892,7 +893,11 @@ if [ "$hooks" -eq 1 ]; then
             exit 1; }
     fi
     merged=$(jq -s "$ours_jq"'
-        def norm: if type == "object" then . + {matcher: (.matcher // "")} else . end;
+        def norm: if type == "object"
+            then . + {matcher: (.matcher // "")}
+                | .hooks |= (if type == "array"
+                    then map(if type == "object" then del(.timeout) else . end) else . end)
+            else . end;
         .[0].hooks as $mine | .[1] as $theirs
         | (.[0].statusLine // error("examples/claude-hooks.json holds no statusLine")) as $line
         | ($theirs.hooks // {} | with_entries(.key as $k | .value |=

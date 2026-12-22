@@ -317,7 +317,12 @@ per event only where missing, and re-running after an upgrade only adds what's
 new (a reformatted settings.json, e.g. from `jq -S` or Claude Code rewriting
 its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
-version no longer ships. It also sets cockpit's `statusLine`, which writes the
+version no longer ships. SessionEnd's `agent-state sub-end` has a `timeout` of 15 s, which
+raises Claude Code's SessionEnd budget from 1.5 s, so a slow tmux does not cancel the hook
+before it ends the pane's session (#2711). The run puts it on a `sub-end` line that has no
+timeout or a shorter one, and `install.sh --check` and the load's hooks hint name such a line
+(`SessionEnd agent-state sub-end with no timeout`, or `with a timeout under 15 s`). A longer
+timeout of yours stays. It also sets cockpit's `statusLine`, which writes the
 context fill, the usage reading and the session's title, in a `settings.json`
 that has none. One that is there stays, and the run says so (#1813). Only
 `scripts/agent-context` writes the title and usage, and cockpit reads your `statusLine`'s
