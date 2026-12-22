@@ -254,8 +254,9 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane: the
-/// one listing of all panes for a layout save and for the poller (#2718). [`NOT_POPUP`] is the
-/// row's first field and [`READ_END`] its end, and both are taken off. A row without its end was
+/// one listing of all panes for a layout save, the poller, the check of which pane runs a session
+/// (`resume::panes`) and the sweep's list of config dirs (#2718). [`NOT_POPUP`] is the row's first
+/// field and [`READ_END`] its end, and both are taken off. A row without its end was
 /// cut by tmux's format time limit, and the whole listing is read again ([`reread`]). The popup
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
 /// limit cut drops the pane's row whole, and a one-pane listing comes back empty, as if no pane
