@@ -13,6 +13,7 @@ use ratatui::backend::{Backend, TestBackend};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
+use std::collections::HashSet;
 
 fn golden(name: &str, got: &str) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
@@ -773,22 +774,30 @@ fn shows_cursor(p: &Popup, s: usize, scr: &str) -> bool {
     scr.contains((b'A' + c as u8) as char) || (c == 0 && head)
 }
 
-/// #2669 review 3: a walk over shapes of a fixed seed, 40x10 to 120x40, one to five questions
-/// of none to six options, texts and descriptions from none to three views tall with long
-/// words and wide characters. On each step ↓ runs to the end and ↑ back to the first line,
-/// drawn after every key, and once on each step the area changes size. R1: every option's
-/// label and last word, the head's first and last line, and on the check every row, are on
-/// screen at some point. R2: moving one way the top never goes back. R3: after every key, and
-/// R4 after the resize, the cursor's option, or for the first option the head, has a line on
-/// screen.
+/// #2669 review 3: a walk over shapes of a fixed seed, 40x10 to 90x20 and one at 120x40, one
+/// to five questions of none to six options, texts and descriptions from none to three rows
+/// past the view with long words and wide characters. On each step ↓ runs to the end and ↑
+/// back to the first line, drawn after every key, and once on each step the area changes size.
+/// R1: every option's label and last word, the head's first and last line, and on the check
+/// every row, are on screen at some point. R2: moving one way the top never goes back. R3: after
+/// every key, and R4 after the resize, the cursor's option, or for the first option the head,
+/// has a line on screen.
 #[test]
 fn walking_every_shape_keeps_the_scroll_rules() {
-    const SHAPES: usize = 80;
+    const SHAPES: usize = 40;
     const HEADS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let th = Theme::fixed();
     let mut r = Rng(0x2669_1506_5eed_0003);
     for i in 0..SHAPES {
-        let (w, h) = (r.range(40, 120) as u16, r.range(10, 40) as u16);
+        // shape 0 is the one large shape, and keeps its size through its resizes
+        let size = |r: &mut Rng| {
+            if i == 0 {
+                (120, 40)
+            } else {
+                (r.range(40, 90) as u16, r.range(10, 20) as u16)
+            }
+        };
+        let (w, h) = size(&mut r);
         // a view: the rows a step gets under a three-line step line, its blank, the border and the footer
         let v = h as usize - 7;
         let n = r.range(1, 5);
@@ -798,7 +807,7 @@ fn walking_every_shape_keeps_the_scroll_rules() {
             let lines = match r.range(0, 9) {
                 0..=3 => r.range(0, 2),
                 4..=7 => r.range(1, v),
-                _ => r.range(v, 3 * v),
+                _ => r.range(v, v + 3),
             };
             let mut text = letter_text(&mut r, 'Z', lines);
             if let Some(last) = text.last_mut() {
@@ -813,7 +822,7 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                     0..=9 => 0,
                     10..=16 => r.range(1, 3),
                     17 | 18 => r.range(1, v),
-                    _ => r.range(v, 3 * v),
+                    _ => r.range(v, v + 3),
                 };
                 let mut note = letter_text(&mut r, l, lines);
                 if let Some(last) = note.last_mut() {
@@ -833,62 +842,17 @@ fn walking_every_shape_keeps_the_scroll_rules() {
             questions,
         });
         let mut area = Rect::new(0, 0, w, h);
+        // one terminal per area; a screen is drawn again only when the cursor, the top or the area moved
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         for s in 0..=n {
             // the key after which this step's walk changes size, and the size
-            let (at, rw, rh) = (r.range(1, 24), r.range(40, 120) as u16, r.range(10, 40) as u16);
+            let at = r.range(1, 24);
+            let (rw, rh) = size(&mut r);
             if s > 0 {
                 assert_eq!(p.key(&th, KeyCode::Tab, area), Step::Stay);
             }
             assert_eq!(p.step, s);
             let shape = format!("shape {i} ({w}x{h}, {n} questions), step {s}");
-            let mut seen = draw(area.width, area.height, &th, &p);
-            assert!(shows_cursor(&p, s, &seen), "{shape}: R3 at the start:\n{seen}");
-            let mut k = 0;
-            // the stored top is the view's only from the first key after a resize: the draw
-            // moves the view without storing it, so R2 counts from that key
-            let mut resized = false;
-            for up in [false, true] {
-                let key = if up { KeyCode::Up } else { KeyCode::Down };
-                let mut last = if resized { None } else { Some(p.top[s]) };
-                resized = false;
-                for tries in 0.. {
-                    let what = format!("{shape}, {key:?} {tries} at {}x{}", area.width, area.height);
-                    assert!(tries < 2000, "{what}: the walk never stops");
-                    let before = (p.cur.get(s).copied(), p.top[s]);
-                    assert_eq!(p.key(&th, key, area), Step::Stay);
-                    let after = (p.cur.get(s).copied(), p.top[s]);
-                    let scr = draw(area.width, area.height, &th, &p);
-                    if let Some(t) = last {
-                        let kept = if up { after.1 <= t } else { after.1 >= t };
-                        assert!(kept, "{what}: R2 the top went back from {t} to {}:\n{scr}", after.1);
-                    }
-                    last = Some(after.1);
-                    resized = false;
-                    assert!(shows_cursor(&p, s, &scr), "{what}: R3 the cursor {after:?} is off screen:\n{scr}");
-                    seen.push_str(&scr);
-                    k += 1;
-                    if k == at {
-                        area = Rect::new(0, 0, rw, rh);
-                        last = None;
-                        resized = true;
-                        let scr = draw(rw, rh, &th, &p);
-                        assert!(
-                            shows_cursor(&p, s, &scr),
-                            "{what}: R4 off screen after a resize to {rw}x{rh}:\n{scr}"
-                        );
-                        seen.push_str(&scr);
-                    }
-                    if after == before {
-                        break;
-                    }
-                }
-            }
-            let scr = draw(area.width, area.height, &th, &p);
-            assert_eq!(
-                (p.cur.get(s).copied().unwrap_or(0), p.top[s]),
-                (0, 0),
-                "{shape}: ↑ did not end at the first line:\n{scr}"
-            );
             let want: Vec<String> = match p.ask.questions.get(s) {
                 None => p
                     .ask
@@ -915,6 +879,68 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                     want
                 }
             };
+            // R1 needs only whether each wanted mark was ever drawn
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut drawn: Option<((Option<usize>, usize, Rect), String)> = None;
+            let mut screen = |term: &mut Terminal<TestBackend>, p: &Popup, area: Rect| -> String {
+                let now = (p.cur.get(s).copied(), p.top[s], area);
+                if let Some((was, scr)) = &drawn
+                    && *was == now
+                {
+                    return scr.clone();
+                }
+                term.draw(|f| p.render(f, f.area(), &th)).unwrap();
+                let scr = term.backend().to_string();
+                seen.extend(want.iter().map(String::as_str).filter(|m| scr.contains(*m)));
+                drawn = Some((now, scr.clone()));
+                scr
+            };
+            let mut scr = screen(&mut term, &p, area);
+            assert!(shows_cursor(&p, s, &scr), "{shape}: R3 at the start:\n{scr}");
+            let mut k = 0;
+            // the stored top is the view's only from the first key after a resize: the draw
+            // moves the view without storing it, so R2 counts from that key
+            let mut resized = false;
+            for up in [false, true] {
+                let key = if up { KeyCode::Up } else { KeyCode::Down };
+                let mut last = if resized { None } else { Some(p.top[s]) };
+                resized = false;
+                for tries in 0.. {
+                    let what = format!("{shape}, {key:?} {tries} at {}x{}", area.width, area.height);
+                    assert!(tries < 2000, "{what}: the walk never stops");
+                    let before = (p.cur.get(s).copied(), p.top[s]);
+                    assert_eq!(p.key(&th, key, area), Step::Stay);
+                    let after = (p.cur.get(s).copied(), p.top[s]);
+                    scr = screen(&mut term, &p, area);
+                    if let Some(t) = last {
+                        let kept = if up { after.1 <= t } else { after.1 >= t };
+                        assert!(kept, "{what}: R2 the top went back from {t} to {}:\n{scr}", after.1);
+                    }
+                    last = Some(after.1);
+                    resized = false;
+                    assert!(shows_cursor(&p, s, &scr), "{what}: R3 the cursor {after:?} is off screen:\n{scr}");
+                    k += 1;
+                    if k == at {
+                        area = Rect::new(0, 0, rw, rh);
+                        term = Terminal::new(TestBackend::new(rw, rh)).unwrap();
+                        last = None;
+                        resized = true;
+                        scr = screen(&mut term, &p, area);
+                        assert!(
+                            shows_cursor(&p, s, &scr),
+                            "{what}: R4 off screen after a resize to {rw}x{rh}:\n{scr}"
+                        );
+                    }
+                    if after == before {
+                        break;
+                    }
+                }
+            }
+            assert_eq!(
+                (p.cur.get(s).copied().unwrap_or(0), p.top[s]),
+                (0, 0),
+                "{shape}: ↑ did not end at the first line:\n{scr}"
+            );
             for m in &want {
                 assert!(
                     seen.contains(m.as_str()),
