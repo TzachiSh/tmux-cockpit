@@ -3166,7 +3166,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
             }
             Seen::Pressed(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed"));
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
             }
             Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) => {}
         }
