@@ -1197,6 +1197,34 @@ record, which would read as unset (#2608). Each record ends in the pid too, and 
 it, an empty one too, is cut and read again the same way. A third cut is the verb's error `tmux cut
 the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). A read
 that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
+A state write that sets `@panestate` (running, needs-input, error or done) prints a mark right after
+the set, `cockpit-mark:<n>:` with `@panestate` as it stands and the server's pid, `:` apart, `<n>`
+its place among the call's marks. The hook reads tmux's answer, so the mark never reaches Claude
+Code or the board. A cut on `@panestate`'s own name ends only that set, so the mark shows the old
+state. The hook then sends that state's guarded call again on its own, without the pane writes or
+the auto-mode run after it. Its test also needs `@panestate` to hold the state the mark showed, so
+a newer hook's write of a different state in between stays. It writes only on a test read whole as
+1. Its else body only shows: nothing for a test read whole as 0, and for a cut test a mark with
+`@panestate` and no pid, so a cut test writes nothing and the call is sent again. Over needs-input the test also needs the ask's key and text unset,
+as the first call had just unset them: a newer hook's ask writes them before its own needs-input,
+which its guard refuses as already there, and its ▲ stays. A newer write of the state the mark
+showed, as running again after a lost done, is covered, and the next hook puts it right. A mark
+with no pid at its end was cut and is sent again the same way. A guard that refuses prints no
+mark, and that write is done. Only a third cut is the verb's error `tmux cut the state write of %N
+3 times` (#2719). Two cuts in one call, one on the set and one on the mark before its state, are
+not healed: such a mark, or a mark cut whole, which prints an empty line, cannot tell whether the
+set landed. The hook sends nothing again, and the verb's error is `tmux cut the state write of %N
+and its report, so it may not have landed`, a false alarm when only the mark was cut. A cut on
+`@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
+the new ▲ (#2719). When the set's name and the unset of the ask's key or text are both cut in
+one call, the old text still stands, the call sent again refuses, and the ▲ stays with no word:
+two cuts in one call, accepted. So is a cut on `@cockpit_fg`'s own name in the first call, which
+the call sent again does not write: the next hook writes it. A write the mark reports as maybe not landed, and a call sent
+again that tmux refuses or does not answer, ends nothing: the hook still sends its other state
+calls, the put back and the poller start, then fails. The
+poller's writes print no mark, as it writes again on each good read. The
+writes that unset `@panestate` (off, a session's end, idle, interrupted, input-ended and gone)
+carry no `-q`, so a cut there fails the whole call, and the verb says so.
 It reads these fields of the hook payload and writes them with `set-option -p`, which does not
 expand formats:
 
