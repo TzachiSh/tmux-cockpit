@@ -7,8 +7,8 @@
 //! and panic is one fault, and the plugins after it still run. `on` runs through
 //! [`crate::panics::in_plugin`], so its panic is caught, and a panic anywhere else still ends the
 //! process by SIGABRT. [`sub`] is the work of a `sub-*` verb and of `session` around it, which
-//! reads `@cockpit_trace` and the switches in one tmux call and writes the trace line the mode asks
-//! for ([`super::trace`]). A fault is that line's alone, and the verb is still done (ruling 5 on
+//! reads `@cockpit_trace` and the switches in one tmux call, made again when tmux cut its answer
+//! ([`crate::data::reread`]), and writes the trace line the mode asks for ([`super::trace`]). A fault is that line's alone, and the verb is still done (ruling 5 on
 //! #2119).
 use super::env::Env;
 use super::event::HookEvent;
@@ -203,11 +203,12 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. `faulted` is whether the walk to the claude above the hook faulted, which the plugins'
 /// [`Ctx`] carries (#1992, #2112). The one read also gives `@cockpit_rewake_cap`'s global value
-/// to each plugin's [`Ctx`] ([`super::review::REWAKE_CAP`]). The line's `tmux_calls` counts the
-/// read, the one call of the pane writes and the states, each state sent alone, a put back's read
-/// and write, the start's read of its slot, which it is written before, and the calls a plugin
-/// made itself ([`Run::calls`]), review-gate's drain. The calls of a start that runs a poller are
-/// not counted, and neither are a plugin's own reads, as review-gate's label for a line it says
+/// to each plugin's [`Ctx`] ([`super::review::REWAKE_CAP`]). The line's `tmux_calls` counts each
+/// try of the read, made again when tmux cut its answer ([`crate::data::reread`], #2699), the one
+/// call of the pane writes and the states, each state sent alone, a put back's read and write, the
+/// start's read of its slot, which it is written before, and the calls a plugin made itself
+/// ([`Run::calls`]), review-gate's drain. The calls of a start that runs a poller are not counted,
+/// and neither are a plugin's own reads, as review-gate's label for a line it says
 /// ([`crate::data::label_of`]): a display-message, and the first time in a process the agent
 /// list's show-option. The line is written before the states are sent, so a state write sent
 /// again after a cut (#2719, [`crate::panestate::send_with`]) is not counted either.
@@ -219,7 +220,7 @@ pub fn sub(
     start: Instant,
     cut: bool,
     faulted: bool,
-    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let at = super::now(super::clock())?;
@@ -234,7 +235,7 @@ pub fn sub(
         None => Vec::new(),
     };
     let (s, tmux_calls) = if env.in_pane() {
-        (settings(plugins, pane, &reads, read)?, 1u32)
+        settings(plugins, pane, &reads, read)?
     } else {
         let s = Settings {
             mode: Mode::Errors,
@@ -359,29 +360,32 @@ struct Settings {
 /// `@cockpit_trace`, then each plugin's ([`super::plugin::option`]), then the cap
 /// ([`super::review::REWAKE_CAP`]), and for those reads. Each is the global option, so a value set
 /// on a session, a window or the pane is not read, as review-gate's `show-option -g` read none
-/// (#2112). In the binary `read` is [`crate::data::options_and_reads`], one tmux call (#2112), and
-/// its failure is in that function's words. A value that names no mode or no switch is an error,
-/// and then no plugin runs (ruling 7 on #2119). The cap's value is review-gate's to read.
+/// (#2112). In the binary `read` is [`crate::data::options_and_reads`], one tmux call (#2112), made
+/// again when tmux cut its answer (#2704), and its failure is in that function's words. With the
+/// settings comes how many tmux calls `read` made (#2699). A value that names no mode or no switch
+/// is an error, and then no plugin runs (ruling 7 on #2119). The cap's value is review-gate's to
+/// read.
 #[allow(clippy::type_complexity)]
 fn settings(
     plugins: &[&dyn Plugin],
     pane: Option<&str>,
     reads: &[&str],
-    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>), String>,
-) -> Result<Settings, String> {
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String>,
+) -> Result<(Settings, u32), String> {
     let options: Vec<String> = plugins.iter().map(|p| super::plugin::option(p.name())).collect();
     let mut names = vec![trace::OPTION];
     names.extend(options.iter().map(String::as_str));
     names.push(super::review::REWAKE_CAP);
-    let (said, answers) = read(&names, pane, reads)?;
+    let (said, answers, calls) = read(&names, pane, reads)?;
     let mode = trace::named(&said[0])?;
     let switches = plugins.iter().zip(&said[1..]).map(|(p, v)| super::plugin::switch(p.name(), v));
-    Ok(Settings {
+    let s = Settings {
         mode,
         switches: switches.collect::<Result<_, _>>()?,
         cap: said[names.len() - 1].clone(),
         answers,
-    })
+    };
+    Ok((s, calls))
 }
 
 #[cfg(test)]
@@ -493,8 +497,9 @@ mod tests {
         }
     }
 
-    /// What the one read answers: a value for each option, and an answer for each pane read.
-    type Said = Result<(Vec<String>, Vec<String>), String>;
+    /// What the one read answers: a value for each option, an answer for each pane read, and the
+    /// tmux calls it made.
+    type Said = Result<(Vec<String>, Vec<String>, u32), String>;
 
     /// The read of a call out of a tmux pane, which makes none.
     fn unread(_: &[&str], _: Option<&str>, _: &[&str]) -> Said {
@@ -509,7 +514,7 @@ mod tests {
             assert_eq!(names.len(), said.len() + 1, "{names:?}");
             assert_eq!(names.last(), Some(&"@cockpit_rewake_cap"), "{names:?}");
             assert!(reads.is_empty(), "{reads:?}");
-            Ok((said.iter().map(|s| s.to_string()).chain([String::new()]).collect(), Vec::new()))
+            Ok((said.iter().map(|s| s.to_string()).chain([String::new()]).collect(), Vec::new(), 1))
         }
     }
 
@@ -854,7 +859,7 @@ mod tests {
             let mut said = vec![String::new(); names.len()];
             said[0] = "on".into();
             said[names.len() - 1] = "7".into();
-            Ok((said, Vec::new()))
+            Ok((said, Vec::new(), 1))
         };
         assert_eq!(sub(&env, &ev, &[&Sees], Instant::now(), false, true, opts, &mut sink()), Ok(()));
         let tmux = Some("/zz/default,1,0".to_string());
@@ -870,7 +875,7 @@ mod tests {
         let observe = |names: &[&str], _: Option<&str>, _: &[&str]| -> Said {
             let mut said = vec![String::new(); names.len()];
             said[1] = "observe".into();
-            Ok((said, Vec::new()))
+            Ok((said, Vec::new(), 1))
         };
         let f = fixture("dispatch-cap-observed");
         let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
@@ -896,7 +901,7 @@ mod tests {
         let mut asked = Vec::new();
         let opts = |names: &[&str], _: Option<&str>, _: &[&str]| -> Said {
             asked = names.iter().map(|n| n.to_string()).collect();
-            Ok((vec![String::new(); names.len()], Vec::new()))
+            Ok((vec![String::new(); names.len()], Vec::new(), 1))
         };
         assert_eq!(paned(&f.0, &[&P("first", START, a), &P("second", START, b)], opts), Ok(()));
         assert_eq!(
@@ -938,7 +943,7 @@ mod tests {
         let mut asked = (None, Vec::new());
         let opts = |names: &[&str], pane: Option<&str>, reads: &[&str]| -> Said {
             asked = (pane.map(String::from), reads.iter().map(|r| r.to_string()).collect::<Vec<_>>());
-            Ok((vec![String::new(); names.len()], vec!["%5\u{1f}y\n".into()]))
+            Ok((vec![String::new(); names.len()], vec!["%5\u{1f}y\n".into()], 1))
         };
         assert_eq!(paned(&f.0, &[&Reads, &P("next", START, a)], opts), Ok(()));
         assert_eq!(asked, (Some("%5".to_string()), vec!["#{pane_id}x".to_string()]));
@@ -955,7 +960,7 @@ mod tests {
         let mut asked = Vec::new();
         let opts = |names: &[&str], _: Option<&str>, _: &[&str]| -> Said {
             asked = names.iter().map(|n| n.to_string()).collect();
-            Ok((vec![String::new(); names.len()], Vec::new()))
+            Ok((vec![String::new(); names.len()], Vec::new(), 1))
         };
         assert_eq!(
             sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, false, opts, &mut sink()),
