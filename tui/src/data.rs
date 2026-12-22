@@ -264,6 +264,11 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// its pane lives, so every field that can hold one turns it into a space in its format, as
 /// [`FIELDS`]' do: an option keeps the value it was set to. tmux 3.8 keeps none in a name, a title
 /// or a command (`clean_name` in tmux.c).
+/// `panestate::sweep`'s list of marked panes stays off it: its `-f` is the marked-pane test, not
+/// the popup test, so a cut filter only leaves a pane to the next sweep. A row cut short is skipped,
+/// or meets `gone`'s guard, which clears only on a test read whole in the server
+/// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
+/// command, hold no newline.
 pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
     let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
     reread(&["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
