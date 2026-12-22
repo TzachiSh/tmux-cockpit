@@ -484,7 +484,7 @@ Inside the board, the list (the default layout):
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
-| `esc` | the first that applies: dismiss a `✕` note, close the info overlay, close the find field (clearing it), clear a kept filter, close the board |
+| `esc` | the first that applies: dismiss a `✕` note, close the info screen or the ask popup, close the find field (clearing it), clear a kept filter, close the board |
 | `^C` | close the board from anywhere, the find field included |
 
 In the find field every printable key is text, `q`, `?` and the act and
@@ -518,7 +518,7 @@ In the tiles (`v`):
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `▲` agent, ask any other. The footer says which. Phase 1 jumps on a `▲` and notes it on the rest. Phase 2 opens the reply overlay |
+| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the ask popup](#the-ask-popup). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude between turns, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. A claude is between turns when its hooks say `done` or `error`, or when they set no state yet, as from its start until its first prompt or after an interrupt, while no task holds its turn (`@cockpit_bg`) and its hooks saw that claude start (`@cockpit_claude_pid`, #2671). There it leaves the note `switch is for a claude between turns: done, error, or started with no turn running, with no background work running`, and nothing exits |
@@ -526,7 +526,7 @@ In the tiles (`v`):
 | `v` | the list |
 | `^L` | refetch and redraw now |
 | `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
-| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen open, `q` and `esc` close only that screen, and `^C` still closes the board |
+| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen or the ask popup open, `q` and `esc` close only that, and `^C` still closes the board |
 
 `h`/`l` fold in the list and move a column in the tiles: tree-view convention
 in one, grid convention in the other. The help and the footer are generated
@@ -746,6 +746,37 @@ to its pane, and reserves the action line `deliver %N`. Its design is on
 [#61](https://github.com/TzachiSh/tmux-cockpit/issues/61), in the research
 lane's `ux.md` §2.
 
+## The ask popup
+
+`a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread draws
+that ask over the board (#1506). The board's transcript fold reads the ask each tick, so the
+popup reads no transcript and starts no process. It is read-only: the footer says
+`read-only · answer in the pane · ↵ jump`, and the answer is given in the pane.
+
+The top line lists each question's header, then `check`. The one on screen is marked by `▎`
+(`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
+"question k of N" when there are several, and its options as the panel draws them, each
+option's description wrapped in full under its label. Each option has a mark: `[ ]` on a
+multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is picked
+when it opens. The picks stay in the popup only and fill the check step, which lists every
+question by its digit with its picks, or `— not answered`.
+
+| key | does |
+|-----|------|
+| `↑` `↓` `j` `k` | move between the options. An option taller than the popup scrolls a line at a time before the cursor leaves it, and `↑` on the first option scrolls up to the question. On the check step they scroll it |
+| `space` | pick the option: a multi-select question toggles it, another replaces its pick |
+| `←` `→` `⇥` `⇧⇥` | the previous / next question. `→` past the last is the check step |
+| `c` | the check step |
+| `1`-`9` | on the check step, back to that question |
+| `↵` | jump to the pane and close the board, as `↵` on its row does |
+| `esc` `q` | close the popup |
+| `?` | the keys |
+
+When a new read finds the pane's ask gone (answered or dismissed in the pane, or the pane
+closed), the popup closes with the note `the question is no longer open`; when it finds
+another ask in its place, with `a newer ask replaced it`. A board too
+small for the popup shows `make the window larger or rotate`, and any key closes it.
+
 ## The info screen
 
 `cockpit-tui info %N` is what `prefix i` opens, in a popup that runs it through
@@ -767,15 +798,23 @@ ages and the `/btw` pointer for an agent pane, `review` with the queued review's
 `base`, `session`, `title`, `tui` and the review dir with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
-uncommitted), so the screen names what `prefix r` diffs against. Both read
-their ref rows split on the US byte, so an empty upstream field keeps its
-place and `origin/HEAD` serves as the base when the branch has no upstream,
-ahead of a local `main` or `master`. A repo with no commit yet has no `base`
-row. When git fails to read HEAD (any answer but a sha or `rev-parse`'s exit 1),
-the row reads `git: failed to read HEAD` (#2277). Each read has a limit: the root's and
-HEAD's `rev-parse` 2 s each, and the base's reads 20 s together. A git past it is killed
-with its process group, and the row reads `git timed out after <N> s`. A root that timed
-out leaves no base and no review dir, since both follow the root.
+uncommitted), so the screen names what `prefix r` diffs against. The shell's
+`review_base` splits its ref rows on the US byte and the Rust one on a tab
+(`%09`), so on each side an empty upstream field keeps its place and
+`origin/HEAD` serves as the base when the branch has no upstream, ahead of a
+local `main` or `master`. The root reads as `tmux-review`'s does: a
+folder in no repo, where git exits 128 and no `.git` sits on the walk up to
+`GIT_CEILING_DIRECTORIES`, shows the folder itself. Any other failure, a repo git
+refuses or cannot read, a folder that is gone, a crash or a git that never started, reads
+`git could not read the repo at <dir>` (#2572). A folder in no repo and a repo with no
+commit yet have no `base` row (#2660). When git fails to read HEAD (any answer but a sha
+or `rev-parse`'s exit 1, #2277) or any read of the base fails, the row reads `git could
+not read the review base` (#2572); `merge-base` finding no merge base is an answer, and
+the base is uncommitted.
+Each read has a limit: the root's and HEAD's `rev-parse` 2 s each, and the base's reads
+20 s together. A git past it is killed with its process group, and the row reads
+`git timed out after <N> s`. A root that timed out or could not be read leaves no base
+and no review dir, since both follow the root.
 
 Text from outside (a transcript, a title, a path) is cleaned by `pick::clean`
 before it is drawn (a tab is a space, and control, bidi, line separator and

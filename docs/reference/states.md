@@ -488,8 +488,11 @@ Beside it the same `Stop` writes `@cockpit_bg`, the number of entries that
 hold the pane (see [how-it-works.md](../how-it-works.md#background-work)): subagents, shells,
 monitors and workflows, counted together. It lives from a `Stop` to the
 next prompt: rewritten whole at every `Stop`, unset at 0, and unset at
-`UserPromptSubmit`, a typed prompt or a task's wake, since every turn opens
-with one and the `Stop` that ends the turn writes it again. `SessionStart`
+`UserPromptSubmit`, a typed prompt or a task's wake, and the `Stop` that ends
+the turn writes it again. With in-process teammates, a lead that a teammate's
+idle message wakes opens its turn with no `UserPromptSubmit` (see
+[Deliberately unwired](#deliberately-unwired)), so it keeps the count until
+that `Stop`. `SessionStart`
 and `SessionEnd` clear it too, and the idle notification keeps it. A turn cut
 with Esc fires no `Stop`, so nothing writes the count again after that
 prompt. Its one reader is the idle notification (`idle_prompt`): while

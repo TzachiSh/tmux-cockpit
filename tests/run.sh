@@ -4775,10 +4775,12 @@ unset -f rge_err rge_n rge_set; unset RGE RGELOG RGEC rge_pre rge_s
 # safe.directory=* there would hide the refusal. GIT_TEST_ASSUME_DIFFERENT_OWNER is git's
 # own switch for a repo another uid owns (setup.c, ensure_valid_ownership).
 RGO=$(mktmpd); : > "$RGO/gitconfig"
-mkdir -p "$RGO/none" "$RGO/badfile" "$RGO/top/ceil/plain" "$RGO/own/sub/api" "$RGO/home"
+mkdir -p "$RGO/none" "$RGO/badfile" "$RGO/top/ceil/plain" "$RGO/own/sub/api" "$RGO/home" \
+    "$RGO/bf/x/plain"
 git init -q "$RGO/own" >/dev/null 2>&1; git init -q "$RGO/top" >/dev/null 2>&1
 ln -s "$RGO/own/sub" "$RGO/home/work"; ln -s "$RGO/top/ceil" "$RGO/cl"
 printf 'gitdir: %s/gone\n' "$RGO" > "$RGO/badfile/.git"
+printf 'gitdir: %s/gone\n' "$RGO" > "$RGO/bf/.git"
 rgo_env="GIT_CONFIG_GLOBAL=$(printf '%q' "$RGO/gitconfig") GIT_CONFIG_NOSYSTEM=1"
 rgo_own="GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CEILING_DIRECTORIES=$(printf '%q' "$RGO")"
 rgo() {                       # <dir> <env...> -> D=<--delta's exit>
@@ -4817,6 +4819,18 @@ is "--delta never looks for a .git above a ceiling, as git does not (exit 1)" "D
 # git resolves a ceiling entry's symlinks before it compares (setup.c), so does the walk.
 is "--delta stops at a ceiling named through a symlink, as git does (exit 1)" "D=1" \
     "$(rgo "$RGO/top/ceil/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' "$RGO/cl")")"
+# #2660, the rows tui/tests/info_git_fail.rs has for the Rust walk, on a .git git rejects in
+# bf: git exits 128 below it either way, and the walk decides. A relative entry is dropped,
+# as setup.c drops it. This one climbs to / from any folder up to 64 deep and names bf/x, so
+# kept it would stop the walk there.
+rgo_rel=$(printf '../%.0s' {1..64})${RGO#/}/bf/x
+is "--delta drops a relative ceiling entry and walks on to the .git above (exit 2)" "D=2" \
+    "$(rgo "$RGO/bf/x/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' "$rgo_rel:$RGO")")"
+# One trailing / comes off a ceiling taken as written after an empty entry; a resolved one
+# never ends in /. Kept whole, it would match no folder, and the walk would reach bf's .git.
+rgo_p=$(cd -P -- "$RGO" && pwd -P)
+is "--delta stops at a ceiling written with a trailing / (exit 1)" "D=1" \
+    "$(rgo "$RGO/bf/x/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' ":$rgo_p/bf/x/")")"
 # After an empty entry git keeps a ceiling as written: the symlink then matches nothing,
 # and git walks on to the repo above and refuses it. The second ceiling assignment wins.
 if [ -n "$rgo_knob" ]; then
@@ -4836,7 +4850,7 @@ else
     skip_ "the Stop hook on a repo git refuses: $rgo_skip"
 fi
 "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_dir
-unset RGO rgo_env rgo_own rgo_knob rgo_skip; unset -f rgo rgo_git
+unset RGO rgo_env rgo_own rgo_knob rgo_skip rgo_rel rgo_p; unset -f rgo rgo_git
 # Only exit 1, no difference, clears a pending mark.
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 is "a clean tree clears a pending mark" "|GRC=0" \
@@ -24832,6 +24846,83 @@ case "$(kb_cap)" in
 kb_gone "$KBW"
 is "and nothing was written" "" "$(cat "$KG/act" 2>/dev/null)$(cat "$KG/act.expect" 2>/dev/null)"
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
+fi
+
+echo "== the ask popup (#1506): a opens it on a waiting ask, jumps elsewhere, closes when answered, ↵ jumps =="
+# The real binary on a private server with two ▲ agents. AUQ's transcript, under the board's
+# CLAUDE_CONFIG_DIR, holds an open main-thread AskUserQuestion in Claude Code's rows; AUP has no
+# transcript, as a tool's permission prompt leaves it. Each board writes its action to its own
+# COCKPIT_ACTION file, as the wrapper sets it. A row's question shows on its line once the fetch
+# has read the ask, so a waits for that line before it is sent.
+if need_tmux "the ask popup"; then :; else
+AU="cockpit-au-$$"; SOCKS="$SOCKS $AU"; AUD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$AUD/state" "$AUD/cfg/projects/-p" "$AUD/q" "$AUD/p"
+AUT="$AUD/cfg/projects/-p/s.jsonl"
+au_ask() {                    # <tool_use id> <question>: an assistant row that asks it
+    local u='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s",'
+    u+='"name":"AskUserQuestion","input":{"questions":[{"question":"%s","header":"Merge",'
+    u+='"multiSelect":false,"options":[{"label":"Yes","description":"squash"},'
+    u+='{"label":"No","description":"wait"}]}]}}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1" "$2"
+}
+au_result() {                 # <tool_use id>: the user row that answers it in the pane
+    local u='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s",'
+    u+='"content":"Yes"}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1"
+}
+au_ask toolu_1 'Merge the au branch?' > "$AUT"
+"$TMUX_REAL" -L "$AU" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$AUD" \
+    'exec sleep 3600' >/dev/null 2>&1
+AUQ=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+AUP=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+"$TMUX_REAL" -L "$AU" set -p -t "$AUQ" @panestate needs-input \; \
+    set -p -t "$AUQ" @cockpit_transcript "$AUT" \; \
+    set -p -t "$AUP" @panestate needs-input \; \
+    set -p -t "$AUP" @panestate_msg 'Bash: git push' >/dev/null 2>&1
+au_open() {                   # <pane> <action-dir> -> AUW, a board on that pane
+    AUW=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+        "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$AUD/state") CLAUDE_CONFIG_DIR=$(tq "$AUD/cfg") \
+COCKPIT_ACTION=$(tq "$2/act") $(tq "$COCKPIT_TUI_BIN") board --select $1")
+    until_cap "$AU" "$AUW" '*board · 2 agents*'
+}
+au_cap() { "$TMUX_REAL" -L "$AU" capture-pane -p -J -t "$AUW" 2>/dev/null; }
+au_foot='read-only · answer in the pane · ↵ jump'
+au_row="#1506: a on a ▲ agent with an open ask opens the popup on its question"
+au_open "$AUQ" "$AUD/q"
+until_cap "$AU" "$AUW" '*Merge the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+if until_cap "$AU" "$AUW" "*$au_foot*" && [ -z "$(cat "$AUD/q/act" 2>/dev/null)" ]; then
+    case "$(au_cap)" in *'( ) Yes'*'( ) No'*) ok "$au_row" ;;
+        *) bad "$au_row" "the question's options, nothing picked" "$(au_cap)" ;; esac
+else bad "$au_row" "$au_foot, no action" "$(au_cap)|$(cat "$AUD/q/act" 2>/dev/null)"
+fi
+au_row="#1506: the ask answered in the pane closes the popup with a note on the next snapshot"
+au_result toolu_1 >> "$AUT"
+if until_cap "$AU" "$AUW" '*the question is no longer open*'; then
+    case "$(au_cap)" in *read-only*) bad "$au_row" "no popup" "$(au_cap)" ;;
+        *) ok "$au_row" ;; esac
+else bad "$au_row" "the question is no longer open" "$(au_cap)"
+fi
+au_row="#1506: ↵ in the popup jumps to its pane"
+au_ask toolu_2 'Ship the au branch?' >> "$AUT"
+until_cap "$AU" "$AUW" '*Ship the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_cap "$AU" "$AUW" "*$au_foot*" || bad "$au_row" "the popup on the newer ask" "$(au_cap)"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" Enter
+until_file "$AUD/q/act" 'jump*'
+is "$au_row" "jump $AUQ" "$(cat "$AUD/q/act" 2>/dev/null)"
+au_open "$AUP" "$AUD/p"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_file "$AUD/p/act" 'jump*'
+is "#1506: a on a ▲ agent with no open ask, a permission prompt, still jumps" "jump $AUP" \
+   "$(cat "$AUD/p/act" 2>/dev/null)"
+"$TMUX_REAL" -L "$AU" kill-server >/dev/null 2>&1
+unset -f au_ask au_result au_open au_cap
+unset au_foot au_row
 fi
 
 echo "== cockpit-board: folds survive a reopen (board.state fold lines) =="
