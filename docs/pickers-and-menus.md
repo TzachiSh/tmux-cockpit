@@ -67,7 +67,8 @@ copy go to the client that clicked or pressed `o`, which the binding passes firs
 devices on one session, none lands on the other (#2630). The touch check reads that client's
 `@cockpit_is_touch` when the client is on the pane's own session. For a client on another
 session of the same group, tmux reads it from the most recently active client of the pane's
-session (tmux 3.8 cmd-display-message.c). `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
+session (tmux 3.8 cmd-display-message.c). `alt-e` opens a file the way a clicked path does (VS Code,
+or `@cockpit_editor`), except
 on a touch client (`@cockpit_is_touch`, see [status-bar.md](status-bar.md)): VS
 Code would open on the PC's screen and show a phone nothing, so the file opens in
 a terminal editor window next to the pane. The editor is `@cockpit_editor`, else
