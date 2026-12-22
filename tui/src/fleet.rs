@@ -254,9 +254,9 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane] if crate::board::is_pane_id(pane) => return switch_main(pane, None, &managed),
+        ["switch", pane] if crate::board::is_pane_id(pane) => return switch_main(pane, &[], &managed),
         ["switch", pane, "--seen", acct] if crate::board::is_pane_id(pane) => {
-            return switch_main(pane, Some(&crate::data::Seen::Account((*acct).to_string())), &managed);
+            return switch_main(pane, &[crate::data::Seen::Pressed((*acct).to_string())], &managed);
         }
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
@@ -285,10 +285,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
 
 /// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
 /// says how, 4 when tmux did not answer its write, which may still move the pane, and 1 for the
-/// rest, each line on stderr as [`accounts_main`] says its error. `seen`, from `--seen`, is the
-/// account the board showed when `m` was pressed; a switch typed by hand reads the pane as it runs.
-fn switch_main(pane: &str, seen: Option<&crate::data::Seen>, managed: &Path) -> i32 {
-    match accounts_switch(pane, seen, &stderr_note, managed, &mut Logins::new()) {
+/// rest, each line on stderr as [`accounts_main`] says its error. `extra` is what the caller saw:
+/// `--seen`'s account, the one the board showed when `m` was pressed (#2695).
+fn switch_main(pane: &str, extra: &[crate::data::Seen], managed: &Path) -> i32 {
+    match accounts_switch(pane, &stderr_note, managed, &mut Logins::new(), extra, &checking_line) {
         Ok(m) => {
             stderr_note(&m.said);
             0
@@ -523,10 +523,8 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// (<https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223>, answer 3).
 /// Each way returns one line in `said` that says what it did, and the restart's line says why. The
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
-/// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. With
-/// `seen`, a pane that has moved off the account it names since is left alone
-/// ([`unchanged`](crate::data::unchanged), #2695), checked after the login check, last before the
-/// writes. What it did, with the account it moved to and the pane's label.
+/// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. What it
+/// did, with the account it moved to and the pane's label.
 ///
 /// #2696: a pick that takes the restart is asked whether its folder is logged in ([`logged_in`]),
 /// after the restart's other refusals and before any write, so the match that writes comes last.
@@ -535,13 +533,17 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// picked, its way decided again; the line that says what it did names each one passed over and how
 /// to log in to it ([`passed_words`]). With none left the switch moves nothing and says so. A
 /// check that gives no answer refuses the switch with why, and no other account is tried. `asked`
-/// holds the answers of this run.
+/// holds the answers of this run, and `checking` is told each account before it is asked. Right
+/// before the write the pane is read once more ([`unchanged`](crate::data::unchanged)): its turn is
+/// still over, its claude and its account are the ones this read saw, and so is each of `extra`,
+/// what the caller saw. Else nothing is written, and the error says what changed.
 fn accounts_switch(
     pane: &str,
-    seen: Option<&crate::data::Seen>,
     note: &dyn Fn(&str),
     managed: &Path,
     asked: &mut Logins,
+    extra: &[crate::data::Seen],
+    checking: &dyn Fn(&str),
 ) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
@@ -574,6 +576,13 @@ fn accounts_switch(
     let on = on
         .filter(|n| n != accounts::UNSEEN)
         .ok_or_else(|| format!("the board names no account for {pane}, so the switch cannot tell which one it leaves"))?;
+    // #2696: what this read saw, for the look again right before the write, and what the caller saw
+    let mut seen = vec![
+        crate::data::Seen::Idle,
+        crate::data::Seen::Claude(crate::data::claude_id(&p)),
+        crate::data::Seen::Account(on.clone()),
+    ];
+    seen.extend_from_slice(extra);
     let raw = crate::data::global_option("@cockpit_pool")?;
     let pool = accounts::pool(&raw, &listed)?;
     if !pool.contains(&on) {
@@ -629,18 +638,17 @@ fn accounts_switch(
         if let Some(why) = folder_refused(&path) {
             return Err(refused(&why).into());
         }
-        match logged_in(asked, &next, set, &none) {
+        match logged_in(asked, &next, set, &none, checking) {
             Ok(true) => break (next, Go::Restart { why, dir, set, none, path }),
             Ok(false) => passed.push(next),
             Err(e) => return Err(refused(&format!("no word on whether {next} is logged in, as {e}")).into()),
         }
     };
     let also = passed_words(&passed);
-    // #2695: last before the writes, after the login check, so a pane that moved since `seen` is
-    // left alone
-    if let Some(s) = seen {
-        crate::data::unchanged(pane, s)?;
-    }
+    // #2696: the login check above can wait on claude, so the pane is read once more right before
+    // the write, and a pane that started a turn, was restarted by another run or moved to another
+    // account in the meantime is left as it is
+    crate::data::unchanged(pane, &seen)?;
     match go {
         Go::Mod => {
             let file = accounts_token::path_for(&next)?;
@@ -734,16 +742,27 @@ type Logins = std::collections::HashMap<String, Result<bool, String>>;
 /// ([`auth_status`](crate::data::accounts::auth_status)), for up to
 /// [`PICK_WAIT`](crate::data::accounts::PICK_WAIT), as the accounts picker asks it
 /// ([`auth_said`](crate::data::accounts::auth_said)). An answer in `asked` is taken from there,
-/// and a new one kept in it.
-fn logged_in(asked: &mut Logins, name: &str, set: Option<&str>, none: &Path) -> Result<bool, String> {
+/// and a new one kept in it. `checking` is told the account before claude is asked.
+fn logged_in(asked: &mut Logins, name: &str, set: Option<&str>, none: &Path, checking: &dyn Fn(&str)) -> Result<bool, String> {
     use crate::data::accounts;
     if let Some(said) = asked.get(name) {
         return said.clone();
     }
+    checking(name);
     let status = accounts::auth_status(set.map(Path::new), &crate::panel::request::claude_path(), none);
     let said = accounts::auth_said(status, accounts::PICK_WAIT, || true);
     asked.insert(name.to_string(), said.clone());
     said
+}
+
+/// #2696: what the switch by hand prints on stdout before it asks claude whether account `name` is
+/// logged in, as that can take up to [`PICK_WAIT`](crate::data::accounts::PICK_WAIT): the board's
+/// `m` shows it while it waits (scripts/cockpit-board).
+fn checking_line(name: &str) {
+    crate::out::line(format_args!(
+        "cockpit: checking the login of {name} (up to {} s)",
+        crate::data::accounts::PICK_WAIT.as_secs()
+    ));
 }
 
 /// #2696: how to log in to the accounts `passed`, which claude says are not logged in: a claude
@@ -979,7 +998,7 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
     };
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
-    match accounts_switch(pane, Some(&crate::data::Seen::Account(on.clone())), &note, managed, asked) {
+    match accounts_switch(pane, &note, managed, asked, &[], &|_| {}) {
         Ok(Moved {
             to,
             label,
