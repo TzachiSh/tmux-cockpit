@@ -772,7 +772,8 @@ slot for #1583 measures.
 process run and delivery. `tests/account.test.ts` runs the account mod against
 a stub tmux, `agent-state` (its marks and `token-kept`), token file, store and
 network, with made-up tokens, so no request leaves the machine.
-CI does not run these, since it has no Claude Code. They run by hand, and after
-a Claude Code upgrade.
+CI runs both commands in the `mod-tests` job of `shell-suite`, on the Claude
+Code version that `.github/claude-code/package.json` pins and on the newest one
+published (see docs/contributing/testing.md, "CI").
 
 `tsconfig.json` is tracked as Claude Code writes it, so a session leaves git clean (#1423).

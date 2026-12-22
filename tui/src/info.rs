@@ -85,7 +85,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     r.push(("review", format!("{}{queued}", if x.review.is_empty() { dash } else { &x.review })));
     match &x.base {
         BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev))),
-        BaseRead::Failed => r.push(("base", "git: failed to read HEAD".into())),
+        BaseRead::Failed => r.push(("base", "git could not read the review base".into())),
         BaseRead::TimedOut(wait) => r.push(("base", crate::data::gitsafe::timed_out(*wait))),
         BaseRead::WaitFailed(why) => r.push(("base", why.clone())),
         BaseRead::Absent => {}

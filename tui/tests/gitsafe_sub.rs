@@ -1,6 +1,8 @@
 //! The board's diff count (`tree_stat`, `cockpit-tui diffstat`) against a repo
 //! whose gitlinks carry their own config (#428), and the real index it must
 //! never rewrite. Each test makes its own temp repos.
+mod fake;
+
 use cockpit_tui::data::gitsafe::{Stat, copy_index, sweep_stale, tree_stat, tree_stat_with};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
@@ -681,6 +683,95 @@ fn an_index_split_before_the_scan_gets_no_new_shared_index_file() {
     r.write("n.txt", "n\n");
     assert_eq!(r.stat(), Some((1, 1, 1, "+1 -1  ?1 new".into())));
     assert_eq!(shared(&r), before, "the count wrote a shared index");
+}
+
+/// A cone checkout with a sparse index: in/a and out/b committed, out/ collapsed
+/// to one sparse directory entry, then in/a edited and in/n and out/u untracked.
+fn sparse_index(tag: &str) -> Repo {
+    let r = Repo::new(tag);
+    r.write("in/a", "a\n");
+    r.write("out/b", "b\n");
+    r.commit("top", "t\n", "first");
+    r.git(&["sparse-checkout", "set", "--cone", "--sparse-index", "in"]);
+    assert_eq!(
+        r.git(&["ls-files", "--sparse"]),
+        "in/a\nout/\ntop",
+        "the fixture's index is not sparse"
+    );
+    r.write("in/a", "a2\n");
+    r.write("in/n", "n\n");
+    r.write("out/u", "u\n");
+    r
+}
+
+/// An untracked file in a collapsed folder of a sparse-index repo: the add -N on
+/// the index copy crashed in git 2.53 (exit 139), so the count gave none. The
+/// copy is written full, and the count names the edit and both new files (#2412).
+#[test]
+fn a_sparse_index_repo_with_an_untracked_file_in_a_collapsed_folder_is_counted() {
+    let r = sparse_index("sparse-index");
+    assert_eq!(r.stat(), Some((1, 1, 2, "+1 -1  ?2 new".into())));
+}
+
+/// The count leaves a sparse index's real index byte for byte as it was, still
+/// sparse: out/ is one entry once out/u is gone (#2412). A read with out/u on
+/// disk lists out/b, from an expansion in memory only.
+#[test]
+fn the_count_leaves_a_sparse_index_sparse() {
+    let r = sparse_index("sparse-keep");
+    let before = std::fs::read(r.0.join(".git/index")).unwrap();
+    assert_eq!(r.stat(), Some((1, 1, 2, "+1 -1  ?2 new".into())));
+    assert_eq!(
+        std::fs::read(r.0.join(".git/index")).unwrap(),
+        before,
+        "the count rewrote the real index"
+    );
+    std::fs::remove_dir_all(r.0.join("out")).unwrap();
+    assert_eq!(r.git(&["ls-files", "--sparse"]), "in/a\nout/\ntop");
+}
+
+/// The count row above passes on a git with git's own fix (2.56 and later)
+/// whatever command() passes. Here a git first on PATH logs each call's
+/// GIT_INDEX_FILE and arguments: every git on the index copy passes
+/// `-c index.sparse=false`, and no other git does (#2412).
+#[test]
+fn only_the_gits_on_the_index_copy_write_it_full() {
+    let r = sparse_index("sparse-args");
+    let bin = Repo::plain("sparse-args-bin");
+    let tmp = Repo::plain("sparse-args-tmp");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path).map(|d| d.join("git")).find(|g| g.is_file());
+    let real = real.expect("a git on PATH");
+    let log = bin.0.join("log");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s|%s\\n' \"${{GIT_INDEX_FILE-}}\" \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        log.display(),
+        real.display()
+    );
+    // fake::write_exec: a script this process wrote itself and then runs can fail ETXTBSY
+    // while a parallel test forks (#1764).
+    fake::write_exec(&bin.0.join("git"), &body);
+    let first = std::iter::once(bin.0.clone()).chain(std::env::split_paths(&path));
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["diffstat", &r.dir()])
+        .env("PATH", std::env::join_paths(first).unwrap())
+        .env("TMPDIR", &tmp.0)
+        .output()
+        .unwrap();
+    let log = std::fs::read_to_string(&log).unwrap_or_default();
+    let kinds: std::collections::BTreeSet<&str> = log
+        .lines()
+        .map(|l| {
+            let (index, args) = l.split_once('|').unwrap_or(("", l));
+            match (!index.is_empty(), format!(" {args} ").contains(" -c index.sparse=false ")) {
+                (true, true) => "copy+flag",
+                (true, false) => "copy",
+                (false, true) => "real+flag",
+                (false, false) => "real",
+            }
+        })
+        .collect();
+    assert_eq!((o.status.code(), kinds), (Some(0), ["copy+flag", "real"].into()), "{log}");
 }
 
 /// `cockpit-tui diffstat` on a one-commit repo with a change, under a git first
