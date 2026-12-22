@@ -1382,8 +1382,10 @@ A session two panes publish has a line for each. The panes are the ones the boar
 same list (#1668). `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the
 board's rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
-reads the server's `@cockpit_agents_glob`. A row that a newline in a field cuts short is no pane,
-here as on the board (#1374). The branch is what `git symbolic-ref --quiet --short HEAD` prints in
+reads the server's `@cockpit_agents_glob`. Each field that can hold a newline turns it into a space,
+so no newline cuts a row short. A row with no end, as tmux's format time limit leaves it, makes the
+whole listing read again, up to three times, and a listing cut at each read is refused with
+`cannot list the panes of this tmux server: tmux cut the pane listing three times` (#2718). The branch is what `git symbolic-ref --quiet --short HEAD` prints in
 the folder, git run in C and without `GIT_DIR` or the other variables that point it at another
 repository (#475, #683). A detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
 repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
