@@ -3034,6 +3034,15 @@ printf '%s\n' '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentSta
     > /dev/null 2>&1
 is "#2699: a verb that fails writes its line in tui.log with its pane and its kind, and no path" \
     "hook sub-start $LQP: failed, no answer" "$(sed 's/^[0-9]* //' "$LQD/fl/tmux-cockpit/tui.log" 2>&1)"
+# #2699: a hook on a clean read writes no line and makes nothing under its state folder, which
+# is not there before or after: the log's path is spelt, never looked at, so a drive that does
+# not answer holds no hook that writes nothing there.
+: > "$LQLOG"
+printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}' |
+    env -u COCKPIT_LOG PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$LQP" \
+    XDG_STATE_HOME="$LQD/clean" "$DIR/scripts/agent-state" pre-tool > /dev/null 2>&1
+is "#2699: a hook on a clean read makes nothing under its state folder" "|absent" \
+    "$(cat "$LQLOG")|$([ -e "$LQD/clean" ] && echo made || echo absent)"
 lqs whole "" "" account-auto $'%1\nx'; lqrc=$?
 is "account-auto with a pane holding a newline says so on the client in one whole line" \
     "0|1|$LQM account-auto: %1 x is no pane id, so auto mode moved nothing" \
@@ -22950,14 +22959,12 @@ XSC=$(cd "$XD/cwd" && HOME="$XD/home" TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
 is "--concede with no lib/tui.sh says so and records nothing" \
     "review-gate --concede: lib/tui.sh cannot load; nothing recorded
 rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
-# #2699: tui_log makes the log's folder when it is missing, and with the folder there gives the
-# same REPLY: tui.log in the state folder's tmux-cockpit/.
+# #2699: tui_log spells the log's path and makes nothing: a hook runs it before every verb, and
+# cockpit-tui makes the folder when it has a line to write.
 xs_tl() { env -u COCKPIT_LOG XDG_STATE_HOME="$1" bash -c '. "$0/scripts/lib/xdg.sh" || exit 9
     tui_log; printf "%s|%s" "$?" "$REPLY"' "$DIR"; }
-is "#2699: tui_log makes a missing log folder and names tui.log in it" \
-    "0|$XD/tl/tmux-cockpit/tui.log|dir" "$(xs_tl "$XD/tl")|$([ -d "$XD/tl/tmux-cockpit" ] && echo dir)"
-is "#2699: and with the folder there it gives the same REPLY" "0|$XD/tl/tmux-cockpit/tui.log" \
-    "$(xs_tl "$XD/tl")"
+is "#2699: tui_log names tui.log in the state folder and makes nothing" \
+    "0|$XD/tl/tmux-cockpit/tui.log|absent" "$(xs_tl "$XD/tl")|$([ -e "$XD/tl" ] && echo made || echo absent)"
 "$TMUX_REAL" -L "$XS" kill-server >/dev/null 2>&1
 unset -f xs_new xs_cwd xs_ran xs_win xs_tl
 fi

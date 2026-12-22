@@ -3151,20 +3151,33 @@ fn a_stray_record_fails_the_verb_with_a_refused_line() {
     assert_eq!(logged(&log), ["hook session %1: failed, refused"], "{calls}");
 }
 
-/// #2699: a log that cannot be written, a folder at its path or a path in a folder that is not
-/// there, leaves the failed verb's exit, stdout and stderr as they are with no log, and makes
-/// nothing.
+/// #2699: a log that cannot be written, a folder at its path or a path under a plain file, leaves
+/// the failed verb's exit, stdout and stderr as they are with no log, and makes nothing.
 #[test]
 fn a_log_that_cannot_be_written_changes_nothing() {
     let f = fixture("log-unwritable-log");
-    let gone = f.0.join("gone").join("tui.log");
+    let file = f.0.join("file");
+    std::fs::write(&file, "").unwrap();
+    let under = file.join("tui.log");
     let none = read_again_logged("log-unwritable-none", &stray(), &whole(), "").0;
     assert_eq!(none.0, Some(1), "{none:?}");
-    for (i, log) in [f.0.to_str().unwrap(), gone.to_str().unwrap()].into_iter().enumerate() {
+    for (i, log) in [f.0.to_str().unwrap(), under.to_str().unwrap()].into_iter().enumerate() {
         let said = read_again_logged(&format!("log-unwritable-{i}"), &stray(), &whole(), log).0;
         assert_eq!(said, none, "{log}");
     }
-    assert!(!f.0.join("gone").exists(), "no folder made");
+    assert_eq!(std::fs::read(&file).unwrap(), b"", "the file is as it was");
+}
+
+/// #2699: a log whose folder is not there gets the folder on its first line, as lib/xdg.sh's
+/// tui_log only spells the path: the cut read's line is written in it.
+#[test]
+fn a_log_in_a_missing_folder_gets_the_folder_on_its_first_line() {
+    let f = fixture("log-new-folder-log");
+    let log = f.0.join("new").join("tui.log");
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, _), calls) = read_again_logged("log-new-folder", &cut, &whole(), log.to_str().unwrap());
+    assert_eq!(code, Some(0), "{calls}");
+    assert_eq!(logged(&log), ["tmux cut hook read %1, try 1 of 3"], "{calls}");
 }
 
 /// #2699: a hook whose read tmux's format time limit cut once counts both reads in its trace
