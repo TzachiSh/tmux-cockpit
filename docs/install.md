@@ -354,15 +354,17 @@ names what is missing: no cockpit hooks, the events that lack one, a file it
 cannot read, or no `jq`. It shows only when no other load hint does, and not
 at all when that config dir is not there. It does not read the account
 folders, `~/.claude-<name>`, but `install.sh --check` does (#2062): after the
-`hooks` row it gives a `hooks/<name>` row for each account the board lists
-(`cockpit-tui accounts dirs`) whose folder is not that config dir, read the
-same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix, the
-folder quoted. It reads them when that config dir is not there too. With a board
-`--check` cannot use, one `hooks/accounts` row skips and says why. A board too
-old to list them gets a `hooks/accounts` warn row whose fix is `make tui`. The
-list has `TUI_BOUND`, as the other board calls do, and a board with no answer
-within it gets a `hooks/accounts` warn row that says so. Any other list the
-board cannot give is a `hooks/accounts` fail row in the board's words.
+`hooks` row it gives a `hooks/<name>` row for each account `cockpit-tui accounts
+dirs` lists whose folder is not that config dir, read the same way. That list
+reads no `@cockpit_pool`, so a folder only the pool lets in, never used yet, gets
+no row (#2714). Each row's fix is `CLAUDE_CONFIG_DIR=<folder> install.sh
+--hooks`, the folder quoted. It reads them when that config dir is not there
+too. With a board `--check` cannot use, one `hooks/accounts` row skips and says
+why. A board too old to list them gets a `hooks/accounts` warn row whose fix is
+`make tui`. The list has `TUI_BOUND`, as the other board calls do, and a board
+with no answer within it gets a `hooks/accounts` warn row that says so. Any
+other list the board cannot give is a `hooks/accounts` fail row in the board's
+words.
 Add account runs `install.sh --hooks` for a folder it makes. For one you logged
 in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 

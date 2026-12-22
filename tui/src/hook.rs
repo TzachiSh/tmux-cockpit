@@ -53,6 +53,8 @@ mod session;
 pub mod subs;
 mod trace;
 
+pub(crate) use review::queued;
+
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
 /// verb is called, its arguments or what it writes raises both in one PR. It was 6 from a sub verb

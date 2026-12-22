@@ -7,8 +7,8 @@ use super::{
 };
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
-use crate::data::agents::claude_agents;
-use crate::data::{Reread, TmuxError, cmd_base, pane_listing, tmux, tmux_set, version_shaped};
+use crate::data::agents::{claude_agents, proc_root};
+use crate::data::{GLOB_FIELD, Reread, TmuxError, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -24,22 +24,26 @@ const US: &str = "\x1f";
 
 /// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
-/// state and session, @panestate, the poller slot `slot`, the pane's dir and its title. A newline
-/// left in a row splits it, and [`pane_listing`] reads a split row as cut at each read (#2718), so
-/// the job's name and session and the dir turn a newline, a tab and a `\037` into a space, in one
-/// bracket class: tmux keeps an option's value as it was set. tmux 3.8 cleans a command and a title
-/// (`clean_name` in tmux.c). The rest hold none: the view mark is 1
+/// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
+/// `@cockpit_claude_pid`, and its title. A newline left in a row splits it, and [`pane_listing`]
+/// reads a split row as cut at each read (#2718), so the job's name and session and the dir turn a
+/// newline, a tab and a `\037` into a space, in one bracket class: tmux keeps an option's value as
+/// it was set. tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
+/// [`GLOB_FIELD`] prints 1 or 0 (tui/src/data.rs:1530), the view mark is 1
 /// (`panestate::view_part`), the foreground mark a time (`panestate::own_part`), the job's id
 /// scrubbed (`scrub` in tui/src/poll.rs) and its state a word (`Tick::apply`), @panestate a
-/// state word (`panestate::poll_call`) and the slot a pid (`claim` in tui/src/poll.rs).
+/// state word (`panestate::poll_call`), the slot a pid (`claim` in tui/src/poll.rs), and the
+/// claude's mark `<digits>:<digits>`: its one writer, tui/src/hook/session.rs:206, sets what
+/// `claude_of` (:43) gives, `agents::proc_mark` (tui/src/data/agents.rs:231), which `start_of`
+/// makes only from a pid of digits (:195) and a start time of digits (:205). `agents::mark_gone`
+/// (tui/src/data/agents.rs:218-220) already reads a mark that is not `pid:start` as no news.
 fn pane_fmt(slot: &str) -> String {
-    let glob = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
     let owner = format!("#{{{slot}}}");
     [
         "#{pane_id}",
         // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
         "#{pane_current_command}",
-        glob,
+        GLOB_FIELD,
         "#{@cockpit_agentview}",
         "#{@cockpit_fg}",
         "#{@cockpit_job}",
@@ -49,6 +53,7 @@ fn pane_fmt(slot: &str) -> String {
         "#{@panestate}",
         &owner,
         "#{s/[\n\t\u{1f}]/ /:#{@cockpit_cfg}}",
+        "#{@cockpit_claude_pid}",
         "#{pane_title}",
     ]
     .join("\t")
@@ -242,14 +247,16 @@ impl Tick {
     /// read, or that it listed none, off [`pane_listing`], which reads a listing tmux cut again
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude.
+    /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
+    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711).
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing(&self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
+        let root = proc_root();
         for l in &rows {
-            let f: Vec<&str> = l.splitn(13, '\t').collect();
-            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, title] = f[..] else {
+            let f: Vec<&str> = l.splitn(14, '\t').collect();
+            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, mark, title] = f[..] else {
                 continue;
             };
             if id.is_empty() {
@@ -261,7 +268,7 @@ impl Tick {
                 continue;
             }
             s.mine = true;
-            let glob = glob == "1" || version_shaped(&cmd_base(cmd));
+            let agent = runs_agent(glob, cmd);
             let mut r = Row {
                 id: id.into(),
                 job: job.into(),
@@ -273,19 +280,25 @@ impl Tick {
                 marked: view == "1",
                 title: title.into(),
             };
-            if r.marked && !glob {
+            if r.marked && !agent {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_agentview"]);
                 r.marked = false;
             }
-            if !r.fg.is_empty() && !glob {
+            if !r.fg.is_empty() && !agent {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_fg"]);
                 r.fg.clear();
+            }
+            if !r.pstate.is_empty()
+                && let Some(c) = panestate::gone(&root, id, mark, glob, cmd)
+            {
+                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                r.pstate.clear();
             }
             if r.marked {
                 s.live.push(r.id.clone());
                 s.serious = true;
             }
-            let kept = glob && claude_cmd(cmd);
+            let kept = agent && claude_cmd(cmd);
             if kept {
                 s.cl.push(s.rows.len());
             }
@@ -600,11 +613,12 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_reads_thirteen_fields_the_title_last() {
+    fn the_scan_reads_fourteen_fields_the_claude_mark_and_the_title_last() {
         // a tab inside a field is in its strip's class, followed by no #
         let f = pane_fmt("@cockpit_poll_pid_7");
-        assert_eq!(f.split("\t#").count(), 13);
+        assert_eq!(f.split("\t#").count(), 14);
         assert_eq!(f.split("\t#").nth(10), Some("{@cockpit_poll_pid_7}"));
+        assert_eq!(f.split("\t#").nth(12), Some("{@cockpit_claude_pid}"));
         assert!(f.ends_with("\t#{pane_title}"));
     }
 
