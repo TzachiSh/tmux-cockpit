@@ -94,6 +94,10 @@ show `HEAD is now at ... Merge H into M` and a totals line. Compare each
 total with the same job's total on master's latest run. Skipped jobs have
 no log; ignore them. Read the tmux-master job's own conclusion, since it
 runs with continue-on-error. A run on an older master is not a pass.
+The mod-tests legs have no suite totals. A pinned leg must pass, and the
+"Ran N tests across M files" line in its log must have N at least master's.
+The newest legs run with continue-on-error like tmux-master: read their
+conclusion and name the version their log prints, but do not require them.
 
 Then look for plain bugs in the changed lines: wrong logic, a path
 unquoted in a command string, a missed error path, a race, a test that
