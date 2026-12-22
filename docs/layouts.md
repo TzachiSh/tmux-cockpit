@@ -131,11 +131,15 @@ Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 cla
 ```
 
 `↵` or `y` restores it as `tm -r` does. Any other answer goes on to the name prompt. Without
-`cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
-binary's line and offers nothing. An answer that is not a save line offers nothing too, and `tm`
-says why (below). A `cockpit-tui` older than `TUI_MIN` gets no offer and no line (#1899). The
-offer is a passive path, as the first-start line below is, and the owner ruled on #1785 that an
-old `cockpit-tui` shows no line there: the plugin's load shows its stale hint to the first
+`cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the binary's
+line and offers nothing. An answer that is not a save line offers nothing too, and `tm` says why
+(below). `layout pinned` has 4 s here, `TUI_LOCK_BOUND`, as at the plugin's load: on a slow or stuck
+drive under the state folder `tm` says `cockpit: no answer from the saves folder in 4 s, so no
+restore is offered. Once it answers: tm -r`, offers nothing and goes on to the name prompt. The
+server it then starts stays undecided, and its load asks again (#2688). `tm -r` has no bound: it
+waits on a drive that is still stuck. A `cockpit-tui` older than `TUI_MIN` gets no offer and no line
+(#1899). The offer is a passive path, as the first-start line below is, and the owner ruled on #1785
+that an old `cockpit-tui` shows no line there: the plugin's load shows its stale hint to the first
 client, and `tm -r` refuses with the stale line.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain

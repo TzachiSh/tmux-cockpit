@@ -42,7 +42,7 @@ impl Rig {
         if ok {
             r.list_agents();
             // every row's save reads alpha's pane
-            r.folders("=alpha");
+            fake::folders(&r.sock, "=alpha");
         }
         ok.then_some(r)
     }
@@ -73,42 +73,6 @@ impl Rig {
         argv.extend(extra.iter().map(|s| s.to_string()));
         fake::settle(&self.sock, &pane, name, &argv.iter().map(String::as_str).collect::<Vec<_>>());
         (pane, argv)
-    }
-
-    /// Waits until tmux can read the folder of every pane of session `target` (#2076): tmux reads
-    /// `pane_current_path` from the /proc cwd of the process that holds the pane's terminal, and reads
-    /// it empty until the pane's process has taken that terminal, which can come after the command
-    /// that made the pane has returned. Polled `tries` times, 20 ms apart; `Err` names the panes
-    /// whose folder it still cannot read, or says that tmux listed none: [`Rig::tmux`] drops a
-    /// failed listing's error, so an empty one is no answer.
-    fn folders_within(&self, target: &str, tries: usize) -> Result<(), String> {
-        let f = "#{window_index}.#{pane_index}#{?pane_current_path,,-}";
-        let mut out = String::new();
-        for _ in 0..tries {
-            out = self.tmux(&["list-panes", "-s", "-t", target, "-F", f]);
-            if !out.is_empty() && !out.lines().any(|l| l.ends_with('-')) {
-                return Ok(());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let ms = tries * 20;
-        let left: Vec<&str> = out.lines().filter_map(|l| l.strip_suffix('-')).collect();
-        let why = if out.is_empty() {
-            format!("tmux listed no pane of {target} in {ms} ms (#2076)")
-        } else {
-            format!(
-                "panes {} of {target} have no folder after {ms} ms: tmux cannot read their process's cwd yet (#2076)",
-                left.join(" ")
-            )
-        };
-        Err(why)
-    }
-
-    /// [`Rig::folders_within`] for 10 s, red with its `Err`.
-    fn folders(&self, target: &str) {
-        if let Err(e) = self.folders_within(target, 500) {
-            panic!("{e}");
-        }
     }
 
     fn layout(&self, args: &[&str]) -> Output {
@@ -181,7 +145,7 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     fake::settle(&r.sock, &ended, "sleep", &["claude", "300"]);
     let (_, ssh_argv) = r.pane(&["new-session", "-s", "beta"], "ssh", "s", &["-p", "2222", "u@h"]);
 
-    r.folders("=alpha");
+    fake::folders(&r.sock, "=alpha");
     let out = r.layout(&["save"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let said = text(&out.stdout);
@@ -393,7 +357,7 @@ fn plan_previews_a_save_against_the_live_server() {
     };
     let a = r.dir.join("a").display().to_string();
     r.tmux(&["new-window", "-d", "-t", "alpha:1", "-c", &a, "sleep 300"]);
-    r.folders("=alpha");
+    fake::folders(&r.sock, "=alpha");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
     r.tmux(&["kill-window", "-t", "alpha:1"]);
@@ -638,7 +602,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     }
     r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
     r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
@@ -721,7 +685,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert!(windows[1].starts_with("1 ") && windows[1].ends_with(" 1"), "{windows:?}");
     let pane = |t: &str, f: &str| r.tmux(&["display-message", "-p", "-t", t, f]);
     assert_eq!(pane("=w:0.0", "#{pane_current_path}|#{@cockpit_role}"), format!("{s_s}|api"));
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     assert_eq!(
         r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_current_path}"]),
         format!("{a_s}\n{a_s}")
@@ -792,7 +756,7 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
         r.tmux(&["list-panes", "-s", "-t", r"=s\;", "-F", f])
     };
     let want = format!("0.0 {x_s}\n0.1 {x_s}\n1.0 {x_s}");
-    r.folders(r"=s\;");
+    fake::folders(&r.sock, r"=s\;");
     assert_eq!(panes(&r), want, "the server the save reads");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
@@ -816,7 +780,7 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
         said.ends_with("restored 4 of 4 panes, 0 already there or running, 0 failed\n"),
         "{said}"
     );
-    r.folders(r"=s\;");
+    fake::folders(&r.sock, r"=s\;");
     assert_eq!(panes(&r), want);
     assert_eq!(
         r.tmux(&["display-message", "-p", "-t", "=s;:0", "#{window_name} #{automatic-rename}"]),
@@ -856,11 +820,11 @@ fn a_folder_tmux_cannot_read_yet_is_waited_for() {
     let job = format!("exec {held_s} -c '{script}'");
     let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "alpha:", "-c", &a_s, &job]);
     fake::settle(&r.sock, &pane, "held", &[&held_s, "-c", &script]);
-    let held_out = r.folders_within("=alpha", 25);
+    let held_out = fake::folders_within(&r.sock, "=alpha", 25);
     std::fs::write(&go, "\n").unwrap();
     let why = "panes 1.0 of =alpha have no folder after 500 ms: tmux cannot read their process's cwd yet (#2076)";
     assert_eq!(held_out, Err(why.to_string()));
-    r.folders("=alpha");
+    fake::folders(&r.sock, "=alpha");
     let f = "#{window_index}.#{pane_index} #{pane_current_path}";
     assert_eq!(
         r.tmux(&["list-panes", "-s", "-t", "=alpha", "-F", f]),
@@ -868,7 +832,7 @@ fn a_folder_tmux_cannot_read_yet_is_waited_for() {
     );
     // tmux lists no pane of a session that is not there, and that is no answer either
     assert_eq!(
-        r.folders_within("=none", 2),
+        fake::folders_within(&r.sock, "=none", 2),
         Err("tmux listed no pane of =none in 40 ms (#2076)".to_string())
     );
 }
@@ -889,7 +853,7 @@ fn a_pane_name_that_ends_in_a_semicolon_comes_back() {
     r.tmux(&["set-option", "-p", "-t", "=n:0.0", "@cockpit_role", r"api\;"]);
     let role = |r: &Rig| r.tmux(&["display-message", "-p", "-t", "=n:0.0", "#{@cockpit_role}"]);
     assert_eq!(role(&r), "api;", "the server the save reads");
-    r.folders("=n");
+    fake::folders(&r.sock, "=n");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
@@ -1195,7 +1159,7 @@ fn save_claude_beside_a_shell(r: &Rig, flags: &[&str]) {
         r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
     }
     r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 }
@@ -1238,7 +1202,7 @@ fn the_claude_pane_fails_alone(r: &mut Rig, why: &str, flags: &str) {
     assert_eq!(out.status.code(), Some(3), "{report}");
     assert_eq!(text(&out.stderr), "", "no Claude was started");
     assert!(!ran.exists(), "no Claude was started");
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     assert_eq!(r.tmux(&["list-panes", "-t", "=w:0", "-F", "#{pane_current_path}"]), a_s);
 }
 
@@ -1747,7 +1711,7 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
     }
     let a_s = a.display().to_string();
     r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
@@ -1777,7 +1741,7 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
     let ended = format!("w:0.0  failed: claude 0b5e7c1a ended before it started: its pane closed (claude 0b5e7c1a ({acct_s}))\n");
     assert!(report.contains(&ended), "{report}");
     assert!(report.contains(&format!("w:0.1  restored: shell in {a_s}\n")), "{report}");
-    r.folders("=w");
+    fake::folders(&r.sock, "=w");
     assert_eq!(
         r.tmux(&["list-panes", "-t", "=w:0", "-F", "#{pane_current_path}"]),
         a_s,

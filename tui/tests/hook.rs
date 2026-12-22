@@ -1898,13 +1898,19 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// file `rows`, or none, and fails under `STUB_NOLIST` (#1604). Each respawn-pane or new-window
 /// goes to a file named for it, one argument a line, and fails under `STUB_FAIL`. The row is pane
 /// %5's: claude, `done`, in that folder, on `main`, and the pool is `main 2 3`. The env, and the
-/// row's fields, to change one and [`put_row`] it.
+/// row's fields, to change one and [`put_row`] it. #2696: the stub tmux adds each call's verb to
+/// the file `calls`, and the claude is [`switch_claude`]: on `auth status` it adds the folder it
+/// was asked for, the last part of `CLAUDE_CONFIG_DIR` or `main` with none, to `auth.log`, and
+/// answers by the file `auth-<folder>`: `out` not logged in, `slow` nothing for 60 s,
+/// `garbled` an exit 1 with words that are no JSON, and logged in with no such file.
+/// A file `flip` takes the place of the row first ([`flip_at_check`]).
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
-    let env = start_rig(f);
+    let mut env = start_rig(f);
     claude_dir(&f.0, "3");
     let d = f.0.display();
     let body = format!(
-        "case \"$1\" in\n\
+        "echo \"$1\" >> '{d}/calls'\n\
+         case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
@@ -1923,6 +1929,23 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    std::fs::create_dir_all(f.0.join("o p")).unwrap();
+    let claude = format!(
+        "#!/bin/sh\n\
+         [ \"$*\" = 'auth status' ] || exit 0\n\
+         n=${{CLAUDE_CONFIG_DIR:-main}}; n=${{n##*/}}\n\
+         echo \"$n\" >> '{d}/auth.log'\n\
+         [ ! -f '{d}/flip' ] || mv '{d}/flip' '{d}/row'\n\
+         case $(cat '{d}/auth-'\"$n\" 2>/dev/null) in\n\
+           out) echo '{{\"authMethod\":\"none\"}}'; exit 1 ;;\n\
+           slow) exec sleep 60 ;;\n\
+           garbled) echo 'zz not json'; exit 1 ;;\n\
+         esac\n\
+         echo '{{\"authMethod\":\"claude.ai\"}}'\n"
+    );
+    fake::write_exec(&f.0.join("o p/zz-claude"), &claude);
+    env.retain(|(k, _)| *k != "COCKPIT_CLAUDE");
+    env.push(("COCKPIT_CLAUDE", switch_claude(f)));
     std::fs::write(f.0.join("pool"), "main 2 3\n").unwrap();
     let mut row = vec![String::new(); cockpit_tui::data::FIELDS_N];
     (row[Field::Id.i()], row[Field::Cmd.i()], row[Field::State.i()], row[Field::Path.i()]) =
@@ -1930,6 +1953,26 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     row[Field::Win.i()] = "@1".into();
     put_row(f, &row);
     (env, row)
+}
+
+/// #2696: the path of [`switch_rig`]'s claude, in a folder whose name holds a space.
+fn switch_claude(f: &Fix) -> String {
+    format!("{}/o p/zz-claude", f.0.display())
+}
+
+/// #2696: [`switch_rig`]'s claude answers `auth status` for `folder`, `.claude-<name>` or `main`,
+/// as `how` says.
+fn set_auth(f: &Fix, folder: &str, how: &str) {
+    std::fs::write(f.0.join(format!("auth-{folder}")), how).unwrap();
+}
+
+/// #2696: the folders [`switch_rig`]'s claude was asked `auth status` for, in order.
+fn auth_log(f: &Fix) -> Vec<String> {
+    text_of(&f.0.join("auth.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
 }
 
 /// #1725: `row` as the switch stub's FIELDS row for %5.
@@ -1945,6 +1988,23 @@ fn keep_reading(f: &Fix, name: &str, r: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(dir.join(name), format!("{r}\n")).unwrap();
+}
+
+/// #2696: what the switch by hand prints on stdout before it asks claude whether each of `names`
+/// is logged in.
+fn checked(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|n| format!("cockpit: checking the login of {n} (up to 10 s)\n"))
+        .collect()
+}
+
+/// #2696: [`switch_refused`] for a refusal that comes after the switch asked claude whether each
+/// of `names` is logged in, which it says on stdout first ([`checked`]).
+fn refused_after(f: &Fix, env: &[(&str, String)], names: &[&str], why: &str) {
+    let line = format!("{}cockpit-tui: accounts: {why}\n", checked(names));
+    assert_eq!(accounts_on(&["switch", "%5"], env), (Some(1), line));
+    assert!(!f.0.join("respawn-pane").exists(), "{why}: nothing restarts");
 }
 
 /// #1725: `accounts switch %5` on `env` exits 1 with `why` and restarts nothing.
@@ -1964,13 +2024,14 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     let (env, mut row) = switch_rig(&f);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     keep_reading(&f, "2", &reading_at(now, 100));
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("3")));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), checked(&["3"]) + &restarts("3")));
     let p3 = std::fs::canonicalize(f.0.join(".claude-3")).unwrap();
     let set = format!(
-        "env {} 'CLAUDE_CONFIG_DIR={}' {} '/o p/zz-claude'",
+        "env {} 'CLAUDE_CONFIG_DIR={}' {} {}",
         stripped(),
         p3.display(),
-        none_word(&f)
+        none_word(&f),
+        shq(&switch_claude(&f))
     );
     let cwd = format!("{}/w/a b'c", f.0.display());
     let why = format!("cockpit: claude for 3 did not start: {cwd} is gone or can't be entered");
@@ -1985,8 +2046,132 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     std::fs::remove_file(&respawn).unwrap();
     row[Field::State.i()] = "error".into();
     put_row(&f, &row);
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("3")));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), checked(&["3"]) + &restarts("3")));
     assert!(respawn.exists(), "an error state moves");
+}
+
+/// #2696: how the switch says to log in to the one account it passed over as not logged in.
+const LOG_IN_ONE: &str = "start a claude under it from the accounts picker and run /login";
+
+/// #2696: a restart asks whether the account it picks is logged in, and asks for that account
+/// alone: with 2 logged in, `accounts switch %5` restarts the pane under 2, and claude was asked
+/// for 2's folder once.
+#[test]
+fn accounts_switch_asks_the_login_of_the_account_it_restarts_under_alone() {
+    let f = fixture("acct-switch-login");
+    let (env, _) = switch_rig(&f);
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), checked(&["2"]) + &restarts("2")));
+    assert!(f.0.join("respawn-pane").exists(), "it restarts");
+    assert_eq!(auth_log(&f), [".claude-2"]);
+}
+
+/// #2696: an account claude says is not logged in is passed over, though its reading keeps it
+/// open: the switch restarts the pane under the next open one, 3, and its line names 2 and how to
+/// log in to it.
+#[test]
+fn accounts_switch_passes_over_an_account_that_is_not_logged_in() {
+    let f = fixture("acct-switch-out");
+    let (env, _) = switch_rig(&f);
+    set_auth(&f, ".claude-2", "out");
+    let said = checked(&["2", "3"]) + &restarts("3").replace('\n', &format!("; passed over 2, not logged in: {LOG_IN_ONE}\n"));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), said));
+    let moved = text_of(&f.0.join("respawn-pane")).unwrap_or_default();
+    assert!(moved.contains("/.claude-3'"), "{moved:?}");
+    assert_eq!(auth_log(&f), [".claude-2", ".claude-3"]);
+}
+
+/// #2696: with no other account logged in the switch moves nothing, names each one and how to log
+/// in, and asks tmux for no write: the login check comes before every write.
+#[test]
+fn accounts_switch_with_no_logged_in_account_left_writes_nothing() {
+    let f = fixture("acct-switch-none");
+    let (env, _) = switch_rig(&f);
+    set_auth(&f, ".claude-2", "out");
+    set_auth(&f, ".claude-3", "out");
+    let why = "no other account in @cockpit_pool is open: 2 not logged in, 3 not logged in; to log in, start a claude under each from the accounts picker and run /login";
+    refused_after(&f, &env, &["2", "3"], why);
+    let calls = text_of(&f.0.join("calls")).unwrap_or_default();
+    let writes = ["respawn-pane", "new-window", "set-option", "set", "set-environment"];
+    assert!(!calls.lines().any(|c| writes.contains(&c)), "{calls:?}");
+    assert_eq!(auth_log(&f), [".claude-2", ".claude-3"]);
+}
+
+/// #2696: a login check that gives no answer, in time or that can be read, refuses the switch
+/// with why: no other account is asked, and nothing restarts. A check that runs past
+/// PICK_WAIT, 10 s, is killed.
+#[test]
+fn accounts_switch_refuses_when_the_login_check_gives_no_answer() {
+    for (how, why) in [
+        ("slow", "gave no answer in 10s".to_string()),
+        ("garbled", "exited 1 with output that is not JSON: zz not json".to_string()),
+    ] {
+        let f = fixture(&format!("acct-switch-{how}"));
+        let (env, _) = switch_rig(&f);
+        set_auth(&f, ".claude-2", how);
+        let said = format!(
+            "%5 was not restarted under 2: no word on whether 2 is logged in, as {} auth status {why}",
+            switch_claude(&f)
+        );
+        refused_after(&f, &env, &["2"], &said);
+        assert_eq!(auth_log(&f), [".claude-2"], "{how}");
+    }
+}
+
+/// #2696: [`switch_rig`]'s claude puts `row`, with `field` set to `value`, in place of %5's row
+/// the first time it answers `auth status`: the pane as it is once the login check is done.
+fn flip_at_check(f: &Fix, row: &[String], field: Field, value: &str) {
+    let mut r = row.to_vec();
+    r[field.i()] = value.into();
+    std::fs::write(f.0.join("flip"), r.join("\u{1f}") + "\n").unwrap();
+}
+
+/// #2696: a pane that starts a turn while the switch waits for the login check is not restarted,
+/// as the restart would kill that turn: the switch reads it once more before it writes.
+#[test]
+fn accounts_switch_leaves_a_pane_that_started_working_during_the_login_check() {
+    let f = fixture("acct-switch-turn-started");
+    let (env, row) = switch_rig(&f);
+    flip_at_check(&f, &row, Field::State, "running");
+    let why = "%5 started working (running) after the switch read it, so its account was not switched: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+}
+
+/// #2696: two runs of the switch on one pane, each between its read and its write: the other's
+/// restart gave the pane a new process, whose claude is done too, while this one waited for the
+/// login check. This one leaves it, or it would kill the claude the other just started.
+#[test]
+fn accounts_switch_leaves_a_pane_another_run_restarted_during_the_login_check() {
+    let f = fixture("acct-switch-twice");
+    let (env, row) = switch_rig(&f);
+    flip_at_check(&f, &row, Field::Pid, "999999999");
+    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+}
+
+/// #2696: a pane that is on another account once the login check is done is left as it is.
+#[test]
+fn accounts_switch_leaves_a_pane_moved_to_another_account_during_the_login_check() {
+    let f = fixture("acct-switch-moved");
+    let (env, row) = switch_rig(&f);
+    let three = f.0.join(".claude-3").display().to_string();
+    flip_at_check(&f, &row, Field::Cfg, &three);
+    let why = "%5 is on 3, not main as when the switch read it: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+}
+
+/// #2696: two accounts passed over are named in pool order, with how to log in to each.
+#[test]
+fn accounts_switch_names_each_account_it_passed_over() {
+    let f = fixture("acct-switch-each");
+    let (env, _) = switch_rig(&f);
+    claude_dir(&f.0, "4");
+    std::fs::write(f.0.join("pool"), "main 2 3 4\n").unwrap();
+    set_auth(&f, ".claude-2", "out");
+    set_auth(&f, ".claude-3", "out");
+    let each = "; passed over 2, 3, not logged in: start a claude under each from the accounts picker and run /login\n";
+    let said = checked(&["2", "3", "4"]) + &restarts("4").replace('\n', each);
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), said));
+    assert_eq!(auth_log(&f), [".claude-2", ".claude-3", ".claude-4"]);
 }
 
 /// #2537: a window field that is no window id ([`cockpit_tui::board::is_window_id`]) is refused,
@@ -2043,6 +2228,45 @@ fn accounts_auto_all_moves_the_idle_panes_on_the_account_and_logs_the_busy_one()
             && log[1].starts_with(moves),
         "{log:?}"
     );
+}
+
+/// #2696: auto mode's line names the account the switch passed over as not logged in, and how to
+/// log in to it.
+#[test]
+fn accounts_auto_names_the_account_it_passed_over() {
+    let f = fixture("acct-auto-out");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    set_auth(&f, ".claude-2", "out");
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    let tail = format!(", restarted: its claude has not loaded the account mod; passed over 2, not logged in: {LOG_IN_ONE}");
+    assert!(
+        log.len() == 1 && log[0].contains(" moved from main to 3: main closed ") && log[0].ends_with(&tail),
+        "{log:?}"
+    );
+}
+
+/// #2696: an auto-all run asks each account's login once: two idle panes on closed main, %6 and
+/// %5, both move to 2, and claude was asked for 2's folder once.
+#[test]
+fn accounts_auto_all_asks_each_accounts_login_once() {
+    let f = fixture("acct-auto-all-once");
+    let env = auto_all_rig(&f, Some("auto"));
+    let six = text_of(&f.0.join("row-%6")).unwrap_or_default();
+    let six = six.trim_end_matches('\n');
+    let mut row: Vec<&str> = six.split('\u{1f}').collect();
+    row[Field::State.i()] = "done";
+    let done = row.join("\u{1f}");
+    std::fs::write(f.0.join("row-%6"), format!("{done}\n")).unwrap();
+    let rows = text_of(&f.0.join("rows")).unwrap_or_default().replace(six, &done);
+    std::fs::write(f.0.join("rows"), rows).unwrap();
+    assert_eq!(accounts_on(&["auto-all", "main"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    assert!(
+        log.len() == 2 && log.iter().all(|l| l.contains(" moved from main to 2: main closed ")),
+        "{log:?}"
+    );
+    assert_eq!(auth_log(&f), [".claude-2"]);
 }
 
 /// #1604: while the switch is a key, unset or `key`, `accounts auto-all` asks tmux for no list of
@@ -2203,10 +2427,11 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
     let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
     let set = format!(
-        "env {} 'CLAUDE_CONFIG_DIR={}' {} '/o p/zz-claude'",
+        "env {} 'CLAUDE_CONFIG_DIR={}' {} {}",
         stripped(),
         p2.display(),
-        none_word(&f)
+        none_word(&f),
+        shq(&switch_claude(&f))
     );
     let cwd = format!("{}/w/a b'c", f.0.display());
     let why = format!("cockpit: claude for 2 did not start: {cwd} is gone or can't be entered");
@@ -2372,7 +2597,10 @@ fn accounts_auto_logs_why_it_copied_no_trust() {
     std::fs::remove_file(f.0.join("respawn-pane")).unwrap();
     assert_eq!(
         accounts_on(&["switch", "%5"], &env),
-        (Some(0), format!("cockpit-tui: accounts: {why}\n{}", restarts("2")))
+        (
+            Some(0),
+            format!("{}cockpit-tui: accounts: {why}\n{}", checked(&["2"]), restarts("2"))
+        )
     );
 }
 
@@ -2425,7 +2653,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_still_runs() {
     session_with_subagent(&pj, true);
     row[Field::Subs.i()] = "2".into();
     put_row(&f, &row);
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("2")));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), checked(&["2"]) + &restarts("2")));
     assert!(f.0.join("respawn-pane").exists(), "its subagent is done: it moves");
 }
 
@@ -2441,7 +2669,7 @@ fn accounts_switch_leaves_a_claude_whose_hooks_count_subagents_in_flight() {
     switch_refused(&f, &env, SUBS_RUN);
     row[Field::Subs.i()] = "0".into();
     put_row(&f, &row);
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("2")));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), checked(&["2"]) + &restarts("2")));
 }
 
 /// #1984: the switch reads a pane's subagents as the board's fetch does. With no
@@ -2754,7 +2982,7 @@ fn accounts_switch_refuses_what_it_cannot_move() {
     put_row(&f, &row);
     std::fs::write(f.0.join("cwd"), &row[Field::Path.i()]).unwrap();
     env.push(("STUB_FAIL", "1".into()));
-    let refused = "cockpit-tui: accounts: tmux did not restart %5 under 2\n".to_string();
+    let refused = checked(&["2"]) + "cockpit-tui: accounts: tmux did not restart %5 under 2\n";
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(1), refused));
 }
 
@@ -2878,8 +3106,9 @@ fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
 }
 
 /// #2112: a joined read whose answer holds no line for the pane read's key, as from a stand-in tmux
-/// that prints nothing, is no answer to that read. The verb exits 1 with the read's words, and no
-/// plugin runs, so the one read is the only call and nothing is written. The read holds the session
+/// that prints nothing, is no answer to that read: with exit 0 only tmux's format time limit loses
+/// a key, so the read is taken again, three times in all (#2704). The verb then exits 1 with the
+/// read's words, and no plugin runs, so the three reads are the only calls and nothing is written. The read holds the session
 /// plugin's display-message and pane-state's, each plugin's own (`Plugin::reads`). Calls are
 /// counted by the `\x1e` the stand-in writes before each, as a format holds a newline.
 #[test]
@@ -2898,11 +3127,11 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     let why = "cockpit-tui: hook: tmux gave no answer to the pane read of %1\n".to_string();
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     // @cockpit_trace, the switch of each plugin in plugins::ALL (tui/src/hook/plugins.rs), then
     // @cockpit_rewake_cap, all in one show-options -g with no name (#2608)
-    assert_eq!(calls.matches("show-options -g -F ").count(), 1, "the one read: {calls}");
-    assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 3, "three reads: {calls}");
+    assert_eq!(calls.matches("display-message -p -t %1 ").count(), 6, "{calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
 }
@@ -2911,7 +3140,8 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// empty, as when tmux's format time limit trips inside it, is the verb's error and not the switch
 /// unset. Here review-gate's switch is set off: read as unset it would run as on. The verb exits 1
 /// with the read's words, which name every option asked ([`SWITCHES`]), as a cut line may have lost
-/// its name (#2608), and no plugin runs, so the one read is the only call and nothing is written.
+/// its name (#2608). The read is taken again, three times in all, each answer cut the same way
+/// (#2704), so no plugin runs, the three reads are the only calls, and nothing is written.
 /// The other record and the pane reads come back whole ([`READS`]).
 #[test]
 fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
@@ -2935,7 +3165,7 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     let why = format!("cockpit-tui: hook: tmux cut the option read of {SWITCHES}\n");
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
 }
@@ -2943,8 +3173,9 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
 /// #2608: a joined read whose answer holds the asked records whole and one empty line, as when
 /// tmux's format time limit trips on a record's name and value, is the verb's error and not an
 /// option unset. Here review-gate's switch is set off, and its record is whole: the empty line could
-/// be any option's, so the verb exits 1 with the read's words and runs no plugin, the one read the
-/// only call and nothing written. The pane reads come back whole ([`READS`]).
+/// be any option's. The read is taken again, three times in all, each answer the same (#2704), so
+/// the verb exits 1 with the read's words and runs no plugin, the three reads the only calls and
+/// nothing written. The pane reads come back whole ([`READS`]).
 #[test]
 fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-empty-record");
@@ -2967,7 +3198,7 @@ fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
     let why = format!("cockpit-tui: hook: tmux cut the option read of {SWITCHES}\n");
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
 }
@@ -2975,7 +3206,8 @@ fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
 /// #2608: a joined read whose answer holds no option record at all before the pane reads, which
 /// real tmux never prints for `show-options -g`, is the verb's error and not every option unset:
 /// the verb exits 1 with `tmux gave no <names>: no option record` and runs no plugin. The pane
-/// reads come back whole ([`READS`]).
+/// reads come back whole ([`READS`]). No clock cut gives it, so the read is not taken again
+/// (#2704): one call.
 #[test]
 fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-no-record");
@@ -2995,6 +3227,114 @@ fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
     assert!(!state.exists(), "no plugin ran");
+}
+
+/// #2704: `session` on pane %1 in a tmux pane, its tmux a stand-in that numbers its reads: the
+/// first read prints `first`, an answer tmux's format time limit cut, and each read after it
+/// prints `later`, as a read taken again finds it. A call that is no read prints nothing. The
+/// verb's exit, its stdout and its stderr, then the calls, each after a `\x1e`.
+fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, String), String) {
+    let f = fixture(name);
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
+    let body = [
+        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", log.display()),
+        "[ \"$1\" = show-options ] || exit 0\n".to_string(),
+        format!("n=$(($(cat '{0}' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{0}'\n", n.display()),
+        format!("if [ \"$n\" = 1 ]; then\n{first}\nelse\n{later}\nfi\n"),
+    ]
+    .concat();
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
+    let said = verb_said(&f.0.join("state"), "session", p, &env);
+    (said, std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+/// The switch record whole, as [`read_again`]'s reads print it, and the pane reads ([`READS`]).
+fn whole() -> String {
+    ["printf '@cockpit_plugin_session\\037on\\0371\\n'\n", READS].concat()
+}
+
+/// #2704: a joined read whose switch record tmux's format time limit cut is taken again, and the
+/// whole answer of that second read runs the verb: it exits 0 with nothing said, two reads made.
+#[test]
+fn a_cut_switch_record_read_again_whole_runs_the_verb() {
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, err), calls) = read_again("reread-record", &cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a joined read whose pane reads tmux cut, each key whole and its end, the server's pid,
+/// lost, is taken again, and the whole second answer runs the verb.
+#[test]
+fn a_cut_pane_read_read_again_whole_runs_the_verb() {
+    let cut = [
+        "printf '@cockpit_plugin_session\\037on\\0371\\n'\nus=$(printf '\\037')\n",
+        "for a; do case $a in read[0-9]*\"$us\"*) printf '%s\\037\\037\\n' \"${a%%\"$us\"*}\" ;; esac; done\n",
+    ]
+    .concat();
+    let ((code, _, err), calls) = read_again("reread-pane", &cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a joined read whose pane reads came back with no key, as a cut at the top of each
+/// display-message's format leaves them while tmux exits 0, is taken again, and the whole second
+/// answer runs the verb.
+#[test]
+fn a_lost_read_key_read_again_whole_runs_the_verb() {
+    let cut = "printf '@cockpit_plugin_session\\037on\\0371\\n'\n";
+    let ((code, _, err), calls) = read_again("reread-key", cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a read taken again is read whole again, never joined to the records an earlier, cut
+/// answer held. The first answer holds `@cockpit_trace` whole with a value that names no mode,
+/// which the verb would refuse, and the switch record cut; the second holds no trace record, so
+/// the trace's default, and the switch whole. The verb runs on the second answer alone.
+#[test]
+fn a_read_taken_again_keeps_nothing_of_the_cut_answer() {
+    let cut = [
+        "printf '@cockpit_trace\\037bogus\\0371\\n@cockpit_plugin_session\\037on\\037\\n'\n",
+        READS,
+    ]
+    .concat();
+    let ((code, _, err), calls) = read_again("reread-fresh", &cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a joined read with a second record of a switch, which no clock cut prints, is no cut: it
+/// is not taken again. The verb exits 1 with the read's words, one read made.
+#[test]
+fn a_stray_record_is_not_read_again() {
+    let stray = [
+        "printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_session\\037on\\0371\\n'\n",
+        READS,
+    ]
+    .concat();
+    let ((code, _, err), calls) = read_again("reread-stray", &stray, &whole());
+    let head = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: ");
+    assert!(code == Some(1) && err.starts_with(&head), "{code:?} {err}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
+}
+
+/// #2704: a read tmux does not answer within its wait (`data::TMUX_WAIT`, 2 s) is no cut: it is not
+/// taken again, so a stuck server costs one wait, not three. The verb exits 1 with the read's
+/// words, one read made.
+#[test]
+fn a_read_with_no_answer_in_time_is_not_read_again() {
+    let ((code, _, err), calls) = read_again("reread-late", "sleep 4", &whole());
+    let head = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: ");
+    assert!(code == Some(1) && err.starts_with(&head), "{code:?} {err}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
 }
 
 /// The options the dispatcher's one read asks for, as its errors join them: `@cockpit_trace`, then
@@ -4013,12 +4353,10 @@ fn reviewed_with(
     trace: &str,
     refuse: bool,
 ) -> (Option<i32>, String, String, bool, Option<serde_json::Value>) {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
     if let Some(body) = delta {
-        std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\n{body}\n", ran.display())).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake::write_exec(&tool, &format!("#!/bin/sh\n: > '{}'\n{body}\n", ran.display()));
     }
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[{tasks}]}}"#);
     let (said, path) = (format!("%5\u{1f}{review}"), tool.display().to_string());
@@ -4089,11 +4427,9 @@ fn drained(
     more: &[(&str, &str)],
     at: impl FnOnce(&Path),
 ) -> (Option<i32>, String, String, String, bool) {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
-    std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display())).unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&tool, &format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display()));
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]{extra}}}"#);
     let (said, path) = (format!("%5\u{1f}\u{1f}\u{1f}{queued}"), tool.display().to_string());
     let mut env = vec![("STUB_REVIEW", said.as_str()), ("COCKPIT_TMUX_REVIEW", path.as_str())];
@@ -4150,11 +4486,9 @@ fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
     assert!(!calls.contains("x ; kill-server"), "the value is in no command: {calls}");
     assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture("rq-lost-same-delta");
     let tool = f.0.join("tmux-review");
-    std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&tool, "#!/bin/sh\nexit 0\n");
     let path = tool.display().to_string();
     let env = [
         ("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}cockpit-review-5"),

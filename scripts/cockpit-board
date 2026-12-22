@@ -296,10 +296,11 @@ while :; do
         # nothing. When it moved the pane, that last line says how (#1817): billed through the
         # account mod, back on the login, or restarted and why not through the mod. Every line it
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
-        # (#1407).
+        # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
+        # whether an account is logged in, which can take a while, it says so there (#2696).
         switch)
             lbl=$(label_ask "$target")
-            if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
+            if { why=$("$BIN" accounts switch "$target" 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
                 did=${did//"$target"/"$lbl"}

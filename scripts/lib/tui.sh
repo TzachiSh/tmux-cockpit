@@ -33,9 +33,16 @@ TUI_BOUND=2
 # tui/src/layout.rs), the board's own wait for a lock another layout command holds, plus
 # TUI_BOUND's 2 s that any board call gets. So the board's "another layout command held" answer
 # comes before the bound ends it. Only for calls that take that lock: the load's layout pinned
-# (#2666).
-# shellcheck disable=SC2034  # read by cockpit.tmux
+# (#2666) and tm's offer (scripts/tm, #2688).
+# shellcheck disable=SC2034  # read by cockpit.tmux and scripts/tm
 TUI_LOCK_BOUND=4
+# The seconds install.sh --check's reconcile row gives cockpit-tui subs reconcile, which reads the
+# tail of every log in the hooks' subs folder (#2705). Measured on a release board: medians of
+# 16 ms for 200 logs, 154 ms for 2000 and 739 ms for 10000 in RAM, 749 ms on disk warm, and
+# 2.5 s on disk cold (max 2.6 s). 10 s is about four times that worst healthy run: a person typed
+# the check and can press ^C, so a false alarm costs more than the wait.
+# shellcheck disable=SC2034  # read by install.sh
+RECONCILE_BOUND=10
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN; 3: no answer to
 # --version within TUI_BOUND seconds, which timeout ends with 124; 4: no timeout on PATH, so the
@@ -181,12 +188,22 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
 # the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
 # --abi) at the load and in install.sh --check's cockpit-tui row (#2666), and the doctor's
-# layout-save row (layout every, #2255). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
-# with no rebuild hint: a slow workdir is no sign of an old board (#2640).
+# layout-save row (layout every, #2255) and hooks/accounts row (accounts dirs, #2062). pane_no_dir
+# words workdir's own bound, WORKDIR_BOUND, with no rebuild hint: a slow workdir is no sign of an
+# old board (#2640).
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
     REPLY="$TUI_WHY: $TUI_HOW"
+}
+# folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
+# which bound ends with 124. REPLY is the line and FOLDER_FIX the cause: the board answered
+# --version first, so the drive is the cause, not the board (#2705). Each caller adds its own
+# next step after FOLDER_FIX. install.sh --check's reconcile row says it.
+folder_silent() {
+    REPLY="no answer from $1 in $2 s"
+    # shellcheck disable=SC2034  # read by install.sh
+    FOLDER_FIX="the drive under it may be slow or stuck"
 }
 # tui_refusal CODE [VERSION]: the one rule from tui_check's code to words (#2099, #2102). TUI_WHY
 # says what is wrong, TUI_HOW is the fix, and REPLY is the line, TUI_WHY then TUI_HOW. One below
@@ -232,15 +249,15 @@ stale_fix() {
 # stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir,
 # review-gate --concede and tui_failed hand what they read in on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
-# counts only because its callers, agent-state's account arms and tm's accounts picker, give words
-# a current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set,
-# and a current board's usage line reads otherwise. So does layout's: its caller,
-# install.sh's layout-save row, gives layout every one value, which a current board never answers
-# with usage. So does state's: its caller, agent-state's request, gives state <verb> %N for a
-# verb a current board takes, which it never answers with usage, and the current board's usage line
-# names each verb, so the two lines match only an older board: one with recount and sweep alone, and
-# one with running alone. A board below TUI_MIN runs no verb to answer: tui_check refuses it first
-# (#1899).
+# counts only because its callers, agent-state's account arms, tm's accounts picker and install.sh
+# --check's hooks/accounts row (accounts dirs, #2062), give words a current board takes. So does
+# workdir's: its caller, agent-state's dir, gives workdir --set, and a current board's usage line
+# reads otherwise. So does layout's: its caller, install.sh's layout-save row, gives layout every
+# one value, which a current board never answers with usage. So does state's: its caller,
+# agent-state's request, gives state <verb> %N for a verb a current board takes, which it never
+# answers with usage, and the current board's usage line names each verb, so the two lines match
+# only an older board: one with recount and sweep alone, and one with running alone. A board below
+# TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
