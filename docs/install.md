@@ -208,8 +208,9 @@ the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets
 it on these calls, so it kills the process, and a read in a killable wait ends with it, as an
 NFS read does since Linux 2.6.25. A read that does not end on that signal holds the call:
 `timeout` waits for its child, and the load waits with it. Three such cases are a local disk's
-read stuck in the block layer, a FUSE read that the daemon has taken and never answers, and a
-9p request whose server answers nothing: the 9p client clears the pending signal, sends a flush
+read of a directory or inode block stuck in the block layer (the wait for a file's own data
+ends on the signal), a FUSE read that the daemon has taken and never answers, and a 9p request
+whose server answers nothing: the 9p client clears the pending signal, sends a flush
 and waits for its answer (`p9_client_rpc`). WSL mounts the Windows drives over 9p, so a state
 folder there meets that case. `tm`'s offer has the same bound (#2688).
 The plugin's scripts name one fix for a board that is missing, silent on `--version` or too
