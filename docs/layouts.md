@@ -872,12 +872,11 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   before its Claude Code starts.
 - **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
   that an earlier pane of the same restore starts, is not started again: that pane is a shell in
-  its own folder, `already running in <pane>`. When whether it runs cannot be told, the plan is
+  its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags are
+  not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A window
+  that is there uses none of them either. When whether it runs cannot be told, the plan is
   refused, and the line names the pane and its claude first: `<session>:<window>.<pane>, claude
   <id>: whether it runs cannot be told: <why>` (#2718).
-  The save's `dir`, account, transcript and flags
-  are not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A
-  window that is there uses none of them either.
 - **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
   pane <name>` keeps one owner.
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from

@@ -238,7 +238,7 @@ fn pane_fate(
         let first = || started.iter().find(|(s, _)| s == id).map(|(_, at)| at.clone());
         running = w
             .running(id)
-            .map_err(|e| format!("{target}, claude {}: whether it runs cannot be told: {e}", &id[..8]))?
+            .map_err(|e| format!("{target}, claude {}: whether it runs cannot be told: {e}", short(id)))?
             .or_else(first);
     }
     let folder = match (&running, &mut p.run) {

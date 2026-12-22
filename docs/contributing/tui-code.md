@@ -461,11 +461,11 @@ seq). After a walk, 0 or 1, it makes sure one poller runs for each config dir in
 (`poll::ensure`), the start that was lib/hook.sh's: one tmux read of the default slot,
 `@cockpit_bg_poll`, `@cockpit_cfg_any` and `@cockpit_poll_err`, the take-back of a hook's message
 for a dir that is not known once no pane holds its mark, `alive` on the slot's pid, and,
-with a dir in use, one `list-panes` for the dirs and the take-back of a dead dir slot no pane
-holds. Each start is `run-shell -b` of the board's `poll` by `COCKPIT_TUI_BIN`, the path lib/tui.sh
-resolves and agent-state passes, never the running file, which a `make tui` may have moved over.
-An unset or empty one is said on stderr and starts nothing, and `COCKPIT_NO_AUTOSTART` stops
-every start.
+with a dir in use, one `list-panes` for the dirs, read again up to three times when tmux cut it,
+and the take-back of a dead dir slot no pane holds. Each start is `run-shell -b` of the board's
+`poll` by `COCKPIT_TUI_BIN`, the path lib/tui.sh resolves and agent-state passes, never the
+running file, which a `make tui` may have moved over. An unset or empty one is said on stderr and
+starts nothing, and `COCKPIT_NO_AUTOSTART` stops every start.
 `cockpit-tui state <verb> %N` is `agent-state request <verb> %N`: cockpit-event's call for each
 agent-event line. The verbs
 are running, needs-input, error, done, off, interrupted, input-ended and wake, and each one's
