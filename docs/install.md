@@ -333,8 +333,8 @@ no fd 3 and reads as your own: put your command back and rerun `--wrap-statuslin
 command's output and exit status are the status line's, and the other keys of your `statusLine`,
 such as `padding`, stay. A `statusLine` that is no object, has no command, has a `type` other
 than `command`, or whose command ends in a backslash is refused, and the file stays as it was.
-`--check` reads the one config folder's `settings.json`: a `statusLine` set in a project's
-settings is not read. A `settings.json.bak`
+`--check`'s `statusline` row reads the one config folder's `settings.json`: a `statusLine` set in
+a project's settings is not read. A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten). Where
 there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
 (#2104).
@@ -353,9 +353,18 @@ server has, its `CLAUDE_CONFIG_DIR` or else `~/.claude`, against
 names what is missing: no cockpit hooks, the events that lack one, a file it
 cannot read, or no `jq`. It shows only when no other load hint does, and not
 at all when that config dir is not there. It does not read the account
-folders, `~/.claude-<name>`. Add account runs `install.sh --hooks` for a
-folder it makes. For one you logged in by hand, run it with
-`CLAUDE_CONFIG_DIR` set to that folder.
+folders, `~/.claude-<name>`, but `install.sh --check` does (#2062): after the
+`hooks` row it gives a `hooks/<name>` row for each account the board lists
+(`cockpit-tui accounts dirs`) whose folder is not that config dir, read the
+same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix, the
+folder quoted. It reads them when that config dir is not there too. With a board
+`--check` cannot use, one `hooks/accounts` row skips and says why. A board too
+old to list them gets a `hooks/accounts` warn row whose fix is `make tui`. The
+list has `TUI_BOUND`, as the other board calls do, and a board with no answer
+within it gets a `hooks/accounts` warn row that says so. Any other list the
+board cannot give is a `hooks/accounts` fail row in the board's words.
+Add account runs `install.sh --hooks` for a folder it makes. For one you logged
+in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
@@ -394,9 +403,10 @@ checkout.
 
 `install.sh --check` is the doctor. It writes nothing and fixes nothing: one
 row per thing that can be wrong (tmux, cockpit-tui, jq, revdiff, `$PATH` order, the
-config, CRLF line endings in a plugin checkout, the hooks, the cockpit-events mod, the
-`Stop` reconcile of the subagent log, truecolor, the popup border, tmux-resurrect and
-tmux-continuum options, why the agent view cannot poll, the last layout save),
+config, CRLF line endings in a plugin checkout, the hooks and each account folder's,
+the cockpit-events mod, the `Stop` reconcile of the subagent log, truecolor, the popup
+border, tmux-resurrect and tmux-continuum options, why the agent view cannot poll, the last
+layout save),
 the fix beside it, and the exit is the worst row, 0 ok or skipped, 1 warnings, 2 something
 is broken. Rows it cannot answer from where you ran it, such as truecolor outside tmux,
 come out `skip` and count as 0. `bootstrap.sh --check` runs the same thing.

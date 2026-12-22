@@ -39342,11 +39342,18 @@ elif [ "$cqr" != 0 ]; then
 else
 CQP=$(cqt display -p -t t: '#{pane_id}')
 # Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
-# each newline in them a blank (the joined read's option records hold one).
+# each newline in them a blank (the joined read's option records hold one). While an every file
+# names a J (cqevery), it arms the clock at that J again before each of the hook's reads, so a
+# read the hook takes again after a cut (#2704) is cut at the same J. An every file of more lines
+# gives each read the next one, and its last line to each read after that.
 cat > "$CQD/bin/tmux" <<CQSHIM
 #!/bin/sh
 printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$(printf '%s' "\$*" | tr '\n' ' ')" \
     >> "$CQD/inv"
+case "\$1 \$2" in
+    "-u show-options") [ ! -e "$CQD/every" ] || { "$CQD/cutarm" "\$(head -n 1 "$CQD/every")"
+        [ "\$(wc -l < "$CQD/every")" -lt 2 ] || sed -i 1d "$CQD/every"; } ;;
+esac
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
 chmod +x "$CQD/bin/tmux"
@@ -39407,6 +39414,8 @@ cqreset() {
 }
 # <J> <run>: the run with the clock armed at J, then disarmed (see the block above).
 cqat() { local j=$1; shift; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0; }
+# <J> <run>: cqat with every read of the run cut at J, the one the hook takes again too (#2704).
+cqevery() { printf '%s\n' "$1" > "$CQD/every"; cqat "$@"; rm -f "$CQD/every"; }
 cqcount() {                   # <run>: the clock calls it makes
     : > "$CQD/log"; cqat 1000000 "$@"
     cqt show-options -gqv @cq_none >/dev/null       # its first call reads the disarm
@@ -39462,7 +39471,9 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
     for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
-        cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; cqat "$j" "$run"
+        cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"
+        # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
+        if [ "$j" -lt "${CQW:-$((CQN + 1))}" ]; then cqevery "$j" "$run"; else cqat "$j" "$run"; fi
         g=$(cqt display -p -t "$CQP" "$CQF")
         IFS='|' read -r st win msg since ask <<<"$g"
         tl=1
@@ -39570,7 +39581,7 @@ cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
 for cqj in $(cqjs "$CQN"); do
-    cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqat "$cqj" cqE
+    cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqevery "$cqj" cqE
     cqg=$(cqt display -p -t "$CQP" '#{@panestate}|#{@cockpit_win_state}')
     cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
     if [ "$cqg" = "running|running" ] && ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then :
@@ -39585,6 +39596,60 @@ is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: eac
     "bad=none, an option cut said" \
     "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
 unset cqon cqsaid cqj cqg cqw
+# #2704: a read that tmux's format time limit cuts is taken again (data::reread), and its whole
+# answer runs the hook. One cut at any J of an idle Notification's read, the clock armed once and
+# not again for the read taken again, lands the idle and says nothing. The walks above arm each
+# read at the same J (cqevery), so there a cut read still writes nothing and says so.
+cqreset running =/b ask ""; : > "$CQD/inv"; CQN=$(cqcount cqF)
+CQW=$(awk -v w="set-option -pu -t $CQP @panestate" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+cqrr=0 cqr1=""
+for cqj in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
+    [ "$cqj" -lt "${CQW:-$((CQN + 1))}" ] || continue
+    cqreset running =/b ask ""; : > "$CQD/inv"; cqat "$cqj" cqF
+    cqg=$(cqt display -p -t "$CQP" "$CQF")
+    if [ "$cqg" != "|idle|||" ] || grep -q 'tmux-cockpit: ' "$CQD/inv"; then
+        cqrr=$((cqrr + 1))
+        [ -n "$cqr1" ] || cqr1="J=$cqj [$cqg] [$(sed -n 's/.*tmux-cockpit: //p' "$CQD/inv" |
+            sed "s/$CQP/%P/g")]"
+    fi
+done
+is "#2704: one clock cut at any J of an idle Notification's read is read again: the idle lands, unsaid" \
+    "bad=0" "bad=$cqrr${cqr1:+, first $cqr1 of $CQN calls}"
+# The case #2704 was filed for: an approved tool's PostToolUse whose read the clock cuts, then the
+# turn's Stop and the idle Notification. Read again, the tool's end lands running, and the turn
+# ends done. And a Stop that held a background shell, then a cut Stop with none, ends done with no
+# count left, where the idle refuses a pane a count holds. No UserPromptSubmit comes between the
+# two Stops: the wake between them is an in-process teammate's idle message to its lead. Each cut
+# is at J=2 of the hook's read.
+printf '%s\n' '{"hook_event_name":"PreToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"}}' \
+    > "$CQD/pre.json"
+printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"}}' \
+    > "$CQD/post.json"
+printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","status":"running"}]}' \
+    > "$CQD/hold.json"
+cqtool() { cqhook "$1" "$CQP" "$CQD/$2.json" "" "$SOCKDIR/$CQ,0,0"; }
+cqbg() { cqt display -p -t "$CQP" "$CQF|#{@cockpit_bg}"; }
+cqt set -g @cockpit_plugin_review-gate off
+cqreset running =/b "" ""; cqtool pre-tool pre; cqtool needs-input ask
+: > "$CQD/inv"; cqat 2 cqtool post-tool post; cqrd=$(grep -c ' show-options -g -F ' "$CQD/inv")
+cqtool sub-reconcile stop; cqtool notify idle
+is "#2704: an approved tool's PostToolUse cut by the clock is read again: its Stop and idle end it done" \
+    "done|done||||, 2 reads" "$(cqbg), $cqrd reads"
+cqreset running =/b "" ""; cqtool sub-reconcile hold
+: > "$CQD/inv"; cqat 2 cqtool sub-reconcile stop; cqrd=$(grep -c ' show-options -g -F ' "$CQD/inv")
+cqtool notify idle
+is "#2704: a Stop cut by the clock after one that held a shell is read again: it ends done, no count" \
+    "done|done||||, 2 reads" "$(cqbg), $cqrd reads"
+# A subagent's approved tool: its ask is keyed by the subagent's id, and its PostToolUse read is cut
+# twice, then read whole. The third read clears the subagent's ask, which nothing else clears
+# before the next prompt.
+cqreset running =/b "" ""; cqtool pre-tool pre; cqtool needs-input ask
+printf '2\n2\n0\n' > "$CQD/every"; : > "$CQD/inv"; cqat 2 cqtool post-tool post; rm -f "$CQD/every"
+cqrd=$(grep -c ' show-options -g -F ' "$CQD/inv")
+is "#2704: a subagent's approved tool whose PostToolUse read is cut twice is read again: its ask clears" \
+    "running|, 3 reads" "$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}'), $cqrd reads"
+cqt set -gu @cockpit_plugin_review-gate
+unset -f cqtool cqbg; unset cqrr cqr1 cqrd cqj cqg
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
@@ -41357,6 +41422,120 @@ slwant="$SLSET is not valid JSON; refusing to touch it"
 is "--hooks: a settings.json with no JSON gets the removal's line and stays as it was (#2079)" \
     "1|1|same|same" "$(slref "$SLH/broken.json" --hooks)"
 unset -f slref
+# #2062: --check reads each account's folder too, a hooks/<name> row each, as the board lists the
+# accounts (cockpit-tui accounts dirs) and as the hooks row reads its own folder. ~/.claude is
+# wired and is the hooks row's own, so it gets no hooks/main row. ~/.claude-2 is an account.
+SLA=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SLA/.claude" "$SLA/.claude-2"
+cp "$SLH/wired.json" "$SLA/.claude/settings.json"
+slarun() {                    # [env words...]: install.sh --check in SLA's home
+    env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR HOME="$SLA" XDG_BIN_HOME="$SLA/bin" \
+        XDG_CONFIG_HOME="$SLA/cfg" TMUX_TMPDIR="$SLA" "$@" "$DIR/install.sh" --check 2>&1
+}
+slarow() {                    # <row> [env words...]: "<level> <row's text and fix>", spaces squeezed
+    local r=$1
+    shift
+    slarun "$@" | awk -v r="$r" '$4 == r { s = $2; for (i = 5; i <= NF; i++) s = s " " $i; print s }'
+}
+is "--check: an account folder with no settings.json gets a warn hooks/<name> row whose fix names it (#2062)" \
+    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/.claude-2' install.sh --hooks" \
+    "$(slarow hooks/2)"
+cp "$SLH/wired.json" "$SLA/.claude-2/settings.json"
+is "--check: a wired account folder is an ok hooks/<name> row, and the hooks row's own folder gets none (#2062)" \
+    "ok $slall cockpit hooks merged|" "$(slarow hooks/2)|$(slarow hooks/main)"
+printf 'not json\n' > "$SLA/.claude-2/settings.json"
+is "--check: an account's settings.json that is no JSON is a fail hooks/<name> row naming it (#2062)" \
+    "fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/2)"
+# #2062: the hooks row's own folder, which this user cannot search, still matches the board's
+# ~/.claude, so it gets no hooks/main row, as in #2031's row on an unsearchable main folder.
+chmod 000 "$SLA/.claude"
+is "--check: a main folder this user cannot search, with another account, gets no hooks/main row (#2062)" \
+    "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/main)|$(slarow hooks/2)"
+# An account folder this user cannot search either: resolve_link enters neither folder, so the
+# two still differ, and the account gets its own fail row. A dedupe that entered each folder
+# (cd -P) would get nothing for both, take them as one and drop the account's row.
+chmod 000 "$SLA/.claude-2"
+is "--check: an account folder this user cannot search, beside such a main folder, gets its own fail row (#2062)" \
+    "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/main)|$(slarow hooks/2)"
+chmod 700 "$SLA/.claude" "$SLA/.claude-2"
+# The board lists a ~/.claude that is a link by the folder it leads to, and the hooks row reads it
+# through the link: the two are one folder, so it gets no hooks/main row.
+mv "$SLA/.claude" "$SLA/main-real"; ln -s main-real "$SLA/.claude"
+is "--check: a main folder that is a link to another, with another account, gets no hooks/main row (#2062)" \
+    "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/main)|$(slarow hooks/2)"
+rm "$SLA/.claude"; mv "$SLA/main-real" "$SLA/.claude"
+is "--check: with no board to list the accounts, one hooks/accounts row skips and says why (#2062)" \
+    "skip hooks/accounts|1" \
+    "$(slarun COCKPIT_TUI_BIN="$SLA/no-board" | awk '$4 ~ /^hooks\// { r = r $2 " " $4 } $4 == "hooks/accounts" && NF > 4 { n++ }
+        END { print r "|" n + 0 }')"
+is "--check: a list the board cannot give is a fail hooks/accounts row in its words, not a skip (#2062)" \
+    "fail cockpit-tui: accounts: no account: HOME is not an absolute path $COCKPIT_TUI_BIN accounts dirs says why" \
+    "$(slarow hooks/accounts HOME=rel CLAUDE_CONFIG_DIR="$SLA/.claude")"
+# A board that passes tui_check and the hook ABI, as it hands every other verb to the real one,
+# but whose list exits 3 and prints nothing: the row names the exit.
+cat > "$SLA/board-3" <<EOF
+#!/bin/sh
+[ "\$1 \$2" = "accounts dirs" ] && exit 3
+exec '$COCKPIT_TUI_BIN' "\$@"
+EOF
+chmod +x "$SLA/board-3"
+is "--check: a board that fails its list and says nothing is a fail hooks/accounts row with its exit (#2062)" \
+    "fail cockpit-tui accounts dirs exited 3 $SLA/board-3 accounts dirs says why" \
+    "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-3")"
+# #2062: a board that meets TUI_MIN but has no accounts dirs, as 0.8.4, answers with accounts'
+# usage and exit 2. tui_stale reads that as an older board's, so the row warns with stale_fix's
+# line, as the layout-save row does, and names no usage line.
+slmin=$(sed -n 's/^TUI_MIN=//p' "$DIR/scripts/lib/tui.sh")
+cat > "$SLA/board-old" <<EOF
+#!/bin/sh
+[ "\$1" = --version ] && { echo "cockpit-tui $slmin"; exit 0; }
+if [ "\$1 \$2" = "accounts dirs" ]; then
+    echo "cockpit-tui: accounts: usage: cockpit-tui accounts [list | start NAME | switch %N NAME]" >&2
+    exit 2
+fi
+exec '$COCKPIT_TUI_BIN' "\$@"
+EOF
+chmod +x "$SLA/board-old"
+is "--check: a board too old for accounts dirs is a warn hooks/accounts row whose fix is make tui (#2062)" \
+    "warn account folders not read cockpit-tui is older than the plugin: run make tui" \
+    "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-old")"
+# #2062: the list has TUI_BOUND seconds, as the doctor's other board calls (#2666). A board that
+# answers it with nothing until after the bound is a warn hooks/accounts row in tui_silent's words,
+# and no account row, never an empty list read as no accounts. Its sleep ends on its own, so a
+# call with no bound still returns.
+cat > "$SLA/board-slow" <<EOF
+#!/bin/sh
+[ "\$1 \$2" = "accounts dirs" ] && exec sleep 3
+exec '$COCKPIT_TUI_BIN' "\$@"
+EOF
+chmod +x "$SLA/board-slow"
+slaslow=$(slarun COCKPIT_TUI_BIN="$SLA/board-slow" |
+    awk '$4 ~ /^hooks\// { s = $2 " " $4; for (i = 5; i <= NF; i++) s = s " " $i; print s }')
+is "--check: a board silent on accounts dirs past its bound is a warn hooks/accounts row and no account row (#2062)" \
+    "warn hooks/accounts account folders not read cockpit-tui at $SLA/board-slow did not answer accounts dirs within 2 s: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)" \
+    "$slaslow"
+# An empty list is one empty line to claude_accounts' loop: a home with no ~/.claude*, the hooks
+# row's folder named by CLAUDE_CONFIG_DIR. No row but the hooks row's own.
+mkdir "$SLA/empty-home"
+is "--check: an empty account list gives no hooks/<name> row (#2062)" "hooks" \
+    "$(slarun HOME="$SLA/empty-home" CLAUDE_CONFIG_DIR="$SLA/.claude" |
+        awk '$4 ~ /^hooks/ { r = r (r == "" ? "" : " ") $4 } END { print r }')"
+# A home with an account folder and no ~/.claude: the hooks and mod rows skip as before, and the
+# account's folder is still read.
+mkdir -p "$SLA/only/.claude-work"
+is "--check: account folders are read with no main folder, whose rows still skip (#2062)" \
+    "skip no Claude Code|warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/only/.claude-work' install.sh --hooks" \
+    "$(slarow hooks HOME="$SLA/only")|$(slarow hooks/work HOME="$SLA/only")"
+# The fix is pasted into a shell: a folder with a blank and a single quote comes out quoted (shq).
+mkdir -p "$SLA/a b'c/.claude" "$SLA/a b'c/.claude-2"
+is "--check: an account row's fix quotes a folder with a blank and a quote in it (#2062)" \
+    "warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/a b'\\''c/.claude-2' install.sh --hooks" \
+    "$(slarow hooks/2 HOME="$SLA/a b'c")"
+rm -rf "$SLA"
+unset -f slarun slarow
 fi
 echo "== tmux-review --request: the popup title shows a # in the repo path, never expands it (#329) =="
 # -T is a tmux format: without fesc a dir named x#(touch MARK) renders as "x".

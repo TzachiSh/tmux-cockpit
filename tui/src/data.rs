@@ -139,8 +139,11 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// format and each option's record end in [`READ_END`], which the answer gives back without, and
 /// every line's end is checked: one whose end is not whole was cut, and the error is `tmux cut
 /// the pane read of <pane>` (#2414) or `tmux cut the option read of <names>` (#2596, #2608), all
-/// the names asked, as a cut line may have lost its name. Nothing to read makes no call: tmux with
-/// no command at all is new-session.
+/// the names asked, as a cut line may have lost its name. A cut line, a cut read and a missing key
+/// are what tmux's format time limit leaves, so the whole call is made again by [`reread`], up to
+/// [`READ_TRIES`] calls in all, each answer read whole on its own, never joined to the records of
+/// an earlier one (#2704); a third cut is the error. Nothing to read makes no call: tmux with no
+/// command at all is new-session.
 pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
@@ -172,21 +175,68 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         }
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = tmux_said(&argv).map_err(|e| gave(&e.to_string()))?;
     let of = reads.map_or("", |(p, _)| p);
-    let (head, answers) = split_reads(&out, &keys).ok_or_else(|| format!("tmux gave no answer to the pane read of {of}"))?;
-    let answers = answers
-        .iter()
-        .map(String::as_str)
-        .map(read_whole)
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| format!("tmux cut the pane read of {of}"))?;
-    let values = records(head, names).map_err(|fault| match fault {
-        RecordFault::Stray(line) => gave(&format!("{line:?}")),
-        RecordFault::Empty => gave("no option record"),
-        RecordFault::Cut => format!("tmux cut the option read of {}", names.join(", ")),
-    })?;
-    Ok((values, answers))
+    let parse = |out: &str| -> Result<(Vec<String>, Vec<String>), Parsed> {
+        let (head, answers) =
+            split_reads(out, &keys).ok_or_else(|| Parsed::Cut(format!("tmux gave no answer to the pane read of {of}")))?;
+        let answers = answers
+            .iter()
+            .map(String::as_str)
+            .map(read_whole)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| Parsed::Cut(format!("tmux cut the pane read of {of}")))?;
+        let values = records(head, names).map_err(|fault| match fault {
+            RecordFault::Stray(line) => Parsed::Bad(gave(&format!("{line:?}"))),
+            RecordFault::Empty => Parsed::Bad(gave("no option record")),
+            RecordFault::Cut => Parsed::Cut(format!("tmux cut the option read of {}", names.join(", "))),
+        })?;
+        Ok((values, answers))
+    };
+    reread(&argv, parse).map_err(|e| match e {
+        Reread::Tmux(e) => gave(&e.to_string()),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })
+}
+
+/// The most calls [`reread`] makes for one read (#2704).
+pub(crate) const READ_TRIES: usize = 3;
+
+/// How [`reread`]'s `parse` read one answer it could not take.
+pub(crate) enum Parsed {
+    /// Cut by tmux's format time limit, so the read is made again: what to say if every try is.
+    Cut(String),
+    /// Any other fault, said at once.
+    Bad(String),
+}
+
+/// Why [`reread`] gave no value.
+pub(crate) enum Reread {
+    /// The tmux call failed ([`tmux_said`]).
+    Tmux(TmuxError),
+    /// Every try's answer was cut: the last cut's words.
+    Cut(String),
+    /// A fault [`Parsed::Bad`] names.
+    Bad(String),
+}
+
+/// tmux's answer to `args`, taken by `parse`, the call made again while `parse` finds the answer
+/// cut by tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms of real time, `format_check_time` in
+/// tmux's format.c): a stall on a busy machine cuts a read with no fault of its own, and a cut read
+/// the hook gives up on leaves a pane's state as it was until a later hook, which after a turn's
+/// last tool never comes (#2704). At most [`READ_TRIES`] calls. Each answer is parsed whole on its
+/// own, never joined to an earlier one, so no value is put together from two moments. A failed
+/// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three.
+pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<T, Reread> {
+    let mut cut = String::new();
+    for _ in 0..READ_TRIES {
+        let out = tmux_said(args).map_err(Reread::Tmux)?;
+        match parse(&out) {
+            Ok(v) => return Ok(v),
+            Err(Parsed::Cut(why)) => cut = why,
+            Err(Parsed::Bad(why)) => return Err(Reread::Bad(why)),
+        }
+    }
+    Err(Reread::Cut(cut))
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
@@ -195,7 +245,8 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
 /// CMD_FIND_CANFAIL. Once tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms,
 /// `format_check_time`) trips, the rest of the read is lost: the answer stops short, or what is left
 /// of it comes back empty (#707, #1450). Either way a read cut anywhere ends with no pid, where a
-/// gone pane leaves only the pane's own fields empty.
+/// gone pane leaves only the pane's own fields empty, so a cut read is read again ([`reread`]) and a
+/// gone pane's is not.
 const READ_END: &str = "\u{1f}#{pid}";
 
 /// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the

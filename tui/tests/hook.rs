@@ -2878,8 +2878,9 @@ fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
 }
 
 /// #2112: a joined read whose answer holds no line for the pane read's key, as from a stand-in tmux
-/// that prints nothing, is no answer to that read. The verb exits 1 with the read's words, and no
-/// plugin runs, so the one read is the only call and nothing is written. The read holds the session
+/// that prints nothing, is no answer to that read: with exit 0 only tmux's format time limit loses
+/// a key, so the read is taken again, three times in all (#2704). The verb then exits 1 with the
+/// read's words, and no plugin runs, so the three reads are the only calls and nothing is written. The read holds the session
 /// plugin's display-message and pane-state's, each plugin's own (`Plugin::reads`). Calls are
 /// counted by the `\x1e` the stand-in writes before each, as a format holds a newline.
 #[test]
@@ -2898,11 +2899,11 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
     let why = "cockpit-tui: hook: tmux gave no answer to the pane read of %1\n".to_string();
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     // @cockpit_trace, the switch of each plugin in plugins::ALL (tui/src/hook/plugins.rs), then
     // @cockpit_rewake_cap, all in one show-options -g with no name (#2608)
-    assert_eq!(calls.matches("show-options -g -F ").count(), 1, "the one read: {calls}");
-    assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 3, "three reads: {calls}");
+    assert_eq!(calls.matches("display-message -p -t %1 ").count(), 6, "{calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
 }
@@ -2911,7 +2912,8 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// empty, as when tmux's format time limit trips inside it, is the verb's error and not the switch
 /// unset. Here review-gate's switch is set off: read as unset it would run as on. The verb exits 1
 /// with the read's words, which name every option asked ([`SWITCHES`]), as a cut line may have lost
-/// its name (#2608), and no plugin runs, so the one read is the only call and nothing is written.
+/// its name (#2608). The read is taken again, three times in all, each answer cut the same way
+/// (#2704), so no plugin runs, the three reads are the only calls, and nothing is written.
 /// The other record and the pane reads come back whole ([`READS`]).
 #[test]
 fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
@@ -2935,7 +2937,7 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     let why = format!("cockpit-tui: hook: tmux cut the option read of {SWITCHES}\n");
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
 }
@@ -2943,8 +2945,9 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
 /// #2608: a joined read whose answer holds the asked records whole and one empty line, as when
 /// tmux's format time limit trips on a record's name and value, is the verb's error and not an
 /// option unset. Here review-gate's switch is set off, and its record is whole: the empty line could
-/// be any option's, so the verb exits 1 with the read's words and runs no plugin, the one read the
-/// only call and nothing written. The pane reads come back whole ([`READS`]).
+/// be any option's. The read is taken again, three times in all, each answer the same (#2704), so
+/// the verb exits 1 with the read's words and runs no plugin, the three reads the only calls and
+/// nothing written. The pane reads come back whole ([`READS`]).
 #[test]
 fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-empty-record");
@@ -2967,7 +2970,7 @@ fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
     let why = format!("cockpit-tui: hook: tmux cut the option read of {SWITCHES}\n");
     assert_eq!(verb_said(&state, "session", p, &env), (Some(1), String::new(), why));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
+    assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
 }
@@ -2975,7 +2978,8 @@ fn an_empty_line_in_the_option_read_fails_the_verb_and_runs_no_plugin() {
 /// #2608: a joined read whose answer holds no option record at all before the pane reads, which
 /// real tmux never prints for `show-options -g`, is the verb's error and not every option unset:
 /// the verb exits 1 with `tmux gave no <names>: no option record` and runs no plugin. The pane
-/// reads come back whole ([`READS`]).
+/// reads come back whole ([`READS`]). No clock cut gives it, so the read is not taken again
+/// (#2704): one call.
 #[test]
 fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-no-record");
@@ -2995,6 +2999,114 @@ fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(calls.matches('\u{1e}').count(), 1, "one call: {calls}");
     assert!(!state.exists(), "no plugin ran");
+}
+
+/// #2704: `session` on pane %1 in a tmux pane, its tmux a stand-in that numbers its reads: the
+/// first read prints `first`, an answer tmux's format time limit cut, and each read after it
+/// prints `later`, as a read taken again finds it. A call that is no read prints nothing. The
+/// verb's exit, its stdout and its stderr, then the calls, each after a `\x1e`.
+fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, String), String) {
+    let f = fixture(name);
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
+    let body = [
+        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", log.display()),
+        "[ \"$1\" = show-options ] || exit 0\n".to_string(),
+        format!("n=$(($(cat '{0}' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{0}'\n", n.display()),
+        format!("if [ \"$n\" = 1 ]; then\n{first}\nelse\n{later}\nfi\n"),
+    ]
+    .concat();
+    fake::stub_tmux(&stub, &body);
+    let env = [
+        ("TMUX", "/zz/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("COCKPIT_TMUX", stub.to_str().unwrap()),
+    ];
+    let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
+    let said = verb_said(&f.0.join("state"), "session", p, &env);
+    (said, std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+/// The switch record whole, as [`read_again`]'s reads print it, and the pane reads ([`READS`]).
+fn whole() -> String {
+    ["printf '@cockpit_plugin_session\\037on\\0371\\n'\n", READS].concat()
+}
+
+/// #2704: a joined read whose switch record tmux's format time limit cut is taken again, and the
+/// whole answer of that second read runs the verb: it exits 0 with nothing said, two reads made.
+#[test]
+fn a_cut_switch_record_read_again_whole_runs_the_verb() {
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, err), calls) = read_again("reread-record", &cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a joined read whose pane reads tmux cut, each key whole and its end, the server's pid,
+/// lost, is taken again, and the whole second answer runs the verb.
+#[test]
+fn a_cut_pane_read_read_again_whole_runs_the_verb() {
+    let cut = [
+        "printf '@cockpit_plugin_session\\037on\\0371\\n'\nus=$(printf '\\037')\n",
+        "for a; do case $a in read[0-9]*\"$us\"*) printf '%s\\037\\037\\n' \"${a%%\"$us\"*}\" ;; esac; done\n",
+    ]
+    .concat();
+    let ((code, _, err), calls) = read_again("reread-pane", &cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a joined read whose pane reads came back with no key, as a cut at the top of each
+/// display-message's format leaves them while tmux exits 0, is taken again, and the whole second
+/// answer runs the verb.
+#[test]
+fn a_lost_read_key_read_again_whole_runs_the_verb() {
+    let cut = "printf '@cockpit_plugin_session\\037on\\0371\\n'\n";
+    let ((code, _, err), calls) = read_again("reread-key", cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a read taken again is read whole again, never joined to the records an earlier, cut
+/// answer held. The first answer holds `@cockpit_trace` whole with a value that names no mode,
+/// which the verb would refuse, and the switch record cut; the second holds no trace record, so
+/// the trace's default, and the switch whole. The verb runs on the second answer alone.
+#[test]
+fn a_read_taken_again_keeps_nothing_of_the_cut_answer() {
+    let cut = [
+        "printf '@cockpit_trace\\037bogus\\0371\\n@cockpit_plugin_session\\037on\\037\\n'\n",
+        READS,
+    ]
+    .concat();
+    let ((code, _, err), calls) = read_again("reread-fresh", &cut, &whole());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 2, "read twice: {calls}");
+}
+
+/// #2704: a joined read with a second record of a switch, which no clock cut prints, is no cut: it
+/// is not taken again. The verb exits 1 with the read's words, one read made.
+#[test]
+fn a_stray_record_is_not_read_again() {
+    let stray = [
+        "printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_session\\037on\\0371\\n'\n",
+        READS,
+    ]
+    .concat();
+    let ((code, _, err), calls) = read_again("reread-stray", &stray, &whole());
+    let head = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: ");
+    assert!(code == Some(1) && err.starts_with(&head), "{code:?} {err}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
+}
+
+/// #2704: a read tmux does not answer within its wait (`data::TMUX_WAIT`, 2 s) is no cut: it is not
+/// taken again, so a stuck server costs one wait, not three. The verb exits 1 with the read's
+/// words, one read made.
+#[test]
+fn a_read_with_no_answer_in_time_is_not_read_again() {
+    let ((code, _, err), calls) = read_again("reread-late", "sleep 4", &whole());
+    let head = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: ");
+    assert!(code == Some(1) && err.starts_with(&head), "{code:?} {err}");
+    assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
 }
 
 /// The options the dispatcher's one read asks for, as its errors join them: `@cockpit_trace`, then
@@ -4013,12 +4125,10 @@ fn reviewed_with(
     trace: &str,
     refuse: bool,
 ) -> (Option<i32>, String, String, bool, Option<serde_json::Value>) {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
     if let Some(body) = delta {
-        std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\n{body}\n", ran.display())).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake::write_exec(&tool, &format!("#!/bin/sh\n: > '{}'\n{body}\n", ran.display()));
     }
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[{tasks}]}}"#);
     let (said, path) = (format!("%5\u{1f}{review}"), tool.display().to_string());
@@ -4089,11 +4199,9 @@ fn drained(
     more: &[(&str, &str)],
     at: impl FnOnce(&Path),
 ) -> (Option<i32>, String, String, String, bool) {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
-    std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display())).unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&tool, &format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display()));
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]{extra}}}"#);
     let (said, path) = (format!("%5\u{1f}\u{1f}\u{1f}{queued}"), tool.display().to_string());
     let mut env = vec![("STUB_REVIEW", said.as_str()), ("COCKPIT_TMUX_REVIEW", path.as_str())];
@@ -4150,11 +4258,9 @@ fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
     assert!(!calls.contains("x ; kill-server"), "the value is in no command: {calls}");
     assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture("rq-lost-same-delta");
     let tool = f.0.join("tmux-review");
-    std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&tool, "#!/bin/sh\nexit 0\n");
     let path = tool.display().to_string();
     let env = [
         ("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}cockpit-review-5"),

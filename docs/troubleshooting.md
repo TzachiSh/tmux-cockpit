@@ -128,7 +128,9 @@ line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So th
 (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
 unbind unsets `@cockpit_job` last. A `show-options -q` of a cut name prints nothing, as for an
 unset option, so cockpit-tui reads the global options it needs with one `show-options -g` that
-names none, and checks the end of every line (#2608). These stay as they are:
+names none, and checks the end of every line (#2608). A hook's read that comes back cut is made
+again, up to three reads in all, and only a third cut fails the hook (#2704). These stay as they
+are:
 - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
   `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
   event. The rest of the list still runs.
