@@ -1546,7 +1546,7 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
                 match drop_token_buffers(&token) {
                     Ok(0) => {}
                     Ok(n) => said.push(format!("removed {n} tmux buffers that held the token")),
-                    Err(why) => said.push(format!("the tmux buffers could not be checked for the token: {why}")),
+                    Err(e) => said.push(e.refused_as(|why| format!("the tmux buffers could not be checked for the token: {why}"))),
                 }
                 return (said, true);
             }
@@ -1583,12 +1583,15 @@ fn clear_window() -> Result<(), String> {
 
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
 /// mode leaves it; how many. Each buffer is read into this process and compared here: no text of
-/// one is printed, logged or kept. A buffer that holds the token among other text stays.
-fn drop_token_buffers(token: &str) -> Result<usize, String> {
-    let names = crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]).map_err(String::from)?;
+/// one is printed, logged or kept. A buffer that holds the token among other text stays. A read
+/// that fails is [`WriteError::Refused`](crate::data::WriteError::Refused), as nothing was deleted
+/// by it, and a delete tmux did not answer may still land (#2695).
+fn drop_token_buffers(token: &str) -> Result<usize, crate::data::WriteError> {
+    use crate::data::WriteError;
+    let names = crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]).map_err(|e| WriteError::Refused(e.to_string()))?;
     let mut gone = 0;
     for b in names.lines().filter(|b| !b.is_empty()) {
-        let text = crate::data::tmux_said(&["show-buffer", "-b", b]).map_err(String::from)?;
+        let text = crate::data::tmux_said(&["show-buffer", "-b", b]).map_err(|e| WriteError::Refused(e.to_string()))?;
         if text == token {
             crate::data::tmux_write_said(&["delete-buffer", "-b", b])?;
             gone += 1;
