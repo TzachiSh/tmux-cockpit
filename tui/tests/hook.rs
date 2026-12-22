@@ -1177,7 +1177,8 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 }
 
 /// #1815: [`start_rig`]'s home and env, its stub tmux answering `%5`'s window, `%7` with nothing,
-/// the board's list-panes with `rows` when that file is there, each list-panes adding a line to
+/// the board's list-panes with `rows` when that file is there, as each listing asks for them and
+/// cut in the first `STUB_CUTS` listings ([`fake::LISTED`], #2718), each list-panes adding a line to
 /// `list-panes` (#1816), the agent list with `claude`, or nothing under `STUB_NOGLOB` (#2056), and
 /// `@cockpit_tui_cmd` with `'/b/c t'` unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
 /// list-panes, under `STUB_OPTFAIL` its show-options, which reads `@cockpit_tui_cmd`, and under
@@ -1196,14 +1197,14 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
     let mut env = start_rig(f);
     let d = f.0.display();
     let body = format!(
-        "case \"$1\" in\n\
+        "{listed}case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
            *) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
          esac ;;\n\
          list-panes) echo >> '{d}/list-panes'\n\
            [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
-           cat '{d}/rows' 2>/dev/null || : ;;\n\
+           {{ cat '{d}/rows' 2>/dev/null || :; }} | listed \"$@\" ;;\n\
          show-options) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
            printf 'status\\037on\\0371\\n'\n\
            [ -z \"$STUB_POOL\" ] || printf '@cockpit_pool\\037%s\\0371\\n' \"$STUB_POOL\"\n\
@@ -1214,7 +1215,8 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
            *) printf '|claude|\\n' ;;\n\
          esac ;;\n\
          new-window) printf '%s\\n' \"$@\" > '{d}/new-window'; [ -z \"$STUB_FAIL\" ] ;;\n\
-         esac\n"
+         esac\n",
+        listed = fake::LISTED
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     let plugin = f.0.join("plugin");
@@ -1686,6 +1688,29 @@ fn accounts_login_copies_no_trust_when_tmux_gives_no_pane_list() {
     assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), Some(own), "not written");
 }
 
+/// #2718: the board reads the account's panes through the one pane listing. Cut at each of its
+/// three reads, the listing leaves the board unable to tell whether a claude runs on the account:
+/// `accounts login` copies no trust, says why and exits 1. Before, the cut row was left out, and
+/// main's trust was copied into the folder of an account a claude runs on.
+#[test]
+fn accounts_login_copies_no_trust_when_tmux_cuts_the_pane_list_at_each_read() {
+    let f = fixture("acct-login-cut");
+    let mut env = add_rig(&f);
+    env.push(("STUB_CUTS", "99".into()));
+    env.push(("STUB_CUTN", f.0.join("cutn").display().to_string()));
+    let four = claude_dir(&f.0, "4");
+    let dir = four.display().to_string();
+    let (target, own) = untrusted(&f.0, &four);
+    let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+    (r[Field::Id.i()], r[Field::Cmd.i()], r[Field::State.i()], r[Field::Cfg.i()]) = ("%5", "claude", "idle", dir.as_str());
+    r[Field::Win.i()] = "@1";
+    std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
+    let (code, out) = accounts_on(&["login", &dir], &env);
+    let why = "the board cannot tell whether a claude runs on account 4, so no trust was copied: tmux cut the pane listing three times";
+    assert!(code == Some(1) && out.contains(why), "{code:?} {out}");
+    assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), Some(own), "not written");
+}
+
 /// #1815: a main `~/.claude.json` under `home` that trusts one folder, and the account folder
 /// `dir`'s own `.claude.json`, which trusts none: that file's path and text.
 fn untrusted(home: &Path, dir: &Path) -> (PathBuf, &'static str) {
@@ -2004,7 +2029,8 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// the file `pool`, and `@cockpit_switch`, the file `switch` (#1604), each as its record, and
 /// `show-option` the agent list `|claude|`. A
 /// `display-message -l` goes to the file `message`, one argument a line. `list-panes` lists the
-/// file `rows`, or none, and fails under `STUB_NOLIST` (#1604). Each respawn-pane or new-window
+/// file `rows`, or none, as each listing asks for them and cut in the first `STUB_CUTS` listings
+/// ([`fake::LISTED`], #2718), and fails under `STUB_NOLIST` (#1604). Each respawn-pane or new-window
 /// goes to a file named for it, one argument a line, fails under `STUB_FAIL`, and is answered past
 /// the 2 s tmux gets under `STUB_SLOW` (#2695). The row is pane %5's: claude, `done`, in that
 /// folder, on `main`, and the pool is `main 2 3`. The env, and the row's fields, to change one and
@@ -2020,7 +2046,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     claude_dir(&f.0, "3");
     let d = f.0.display();
     let body = format!(
-        "echo \"$1\" >> '{d}/calls'\n\
+        "{listed}echo \"$1\" >> '{d}/calls'\n\
          case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
@@ -2038,10 +2064,11 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
          esac ;;\n\
          list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
-           cat '{d}/rows' 2>/dev/null || : ;;\n\
+           {{ cat '{d}/rows' 2>/dev/null || :; }} | listed \"$@\" ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
-         esac\n"
+         esac\n",
+        listed = fake::LISTED
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     std::fs::create_dir_all(f.0.join("o p")).unwrap();
@@ -2473,6 +2500,24 @@ fn accounts_auto_all_logs_why_it_cannot_name_the_panes() {
     let mut env = auto_all_rig(&f, Some("auto"));
     env.push(("STUB_NOLIST", "1".into()));
     let why = "tmux gave no list of panes: zz no list";
+    assert_eq!(
+        accounts_on(&["auto-all", "main"], &env),
+        (Some(1), format!("cockpit-tui: accounts: {why}\n"))
+    );
+    assert_eq!(auto_log(&f), vec![format!("accounts auto-all main: {why}")]);
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #2718: a pane listing tmux cut at each of its three reads leaves `accounts auto-all` unable to
+/// name the account's panes: exit 1, with why on stderr and in the log, and nothing moves. Before,
+/// the cut rows were left out: the run moved no pane and said nothing.
+#[test]
+fn accounts_auto_all_logs_why_when_tmux_cuts_the_pane_list_at_each_read() {
+    let f = fixture("acct-auto-all-cut");
+    let mut env = auto_all_rig(&f, Some("auto"));
+    env.push(("STUB_CUTS", "99".into()));
+    env.push(("STUB_CUTN", f.0.join("cutn").display().to_string()));
+    let why = "tmux cut the pane listing three times";
     assert_eq!(
         accounts_on(&["auto-all", "main"], &env),
         (Some(1), format!("cockpit-tui: accounts: {why}\n"))

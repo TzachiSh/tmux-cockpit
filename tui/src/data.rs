@@ -273,9 +273,10 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane: the
 /// one listing of all panes for a layout save, the poller, the check of which pane runs a session
-/// (`resume::panes`) and the sweep's list of config dirs (#2718). [`NOT_POPUP`] is the row's first
-/// field and [`READ_END`] its end, and both are taken off. A row without its end was
-/// cut by tmux's format time limit, and the whole listing is read again ([`reread`]). The popup
+/// (`resume::panes`), the sweep's list of config dirs, goto's and msg's list ([`pane_dirs`]) and
+/// the accounts' ([`agents_on`]) (#2718). [`NOT_POPUP`] is the row's first field and
+/// [`READ_END`] its end, and both are taken off. A row without its end was cut by tmux's format
+/// time limit, and the whole listing is read again ([`reread`]). The popup
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
 /// limit cut drops the pane's row whole, and a one-pane listing comes back empty, as if no pane
 /// were there (cmd-list-panes.c, tmux 3.8). No line is no pane, and an empty line is a row cut
@@ -2557,6 +2558,21 @@ pub struct LayoutPane {
     pub resume_dir: Option<String>,
 }
 
+/// Why [`pane_listing`] gave no rows, in words: [`cut_words`] for a listing tmux cut at each
+/// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
+/// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the sweep's list of
+/// config dirs (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its
+/// own for one arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`)
+/// words the same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`,
+/// not [`cut_words`], and each arm also tells whether the tick ends late.
+pub(crate) fn listing_why(e: Reread) -> String {
+    match e {
+        Reread::Cut(_) => cut_words("pane listing"),
+        Reread::Tmux(e) => e.to_string(),
+        Reread::Bad(why) => why,
+    }
+}
+
 /// Why [`layout_panes`] gave no panes.
 #[derive(Debug)]
 pub enum Unlisted {
@@ -2931,18 +2947,19 @@ pub struct PaneDir {
     pub session: String,
 }
 
-/// Every pane's work dir off one `list-panes -a`, as `scripts/lib/workdir.sh` gave it to
-/// goto. The agent test is the board's ([`row_pane`]), the process tree included, and the rows
-/// share one [`Procs`], so it forks at most one `ps` for the list (#2159). Only an agent with no
-/// declared @cockpit_dir has its transcript read (#462), as [`workdir()`] reads it. Cockpit's
-/// own popups are no panes, by the board's filter (#1248). Each carries the session its pane
-/// publishes (#1575). `None` when list-panes failed.
-pub fn pane_dirs() -> Option<Vec<PaneDir>> {
+/// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
+/// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
+/// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Only an agent
+/// with no declared @cockpit_dir has its transcript read (#462), as [`workdir()`] reads it.
+/// Cockpit's own popups are no panes (#1248). Each carries the session its pane publishes (#1575).
+/// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
+/// leave its pane out.
+pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
     let _pass = ReadPass::begin();
-    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
+    let rows = pane_listing(FIELDS, SEP).map_err(listing_why)?;
     let roots = transcript::roots(&accounts::listed());
     let (mut procs_t, mut skipped, mut dirs) = (None, 0, vec![]);
-    for f in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
+    for f in rows.iter().map(|l| l.split(SEP).collect::<Vec<_>>()) {
         match pane_dir(&f, &roots, &mut procs_t) {
             Some(d) => dirs.push(d),
             // a whole row pane_dir refuses holds no pane id (#2544)
@@ -2951,7 +2968,7 @@ pub fn pane_dirs() -> Option<Vec<PaneDir>> {
         }
     }
     skipped_rows("workdir list-panes", skipped);
-    Some(dirs)
+    Ok(dirs)
 }
 
 /// One row's [`PaneDir`], by the board's agent test ([`row_pane`]), whose walk of a tree reads
@@ -3254,13 +3271,17 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
-/// runs, not ended, by its own read and agent test ([`row_pane`]). A claude started outside tmux,
-/// or one whose hooks have not run or saw no dir, is no such pane. `Err` when the board cannot
-/// name panes for the account: tmux gives no list, the agent list is unread ([`agents_read`]) or
-/// empty ([`agents_named`], #2056), the accounts cannot be read ([`accounts::read`]), or `name`
-/// is not among them.
+/// runs, not ended, by its own read and agent test ([`row_pane`]), off the one pane listing
+/// ([`pane_listing`]). A claude started outside tmux, or one whose hooks have not run or saw no
+/// dir, is no such pane. `Err` when the board cannot name panes for the account: tmux gives no
+/// list, or cut it at each read ([`listing_why`], #2718), the agent list is unread
+/// ([`agents_read`]) or empty ([`agents_named`], #2056), the accounts cannot be read
+/// ([`accounts::read`]), or `name` is not among them.
 pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
-    let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
+    let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
+        Reread::Tmux(e) => format!("tmux gave no list of panes: {e}"),
+        e => listing_why(e),
+    })?;
     agents_read()?;
     agents_named()?;
     let found = accounts::read()?;
@@ -3271,8 +3292,8 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
         )));
     }
     let (mut procs_t, mut skipped) = (None, 0);
-    let on: Vec<String> = out
-        .lines()
+    let on: Vec<String> = rows
+        .iter()
         .filter_map(|l| {
             let f: Vec<&str> = l.split(SEP).collect();
             // #2544: a whole row whose pane or window id breaks its rule names no pane: dropped and counted
