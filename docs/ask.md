@@ -45,7 +45,7 @@ spaces:
 
 | tag | value |
 |-----|-------|
-| `[rec: <why>]` | recommended, with a one-line reason, no `]` in it |
+| `[rec: <why>]` | recommended, with a one-line reason, no `[` or `]` in it |
 | `[risk: low]`, `[risk: medium]`, `[risk: high]` | the risk of picking it |
 | `[undo: yes]`, `[undo: no]` | whether it can be undone |
 | `[easiest]` | the easiest or lowest-risk option |
@@ -55,6 +55,9 @@ spaces:
   tag, and everything before that point stays description text. So a malformed or unknown tag
   is shown as text, and nothing is guessed.
 - A tag given twice stops the parse at the second, which stays text.
+- The forms are strict. Names are in lower case, with exactly one space after the colon. Each
+  tag follows a space or starts the description. A `qty` is `<name> <number><unit>`, with one
+  space and no space before the unit. Anything else is shown as text.
 - Bars appear only when every option of the question has a `qty` of the same name and the same
   non-empty unit. The numbers are printed beside them, and under `NO_COLOR` no colour escape is
   written.
