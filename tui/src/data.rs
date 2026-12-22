@@ -1495,6 +1495,27 @@ pub(crate) fn version_shaped(s: &str) -> bool {
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
 
+/// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
+/// in `@cockpit_agents_glob`.
+pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
+
+/// Whether a pane runs an agent now, from its [`GLOB_FIELD`] as read and its command: the glob
+/// names it, or the command is version-shaped, as a live claude renames itself. The poller's
+/// scan and the gone test (`panestate::gone`, #2711) ask it, and [`no_agent`] is its twin
+/// inside the server.
+pub fn runs_agent(glob: &str, cmd: &str) -> bool {
+    glob == "1" || version_shaped(&cmd_base(cmd))
+}
+
+/// [`runs_agent`]'s test as a tmux format on the pane, which reads 1 whole only when the pane
+/// runs no agent: [`GLOB_FIELD`] reads 0, and the command's basename does not match the regex,
+/// which is [`version_shaped`]'s rule on [`cmd_base`]: any leading dashes, a digit, then only
+/// digits, dots and underscores, two or more of them dots or underscores (case cannot matter to
+/// digits). The two copies of that rule live side by side here (#2711).
+pub fn no_agent() -> String {
+    format!("#{{&&:#{{==:{GLOB_FIELD},0}},#{{==:#{{m/r:^-*[0-9]+[._][0-9]*[._][0-9._]*$,#{{b:pane_current_command}}}},0}}}}")
+}
+
 fn find_session(pid: &str, procs_t: &mut Option<Procs>) -> String {
     agents::resolve(&lineage(pid, procs_t))
 }
@@ -4190,6 +4211,26 @@ mod tests {
         }
         // agentish("claude") reads the tmux agent list, so only the pure half is pinned here
         assert!(version_shaped(&comm_norm("2.1.318\n")) && !version_shaped(&comm_norm("bash\n")));
+    }
+
+    /// #2711: a pane runs an agent when the glob field read 1, or its command is version-shaped
+    /// after the leading dashes and the path go, whatever the glob read.
+    #[test]
+    fn a_pane_runs_an_agent_by_its_glob_field_or_a_version_shaped_command() {
+        for (glob, cmd, want) in [
+            ("1", "claude", true),
+            ("1", "bash", true),
+            ("0", "2.1.246", true),
+            ("0", "-/opt/c/2_1_246", true),
+            ("", "2.1.246", true),
+            ("0", "claude", false),
+            ("", "claude", false),
+            ("0", "2.1", false),
+            ("0", "v2.1.246", false),
+        ] {
+            assert_eq!(runs_agent(glob, cmd), want, "{glob:?} {cmd:?}");
+        }
+        assert!(no_agent().contains(GLOB_FIELD));
     }
 
     /// #508: an `@cockpit_agents` entry matches the command in any case, both sides folded.
