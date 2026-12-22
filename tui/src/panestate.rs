@@ -18,9 +18,10 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::agents::all_digits;
+use crate::data::agents::{all_digits, proc_mark, proc_root};
 use crate::data::{Launch, NOT_POPUP, TmuxError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A pane's agent state as the poller writes it: claude's job state, mapped (`poll::tick`). The
@@ -305,7 +306,7 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// Idle and Relayed are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
 /// PostToolUse or PostToolUseFailure, PermissionRequest, StopFailure, Stop, SessionEnd and
 /// Notification (#2112), and Recount is the review-gate plugin's, for a Stop that changes the ◆.
-/// No word names them.
+/// Gone is the sweep's ([`gone`], #2711). No word names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Req {
     Running,
@@ -320,6 +321,9 @@ pub enum Req {
     /// folder the session found put back as [`End`] says ([`end_part`], #323, #1817, #2112), then
     /// the queued review's buffer deleted, as off's.
     Ended(End, Option<String>),
+    /// A pane whose claude is gone with no SessionEnd ([`gone`], #2711): off's body, under a test
+    /// that the pane holds a state and that `@cockpit_claude_pid` is still this mark.
+    Gone(String),
     Interrupted,
     InputEnded,
     Wake,
@@ -835,7 +839,13 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
-        Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
+        Req::Off(_) | Req::Ended(..) | Req::Gone(_) => {
+            let when = match r {
+                Req::Gone(m) => format!("#{{&&:#{{@panestate}},#{{==:#{{@cockpit_claude_pid}},{m}}}}}"),
+                _ => "1".into(),
+            };
+            (when, off_unset(pane) + &ended_unset(pane))
+        }
         Req::Idle => (
             "#{?#{||:#{m/r:^(done|needs-input|error)$,#{@panestate}},#{@cockpit_bg}},0,1}".into(),
             off_unset(pane),
@@ -1025,6 +1035,22 @@ fn window_format(seq: Option<&str>) -> String {
     }
 }
 
+/// #2711: the call that ends the state of `pane`, whose `@cockpit_claude_pid` is `mark`, when that
+/// claude is gone with no SessionEnd, as after a crash or a SessionEnd hook that was killed: the
+/// mark, `pid:start` as SessionStart writes it, is no longer what [`proc_mark`] reads under `root`
+/// for its pid. A pid the kernel handed to another process has another start time, so that claude
+/// is gone too. The call is off's ([`Req::Gone`]) with the sums, and its guard tests the mark again
+/// in the server, so a new claude's SessionStart, which wrote its own mark meanwhile, keeps its
+/// state. None for a live mark, and for a mark that is not two runs of digits: nothing says which
+/// claude it names.
+pub fn gone(root: &Path, pane: &str, mark: &str) -> Option<Vec<String>> {
+    let (pid, start) = mark.split_once(':')?;
+    if !all_digits(pid) || !all_digits(start) || proc_mark(root, pid).as_deref() == Some(mark) {
+        return None;
+    }
+    Some(call_with(pane, &Req::Gone(mark.into()), None, ""))
+}
+
 /// What a sweep did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Swept {
@@ -1036,8 +1062,9 @@ pub enum Swept {
     Nothing,
 }
 
-/// The sweep: the formats' write, then every window's sums, every session's and the fleet's, in
-/// batches under [`BATCH_MAX`], each one `if-shell -F 1` call. tmux's hooks run it for what moves
+/// The sweep: first [`gone`]'s call for each pane with a state and a mark whose claude is gone,
+/// from one pane list, then the formats' write, every window's sums, every session's and the
+/// fleet's, in batches under [`BATCH_MAX`], each one `if-shell -F 1` call. tmux's hooks run it for what moves
 /// or ends panes with no transition (cockpit.tmux), and the load runs it with no seq. With a seq of
 /// digits it waits [`SWEEP_PAUSE`] first and walks only if no newer event bumped
 /// `@cockpit_sweep_seq` meanwhile, so the newest one of a burst walks, after the last event. A
@@ -1060,6 +1087,18 @@ pub fn sweep(seq: Option<&str>) -> Swept {
         return Swept::Nothing;
     };
     let mut refused = Vec::new();
+    let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
+    match tmux_said(&["list-panes", "-a", "-f", marked, "-F", "#{pane_id} #{@cockpit_claude_pid}"]) {
+        Ok(l) => {
+            let root = proc_root();
+            for c in l.lines().filter_map(|r| r.split_once(' ')).filter_map(|(p, m)| gone(&root, p, m)) {
+                if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
+                    refused.push(e);
+                }
+            }
+        }
+        Err(e) => refused.push(format!("list-panes: {e}")),
+    }
     let mut clauses = vec![format!(" ; {}", defs())];
     clauses.extend(windows.iter().map(|&w| win_sums(w)));
     match tmux_said(&["list-sessions", "-F", "#{session_id}"]) {
@@ -1694,5 +1733,27 @@ mod tests {
         for s in [None, Some(""), Some("5a"), Some("-1")] {
             assert_eq!(window_format(s), "#{window_id}", "{s:?}");
         }
+    }
+
+    /// #2711: a mark whose pid names no process, or a process with another start time (the pid
+    /// handed on), is gone: off's body and the tail, under a test that the pane holds a state and
+    /// the mark is unchanged. A live mark, an empty one and one that is not `pid:start` keep it.
+    #[test]
+    fn a_dead_or_reused_mark_is_gone_and_a_live_one_is_not() {
+        let root = std::env::temp_dir().join(format!("cockpit-gone-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("42")).unwrap();
+        std::fs::write(root.join("42/stat"), "42 (claude) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777 0\n").unwrap();
+        let off = format!("{}{}{}{}", off_unset("%3"), ended_unset("%3"), since_clear("%3"), ask_unset("%3"));
+        let when = "#{&&:#{@panestate},#{==:#{@cockpit_claude_pid},42:9}}";
+        assert_eq!(
+            gone(&root, "%3", "42:9"),
+            Some(guard("%3", when, &format!("{off}{}", tail("%3")))),
+            "another start"
+        );
+        assert!(gone(&root, "%3", "43:777").is_some(), "no such pid");
+        for m in ["42:777", "", "42", "x:777", "42:"] {
+            assert_eq!(gone(&root, "%3", m), None, "{m:?}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -14024,6 +14024,48 @@ esac
 "$TMUX_REAL" -L "$BS" kill-server >/dev/null 2>&1
 fi
 
+echo "== a sweep ends the state of a pane whose claude is gone (#2711) =="
+# A claude that crashed, or whose SessionEnd hook was killed, left @panestate and the sums behind.
+# Its @cockpit_claude_pid, pid:start as SessionStart wrote it, names a pid whose process has
+# another start time under the proc root, so the sweep sends off's call with the sums. A live
+# mark, and a pane with no mark, keep their state. The proc root is a fake one.
+if need_tmux "gone sweep"; then :; else
+GN="cockpit-gone-$$"; SOCKS="$SOCKS $GN"; GND=$(mktmpd)
+mkdir -p "$GND/proc/4242" "$GND/s"
+echo '4242 (claude) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777 0' > "$GND/proc/4242/stat"
+gn() { "$TMUX_REAL" -L "$GN" "$@"; }
+gn_sweep() {
+    TMUX="$SOCKDIR/$GN,0,0" COCKPIT_PROC_DIR="$GND/proc" "$COCKPIT_TUI_BIN" state sweep </dev/null 2>&1
+    echo "rc=$?"
+}
+gn -f /dev/null new-session -d -s a 'exec -a claude sleep 300' >/dev/null 2>&1
+gn new-session -d -s b 'exec -a claude sleep 300' >/dev/null 2>&1
+gn new-session -d -s c 'exec -a claude sleep 300' >/dev/null 2>&1
+gn set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+until_out 3 sh -c "'$TMUX_REAL' -L '$GN' list-panes -a -F '#{pane_current_command}' | grep -c claude" \
+    >/dev/null
+for s in a b c; do gn set -p -t "$s:" @panestate needs-input >/dev/null 2>&1; done
+gn set -p -t a: @cockpit_claude_pid 4242:9 \; set -p -t b: @cockpit_claude_pid 4242:777 >/dev/null 2>&1
+is "#2711: a sweep ends the state of a pane whose mark names another start, and recounts the sums" \
+    "rc=0||0|2" "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
+        gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)"
+is "#2711: ...and a live mark, and a pane with no mark, keep theirs" "needs-input|needs-input|1" \
+    "$(gn display -p -t b: '#{@panestate}')|$(gn display -p -t c: '#{@panestate}')|$(
+        gn display -p -t b: '#{@cockpit_sess_nb}')"
+# A new claude's SessionStart that writes its own mark between the sweep's pane list and its
+# call keeps its state: the call tests the mark again in the server. This tmux writes the live
+# mark right after the list.
+GNA=$(gn display -p -t a: '#{pane_id}')
+gn set -p -t a: @panestate needs-input \; set -p -t a: @cockpit_claude_pid 4242:9 >/dev/null 2>&1
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$GND/s/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) '"$(tq "$SHIM/tmux")"' $u "$@"; r=$?
+    '"$(tq "$SHIM/tmux")"' set -p -t '"$GNA"' @cockpit_claude_pid 4242:777; exit "$r" ;; esac'
+is "#2711: ...and a mark a new claude wrote after the pane list keeps its state" "rc=0|needs-input|4242:777" \
+    "$(PATH="$GND/s:$PATH" gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
+        gn display -p -t a: '#{@cockpit_claude_pid}')"
+gn kill-server >/dev/null 2>&1
+fi
+
 echo "== NO_COLOR sets every theme slot to the terminal's default (#222) =="
 # run-shell's jobs get the server's global environment, which is where a
 # NO_COLOR from the shell that started tmux lands.
