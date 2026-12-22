@@ -1402,7 +1402,9 @@ Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <r
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control, bidi, line separator and paragraph
 separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
-there. A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
+there. With no list of the panes, who and send say why:
+`cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
+`tmux cut the pane listing three times` (#2718). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
 names the `msg_id` of the message it stored. A read writes its marker only after the body is
 printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
 the marker exits 1 after the body.

@@ -150,8 +150,9 @@ fn sel(id: &str) -> Vec<Vec<String>> {
     ]
 }
 
-/// #1248: goto's one pane scan skips cockpit's own popups, with the board's filter: its
-/// `list-panes` carries `-f` and `data::NOT_POPUP`, and no other scan runs.
+/// #1248: goto's one pane scan skips cockpit's own popups, by the board's popup test: its
+/// `list-panes` format starts with `data::NOT_POPUP` (the one pane listing, #2718), and no other
+/// scan runs.
 #[test]
 fn the_pane_scan_skips_cockpits_popups() {
     let r = Rig::new("popup");
@@ -159,7 +160,8 @@ fn the_pane_scan_skips_cockpits_popups() {
     assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     let scans: Vec<Vec<String>> = r.calls().into_iter().filter(|a| a[0] == "list-panes").collect();
     assert_eq!(scans.len(), 1, "{scans:?}");
-    assert_eq!(scans[0][1..4], ["-a", "-f", cockpit_tui::data::NOT_POPUP], "{scans:?}");
+    assert_eq!(scans[0][1..3], ["-a", "-F"], "{scans:?}");
+    assert!(scans[0][3].starts_with(cockpit_tui::data::NOT_POPUP), "{scans:?}");
 }
 
 /// #2718: goto's list of the panes is read through the one pane listing, so a listing tmux's format

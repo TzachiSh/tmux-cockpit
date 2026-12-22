@@ -3042,7 +3042,7 @@ fn only_the_board_fetch_reads_the_warning_lines() {
     r.transcript("s1", &opus_84k());
     let rl = rl(30, Some((42, R5)), None);
     r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), &rl)])]);
-    assert_eq!(cockpit_tui::data::pane_dirs().map(|d| d.len()), Some(1));
+    assert_eq!(cockpit_tui::data::pane_dirs().map(|d| d.len()), Ok(1));
     assert_eq!(r.lines_read(), "", "goto read a warning line");
     assert_eq!(list_panes().unwrap().len(), 1);
     assert_eq!(r.lines_read(), "5h\n7d\n", "the board's fetch reads each line once");
