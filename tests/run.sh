@@ -10477,8 +10477,7 @@ is "a load with account folders and no Claude dir names the account that needs h
 # The same with no jq: the list needs none, so the hint is the jq one, not silence.
 LH_PATH="$SHIM:$LHD/nojq" lh_load "$LHD/a8"
 is "with no jq, account folders and no Claude dir give the jq hint (#2062)" \
-   "tmux-cockpit: jq is missing, so cockpit cannot read the account folders' hooks. Install jq, then run $LHP/install.sh --check" \
-   "$(lh_hint)"
+   "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq" "$(lh_hint)"
 # A settings.json whose open blocks, as a stuck drive's can, has the list's bound, and the hint names
 # the account whose folder gave no answer. A writer opens the FIFO after 5 s, so a read with no
 # bound ends too, and names the folder as one it cannot read.

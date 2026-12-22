@@ -694,7 +694,7 @@ lh_accounts() {
     fi
     [ "${#ca_dirs[@]}" -gt 0 ] || return 0
     if ! command -v jq >/dev/null 2>&1; then
-        lhint "tmux-cockpit: jq is missing, so cockpit cannot read the account folders' hooks. Install jq, then run $cmd"
+        lhint "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq"
         return
     fi
     for k in "${!ca_dirs[@]}"; do
