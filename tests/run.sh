@@ -39784,7 +39784,8 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 # lone agent pane as the stock one does.
 if need_tmux "agent-state cut name"; then :; else
 CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
-cqt() { "$TMUX_REAL" -L "$CQ" "$@" 2>/dev/null; }
+# CQSTAND, when set, names a tmux stand-in that cqt runs in its place (#2489's rows below)
+cqt() { "${CQSTAND:-$TMUX_REAL}" -L "$CQ" "$@" 2>/dev/null; }
 cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600'; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
 elif [ "$cqr" != 0 ]; then
@@ -39873,6 +39874,21 @@ cqcount() {                   # <run>: the clock calls it makes
     wc -l < "$CQD/log" | tr -d ' '
 }
 CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#{@panestate_ask}'
+# <format>: a walk's check read of the pane's <format> (#2489, #2654). The read ends in the
+# server's pid, as the hook's own pane reads do (data::READ_END), so an answer tmux's 100 ms format
+# limit cut, or an empty one, has no end, and a call that exits non-zero has no answer. Either is
+# read again, up to three reads in all. It prints the fields whole, or with exit 1 the row's own
+# words for the third read: one tmux refused, or one with no end.
+cqread() {
+    local f=$1 out n=0 why
+    while [ $((n += 1)) -le 3 ]; do
+        if out=$(cqt display -p -t "$CQP" "$f|#{pid}"); then
+            case ${out##*|} in ''|*[!0-9]*) why="never came whole" ;; *) printf '%s\n' "${out%|*}"; return 0 ;; esac
+        else why="failed, 3 reads"; fi
+    done
+    echo "the walk's read of %P $why"
+    return 1
+}
 # The walk of a hook verb's run (#2112). The hook reads the pane in one tmux call and writes in the
 # next, so each J is placed in its call by inv, from the count's run: CQW is the write's first clock
 # call, the one after those the server made before the write, which sets @panestate to the new
@@ -39912,7 +39928,7 @@ cqjs() {
 }
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} j g st win msg since ask tl t0="" w
-    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0
+    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0 CQNOREAD=""
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
@@ -39925,7 +39941,8 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
         cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"
         # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
         if [ "$j" -lt "${CQW:-$((CQN + 1))}" ]; then cqevery "$j" "$run"; else cqat "$j" "$run"; fi
-        g=$(cqt display -p -t "$CQP" "$CQF")
+        # a check read that never comes whole ends the walk, its words in the rows
+        g=$(cqread "$CQF") || { CQNOREAD=$g; echo "$g at J=$j" >> "$CQD/reasons"; break; }
         IFS='|' read -r st win msg since ask <<<"$g"
         tl=1
         case $tail in
@@ -39959,7 +39976,9 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     done
     CQREASONS=$(sort -u "$CQD/reasons" | paste -sd'|')
 }
-cqsum() { printf 'bad=%s own=%s%s%s' "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"; }
+cqsum() {
+    printf '%sbad=%s own=%s%s%s' "${CQNOREAD:+$CQNOREAD, }" "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"
+}
 # The stamp, written with the stock formats by one whole run.
 cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
 cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
@@ -40033,7 +40052,7 @@ CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$C
 cqon="" cqsaid=no
 for cqj in $(cqjs "$CQN"); do
     cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqevery "$cqj" cqE
-    cqg=$(cqt display -p -t "$CQP" '#{@panestate}|#{@cockpit_win_state}')
+    cqg=$(cqread '#{@panestate}|#{@cockpit_win_state}') || { cqon+=" J=$cqj [$cqg]"; continue; }
     cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
     if [ "$cqg" = "running|running" ] && ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then :
     elif [ "$cqg" = "running|running" ] && { [ "$cqw" = "$cqopt" ] || [ "$cqw" = "$cqcut" ] ||
@@ -40057,7 +40076,7 @@ cqrr=0 cqr1=""
 for cqj in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$cqj" -lt "${CQW:-$((CQN + 1))}" ] || continue
     cqreset running =/b ask ""; : > "$CQD/inv"; cqat "$cqj" cqF
-    cqg=$(cqt display -p -t "$CQP" "$CQF")
+    cqg=$(cqread "$CQF") || { cqrr=$((cqrr + 1)); [ -n "$cqr1" ] || cqr1="J=$cqj [$cqg]"; continue; }
     if [ "$cqg" != "|idle|||" ] || grep -q 'tmux-cockpit: ' "$CQD/inv"; then
         cqrr=$((cqrr + 1))
         [ -n "$cqr1" ] || cqr1="J=$cqj [$cqg] [$(sed -n 's/.*tmux-cockpit: //p' "$CQD/inv" |
@@ -40101,6 +40120,50 @@ is "#2704: a subagent's approved tool whose PostToolUse read is cut twice is rea
     "running|, 3 reads" "$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}'), $cqrd reads"
 cqt set -gu @cockpit_plugin_review-gate
 unset -f cqtool cqbg; unset cqrr cqr1 cqrd cqj cqg
+# #2489, #2654: a walk's check read of the pane came back with no field at all on a loaded runner,
+# tmux's own 100 ms format limit or a failed call, and the walk counted that J bad. A stand-in for
+# that read alone, known by its format, which starts with CQF: with the empty file holding once, its
+# first answer is empty, and with all, every one. The fail file does the same with a call that exits
+# 1 and prints nothing, up to 20 reads, so a walk that reads on without end still ends. It counts
+# each such read in checks, and runs every other call on the cut server.
+cat > "$CQD/stand" <<CQSTANDEOF
+#!/bin/sh
+case "\$3:\$6:\$7" in
+display:$(tq "$CQP"):$(tq "$CQF")*)
+    echo read >> $(tq "$CQD/checks")
+    if [ -e $(tq "$CQD/empty") ]; then
+        [ "\$(cat $(tq "$CQD/empty"))" = all ] || rm -f $(tq "$CQD/empty")
+        exit 0
+    fi
+    if [ -e $(tq "$CQD/fail") ]; then
+        [ "\$(cat $(tq "$CQD/fail"))" = all ] || rm -f $(tq "$CQD/fail")
+        [ "\$(wc -l < $(tq "$CQD/checks"))" -gt 20 ] || exit 1
+    fi ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+CQSTANDEOF
+chmod +x "$CQD/stand"
+CQSTAND=$CQD/stand
+echo once > "$CQD/empty"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read that comes back empty once is read again: the walk runs as with none" \
+    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+echo all > "$CQD/empty"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read that never comes whole ends the walk in its own words, at three reads" \
+    "the walk's read of %P never came whole, 3 reads" \
+    "${CQNOREAD:-no such words}, $(wc -l < "$CQD/checks" | tr -d ' ') reads"
+rm -f "$CQD/empty"
+echo once > "$CQD/fail"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read whose call fails once is read again: the walk runs as with none" \
+    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+echo all > "$CQD/fail"; : > "$CQD/checks"
+cqwalk_hook cqF notify running ask "" msg idle
+is "#2489: a walk's check read whose call always fails ends the walk in its own words, at three reads" \
+    "the walk's read of %P failed, 3 reads|3" \
+    "${CQNOREAD:-no such words}|$(wc -l < "$CQD/checks" | tr -d ' ')"
+rm -f "$CQD/fail" "$CQD/checks"; unset CQSTAND
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
