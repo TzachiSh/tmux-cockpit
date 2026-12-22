@@ -69,12 +69,14 @@ pub(crate) fn live() -> Result<Vec<String>, String> {
 /// that runs would read as none, so the board's `o` and a layout restore would resume a second
 /// copy of it. Then the agent list's read: while that is unread, [`data::agentish`] names no
 /// command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
-/// version-shaped one. A listing cut at each read says to run it again.
+/// version-shaped one. A listing cut at each read says why ([`data::listing_why`]) and to run it
+/// again. A failed call says tmux is not reachable, resume's own rule: "run it again" is no fix for
+/// a server that is gone, and the board's `o` and `cockpit-tui resume` name a gone server so.
 fn panes() -> Result<String, String> {
     let rows = data::pane_listing(PANES, SEP).map_err(|e| match e {
-        data::Reread::Cut(_) => format!("{}: run it again", data::LISTING_CUT),
         data::Reread::Tmux(_) => data::UNREACHABLE.to_string(),
-        data::Reread::Bad(why) => why,
+        e @ data::Reread::Cut(_) => format!("{}: run it again", data::listing_why(e)),
+        e => data::listing_why(e),
     })?;
     data::agents_read()?;
     data::agents_named()?;

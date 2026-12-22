@@ -178,7 +178,8 @@ it over the file and puts the file's mode back.
 
 Each start from the picker on an account other than `main` copies the same way, before claude
 starts, so a folder you trust under `main` later does not ask again under the others. While the
-board sees a claude on that account, or cannot tell, the start copies nothing. Nor does it when
+board sees a claude on that account, or cannot tell (as when tmux cut the pane listing at each of
+three reads), the start copies nothing. Nor does it when
 `~/.claude.json` or the account's `.claude.json` cannot be read or parsed, the account's is not a
 file, or the write fails. The popup shows why until you press a key. claude starts either way.
 `main`'s own files are never written. The new window enters its folder itself before claude starts.
