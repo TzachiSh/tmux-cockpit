@@ -190,7 +190,15 @@ while :; do
                 # pane that had moved. A cut now kills nothing, and the note says so.
                 tmux if-shell -F -t "$target" "#{?#{==:#{window_id},$want},1,0}" \
                     "kill-pane -t $target" 2>/dev/null
-                if tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$target"; then
+                # What is left is read through cockpit-tui's pane listing, which gives tmux's list
+                # whole or fails (#2718): a row tmux cut read as a pane gone, and the note said
+                # killed. A listing that fails cannot tell, and the log line has its words.
+                if ! ids=$("$BIN" panes id 2>"$d/panes-why"); then
+                    printf '✕ cockpit: could not tell if %s closed: look for it on the board\n' "$lbl" \
+                        > "$note"
+                    log "could not tell if pane $target in window $want ($lbl) closed:" \
+                        "$(head -n 1 -- "$d/panes-why")"
+                elif grep -qx -- "$target" <<< "$ids"; then
                     printf '✕ cockpit: not killed: %s left the window you confirmed or would not close\n' \
                         "$lbl" > "$note"
                 else

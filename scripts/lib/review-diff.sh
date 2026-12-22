@@ -497,7 +497,8 @@ git_entry_above() {           # <dir>
 # session's (lib/writes.sh, #1658), and 2 when that cannot be told: a tree_diff that fails
 # prints nothing too, and is no clean tree (#944), nor is a pane with no work dir (#959), its
 # cockpit-tui workdir timed out or failed too (#2640), nor a repo git refuses or cannot read
-# (#1286), nor a git read that failed (#2572).
+# (#1286), nor a git read that failed (#2572), nor a pane list writes_elsewhere cannot read
+# (#2718).
 # Reads the mode the pane's own review chose with b, if any.
 delta_mode() {                # <pane>
     local pane=$1 dir root sess mode
@@ -512,7 +513,13 @@ delta_mode() {                # <pane>
     export COCKPIT_REVIEW_BASE=${mode:-auto}
     local out
     out=$(tree_diff "$root" --numstat) || return 2
-    [ -n "$out" ] && ! writes_elsewhere "$pane" "$root" "$out"
+    [ -n "$out" ] || return 1
+    writes_elsewhere "$pane" "$root" "$out"
+    case $? in
+        0) return 1 ;;
+        1) return 0 ;;
+        *) return 2 ;;
+    esac
 }
 
 # --- approve -------------------------------------------------------------------

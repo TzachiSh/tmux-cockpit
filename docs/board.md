@@ -597,7 +597,10 @@ none. `i` never leaves the board: it draws the info card in-process. A line that
 `✕` reports a failure or a refusal and stays until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
-`✓ cockpit: killed <label>`, the label read before the kill. An extra-action key
+`✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
+after the kill fails (#2718), the note is
+`✕ cockpit: could not tell if <label> closed: look for it on the board`, and the board's log
+line has the listing's words. An extra-action key
 pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 

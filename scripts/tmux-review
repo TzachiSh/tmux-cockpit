@@ -86,7 +86,7 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         1 when not, or when every changed file is only another
                                         live session's (lib/writes.sh), 2 when it cannot
                                         tell (no work dir, a repo git refuses, or the diff
-                                        cannot be read),
+                                        or the pane list cannot be read),
                                         3 when it cannot load: bash older than 4, or a library,
                                         4 when there is no state folder (lib/xdg.sh), or under
                                         Claude Code's env scrub no tmux server answered
