@@ -9791,19 +9791,21 @@ hk_load "$HKD/other"
 is "a load with a binary on another hook ABI shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
 # A binary that gives no answer to hook --abi (#2666): the load asks it within TUI_BOUND, ends,
-# and says the binary did not answer, not that it is on another ABI.
+# and says the binary did not answer, not that it is on another ABI, with the fix and the folder
+# it runs in, as the silent --version's line has them.
 printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) [ -n "$3" ] || exec sleep 15 ;; esac\n' \
     > "$HKD/hang"
 chmod +x "$HKD/hang"
 hk_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+hk_dir=$(cd -P "$DIR" && pwd)
 hk_t0=$(date +%s%N)
 hk_load "$HKD/hang"
 hk_ms=$(( ($(date +%s%N) - hk_t0) / 1000000 ))
 hk_fast=fast; [ "$hk_ms" -lt 8000 ] || hk_fast="$hk_ms ms"
 is "a hook --abi that does not answer: the load ends and the hint names the silence, not the ABI" \
-   "tmux-cockpit: cockpit-tui at $HKD/hang did not answer hook --abi within 2 s: $hk_fix|fast" \
+   "tmux-cockpit: cockpit-tui at $HKD/hang did not answer hook --abi within 2 s: in $hk_dir, $hk_fix|fast" \
    "$(hk_hint)|$hk_fast"
-unset hk_fix hk_t0 hk_ms hk_fast
+unset hk_fix hk_dir hk_t0 hk_ms hk_fast
 hk_load "$HKD/abi"
 loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
     is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
@@ -10041,16 +10043,16 @@ printf save > "$PRED/mode"
 is "a load after the refusal is fixed offers the save, the restore still undecided" \
    "$pre_want|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
 # A layout pinned that gives no answer, as on a stuck drive under the state folder (#2666). The
-# load asks it within TUI_BOUND, ends, and says the board did not answer. The restore stays
-# undecided, as for a refused one, so an automatic save of the still-empty server writes nothing
-# and records why. The save is the real binary's, on the block's own state folder.
-pre_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+# load asks it within TUI_LOCK_BOUND, ends, and says the board did not answer. The board answered
+# --version and hook --abi in the same load, so the line names no rebuild: it says what may be
+# slow and what decides the restore. The restore stays undecided, as for a refused one, so an
+# automatic save of the still-empty server writes nothing and records why. The save is the real binary's, on the block's own state folder.
 pre_t0=$(date +%s%N)
 pre_load hang
 pre_ms=$(( ($(date +%s%N) - pre_t0) / 1000000 ))
 pre_fast=fast; [ "$pre_ms" -lt 8000 ] || pre_fast="$pre_ms ms"
 is "a layout pinned that does not answer within its bound: the load ends and the hint says so" \
-   "tmux-cockpit: cockpit-tui at $PRED/ct did not answer layout pinned within 4 s: $pre_fix|1|fast" \
+   "tmux-cockpit: cockpit-tui at $PRED/ct did not answer layout pinned within 4 s: the saves folder may be on a slow or stuck drive. Automatic saves wait until the restore is decided: a config reload with a client on a session, or tm -r|1|fast" \
    "$(pre_hint)|$(pre_hook)|$pre_fast"
 if [ ! -x "$DIR/bin/cockpit-tui" ]; then
     skip_ "and the restore stays undecided, so an automatic save writes nothing (no bin/cockpit-tui; run make tui)"
@@ -10082,7 +10084,7 @@ else
     wait "$pre_lf" 2>/dev/null
     unset pre_lf
 fi
-unset pre_fix pre_t0 pre_ms pre_fast
+unset pre_t0 pre_ms pre_fast
 # An answer with exit 0 that is not layout list's line, one line of four tab-separated fields
 # with none empty, is refused as a refused layout pinned is, by a line that names it, its
 # control characters as spaces (#1827). Each answer, then the words the line shows it by.
