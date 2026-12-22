@@ -157,9 +157,9 @@ reviewer's.
 
 1. Lint the comment you will post in step 4, the same text, on stdin:
 
-       python3 -I <linter> --body <<'GH_BODY_w4Tz9cHb'
+       python3 -I <linter> --body <<'GH_BODY_<random>'
        <the comment>
-       GH_BODY_w4Tz9cHb
+       GH_BODY_<random>
 
    Reword each line it names until it prints `prose ok`. Change only how
    a line is worded. The verdict, the sha, each finding's severity, mark,
@@ -182,13 +182,13 @@ reviewer's.
 4. Otherwise post the text step 1 linted, as `.claude/rules/gh-posting.md`
    says:
 
-       gh pr comment <N> --body-file - <<'GH_BODY_k2Mx7rQe'
+       gh pr comment <N> --body-file - <<'GH_BODY_<random>'
        <name>, reviewer for #<N>
 
        VERDICT: ...
 
        <!-- cockpit-review pr=<N> sha=<H> by=<name> -->
-       GH_BODY_k2Mx7rQe
+       GH_BODY_<random>
 
 5. Find your comment by its marker and end your reply with its URL:
 
