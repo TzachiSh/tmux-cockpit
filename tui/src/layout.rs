@@ -66,7 +66,9 @@ impl Trigger {
     }
 }
 
-/// How long a save or the list waits while another save holds the folder.
+/// How long a save or the list waits while another save holds the folder. The shell's bound for a
+/// board call that takes this lock, TUI_LOCK_BOUND in scripts/lib/tui.sh, rests on it: this wait
+/// plus TUI_BOUND's 2 s, so a held lock's answer comes before the bound ends the call (#2666).
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// The server's start, whether the restore is decided (cockpit.tmux and tm set
 /// `@cockpit_restore_decided`, docs/layouts.md, "The restore decision") and the kept count, in one
