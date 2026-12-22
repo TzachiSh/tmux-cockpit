@@ -1984,7 +1984,9 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
               if [ -f '{d}/row-'\"$t\" ]; then cat '{d}/row-'\"$t\"; else cat '{d}/row'; fi ;;\n\
          esac ;;\n\
-         show-options) printf '@cockpit_pool\\037%s\\0371\\n' \"$(cat '{d}/pool')\"\n\
+         show-options) n=$(($(cat '{d}/shows' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{d}/shows'\n\
+           [ \"$n\" != \"${{STUB_POOLFAIL-0}}\" ] || {{ echo 'zz no pool' >&2; exit 1; }}\n\
+           printf '@cockpit_pool\\037%s\\0371\\n' \"$(cat '{d}/pool')\"\n\
            [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
@@ -2163,6 +2165,51 @@ fn accounts_auto_all_logs_a_word_that_names_no_account() {
     let want: Vec<String> = ["x  y", ""].iter().map(|w| format!("accounts auto-all {w}: {}", why(w))).collect();
     assert_eq!(auto_log(&f), want);
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #2714: when the switch's own read of @cockpit_pool works but the read its account list took
+/// did not, a name the pool gives that the list left out is refused with the list's read error,
+/// as the folder may be one only the pool names. The stub fails its first show-options.
+#[test]
+fn accounts_switch_refusing_a_pool_name_says_the_list_could_not_read_the_pool() {
+    let f = fixture("acct-switch-pool");
+    let (mut env, _) = switch_rig(&f);
+    claude_dir(&f.0, "work");
+    std::fs::write(f.0.join("pool"), "main 2 3 work\n").unwrap();
+    env.push(("STUB_POOLFAIL", "1".into()));
+    let (code, out) = accounts_on(&["switch", "%5"], &env);
+    let said = "cockpit-tui: accounts: @cockpit_pool names \"work\", which is not an account (cockpit-tui accounts lists them) (a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux gave no @cockpit_pool";
+    assert!(code == Some(1) && out.starts_with(said), "{code:?} {out}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #2714: auto-all on a name its account list left out, as the read of @cockpit_pool failed, says
+/// so after its own reason, as the name may be one only the pool names. The stub's first
+/// show-options is `@cockpit_switch`'s, its second the list's.
+#[test]
+fn accounts_auto_all_on_a_name_left_out_says_the_pool_could_not_be_read() {
+    let f = fixture("acct-auto-all-pool");
+    let mut env = auto_all_rig(&f, Some("auto"));
+    claude_dir(&f.0, "work");
+    env.push(("STUB_POOLFAIL", "2".into()));
+    let (code, out) = accounts_on(&["auto-all", "work"], &env);
+    let said = "cockpit-tui: accounts: account work is not listed (cockpit-tui accounts says why), so no pane is named for it (a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux gave no @cockpit_pool";
+    assert!(code == Some(1) && out.starts_with(said), "{code:?} {out}");
+}
+
+/// #2714: the board's account list logs a read of @cockpit_pool that failed when a folder needed
+/// it, here through `accounts auto`, whose pane's account the list names. The stub's first
+/// show-options is `@cockpit_switch`'s, its second the list's.
+#[test]
+fn the_account_list_logs_a_pool_it_could_not_read() {
+    let f = fixture("acct-auto-pool-log");
+    let (mut env, _) = auto_rig(&f, Some("auto"), false);
+    claude_dir(&f.0, "work");
+    env.push(("STUB_POOLFAIL", "2".into()));
+    accounts_on(&["auto", "%5"], &env);
+    let said = "accounts: a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux gave no @cockpit_pool";
+    let log = auto_log(&f);
+    assert!(log.iter().any(|l| l.starts_with(said)), "{log:?}");
 }
 
 /// #1817: what `accounts switch %5` says on stderr when it restarts the pane under account `to`,
