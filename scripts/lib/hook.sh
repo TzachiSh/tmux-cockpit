@@ -2,6 +2,11 @@
 # The hooks' stdin payload. Sourced, never run, and bash 3.2 safe: agent-state and review-gate have
 # no bash-4 floor.
 
+# lib/xdg.sh's tui_log names the log lib/tui.sh's hook_run hands cockpit-tui's hook (#2699), and
+# each script that runs hook_run loads this lib.
+# shellcheck source=xdg.sh
+. "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
+
 # Bounded read, not `cat`: a hook must never wait on its writer. Claude Code 2.1.317 ends
 # the payload with a newline and closes stdin; nothing promises either.
 # Newlines are put back so two lines cannot fuse into a match never sent.

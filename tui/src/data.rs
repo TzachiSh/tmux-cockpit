@@ -120,7 +120,7 @@ pub(crate) fn global_option(name: &str) -> Result<String, String> {
 /// no pane read: one `show-options -g` with no name, every line's end checked (#2608), and an
 /// answer with no record at all is `tmux gave no <names>: no option record`.
 pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
-    Ok(options_and_reads(names, None, &[])?.0)
+    Ok(options_and_reads("option read", names, None, &[]).map_err(|f| f.why)?.0)
 }
 
 /// The global tmux options `names` and, on `pane` when there is one, the answer to each format of
@@ -144,8 +144,16 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// [`READ_TRIES`] calls in all, each answer read whole on its own, never joined to the records of
 /// an earlier one (#2704); a third cut is the error. Nothing to read makes no call: tmux with no
 /// command at all is new-session. With the values and the answers comes how many tmux calls were
-/// made, each try one (#2699).
-pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String> {
+/// made, each try one (#2699). `label` names the read in the log's line for each cut answer
+/// ([`reread`]), with `pane`. A fault comes with its [`Kind`]: [`Kind::Cut`] for a third cut,
+/// [`Kind::Refused`] for a record no cut prints, [`Kind::NoAnswer`] for a tmux killed past
+/// [`TMUX_WAIT`], and [`Kind::Failed`] for any other.
+pub(crate) fn options_and_reads(
+    label: &str,
+    names: &[&str],
+    pane: Option<&str>,
+    reads: &[&str],
+) -> Result<(Vec<String>, Vec<String>, u32), Fault> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
         return Ok((vec![], vec![], 0));
@@ -193,11 +201,16 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         })?;
         Ok((values, answers))
     };
-    reread(&argv, parse)
+    reread(&argv, label, pane, parse)
         .map(|((values, answers), calls)| (values, answers, calls))
         .map_err(|e| match e {
-            Reread::Tmux(e) => gave(&e.to_string()),
-            Reread::Cut(why) | Reread::Bad(why) => why,
+            Reread::Tmux(e @ TmuxError::NoAnswer) => Fault {
+                kind: Kind::NoAnswer,
+                why: gave(&e.to_string()),
+            },
+            Reread::Tmux(e) => Fault::from(gave(&e.to_string())),
+            Reread::Cut(why) => Fault { kind: Kind::Cut, why },
+            Reread::Bad(why) => Fault { kind: Kind::Refused, why },
         })
 }
 
@@ -210,6 +223,53 @@ pub(crate) enum Parsed {
     Cut(String),
     /// Any other fault, said at once.
     Bad(String),
+}
+
+/// How a hook's fault came about, as the hook's line in the log names it (#2699): one fixed word
+/// each ([`Kind::word`]), so the line holds none of the fault's own words, which can name a pane or
+/// a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Every try's answer was cut ([`Reread::Cut`]).
+    Cut,
+    /// tmux was killed past [`TMUX_WAIT`] ([`TmuxError::NoAnswer`]).
+    NoAnswer,
+    /// An answer held a record no cut prints ([`Reread::Bad`]).
+    Refused,
+    /// Any other fault.
+    Failed,
+}
+
+impl Kind {
+    /// The kind's word in the log's line.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Kind::Cut => "cut",
+            Kind::NoAnswer => "no answer",
+            Kind::Refused => "refused",
+            Kind::Failed => "failed",
+        }
+    }
+}
+
+/// A hook's fault: `why`, the words the client is shown, and its [`Kind`], the word the log keeps
+/// (#2699). Words with no kind of their own are [`Kind::Failed`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fault {
+    pub(crate) kind: Kind,
+    pub(crate) why: String,
+}
+
+impl From<String> for Fault {
+    fn from(why: String) -> Fault {
+        Fault { kind: Kind::Failed, why }
+    }
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
 }
 
 /// Why [`reread`] gave no value.
@@ -229,18 +289,41 @@ pub(crate) enum Reread {
 /// last tool never comes (#2704). At most [`READ_TRIES`] calls. Each answer is parsed whole on its
 /// own, never joined to an earlier one, so no value is put together from two moments. A failed
 /// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three. The
-/// value comes with how many calls were made (#2699).
-pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<(T, u32), Reread> {
+/// value comes with how many calls were made (#2699). Each cut answer writes one line in the log
+/// ([`cut_line`]), with the caller's `label` for the read and its `pane`, so a caller passes both:
+/// the hook's read is `hook read` and [`global_options`]'s `option read`, and the poller's scan
+/// (#2700) names its own.
+pub(crate) fn reread<T>(
+    args: &[&str],
+    label: &str,
+    pane: Option<&str>,
+    parse: impl Fn(&str) -> Result<T, Parsed>,
+) -> Result<(T, u32), Reread> {
     let mut cut = String::new();
     for calls in 1..=READ_TRIES {
         let out = tmux_said(args).map_err(Reread::Tmux)?;
         match parse(&out) {
             Ok(v) => return Ok((v, calls)),
-            Err(Parsed::Cut(why)) => cut = why,
+            Err(Parsed::Cut(why)) => {
+                cut_line(label, pane, calls);
+                cut = why
+            }
             Err(Parsed::Bad(why)) => return Err(Reread::Bad(why)),
         }
     }
     Err(Reread::Cut(cut))
+}
+
+/// The log's line for the `n`th cut answer of `label`'s read on `pane`, `-` for none (#2699):
+/// `tmux cut <label> <pane>, try <n> of 3`, and on the last `tmux cut <label> <pane>, gave up after
+/// 3`. Fixed words, so it holds nothing tmux printed.
+fn cut_line(label: &str, pane: Option<&str>, n: u32) {
+    let p = pane.unwrap_or("-");
+    if n < READ_TRIES {
+        log(&format!("tmux cut {label} {p}, try {n} of {READ_TRIES}"));
+    } else {
+        log(&format!("tmux cut {label} {p}, gave up after {READ_TRIES}"));
+    }
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,

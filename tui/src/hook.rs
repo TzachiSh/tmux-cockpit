@@ -36,7 +36,7 @@
 //! reads both with one tmux call. `acct-note`'s writes come from [`plan::note`], and its edge also
 //! reads the file of the pane's account, after tmux names that account. The session plugin writes
 //! tmux options, not files, by the rules [`session`] holds.
-use crate::data::{Launch, acts, options_and_reads};
+use crate::data::{Fault, Launch, acts, options_and_reads};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -242,9 +242,9 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
             };
             match v {
                 Ok(v) => match gate(v, crate::data::launch) {
-                    Ok(true) => ends(edge(v, None, out)),
+                    Ok(true) => ends(verb, edge(v, None, out)),
                     Ok(false) => Exit::Nested,
-                    Err(why) => ends(edge(v, Some(why), out)),
+                    Err(why) => ends(verb, edge(v, Some(why), out)),
                 },
                 Err(why) => refuse(&why),
             }
@@ -270,15 +270,27 @@ fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
     acts(launch())
 }
 
-/// How a verb's work ends: done, or failed with why on stderr.
-fn ends(done: Result<(), String>) -> Exit {
+/// How `verb`'s work ends: done, or failed with why on stderr and one line in the log
+/// ([`crate::data::log`], #2699): `hook <verb> <pane>: failed, <kind>`, the pane TMUX_PANE when
+/// [`env::pane`] takes it and `-` when it does not, and the fault's [`crate::data::Kind`] word. The
+/// line holds none of the why's words, which can name a pane or a folder.
+fn ends(verb: &str, done: Result<(), Fault>) -> Exit {
     match done {
         Ok(()) => Exit::Done,
-        Err(why) => {
-            crate::out::err_line(format_args!("cockpit-tui: hook: {why}"));
+        Err(f) => {
+            crate::out::err_line(format_args!("cockpit-tui: hook: {}", f.why));
+            let pane = env::pane(std::env::var_os("TMUX_PANE").as_deref()).ok().flatten();
+            let kind = f.kind.word();
+            crate::data::log(&format!("hook {verb} {}: failed, {kind}", pane.as_deref().unwrap_or("-")));
             Exit::Failed
         }
     }
+}
+
+/// The dispatcher's one read ([`options_and_reads`]), named `hook read` in the log's line for a
+/// cut answer (#2699).
+fn hook_read(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>, u32), Fault> {
+    options_and_reads("hook read", names, pane, reads)
 }
 
 /// A verb at the edge, once `gate` let it run or faulted, `fault` its why: stdin and the
@@ -297,43 +309,35 @@ fn ends(done: Result<(), String>) -> Exit {
 /// on one line or several (#2340, #2112), under the verb's [`input::bounds`]. acct-note's is
 /// agent-context's line, a pane id and a reading, which no JSON parse takes. A sub verb's planned
 /// line goes to `out`.
-fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), String> {
+fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault> {
     let start = Instant::now();
     let (wait, max, end) = match (c, &fault) {
         (Call::Sub(v @ Verb::SubReconcile), Some(_)) => input::bounds(Some(v)),
-        (_, Some(why)) => return Err(why.clone()),
+        (_, Some(why)) => return Err(why.clone().into()),
         (Call::Launch, None) => return Ok(()),
         (Call::Sub(v), None) => input::bounds(Some(v)),
         (Call::AcctNote, None) => input::bounds(None),
     };
     let payload = input::read(input::stdin(), wait, max, end);
     if let Some(why) = fault {
-        let armed = env::read().and_then(|env| {
+        let armed = env::read().map_err(Fault::from).and_then(|env| {
             let ev = event::read(Verb::SubReconcile, &payload)?;
             ev.agrees()?;
             let cut = input::cut(&payload, max);
-            dispatch::sub(&env, &ev, plugins::FAULTED, start, cut, true, options_and_reads, out)
+            dispatch::sub(&env, &ev, plugins::FAULTED, start, cut, true, hook_read, out)
         });
         return Err(match armed {
             Ok(()) => why,
             Err(e) => format!("{why}; {e}"),
-        });
+        }
+        .into());
     }
     let env = env::read()?;
     match c {
         Call::Sub(v) => {
             let ev = event::read(v, &payload)?;
             ev.agrees()?;
-            dispatch::sub(
-                &env,
-                &ev,
-                plugins::ALL,
-                start,
-                input::cut(&payload, max),
-                false,
-                options_and_reads,
-                out,
-            )
+            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), false, hook_read, out)
         }
         Call::AcctNote => {
             let mut edge = None;
@@ -346,7 +350,7 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Strin
                 });
                 Ok(op.into_iter().collect())
             })?;
-            edge.map_or(Ok(()), |(pane, name)| auto_edge(&pane, &name))
+            edge.map_or(Ok(()), |(pane, name)| auto_edge(&pane, &name)).map_err(Fault::from)
         }
         Call::Launch => Ok(()),
     }
@@ -415,8 +419,11 @@ mod tests {
     /// done, and never 2, which Claude Code reads as a block.
     #[test]
     fn a_verbs_failure_exits_1() {
-        assert_eq!(ends(Ok(())), Exit::Done);
-        assert_eq!(ends(Err("cannot read the environment of claude 8".into())), Exit::Failed);
+        assert_eq!(ends("session", Ok(())), Exit::Done);
+        assert_eq!(
+            ends("session", Err("cannot read the environment of claude 8".to_string().into())),
+            Exit::Failed
+        );
         assert_eq!(Exit::Failed.code(), 1);
     }
 
@@ -447,7 +454,7 @@ mod tests {
     fn a_faulted_walk_fails_the_verb_with_its_why() {
         let why = "cannot read the environment of claude 8".to_string();
         for c in [Call::Launch, Call::AcctNote, Call::Sub(Verb::Session), Call::Sub(Verb::SubStop)] {
-            assert_eq!(edge(c, Some(why.clone()), &mut std::io::sink()), Err(why.clone()), "{c:?}");
+            assert_eq!(edge(c, Some(why.clone()), &mut std::io::sink()), Err(why.clone().into()), "{c:?}");
         }
     }
 

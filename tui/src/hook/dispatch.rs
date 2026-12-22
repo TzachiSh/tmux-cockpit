@@ -15,6 +15,7 @@ use super::event::HookEvent;
 use super::plan::{Dir, Op};
 use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
+use crate::data::Fault;
 use crate::panestate::alone;
 use std::io::Write;
 use std::time::Instant;
@@ -219,9 +220,9 @@ pub fn sub(
     start: Instant,
     cut: bool,
     faulted: bool,
-    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String>,
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), Fault>,
     out: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let at = super::now(super::clock())?;
     let (now, us) = (at.as_secs(), u64::try_from(at.as_micros()).unwrap_or(u64::MAX));
     let pane = env.tmux_pane();
@@ -312,7 +313,7 @@ pub fn sub(
         )),
     };
     let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
-    sent.and(poked).and(printed).and(said)
+    sent.and(poked).and(printed).and(said).map_err(Fault::from)
 }
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
@@ -365,8 +366,8 @@ fn settings(
     plugins: &[&dyn Plugin],
     pane: Option<&str>,
     reads: &[&str],
-    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String>,
-) -> Result<(Settings, u32), String> {
+    read: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Result<(Vec<String>, Vec<String>, u32), Fault>,
+) -> Result<(Settings, u32), Fault> {
     let options: Vec<String> = plugins.iter().map(|p| super::plugin::option(p.name())).collect();
     let mut names = vec![trace::OPTION];
     names.extend(options.iter().map(String::as_str));
@@ -494,7 +495,7 @@ mod tests {
 
     /// What the one read answers: a value for each option, an answer for each pane read, and the
     /// tmux calls it made.
-    type Said = Result<(Vec<String>, Vec<String>, u32), String>;
+    type Said = Result<(Vec<String>, Vec<String>, u32), Fault>;
 
     /// The read of a call out of a tmux pane, which makes none.
     fn unread(_: &[&str], _: Option<&str>, _: &[&str]) -> Said {
@@ -524,7 +525,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::state_home(dir.to_str().expect("a utf-8 temp dir"));
-        sub(&env, &ev, plugins, Instant::now(), false, false, unread, out)
+        sub(&env, &ev, plugins, Instant::now(), false, false, unread, out).map_err(|f| f.why)
     }
 
     /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `opts` gives.
@@ -532,7 +533,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
-        sub(&env, &ev, plugins, Instant::now(), false, false, opts, &mut sink())
+        sub(&env, &ev, plugins, Instant::now(), false, false, opts, &mut sink()).map_err(|f| f.why)
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -781,7 +782,7 @@ mod tests {
     fn a_failed_read_of_the_mode_runs_no_plugin_and_writes_nothing() {
         let f = fixture("dispatch-unread");
         let why = "tmux gave no @cockpit_trace, @cockpit_plugin_next: no server running on /zz".to_string();
-        assert_eq!(paned(&f.0, &[&P("next", START, a)], |_, _, _| Err(why.clone())), Err(why));
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], |_, _, _| Err(why.clone().into())), Err(why));
         assert!(!f.0.join("tmux-cockpit").exists());
     }
 

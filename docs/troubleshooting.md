@@ -75,6 +75,30 @@ whether the lead's wake fires any hook there is not known: if none does, the
 lead's pane keeps its last state, `done` or idle, until its first tool call.
 No other turn that starts with no hook is known.
 
+**A pane's state looks stale.**
+A hook that fails, and each hook read that tmux cut, leaves one line in
+cockpit-tui's log: `tui.log` in the state folder's `tmux-cockpit/`
+(`$XDG_STATE_HOME`, else `~/.local/state`), or `COCKPIT_LOG` when it is set,
+by `tui_log` in `scripts/lib/xdg.sh` (#2699). Each line starts with the time in
+microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The lines:
+- `tmux cut hook read %5, try 1 of 3`, and `try 2 of 3`: tmux's 100 ms format
+  limit cut the hook's read, and the hook read it again
+  ([A busy tmux server](#a-busy-tmux-server)).
+- `tmux cut hook read %5, gave up after 3`: the third read was cut too, and the
+  hook failed.
+- `hook session %5: failed, <kind>`: the verb failed. The kind is `cut`,
+  `no answer` (tmux did not answer within 2 s), `refused` (tmux's answer held a
+  record no cut prints) or `failed` (any other fault). `-` stands for no pane.
+  The reason itself is shown on the tmux client and never written in the log,
+  as it can name a folder.
+
+Grep the log for `tmux cut` and `failed,` near the time the state stopped
+changing. A hook whose cockpit-tui never ran writes no line: a binary that is
+missing, older than the plugin or on another hook ABI is said on the tmux
+client alone. A hook that Claude Code's timeout killed writes none either
+(#2711). Nor does a cut on `@panestate`'s own name, below: tmux takes the call,
+and nothing reads the state back.
+
 ## A busy tmux server
 
 **A busy or paused tmux server misreads a test or a value.**
@@ -133,7 +157,8 @@ again, up to three reads in all, and only a third cut fails the hook (#2704). Th
 are:
 - The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
   `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
-  event. The rest of the list still runs.
+  event. The rest of the list still runs. The hook exits 0 and writes no line in `tui.log`,
+  since nothing reads the state back.
 - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
   the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
   `scripts/agent-context`: a cut name drops that put's retest, so a session's or the

@@ -1191,7 +1191,9 @@ and stays unsaid (#2414). The options in that read
 a record for every global option: tmux expands a name as a format, and a cut there prints no
 record, which would read as unset (#2608). Each record ends in the pid too, and any line without
 it, an empty one too, is cut and read again the same way. A third cut is the verb's error `tmux cut
-the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). A read
+the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). Each cut
+read and each failed verb leaves a line in cockpit-tui's log, `tui.log`, which
+[docs/troubleshooting.md](../troubleshooting.md#hooks-and-states) reads (#2699). A read
 that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
 It reads these fields of the hook payload and writes them with `set-option -p`, which does not
 expand formats:

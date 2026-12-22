@@ -139,9 +139,12 @@ pinned_fields() {
 # TUI_MIN (0.6.0 to 0.8.3 on ABI 9), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
-# otherwise.
+# otherwise. The verb runs with COCKPIT_LOG set to the log lib/xdg.sh's tui_log names, which
+# lib/hook.sh loads, so its faults and cut reads go there (#2699). For this call alone: with no
+# state folder COCKPIT_LOG stays as it was.
 hook_run() {
     local rc said err msg sig
+    if tui_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
         sub-reconcile) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
         *) said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) ;;
