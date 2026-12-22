@@ -101,7 +101,7 @@ fn own_state(calls: &str, r: cockpit_tui::panestate::Req) -> String {
         .split_once("@cockpit_fg ")
         .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
         .unwrap_or_else(|| panic!("the call writes no @cockpit_fg second: {calls}"));
-    cockpit_tui::panestate::own_call("%5", r, n, &cockpit_tui::panestate::Own::default()).join(" ")
+    cockpit_tui::panestate::own_call("%5", r, n, &cockpit_tui::panestate::Own::default(), Some(0)).join(" ")
 }
 
 /// [`verb_on`], with its stderr too.
@@ -3559,7 +3559,7 @@ fn a_hook_read_cut_once_is_counted_as_two_tmux_calls_in_its_trace_line() {
     let (code, calls, line, _) = routed("count-whole", "on", "", WHOLE);
     assert_eq!(code, Some(0), "{calls}");
     let whole = line.expect("a trace line")["tmux_calls"].as_u64().expect("a count");
-    let (code, calls, line, _) = routed_cut("count-cut", "on", "", WHOLE, "1");
+    let (code, calls, line, _) = routed_with("count-cut", "on", "", WHOLE, "1", "");
     assert_eq!(code, Some(0), "{calls}");
     assert_eq!(calls.matches("\u{1e}show-options ").count(), 2, "read twice: {calls}");
     let counted = &line.expect("a trace line")["tmux_calls"];
@@ -3615,12 +3615,23 @@ const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
 /// the session plugin's pane read, which rides in that call under its key, with `read`. It gives
 /// the exit, the calls logged, the one trace line, read right after the hook, and stdout.
 fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
-    routed_cut(name, trace, switch, read, "")
+    routed_with(name, trace, switch, read, "", "")
 }
 
-/// [`routed`], and when `cut` is not empty, the stub's first read answers with the
-/// `@cockpit_trace` record cut at its end, as tmux's format time limit leaves it (#2704).
-fn routed_cut(name: &str, trace: &str, switch: &str, read: &str, cut: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
+/// [`routed`] with two stub modes. When `cut` is not empty, the stub's first read answers with
+/// the `@cockpit_trace` record cut at its end, as tmux's format time limit leaves it (#2704).
+/// When `mark` is set, the stub answers each state write, a call that holds a mark (#2719), with
+/// a mark tmux's format time limit cut, `running` and no pid, and with a whole one from its fifth
+/// such call on. With `mark` `empty` it answers each with an empty line, a mark cut whole, and
+/// with `bogus` with a whole mark of a state no state write leaves.
+fn routed_with(
+    name: &str,
+    trace: &str,
+    switch: &str,
+    read: &str,
+    cut: &str,
+    mark: &str,
+) -> (Option<i32>, String, Option<serde_json::Value>, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
@@ -3632,7 +3643,11 @@ fn routed_cut(name: &str, trace: &str, switch: &str, read: &str, cut: &str) -> (
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
          {READS} ;;\n\
-         esac\n"
+         esac\n\
+         [ -z \"$STUB_MARK\" ] || for a; do case $a in *cockpit-mark:*)\n\
+         n=$(($(cat '{d}/marks' 2>/dev/null || echo 0) + 1)); echo $n > '{d}/marks'\n\
+         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
+         break ;; esac; done\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let stub = f.0.join("stub-tmux");
@@ -3646,6 +3661,7 @@ fn routed_cut(name: &str, trace: &str, switch: &str, read: &str, cut: &str) -> (
         ("STUB_READ", read),
         ("STUB_PANE", "%5"),
         ("STUB_CUT", cut),
+        ("STUB_MARK", mark),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
@@ -3657,6 +3673,36 @@ fn routed_cut(name: &str, trace: &str, switch: &str, read: &str, cut: &str) -> (
         serde_json::from_str(&t).expect("a JSON line")
     });
     (code, calls, line, out)
+}
+
+/// The calls in a stub's `calls` log whose text holds a mark (#2719). A resend's text holds three
+/// marks, its body's and its else's at both levels, so the calls are counted, not the marks.
+fn marked(calls: &str) -> usize {
+    calls.split('\u{1e}').filter(|c| c.contains("cockpit-mark:")).count()
+}
+
+/// #2719: a state write whose mark tmux cuts on every call is sent again, three calls in all, and
+/// then fails the verb: it is never sent a fourth time, though the stub's fifth would be whole.
+#[test]
+fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
+    let (code, calls, _, _) = routed_with("mark-cut-always", "", "", WHOLE, "", "1");
+    assert_eq!((code, marked(&calls)), (Some(1), 3), "{calls}");
+}
+
+/// #2719: a mark cut whole, an empty line, cannot tell whether the set landed: the verb fails
+/// after its one call, and nothing is sent again.
+#[test]
+fn a_mark_cut_whole_fails_the_verb_and_sends_nothing_again() {
+    let (code, calls, _, _) = routed_with("mark-cut-whole", "", "", WHOLE, "", "empty");
+    assert_eq!((code, marked(&calls)), (Some(1), 1), "{calls}");
+}
+
+/// #2719: a whole mark whose state no state write leaves, as another writer's `@panestate` would
+/// show, fails the verb after its one call: that value never goes into a resend's format.
+#[test]
+fn a_mark_with_a_foreign_state_fails_the_verb_and_sends_nothing_again() {
+    let (code, calls, _, _) = routed_with("mark-foreign", "", "", WHOLE, "", "bogus");
+    assert_eq!((code, marked(&calls)), (Some(1), 1), "{calls}");
 }
 
 /// The session plugin's entry in `line`, its time left out. A UserPromptSubmit runs the wake plugin
@@ -4011,6 +4057,11 @@ fn stated_out(
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
+         esac\n\
+         [ -z \"${{STUB_DONECUT-}}\" ] || case \"$*\" in *'@panestate done'*)\n\
+           if [ \"$STUB_DONECUT\" != refuse ]; then echo\n\
+           elif [ -e '{d}/resent' ]; then echo 'refused here' >&2; exit 1\n\
+           else : > '{d}/resent'; echo cockpit-mark:0:running:; fi ;;\n\
          esac\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
@@ -4067,7 +4118,7 @@ fn pane_state_entry(line: &serde_json::Value) -> serde_json::Value {
 fn a_teammate_idle_through_sub_idle_writes_the_wake_in_one_call() {
     let (code, err, calls, line, row) = idled("idle-wake", true, "on", "", false);
     assert_eq!((code, err.as_str(), row), (Some(0), "", true));
-    let wake = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Wake, None).join(" ");
+    let wake = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Wake, None, Some(0)).join(" ");
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", wake.as_str()], "{calls}");
     let line = line.expect("a trace line");
@@ -4179,7 +4230,7 @@ fn ended(name: &str, reason: &str, said: &str) -> (Option<i32>, String, String, 
 /// env scrub off, as [`stated`]'s hook runs: no second rides in it, as `@cockpit_fg` goes.
 fn ended_call(end: cockpit_tui::panestate::End) -> String {
     use cockpit_tui::panestate::{Own, Req, own_call};
-    own_call("%5", Req::Ended(end, None), 0, &Own::default()).join(" ")
+    own_call("%5", Req::Ended(end, None), 0, &Own::default(), None).join(" ")
 }
 
 /// #2112, #323, #1817: a SessionEnd through `sub-end` in a tmux pane writes Ended in the one call
@@ -4432,7 +4483,7 @@ fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller(
             .and_then(|(_, r)| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
             .unwrap_or_else(|| panic!("no stamp: {calls}"))
     };
-    let call = |msg, view, n| own_call("%5", Req::Relayed { msg, view }, n, &Own::default()).join(" ");
+    let call = |msg, view, n| own_call("%5", Req::Relayed { msg, view }, n, &Own::default(), Some(0)).join(" ");
     let start = |l: &str| l.starts_with("run-shell -b ") && l.contains("/zz/board") && l.contains("unset CLAUDE_CONFIG_DIR");
     let (code, err, calls) = relayed("relay-ask", &ask, "%5\u{1f}0\u{1f}", false, "/zz/board");
     assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
@@ -4593,7 +4644,10 @@ fn a_stop_through_sub_reconcile_writes_done_or_its_counts_in_one_call() {
         (3, "show-options", heal_list().as_str()),
         "{calls}"
     );
-    assert!(lines[1].ends_with(&request_call("%5", Req::Held(0, 1), None).join(" ")), "{calls}");
+    assert!(
+        lines[1].ends_with(&request_call("%5", Req::Held(0, 1), None, None).join(" ")),
+        "{calls}"
+    );
     assert!(!calls.contains("@cockpit_fg") && !calls.contains("@panestate "), "{calls}");
 }
 
@@ -4684,7 +4738,7 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     let shell = r#"{"id":"b1","type":"shell","status":"running"}"#;
     let (code, _, calls, ran) = reviewed("rg-held", shell, "pending\u{1f}x\u{1f}", Some("exit 1"));
     assert_eq!((code, ran), (Some(0), false));
-    assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None).join(" "));
+    assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None, None).join(" "));
 }
 
 /// #2112: a Stop of [`ROUTED`] through `sub-reconcile` in pane %5 with a dirty tree, `extra` after
@@ -4738,9 +4792,53 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
         .split_once("@cockpit_fg ")
         .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
         .expect("the call writes @cockpit_fg's second");
-    let running = request_call("%5", Req::Running, Some(n)).join(" ");
+    let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!((lines[2], lines[3]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
     assert!(!calls.contains("set-option -p -t %5 @cockpit_review "), "no mark written: {calls}");
+}
+
+/// #2719: a done whose report tmux cut whole (the stand-in answers done's call with an empty line,
+/// `STUB_DONECUT`) ends no list: the handed-over running is still sent in its call of its own, then
+/// the heal's list, as no poller woke (#2711), and the verb fails with the report's words.
+#[test]
+fn a_done_whose_report_is_cut_still_sends_the_lone_running() {
+    use cockpit_tui::panestate::{Req, request_call};
+    let more = [("STUB_QUEUED", "look at x\n\n"), ("STUB_DONECUT", "1")];
+    let (code, _, err, calls, _) = drained("rq-donecut", "", "cockpit-review-5", &more, |_| ());
+    let lines: Vec<&str> = calls.lines().collect();
+    let n: u64 = calls
+        .split_once("@cockpit_fg ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .expect("the call writes @cockpit_fg's second");
+    let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
+    assert_eq!(
+        (code, lines.len(), lines[3], lines[4]),
+        (Some(1), 5, running.as_str(), heal_list().as_str()),
+        "{calls}"
+    );
+    assert!(err.contains("tmux cut the state write of %5 and its report"), "{err}");
+}
+
+/// #2719: a done whose mark tmux cut is sent again, and when tmux refuses that resend
+/// (`STUB_DONECUT` refuse) the list goes on: the handed-over running is still sent in its call of
+/// its own, then the heal's list, as no poller woke (#2711), and the verb fails with tmux's words.
+#[test]
+fn a_refused_resend_still_sends_the_lone_running() {
+    use cockpit_tui::panestate::{Req, request_call};
+    let more = [("STUB_QUEUED", "look at x\n\n"), ("STUB_DONECUT", "refuse")];
+    let (code, _, err, calls, _) = drained("rq-resend-refused", "", "cockpit-review-5", &more, |_| ());
+    let lines: Vec<&str> = calls.lines().collect();
+    let n: u64 = calls
+        .split_once("@cockpit_fg ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .expect("the call writes @cockpit_fg's second");
+    let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
+    assert_eq!(
+        (code, lines.len(), lines[4], lines[5]),
+        (Some(1), 6, running.as_str(), heal_list().as_str()),
+        "{calls}"
+    );
+    assert!(err.contains("refused here"), "{err}");
 }
 
 /// #2112: a review whose buffer is gone, and an option that names another buffer, are said lost by
