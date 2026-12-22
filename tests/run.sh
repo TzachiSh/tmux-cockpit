@@ -14152,6 +14152,22 @@ u_shim "$GND/t/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) '"$(tq "$S
     sed "s/^'"$GNE"' 1 \(.*\) claude\$/'"$GNE"' 0 \1 sh/"; exit 0 ;; esac'
 is "#2711: ...and an agent the pane list missed keeps its state" "rc=0|needs-input" \
     "$(PATH="$GND/t:$PATH" gn_sweep)|$(gn display -p -t e: '#{@panestate}')"
+# #2695: a gone claude's call tmux does not answer in 2 s may still land: the sweep says so, not
+# that tmux refused it, and exits 1. This tmux holds that call 3 s, then makes it.
+mkdir -p "$GND/l"
+gn set -p -t a: @panestate needs-input \; set -p -t a: @cockpit_claude_pid 4242:9 >/dev/null 2>&1
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$GND/l/tmux" "$SHIM/tmux" 'case "$1 $5" in "if-shell "*@cockpit_claude_pid*) sleep 3 ;; esac'
+gnl=$(PATH="$GND/l:$PATH" gn_sweep)
+case $gnl in
+    *refused*) bad "#2695: a gone claude's call tmux does not answer is said as one that may still land" \
+           "no refused" "$gnl" ;;
+    *"cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it"*rc=1)
+        ok "#2695: a gone claude's call tmux does not answer is said as one that may still land" ;;
+    *) bad "#2695: a gone claude's call tmux does not answer is said as one that may still land" \
+           "cockpit-tui state sweep: tmux did not answer if-shell in 2 s; it may still do it ... rc=1" "$gnl" ;;
+esac
+unset gnl
 gn kill-server >/dev/null 2>&1
 fi
 
