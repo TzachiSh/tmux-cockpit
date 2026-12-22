@@ -240,14 +240,14 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
-/// #2596): `\x1f` and the server's pid, a global format (`format_cb_pid` in tmux's format.c) that
-/// tmux fills for any target, a pane that is gone too, as display-message takes `-t` with
-/// CMD_FIND_CANFAIL. Once tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms,
-/// `format_check_time`) trips, the rest of the read is lost: the answer stops short, or what is left
-/// of it comes back empty (#707, #1450). Either way a read cut anywhere ends with no pid, where a
-/// gone pane leaves only the pane's own fields empty, so a cut read is read again ([`reread`]) and a
-/// gone pane's is not.
-const READ_END: &str = "\u{1f}#{pid}";
+/// #2596), and of each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
+/// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
+/// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
+/// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
+/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
+/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty, so a cut
+/// read is read again ([`reread`]) and a gone pane's is not.
+pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
 /// line's newline. None for a cut read.
@@ -257,7 +257,7 @@ fn read_whole(answer: &str) -> Option<String> {
 
 /// `text` without its [`READ_END`]: up to its last `\x1f`. None when what follows that `\x1f` is
 /// not a pid, all digits, as a cut read or record leaves it empty, or when there is no `\x1f`.
-fn unended(text: &str) -> Option<&str> {
+pub(crate) fn unended(text: &str) -> Option<&str> {
     let (body, pid) = text.rsplit_once('\u{1f}')?;
     (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(body)
 }
