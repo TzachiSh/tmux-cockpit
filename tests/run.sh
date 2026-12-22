@@ -30046,8 +30046,7 @@ avctx() {                     # avctx [args]: agent-context in a worker, the pay
 avout=$(feed "$AVCTX" avctx)
 is "agent-context in a bg worker prints the job marker in its line, with no tmux call (#2255)" \
    "Opus $AVMARK ctx 42%|0" "$avout|$(wc -l < "$AVLOG" | tr -d ' ')"
-# shellcheck disable=SC2119 # this call takes none; the --pass one comes through feed
-avout=$(printf '%s' "$AVCTX" | sed 's|"s-aa"|"../s aa"|' | avctx)
+avout=$(feed "$(printf '%s' "$AVCTX" | sed 's|"s-aa"|"../s aa"|')" avctx)
 is "a session_id that is no plain id prints no marker: the line as a pane's" "Opus · ctx 42%" \
    "$avout"
 avout=$(feed "$AVCTX" avctx --pass 3> "$AVREC/fd3")
@@ -36810,17 +36809,17 @@ for w in 1 2 3 4; do
         "$(ss_opt session) .$(ss_opt transcript)"
 done
 ss_clear
-{ printf '{"hook_event_name":"UserPromptSubmit","prompt":"'; head -c 270000 /dev/zero | tr '\0' x
-    printf '","session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl"; } \
-    | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
+ss_big=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"'; head -c 270000 /dev/zero | tr '\0' x
+    printf '","session_id":"%s","transcript_path":"%s"}' $SSU1 "$SSROOT/-p/$SSU1.jsonl")
+feed "$ss_big"$'\n' env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "ids past the 256 KB cap are skipped: nothing is saved" "" "$(ss_opt session)$(ss_opt transcript)"
 # The cap cuts the path 4 bytes into its file name, after its folder: read whole, it would be saved.
 ss_pre="{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SSU1\",\"pad\":\""
 ss_mid="\",\"transcript_path\":\"$SSROOT/-p/"
-{ printf '%s' "$ss_pre"; head -c $(( 262144 - ${#ss_pre} - ${#ss_mid} - 4 )) /dev/zero | tr '\0' x
-    printf '%s%s.jsonl"}\n' "$ss_mid" $SSU1; } \
-    | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
-unset ss_pre ss_mid
+ss_big=$(printf '%s' "$ss_pre"; head -c $(( 262144 - ${#ss_pre} - ${#ss_mid} - 4 )) /dev/zero | tr '\0' x
+    printf '%s%s.jsonl"}' "$ss_mid" $SSU1)
+feed "$ss_big"$'\n' env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
+unset ss_pre ss_mid ss_big
 is "a transcript_path cut by the cap is not a value: the session alone is saved" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
@@ -37170,15 +37169,16 @@ if need_tmux "agent-state session under a nested claude -p"; then :; else
 NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
 cp "$(command -v bash)" "$NSD/bin/claude"
 cat > "$NSD/ns.sh" <<'EOF_NS'
+# This runs in a bash of its own, with no feed: <<< hands the payload over whole before the
+# hook starts, so a hook that stops at the launch gate cuts no writer off (#1861).
 fire() {                      # <SessionStart|Stop> <session_id>: the hook Claude Code runs for it
     local p
     p=$(printf '{"session_id":"%s","hook_event_name":"%s","stop_hook_active":false}' "$2" "$1")
     if [ "$1" = Stop ]; then
-        printf '%s\n' "$p" |
-            CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" sub-reconcile
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" sub-reconcile \
+            <<< "$p"
     else
-        printf '%s\n' "$p" |
-            CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" session
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" session <<< "$p"
     fi
 }
 case $1 in
@@ -37267,20 +37267,22 @@ NHTEOF
 chmod +x "$NHD/tb/tmux"
 : > "$NHD/tx.jsonl"
 cat > "$NHD/nh.sh" <<'EOF_NH'
+# This runs in a bash of its own, with no feed: <<< hands each payload over whole before its
+# hook starts, so a hook that stops at the launch gate cuts no writer off (#1861).
 hook() {                      # <event> <session_id> <command...>: one hook, its payload on stdin
-    local e=$1 s=$2; shift 2
-    printf '{"session_id":"%s","transcript_path":"%s","hook_event_name":"%s",%s}\n' "$s" "$NH_TX" \
-        "$e" '"tool_name":"Bash","agent_id":"a1","agent_type":"x","stop_hook_active":false' |
-        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$@"
+    local e=$1 s=$2 p; shift 2
+    p=$(printf '{"session_id":"%s","transcript_path":"%s","hook_event_name":"%s",%s}' "$s" "$NH_TX" \
+        "$e" '"tool_name":"Bash","agent_id":"a1","agent_type":"x","stop_hook_active":false')
+    CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$@" <<< "$p"
 }
 line() {                      # <name>: the pane's options set by hand, then a status line
     tmux set-option -p -t "$TMUX_PANE" @cockpit_title kept \; \
         set-option -p -t "$TMUX_PANE" @panestate_ctx 7 \; \
         set-option -p -t "$TMUX_PANE" @panestate_rl kept
     : > "$NH_MARK.calls"
-    printf '{"session_name":"%s","context_window":{"used_percentage":42}}\n' "$1" |
-        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 PATH="$NH_TB:$PATH" \
-        "$NH_DIR/scripts/agent-context" > "$NH_MARK.out"
+    CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 PATH="$NH_TB:$PATH" \
+        "$NH_DIR/scripts/agent-context" > "$NH_MARK.out" \
+        <<< "$(printf '{"session_name":"%s","context_window":{"used_percentage":42}}' "$1")"
 }
 fire() {                      # <event> <session_id>: the event's hooks
     local a=$NH_DIR/scripts/agent-state
@@ -37433,8 +37435,8 @@ sc_clear; sc_cut 262144 '/deeper"'
 is "a cwd cut by the 256 KB cap is not saved, though its prefix is a directory" "" "$(sc_dir)"
 sc_clear
 # The payload is read to the close of its JSON value, on one line or several (#2340, #2112).
-{ printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s",\n"transcript_path":"%s",\n' \
-    "$SCU1" "$SCH/t.jsonl"; printf '"cwd":"%s"}\n' "$SCD/a"; } | sc_raw
+feed "$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s",\n"transcript_path":"%s",\n' \
+    "$SCU1" "$SCH/t.jsonl"; printf '"cwd":"%s"}' "$SCD/a")"$'\n' sc_raw
 is "a payload over several lines: the cwd after both ids is still read" "$SCD/a" "$(sc_dir)"
 # #2112: a payload on one line in the order Claude Code sends it, the ids, the cwd and the
 # scratchpad folder under it before the event name. A cwd of 11 folders of 200 bytes puts the event
@@ -45294,9 +45296,8 @@ FA="cockpit-fa-$$"; SOCKS="$SOCKS $FA"; FAD=$(mktmpd)
 "$TMUX_REAL" -L "$FA" set -g @cockpit_agents_glob '|fake|' >/dev/null 2>&1
 FAP=$("$TMUX_REAL" -L "$FA" list-panes -t t -F '#{pane_id}')
 fa() {                        # <word>...: one adapter run on these words, for the pane
-    { printf '%s\n' "$@"; } 2>/dev/null \
-        | TMUX="$SOCKDIR/$FA,0,0" TMUX_PANE="$FAP" "$DIR/tests/adapters/fake/adapter.sh" \
-            >/dev/null 2>&1
+    feed "$(printf '%s\n' "$@")"$'\n' env TMUX="$SOCKDIR/$FA,0,0" TMUX_PANE="$FAP" \
+        "$DIR/tests/adapters/fake/adapter.sh" >/dev/null 2>&1
 }
 fao() { "$TMUX_REAL" -L "$FA" show-option -pqv -t "$FAP" "$1"; }
 faset() {                     # <state>: the pane's state, every mark cleared
@@ -45332,8 +45333,8 @@ chmod +x "$FAC/cap" "$FAC/agent-state"
 facap() {                     # <pane> <word>...: the adapter's lines into $FAC/lines
     local p=$1; shift
     : > "$FAC/lines"
-    { printf '%s\n' "$@"; } 2>/dev/null \
-        | TMUX_PANE="$p" "$DIR/tests/adapters/fake/adapter.sh" "$FAC/cap" >/dev/null 2>&1
+    feed "$(printf '%s\n' "$@")"$'\n' env TMUX_PANE="$p" "$DIR/tests/adapters/fake/adapter.sh" \
+        "$FAC/cap" >/dev/null 2>&1
 }
 facap %1 begin tool fail end stop-by-user quit
 : > "$FAC/calls"; "$FAC/cockpit-event" < "$FAC/lines" >/dev/null 2>&1
