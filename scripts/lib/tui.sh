@@ -202,7 +202,7 @@ tui_silent() {
 # --version first, so the drive is the likely cause, not the board (#2705). Each caller adds its
 # own next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY the load's
 # saves-folder hint and its account folder hint (cockpit.tmux), accounts_unread's no-answer words
-# (lib/claudedir.sh) and tm's restore offer, which name no cause.
+# (lib/claudedir.sh) and tm's restore offer, which do not use FOLDER_FIX.
 folder_silent() {
     REPLY="no answer from $1 in $2 s"
     # shellcheck disable=SC2034  # read by install.sh
