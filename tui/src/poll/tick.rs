@@ -8,7 +8,7 @@ use super::{
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{claude_agents, proc_root};
-use crate::data::{NOT_POPUP, Parsed, READ_END, Reread, TmuxError, cmd_base, reread, tmux, tmux_set, unended, version_shaped};
+use crate::data::{GLOB_FIELD, NOT_POPUP, Parsed, READ_END, Reread, TmuxError, reread, runs_agent, tmux, tmux_set, unended};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -32,13 +32,12 @@ const US: &str = "\x1f";
 /// drops the pane's row whole, and a one-pane listing comes back empty, as if no pane were there
 /// (cmd-list-panes.c, tmux 3.8).
 fn pane_fmt(slot: &str) -> String {
-    let glob = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
     let owner = format!("#{{{slot}}}");
     [
         "#{pane_id}",
         NOT_POPUP,
         "#{pane_current_command}",
-        glob,
+        GLOB_FIELD,
         "#{@cockpit_agentview}",
         "#{@cockpit_fg}",
         "#{@cockpit_job}",
@@ -242,8 +241,8 @@ impl Tick {
     /// read, or that it listed none. A row whose end is not its [`READ_END`] was cut, and the whole
     /// listing is read again ([`reread`], #2700). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude. A state whose claude is gone with no SessionEnd goes as the
-    /// sweep's does ([`panestate::gone`], #2711).
+    /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
+    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711).
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = reread(&["list-panes", "-a", "-F", &self.fmt], |out| {
             out.lines()
@@ -288,7 +287,7 @@ impl Tick {
                 continue;
             }
             s.mine = true;
-            let glob = glob == "1" || version_shaped(&cmd_base(cmd));
+            let agent = runs_agent(glob, cmd);
             let mut r = Row {
                 id: id.into(),
                 job: job.into(),
@@ -300,16 +299,16 @@ impl Tick {
                 marked: view == "1",
                 title: title.into(),
             };
-            if r.marked && !glob {
+            if r.marked && !agent {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_agentview"]);
                 r.marked = false;
             }
-            if !r.fg.is_empty() && !glob {
+            if !r.fg.is_empty() && !agent {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_fg"]);
                 r.fg.clear();
             }
             if !r.pstate.is_empty()
-                && let Some(c) = panestate::gone(&root, id, mark)
+                && let Some(c) = panestate::gone(&root, id, mark, glob, cmd)
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();
@@ -318,7 +317,7 @@ impl Tick {
                 s.live.push(r.id.clone());
                 s.serious = true;
             }
-            let kept = glob && claude_cmd(cmd);
+            let kept = agent && claude_cmd(cmd);
             if kept {
                 s.cl.push(s.rows.len());
             }

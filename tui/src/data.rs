@@ -1491,6 +1491,27 @@ pub(crate) fn version_shaped(s: &str) -> bool {
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
 
+/// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
+/// in `@cockpit_agents_glob`.
+pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
+
+/// Whether a pane runs an agent now, from its [`GLOB_FIELD`] as read and its command: the glob
+/// names it, or the command is version-shaped, as a live claude renames itself. The poller's
+/// scan and the gone test (`panestate::gone`, #2711) ask it, and [`no_agent`] is its twin
+/// inside the server.
+pub fn runs_agent(glob: &str, cmd: &str) -> bool {
+    glob == "1" || version_shaped(&cmd_base(cmd))
+}
+
+/// [`runs_agent`]'s test as a tmux format on the pane, which reads 1 whole only when the pane
+/// runs no agent: [`GLOB_FIELD`] reads 0, and the command's basename does not match the regex,
+/// which is [`version_shaped`]'s rule on [`cmd_base`]: any leading dashes, a digit, then only
+/// digits, dots and underscores, two or more of them dots or underscores (case cannot matter to
+/// digits). The two copies of that rule live side by side here (#2711).
+pub fn no_agent() -> String {
+    format!("#{{&&:#{{==:{GLOB_FIELD},0}},#{{==:#{{m/r:^-*[0-9]+[._][0-9]*[._][0-9._]*$,#{{b:pane_current_command}}}},0}}}}")
+}
+
 fn find_session(pid: &str, procs_t: &mut Option<Procs>) -> String {
     agents::resolve(&lineage(pid, procs_t))
 }
@@ -3018,6 +3039,77 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
     Some((p, account_of(&f, listed), login_of(&f, listed)))
 }
 
+/// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
+/// right before the switch writes: the switch can wait on claude in between (its login check), and
+/// a prompt sent then, or another run's restart, must not be cut by its write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// Its claude's turn was over ([`Pane::turn_over`]).
+    Idle,
+    /// Its claude, as [`claude_id`] names it.
+    Claude(String),
+    /// The account [`account_of`] named for it.
+    Account(String),
+}
+
+/// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
+/// `<pid>/<session>`. A restart (`respawn-pane -k`) gives the pane a new process and unsets the
+/// session, and the new claude's hooks write another. Not the claude's own pid and start time
+/// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
+/// claude cannot be found there would have no name to compare.
+pub(crate) fn claude_id(p: &Pane) -> String {
+    format!("{}/{}", p.pid, p.sess)
+}
+
+/// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
+/// ([`agent_at`]), in `seen`'s order. Else why, the first that differs, in words that end
+/// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
+/// turn is not over ([`Pane::turn_over`]: it started working, or its background subagents run or
+/// cannot be read), it runs another claude, or it is on another account. An accounts list that
+/// cannot be read is its own reason.
+pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
+    let listed = accounts::read()?.accounts;
+    let Some((p, on, _)) = agent_at(pane, &listed).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
+        return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
+    };
+    let unread = subagents::take_unread();
+    for s in seen {
+        match s {
+            Seen::Idle => {
+                if let Some(why) = &unread {
+                    return Err(format!(
+                        "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
+                    ));
+                }
+                if !p.turn_over() {
+                    let now = if p.subs_running() > 0 {
+                        "background subagents running"
+                    } else {
+                        match p.state.as_str() {
+                            "" => "no state from its hooks",
+                            s => s,
+                        }
+                    };
+                    return Err(format!(
+                        "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
+                    ));
+                }
+            }
+            Seen::Claude(id) if claude_id(&p) != *id => {
+                return Err(format!(
+                    "{pane} runs another claude than when the switch read it, as it was restarted: nothing changed"
+                ));
+            }
+            Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
+                let now = on.as_deref().unwrap_or("no account");
+                return Err(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed"));
+            }
+            Seen::Claude(_) | Seen::Account(_) => {}
+        }
+    }
+    Ok(())
+}
+
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
 /// runs, not ended, by its own read and agent test ([`row_pane`]). A claude started outside tmux,
 /// or one whose hooks have not run or saw no dir, is no such pane. `Err` when the board cannot
@@ -4111,6 +4203,26 @@ mod tests {
         }
         // agentish("claude") reads the tmux agent list, so only the pure half is pinned here
         assert!(version_shaped(&comm_norm("2.1.318\n")) && !version_shaped(&comm_norm("bash\n")));
+    }
+
+    /// #2711: a pane runs an agent when the glob field read 1, or its command is version-shaped
+    /// after the leading dashes and the path go, whatever the glob read.
+    #[test]
+    fn a_pane_runs_an_agent_by_its_glob_field_or_a_version_shaped_command() {
+        for (glob, cmd, want) in [
+            ("1", "claude", true),
+            ("1", "bash", true),
+            ("0", "2.1.246", true),
+            ("0", "-/opt/c/2_1_246", true),
+            ("", "2.1.246", true),
+            ("0", "claude", false),
+            ("", "claude", false),
+            ("0", "2.1", false),
+            ("0", "v2.1.246", false),
+        ] {
+            assert_eq!(runs_agent(glob, cmd), want, "{glob:?} {cmd:?}");
+        }
+        assert!(no_agent().contains(GLOB_FIELD));
     }
 
     /// #508: an `@cockpit_agents` entry matches the command in any case, both sides folded.
