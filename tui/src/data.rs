@@ -3005,7 +3005,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
             Seen::Idle => {
                 if let Some(why) = &unread {
                     return Err(format!(
-                        "{pane}'s background subagents cannot be read now ({why}), so it was not restarted: nothing changed"
+                        "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
                     ));
                 }
                 if !p.turn_over() {
@@ -3018,7 +3018,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
                         }
                     };
                     return Err(format!(
-                        "{pane} started working ({now}) after the switch read it, so it was not restarted: nothing changed"
+                        "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
                     ));
                 }
             }

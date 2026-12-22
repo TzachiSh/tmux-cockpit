@@ -2129,10 +2129,10 @@ fn flip_at_check(f: &Fix, row: &[String], field: Field, value: &str) {
 /// as the restart would kill that turn: the switch reads it once more before it writes.
 #[test]
 fn accounts_switch_leaves_a_pane_that_started_working_during_the_login_check() {
-    let f = fixture("acct-switch-busy");
+    let f = fixture("acct-switch-turn-started");
     let (env, row) = switch_rig(&f);
     flip_at_check(&f, &row, Field::State, "running");
-    let why = "%5 started working (running) after the switch read it, so it was not restarted: nothing changed";
+    let why = "%5 started working (running) after the switch read it, so its account was not switched: nothing changed";
     refused_after(&f, &env, &["2"], why);
 }
 
