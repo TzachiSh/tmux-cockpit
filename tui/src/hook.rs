@@ -53,6 +53,8 @@ mod session;
 pub mod subs;
 mod trace;
 
+pub(crate) use review::queued;
+
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
 /// verb is called, its arguments or what it writes raises both in one PR. It was 6 from a sub verb
@@ -365,13 +367,14 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault
 /// loaded has no `@cockpit_state_cmd`, and starts nothing. A mode it does not know is an error,
 /// which hook_run shows: the reading is kept by then. So is an `if-shell` tmux refuses, as for a
 /// pane gone since the reading: the edge comes once, so a start that did not happen must not be
-/// silent. An account's name is letters, digits, `-`
+/// silent. One tmux does not answer says it may still start
+/// ([`WriteError`](crate::data::WriteError)). An account's name is letters, digits, `-`
 /// and `_` (accounts::find), so it needs no quoting in tmux's command or sh's.
 fn auto_edge(pane: &str, name: &str) -> Result<(), String> {
     if crate::data::accounts::switch_mode()? {
         let run = format!("run-shell -b \"exec #{{@cockpit_state_cmd}} account-auto-all {name}\"");
         crate::data::tmux_write_said(&["if-shell", "-F", "-t", pane, "#{@cockpit_state_cmd}", &run])
-            .map_err(|e| format!("tmux started no account-auto-all for {name}: {e}"))?;
+            .map_err(|e| e.refused_as(|e| format!("tmux started no account-auto-all for {name}: {e}")))?;
     }
     Ok(())
 }

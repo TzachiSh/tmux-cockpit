@@ -243,7 +243,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// path holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or
 /// can't be entered (#1796), when the account's settings set an `apiKeyHelper` or cannot be read for
 /// one (#2606), or when tmux refuses the window, and 2 for any other arguments.
-/// `accounts switch` and `accounts token` also exit 1 for each refusal they name, and
+/// `accounts switch` and `accounts token` also exit 1 for each refusal they name, `accounts switch`
+/// 4 when tmux does not answer its write, which may still move the pane ([`switch_main`]), and
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
 /// `accounts login` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
@@ -253,9 +254,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane] if crate::board::is_pane_id(pane) => {
-            accounts_switch(pane, &stderr_note, &managed, &mut Logins::new(), &[], &checking_line).map(|m| stderr_note(&m.said))
-        }
+        ["switch", pane] if crate::board::is_pane_id(pane) => return switch_main(pane, &managed),
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
         ["auto-all", name] => auto_all_logged(name, &managed),
@@ -275,8 +274,24 @@ pub fn accounts_main(args: &[String]) -> i32 {
     match run {
         Ok(()) => 0,
         Err(e) => {
-            crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
+            stderr_note(&e);
             1
+        }
+    }
+}
+
+/// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
+/// says how, 4 when tmux did not answer its write, which may still move the pane, and 1 for the
+/// rest, each line on stderr as [`accounts_main`] says its error.
+fn switch_main(pane: &str, managed: &Path) -> i32 {
+    match accounts_switch(pane, &stderr_note, managed, &mut Logins::new(), &[], &checking_line) {
+        Ok(m) => {
+            stderr_note(&m.said);
+            0
+        }
+        Err(e) => {
+            stderr_note(&e.to_string());
+            e.exit()
         }
     }
 }
@@ -329,11 +344,12 @@ fn accounts_list() -> Result<(), String> {
 /// that holds a newline, which a line cannot carry, is Err with nothing printed, not the accounts
 /// before it either, as a list cut short would leave a folder out without a word. A stdout that
 /// takes no write is Err, `cannot print`, so a script never takes a cut list for a whole one. The
-/// skipped are `accounts`' to name.
+/// skipped are `accounts`' to name. It reads no `@cockpit_pool`, as install.sh --check may run
+/// with no tmux, so a never-used folder only the pool names is none here (#2714).
 fn accounts_dirs() -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
-    let found = crate::data::accounts::read()?;
+    let found = crate::data::accounts::read_with(&crate::data::accounts::no_pool)?;
     let mut out = vec![];
     for (name, dir) in &found.accounts {
         let d = dir.as_os_str().as_bytes();
@@ -392,8 +408,8 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// parent-death signal).
 fn picker(managed: &Path) -> i32 {
     use crate::data::accounts;
-    let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f.accounts)));
-    let (root, listed) = match found {
+    let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f)));
+    let (root, found) = match found {
         Ok(f) => f,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
@@ -404,13 +420,15 @@ fn picker(managed: &Path) -> i32 {
         crate::out::err_line(format_args!("cockpit-tui: accounts: {why}"));
         return 2;
     }
+    accounts::log_pool_unread(&found);
     let claude = crate::panel::request::claude_path();
     // #2541: one folder for every check; a refusal is each row's no answer
     let none = accounts::no_profile_dir(&root);
-    let dirs: Vec<Result<Option<std::path::PathBuf>, String>> = listed
+    let dirs: Vec<Result<Option<std::path::PathBuf>, String>> = found
+        .accounts
         .iter()
         .map(|(name, _)| {
-            let (dir, set) = account_run(&listed, name)?;
+            let (dir, set) = account_run(&found, name)?;
             accounts::api_key_helper(managed, dir)?;
             Ok(set.map(std::path::PathBuf::from))
         })
@@ -430,7 +448,8 @@ fn picker(managed: &Path) -> i32 {
         answers
     };
     let home = accounts::home();
-    let rows = listed
+    let rows = found
+        .accounts
         .into_iter()
         .map(|(name, dir)| {
             let reading = accounts::reading(&root, &name);
@@ -461,8 +480,8 @@ fn picker(managed: &Path) -> i32 {
 /// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606) and a folder tmux could not
 /// enter ([`folder_refused`], #1796) are refused. [`launch`] opens the window.
 fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> {
-    let listed = crate::data::accounts::read()?.accounts;
-    let (dir, set) = account_run(&listed, name)?;
+    let found = crate::data::accounts::read()?;
+    let (dir, set) = account_run(&found, name)?;
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
     let (win, cwd) = pane_at(pane)?;
@@ -471,7 +490,7 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
         return Err(format!("no window opened for {name}: {why}"));
     }
     let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
-    launch(name, dir, set.is_some(), &args, &stderr_note).ok_or_else(|| format!("tmux opened no window for {name}"))
+    launch(name, dir, set.is_some(), &args, &stderr_note).map_err(|e| e.refused_as(|_| format!("tmux opened no window for {name}")))
 }
 
 /// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
@@ -486,7 +505,8 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// other state, a done or error one whose subagents still run ([`Pane::subs_running`]) or whose
 /// subagent files it cannot all read or whose `@cockpit_subs` is not a count (#2029)
 /// ([`take_unread`](crate::data::subagents::take_unread)), one
-/// the board names no account for, no pool or one that leaves the pane's account out, no other
+/// the board names no account for (with the pool's note when the pool cannot be read, #2714), no
+/// pool or one that leaves the pane's account out, no other
 /// open account or a reading it cannot read, a restart onto an account whose settings set an
 /// `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606), and a folder
 /// tmux could not enter ([`folder_refused`]). [`launch`] restarts it, and the same tmux call then
@@ -525,21 +545,22 @@ fn accounts_switch(
     asked: &mut Logins,
     extra: &[crate::data::Seen],
     checking: &dyn Fn(&str),
-) -> Result<Moved, String> {
+) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
-    let listed = accounts::read()?.accounts;
-    let root = kept_root(&listed)?;
-    let (p, on, login) = crate::data::agent_at(pane, &listed)
+    let found = accounts::read()?;
+    let listed = &found.accounts;
+    let root = kept_root(listed)?;
+    let (p, on, login) = crate::data::agent_at(pane, listed)
         .filter(|(p, _, _)| crate::data::agentid::is_claude(&p.cmd, true))
         .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
     // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
     // a `@cockpit_subs` that is not a count (#2029). Nothing in this process reads subagents
     // before `agent_at`, so the reason is that read's first.
     if let Some(why) = crate::data::subagents::take_unread() {
-        return Err(format!(
-            "{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}"
-        ));
+        return Err(
+            format!("{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}").into(),
+        );
     }
     // Only between turns: a restart would lose the turn and end the subagents, and through the
     // account mod one turn's requests go out on one account.
@@ -552,11 +573,13 @@ fn accounts_switch(
                 "has no state from its hooks yet, so a turn may be running: switch it once it is done"
             }
         };
-        return Err(format!("{pane} {busy}"));
+        return Err(format!("{pane} {busy}").into());
     }
-    let on = on
-        .filter(|n| n != accounts::UNSEEN)
-        .ok_or_else(|| format!("the board names no account for {pane}, so the switch cannot tell which one it leaves"))?;
+    let on = on.filter(|n| n != accounts::UNSEEN).ok_or_else(|| {
+        found.with_pool_note(format!(
+            "the board names no account for {pane}, so the switch cannot tell which one it leaves"
+        ))
+    })?;
     // #2696: what this read saw, for the look again right before the write, and what the caller saw
     let mut seen = vec![
         crate::data::Seen::Idle,
@@ -565,11 +588,9 @@ fn accounts_switch(
     ];
     seen.extend_from_slice(extra);
     let raw = crate::data::global_option("@cockpit_pool")?;
-    let pool = accounts::pool(&raw, &listed)?;
+    let pool = accounts::pool(&raw, listed).map_err(|e| found.with_pool_note(e))?;
     if !pool.contains(&on) {
-        return Err(format!(
-            "{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there"
-        ));
+        return Err(format!("{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there").into());
     }
     let now = crate::data::sessions::now();
     let label = p.full_label().spelled("·");
@@ -614,17 +635,17 @@ fn accounts_switch(
             Way::Restart(why) => why,
         };
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
-        let (dir, set) = account_run(&listed, &next)?;
+        let (dir, set) = account_run(&found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
         let none = profiles_none().map_err(|why| refused(&why))?;
         let path = crate::data::pane_work(pane, &cwd).0.dir;
         if let Some(why) = folder_refused(&path) {
-            return Err(refused(&why));
+            return Err(refused(&why).into());
         }
         match logged_in(asked, &next, set, &none, checking) {
             Ok(true) => break (next, Go::Restart { why, dir, set, none, path }),
             Ok(false) => passed.push(next),
-            Err(e) => return Err(refused(&format!("no word on whether {next} is logged in, as {e}"))),
+            Err(e) => return Err(refused(&format!("no word on whether {next} is logged in, as {e}")).into()),
         }
     };
     let also = passed_words(&passed);
@@ -658,7 +679,8 @@ fn accounts_switch(
                 pane,
                 bill[2],
             ];
-            crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
+            crate::data::tmux_write_said(&args)
+                .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
             Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod{also}"),
                 to: next,
@@ -673,7 +695,8 @@ fn accounts_switch(
                 .flat_map(|&o| [";", "set-option", "-pqu", "-t", pane, o])
                 .skip(1)
                 .collect();
-            crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
+            crate::data::tmux_write_said(&args)
+                .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
             Ok(Moved {
                 said: format!("{pane} is billed to its login account {next} again{also}"),
                 to: next,
@@ -685,7 +708,8 @@ fn accounts_switch(
         Go::Restart { why, dir, set, none, path } => {
             let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
             args.extend(crate::data::forget_claude(pane));
-            launch(&next, dir, set.is_some(), &args, note).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))?;
+            launch(&next, dir, set.is_some(), &args, note)
+                .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane} under {next}"))))?;
             Ok(Moved {
                 said: format!("{pane} restarts under {next}, not through the account mod: {why}{also}"),
                 to: next,
@@ -770,6 +794,47 @@ struct Moved {
     restart: Option<String>,
     said: String,
     passed: Vec<String>,
+}
+
+/// #2695: why [`accounts_switch`] moved nothing: its tmux write's error in `Write`, which may be
+/// one tmux did not answer and may still make, or any other refusal in `Not`.
+enum Unswitched {
+    Write(crate::data::WriteError),
+    Not(String),
+}
+
+impl From<String> for Unswitched {
+    fn from(why: String) -> Unswitched {
+        Unswitched::Not(why)
+    }
+}
+
+impl std::fmt::Display for Unswitched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unswitched::Write(e) => std::fmt::Display::fmt(e, f),
+            Unswitched::Not(why) => f.write_str(why),
+        }
+    }
+}
+
+impl Unswitched {
+    /// `accounts switch`'s exit for it: 4 for a write tmux did not answer, 1 for the rest.
+    fn exit(&self) -> i32 {
+        match self {
+            Unswitched::Write(crate::data::WriteError::Late(_)) => 4,
+            Unswitched::Write(crate::data::WriteError::Refused(_)) | Unswitched::Not(_) => 1,
+        }
+    }
+
+    /// The line a caller says for it: [`WriteError::refused_as`](crate::data::WriteError::refused_as)
+    /// for a write, and `refused`'s words, given the reason, for the rest.
+    fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
+        match self {
+            Unswitched::Write(e) => e.refused_as(refused),
+            Unswitched::Not(why) => refused(why),
+        }
+    }
 }
 
 /// #1817: how [`accounts_switch`] moves a pane to account `next`.
@@ -951,20 +1016,26 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
             let shown = crate::pick::shown_text(&said);
             crate::data::tmux_set(&["display-message", "-t", pane, "-l", shown.as_str()]);
         }
-        Err(why) => log(&format!("accounts auto {pane}: stays, {closed}: {why}")),
+        Err(why) => log(&format!(
+            "accounts auto {pane}: {}",
+            why.refused_as(|why| format!("stays, {closed}: {why}"))
+        )),
     }
     Ok(())
 }
 
-/// #1724, #1725: account `name`'s dir in `listed`, and the dir its claude runs under: `None` for
+/// #1724, #1725: account `name`'s dir in `found`, and the dir its claude runs under: `None` for
 /// the account whose dir is Claude Code's default, `~/.claude`, which runs with
 /// `CLAUDE_CONFIG_DIR` unset, as the board names that account for a pane whose hooks saw none. Set,
-/// Claude Code would look for its global config in that dir and not in home.
-fn account_run<'a>(listed: &'a [(String, std::path::PathBuf)], name: &str) -> Result<(&'a std::path::Path, Option<&'a str>), String> {
-    let (_, dir) = listed
+/// Claude Code would look for its global config in that dir and not in home. A name not there is
+/// Err, with the pool's read error when it left a folder out
+/// ([`with_pool_note`](crate::data::accounts::Found::with_pool_note), #2714).
+fn account_run<'a>(found: &'a crate::data::accounts::Found, name: &str) -> Result<(&'a std::path::Path, Option<&'a str>), String> {
+    let (_, dir) = found
+        .accounts
         .iter()
         .find(|(n, _)| n == name)
-        .ok_or_else(|| format!("{name:?} is not an account"))?;
+        .ok_or_else(|| found.with_pool_note(format!("{name:?} is not an account")))?;
     let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
     let default = crate::data::default_config_dir().and_then(|d| std::fs::canonicalize(d).ok());
     Ok((dir, (default.as_ref() != Some(dir)).then_some(text)))
@@ -985,14 +1056,14 @@ fn folder_refused(dir: &str) -> Option<String> {
 /// ([`start_args`], [`switch_args`]). An account other than main, `copy`, first takes main's new
 /// trust values ([`trust_from_main`], #1816), and main is never written. The start goes on
 /// whatever that did, and only why it copied none is said, through `note`: on stderr for a start
-/// or a switch by hand ([`stderr_note`]), in the log for auto mode (#1604). `None` when tmux
-/// refuses `args`.
-fn launch(name: &str, dir: &std::path::Path, copy: bool, args: &[String], note: &dyn Fn(&str)) -> Option<()> {
+/// or a switch by hand ([`stderr_note`]), in the log for auto mode (#1604). `Err` when tmux
+/// refuses `args` or does not answer ([`tmux_write_said`](crate::data::tmux_write_said)).
+fn launch(name: &str, dir: &std::path::Path, copy: bool, args: &[String], note: &dyn Fn(&str)) -> Result<(), crate::data::WriteError> {
     if copy && let Err(e) = trust_from_main(name, dir).copy {
         note(&e);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    crate::data::tmux_write(&args).map(drop)
+    crate::data::tmux_write_said(&args).map(drop)
 }
 
 /// #1604: a note an `accounts` verb run by hand says on stderr, as [`accounts_main`] says its
@@ -1020,8 +1091,9 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
 /// ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
 /// claude in under it ([`add_args`]), then runs the board's command, which the plugin keeps in
 /// `@cockpit_tui_cmd`, with the folder's mark
-/// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux opens no window the
-/// folder, still empty, goes again.
+/// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux refuses the window
+/// the folder, still empty, goes again. When tmux does not answer, the window may still open and
+/// log in under the folder, so it stays and the error names it (#2695).
 fn accounts_add(pane: &str) -> Result<(), String> {
     let home = crate::data::accounts::home()?;
     let (win, _) = pane_at(pane)?;
@@ -1037,14 +1109,22 @@ fn accounts_add(pane: &str) -> Result<(), String> {
             let mark = crate::data::accounts::made_mark(&dir)?;
             add_args(&win, &home, n, d, &mark, &crate::panel::request::claude_path(), &cmd)
         })
+        .map_err(crate::data::WriteError::Refused)
         .and_then(|args| {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            crate::data::tmux_write(&args).ok_or_else(|| "tmux opened no window to log in".to_string())
+            crate::data::tmux_write_said(&args).map_err(|e| e.map_refused(|said| format!("tmux opened no window to log in: {said}")))
         });
-    if opened.is_err() {
-        let _ = std::fs::remove_dir(&dir); // made empty above; the error says what failed
+    match opened {
+        Ok(_) => Ok(()),
+        Err(e @ crate::data::WriteError::Late(_)) => Err(format!(
+            "{e}. {} is kept for its login. If no Add account window opens, it is empty and safe to remove",
+            crate::store::shown(&dir)
+        )),
+        Err(e) => {
+            let _ = std::fs::remove_dir(&dir); // made empty above; the error says what failed
+            Err(e.to_string())
+        }
     }
-    opened.map(drop)
 }
 
 /// #1815, #1817: new-window's arguments for account `n`'s login: after window `win`, named `add
@@ -1468,8 +1548,9 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
 /// window's own, `TMUX_PANE`, taken only as a pane id ([`is_pane_id`](crate::board::is_pane_id)),
 /// since `-t` takes a session name too and would clear that session's active pane; the call is the
 /// board's tmux write ([`tmux_write_said`](crate::data::tmux_write_said)). Err is the line that
-/// says the screen stays: the pane's refusal ([`pane_refusal`](crate::board::pane_refusal)), or
-/// `the setup-token's screen could not be cleared: <why>` when the tmux call fails.
+/// says the screen may stay: the pane's refusal ([`pane_refusal`](crate::board::pane_refusal)), or
+/// `the setup-token's screen could not be cleared: <why>` when tmux refuses the call, or the line
+/// that says tmux did not answer it, which may still clear the screen.
 fn clear_window() -> Result<(), String> {
     let pane = std::env::var("TMUX_PANE").unwrap_or_default();
     if !crate::board::is_pane_id(&pane) {
@@ -1477,7 +1558,7 @@ fn clear_window() -> Result<(), String> {
     }
     crate::data::tmux_write_said(&["send-keys", "-R", "-t", &pane, ";", "clear-history", "-t", &pane])
         .map(drop)
-        .map_err(|why| format!("the setup-token's screen could not be cleared: {why}"))
+        .map_err(|e| e.refused_as(|why| format!("the setup-token's screen could not be cleared: {why}")))
 }
 
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
@@ -1507,10 +1588,12 @@ struct OtherLogin {
 /// ([`find`](crate::data::accounts::find)), and whether its login is the same as `login`
 /// ([`Login::same`](crate::data::accounts::Login::same)), read from its global config
 /// ([`account_config`](crate::data::accounts::account_config)), or why that config cannot be read.
-/// Err when the list cannot be read.
+/// Err when the list cannot be read. Like `accounts dirs`, it reads no `@cockpit_pool`
+/// ([`no_pool`](crate::data::accounts::no_pool)): a folder only the pool lets in holds no login it
+/// could share (#2714).
 fn same_login(home: &std::path::Path, name: &str, login: &crate::data::accounts::Login) -> Result<Vec<OtherLogin>, String> {
     use crate::data::accounts;
-    let found = accounts::find(home)?;
+    let found = accounts::find(home, &accounts::no_pool)?;
     Ok(found
         .accounts
         .into_iter()
