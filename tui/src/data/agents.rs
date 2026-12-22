@@ -208,8 +208,12 @@ fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
 /// #2711: the process `mark` names, `pid:start` as [`proc_mark`] writes it, is gone: its stat
 /// under `root` is not there (NotFound, or ESRCH from a process that exits during the read), or
 /// it reads another start time, as for a pid the kernel handed on. Any other read error, as from
-/// a proc mounted with hidepid or out of file descriptors, a stat with no start time, and a mark
-/// that is not `pid:start` say nothing of it: false.
+/// a proc mounted with hidepid=1 (another user's stat refused) or out of file descriptors, a stat
+/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Two reads
+/// are wrong for a claude that still runs: with hidepid=2 another user's pid is not there, so it
+/// reads as gone, and a claude in another pid namespace, as in a container, wrote a pid this proc
+/// does not name, or names as another process. The caller asks only for a pane that runs no
+/// agent (`panestate::gone`), so neither matters while that claude runs in the pane.
 pub fn mark_gone(root: &Path, mark: &str) -> bool {
     let Some((pid, start)) = split_key(mark) else {
         return false;

@@ -168,3 +168,16 @@ fn a_pane_whose_claude_is_gone_loses_its_state_and_a_live_one_keeps_it() {
     let (_, _, _, calls) = tick("live", &[&w], &[("4242", stat)]);
     assert!(!calls.contains("#{==:#{@cockpit_claude_pid},"), "no call: {calls}");
 }
+
+/// #2711: a dead mark under a pane that runs an agent says nothing, as the mark outlives a claude
+/// that exits clean: `claude agents` after it, by the glob, or a claude named by its version, gets
+/// no call.
+#[test]
+fn a_pane_that_runs_an_agent_keeps_its_state_under_a_dead_mark() {
+    let stat = "4242 (claude) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777 0\n";
+    for (cmd, glob) in [("claude", "1"), ("2.1.246", "0")] {
+        let w = whole(cmd, glob, "", "", "needs-input", "4242:9");
+        let (_, _, _, calls) = tick(&format!("agent{glob}"), &[&w], &[("4242", stat)]);
+        assert!(!calls.contains("#{==:#{@cockpit_claude_pid},"), "{cmd}: no call: {calls}");
+    }
+}
