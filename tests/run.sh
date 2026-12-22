@@ -36452,20 +36452,22 @@ loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for t
 # K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
 # for a short side the key took from it whose client side is 3 cells or more, the window for any
 # other short side, and both when the two short sides differ.
-# What key-popup said: each line it posted on A's status line after the calls log's first <n>
-# lines, then its stderr. With a client the line is posted alone, and stderr holds it only when
-# there is no client to post it to (lib/fmt.sh's say_to, #2619).
-kp_said() {                   # <n> <stderr file>
-    tail -n +"$(($1 + 1))" "$KPD/calls" | awk -v p="display-message -c $KPA -l " \
-        'index($0, p) == 1 { print substr($0, length(p) + 1) }'
-    cat "$2"
+# What key-popup said, read where its case says it (lib/fmt.sh's say_to, #2619): with a client,
+# each line it posted on that client's status line after the calls log's first <n> lines; with
+# none, its stderr. A row reads that one source, so a line sent to the other one reads as
+# nothing said.
+kp_said() {                   # <n> <client> <stderr file>
+    if [ -n "$2" ]; then
+        tail -n +"$(($1 + 1))" "$KPD/calls" | awk -v p="display-message -c $2 -l " \
+            'index($0, p) == 1 { print substr($0, length(p) + 1) }'
+    else cat "$3"; fi
 }
 kp_small() {                  # <client width> <client height> <from> [<width> <height>] -> what key-popup says, rc
     local n rc; n=$(wc -l < "$KPD/calls")
     env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$KPA" "$KPPA" \
         "$1" "$2" "${4:-70%}" "${5:-70%}" "$3" ' board ' "$DIR/scripts/cockpit-board" \
         2>"$KPD/err" </dev/null >/dev/null
-    rc=$?; kp_said "$n" "$KPD/err"; echo "rc=$rc"
+    rc=$?; kp_said "$n" "$KPA" "$KPD/err"; echo "rc=$rc"
 }
 : > "$KPD/calls"
 kpl="cockpit: tmux opens no popup under 3 cells, and this one would be"
@@ -36499,7 +36501,7 @@ kp_refuse() {
     local n rc; n=$(wc -l < "$KPD/calls")
     env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$@" \
         2>"$KPD/err" </dev/null >/dev/null
-    rc=$?; kp_said "$n" "$KPD/err"; echo "rc=$rc"
+    rc=$?; kp_said "$n" "$1" "$KPD/err"; echo "rc=$rc"
 }
 : > "$KPD/calls"
 kpb="$DIR/scripts/cockpit-board"
