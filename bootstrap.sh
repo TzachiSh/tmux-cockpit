@@ -151,7 +151,7 @@ in_own_tmpdir() {             # <what> <step> [args...]
 # tmux ships only a source tarball, so a distro below the floor builds it.
 # Downloads <dir>.tar.gz into the temp dir and checks it against its pin.
 fetch_src() {                 # <dir> <sha256> <url>
-    run "download $1" fetch_url 120 "$tmp/$1.tar.gz" "$3" || return 1
+    run "download $1" fetch_url 120 "$tmp/$1.tar.gz" "$3" 2 2 || return 1
     printf '%s  %s\n' "$2" "$tmp/$1.tar.gz" | sha256_c >/dev/null 2>&1 && return 0
     printf '  FAIL:  %s checksum mismatch -- NOT built\n' "$1" >&2; return 1
 }
@@ -406,10 +406,10 @@ fetch_tool() {                # <name> <ver> <asset-url> <sums-url> <path-in-tar
     local name=$1 ver=$2 asset=$3 sums=$4 path=$5 a depth
     if [ "$dry" -eq 1 ]; then printf '  would: fetch %s %s\n' "$name" "$ver"; return 0; fi
     a=${asset##*/}
-    if ! fetch_url 30 "$tmp/sums" "$sums"; then
+    if ! fetch_url 30 "$tmp/sums" "$sums" 2 2; then
         printf '  FAIL:  %s checksums unreachable\n' "$name" >&2; return 1
     fi
-    if ! fetch_url 120 "$tmp/a.tgz" "$asset"; then
+    if ! fetch_url 120 "$tmp/a.tgz" "$asset" 2 2; then
         printf '  skip:  %s (download failed -- offline?)\n' "$name" >&2; return 0
     fi
     # The published name is rewritten so sha256_c checks the bytes that arrived.

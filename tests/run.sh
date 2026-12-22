@@ -23048,12 +23048,41 @@ FU=$(mktmpd)
 standin_start "$FU/si" "$FU" always
 fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
         . "$DIR/scripts/lib/download.sh" || exit
-        fetch_url 5 "$FU/asset" "$SI_URL/asset" >/dev/null 2>&1; echo "$?")
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" 2 2 >/dev/null 2>&1; echo "$?")
 standin_stop
 is "#1836: a 618 to every request: fetch_url makes 3 requests at most, then returns 22" \
     "22|3" "$fu_rc|$(grep -c . "$FU/si/served")"
 unset FU fu_rc
 fi
+# The waits are the caller's (#1803): a user's download passes 2 2, CI's download.sh 2 8 30 60.
+# A stub curl fails its first <n> calls with curl's own words and exit 22; a stub sleep logs each
+# wait it is asked. No network, no real wait.
+FS=$(mktmpd)
+cat > "$FS/curl" <<'FS_CURL'
+#!/bin/sh
+n=$(($(cat "$FS_D/calls" 2>/dev/null || echo 0) + 1)); echo "$n" > "$FS_D/calls"
+if [ "$n" -le "$FS_FAIL" ]; then
+    echo "curl: (22) The requested URL returned error: 403 (try $n)" >&2; exit 22
+fi
+while [ "$#" -gt 0 ]; do [ "$1" = -o ] && { echo got > "$2"; }; shift; done
+FS_CURL
+printf '#!/bin/sh\nprintf "%%s " "$1" >> "$FS_D/sleeps"\n' > "$FS/sleep"
+chmod +x "$FS/curl" "$FS/sleep"
+fs_run() {                    # <fails> <command...>: rc|calls|waits|stderr's last line
+    local e
+    rm -f "$FS/calls" "$FS/sleeps" "$FS/out"; e=$(FS_D=$FS FS_FAIL=$1 PATH="$FS:$PATH" "${@:2}" 2>&1 >/dev/null)
+    printf '%s|%s|%s|%s' "$?" "$(cat "$FS/calls")" "$(cat "$FS/sleeps" 2>/dev/null)" "${e##*$'\n'}"
+}
+fs_user() { . "$DIR/scripts/lib/download.sh" && fetch_url 5 "$FS/out" http://x/a 2 2; }
+is "#1803: a user's download that keeps failing tries 3 times, 2 s apart, and ends on curl's words" \
+   "22|3|2 2 |curl: (22) The requested URL returned error: 403 (try 3)" "$(fs_run 9 fs_user)"
+is "#1803: CI's download.sh that keeps failing tries 5 times, waiting 2 8 30 60" \
+   "22|5|2 8 30 60 |curl: (22) The requested URL returned error: 403 (try 5)" \
+   "$(fs_run 9 bash "$DIR/.github/download.sh" "$FS/out" http://x/a)"
+is "#1803: CI's download.sh that fails twice gets the file on its third try, after 2 and 8" \
+   "0|3|2 8 |curl: (22) The requested URL returned error: 403 (try 2)|got" \
+   "$(fs_run 2 bash "$DIR/.github/download.sh" "$FS/out" http://x/a)|$(cat "$FS/out")"
+rm -rf "$FS"; unset -f fs_run fs_user; unset FS
 # Every download in these three files runs fetch_url, and none runs curl itself. bootstrap.sh's
 # fetch_src, the tmux build's download, meets a 618 in no other row: the build's rows stub curl.
 fu_n() { grep -cE '^[^#]*fetch_url [0-9]+ ' "$1"; }
@@ -23062,7 +23091,12 @@ is "#1836: bootstrap.sh, tui-fetch and download.sh fetch only through fetch_url,
     "$(fu_n "$DIR/bootstrap.sh")|$(fu_n "$DIR/scripts/tui-fetch")|$(
        fu_n "$DIR/.github/download.sh")|$(cat "$DIR/bootstrap.sh" "$DIR/scripts/tui-fetch" \
        "$DIR/.github/download.sh" | grep -cE '^[^#]*(^|[^[:alnum:]_-])curl +-')"
-unset -f fu_n
+# Which waits each caller passes: a user's 2 2, CI's 2 8 30 60 (#1803).
+fu_w() { grep -cE "^[^#]*fetch_url [0-9]+ .* $2([ ;]|$)" "$1"; }
+is "#1803: bootstrap.sh's three downloads and tui-fetch's wait 2 2, download.sh's 2 8 30 60" \
+    "3|1|1" "$(fu_w "$DIR/bootstrap.sh" '2 2')|$(fu_w "$DIR/scripts/tui-fetch" '2 2')|$(
+       fu_w "$DIR/.github/download.sh" '2 8 30 60')"
+unset -f fu_n fu_w
 
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
