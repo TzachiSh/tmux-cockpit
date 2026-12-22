@@ -275,6 +275,11 @@ mod tests {
     use super::*;
     use crate::data::accounts::STRIPPED;
 
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../tests/fake/exec.rs");
+    }
+
     const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
 
     #[test]
@@ -441,18 +446,11 @@ mod tests {
 
     impl Rig {
         fn new(name: &str) -> Rig {
-            use std::os::unix::fs::PermissionsExt;
             let t = std::env::temp_dir().join(format!("cockpit-resume-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&t);
             std::fs::create_dir_all(t.join("bin")).unwrap();
             let rig = Rig(std::fs::canonicalize(&t).unwrap());
-            // a `cp` child writes the stub, so no fork of another test's thread holds it open for
-            // writing when it runs
-            let src = rig.0.join("tmux.src");
-            std::fs::write(&src, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.log\"\n").unwrap();
-            let stub = rig.0.join("bin/tmux");
-            assert!(std::process::Command::new("cp").arg(&src).arg(&stub).status().unwrap().success());
-            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            exec::write_exec(&rig.0.join("bin/tmux"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.log\"\n");
             rig
         }
 

@@ -445,7 +445,15 @@ private folder (`store::present_dir`). One that is a link, another user's or ope
 warns with the store's line, which says what to do, and nothing in it is read. A log or
 `.live` file it cannot read warns too, with `cannot read <file>: <error>`, and so does one it
 cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it does not open, in
-the words the board's footer uses (#2038). Any other
+the words the board's footer uses (#2038). The read has 10 s, `RECONCILE_BOUND`, about four
+times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk. No answer in time
+warns with `no answer from the hooks' subs folder in 10 s` and the fix `the drive under it may be
+slow or stuck: run install.sh --check again once it answers`, and the check goes on to its later
+rows (#2705).
+The bound ends the read with `timeout`'s SIGTERM, which ends a read in a killable wait, as an NFS
+read. A read that does not end on that signal holds the check, as `timeout` waits for its child:
+a local disk's read of a directory or inode block stuck in the block layer, a FUSE read the daemon
+has taken and never answers, or a 9p request whose server answers nothing. Any other
 exit, or a line the doctor cannot read, fails with that line. With a `cockpit-tui` that is
 missing, will not run, does not answer `--version` within 2 s or is older than `TUI_MIN`, as
 0.8.3, the board without the verb, is, the row is `skip` and runs no verb, as `layout-save`
