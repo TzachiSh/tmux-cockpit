@@ -48,10 +48,8 @@ is()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
 # reads all of a piped payload leaves the writer an EPIPE, and with SIGPIPE ignored, as on
 # GitHub's runners, printf then prints "write error: Broken pipe", a stray line to par.sh. A
 # file has no writer; a here-string would add a newline. The group opens the file and unlinks
-# it before the command runs with it open, so a killed or backgrounded call leaves none. A
-# prefix assignment (FOO=1 feed ...) reaches the command: bash's manual, ENVIRONMENT, "The
-# environment for any simple command or function may be augmented temporarily by prefixing it
-# with parameter assignments".
+# it before the command runs with it open, so a killed or backgrounded call leaves none. Bash
+# hands a prefix assignment (FOO=1 feed ...) to the function and what it runs.
 feed() {                      # <payload> <cmd> [args...]: <cmd> with <payload> on stdin, its status
     local feed_f
     feed_f=$(mktemp) || return 1
