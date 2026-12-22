@@ -10,16 +10,26 @@ folders in your home, with nothing to set (#1814):
 
 - `~/.claude`, Claude Code's default, is `main`.
 - Each `~/.claude-<name>` folder is `<name>`: `~/.claude-2` is `2`. The name is letters, digits,
-  `-` and `_`, and not `main`. A folder is an account whether or not it is logged in: the
-  picker asks its claude and marks one that is not (#1846). A link to a folder listed already is
-  left out.
+  `-` and `_`, and not `main`. A link to a folder listed already is left out.
+- Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when its
+  name is one Add account gives, `~/.claude-2` to `~/.claude-999` with no leading zero, and it is
+  a folder, not a link (#2714). Use is a login in its `.claude.json` or a `projects` folder,
+  which a session on any login leaves. So a folder another tool made under that name, holding
+  only its own settings, is none. One used is an account whether or not it is still logged in:
+  the picker asks its claude and marks one that is not (#1846). The pool is read only when a
+  folder needs it.
 - `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude` or `~/.claude-…` it
   skipped and why: a bad name, one named `main`, not a folder, one it cannot resolve such as a
-  broken link, or the same folder as an account listed. When it cannot read your home folder it
-  lists none and says why. The board then names no account and logs why at each refresh.
+  broken link, the same folder as an account listed, or a folder never used, with the two ways
+  to let it in: log in once with `CLAUDE_CONFIG_DIR` set to the folder, or name it in
+  `@cockpit_pool`. When a folder needed the pool and tmux did not give it, `accounts start`,
+  `accounts switch` and `accounts token` say so with a name they do not find, and the board
+  logs it. When it cannot read your home folder it lists none and says why. The board then
+  names no account and logs why at each refresh.
 - They are listed `main` first, then all-digit names by number, then the rest.
 - `cockpit-tui accounts dirs` prints each account's name and folder, a tab apart, a line each,
-  for a script (#2062).
+  for a script (#2062). It reads no `@cockpit_pool`, as `install.sh --check` reads it and may
+  run with no tmux, so a folder only the pool lets in has no hooks row there.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
 With two accounts or more, the board names the account on each agent's tile, before its

@@ -41733,8 +41733,8 @@ is "--check: an empty account list gives no hooks/<name> row (#2062)" "hooks" \
     "$(slarun HOME="$SLA/empty-home" CLAUDE_CONFIG_DIR="$SLA/.claude" |
         awk '$4 ~ /^hooks/ { r = r (r == "" ? "" : " ") $4 } END { print r }')"
 # A home with an account folder and no ~/.claude: the hooks and mod rows skip as before, and the
-# account's folder is still read.
-mkdir -p "$SLA/only/.claude-work"
+# account's folder is still read. Its projects folder makes it one, as a session leaves it (#2714).
+mkdir -p "$SLA/only/.claude-work/projects"
 is "--check: account folders are read with no main folder, whose rows still skip (#2062)" \
     "skip no Claude Code|warn 0 cockpit hooks merged CLAUDE_CONFIG_DIR='$SLA/only/.claude-work' install.sh --hooks" \
     "$(slarow hooks HOME="$SLA/only")|$(slarow hooks/work HOME="$SLA/only")"
