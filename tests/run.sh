@@ -53,6 +53,9 @@ is()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
 # A feed that cannot hand over its payload removes FEED_OK, a marker the prelude makes, and says
 # why on stderr. A caller may send that stderr away, so feed_left fails the run at its end when
 # the marker is gone: a lost message cannot pass for green, and no child holds anything open.
+# A payload file this shell just wrote that then cannot be opened for reading makes bash say so
+# and skip the group, with the status the command's own failure would have; the two cannot be
+# told apart by status, so that one case is left to bash's line.
 FEED_OK=$STATE/feed-ok
 : > "$FEED_OK"
 feed() {                      # <payload> <cmd> [args...]: <cmd> with <payload> on stdin, its status
@@ -1409,6 +1412,12 @@ is "feed (#1861): and removes the marker, its stderr sent away" gone \
    "$([ -e "$FY/ok" ] && echo kept || echo gone)"
 ( FEED_OK="$FY/ok2"; : > "$FY/ok2"; TMPDIR="$FY/t" feed x true 2>/dev/null )
 is "feed (#1861): a good call keeps the marker" kept "$([ -e "$FY/ok2" ] && echo kept || echo gone)"
+# A write that fails (no room: a file-size limit of 0, SIGXFSZ ignored) removes the marker and
+# runs nothing. The status comes back through $( ), a pipe the limit does not reach.
+fy_w=$( FEED_OK="$FY/ok3"; : > "$FY/ok3"; ulimit -f 0; trap '' XFSZ
+    TMPDIR="$FY/t" feed x touch "$FY/ran3" 2>/dev/null; echo "$?" )
+is "feed (#1861): a payload it cannot write fails, runs nothing and removes the marker" "1|no|gone" \
+   "$fy_w|$([ -e "$FY/ran3" ] && echo ran || echo no)|$([ -e "$FY/ok3" ] && echo kept || echo gone)"
 # shellcheck disable=SC2034 # feed_left's bad counts in the subshell's fail
 is "feed (#1861): feed_left fails the run when the marker is gone" 1 \
    "$( FEED_OK="$FY/none"; fail=0; feed_left > /dev/null; echo "$fail" )"
@@ -1416,7 +1425,7 @@ is "feed (#1861): the run's end calls feed_left, as do par.sh's shards and only.
    "1|1|1" "$(command grep -c '^feed_left$' "$DIR/tests/run.sh")|$(
        command grep -cF 'print "feed_left"' "$DIR/tests/par.sh")|$(
        command grep -cF 'print "feed_left"' "$DIR/tests/only.sh")"
-rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s fy_e
+rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s fy_e fy_w
 
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions
