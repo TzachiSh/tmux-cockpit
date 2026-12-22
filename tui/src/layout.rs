@@ -182,7 +182,7 @@ impl World for Os {
 /// <pane> three times`, and a failed call is tmux's words.
 fn pane_read(pane: &str, field: &str) -> Result<Option<String>, String> {
     let format = format!("#{{pane_id}}\u{1f}{field}{READ_END}");
-    // tmux 3.8, display-message on a dead pane: exit 0, empty fields, end mark present. So a gone
+    // tmux 3.8, display-message on a pane that is gone: exit 0, empty fields, end mark present. So a gone
     // pane's answer is whole with an empty id, and reads as gone at once, never as a cut.
     let parse = |out: &str| -> Result<Option<String>, Parsed> {
         let body = crate::data::read_whole(out).ok_or_else(|| Parsed::Cut(format!("tmux cut the read of pane {pane} three times")))?;
