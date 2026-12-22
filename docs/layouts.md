@@ -157,7 +157,8 @@ has restored or its offer was declined, and the client it attaches is then not s
 On the paths `tm` does not see, the line's one-shot sets it once the first client has been
 shown the line. A load sets it at once when `layout pinned` names no save, or
 when a client is on a session already (the plugin added to, or reloaded into, a
-running server). A `cockpit-tui` that cannot say (missing, stale, or refusing it) leaves the
+running server). A `cockpit-tui` that cannot say (missing, stale, refusing it, or silent past
+`TUI_BOUND`) leaves the
 decision to a later load: a reload decides at once, since a client is
 on a session then, and otherwise it is the next server's start. The automatic saves wait for
 the decision: until it is made, each one writes no save and records `skipped: the restore is

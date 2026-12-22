@@ -188,7 +188,11 @@ or is older than `TUI_MIN`, or when there is no `timeout` on PATH to ask it with
 another binary. Loading the plugin runs one offline `--version` and says when the
 binary is missing, will not run, does not answer or is too old, or when there is no `timeout`
 on PATH, in `tui_refusal`'s words (#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s `--version` 2 s
-to answer, `TUI_BOUND` (#2152). The plugin's scripts name one fix for that, `TUI_FIX` in
+to answer, `TUI_BOUND` (#2152). The load's other calls to the board have the same bound:
+`hook --abi`, and `layout pinned` with no client on a session yet. One with no answer in time
+ends the load's wait, and the line is `cockpit-tui at <path> did not answer <verb> within 2 s`,
+with `TUI_FIX`. A `layout pinned` with no answer leaves the restore undecided, as a refused one
+does (#2666). The plugin's scripts name one fix for that, `TUI_FIX` in
 `scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
 [the reference](reference/cli.md#cockpit-tui-verbs), with the other refusal lines.
 With no `timeout` on PATH `tui_check` asks the board nothing, and

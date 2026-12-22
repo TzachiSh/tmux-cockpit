@@ -148,12 +148,17 @@ if [ "$check" -eq 1 ]; then
 
     # Required (#199): the board and the panel run on it. One at the floor answers the scripts'
     # hook ABI too, which the load asks as well (#1944). A refusal is tui_refusal's words, version
-    # included, with its fix, TUI_HOW, in its own column (#2102, #2154).
+    # included, with its fix, TUI_HOW, in its own column (#2102, #2154). A hook --abi with no
+    # answer within TUI_BOUND is tui_silent's, not TUI_ABI_MSG (#2666).
     v=$(tui_check); tui_rc=$?
     case $tui_rc in
-        0) if hook_abi_ok; then row ok cockpit-tui "$v"
-           else row fail cockpit-tui "$v" "$TUI_ABI_MSG"
-           fi ;;
+        0) hook_abi_ok
+           case $? in
+               0) row ok cockpit-tui "$v" ;;
+               3) tui_silent "hook --abi"; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
+               4) tui_refusal 4; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
+               *) row fail cockpit-tui "$v" "$TUI_ABI_MSG" ;;
+           esac ;;
         *) tui_refusal "$tui_rc" "$v"; row fail cockpit-tui "$TUI_WHY" "$TUI_HOW" ;;
     esac
 
