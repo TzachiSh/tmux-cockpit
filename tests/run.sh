@@ -42014,6 +42014,20 @@ TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/crash")
 is "--check: any other exit is a fail reconcile row with its code and first line" "fail 1" \
     "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
         grep -F 'exited 101' | grep -cF 'panicked')"
+# #2705: a subs folder on a slow or stuck drive. reconcile reads the tail of every log in it, so
+# the check asks it within its bound, and a silence warns in the folder's words, not a rebuild's:
+# the board answered --version first. The rows after it still come. The stand-in sleeps past the
+# bound.
+tsstub hang 'exec sleep 14'
+tsh_t0=$(date +%s%N)
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/hang")
+tsh_ms=$(( ($(date +%s%N) - tsh_t0) / 1000000 ))
+tsh_fast=fast; [ "$tsh_ms" -lt 13000 ] || tsh_fast="$tsh_ms ms"
+tsh_say="no answer from the hooks' subs folder in 10 s the drive under it may be slow or stuck: run it again once it answers"
+is "a subs reconcile that does not answer within its bound: the row warns, names the folder, and the check goes on" \
+    "warn 1 1 fast" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "$tsh_say") $(printf '%s\n' "$TSOUT" | grep -cE '\] truecolor ') $tsh_fast"
+unset tsh_t0 tsh_ms tsh_fast tsh_say
 # Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
 # (#1622): the check reads there when this shell sets the scrub, and with it off its own.
 if need_tmux "the doctor under the scrub"; then :; else
