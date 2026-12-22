@@ -44,6 +44,29 @@ impl Held<'_> {
     }
 }
 
+/// #2718: the shell function `listed` for a stand-in tmux's list-panes arm, with the rows on
+/// stdin and the call's arguments. When the format, the last argument, ends with the server's pid,
+/// as `data::pane_listing`'s does, each row comes back as that listing prints it: `1` (the popup
+/// test) and `\x1f` first, `\x1f4242` last. Any other format gets the rows as they are. With
+/// `STUB_CUTS` set to n and `STUB_CUTN` naming a file that counts the listings, each row of the
+/// first n listings stops after its second field, as tmux's format time limit leaves a row: in either
+/// format, so a reader that checks no row's end reads what is left of it.
+#[allow(dead_code)]
+pub const LISTED: &str = r##"listed() {
+    n=0
+    if [ -n "${STUB_CUTN:-}" ]; then
+        n=$(($(cat "$STUB_CUTN" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STUB_CUTN"
+    fi
+    cut=0; [ "$n" -ge 1 ] && [ "$n" -le "${STUB_CUTS:-0}" ] && cut=1
+    end=0; case "$*" in *'#{pid}') end=1 ;; esac
+    awk -v cut="$cut" -v end="$end" '{
+        r = end ? "1\037" $0 "\0374242" : $0
+        if (cut) { split(r, f, "\037"); r = f[1] "\037" f[2] "\037" }
+        print r
+    }'
+}
+"##;
+
 /// A stub `tmux` at `path` running `body` in sh. cockpit-tui runs tmux with `-u` after the
 /// COCKPIT_TMUX words (`data::split_tmux_argv`); the stub drops it first, so `$1` is the tmux
 /// command each stub reads.
