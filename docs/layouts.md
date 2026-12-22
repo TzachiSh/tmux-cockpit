@@ -877,7 +877,7 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   now, or is added at another index or into the session that is there now. Else its panes fail
   with tmux's words. When that read fails or leaves rows out, a pane's line adds the read's error
   to tmux's words.
-- **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
+- **What a pane runs.** Claude Code: the words that resume its session (`resume::words_under`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' 'ANTHROPIC_CONFIG_DIR=<none>'
   '<claude>' --resume '<id>'`, or `env -u <name>... -u CLAUDE_CONFIG_DIR
@@ -888,7 +888,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   `run_under` refuses (one that holds `=` or starts with `-`) fails each Claude pane, and so
   does an `anthropic-none` that cannot be made, is not a private folder or holds anything. The
   save's `args` go before `--resume`, each one quoted word, JSON and an empty one too. ssh: its
-  saved argv, each quoted. Either goes through `resume::in_folder` (#1796):
+  saved argv, each quoted. Either goes through `resume::in_folder` (#1796), and for Claude Code
+  the whole line is `resume::resume_line`:
   `exec /bin/sh -c '<guard>' sh '<dir>' '' <words>`, the guard being
   `cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"`.
   `/bin/sh` enters the folder the pane starts in,
