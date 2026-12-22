@@ -1253,6 +1253,11 @@ pub fn nested_repos(args: &[String]) -> i32 {
 mod tests {
     use super::*;
 
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../../tests/fake/exec.rs");
+    }
+
     /// #2387: a scratch dir holds a slot, LIVE and naming it, until it drops.
     #[test]
     fn a_scratch_holds_a_slot_until_it_drops() {
@@ -1446,8 +1451,7 @@ mod tests {
             "#!/bin/sh\nfor a; do for w in {words}; do [ \"$a\" = \"$w\" ] && sleep {secs}; done; done\nexec '{}' \"$@\"\n",
             real.display()
         );
-        std::fs::write(&shim, body).unwrap();
-        std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        exec::write_exec(&shim, &body);
         let first = std::iter::once(bin).chain(std::env::split_paths(&path));
         let o = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "data::gitsafe::tests::child", "--test-threads=1"])
