@@ -154,8 +154,9 @@ are:
 - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
 - `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the `sent` mark's name, or
   on the queued review's option name, delivers nothing and leaves the staged buffers, which
-  `--deliver` deletes. It returns 1 with no notice, and the store keeps the comments
-  (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
+  `--deliver` deletes. It returns 1 and says `tmux neither pasted nor queued the review`, with
+  where the comments are kept, to the client whose key ran the review, and the store keeps the
+  comments (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
 - The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src` and
   `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
   menu still opens, and a pick moves that older window, or starts its new session in that older
