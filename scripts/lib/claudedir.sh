@@ -67,7 +67,7 @@ claude_accounts() {
 # not given for a reason the board's own line would mislead about, the same for install.sh
 # --check's hooks/accounts row and the load's hint (#2062). A board that meets TUI_MIN but has no
 # accounts dirs answers with accounts' usage, which tui_stale reads as an older board's: REPLY is
-# stale_fix's line. A list with no answer within TUI_BOUND (bound's 124) is no sign of an old
+# stale_fix's line. Only --check meets that board, as a load holds any board off the hook ABI. A list with no answer within TUI_BOUND (bound's 124) is no sign of an old
 # board: the list reads HOME and each account folder, so a slow or stuck drive under them holds
 # it, and REPLY says so with no rebuild, as the load's layout pinned line names the saves folder
 # (#2666). 1 for any other failure, which the caller gives in the board's words.
@@ -183,12 +183,16 @@ def one_value: [inputs] | if length == 1 then .[0] else "not one JSON value\n" |
 # filter (#481). Not there is no file and no link at that name, in a Claude dir this user can
 # search: a link that leads nowhere, or a dir that hides the file, is jq's exit 2. Each row that
 # reads the file names any exit but 0 and 3: no JSON, or a file this user cannot read, is never a
-# count of 0 (#2031), and exit 6 is a file that does not hold one JSON value.
+# count of 0 (#2031), and exit 6 is a file that does not hold one JSON value. With ch_bound set,
+# as the load's account hint sets it (#2062), jq runs under bound for that many seconds, and a
+# read with no answer by then is timeout's 124.
 ch_jq() {
+    local run=(jq -n)
+    [ -z "${ch_bound:-}" ] || run=(bound "$ch_bound" jq -n)
     if [ ! -e "$ch_set" ] && [ ! -L "$ch_set" ] && [ -x "$claude_cfg" ]; then
-        jq -n "$@" 2>/dev/null <<< null
+        "${run[@]}" "$@" 2>/dev/null <<< null
     else
-        jq -n "$@" "$ch_set" 2>/dev/null
+        "${run[@]}" "$@" "$ch_set" 2>/dev/null
     fi
 }
 # claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read

@@ -10251,10 +10251,10 @@ echo "== a load names the Claude Code hooks cockpit lacks, after every other hin
 # last of the load's hints: a binary hint or the restore offer holds the one slot (#1740). With no
 # Claude dir there is no hint. When that dir gives none, the account folders the board lists are
 # read the same way (#2062): the stub board's accounts dirs prints $HOME/dirs, and fails with
-# $HOME/acc-fail on its stderr while that file is there. With $HOME/acc-old it answers as a board
-# older than accounts dirs, with accounts' usage and exit 2, and with $HOME/acc-slow it sleeps past
-# the list's bound. Each row loads the plugin once, on a fresh server whose HOME is a folder of its
-# own.
+# $HOME/acc-fail on its stderr while that file is there. With $HOME/acc-slow it sleeps past the
+# list's bound. A board older than accounts dirs is not here: a load holds any board off the hook
+# ABI with its own hint, and every board on it has the verb, so that case is install.sh --check's
+# alone. Each row loads the plugin once, on a fresh server whose HOME is a folder of its own.
 if need_tmux "the hooks load hint"; then :
 elif ! ( . "$DIR/scripts/lib/vnum.sh"
          v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
@@ -10273,7 +10273,6 @@ LH="cockpit-lh-$$"; SOCKS="$SOCKS $LH"; LHD=$(mktmpd); LHP=$(cd -P "$DIR" && pwd
         '2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)' ;;
   accounts)
     [ "$2" = dirs ] || exit 9
-    [ ! -e "$HOME/acc-old" ] || { echo 'cockpit-tui: accounts: usage: cockpit-tui accounts list | start NAME' >&2; exit 2; }
     [ ! -e "$HOME/acc-slow" ] || exec sleep 3
     [ ! -e "$HOME/acc-fail" ] || { cat "$HOME/acc-fail" >&2; exit 3; }
     [ ! -e "$HOME/dirs" ] || cat "$HOME/dirs" ;;
@@ -10296,7 +10295,6 @@ lh_acct() {                   # <HOME name> <account> [settings.json to copy]: a
     [ $# -lt 3 ] || cp "$3" "$LHD/$1/.claude-$2/settings.json"
     printf '%s\t%s\n' "$2" "$LHD/$1/.claude-$2" >> "$LHD/$1/dirs"
 }
-lh_afix() { printf "Run CLAUDE_CONFIG_DIR='%s' %s/install.sh --hooks" "$LHD/$1/.claude-$2" "$LHP"; }
 lh_load() {                   # <HOME> [<board>]: one load of the plugin on a fresh server
     HOME=$1 COCKPIT_TUI_BIN=${2:-$LHD/ct} COCKPIT_NO_AUTOSTART=1 PATH=${LH_PATH:-$PATH} \
         CLAUDE_CONFIG_DIR=${LH_CFG:-} \
@@ -10410,7 +10408,8 @@ LH_CFG="$LHD/cfg" lh_load "$LHD/wired"
 is "a server's CLAUDE_CONFIG_DIR is the Claude dir its load reads (#1740)" \
    "tmux-cockpit: $LHD/cfg/settings.json has no cockpit hooks. $lh_run" "$(lh_hint)"
 # #2062: with the config dir wired, the account folders the board lists are read, and the first
-# whose hooks are missing, retired or unreadable is named, with the fix for that folder.
+# whose hooks are missing, retired or unreadable is named by its account, with how many more and
+# install.sh --check, which names each folder and its fix: the hint fits about 100 columns.
 lh_home a0 "$DIR/examples/claude-hooks.json"
 lh_acct a0 2 "$DIR/examples/claude-hooks.json"
 lh_load "$LHD/a0"
@@ -10419,8 +10418,8 @@ loaded_on "$LH" "a load whose config dir and account folder are wired gives no h
 lh_home a1 "$DIR/examples/claude-hooks.json"
 lh_acct a1 2 "$LHD/empty.json"
 lh_load "$LHD/a1"
-is "a load names an account folder with no cockpit hook, its fix set to that folder (#2062)" \
-   "tmux-cockpit: $LHD/a1/.claude-2/settings.json has no cockpit hooks. $(lh_afix a1 2)|1" \
+is "a load names an account with no cockpit hook, and install.sh --check for its fix (#2062)" \
+   "tmux-cockpit: account 2 needs cockpit's hooks: $LHP/install.sh --check|1" \
    "$(lh_hint)|$(lh_hook)"
 lh_home a2 "$DIR/examples/claude-hooks.json"
 lh_acct a2 2 "$LHD/lack.json"
@@ -10433,9 +10432,15 @@ lh_acct a3 3 "$LHD/old.json"
 lh_acct a3 4 "$LHD/bad.json"
 lh_acct a3 5 "$LHD/empty.json"
 lh_load "$LHD/a3"
-is "a load names the first account folder that needs hooks and counts the rest (#2062)" \
-   "tmux-cockpit: $LHD/a2/.claude-2/settings.json lacks cockpit's hooks for: Stop. $(lh_afix a2 2) (and 1 more account folder: install.sh --check names it);tmux-cockpit: $LHD/a3/.claude-3/settings.json holds a retired cockpit hook: TeammateIdle agent-state wake. $(lh_afix a3 3) (and 2 more account folders: install.sh --check names them)" \
+is "a load names the first account that needs hooks and counts the rest (#2062)" \
+   "tmux-cockpit: account 2 needs cockpit's hooks (and 1 more): $LHP/install.sh --check;tmux-cockpit: account 3 needs cockpit's hooks (and 2 more): $LHP/install.sh --check" \
    "$lh_a2;$(lh_hint)"
+# An account whose settings.json is no JSON is named as one whose hooks cannot be read.
+lh_home a12 "$DIR/examples/claude-hooks.json"
+lh_acct a12 2 "$LHD/bad.json"
+lh_load "$LHD/a12"
+is "a load names an account whose hooks it cannot read as such (#2062)" \
+   "tmux-cockpit: account 2's hooks can't be read: $LHP/install.sh --check" "$(lh_hint)"
 lh_home a4 "$LHD/lack.json"
 lh_acct a4 2 "$LHD/empty.json"
 lh_load "$LHD/a4"
@@ -10452,15 +10457,6 @@ is "a list of accounts the board cannot give is the hint, in its words or with i
    "tmux-cockpit: cockpit-tui: accounts: no account: HOME is not an absolute path, so the account folders' hooks were not read. $lh_chk;tmux-cockpit: cockpit-tui accounts dirs exited 3, so the account folders' hooks were not read. $lh_chk" \
    "$lh_a5;$(lh_hint)"
 rm "$LHD/a5/acc-fail"
-# A board that meets TUI_MIN but has no accounts dirs, as 0.8.4, answers with accounts' usage: the
-# hint is stale_fix's make tui, as --check's hooks/accounts row says, and not the usage line.
-lh_home a6 "$DIR/examples/claude-hooks.json"
-lh_acct a6 2 "$LHD/empty.json"
-: > "$LHD/a6/acc-old"
-lh_load "$LHD/a6"
-is "a board too old for accounts dirs is the hint with make tui, not its usage line (#2062)" \
-   "tmux-cockpit: account folders not read: cockpit-tui is older than the plugin: run make tui" \
-   "$(lh_hint)"
 # A list with no answer within TUI_BOUND is the hint that names the account folders' drive, never
 # an empty list read as all wired and never a rebuild.
 lh_home a7 "$DIR/examples/claude-hooks.json"
@@ -10476,9 +10472,36 @@ is "a list with no answer within its bound is the hint that the account folders 
 mkdir -p "$LHD/a8"
 lh_acct a8 work "$LHD/empty.json"
 lh_load "$LHD/a8"
-is "a load with account folders and no Claude dir names the folder that needs hooks (#2062)" \
-   "tmux-cockpit: $LHD/a8/.claude-work/settings.json has no cockpit hooks. $(lh_afix a8 work)" \
+is "a load with account folders and no Claude dir names the account that needs hooks (#2062)" \
+   "tmux-cockpit: account work needs cockpit's hooks: $LHP/install.sh --check" "$(lh_hint)"
+# The same with no jq: the list needs none, so the hint is the jq one, not silence.
+LH_PATH="$SHIM:$LHD/nojq" lh_load "$LHD/a8"
+is "with no jq, account folders and no Claude dir give the jq hint (#2062)" \
+   "tmux-cockpit: jq is missing, so cockpit cannot read the account folders' hooks. Install jq, then run $LHP/install.sh --check" \
    "$(lh_hint)"
+# A settings.json whose open blocks, as a stuck drive's can, has the list's bound, and the hint names
+# the account whose folder gave no answer. A writer opens the FIFO after 5 s, so a read with no
+# bound ends too, and names the folder as one it cannot read.
+lh_home a9 "$DIR/examples/claude-hooks.json"
+lh_acct a9 2
+mkfifo "$LHD/a9/.claude-2/settings.json"
+( sleep 5; exec 3<>"$LHD/a9/.claude-2/settings.json" ) &
+lh_w=$!
+lh_load "$LHD/a9"
+is "an account folder whose read gives no answer within the bound is named in the hint (#2062)" \
+   "tmux-cockpit: no answer from account 2's folder in 2 s: once its drive answers, install.sh --check reads it" \
+   "$(lh_hint)"
+wait "$lh_w"
+# The plugin in HOME, as tpm puts it there: the hint's command names its folder from ~.
+lh_t=$(cd -P "$LHD" && pwd)/a11
+lh_home a11 "$DIR/examples/claude-hooks.json"
+lh_acct a11 2 "$LHD/empty.json"
+mkdir -p "$lh_t/p"
+cp "$DIR/cockpit.tmux" "$lh_t/p/"
+for lh_f in scripts examples bin; do ln -s "$DIR/$lh_f" "$lh_t/p/$lh_f"; done
+LH_PLUGIN="$lh_t/p" lh_load "$lh_t"
+is "a plugin in HOME is named from ~ in the account hint's command (#2062)" \
+   "tmux-cockpit: account 2 needs cockpit's hooks: ~/p/install.sh --check" "$(lh_hint)"
 lh_load "$LHD/a1" "$LHD/none/cockpit-tui"
 case $(lh_hint) in
     "tmux-cockpit: no cockpit-tui runs at $LHD/none/cockpit-tui: "*)
@@ -10543,8 +10566,8 @@ loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes o
        "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git" \
        "$(lh_hint)"
 "$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
-unset -f lh_home lh_set lh_acct lh_afix lh_load lh_hint lh_hook
-unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
+unset -f lh_home lh_set lh_acct lh_load lh_hint lh_hook
+unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt lh_t lh_w
 fi
 
 echo "== a failed filter-config read starts no git that could run a filter (#2538) =="

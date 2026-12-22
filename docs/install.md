@@ -352,28 +352,37 @@ server has, its `CLAUDE_CONFIG_DIR` or else `~/.claude`, against
 `examples/claude-hooks.json` as `install.sh --check` does, and its hint
 names what is missing: no cockpit hooks, the events that lack one, a file it
 cannot read, or no `jq`. It shows only when no other load hint does, and not
-at all when that config dir is not there. When that config dir gives no
-hint, or is not there, the load reads each account folder the same way (#2062), as the board
-lists them (`cockpit-tui accounts dirs`), in its order, leaving out that config
-dir. That list reads no `@cockpit_pool`, so a folder only the pool lets in,
-never used yet, is not read (#2714).
-The hint names the first folder whose hooks are missing, retired or
-unreadable, and its fix runs `install.sh --hooks` with `CLAUDE_CONFIG_DIR` set
-to that folder, quoted. When more folders need it, the hint ends with how many, and
-`install.sh --check` names them. `install.sh --check` reads the same folders,
-and reads them when that config dir is not there too. After its `hooks` row it
-gives a `hooks/<name>` row for each, read the same way, with
-`CLAUDE_CONFIG_DIR=<folder> install.sh --hooks` as its fix, the folder quoted.
-With a board `--check` cannot use, one `hooks/accounts` row skips and says why.
-The list has `TUI_BOUND`, as the board's `--version` and `hook --abi` and the
-doctor's `layout every` have. The load and `--check` say the same in two cases.
-A board too old to list the accounts is a hint, or a `hooks/accounts` warn row,
-whose fix is `make tui`. A list with no answer within the bound says no answer
-came from the account folders, as a slow or stuck drive under them holds it,
-and that `install.sh --check` reads them once it answers. Any other list the
+at all when that config dir is not there. When that config dir gives no hint,
+or is not there, the load reads each account folder the same way (#2062), as
+the board lists them (`cockpit-tui accounts dirs`), in its order, leaving out
+that config dir. That list reads no `@cockpit_pool`, so a folder only the
+pool lets in, never used yet, is not read (#2714). Each folder's read has
+`TUI_BOUND`, as the list has.
+
+The account hint is short, so it fits a line of about 100 columns: the first
+account whose hooks are missing, retired or unreadable, how many more need a
+fix, and `install.sh --check`, which names each folder and its fix. The
+plugin's folder is written from `~` when it is in your home. An account whose
+folder gives no answer within the bound is named as one, and the walk ends
+there. With no `jq`, a list that holds an account is the `jq` hint. An
+account you leave without hooks gets the hint at each load, as the config dir
+does: no option turns either off.
+
+`install.sh --check` reads the same folders, and reads them when that config
+dir is not there too. After its `hooks` row it gives a `hooks/<name>` row for
+each, read the same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks`
+as its fix, the folder quoted. With a board `--check` cannot use, one
+`hooks/accounts` row skips and says why. The list has `TUI_BOUND`, as the
+board's `--version` and `hook --abi` and the doctor's `layout every` have. A
+list with no answer within the bound says no answer came from the account
+folders, as a slow or stuck drive under them holds it, and that
+`install.sh --check` reads them once it answers, at the load and in `--check`
+alike. A board too old to list the accounts is a `hooks/accounts` warn row whose fix
+is `make tui`. A load never meets one: it holds any board off the hook ABI
+with its own hint, and each board on it can list them. Any other list the
 board cannot give is the hint, or a `hooks/accounts` fail row, in the board's
-words. Add account runs `install.sh --hooks` for a folder it makes. For one you
-logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
+words. Add account runs `install.sh --hooks` for a folder it makes. For one
+you logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
