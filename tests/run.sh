@@ -39248,13 +39248,15 @@ CQP=$(cqt display -p -t t: '#{pane_id}')
 # Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
 # each newline in them a blank (the joined read's option records hold one). While an every file
 # names a J (cqevery), it arms the clock at that J again before each of the hook's reads, so a
-# read the hook takes again after a cut (#2704) is cut at the same J.
+# read the hook takes again after a cut (#2704) is cut at the same J. An every file of more lines
+# gives each read the next one, and its last line to each read after that.
 cat > "$CQD/bin/tmux" <<CQSHIM
 #!/bin/sh
 printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$(printf '%s' "\$*" | tr '\n' ' ')" \
     >> "$CQD/inv"
 case "\$1 \$2" in
-    "-u show-options") [ ! -e "$CQD/every" ] || "$CQD/cutarm" "\$(cat "$CQD/every")" ;;
+    "-u show-options") [ ! -e "$CQD/every" ] || { "$CQD/cutarm" "\$(head -n 1 "$CQD/every")"
+        [ "\$(wc -l < "$CQD/every")" -lt 2 ] || sed -i 1d "$CQD/every"; } ;;
 esac
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
@@ -39520,7 +39522,9 @@ is "#2704: one clock cut at any J of an idle Notification's read is read again: 
 # The case #2704 was filed for: an approved tool's PostToolUse whose read the clock cuts, then the
 # turn's Stop and the idle Notification. Read again, the tool's end lands running, and the turn
 # ends done. And a Stop that held a background shell, then a cut Stop with none, ends done with no
-# count left, where the idle refuses a pane a count holds. Each cut is at J=2 of the hook's read.
+# count left, where the idle refuses a pane a count holds. No UserPromptSubmit comes between the
+# two Stops: the wake between them is an in-process teammate's idle message to its lead. Each cut
+# is at J=2 of the hook's read.
 printf '%s\n' '{"hook_event_name":"PreToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"}}' \
     > "$CQD/pre.json"
 printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"}}' \
@@ -39540,6 +39544,14 @@ cqreset running =/b "" ""; cqtool sub-reconcile hold
 cqtool notify idle
 is "#2704: a Stop cut by the clock after one that held a shell is read again: it ends done, no count" \
     "done|done||||, 2 reads" "$(cqbg), $cqrd reads"
+# A subagent's approved tool: its ask is keyed by the subagent's id, and its PostToolUse read is cut
+# twice, then read whole. The third read clears the subagent's ask, which nothing else clears
+# before the next prompt.
+cqreset running =/b "" ""; cqtool pre-tool pre; cqtool needs-input ask
+printf '2\n2\n0\n' > "$CQD/every"; : > "$CQD/inv"; cqat 2 cqtool post-tool post; rm -f "$CQD/every"
+cqrd=$(grep -c ' show-options -g -F ' "$CQD/inv")
+is "#2704: a subagent's approved tool whose PostToolUse read is cut twice is read again: its ask clears" \
+    "running|, 3 reads" "$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}'), $cqrd reads"
 cqt set -gu @cockpit_plugin_review-gate
 unset -f cqtool cqbg; unset cqrr cqr1 cqrd cqj cqg
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
