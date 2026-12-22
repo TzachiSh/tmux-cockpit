@@ -1,5 +1,6 @@
-//! `cockpit-tui msg send|read|who` (#1575, epic #1573): one agent session's message to another,
-//! kept in a private store under XDG state, and the sessions that can receive one.
+//! `cockpit-tui msg send|read|list|who` (#1575, epic #1573): one agent session's message to
+//! another, kept in a private store under XDG state, a session's unread messages (#2670), and the
+//! sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::{BRANCH, OnBranch, Said, branch_said};
@@ -13,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>
        cockpit-tui msg read --session <id> <msg_id>
+       cockpit-tui msg list --launcher <path> --session <id>
        cockpit-tui msg who";
 /// Why a send with no `--launcher` is refused: it was run as the board itself, so its fetch line
 /// would name the board, and the receiver's read would skip scripts/cockpit-msg, which takes the
@@ -106,6 +108,10 @@ enum Cmd {
         session: String,
         id: String,
     },
+    List {
+        launcher: String,
+        session: String,
+    },
     Who,
 }
 
@@ -145,6 +151,10 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
             session: session.into(),
             id: id.into(),
         }),
+        ["list", "--launcher", launcher, "--session", session] => Ok(Cmd::List {
+            launcher: launcher.into(),
+            session: session.into(),
+        }),
         ["who"] => Ok(Cmd::Who),
         _ => Err(Fail::Usage),
     }
@@ -167,6 +177,10 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
         Cmd::Read { session, id } => {
             let me = caller(w, &session)?;
             read(w, &me, &id, out)?;
+        }
+        Cmd::List { launcher, session } => {
+            let me = caller(w, &session)?;
+            list(w, &me, &launcher, out)?;
         }
         Cmd::Who => who(w, out)?,
     }
@@ -406,10 +420,16 @@ fn launcher_word(w: &dyn World, launcher: &str) -> Result<String, String> {
 }
 
 /// What a send prints once the message is stored (#1583): the msg_id, the summary as stored, and
-/// the command that prints the body for the receiver, the launcher's read, `launcher` being its
-/// path as one shell word ([`launcher_word`], #1751).
+/// the [`fetch`] line.
 fn sent_lines(id: &str, summary: &str, launcher: &str, to: &str) -> String {
-    format!("{id}\n{summary}\n{launcher} read --session {to} {id}\n")
+    format!("{id}\n{summary}\n{}\n", fetch(launcher, to, id))
+}
+
+/// The command that prints the body of message `id` for its receiver `to`, the launcher's read,
+/// `launcher` being its path as one shell word ([`launcher_word`], #1751). A send prints it, and
+/// list names it for each message (#2670).
+fn fetch(launcher: &str, to: &str, id: &str) -> String {
+    format!("{launcher} read --session {to} {id}")
 }
 
 /// 16 random bytes as 32 lowercase hex.
@@ -535,6 +555,16 @@ fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), St
             return Err(format!("no message {id} for session {me}"));
         }
     }
+    envelope_in(&inbox, id, me)?;
+    let body = stored_ref(&refs, id, "body", "md", u64::MAX)?;
+    let said = out.write_all(&body).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
+    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+}
+
+/// The envelope of message `id` in `me`'s `inbox`, a regular file of at most [`FILE_MAX`] bytes
+/// that passes [`check_envelope`]: what read and list take of it.
+fn envelope_in(inbox: &Path, id: &str, me: &str) -> Result<Vec<u8>, String> {
     let text = read_stored(&inbox.join(format!("{id}.json")), FILE_MAX + 1).map_err(|bad| match bad {
         Bad::Missing => format!("no message {id} for session {me}"),
         Bad::Link => format!("message {id} is a symbolic link; envelopes are read only as files"),
@@ -545,15 +575,76 @@ fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), St
         return Err(format!("message {id} is over {FILE_MAX} bytes"));
     }
     check_envelope(&text, id, me)?;
-    let body = read_stored(&refs.join(format!("{id}.md")), u64::MAX).map_err(|bad| match bad {
-        Bad::Missing => format!("message {id} has no body in refs/"),
-        Bad::Link => format!("the body of message {id} is a symbolic link; refs are read only as files"),
-        Bad::NotFile => format!("the body of message {id} is not a regular file"),
-        Bad::Io(e) => format!("cannot read the body of message {id}: {e}"),
-    })?;
-    let said = out.write_all(&body).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
-    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+    Ok(text)
+}
+
+/// The `what` of message `id` in `refs`, the file `<id>.<ext>`, at most `cap` bytes of it: the
+/// body read prints, or the summary list prints.
+fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<Vec<u8>, String> {
+    read_stored(&refs.join(format!("{id}.{ext}")), cap).map_err(|bad| match bad {
+        Bad::Missing => format!("message {id} has no {what} in refs/"),
+        Bad::Link => format!("the {what} of message {id} is a symbolic link; refs are read only as files"),
+        Bad::NotFile => format!("the {what} of message {id} is not a regular file"),
+        Bad::Io(e) => format!("cannot read the {what} of message {id}: {e}"),
+    })
+}
+
+/// The messages to `me` that no read has marked, one line each (#2670):
+/// `<msg_id>\t<from>\t<summary>\t<fetch line>`, oldest first by the envelope's timestamp, then by
+/// msg_id. `me` must be a session a pane of the list publishes, as send's `<to>` must: a pane the
+/// list leaves out, a cockpit popup, passes [`caller`] and is refused here. A name in the inbox
+/// that is no `<msg_id>.json` is no envelope, as put's temp files and read/ are not, and is left
+/// out. Each envelope listed is held as read holds it ([`envelope_in`]), and its summary to
+/// [`summary_line`]: one that fails is a refusal that names it, never a skip. A list marks
+/// nothing and makes no folder: with no inbox it is empty. It is written once every line is known,
+/// so a refusal prints none of it.
+fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<(), String> {
+    if !receivers(&listed_panes(w)?).any(|(s, _)| s == me) {
+        return Err("no pane of this tmux server publishes the session given as --session".into());
+    }
+    let word = launcher_word(w, launcher)?;
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let (msg, refs) = (root.join("msg"), root.join("refs"));
+    let inbox = msg.join(me);
+    let uid = euid();
+    for dir in [&msg, &inbox] {
+        if !present_dir(dir, uid)? {
+            return Ok(());
+        }
+    }
+    // held to the folder rule here; a refs/ that is not there leaves each summary missing
+    present_dir(&refs, uid)?;
+    let marks = inbox.join("read");
+    let marked = present_dir(&marks, uid)?;
+    let cannot = |e: io::Error| format!("cannot read {}: {e}", shown(&inbox));
+    let mut rows = Vec::new();
+    for entry in std::fs::read_dir(&inbox).map_err(cannot)? {
+        let name = entry.map_err(cannot)?.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")).filter(|n| is_id(n)) else {
+            continue;
+        };
+        let seen = marked && marks.join(id).try_exists().map_err(cannot)?;
+        if !seen {
+            rows.push(list_line(&inbox, &refs, id, me, &word)?);
+        }
+    }
+    rows.sort();
+    let lines: String = rows.into_iter().map(|(_, _, line)| line).collect();
+    let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the list: {e}"))
+}
+
+/// Message `id`'s line of [`list`], after its timestamp and msg_id, which it sorts by. The sender
+/// is cleaned as who cleans a field ([`who_line`]); the msg_id, the summary and the fetch line
+/// passed their checks.
+fn list_line(inbox: &Path, refs: &Path, id: &str, me: &str, launcher: &str) -> Result<(String, String, String), String> {
+    let v: Value = serde_json::from_slice(&envelope_in(inbox, id, me)?).unwrap_or_default();
+    let (Some(ts), Some(from)) = (v["timestamp"].as_str(), v["from"].as_str()) else {
+        return Err(format!("message {id} names no sender or no time"));
+    };
+    let summary = summary_line(&stored_ref(refs, id, "summary", "txt", SUMMARY_READ)?).map_err(|why| format!("message {id}: {why}"))?;
+    let line = format!("{id}\t{}\t{summary}\t{}\n", crate::pick::clean(from), fetch(launcher, me, id));
+    Ok((ts.to_string(), id.to_string(), line))
 }
 
 /// `Ok` when `text`, stored as message `id` for `me`, is that message: an agent-message v2

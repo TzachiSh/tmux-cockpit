@@ -1325,9 +1325,10 @@ separator, so a directory ending in `;` is passed as `\;`.
 ## Messages between sessions
 
 `cockpit-tui msg send` passes a message from one agent session to another, `cockpit-tui msg read`
-prints it for the receiver, and `cockpit-tui msg who` lists the sessions that can receive one. Each
-runs through `scripts/cockpit-msg`, which sets the store's folder for send and read first (below),
-and a send names cockpit-msg in the command it prints (#1751). No shared record holds its words
+prints it for the receiver, `cockpit-tui msg list` prints a session's unread messages (#2670), and
+`cockpit-tui msg who` lists the sessions that can receive one. Each runs through
+`scripts/cockpit-msg`, which sets the store's folder for send, read and list first (below), and a
+send or a list names cockpit-msg in each command it prints (#1751). No shared record holds its words
 (#1575, epic #1573). A session id here is the UUID in `@cockpit_session`, in the one form the hooks
 save (lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
 contract id is written. A pane whose value has another form publishes no session. The command runs
@@ -1363,6 +1364,24 @@ it. Its `msg_id` must be `<msg_id>`, its `to` must be `<id>`, and its `body_ref`
 `<msg_id>.md`, the one body a send writes for it. So an envelope copied under another name, or
 one that names another message's body, is refused. The body must be a regular file in `refs/`,
 not a symbolic link.
+
+`cockpit-tui msg list --launcher <path> --session <id>` prints the messages to `<id>` that no read
+has marked, one line each, oldest first by the envelope's `timestamp`, then by `msg_id` (#2670).
+`<id>` must be the session the pane `$TMUX_PANE` publishes, and a pane of the list `who` reads
+must publish it, as for a send's `<to>`. A cockpit popup's pane is none of them, so a list run there
+is refused with `no pane of this tmux server publishes the session given as --session`. A line is
+the `msg_id`, the sender's session, the summary and the command that prints the body, split by
+tabs. The command is the one a send prints, by the same `--launcher` rule, and scripts/cockpit-msg
+hands its own path for a list too. In the sender a tab prints as a space, and a newline or other
+control character is dropped, as in `who`. Each envelope listed is held to read's checks, and its
+summary, `refs/<msg_id>.txt`, to the rules a send holds a summary to. One that fails, or an
+envelope whose `timestamp` or `from` is not a string, is a refusal that names its `msg_id`, and the
+list prints none of its lines. A name in the inbox that is not `<msg_id>.json`, such as a send's
+temp file or `read/`, is no envelope and is left out. A list marks nothing, so a message stays in
+it until a read prints its body: a session can find one both in a notice and in the list, and the
+`msg_id` tells them apart. With no inbox the list is empty, and no folder is made. `msg/`, the
+inbox, `refs/` and `read/` are held to the folder rule as for a read. The list is written once
+every line is known, and a write that fails exits 1 with `cannot print the list`, as for who.
 
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
 session, `<id>`, its branch and its work folder split by tabs, in the order tmux lists the panes.
@@ -1400,8 +1419,8 @@ The store is `tmux-cockpit` in the state folder: `$XDG_STATE_HOME/tmux-cockpit`,
 `$HOME/.local/state/tmux-cockpit`. As in `store::xdg_dir` (#1508), a relative value is ignored,
 and with neither home an absolute path there is no store.
 
-scripts/cockpit-msg sets that folder for `send` and `read` before the board runs, by `scrub_state`
-in scripts/lib/hook.sh, the hooks' rule (#1622). With Claude Code's
+scripts/cockpit-msg sets that folder for `send`, `read` and `list` before the board runs, by
+`scrub_state` in scripts/lib/hook.sh, the hooks' rule (#1622). With Claude Code's
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the folder is the tmux server's global `XDG_STATE_HOME`, or
 HOME's when the server has none. With it off, the caller's own stands. So a session under the scrub
 and one without it keep one store, as long as cockpit-msg sees the variable (#1751). With the scrub
