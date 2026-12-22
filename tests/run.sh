@@ -42023,7 +42023,7 @@ tsh_t0=$(date +%s%N)
 TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/hang")
 tsh_ms=$(( ($(date +%s%N) - tsh_t0) / 1000000 ))
 tsh_fast=fast; [ "$tsh_ms" -lt 13000 ] || tsh_fast="$tsh_ms ms"
-tsh_say="no answer from the hooks' subs folder in 10 s the drive under it may be slow or stuck: run it again once it answers"
+tsh_say="no answer from the hooks' subs folder in 10 s the drive under it may be slow or stuck: run install.sh --check again once it answers"
 is "a subs reconcile that does not answer within its bound: the row warns, names the folder, and the check goes on" \
     "warn 1 1 fast" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
         grep -cF "$tsh_say") $(printf '%s\n' "$TSOUT" | grep -cE '\] truecolor ') $tsh_fast"

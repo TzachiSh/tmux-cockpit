@@ -191,19 +191,19 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # layout-save row (layout every, #2255) and hooks/accounts row (accounts dirs, #2062). pane_no_dir
 # words workdir's own bound, WORKDIR_BOUND, with no rebuild hint: a slow workdir is no sign of an
 # old board (#2640).
-# folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
-# which bound ends with 124. REPLY is the line and FOLDER_FIX the fix: the board answered
-# --version first, so the drive is the cause, not the board (#2705). install.sh --check's
-# reconcile row says it.
-folder_silent() {
-    REPLY="no answer from $1 in $2 s"
-    # shellcheck disable=SC2034  # read by install.sh
-    FOLDER_FIX="the drive under it may be slow or stuck: run it again once it answers"
-}
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
     REPLY="$TUI_WHY: $TUI_HOW"
+}
+# folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
+# which bound ends with 124. REPLY is the line and FOLDER_FIX the cause: the board answered
+# --version first, so the drive is the cause, not the board (#2705). Each caller adds its own
+# next step after FOLDER_FIX. install.sh --check's reconcile row says it.
+folder_silent() {
+    REPLY="no answer from $1 in $2 s"
+    # shellcheck disable=SC2034  # read by install.sh
+    FOLDER_FIX="the drive under it may be slow or stuck"
 }
 # tui_refusal CODE [VERSION]: the one rule from tui_check's code to words (#2099, #2102). TUI_WHY
 # says what is wrong, TUI_HOW is the fix, and REPLY is the line, TUI_WHY then TUI_HOW. One below

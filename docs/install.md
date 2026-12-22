@@ -444,7 +444,8 @@ cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it doe
 the words the board's footer uses (#2038). The read has 10 s, `RECONCILE_BOUND`, about four
 times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk. No answer in time
 warns with `no answer from the hooks' subs folder in 10 s` and the fix `the drive under it may be
-slow or stuck: run it again once it answers`, and the check goes on to its later rows (#2705).
+slow or stuck: run install.sh --check again once it answers`, and the check goes on to its later
+rows (#2705).
 The bound ends the read with `timeout`'s SIGTERM, which ends a read in a killable wait, as an NFS
 read. A read that does not end on that signal holds the check, as `timeout` waits for its child:
 a local disk's read of a directory or inode block stuck in the block layer, a FUSE read the daemon

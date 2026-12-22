@@ -498,7 +498,7 @@ set*\ @catppuccin_window_current_text\ *)
             0:*) row fail reconcile "cockpit-tui subs reconcile printed: $rone" "$rbug" ;;
             1:*) row warn reconcile "$rone" ;;
             124:*) folder_silent "the hooks' subs folder" "$RECONCILE_BOUND"
-                   row warn reconcile "$REPLY" "$FOLDER_FIX" ;;
+                   row warn reconcile "$REPLY" "$FOLDER_FIX: run install.sh --check again once it answers" ;;
             *) row fail reconcile "cockpit-tui subs reconcile exited $rrc: $rone" "$rbug" ;;
         esac
     fi
