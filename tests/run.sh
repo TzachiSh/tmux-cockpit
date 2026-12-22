@@ -17548,6 +17548,9 @@ cat > "$PWD_SHIM/tmux" <<'STUB'
 printf '%s\n' "$@" >> "$TMUX_LOG"; exit 0
 STUB
 chmod +x "$PWD_SHIM/tmux"; printf '## a:1 (+)\nx\n\n' > "$PWD_SHIM/store"
+# The stub's log exists from the start, so the count below is 0 when no call carries the id, and
+# also when no tmux call runs at all, as when every entry point refuses before its first call.
+: > "$PWD_SHIM/log"
 pwrun() { PATH="$PWD_SHIM:$PATH" TMUX_LOG="$PWD_SHIM/log" "$DIR/scripts/tmux-review" "$@" \
         >/dev/null 2>&1; printf '%s ' "$?"
 }
