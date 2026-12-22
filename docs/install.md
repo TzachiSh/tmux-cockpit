@@ -464,7 +464,9 @@ does. With no `timeout` on PATH to ask the board with, it is `skip` the same way
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
 save leaves in `@cockpit_layout_last` ([Layout saves](layouts.md#layout-saves)). A save that
-failed warns, with that line, and `tm --save` shows why. An automatic save that skipped, before
+failed warns, with that line, and `tm --save` shows why. A save whose pane listing tmux cut
+at each read warns with its `cut:` line, and says the timer tries again within a minute (#2718).
+An automatic save that skipped, before
 the restore is decided or while a restore held the saves, is `ok` with its line. A server whose
 `layout pinned` was refused, or gave no answer within its bound, as it started stays undecided
 past its first client ([The restore

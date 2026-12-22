@@ -318,10 +318,11 @@ on top.
 
 - **The last save's record.** Each save, `layout save`, `layout save --auto` and the saves
   picker's `s`, leaves what came of it in the server option `@cockpit_layout_last`, whether it
-  saved, found the newest save the same, skipped or failed:
+  saved, found the newest save the same, skipped, was cut or failed:
   `<seconds since 1970>\t<trigger>\t<outcome>`, the outcome `saved <name>`, `same as <name>`,
-  `skipped: <why>` (an automatic save alone, below) or `failed: <why>`, the save's refusal, which
-  is one line. A save whose prune kept every save from before the start ("What is kept" below)
+  `skipped: <why>` (an automatic save alone, below), `cut: <why>`, a save whose pane listing tmux
+  cut at each read ("One read" below), or `failed: <why>`, the save's refusal, which is one line.
+  A save whose prune kept every save from before the start ("What is kept" below)
   records `saved <name>; the saves from before the start are kept: <why>`. The time is the record's own, taken after the save. It is written while the save
   still holds the saves folder's lock, so of two saves at once the later record is the later
   save's. It is written through `data::tmux_write_said`, the one write path, so under
@@ -379,7 +380,10 @@ on top.
   `layout last` reads it, and one of zeros alone is 0. A time of more than 18 digits without
   its leading zeros is never due: `layout last` reads it as in the future up to 2^64 - 1, and
   refuses it past that (#1875). The save records what came of it, a skip or a failure too, so
-  the next one comes a whole interval later. The poller runs it by `COCKPIT_TUI_BIN`, which
+  the next one comes a whole interval later. A `cut:` record is the exception: the next timed
+  save comes a minute after it, as the cut came from a stall, not from the layout (#2718). With
+  the interval `off`, the next event save is the next try.
+  The poller runs it by `COCKPIT_TUI_BIN`, which
   its start exports to it, never by its own file: a `make tui` moves a new board over that
   file, and a poller started before it then reads its own path as `<path> (deleted)`. When
   `COCKPIT_TUI_BIN` is unset or empty, or the board cannot be started, the poller writes the
@@ -475,7 +479,8 @@ on top.
   - anything else `null`, a shell to a restore.
 
   No pane contents, and of the environment only the names in a wrapper's note. Cockpit's own
-  popups are left out (#1248).
+  popups are left out, by the first field of the listing's rows, not a `-f` filter (#1248,
+  #2718).
 - **One rule for every flag.** A resume by id restores the conversation, the model and the
   permission mode, but not every launch flag. Two of the cases where it does not restore the
   mode could give the session more access ("Known limits of the flags" below). Claude Code's
@@ -634,9 +639,14 @@ on top.
   a list that is empty, as on a server where cockpit.tmux never ran (#2066): without it a
   claude with no `@panestate` would be saved as a shell. The empty list's refusal names the
   fix, loading the plugin in the tmux config. A row that does not parse is left out, and the
-  line says how many panes were: a `\n` or `\037` that tmux printed raw, as
-  `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
-  fields.
+  line says how many panes were. Every field that can hold a newline, a tab or a `\037` turns
+  it into a space, as a pane option keeps the value it was set to. A row split at a newline
+  would read as cut at each read for as long as its pane lives (#2718). A row without its end,
+  `\037` and the server's pid, was cut by tmux's 100 ms format time limit, and the listing is
+  read again, up to three times (`data::pane_listing`, #2718). A save whose
+  listing was cut at each read writes no save. It says `tmux cut the pane listing three times;
+  no save written` and records it as `cut:`. An automatic save writes that line to the log
+  instead, as it prints nothing.
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
   <name>`. A newest save that cannot be read is named in the line, and the new one written.
 - **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
@@ -870,12 +880,13 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
   tmux's `no server running on` or `error connecting to … (No such file or directory)`):
   starting one loads the user's tmux.conf first, which can make sessions of its own.
-- **Every live pane is read.** A row the read left out (a `\n` or `\037` tmux printed raw
-  split or shifted its fields) could be any window, so what is there cannot be told, and the
-  plan is refused.
+- **Every live pane is read.** A row the read left out (a `\037` tmux printed raw shifted its
+  fields) could be any window, so what is there cannot be told, and the plan is refused. So is
+  a live listing tmux cut at each of three reads: `the live read: tmux cut the pane listing three
+  times` (#2718).
 - **Exit codes.** 0 the plan printed, whatever its lines say; 1 refused, with one line on
-  stderr: no server, no such save, a save that cannot be read, a live row left out, tmux or the
-  agent list unread, an empty agent list; 2 usage.
+  stderr: no server, no such save, a save that cannot be read, a live row left out or cut,
+  tmux or the agent list unread, an empty agent list; 2 usage.
 
 ### The restore
 
