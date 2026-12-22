@@ -635,10 +635,10 @@ no test, and when the mod has no test file. The pinned version's kit has no
 - `newest` installs `@anthropic-ai/claude-code-linux-x64@latest`, the native
   package the job runs, and reads the version from what it installed. npm can
   list the main package some minutes before its native one, so the leg does not
-  read either list (#2738). It carries `continue-on-error`, so a red run leaves the workflow
-  green while its check reads `fail` in `gh pr checks`. A red newest leg does
-  not hold a merge. The reviewer reads its conclusion and the version its log
-  prints.
+  read either list (#2738). It carries `continue-on-error`, so a red run leaves
+  the workflow green while its check reads `fail` in `gh pr checks`. A red
+  newest leg does not hold a merge. The reviewer reads its conclusion and the
+  version its log prints.
 Both legs install with `--ignore-scripts` and run the binary from the
 `@anthropic-ai/claude-code-linux-x64` package. npm drops an optional package
 whose download or sha512 check fails and still exits 0, so the step fails when
