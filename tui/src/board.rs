@@ -3581,6 +3581,8 @@ pub struct Extra {
     pub confirm: Option<fn(&Pane) -> String>,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
     pub expect: Option<fn(&Pane) -> String>,
+    /// what `expect` holds, for the note when it is empty
+    pub checks: &'static str,
     /// whether the agent is offered the key at all: the footer lists it, and
     /// the key acts, only where this holds (#301)
     pub offered: fn(&Pane) -> bool,
@@ -3610,6 +3612,7 @@ pub static EXTRAS: &[Extra] = &[
                 String::new()
             }
         }),
+        checks: "window id",
         offered: |_| true,
         not_here: "",
     },
@@ -3621,6 +3624,7 @@ pub static EXTRAS: &[Extra] = &[
         confirm: None,
         // the session the row showed; the wrapper resumes only if the pane holds it still
         expect: Some(|p| p.sess.clone()),
+        checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
     },
@@ -3630,8 +3634,10 @@ pub static EXTRAS: &[Extra] = &[
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
         confirm: None,
-        // `accounts switch` reads the pane's state, account and pool again at the key
-        expect: None,
+        // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
+        // since, as after a switch tmux answered late (#2695), and reads its state and pool again
+        expect: Some(|p| p.account.clone().unwrap_or_default()),
+        checks: "account",
         offered: switchable,
         not_here: "switch is for a claude between turns: done, error, or started with no turn running, with no background work running",
     },
@@ -3676,7 +3682,7 @@ pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
     let f = e.expect?;
     f(p).trim()
         .is_empty()
-        .then(|| format!("✕ nothing done: {} has no window id to check, {} not sent", p.wher, e.verb))
+        .then(|| format!("✕ nothing done: {} has no {} to check, {} not sent", p.wher, e.checks, e.verb))
 }
 
 /// What the board exits with: the action line and, when the action names one,
