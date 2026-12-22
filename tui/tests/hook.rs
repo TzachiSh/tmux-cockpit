@@ -3792,7 +3792,8 @@ fn stated_out(
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
-         esac\n"
+         esac\n\
+         [ -z \"${{STUB_DONECUT-}}\" ] || case \"$*\" in *'@panestate done'*) echo ;; esac\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let stub = f.0.join("stub-tmux");
@@ -4497,6 +4498,28 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
     let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!((lines[2], lines[3]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
     assert!(!calls.contains("set-option -p -t %5 @cockpit_review "), "no mark written: {calls}");
+}
+
+/// #2719: a done whose report tmux cut whole (the stand-in answers done's call with an empty line,
+/// `STUB_DONECUT`) ends no list: the handed-over running is still sent in its call of its own, and
+/// then the verb fails with the report's words.
+#[test]
+fn a_done_whose_report_is_cut_still_sends_the_lone_running() {
+    use cockpit_tui::panestate::{Req, request_call};
+    let more = [("STUB_QUEUED", "look at x\n\n"), ("STUB_DONECUT", "1")];
+    let (code, _, err, calls, _) = drained("rq-donecut", "", "cockpit-review-5", &more, |_| ());
+    let lines: Vec<&str> = calls.lines().collect();
+    let n: u64 = calls
+        .split_once("@cockpit_fg ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .expect("the call writes @cockpit_fg's second");
+    let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
+    assert_eq!(
+        (code, lines.len(), lines.last().copied()),
+        (Some(1), 4, Some(running.as_str())),
+        "{calls}"
+    );
+    assert!(err.contains("tmux cut the state write of %5 and its report"), "{err}");
 }
 
 /// #2112: a review whose buffer is gone, and an option that names another buffer, are said lost by
