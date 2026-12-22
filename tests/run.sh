@@ -623,6 +623,32 @@ tq() {
     done
     printf '%s' "$out'"
 }
+# <file> <mode-file> [binary]: a stand-in at <file> for cockpit-tui's pane listing verb (#2718),
+# "panes <fields>". It answers from the tmux on PATH, each field by the verb's own format, one
+# row a pane, \037 apart, until <mode-file> holds cut: then it fails as the verb does when tmux
+# cut its listing three times, exit 1 and its words on stderr. Any other call goes to <binary>,
+# and with none it fails.
+panes_stand() {
+    { printf '#!/bin/sh\nif [ "$1" != panes ]; then\n'
+      if [ -n "${3:-}" ]; then printf '    exec %s "$@"\n' "$(tq "$3")"; else printf '    exit 127\n'; fi
+      printf 'fi\nif [ "$(cat %s 2>/dev/null)" = cut ]; then\n' "$(tq "$2")"
+      printf '    echo "tmux cut the pane listing three times" >&2; exit 1\nfi\n'
+      cat <<'PANESEOF'
+us=$(printf '\037') fmt=
+for f in $(printf '%s\n' "$2" | tr , ' '); do
+    case $f in
+        id) x='#{pane_id}' ;;
+        session) x='#{@cockpit_session}' ;;
+        agent) x='#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}' ;;
+        command) x='#{pane_current_command}' ;;
+        *) echo "no such field: $f" >&2; exit 2 ;;
+    esac
+    fmt=$fmt${fmt:+$us}$x
+done
+exec tmux list-panes -a -F "$fmt"
+PANESEOF
+    } > "$1" && chmod +x "$1"
+}
 # u_shim <file> <tmux> <sh lines>: a tmux at <file> that runs <sh lines> on its words with a
 # leading -u set aside, as cockpit-tui starts each tmux call with one (tui/src/data.rs,
 # split_tmux_argv), then runs <tmux> with the words as they came. Defined up here: par.sh writes
@@ -5299,8 +5325,31 @@ OWU1=11111111-2222-4333-8444-555555555555 OWU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeee
 OWL="$OWST/tmux-cockpit/writes"; OWP=$(mktmpf)
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWA" @cockpit_session "$OWU1"
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWB" @cockpit_session "$OWU2"
+# The pane listing (#2718) is a stand-in in front of the board, which a row turns to a cut, and a
+# row may put a shim on PATH that blanks one pane's session field in tmux's list, as a cut row
+# leaves it: the pane in cutrow.
+OWBIN=$OWST/board; panes_stand "$OWBIN" "$OWST/pmode" "$COCKPIT_TUI_BIN"
+mkdir -p "$OWST/shim"
+cat > "$OWST/shim/tmux" <<OWSHIM
+#!/bin/sh
+if [ "\$1" = list-panes ]; then
+    $(tq "$TMUX_REAL") "\$@" | awk -F "\$(printf '\\037')" -v p="\$(cat $(tq "$OWST/cutrow"))" 'BEGIN { OFS = FS } \$1 == p { \$2 = "" } 1'
+    exit 0
+fi
+exec $(tq "$TMUX_REAL") "\$@"
+OWSHIM
+chmod +x "$OWST/shim/tmux"
 ow() {                        # <pane> <script> [arg]: run as that pane's hook, stdin $OWP
-    TMUX="$OWSP,0,0" TMUX_PANE=$1 XDG_STATE_HOME="$OWST" "$2" ${3:+"$3"} < "$OWP" >/dev/null 2>&1
+    TMUX="$OWSP,0,0" TMUX_PANE=$1 XDG_STATE_HOME="$OWST" COCKPIT_TUI_BIN="$OWBIN" \
+        PATH="${OW_SHIM:+$OW_SHIM:}$PATH" "$2" ${3:+"$3"} < "$OWP" >/dev/null 2>&1
+}
+# <pane>: a Stop of A's with <pane>'s row cut in tmux's list and the listing verb failing, then
+# A's mark and its reason
+ow_cut() {
+    printf '%s\n' "$1" > "$OWST/cutrow"; echo cut > "$OWST/pmode"; OW_SHIM=$OWST/shim
+    ow_stop "$OWA" "$OWU1"
+    printf '|%s' "$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
+    OW_SHIM=; rm -f "$OWST/cutrow" "$OWST/pmode"
 }
 ow_tool() {                   # <event> <session> <tool> <key> <path> -> $OWP
     printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s","hook_event_name":"%s",' \
@@ -5352,6 +5401,8 @@ is "#1658: a PostToolUse Edit records its file_path" "$OWDIR/f" \
 # The mark: f is now B's alone.
 is "#1658: a pane's ◆ leaves out a file only another live session wrote" "" \
     "$(ow_stop "$OWA" "$OWU1")"
+is "#2718: B's row cut in the pane list keeps A's mark as it was and says why" \
+    "|tmux cut the pane listing three times" "$(ow_cut "$OWB")"
 is "#1658: the pane of the session that wrote it gets the ◆" "pending" "$(ow_stop "$OWB" "$OWU2")"
 printf 'b\n' > "$OWDIR/g"
 is "#1658: a changed file in no list flags every pane on the tree" "pending" \
@@ -5369,6 +5420,11 @@ printf 'd\n' > "$OWDIR/f"
 ow_tool PostToolUse "$OWU1" Edit file_path "$OWDIR/f"; ow "$OWA" "$DIR/scripts/agent-state" post-tool
 is "#1658: a file both sessions wrote flags both panes, the earlier writer's too" \
     "pending pending" "$(ow_stop "$OWA" "$OWU1") $(ow_stop "$OWB" "$OWU2")"
+# #2718: a line of B's newer than the file A wrote: A's own line keeps A's ◆, unless A's own row
+# is cut, which would make the file B's alone.
+ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
+is "#2718: A's own row cut in the pane list keeps A's mark as it was and says why" \
+    "pending|tmux cut the pane listing three times" "$(ow_cut "$OWA")"
 rm -f -- "$OWL/$OWU1"
 printf 'e\n' > "$OWDIR/f"
 ow_tool PostToolUse "$OWU2" Write file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
@@ -5407,7 +5463,7 @@ printf 'b\n' > "$OWDIR/g"
 ow_tool PostToolUse "$OWU3" Write file_path "$OWDIR/g"; ow "$OWC" "$DIR/scripts/agent-state" post-tool
 is "#1658: the list of a session whose pane is named for its claude version counts" "" \
     "$(ow_stop "$OWA" "$OWU1")"
-unset -f ow ow_tool ow_stop ow_has ow_cmd
+unset -f ow ow_tool ow_stop ow_has ow_cmd ow_cut
 "$TMUX_REAL" -L "$OW" kill-server >/dev/null 2>&1
 fi
 
@@ -17937,6 +17993,14 @@ is "#2572: delta_mode, a git_root that cannot read the repo cannot tell (2)" "rc
 is "#2572: delta_mode, git_root's no repo is nothing to review (1)" "rc=1" \
    "$(GIT_CEILING_DIRECTORIES=$RGF rgf 128 '' "$RGF/plain" 'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }
        git_root() { printf "%s\n" "$1"; return 1; }; delta_mode %1; echo "rc=$?"')"
+# #2718: writes_elsewhere stands in on a tree with a change: its 1, a file of the pane's own, is a
+# change to review (0), and its 2, a pane list it cannot read, cannot tell (2).
+is "#2718: delta_mode, a change writes_elsewhere gives the pane is one to review (0)" "rc=0" \
+   "$(rgf 128 'cockpit-no-such-call' "$RGFR" 'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }
+       git_root() { printf "%s\n" "$1"; }; writes_elsewhere() { return 1; }; delta_mode %1; echo "rc=$?"')"
+is "#2718: delta_mode, a writes_elsewhere that cannot read the pane list cannot tell (2)" "rc=2" \
+   "$(rgf 128 'cockpit-no-such-call' "$RGFR" 'pd=$2; pane_workdir() { printf "%s\n" "$pd"; }
+       git_root() { printf "%s\n" "$1"; }; writes_elsewhere() { return 2; }; delta_mode %1; echo "rc=$?"')"
 # --loop: no pane, so no board check. The first rev-parse -q --verify HEAD is set_base_line's,
 # the second the a key's. The first for-each-ref is set_base_line's review_base, the second
 # next_base's.
@@ -33504,6 +33568,8 @@ chmod +x "$KD/p/scripts/tmux-review"
 cat > "$KD/bin" <<KDBIN
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+# the pane listing (#2718): the stand-in, which a row turns to a cut
+[ "\$1" != panes ] || exec "$KD/panes" "\$@"
 # label (#1407): a fixed lbl<N> while tmux lists the pane, exit 1 once it is gone, as the
 # binary does
 if [ "\$1" = label ]; then
@@ -33523,6 +33589,7 @@ elif [ -e "$KD/expect" ]; then cp "$KD/expect" "\$COCKPIT_ACTION.expect"; fi
 cat "$KD/line" > "\$COCKPIT_ACTION"
 KDBIN
 chmod +x "$KD/bin"
+panes_stand "$KD/panes" "$KD/pmode"
 # The clock (#736) is inert until the rows at the end arm it.
 cut_server "$KD" "$KV" -d -s t -x 120 -y 40 'exec sleep 3600'; KVCUT=$? KVWHY=$CUT_WHY
 KVHOME=$("$TMUX_REAL" -L "$KV" list-panes -t t -F '#{pane_id}')
@@ -33593,6 +33660,26 @@ is "a pane that moves between the check and the kill takes nothing with it" "ali
 is "and the board is told it was not killed, the pane by its label" \
     "✕ cockpit: not killed: lbl${C#%} left the window you confirmed or would not close" \
     "$(sed -n '3,$p' "$KD/bargv")"
+
+# #2718: the listing after the kill comes back with the pane's row cut. A shim on PATH lets the
+# kill through to nothing once and drops the pane's row from tmux's list, and the listing verb
+# fails as it does for a cut it cannot read whole. The note says it cannot tell, by the label,
+# and the log names no kill of it but the listing's words.
+P=$(kv_win vic-cut); PW=$(kv_id "$P")
+mkdir -p "$KD/cutshim"
+{ printf '#!/bin/sh\nif [ "$1" = if-shell ] && [ -e %s ]; then rm -f %s; exit 0; fi\n' \
+      "$(tq "$KD/nokill")" "$(tq "$KD/nokill")"
+  printf 'if [ "$1" = list-panes ]; then %s "$@" | grep -vx -- %s; exit 0; fi\nexec %s "$@"\n' \
+      "$(tq "$TMUX_REAL")" "$(tq "$P")" "$(tq "$TMUX_REAL")"
+} > "$KD/cutshim/tmux"
+chmod +x "$KD/cutshim/tmux"; : > "$KD/nokill"; echo cut > "$KD/pmode"; KV_SHIM=$KD/cutshim
+is "#2718: a pane listing cut after the kill says it cannot tell, the pane by its label" \
+    "✕ cockpit: could not tell if lbl${P#%} closed: look for it on the board" \
+    "$(kv_run "kill $P" "$P $PW")"
+KV_SHIM=; rm -f "$KD/pmode" "$KD/nokill"
+is "#2718: and the pane is still there" "alive" "$(kv_alive "$P")"
+is "#2718: and the log names no kill of it, and has the listing's words" "0 1" \
+    "$(grep -c -F "killed pane $P " "$KD/tui.log") $(grep -c -F 'tmux cut the pane listing three times' "$KD/tui.log")"
 
 V=$(kv_win vic-two)
 case "$(kv_run "kill $V" "$V $BW")" in

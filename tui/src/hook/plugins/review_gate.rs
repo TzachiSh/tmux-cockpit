@@ -492,12 +492,19 @@ mod tests {
 
     /// #944, #959, #960, #2146: --delta's exit decides the mark. 0 sets it, 1 clears it, and every
     /// other exit keeps it and says why, a signal as bash numbers it, with tmux-review's first line.
+    /// 2 says that line alone, as a pane list it could not read gives one (#2718), and with none
+    /// that the diff cannot be read.
     #[test]
     fn the_deltas_exit_sets_clears_or_keeps_the_mark_and_says_why() {
         let k = |w: &str| ("pending".to_string(), w.to_string());
         assert_eq!(of_exit("pending", 0, b""), k(""));
         assert_eq!(of_exit("pending", 1, b""), (String::new(), String::new()));
-        assert_eq!(of_exit("pending", 2, b"x"), k("the diff cannot be read"));
+        assert_eq!(
+            of_exit("pending", 2, b"tmux cut the pane listing three times\tnow\nmore"),
+            k("tmux cut the pane listing three times now")
+        );
+        assert_eq!(of_exit("pending", 2, b""), k("the diff cannot be read"));
+        assert_eq!(of_exit("pending", 2, b"\n"), k("the diff cannot be read"));
         assert_eq!(of_exit("pending", 3, b""), k("tmux-review cannot load"));
         assert_eq!(
             of_exit("pending", 5, b"cockpit: no board\tthere\nmore"),
