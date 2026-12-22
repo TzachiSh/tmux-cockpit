@@ -198,10 +198,12 @@ pub fn guard(pane: &str, when: &str, body: &str) -> Vec<String> {
 }
 
 /// [`guard`] for a write that is due only on a whole test (#2711, [`Req::Gone`]): `body` runs
-/// only when `when` reads 1 whole, so a test that a #707 cut reads "" writes nothing. The inner
+/// only when `when` reads 1 whole, so a test that a #707 cut reads "" writes nothing: the 1 is
+/// chosen after the compare, as in [`put`], since a bare `#{==:...}` cut after its sides split
+/// compares two empty sides and reads 1. The inner
 /// `if` is there for `body`, which stands as it goes inside tmux's double quotes as [`guard`]'s.
 pub fn guard_whole(pane: &str, when: &str, body: &str) -> Vec<String> {
-    let run = format!("#{{==:{when},1}}");
+    let run = format!("#{{?#{{==:{when},1}},1,0}}");
     let inner = format!("if -F -t {pane} '{run}' \"{body}\"");
     ["if-shell", "-F", "-t", pane, run.as_str(), inner.as_str()]
         .map(String::from)
@@ -892,7 +894,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str) -> Vec<String> {
         Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) => {
             let b = crate::hook::queued(pane);
-            let test = format!("#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}}");
+            let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
             buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).chain(call).collect()
         }
         _ => call,
@@ -1800,8 +1802,8 @@ mod tests {
             "#{{&&:#{{@panestate}},#{{&&:#{{==:#{{@cockpit_claude_pid}},42:9}},{}}}}}",
             no_agent()
         );
-        let drop = format!("#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},cockpit-review-3}}}},1}}");
-        let run = format!("#{{==:{when},1}}");
+        let drop = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},cockpit-review-3}}}},1}},1,0}}");
+        let run = format!("#{{?#{{==:{when},1}},1,0}}");
         let inner = format!("if -F -t %3 '{run}' \"{off}{}\"", tail("%3"));
         let want = ["if-shell", "-F", "-t", "%3", &drop, "delete-buffer -b cockpit-review-3", ";"]
             .into_iter()
