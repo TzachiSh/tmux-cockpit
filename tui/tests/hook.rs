@@ -707,7 +707,7 @@ fn accounts_says_why_when_it_lists_none() {
 }
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
-const VERBS: &str = "accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
+const VERBS: &str = "accounts [pick | start <name> %N | switch %N [--seen <account>] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -2322,6 +2322,33 @@ fn accounts_switch_leaves_a_pane_another_run_restarted_during_the_login_check() 
     let f = fixture("acct-switch-twice");
     let (env, row) = switch_rig(&f);
     flip_at_check(&f, &row, Field::Pid, "999999999");
+    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+}
+
+/// #2695: the switch copies main's trust into the account it restarts under before its last look
+/// at the pane, so only that look stands between the copy and the restart. A switch the look
+/// refuses keeps the copy, which grants nothing main does not.
+#[test]
+fn accounts_switch_takes_its_last_look_after_the_trust_copy() {
+    let f = fixture("acct-switch-trust-first");
+    let (env, row) = switch_rig(&f);
+    let (target, own) = untrusted(&f.0, &f.0.join(".claude-2"));
+    flip_at_check(&f, &row, Field::State, "running");
+    let why = "%5 started working (running) after the switch read it, so its account was not switched: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+    let copied = text_of(&target).filter(|t| t.as_str() != own && t.contains("/p/a"));
+    assert!(copied.is_some(), "the copy came before the look: {:?}", text_of(&target));
+}
+
+/// #2695: a pane another run restarted during the login check, whose new claude's hooks have not
+/// run yet, has no state: the switch names the restart, not a turn it started.
+#[test]
+fn accounts_switch_names_a_restart_whose_hooks_have_not_run_yet() {
+    let f = fixture("acct-switch-restart-fresh");
+    let (env, mut row) = switch_rig(&f);
+    row[Field::Pid.i()] = "999999999".into();
+    flip_at_check(&f, &row, Field::State, "");
     let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
     refused_after(&f, &env, &["2"], why);
 }

@@ -3197,6 +3197,9 @@ pub(crate) enum Seen {
     Claude(String),
     /// The account [`account_of`] named for it.
     Account(String),
+    /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
+    /// --seen`): the person's view, not the switch's, and its words say so.
+    Pressed(String),
 }
 
 /// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
@@ -3253,7 +3256,11 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
                 let now = on.as_deref().unwrap_or("no account");
                 return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed")));
             }
-            Seen::Claude(_) | Seen::Account(_) => {}
+            Seen::Pressed(a) if on.as_deref() != Some(a.as_str()) => {
+                let now = on.as_deref().unwrap_or("no account");
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
+            }
+            Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) => {}
         }
     }
     Ok(())
