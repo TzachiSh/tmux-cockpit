@@ -17,6 +17,8 @@ say the name was missing.
 - `gh pr view <N> --json headRefOid,baseRefOid,title,body,files`,
   `gh pr diff <N>`, `gh pr checks <N>`, `gh issue view <N>`, and `gh api`
   GET calls.
+- `gh repo view --json owner --jq .owner.login`, and `gh pr view <N>
+  --json comments` piped into `jq`, as "Posting" steps 3 and 5 show.
 - `git fetch --no-write-fetch-head origin pull/<N>/head <M>`, with `<M>`
   the master sha. With no destination it only downloads objects and moves
   no ref.
@@ -174,11 +176,24 @@ reviewer's.
 2. Read `headRefOid` again. If it is no longer `H`, post nothing, and
    return the report with a line saying the head moved to the new sha.
 3. Check for an earlier post of this verdict (a retry may follow one that
-   landed):
+   landed). Only a comment by the repo owner's account counts, the account
+   every lane and reviewer posts as. Anyone can comment on this public
+   repo, so a marker in someone else's comment is ignored: it would stop
+   the real post and hand back their text as your verdict (#2682). The
+   author comes from the API: `author.login` must be the owner's login and
+   `authorAssociation` must be `OWNER`. A name in the comment text never
+   counts. `<N>`, `<H>` and `<name>` come from the caller and step 2, and
+   reach `jq` only through `--arg`, as `.claude/rules/gh-posting.md` says:
 
-       gh pr view <N> --json comments --jq '.comments[].body' | grep -F 'cockpit-review pr=<N> sha=<H> by=<name> '
+       owner=$(gh repo view --json owner --jq .owner.login)
+       gh pr view <N> --json comments | jq -r --arg owner "$owner" \
+         --arg mark 'cockpit-review pr=<N> sha=<H> by=<name> ' \
+         '.comments[] | select(.author.login == $owner and .authorAssociation == "OWNER"
+         and (.body | contains($mark))) | .url'
 
-   If it prints a line, do not post again; give that comment's URL.
+   If it prints a URL, do not post again. Give that URL. If gh printed an
+   error, run it again before you decide: a failed call prints no URL
+   either.
 4. Otherwise post the text step 1 linted, as `.claude/rules/gh-posting.md`
    says:
 
@@ -190,8 +205,7 @@ reviewer's.
        <!-- cockpit-review pr=<N> sha=<H> by=<name> -->
        GH_BODY_<random>
 
-5. Find your comment by its marker and end your reply with its URL:
-
-       gh pr view <N> --json comments --jq '.comments[] | select(.body | contains("cockpit-review pr=<N> sha=<H> by=<name> ")) | .url'
+5. Find your comment with the command from step 3, the owner check
+   included, and end your reply with the URL it prints.
 
 If the caller says not to post, skip this section.
