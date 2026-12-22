@@ -181,9 +181,9 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # which bound ends with 124: TUI_WHY names it by its path and SECS, TUI_HOW is TUI_FIX, and REPLY
 # is the line. It words the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version),
 # hook_abi_ok's 3 (hook --abi) at the load and in install.sh --check's cockpit-tui row, and the
-# doctor's layout-save row (layout every, #2255); and of the load's layout pinned, bound by
-# TUI_LOCK_BOUND, which takes TUI_WHY alone with an ending of its own: that board has just answered
-# --version and hook --abi, so TUI_FIX would change nothing (#2666). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
+# doctor's layout-save row (layout every, #2255). The load's layout pinned, bound by
+# TUI_LOCK_BOUND, words its own silence: that board has just answered --version and hook --abi,
+# so TUI_FIX would change nothing (#2666). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
 # with no rebuild hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $2 within $1 s"

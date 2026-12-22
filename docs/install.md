@@ -191,13 +191,20 @@ on PATH, in `tui_refusal`'s words (#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s
 to answer, `TUI_BOUND` (#2152), and so does the load's `hook --abi`. The load's `layout
 pinned`, asked with no client on a session yet, has 4 s, `TUI_LOCK_BOUND`: it takes the saves
 folder's lock, which waits up to 2 s for another layout command, and a held lock is answered by
-its own line. A call with no answer within its bound ends the load's wait, and the line starts
-`cockpit-tui at <path> did not answer <verb> within <bound> s`. For `--version` and `hook
---abi` it ends with the plugin's folder and `TUI_FIX`. For `layout pinned` the same board has
-just answered both, so a rebuild would change nothing: the line ends `the saves folder may be on
-a slow or stuck drive. Automatic saves wait until the restore is decided: a config reload with a
-client on a session, or tm -r`, and the restore stays undecided, as for a refused one (#2666).
-The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for it on these
+its own line. A call with no answer within its bound ends the load's wait. A silent
+`--version` or `hook --abi` gets `cockpit-tui at <path> did not answer <verb> within 2 s`,
+with the plugin's folder and `TUI_FIX`. A silent `layout pinned` gets `tmux-cockpit: no answer
+from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips
+it` (#2666). The same board has just answered `--version` and `hook --abi`, so a rebuild would
+change nothing: the saves folder is likely on a slow or stuck drive. The restore stays
+undecided, as for a refused `layout pinned`, so each automatic save skips and writes nothing.
+`tm -r` restores a save and decides the restore. On a drive that is still stuck it waits as
+long as the drive does, as its read has no bound (#2688). A config reload with a client on a
+session decides the restore at once, without a restore and without asking the drive, and the
+automatic saves start. The save to restore stays in the folder for a later `tm -r <name>`: a
+prune never removes the save `layout pinned` names for the running server. The line is kept
+within 120 columns, as tmux cuts a message at the client's width. `tmux show-messages` holds
+the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for it on these
 calls, so it kills the process, and a read in a killable wait ends with it, as an NFS or FUSE
 read does since Linux 2.6.25. A read in an uninterruptible wait, such as a local disk's stuck in
 the block layer, does not end: `timeout` waits for its child, and the load waits with it.

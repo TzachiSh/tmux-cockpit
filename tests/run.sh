@@ -10043,16 +10043,17 @@ printf save > "$PRED/mode"
 is "a load after the refusal is fixed offers the save, the restore still undecided" \
    "$pre_want|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
 # A layout pinned that gives no answer, as on a stuck drive under the state folder (#2666). The
-# load asks it within TUI_LOCK_BOUND, ends, and says the board did not answer. The board answered
-# --version and hook --abi in the same load, so the line names no rebuild: it says what may be
-# slow and what decides the restore. The restore stays undecided, as for a refused one, so an
-# automatic save of the still-empty server writes nothing and records why. The save is the real binary's, on the block's own state folder.
+# load asks it within TUI_LOCK_BOUND, ends, and says the saves folder did not answer. The board
+# answered --version and hook --abi in the same load, so the line names the saves folder, not the
+# board, and the two ways out, in at most 120 columns. The restore stays undecided, as for a
+# refused one, so an automatic save of the still-empty server writes nothing and records why. The
+# save is the real binary's, on the block's own state folder.
 pre_t0=$(date +%s%N)
 pre_load hang
 pre_ms=$(( ($(date +%s%N) - pre_t0) / 1000000 ))
 pre_fast=fast; [ "$pre_ms" -lt 8000 ] || pre_fast="$pre_ms ms"
 is "a layout pinned that does not answer within its bound: the load ends and the hint says so" \
-   "tmux-cockpit: cockpit-tui at $PRED/ct did not answer layout pinned within 4 s: the saves folder may be on a slow or stuck drive. Automatic saves wait until the restore is decided: a config reload with a client on a session, or tm -r|1|fast" \
+   "tmux-cockpit: no answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips it|1|fast" \
    "$(pre_hint)|$(pre_hook)|$pre_fast"
 if [ ! -x "$DIR/bin/cockpit-tui" ]; then
     skip_ "and the restore stays undecided, so an automatic save writes nothing (no bin/cockpit-tui; run make tui)"

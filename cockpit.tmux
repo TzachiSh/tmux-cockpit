@@ -619,11 +619,13 @@ fi
 # An answer that is not a save line is refused by pinned_fields' words, as a refused one is by
 # the binary's (#1827). The read has TUI_LOCK_BOUND, as a stuck drive under the state folder would
 # hold the load: it takes the saves folder's lock, so a held lock is the binary's own line. No
-# answer in time is tui_silent's TUI_WHY with an ending of its own, not TUI_FIX: this board just
-# answered --version and hook --abi, so a rebuild changes nothing. The ending names what may be
-# slow and what decides the restore, which stays undecided either way, as for a refused one
-# (#2666): a reload with a client on a session (the lh_clients test at cockpit.tmux:694 sets
-# @cockpit_restore_decided), or tm -r (scripts/tm:200-202, decided() after a restore that ran). With no timeout on PATH it is tui_refusal's line, and nothing is read.
+# answer in time names the saves folder, not the board and not TUI_FIX: this board just answered
+# --version and hook --abi, so a rebuild changes nothing. The restore stays undecided, as for a
+# refused one, so the automatic saves skip (#2666). The line names both ways out, within 120
+# columns, as a client narrower than the line cuts its end: tm -r restores and decides
+# (scripts/tm:198-202), and a reload with a client on a session decides without a restore (the
+# lh_clients test at cockpit.tmux:693). tm -r waits on a drive that is still stuck (#2688). With
+# no timeout on PATH it is tui_refusal's line, and nothing is read.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$(bound "$TUI_LOCK_BOUND" "$COCKPIT_TUI_BIN" layout pinned 2>&1)
@@ -637,10 +639,7 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
-        124) tui_silent "$TUI_LOCK_BOUND" "layout pinned"
-             lh_why="the saves folder may be on a slow or stuck drive"
-             lh_end="Automatic saves wait until the restore is decided: a config reload with a client on a session, or tm -r"
-             lhint "tmux-cockpit: $TUI_WHY: $lh_why. $lh_end" ;;
+        124) lhint "tmux-cockpit: no answer from the saves folder in $TUI_LOCK_BOUND s: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
         125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
