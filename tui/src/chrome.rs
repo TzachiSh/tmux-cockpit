@@ -148,11 +148,15 @@ pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back
 }
 
 /// One option as [`question`] draws it: the label, the note wrapped in full
-/// under it, and the mark before it (the panel's ★, or a blank).
+/// under it, and the mark before it (the panel's ★, or a blank). The badges go
+/// after the label, and the meta parts on a dim line under the note, each set
+/// joined by a dot; the panel passes none of either.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
+    pub badges: Vec<String>,
+    pub meta: Vec<Span<'static>>,
 }
 
 /// A picker entry: the cursor, the number, the text wrapped under itself, and
@@ -206,16 +210,52 @@ pub fn question(
     head.extend(many(text, w, "", Style::new().add_modifier(Modifier::BOLD)));
     head.push(plain(""));
     let tw = w.saturating_sub(inset);
+    let (sep, dim) = (format!(" {} ", th.g.dot), Style::new().fg(th.meta));
     let options = rows
         .iter()
         .enumerate()
         .map(|(i, r)| {
             let mark = format!("{} ", r.mark);
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
+            let cur = if i == sel { th.g.active } else { " " };
+            let pad = " ".repeat(format!("{cur}{} {mark}", i + 1).width());
+            if !r.badges.is_empty() {
+                // after the label's last line while it fits, else wrapped under the label
+                let badge = r.badges.join(&sep);
+                let last = out.len() - 1;
+                if out[last].width() + 2 + badge.width() <= tw {
+                    out[last].spans.push(Span::styled(format!("  {badge}"), Style::new().fg(th.accent)));
+                } else {
+                    out.extend(many(&badge, tw, &pad, Style::new().fg(th.accent)));
+                }
+            }
             if !r.note.is_empty() {
-                let cur = if i == sel { th.g.active } else { " " };
-                let pad = " ".repeat(format!("{cur}{} {mark}", i + 1).width());
-                out.extend(many(&r.note, tw, &pad, Style::new().fg(th.meta)));
+                out.extend(many(&r.note, tw, &pad, dim));
+            }
+            // the meta parts fill a line each in turn, and a part wider than a line wraps alone
+            let room = tw.saturating_sub(pad.width());
+            let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
+            for part in &r.meta {
+                let pw = part.width();
+                if !line.is_empty() && used + sep.width() + pw > room {
+                    out.push(Line::from(std::mem::take(&mut line)));
+                    used = 0;
+                }
+                if pw > room {
+                    out.extend(many(&part.content, tw, &pad, part.style));
+                    continue;
+                }
+                if line.is_empty() {
+                    line.push(Span::raw(pad.clone()));
+                } else {
+                    line.push(Span::styled(sep.clone(), dim));
+                    used += sep.width();
+                }
+                used += pw;
+                line.push(part.clone());
+            }
+            if !line.is_empty() {
+                out.push(Line::from(line));
             }
             out
         })

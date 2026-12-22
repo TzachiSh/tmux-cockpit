@@ -3,6 +3,7 @@
 //! answer is given in the pane. The ask comes from the board's snapshot ([`crate::data::Pane::ask`]),
 //! so the popup reads no transcript and starts no process.
 use crate::ask::model::Ask;
+use crate::ask::tags::{self, Risk, Tags};
 use crate::chrome;
 use crate::panel::view::many;
 use crate::pick::{clean, clean_lines};
@@ -80,6 +81,36 @@ fn mark(multi: bool, picked: bool) -> &'static str {
         (false, false) => "( )",
         (false, true) => "(x)",
     }
+}
+
+/// An option's tags as the popup shows them (#1505): the badges after its label, and the parts
+/// of the dim line under its description, `risk: high` in the warning colour. Every word the
+/// popup shows for a tag is here; a `qty` is not shown.
+fn tag_words(th: &Theme, t: &Tags) -> (Vec<String>, Vec<Span<'static>>) {
+    let mut badges = vec![];
+    if t.rec.is_some() {
+        badges.push(format!("{} recommended", th.g.star));
+    }
+    if t.easiest {
+        badges.push("easiest".to_string());
+    }
+    let dim = Style::new().fg(th.meta);
+    let mut meta = vec![];
+    if let Some(why) = &t.rec {
+        meta.push(Span::styled(format!("why: {}", clean(why)), dim));
+    }
+    if let Some(risk) = t.risk {
+        let (word, fg) = match risk {
+            Risk::Low => ("low", th.meta),
+            Risk::Medium => ("medium", th.meta),
+            Risk::High => ("high", th.needs),
+        };
+        meta.push(Span::styled(format!("risk: {word}"), Style::new().fg(fg)));
+    }
+    if let Some(yes) = t.undo {
+        meta.push(Span::styled(if yes { "can be undone" } else { "can't be undone" }, dim));
+    }
+    (badges, meta)
 }
 
 fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
@@ -243,10 +274,16 @@ impl Popup {
             .options
             .iter()
             .enumerate()
-            .map(|(i, o)| chrome::Row {
-                label: clean(&o.label),
-                note: clean_lines(&o.description),
-                mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
+            .map(|(i, o)| {
+                let (text, t) = tags::option_tags(&o.description);
+                let (badges, meta) = tag_words(th, &t);
+                chrome::Row {
+                    label: clean(&o.label),
+                    note: clean_lines(&text),
+                    mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
+                    badges,
+                    meta,
+                }
             })
             .collect();
         let (mut lines, options) = chrome::question(th, &clean_lines(&q.text), (s + 1, n), &rows, self.cur[s], w, 0);

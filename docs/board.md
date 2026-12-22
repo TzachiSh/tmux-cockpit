@@ -761,6 +761,12 @@ multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing
 when it opens. The picks stay in the popup only and fill the check step, which lists every
 question by its digit with its picks, or `— not answered`.
 
+An option's tags ([ask.md, "Tags"](ask.md#tags)) are not shown as text. `★ recommended` and
+`easiest` follow its label (`*` in ascii), and a dim line under its description reads
+`why: <reason> · risk: <level> · can't be undone` (or `can be undone`), each part only when
+its tag is there. `risk: high` takes the warning colour. A tag that is not well formed stays in
+the text as written.
+
 | key | does |
 |-----|------|
 | `↑` `↓` `j` `k` | move between the options. An option taller than the popup scrolls a line at a time before the cursor leaves it, and `↑` on the first option scrolls up to the question. On the check step they scroll it |

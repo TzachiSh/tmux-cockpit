@@ -195,9 +195,12 @@ AGENTS.md rule 4 wants one way to draw a question. The panel's lives in `chrome`
 board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's module table,
 "Modules"), so no module is added:
 
-- `chrome::Row { label: String, note: String, mark: String }`, one option as drawn. The mark
-  goes before the label, and a wrapped label pads under it. The panel
-  passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11), or a blank.
+- `chrome::Row { label: String, note: String, mark: String, badges: Vec<String>, meta:
+  Vec<Span<'static>> }`, one option as drawn. The mark goes before the label, and a wrapped
+  label pads under it. The badges follow the label, or go under it when they do not fit. The
+  meta parts make a line under the note that wraps like it. A dot joins the badges, and the
+  parts too. The panel passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11),
+  or a blank, and no badges or parts.
 - `chrome::question(th: &Theme, text: &str, place: (usize, usize), rows: &[Row], sel: usize,
   w: usize, inset: usize) -> (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines
   ("question k of N" when N is more than 1, the text, a blank line) and each option's lines,
@@ -208,8 +211,9 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
 The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the columns its
 tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
 `golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
-pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. Where
-the text tags go comes with #1506's second PR, after #1505.
+pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
+passes the description's text without its tags as `note`, `★ recommended` and `easiest` as
+`badges`, and `why`, `risk` and the undo as `meta`, all worded in `ask::popup`'s `tag_words`.
 
 ## Defaults
 
