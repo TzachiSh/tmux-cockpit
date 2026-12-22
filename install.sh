@@ -486,8 +486,9 @@ set*\ @catppuccin_window_current_text\ *)
         row skip reconcile 'no session logs' \
             "read nothing: the scrub is on and no tmux server answered; $rfix"
     else
-        rout=$(bound "$RECONCILE_BOUND" env XDG_STATE_HOME="$rst" "$COCKPIT_TUI_BIN" \
-            subs reconcile 2>&1); rrc=$?
+        # A subshell exports it: env would read a board path that holds = as a setting (#1808).
+        rout=$(export XDG_STATE_HOME="$rst"
+               bound "$RECONCILE_BOUND" "$COCKPIT_TUI_BIN" subs reconcile 2>&1); rrc=$?
         IFS=$'\t' read -r rlv rfound rdir <<< "$rout"
         rone=${rout%%$'\n'*}
         case $rrc:$rlv in
