@@ -1,6 +1,7 @@
 //! The board: a list of agents grouped by tmux session (the default), or one
 //! live-preview tile per agent behind `v`. `render` is pure over `&[Pane]` (no
 //! tmux, no clock); `run` is the only impure entry.
+use crate::ask::popup::{Popup, Step};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::{Allowance, Fleet, Pane, ReadFail, State, Window, fmt_dur, hash_rows, list_fleet, log};
@@ -402,7 +403,7 @@ pub fn hints_on(g: &Glyphs, list: bool, focus: Focus, p: &Pane) -> Vec<(String, 
 }
 
 /// The key table speaks unicode; the ascii tier names the keys instead.
-fn names(g: &Glyphs, s: &str) -> String {
+pub(crate) fn names(g: &Glyphs, s: &str) -> String {
     if !g.ascii {
         return s.to_string();
     }
@@ -1761,22 +1762,48 @@ pub fn find_key(k: KeyEvent) -> Option<FindKey> {
 /// What is open over the board, one at a time: it is drawn after the board and takes keys
 /// before it.
 enum Overlay {
-    /// The info screen (#252).
-    Info(crate::info::Screen),
+    /// The info screen (#252), boxed: it is several times the ask popup's size.
+    Info(Box<crate::info::Screen>),
+    /// The ask popup (#1506) on the open ask of the agent `pane`.
+    Ask { pane: String, popup: Popup },
 }
 
 impl Overlay {
     fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
         match self {
             Overlay::Info(s) => crate::info::render(f, area, th, s),
+            Overlay::Ask { popup, .. } => popup.render(f, area, th),
         }
     }
 
-    /// The key's outcome: [`crate::info::Out::Close`] closes the overlay.
-    fn key(&mut self, th: &Theme, code: KeyCode, area: Rect) -> crate::info::Out {
+    /// The key's outcome: [`Step::Close`] closes the overlay, [`Step::Jump`] jumps to its pane.
+    fn key(&mut self, th: &Theme, code: KeyCode, area: Rect) -> Step {
         match self {
-            Overlay::Info(s) => crate::info::key(s, th, code, area),
+            Overlay::Info(s) => match crate::info::key(s, th, code, area) {
+                crate::info::Out::Stay => Step::Stay,
+                crate::info::Out::Close => Step::Close,
+            },
+            Overlay::Ask { popup, .. } => popup.key(th, code, area),
         }
+    }
+}
+
+/// What `a` does on the agent `p` (#1506): on a ▲ whose snapshot holds its open ask, the popup
+/// on that ask; on another ▲ (a tool's permission prompt, a subagent's ask, an unread
+/// transcript), the jump; on an agent not waiting, the note.
+#[derive(Debug, PartialEq)]
+pub enum AskGo<'a> {
+    Popup(&'a crate::ask::model::Ask),
+    Jump,
+    NotWaiting,
+}
+
+/// [`AskGo`] for the agent `p`.
+pub fn ask_go(p: &Pane) -> AskGo<'_> {
+    match &p.ask {
+        _ if !needs(p) => AskGo::NotWaiting,
+        Some(a) => AskGo::Popup(a),
+        None => AskGo::Jump,
     }
 }
 
@@ -4501,6 +4528,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         dirty = true;
                     }
                 }
+                // #1506: the popup closes when its pane's ask goes or another takes its place
+                if ok
+                    && let Some(Overlay::Ask { pane, popup }) = &overlay
+                    && let Some(why) = popup.gone(panes.iter().find(|p| &p.id == pane).and_then(|p| p.ask.as_ref()))
+                {
+                    note = Some(Note::timed(why.to_string(), NOTE_TTL, Instant::now()));
+                    overlay = None;
+                    dirty = true;
+                }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
                 seen.extend(s.pvs);
                 // never fetched draws as an empty body, not as a failed capture
@@ -4703,7 +4739,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // the overlay's own help takes its esc first
                 EscStep::Overlay => {
                     if let Some(o) = &mut overlay
-                        && let crate::info::Out::Close = o.key(&th, k.code, here)
+                        && o.key(&th, k.code, here) == Step::Close
                     {
                         overlay = None;
                     }
@@ -4714,8 +4750,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
             continue;
         }
         if let Some(o) = &mut overlay {
-            if let crate::info::Out::Close = o.key(&th, k.code, here) {
-                overlay = None;
+            match o.key(&th, k.code, here) {
+                Step::Stay => {}
+                Step::Close => overlay = None,
+                Step::Jump => {
+                    if let Overlay::Ask { pane, .. } = o {
+                        action_line = Some(format!("jump {pane}"));
+                    }
+                    break;
+                }
             }
             continue;
         }
@@ -4825,20 +4868,27 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     action_line = Some(line);
                     break;
                 }
-                overlay = Some(Overlay::Info(crate::info::Screen::open(&id)));
+                overlay = Some(Overlay::Info(Box::new(crate::info::Screen::open(&id))));
             }
-            // `a` on a blocked agent jumps; there is no inline reply yet
-            (Act::Ask, Some(p)) if needs(p) => {
-                action_line = Some(format!("jump {id}"));
-                break;
-            }
-            (Act::Ask, Some(p)) => {
-                let msg = format!(
-                    "{} is not waiting on you {} {} jumps there, /btw asks it while it works",
-                    p.wher, th.g.dot, th.g.enter
-                );
-                note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
-            }
+            (Act::Ask, Some(p)) => match ask_go(p) {
+                AskGo::Popup(a) => {
+                    overlay = Some(Overlay::Ask {
+                        pane: id,
+                        popup: Popup::open(a.clone()),
+                    })
+                }
+                AskGo::Jump => {
+                    action_line = Some(format!("jump {id}"));
+                    break;
+                }
+                AskGo::NotWaiting => {
+                    let msg = format!(
+                        "{} is not waiting on you {} {} jumps there, /btw asks it while it works",
+                        p.wher, th.g.dot, th.g.enter
+                    );
+                    note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
+                }
+            },
             _ if list => nav.act(a, &panes, room),
             _ => {
                 let was = top;
