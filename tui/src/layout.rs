@@ -142,7 +142,7 @@ impl World for Os {
     }
 
     fn write(&self, args: &[&str]) -> Result<String, String> {
-        crate::data::tmux_write_said(args)
+        crate::data::tmux_write_said(args).map_err(String::from)
     }
 
     fn readonly(&self) -> bool {
