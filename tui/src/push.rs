@@ -279,17 +279,19 @@ impl Drop for Push {
 // byte to each, and is the one writer. A FIFO and not a tmux channel: an agent-view worker's
 // hook may not touch tmux (#174), and its poke comes next.
 // O_NONBLOCK, so a poke never waits: ENXIO (no reader), ENOENT (gone since the folder was read)
-// and EAGAIN (a full pipe, whose reader has wakes waiting) are no-ops.
+// and EAGAIN (a full pipe, whose reader has wakes waiting) write nothing, and EAGAIN's reader
+// counts as woken.
 
-/// One byte to each FIFO in `dir`. A missing folder is a no-op. Err holds one line per FIFO that
-/// failed for any reason but the three no-ops.
-pub fn poke(dir: &Path) -> Result<(), String> {
+/// One byte to each FIFO in `dir`, and how many FIFOs have a reader woken: one that took the
+/// byte or whose pipe is full (#2711). A missing folder wakes none. Err holds one line per FIFO
+/// that failed for any reason but ENXIO, ENOENT and EAGAIN.
+pub fn poke(dir: &Path) -> Result<usize, String> {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
     };
-    let mut errs = Vec::new();
+    let (mut woken, mut errs) = (0, Vec::new());
     for entry in entries {
         let entry = match entry {
             Ok(e) => e,
@@ -304,23 +306,26 @@ pub fn poke(dir: &Path) -> Result<(), String> {
             _ => continue,
         }
         let p = entry.path();
-        if let Err(e) = poke_one(&p) {
-            errs.push(format!("cannot wake {}: {e}", p.display()));
+        match poke_one(&p) {
+            Ok(w) => woken += usize::from(w),
+            Err(e) => errs.push(format!("cannot wake {}: {e}", p.display())),
         }
     }
-    if errs.is_empty() { Ok(()) } else { Err(errs.join("\n")) }
+    if errs.is_empty() { Ok(woken) } else { Err(errs.join("\n")) }
 }
 
-/// One byte to the FIFO at `p`, never waiting.
-fn poke_one(p: &Path) -> io::Result<()> {
+/// One byte to the FIFO at `p`, never waiting, and whether a reader is there to wake.
+fn poke_one(p: &Path) -> io::Result<bool> {
     let r = OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(p)
         .and_then(|mut f| f.write_all(b"x"));
     match r {
-        Err(e) if matches!(e.raw_os_error(), Some(libc::ENXIO | libc::ENOENT | libc::EAGAIN)) => Ok(()),
-        r => r,
+        Ok(()) => Ok(true),
+        Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => Ok(true),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENXIO | libc::ENOENT)) => Ok(false),
+        Err(e) => Err(e),
     }
 }
 
@@ -373,7 +378,7 @@ pub fn poke_main(args: &[String]) -> i32 {
     let home = std::env::var("HOME").ok();
     let r = crate::msg::state_root(state.as_deref(), home.as_deref()).and_then(|root| poke(&root.join("wake")));
     match r {
-        Ok(()) => 0,
+        Ok(_) => 0,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui poke: {e}"));
             // tmux's hooks drop its output, so in tmux the first fault goes to the client as well.
@@ -419,7 +424,7 @@ mod tests {
         let f = d.join("1.0");
         make_fifo(&f);
         let mut r = reader(&f);
-        assert_eq!(poke(&d), Ok(()));
+        assert_eq!(poke(&d), Ok(1));
         let mut b = [0u8; 8];
         assert_eq!(r.read(&mut b).unwrap(), 1);
         fs::remove_dir_all(&d).unwrap();
@@ -429,20 +434,20 @@ mod tests {
     fn no_reader_is_a_no_op() {
         let d = tmp("noreader");
         make_fifo(&d.join("1.0"));
-        assert_eq!(poke(&d), Ok(()));
+        assert_eq!(poke(&d), Ok(0));
         fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
     fn a_missing_folder_is_a_no_op_and_makes_none() {
         let d = tmp("missing").join("wake");
-        assert_eq!(poke(&d), Ok(()));
+        assert_eq!(poke(&d), Ok(0));
         assert!(!d.exists());
         fs::remove_dir_all(d.parent().unwrap()).unwrap();
     }
 
     #[test]
-    fn a_full_pipe_is_a_no_op() {
+    fn a_full_pipe_writes_nothing_and_counts_its_reader_as_woken() {
         let d = tmp("full");
         let f = d.join("1.0");
         make_fifo(&f);
@@ -456,7 +461,7 @@ mod tests {
                 Err(e) => panic!("filling the pipe: {e}"),
             }
         }
-        assert_eq!(poke(&d), Ok(()));
+        assert_eq!(poke(&d), Ok(1));
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -465,7 +470,7 @@ mod tests {
         let d = tmp("regular");
         let f = d.join("1.0");
         fs::write(&f, "").unwrap();
-        assert_eq!(poke(&d), Ok(()));
+        assert_eq!(poke(&d), Ok(0));
         assert_eq!(fs::read(&f).unwrap(), b"");
         fs::remove_dir_all(&d).unwrap();
     }
