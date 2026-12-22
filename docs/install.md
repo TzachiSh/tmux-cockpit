@@ -458,16 +458,17 @@ server `skip`. The board's header shows the same text while it is set.
 
 The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hooks' subagent
 logs (#407, #1946): `ok` with the sessions it read, `warn` when a session's newest `Stop`
-bailed, or `skip` with no session logs and the folder it read. It reads `subs/` only as a
+bailed, or `skip` with no session logs and the folder it read. It reads the hooks' subs folder,
+`$XDG_STATE_HOME/tmux-cockpit/subs` (`~/.local/state` if not absolute), only as a
 private folder (`store::present_dir`). One that is a link, another user's or open to others
 warns with the store's line, which says what to do, and nothing in it is read. A log or
 `.live` file it cannot read warns too, with `cannot read <file>: <error>`, and so does one it
 cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it does not open, in
 the words the board's footer uses (#2038). The read has 10 s, `RECONCILE_BOUND`, about four
-times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk. No answer in time
-warns with `no answer from the hooks' subs folder in 10 s` and the fix `the drive under it may be
-slow or stuck: run install.sh --check again once it answers`, and the check goes on to its later
-rows (#2705).
+times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk with the inodes
+cached. No answer in time warns with `no answer from the hooks' subs folder in 10 s` and the fix
+`the drive under it may be slow or stuck: run install.sh --check again once it answers`, and the
+check goes on to its later rows (#2705).
 The bound ends the read with `timeout`'s SIGTERM, which ends a read in a killable wait, as an NFS
 read. A read that does not end on that signal holds the check, as `timeout` waits for its child:
 a local disk's read of a directory or inode block stuck in the block layer, a FUSE read the daemon

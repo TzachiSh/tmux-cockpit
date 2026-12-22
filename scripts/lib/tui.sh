@@ -39,8 +39,9 @@ TUI_LOCK_BOUND=4
 # The seconds install.sh --check's reconcile row gives cockpit-tui subs reconcile, which reads the
 # tail of every log in the hooks' subs folder (#2705). Measured on a release board: medians of
 # 16 ms for 200 logs, 154 ms for 2000 and 739 ms for 10000 in RAM, 749 ms on disk warm, and
-# 2.5 s on disk cold (max 2.6 s). 10 s is about four times that worst healthy run: a person typed
-# the check and can press ^C, so a false alarm costs more than the wait.
+# 2.5 s on disk cold with the inodes cached (max 2.6 s). 10 s is about four times that worst
+# healthy run: a person typed the check and can press ^C, so a false alarm costs more than the
+# wait.
 # shellcheck disable=SC2034  # read by install.sh
 RECONCILE_BOUND=10
 
@@ -198,8 +199,8 @@ tui_silent() {
 }
 # folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
 # which bound ends with 124. REPLY is the line and FOLDER_FIX the cause: the board answered
-# --version first, so the drive is the cause, not the board (#2705). Each caller adds its own
-# next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY the load's
+# --version first, so the drive is the likely cause, not the board (#2705). Each caller adds its
+# own next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY the load's
 # saves-folder hint and its account folder hint (cockpit.tmux), accounts_unread's no-answer words
 # (lib/claudedir.sh) and tm's restore offer, which name no cause.
 folder_silent() {
