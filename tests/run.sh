@@ -40958,11 +40958,17 @@ printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$DCS" > "$DCSHIM/tmux
 chmod +x "$DCSHIM/tmux"
 dc() { env -u TMUX -u TMUX_PANE PATH="$DCSHIM:$PATH" XDG_STATE_HOME="$DCD/state" "$@"; }
 dc_log() { "$TMUX_REAL" -L "$DCS" show-messages 2>/dev/null; }
+# Each reads what it was handed from a here-string, not a pipe: a writer upstream of a head or
+# grep -q that exits early gets EPIPE, and its "write error: Broken pipe" is a stray line.
 dc_new() {                    # <n0> -> the log lines after the first <n0>, newest first
-    local l n; l=$(dc_log); n=$(printf '%s\n' "$l" | grep -c '')
-    printf '%s\n' "$l" | head -n "$((n - $1))"
+    local l n; l=$(dc_log); n=$(grep -c '' <<< "$l")
+    head -n "$((n - $1))" <<< "$l"
 }
-dc_said() { dc_new "$1" | grep -F -- " message: cockpit: " | grep -qF -- "$2" && echo 1; }
+dc_said() {                   # <n0> <text> -> 1 once a new cockpit line holds <text>
+    local l
+    l=$(dc_new "$1"); l=$(grep -F -- " message: cockpit: " <<< "$l")
+    grep -qF -- "$2" <<< "$l" && echo 1
+}
 # dc_row <text> <command...>: C1 takes a key, the command runs, and once a cockpit line holding
 # <text> is logged for any client, the new lines are read once and each client's count comes
 # from that read. The command's stderr is kept in err. On red the got carries the new lines and
