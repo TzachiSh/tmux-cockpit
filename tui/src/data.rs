@@ -288,9 +288,9 @@ fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     Ok(rows)
 }
 
-/// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
-/// line's newline. None for a cut read.
-fn read_whole(answer: &str) -> Option<String> {
+/// A pane read's answer, from [`split_reads`] or a lone `display-message` (`layout::pane_read`),
+/// without its [`READ_END`] ([`unended`]), and the line's newline. None for a cut read.
+pub(crate) fn read_whole(answer: &str) -> Option<String> {
     unended(answer.strip_suffix('\n').unwrap_or(answer)).map(|body| format!("{body}\n"))
 }
 

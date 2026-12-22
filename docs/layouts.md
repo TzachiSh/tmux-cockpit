@@ -961,12 +961,14 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   stopped it, and the reason is the plan's: `folder gone: <dir>` or `folder can't be entered:
   <dir>`. Otherwise it ended: `claude <id8> ended before it started: its pane closed`, or `ssh
   ended before it started: its pane closed`. tmux answers `display-message -t` for a pane that
-  is not there with an empty line and exit 0, so the read asks for the pane's own `#{pane_id}`
-  with its session or its command. A first pane is alone in its window while it is waited for,
-  so its window (and a new session) closes with it: the window is made again from its next pane,
-  and the failure stays on that one pane. A later pane that ends leaves the split chain, which
+  is not there with its fields empty and exit 0, so the read asks for the pane's own `#{pane_id}`
+  with its session or its command, then the server's pid as its end. A first pane is alone in its
+  window while it is waited for, so its window (and a new session) closes with it: the window is
+  made again from its next pane, and the failure stays on that one pane. A later pane that ends leaves the split chain, which
   goes on from the last pane that is there. A read tmux refuses is a note, `claude <id8> in %N:
-  its start could not be read: …`.
+  its start could not be read: …`. A read with no end was cut by tmux's format time limit and is
+  made again, up to three reads in all (#2701); a third cut is that note, ending `tmux cut the
+  read of pane %N three times`, and the pane is kept.
 - **The report is kept** in the saves folder as `last-restore.txt` (0600), after a first line
   `restore of <save>`, for `tm` and the picker (tasks 4-5). A restore refused before any step
   keeps none. One that cannot keep it says so on its last line, `the report was not kept: <path>:
