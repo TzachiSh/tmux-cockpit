@@ -326,8 +326,7 @@ accounts() {
 # would hold tm before its prompt. No answer in time says so on stderr, offers nothing and leaves
 # DECIDED unset, so the server go starts stays undecided and its load asks again (#2688). The 4
 # in the line is TUI_LOCK_BOUND. tm -r and its picker stay unbounded: a person typed them and can
-# press ^C, and a restore of a big save can run past the bound. With no timeout on PATH (125)
-# load_tui has refused first, so that path is not reached, and it says tui_refusal's line.
+# press ^C, and a restore of a big save can run past the bound.
 DECIDED=''
 offer() {
   local pin yn rc
@@ -336,7 +335,6 @@ offer() {
   case $rc in
     0) ;;
     124) printf 'cockpit: no answer from the saves folder in %s s, so no restore is offered. Once it answers: tm -r\n' "$TUI_LOCK_BOUND" >&2; return 0 ;;
-    125) tui_refusal 4; printf 'cockpit: %s\n' "$REPLY" >&2; return 0 ;;
     *) return 0 ;;
   esac
   [ -n "$pin" ] || return 0
