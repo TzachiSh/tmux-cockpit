@@ -187,12 +187,12 @@ def one_value: [inputs] | if length == 1 then .[0] else "not one JSON value\n" |
 # as the load's account hint sets it (#2062), jq runs under bound for that many seconds, and a
 # read with no answer by then is timeout's 124.
 ch_jq() {
-    local run=(jq -n)
-    [ -z "${ch_bound:-}" ] || run=(bound "$ch_bound" jq -n)
+    local jqcmd=(jq -n)
+    [ -z "${ch_bound:-}" ] || jqcmd=(bound "$ch_bound" jq -n)
     if [ ! -e "$ch_set" ] && [ ! -L "$ch_set" ] && [ -x "$claude_cfg" ]; then
-        "${run[@]}" "$@" 2>/dev/null <<< null
+        "${jqcmd[@]}" "$@" 2>/dev/null <<< null
     else
-        "${run[@]}" "$@" "$ch_set" 2>/dev/null
+        "${jqcmd[@]}" "$@" "$ch_set" 2>/dev/null
     fi
 }
 # claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read
