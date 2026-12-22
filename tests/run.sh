@@ -39647,6 +39647,72 @@ fi
 cqt kill-server
 fi
 
+echo "== cockpit-tui poll (#2700): a pane listing tmux's clock cuts ends the tick, not the poller =="
+# A one-pane server, so a cut row leaves no other row to read (#2700). Its tmux is a shim that
+# logs, for each list-panes of the tick's format, the clock calls (#736) that listing made, and
+# arms the clock at J before it while the file j is there, for the first listing alone while
+# the file once is there too. J walks every clock call of one listing. Each run is poll --once,
+# with the timed layout save off.
+if need_tmux "poll cut listing"; then :; else
+PC="cockpit-pcut-$$"; SOCKS="$SOCKS $PC"; PCD=$(mktmpd); mkdir -p "$PCD/bin" "$PCD/w" "$PCD/h"
+pct() { "$TMUX_REAL" -L "$PC" "$@" 2>/dev/null; }
+cut_server "$PCD" "$PC" -d -s t -x 80 -y 24 -c "$PCD/w" 'exec sleep 300'; pcr=$?
+if [ "$pcr" = 2 ]; then skip_ "poll cut listing ($CUT_WHY)"
+elif [ "$pcr" != 0 ]; then
+    bad "the poll block's cut server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+cat > "$PCD/bin/tmux" <<PCSHIM
+#!/bin/sh
+case " \$* " in
+    *" list-panes "*"@cockpit_poll_pid"*)
+        : > "$PCD/log"
+        [ ! -e "$PCD/j" ] || "$PCD/cutarm" "\$(cat "$PCD/j")"
+        [ ! -e "$PCD/once" ] || rm -f "$PCD/j" "$PCD/once"
+        "$TMUX_REAL" -L "$PC" "\$@"; rc=\$?
+        "$PCD/cutarm" 0; wc -l < "$PCD/log" | tr -d ' ' >> "$PCD/lp"
+        exit \$rc ;;
+esac
+exec "$TMUX_REAL" -L "$PC" "\$@"
+PCSHIM
+chmod +x "$PCD/bin/tmux"
+pct set -g @cockpit_layout_interval off
+pc_once() {                   # [J] [once]: one tick, "<listings>|<@cockpit_poll_err>|<lines said>"
+    rm -f "$PCD/j" "$PCD/once" "$PCD/lp"; pct set -gu @cockpit_poll_err
+    [ -z "${1:-}" ] || printf '%s\n' "$1" > "$PCD/j"
+    [ -z "${2:-}" ] || : > "$PCD/once"
+    env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PC,0,0" \
+        HOME="$PCD/h" XDG_STATE_HOME="$PCD/state" PATH="$PCD/bin:$PATH" \
+        timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>"$PCD/err"
+    rm -f "$PCD/j" "$PCD/once"
+    printf '%s|%s|%s' "$(cat "$PCD/lp" 2>/dev/null | grep -c .)" "$(pct show -gqv @cockpit_poll_err)" \
+        "$(grep -c 'cannot list the panes' "$PCD/err")"
+}
+is "#2700: an uncut one-pane listing is read once, and nothing is said" "1||0" "$(pc_once)"
+pc_once 1000000 >/dev/null; PCN=$(head -n 1 "$PCD/lp")
+pcb=0 pc1="" pcre=""
+for pcj in $(seq 1 "${PCN:-0}"); do
+    for pcm in once every; do
+        if [ "$pcm" = once ]; then pcg=$(pc_once "$pcj" 1); else pcg=$(pc_once "$pcj"); fi
+        case $pcg in
+            *"|tmux gave the poller no panes|"*)
+                pcb=$((pcb + 1)); [ -n "$pc1" ] || pc1="J=$pcj $pcm [$pcg]" ;;
+        esac
+        [ "${pcg%%|*}" -lt 2 ] || pcre="$pcre J=$pcj"
+    done
+done
+is "#2700: a one-pane listing the clock cuts at any J, once or at each read, never ends the poller" \
+    "bad=0" "bad=$pcb${pc1:+, first $pc1 of $PCN calls}"
+case $pcre in
+    " J="*) ok "#2700: the clock cuts the one-pane listing at some J, and it is read again" ;;
+    *) bad "#2700: the clock cuts the one-pane listing at some J, and it is read again" \
+           "read again at one J or more" "read again at none of ${PCN:-0} calls" ;;
+esac
+unset -f pc_once; unset pcb pc1 pcre pcj pcm pcg PCN pcr
+fi
+pct kill-server
+unset -f pct
+fi
+
 echo "== tmux-open-path (#366, #1872): plain_name drops each control, bidi and separator character, keeps the rest =="
 # One table, one row per character: removing any one from the helper fails its row.
 PNO=$(mktmpf)
