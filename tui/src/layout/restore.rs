@@ -2935,7 +2935,8 @@ mod tests {
     /// #1796: the folder `r` and the report of a restore of the pane `pane` makes of `r`, alone in
     /// window `s:0`, which closes before it runs (tmux answers `%1` with no pane), while its folder
     /// `b` is removed as tmux makes it: after the plan's check, as a folder can go at any time.
-    fn closed_as_b_goes(name: &str, pane: impl FnOnce(&str) -> Value) -> (String, String) {
+    /// With `home`, the folder removed is `r` itself, HOME and the saves' folder too (#2689).
+    fn closed_as_b_goes(name: &str, home: bool, pane: impl FnOnce(&str) -> Value) -> (String, String) {
         let (t, w, r) = rig(name, &[ID]);
         put(&w, one_window(vec![pane(&r)]));
         let (at, inside) = std::sync::mpsc::channel();
@@ -2950,7 +2951,7 @@ mod tests {
             restore(&w, "latest").map(|(report, _)| report)
         });
         inside.recv_timeout(Duration::from_secs(10)).expect("the restore made no step");
-        std::fs::remove_dir(format!("{r}/b")).unwrap();
+        std::fs::remove_dir_all(if home { r.clone() } else { format!("{r}/b") }).unwrap();
         let_go.send(()).unwrap();
         let report = run.join().unwrap().unwrap();
         (r, report)
@@ -2960,7 +2961,7 @@ mod tests {
     /// fail for the folder, as their own `cd` stopped them, in the plan's words.
     #[test]
     fn a_pane_that_closes_first_once_its_folder_is_gone_fails_for_the_folder() {
-        let (r, report) = closed_as_b_goes("goneclaude", |r| {
+        let (r, report) = closed_as_b_goes("goneclaude", false, |r| {
             let b = format!("{r}/b");
             pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&format!("{r}/acct")), Some(&b)))
         });
@@ -2972,8 +2973,22 @@ mod tests {
             )
         };
         assert_eq!(report, failed(&r, &format!("claude 0b5e7c1a ({r}/acct)")));
-        let (r, report) = closed_as_b_goes("gonessh", |r| pane_json(0, Some(&format!("{r}/b")), "", ssh_run()));
+        let (r, report) = closed_as_b_goes("gonessh", false, |r| pane_json(0, Some(&format!("{r}/b")), "", ssh_run()));
         assert_eq!(report, failed(&r, "ssh -p 2222 u@h"));
+    }
+
+    /// #2689: an ssh pane with no folder saved, started in your home folder, that closes before
+    /// it runs once that folder is gone fails for it, and its line says it was your home folder.
+    /// The report is not kept, as the saves' folder went with it.
+    #[test]
+    fn a_home_pane_that_closes_first_once_your_home_folder_is_gone_fails_for_it() {
+        let (r, report) = closed_as_b_goes("gonehome", true, |_| pane_json(0, None, "", ssh_run()));
+        let want = [
+            format!("s:0.0  failed: folder gone: {r}, your home folder: none was saved (ssh -p 2222 u@h)"),
+            "s:0    failed: no pane restored".into(),
+            "restored 0 of 1 panes, 0 already there or running, 1 failed".into(),
+        ];
+        assert_eq!(report.lines().take(3).collect::<Vec<_>>(), want, "{report}");
     }
 
     /// #1796: an ssh pane is waited for as a Claude pane is. A first one that closes before tmux
