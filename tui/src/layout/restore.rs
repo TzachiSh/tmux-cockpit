@@ -28,11 +28,14 @@ pub(super) struct WindowPlan {
 #[derive(Debug, PartialEq)]
 pub(super) struct PanePlan {
     pub saved_index: u32,
-    /// The folder the pane was in; where it starts is its fate's `folder`.
+    /// The folder the pane was in, `None` when the save has none; where it starts is its fate's
+    /// `folder`.
     pub cwd: Option<String>,
     pub role: String,
     pub run: Run,
     pub fate: PaneFate,
+    /// True once [`pane_fate`] chose your home folder for it, no folder being saved (#2689).
+    pub home: bool,
 }
 
 /// What the pane ran, as the save keeps it: `None` where the save has `null`.
@@ -206,9 +209,12 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 /// it, and a shell, one standing in for a conversation that runs already included, and ssh
 /// start where the pane was. A conversation to resume whose save has no start folder takes the
 /// one its transcript names ([`crate::data::transcript::first_cwd`]), under its account (#2406),
-/// and `p` is marked so. No other fallback: a folder tmux could not enter ([`folder_fault`],
-/// #1796), or an account, a transcript, a flag to pass again ([`check_flags`]) or an ssh command
-/// that is not there, fails the pane.
+/// and `p` is marked so. A shell or ssh pane with no folder saved, a stand-in included, starts
+/// in your home folder, `HOME` as [`crate::data::accounts::home_from`] takes it, and `p` is
+/// marked so (#2689): a made pane's folder is always named, so tmux never picks one. No other
+/// fallback: a folder tmux could not enter ([`folder_fault`], #1796), or an account, a
+/// transcript, a flag to pass again ([`check_flags`]) or an ssh command that is not there, fails
+/// the pane.
 fn pane_fate(
     w: &dyn super::World,
     p: &mut PanePlan,
@@ -258,10 +264,16 @@ fn pane_fate(
         },
         _ => match &p.cwd {
             Some(cwd) => cwd.clone(),
-            None => return fail("no folder saved".into()),
+            None => match crate::data::accounts::home_from(home) {
+                Ok(h) => {
+                    p.home = true;
+                    h
+                }
+                Err(_) => return fail("no folder was saved, and HOME is not set to a full path".into()),
+            },
         },
     };
-    if let Some(why) = folder_reason(&folder) {
+    if let Some(why) = folder_reason(&folder, p.home) {
         return fail(why);
     }
     match (&running, &p.run) {
@@ -298,11 +310,18 @@ fn pane_fate(
 }
 
 /// Why a pane fails in `folder`, one tmux could not enter ([`folder_fault`], #1796), or `None`
-/// when it could: the plan's reason, and that of a pane that closed before it ran.
-fn folder_reason(folder: &str) -> Option<String> {
-    Some(match folder_fault(folder)? {
+/// when it could: the plan's reason, and that of a pane that closed before it ran. When `home`,
+/// `folder` is your home folder, taken as none was saved for the pane (#2689), and the reason
+/// says so: only this failure is one of that folder.
+fn folder_reason(folder: &str, home: bool) -> Option<String> {
+    let why = match folder_fault(folder)? {
         FolderFault::Gone => format!("folder gone: {folder}"),
         FolderFault::NoEntry => format!("folder can't be entered: {folder}"),
+    };
+    Some(if home {
+        format!("{why}, your home folder: none was saved")
+    } else {
+        why
     })
 }
 
@@ -805,7 +824,7 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
             Ok(Some(false)) => {}
             Ok(None) => {
                 let ended = || format!("{what} ended before it started: its pane closed");
-                win.panes[k].fate = PaneFate::Fail(folder_reason(&folder).unwrap_or_else(ended));
+                win.panes[k].fate = PaneFate::Fail(folder_reason(&folder, win.panes[k].home).unwrap_or_else(ended));
                 return false;
             }
             Err(said) => {
@@ -1036,7 +1055,7 @@ pub(super) fn plan_lines(p: &Plan) -> String {
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
-    let (mut restore, mut there, mut fail, mut total) = (0, 0, 0, 0);
+    let (mut restore, mut there, mut fail, mut total, mut homes) = (0, 0, 0, 0, 0);
     for w in &p.windows {
         let mut made = 0;
         for pane in &w.panes {
@@ -1046,27 +1065,29 @@ fn lines(p: &Plan, done: bool) -> String {
                 Run::Claude { dir_read: true, .. } => ", folder from its transcript",
                 _ => "",
             };
+            // #2689: a pane that starts in your home folder, none being saved for it
+            let home = if pane.home { ", in your home folder: none was saved" } else { "" };
             let line = match &pane.fate {
                 PaneFate::Restore { role_held_by, folder } => {
-                    (restore, made) = (restore + 1, made + 1);
+                    (restore, made, homes) = (restore + 1, made + 1, homes + usize::from(pane.home));
                     let held = role_held_by
                         .as_ref()
                         .map_or(String::new(), |by| format!(", role {} held by {by}, left off", quoted(&pane.role)));
                     let without = without(&pane.run);
                     let folder = flag_word(folder);
                     format!(
-                        "{}: {} in {folder}{read}{without}{held}",
+                        "{}: {} in {folder}{home}{read}{without}{held}",
                         word("restore", "restored"),
                         what(&pane.run)
                     )
                 }
                 PaneFate::Running { at, folder } => {
-                    (there, made) = (there + 1, made + 1);
+                    (there, made, homes) = (there + 1, made + 1, homes + usize::from(pane.home));
                     let id = match &pane.run {
                         Run::Claude { id: Some(id), .. } => short(id),
                         _ => "",
                     };
-                    format!("already running in {at}: claude {id}, a shell in {}", flag_word(folder))
+                    format!("already running in {at}: claude {id}, a shell in {}{home}", flag_word(folder))
                 }
                 PaneFate::Fail(why) => {
                     fail += 1;
@@ -1104,7 +1125,12 @@ fn lines(p: &Plan, done: bool) -> String {
         }
     }
     let (r, f) = (word("restore", "restored"), word("fail", "failed"));
-    format!("{out}{notes}{r} {restore} of {total} panes, {there} already there or running, {fail} {f}\n")
+    // #2689: tm's attach line shows this line alone, so it names the panes in your home folder
+    let homes = match homes {
+        0 => String::new(),
+        n => format!(", {n} in your home folder"),
+    };
+    format!("{out}{notes}{r} {restore} of {total} panes, {there} already there or running, {fail} {f}{homes}\n")
 }
 
 #[derive(Debug, PartialEq)]
@@ -1323,6 +1349,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
         role: text(&p["role"])?,
         run,
         fate: PaneFate::There { missing: None },
+        home: false,
     })
 }
 
@@ -1690,9 +1717,6 @@ mod tests {
         let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
         let home_acct = format!("{r}/.claude");
         let rows: Vec<(Value, String)> = vec![
-            (pane_json(0, None, "", Value::Null), "no folder saved (shell)".into()),
-            // #2689: an empty folder is none saved, not a folder that is gone
-            (pane_json(0, Some(""), "", Value::Null), "no folder saved (shell)".into()),
             (
                 pane_json(0, Some(&format!("{r}/gone")), "", Value::Null),
                 format!("folder gone: {r}/gone (shell)"),
@@ -2914,7 +2938,8 @@ mod tests {
     /// #1796: the folder `r` and the report of a restore of the pane `pane` makes of `r`, alone in
     /// window `s:0`, which closes before it runs (tmux answers `%1` with no pane), while its folder
     /// `b` is removed as tmux makes it: after the plan's check, as a folder can go at any time.
-    fn closed_as_b_goes(name: &str, pane: impl FnOnce(&str) -> Value) -> (String, String) {
+    /// With `home_goes`, the folder removed is `r` itself, HOME and the saves' folder too (#2689).
+    fn closed_as_b_goes(name: &str, home_goes: bool, pane: impl FnOnce(&str) -> Value) -> (String, String) {
         let (t, w, r) = rig(name, &[ID]);
         put(&w, one_window(vec![pane(&r)]));
         let (at, inside) = std::sync::mpsc::channel();
@@ -2929,7 +2954,7 @@ mod tests {
             restore(&w, "latest").map(|(report, _)| report)
         });
         inside.recv_timeout(Duration::from_secs(10)).expect("the restore made no step");
-        std::fs::remove_dir(format!("{r}/b")).unwrap();
+        std::fs::remove_dir_all(if home_goes { r.clone() } else { format!("{r}/b") }).unwrap();
         let_go.send(()).unwrap();
         let report = run.join().unwrap().unwrap();
         (r, report)
@@ -2939,7 +2964,7 @@ mod tests {
     /// fail for the folder, as their own `cd` stopped them, in the plan's words.
     #[test]
     fn a_pane_that_closes_first_once_its_folder_is_gone_fails_for_the_folder() {
-        let (r, report) = closed_as_b_goes("goneclaude", |r| {
+        let (r, report) = closed_as_b_goes("goneclaude", false, |r| {
             let b = format!("{r}/b");
             pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&format!("{r}/acct")), Some(&b)))
         });
@@ -2951,8 +2976,22 @@ mod tests {
             )
         };
         assert_eq!(report, failed(&r, &format!("claude 0b5e7c1a ({r}/acct)")));
-        let (r, report) = closed_as_b_goes("gonessh", |r| pane_json(0, Some(&format!("{r}/b")), "", ssh_run()));
+        let (r, report) = closed_as_b_goes("gonessh", false, |r| pane_json(0, Some(&format!("{r}/b")), "", ssh_run()));
         assert_eq!(report, failed(&r, "ssh -p 2222 u@h"));
+    }
+
+    /// #2689: an ssh pane with no folder saved, started in your home folder, that closes before
+    /// it runs once that folder is gone fails for it, and its line says it was your home folder.
+    /// The report is not kept, as the saves' folder went with it.
+    #[test]
+    fn a_home_pane_that_closes_first_once_your_home_folder_is_gone_fails_for_it() {
+        let (r, report) = closed_as_b_goes("gonehome", true, |_| pane_json(0, None, "", ssh_run()));
+        let want = [
+            format!("s:0.0  failed: folder gone: {r}, your home folder: none was saved (ssh -p 2222 u@h)"),
+            "s:0    failed: no pane restored".into(),
+            "restored 0 of 1 panes, 0 already there or running, 1 failed".into(),
+        ];
+        assert_eq!(report.lines().take(3).collect::<Vec<_>>(), want, "{report}");
     }
 
     /// #1796: an ssh pane is waited for as a Claude pane is. A first one that closes before tmux
@@ -3406,7 +3445,10 @@ mod tests {
         let a = format!("{r}/a");
         put(
             &w,
-            one_window(vec![pane_json(0, Some(&a), "", Value::Null), pane_json(1, None, "", Value::Null)]),
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&format!("{r}/gone")), "", Value::Null),
+            ]),
         );
         let lines = go(&w, &["plan", "latest"]).unwrap();
         assert!(lines.contains("s:0    layout from the save, 1 of 2 panes\n"), "{lines}");
@@ -3621,17 +3663,124 @@ mod tests {
         }
     }
 
-    /// #1691: a shell standing in has no other folder than the pane's own, not even the start
-    /// folder: with none saved, or one that is gone, the pane fails.
+    /// #1691: a shell standing in never starts in the start folder: with the pane's own folder
+    /// gone, the pane fails.
     #[test]
-    fn a_conversation_that_runs_elsewhere_fails_without_the_panes_own_folder() {
+    fn a_conversation_that_runs_elsewhere_fails_in_a_folder_that_is_gone() {
         let (_t, w, r) = rig("elsewherenone", &[ID]);
         let (b, acct, gone) = (format!("{r}/b"), format!("{r}/acct"), format!("{r}/gone"));
         *w.running.borrow_mut() = vec![(ID.into(), "%7".into())];
-        for (cwd, why) in [(None, "no folder saved".to_string()), (Some(&gone), format!("folder gone: {gone}"))] {
-            let pane = pane_json(0, cwd.map(String::as_str), "", claude_run(Some(ID), Some(&acct), Some(&b)));
-            assert_eq!(first_line(&w, pane), format!("s:0.0  fail: {why} (claude 0b5e7c1a ({acct}))"));
+        let pane = pane_json(0, Some(&gone), "", claude_run(Some(ID), Some(&acct), Some(&b)));
+        assert_eq!(
+            first_line(&w, pane),
+            format!("s:0.0  fail: folder gone: {gone} (claude 0b5e7c1a ({acct}))")
+        );
+    }
+
+    /// #2689: a shell standing in for a conversation that runs elsewhere, with no folder saved,
+    /// starts in your home folder, and its line and the counts say so.
+    #[test]
+    fn a_conversation_that_runs_elsewhere_gets_its_shell_in_your_home_folder() {
+        let (_t, w, r) = rig("elsewherehome", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        *w.running.borrow_mut() = vec![(ID.into(), "%7".into())];
+        put(
+            &w,
+            one_window(vec![pane_json(0, None, "", claude_run(Some(ID), Some(&acct), Some(&b)))]),
+        );
+        let want = format!(
+            "s:0.0  already running in %7: claude 0b5e7c1a, a shell in {r}, in your home folder: none was saved\n\
+             restore 0 of 1 panes, 1 already there or running, 0 fail, 1 in your home folder\n"
+        );
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(want));
+    }
+
+    /// #2689: a shell or ssh pane with no folder saved starts in your home folder, and its line
+    /// says so right after the folder, before a role's note; the counts name how many do, and a
+    /// pane with its folder saved is not one of them.
+    #[test]
+    fn the_counts_say_how_many_panes_start_in_your_home_folder() {
+        let (_t, w, r) = rig("homecounts", &[]);
+        let a = format!("{r}/a");
+        let ssh = json!({ "ssh": { "argv": ["ssh", "h"] } });
+        *w.panes.borrow_mut() = Some(vec![LayoutPane {
+            role: "api".into(),
+            ..live("t", 0, "w0", true)
+        }]);
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, None, "api", Value::Null),
+                pane_json(1, None, "", ssh),
+                pane_json(2, Some(&a), "", Value::Null),
+            ]),
+        );
+        let want = format!(
+            "s:0.0  restore: shell in {r}, in your home folder: none was saved, role \"api\" held by t:0.0, left off\n\
+             s:0.1  restore: ssh h in {r}, in your home folder: none was saved\n\
+             s:0.2  restore: shell in {a}\n\
+             restore 3 of 3 panes, 0 already there or running, 0 fail, 2 in your home folder\n"
+        );
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(want));
+    }
+
+    /// #2689: with no folder saved, a pane starts in your home folder only when HOME is a full
+    /// path, by the accounts' own rule; else it fails, saying so.
+    #[test]
+    fn with_no_folder_saved_and_no_full_path_in_home_the_pane_fails() {
+        let (_t, w, _r) = rig("homeless", &[]);
+        let why = "no folder was saved, and HOME is not set to a full path";
+        for home in [None, Some(""), Some("rel/h")] {
+            let mut p = saved_pane(&pane_json(0, None, "", Value::Null)).unwrap();
+            assert_eq!(
+                pane_fate(&w, &mut p, home, &w.managed(), &[], &mut Vec::new(), "s:0.0".into()),
+                Ok(PaneFate::Fail(why.into())),
+                "{home:?}"
+            );
         }
+    }
+
+    /// #2689: your home folder, taken for a pane with no folder saved, is checked as any folder
+    /// is: one that is gone fails the pane, and its line says that folder was your home folder.
+    #[test]
+    fn a_home_folder_that_is_gone_fails_as_any_folder_does() {
+        let (_t, w, r) = rig("homegone", &[]);
+        let gone = format!("{r}/gone");
+        put(&w, one_window(vec![pane_json(0, None, "", Value::Null)]));
+        let mut p = plan(&w, "latest").unwrap();
+        let pane = &mut p.windows[0].panes[0];
+        let fate = pane_fate(&w, pane, Some(gone.as_str()), &w.managed(), &[], &mut Vec::new(), "s:0.0".into());
+        assert_eq!(
+            fate,
+            Ok(PaneFate::Fail(format!("folder gone: {gone}, your home folder: none was saved")))
+        );
+        pane.fate = fate.unwrap();
+        assert_eq!(
+            plan_lines(&p).lines().next(),
+            Some(format!("s:0.0  fail: folder gone: {gone}, your home folder: none was saved (shell)").as_str())
+        );
+    }
+
+    /// #2689: a pane in your home folder that fails for another reason than that folder has no
+    /// home note: an ssh pane saved with no command, and a split tmux refuses.
+    #[test]
+    fn a_home_pane_failed_by_another_cause_has_no_home_note() {
+        let (_t, w, _r) = rig("homeother", &[]);
+        put(&w, one_window(vec![pane_json(0, None, "", json!({ "ssh": { "argv": [] } }))]));
+        let p = plan(&w, "latest").unwrap();
+        assert!(p.windows[0].panes[0].home, "{p:?}");
+        assert_eq!(plan_lines(&p).lines().next(), Some("s:0.0  fail: no ssh command saved (ssh)"));
+        w.fail_on.borrow_mut().push(("split-window".into(), "split-window refused".into()));
+        put(
+            &w,
+            one_window(vec![pane_json(0, None, "", Value::Null), pane_json(1, None, "", Value::Null)]),
+        );
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report.lines().nth(1),
+            Some("s:0.1  failed: tmux: split-window refused (shell)"),
+            "{report}"
+        );
     }
 
     /// #1691: by its fate, a pane is made in its start folder (a conversation resumed) or in its
