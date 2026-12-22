@@ -14257,6 +14257,12 @@ exec 8<>"$GND/st/tmux-cockpit/wake/1.0"
 GNR=$(gn_hook session UserPromptSubmit ',"prompt":"go"')"|$(gn_ae)|$(gn_lists)"
 exec 8<&-
 is "#2711: ...and one whose wake a poller took ends none and lists no pane" "rc=0|needs-input|4242:9|running|0" "$GNR"
+# With the wake plugin off the hook makes no poke, so it heals nothing: no pane list.
+gn_dead
+gn set -g @cockpit_plugin_wake off >/dev/null 2>&1
+GNR=$(gn_hook session UserPromptSubmit ',"prompt":"go"')"|$(gn_ae)|$(gn_lists)"
+gn set -gu @cockpit_plugin_wake >/dev/null 2>&1
+is "#2711: ...and a hook with the wake plugin off makes no poke and ends none" "rc=0|needs-input|4242:9|running|0" "$GNR"
 unset -f gn_hook gn_dead gn_ae gn_lists
 # #2695: a gone claude's call tmux does not answer in 2 s may still land: the sweep says so, not
 # that tmux refused it, and exits 1. This tmux holds that call 3 s, then makes it.
@@ -30962,7 +30968,9 @@ is "a plain prompt for a state it already holds still unmarks" "" "$(avo @cockpi
 # the hook's read: two tmux invocations. The pane's claude works in AVWD, no repo, so the review-gate
 # plugin's tmux-review --delta says 1 and the unset ◆ stays unset (#2112). The logging tmux is
 # COCKPIT_TMUX, which tmux-review's own cockpit-tui inherits, so it logs only a call whose parent is
-# the hook: the hook's cost, and not the calls of the tool it runs.
+# the hook: the hook's cost, and not the calls of the tool it runs. The poller started above takes
+# the Stop's wake, so the hook makes no heal's pane list (#2711): two is a Stop's price with a
+# poller awake.
 mkdir -p "$AVREC/hook"
 cat > "$AVREC/hook/tmux" <<SHIMEOF
 #!/bin/sh
@@ -37756,6 +37764,9 @@ rm -rf "$SCF"; unset -f sc_endf sc_endp sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call. A prompt makes two tmux calls wherever
 # it is: the dispatcher's one read, of the switches and the pane reads, and its one write, of the
 # session plugin's writes, none where nothing moved, and pane-state's running (#2112, #2398).
+# With no poller awake to take the prompt's wake, a third: heal's pane list, made because no
+# poller is awake (#2711). A reader on the hook's wake FIFO, as a poller holds it (#2255), takes
+# the wake, and the prompt costs the two again.
 SCN=$(mktmpd)
 cat > "$SCN/tmux" <<SCNEOF
 #!/bin/sh
@@ -37771,8 +37782,18 @@ sc_calls() {                  # <cwd>: how many tmux calls one prompt there make
     wc -l < "$SCN/calls" | tr -d ' '
 }
 sc_clear; sc "$SCD/a"
-is "#2116: a prompt makes two tmux calls where it was and where it moved (#2112)" "2 2" \
+is "#2116: with no poller awake a prompt makes three tmux calls where it was and where it moved, the third heal's pane list (#2112, #2711)" "3 3" \
     "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
+# HOME is $SCH and XDG_STATE_HOME is unset, so the hook pokes wake/ under $SCH's state folder.
+SCW="$SCH/.local/state/tmux-cockpit/wake"; (umask 077 && mkdir -p "$SCW")
+mkfifo -m 600 "$SCW/1.0"
+exec 8<>"$SCW/1.0"
+sc_w="$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
+exec 8<&-
+rm -rf "$SCW"
+is "#2711: with a poller awake to take its wake, a prompt makes the two where it was and where it moved, and no pane list" \
+    "2 2" "$sc_w"
+unset sc_w SCW
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read
 # not whole writes nothing, read right after it: a later whole hook would write the same options
@@ -42164,7 +42185,9 @@ is "#2112: and writes error, a fresh @cockpit_fg and auto mode's clause" "error|
            "$(command grep -c 'account-auto '"$WSP"' limit' "$WSLOG")")"
 # #2112: a Stop through sub-reconcile's hook, from the pane's own session, is the one read and the
 # one write, where agent-state's done made a call beside it. With nothing in flight it writes done
-# with auto mode's clause and no limit. With a shell in flight it writes the held count alone. The
+# with auto mode's clause and no limit. With a shell in flight it writes the held count alone. No
+# poller is awake here, so each Stop makes a third call: heal's pane list, made because no poller
+# is awake (#2711). A Stop with a poller awake costs the two: the agent view's unmark row. The
 # logging tmux is COCKPIT_TMUX, which the cockpit-tui that tmux-review --delta runs inherits, so it
 # logs only a call whose parent is the hook: the hook's cost, and not the calls of the tool it runs.
 mkdir -p "$WSD/hook"
@@ -42192,14 +42215,14 @@ wsrun() {                     # <stop|held>: its calls, then the pane's state, c
 }
 ws_stop=$(wsrun stop)
 ws_held=$(wsrun held)
-is "#2112: a Stop that changes no ◆ through sub-reconcile's hook costs two tmux invocations and writes done with auto mode's clause" \
-    "2|done||1|" "$ws_stop|$(wsg '#{@cockpit_review}')"
-is "#2112: a held Stop through sub-reconcile's hook costs two and writes its count alone" \
-    "2|running|1|0" "$ws_held"
-# #2112: a Stop that changes the ◆ costs three: the read, the ◆ and done in one write, then the
+is "#2112: a Stop that changes no ◆ through sub-reconcile's hook costs three tmux invocations, heal's list the third (#2711), and writes done with auto mode's clause" \
+    "3|done||1|" "$ws_stop|$(wsg '#{@cockpit_review}')"
+is "#2112: a held Stop through sub-reconcile's hook costs three, heal's list the third (#2711), and writes its count alone" \
+    "3|running|1|0" "$ws_held"
+# #2112: a Stop that changes the ◆ costs four: the read, the ◆ and done in one write, then the
 # recount in a call of its own, as two sums' tails in one command pass the 16384 bytes tmux's
-# client takes. This pane's claude works in a repo with an untracked file, so tmux-review --delta
-# says 0.
+# client takes, then heal's pane list, made because no poller is awake (#2711). This pane's
+# claude works in a repo with an untracked file, so tmux-review --delta says 0.
 WSR=$(mktmpd)
 (cd "$WSR" && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m i &&
     printf 'x\n' > new) >/dev/null 2>&1
@@ -42208,8 +42231,8 @@ WSQ=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -c "$WSR" 'exec -a 
 : > "$WSLOG"
 TMUX="$SOCKDIR/$WS,0,0" TMUX_PANE="$WSQ" COCKPIT_TMUX="$WSD/hook/tmux" \
     "$DIR/scripts/agent-state" sub-reconcile < "$WSD/stop.json" >/dev/null 2>&1
-is "#2112: a Stop that changes the ◆ through sub-reconcile's hook costs three tmux invocations, the recount its own" \
-    "3|done|pending" "$(wc -l < "$WSLOG" | tr -d ' ')|$(
+is "#2112: a Stop that changes the ◆ through sub-reconcile's hook costs four tmux invocations, the recount its own, heal's list the last (#2711)" \
+    "4|done|pending" "$(wc -l < "$WSLOG" | tr -d ' ')|$(
         "$TMUX_REAL" -L "$WS" display -p -t "$WSQ" '#{@panestate}|#{@cockpit_review}')"
 unset -f wsstop wsg wsrun; unset ws_stop ws_held wsn WSWD WSR WSQ
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
