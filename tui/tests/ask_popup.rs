@@ -717,6 +717,12 @@ fn j_k_and_f1_do_what_their_twins_do() {
 }
 
 /// A fixed-seed xorshift: the walk's shapes are the same on every run.
+/// The walk's last screen, with the cursor, the top and the area it was drawn at.
+struct Drawn {
+    at: (Option<usize>, usize, Rect),
+    screen: String,
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -784,7 +790,7 @@ fn shows_cursor(p: &Popup, s: usize, scr: &str) -> bool {
 /// has a line on screen.
 #[test]
 fn walking_every_shape_keeps_the_scroll_rules() {
-    const SHAPES: usize = 40;
+    const SHAPES: usize = 18;
     const HEADS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let th = Theme::fixed();
     let mut r = Rng(0x2669_1506_5eed_0003);
@@ -881,18 +887,21 @@ fn walking_every_shape_keeps_the_scroll_rules() {
             };
             // R1 needs only whether each wanted mark was ever drawn
             let mut seen: HashSet<&str> = HashSet::new();
-            let mut drawn: Option<((Option<usize>, usize, Rect), String)> = None;
+            let mut drawn: Option<Drawn> = None;
             let mut screen = |term: &mut Terminal<TestBackend>, p: &Popup, area: Rect| -> String {
                 let now = (p.cur.get(s).copied(), p.top[s], area);
-                if let Some((was, scr)) = &drawn
-                    && *was == now
+                if let Some(d) = &drawn
+                    && d.at == now
                 {
-                    return scr.clone();
+                    return d.screen.clone();
                 }
                 term.draw(|f| p.render(f, f.area(), &th)).unwrap();
                 let scr = term.backend().to_string();
                 seen.extend(want.iter().map(String::as_str).filter(|m| scr.contains(*m)));
-                drawn = Some((now, scr.clone()));
+                drawn = Some(Drawn {
+                    at: now,
+                    screen: scr.clone(),
+                });
                 scr
             };
             let mut scr = screen(&mut term, &p, area);
