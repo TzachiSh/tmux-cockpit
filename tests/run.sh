@@ -28145,6 +28145,39 @@ amso="$amso;$(ams_run "$amsp" --seen main);$(ams_bill)"
 is "m pressed again after a switch tmux answered late moves the pane once (#2695)" \
     "$amslate;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|;cockpit-tui: accounts: $amsp is on 2, not main as when you pressed it: nothing changed;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|" \
     "$amso"
+# The same through cockpit-board, as a person presses m: a stand-in board that exits with switch
+# on the pane and main, the account its tile showed, as .expect, and the real accounts switch.
+# Two presses from that one screen, the first answered late, move the pane once. ams_m prints the
+# notes the board came back with.
+cat > "$amsd/brd" <<AMSB
+#!/bin/sh
+case "\$1" in
+    --version | accounts) exec "$COCKPIT_TUI_BIN" "\$@" ;;
+    label) printf 'lbl\n'; exit 0 ;;
+esac
+[ "\${5:-}" = "" ] || cat "\$5" >> "$amsd/notes"
+[ ! -e "$amsd/once" ] || exit 0
+: > "$amsd/once"
+printf 'switch %s\n' "$amsp" > "\$COCKPIT_ACTION"
+printf 'main\n' > "\$COCKPIT_ACTION.expect"
+AMSB
+chmod +x "$amsd/brd"
+ams_m() {                     # [VAR=value...]: one m press on the pane, through cockpit-board
+    rm -f "$amsd/once"; : > "$amsd/notes"
+    env HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" \
+        COCKPIT_CLAUDE="$amsd/zzclaude" TMUX="$SOCKDIR/$AMS,0,0" COCKPIT_TUI_BIN="$amsd/brd" "$@" \
+        "$DIR/scripts/cockpit-board" -p "$amsp" < /dev/null > /dev/null 2>&1
+    paste -sd'|' "$amsd/notes"
+}
+"$TMUX_REAL" -L "$AMS" set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
+    set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+ams_done loaded
+amso="$(ams_m AMSFAIL=late COCKPIT_TMUX="$amsd/zztmux");$(ams_bill)"
+amso="$amso;$(ams_m);$(ams_bill)"
+is "two m presses from one screen, the first answered late, move the pane once (#2695)" \
+    "✕ cockpit: tmux did not answer set-option in 2 s; it may still do it;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|;✕ cockpit: not switched: lbl is on 2, not main as when you pressed it: nothing changed;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|" \
+    "$amso"
+unset -f ams_m
 "$TMUX_REAL" -L "$AMS" set -g @cockpit_pool "main 2 3" >/dev/null 2>&1
 # <reason>: agent-state sub-end at the pane's SessionEnd for that reason, as its claude's hook runs it
 ams_end() {
