@@ -36,6 +36,13 @@ TUI_BOUND=2
 # (#2666).
 # shellcheck disable=SC2034  # read by cockpit.tmux
 TUI_LOCK_BOUND=4
+# The seconds install.sh --check's reconcile row gives cockpit-tui subs reconcile, which reads the
+# tail of every log in the hooks' subs folder (#2705). Measured on a release board: medians of
+# 16 ms for 200 logs, 154 ms for 2000 and 739 ms for 10000 in RAM, 749 ms on disk warm, and
+# 2.5 s on disk cold (max 2.6 s). 10 s is about four times that worst healthy run: a person typed
+# the check and can press ^C, so a false alarm costs more than the wait.
+# shellcheck disable=SC2034  # read by install.sh
+RECONCILE_BOUND=10
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN; 3: no answer to
 # --version within TUI_BOUND seconds, which timeout ends with 124; 4: no timeout on PATH, so the
@@ -184,6 +191,15 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # layout-save row (layout every, #2255) and hooks/accounts row (accounts dirs, #2062). pane_no_dir
 # words workdir's own bound, WORKDIR_BOUND, with no rebuild hint: a slow workdir is no sign of an
 # old board (#2640).
+# folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
+# which bound ends with 124. REPLY is the line and FOLDER_FIX the fix: the board answered
+# --version first, so the drive is the cause, not the board (#2705). install.sh --check's
+# reconcile row says it.
+folder_silent() {
+    REPLY="no answer from $1 in $2 s"
+    # shellcheck disable=SC2034  # read by install.sh
+    FOLDER_FIX="the drive under it may be slow or stuck: run it again once it answers"
+}
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
