@@ -792,9 +792,7 @@ fn diffstat_under_verify(tag: &str, code: u8) -> (Option<i32>, String, Vec<Strin
         hit.display(),
         real.display()
     );
-    let shim = bin.0.join("git");
-    std::fs::write(&shim, body).unwrap();
-    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fake::write_exec(&bin.0.join("git"), &body);
     let first = std::iter::once(bin.0.clone()).chain(std::env::split_paths(&path));
     let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["diffstat", &r.dir()])
@@ -855,9 +853,7 @@ impl SlowGit {
             bin.0.display(),
             real.display()
         );
-        let shim = bin.0.join("git");
-        std::fs::write(&shim, body).unwrap();
-        std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        fake::write_exec(&bin.0.join("git"), &body);
         let first = std::iter::once(bin.0.clone()).chain(std::env::split_paths(&path));
         let path = std::env::join_paths(first).unwrap();
         SlowGit { repo, bin, tmp, path }
