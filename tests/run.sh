@@ -39712,16 +39712,17 @@ cqcount() {                   # <run>: the clock calls it makes
 CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#{@panestate_ask}'
 # <format>: a walk's check read of the pane's <format> (#2489, #2654). The read ends in the
 # server's pid, as the hook's own pane reads do (data::READ_END), so an answer tmux's 100 ms format
-# limit cut, or an empty one, has no end and is read again, up to three reads in all. It prints
-# the fields whole, or with exit 1 the row's own words: a read tmux refused, or a third read with
-# no end.
+# limit cut, or an empty one, has no end, and a call that exits non-zero has no answer. Either is
+# read again, up to three reads in all. It prints the fields whole, or with exit 1 the row's own
+# words for the third read: one tmux refused, or one with no end.
 cqread() {
-    local f=$1 out n
-    for n in 1 2 3; do
-        out=$(cqt display -p -t "$CQP" "$f|#{pid}") || { echo "the walk's read of %P failed"; return 1; }
-        case ${out##*|} in ''|*[!0-9]*) ;; *) printf '%s\n' "${out%|*}"; return 0 ;; esac
+    local f=$1 out n=0 why
+    while [ $((n += 1)) -le 3 ]; do
+        if out=$(cqt display -p -t "$CQP" "$f|#{pid}"); then
+            case ${out##*|} in ''|*[!0-9]*) why="never came whole" ;; *) printf '%s\n' "${out%|*}"; return 0 ;; esac
+        else why="failed, 3 reads"; fi
     done
-    echo "the walk's read of %P never came whole"
+    echo "the walk's read of %P $why"
     return 1
 }
 # The walk of a hook verb's run (#2112). The hook reads the pane in one tmux call and writes in the
@@ -39959,8 +39960,8 @@ unset -f cqtool cqbg; unset cqrr cqr1 cqrd cqj cqg
 # tmux's own 100 ms format limit or a failed call, and the walk counted that J bad. A stand-in for
 # that read alone, known by its format, which starts with CQF: with the empty file holding once, its
 # first answer is empty, and with all, every one. The fail file does the same with a call that exits
-# 1 and prints nothing. It counts each such read in checks, and runs every other call on the cut
-# server.
+# 1 and prints nothing, up to 20 reads, so a walk that reads on without end still ends. It counts
+# each such read in checks, and runs every other call on the cut server.
 cat > "$CQD/stand" <<CQSTANDEOF
 #!/bin/sh
 case "\$3:\$6:\$7" in
@@ -39972,7 +39973,7 @@ display:$(tq "$CQP"):$(tq "$CQF")*)
     fi
     if [ -e $(tq "$CQD/fail") ]; then
         [ "\$(cat $(tq "$CQD/fail"))" = all ] || rm -f $(tq "$CQD/fail")
-        exit 1
+        [ "\$(wc -l < $(tq "$CQD/checks"))" -gt 20 ] || exit 1
     fi ;;
 esac
 exec $(tq "$TMUX_REAL") "\$@"
