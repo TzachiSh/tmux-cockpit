@@ -88,6 +88,10 @@ microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The line
   ([A busy tmux server](#a-busy-tmux-server)).
 - `tmux cut hook read %5, gave up after 3`: the third read was cut too, and the
   hook failed.
+- The same two lines for cockpit-tui's other reads, each named by its own words:
+  `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a
+  plan's or a restore's pane listing), `resume check`, and `restore read %5`
+  (a restore's read of one pane).
 - `hook session %5: failed, <kind>`: the verb failed. The kind is `cut`,
   `no answer` (tmux did not answer within 2 s), `refused` (tmux's answer held a
   record no cut prints) or `failed` (any other fault). `-` stands for no pane.

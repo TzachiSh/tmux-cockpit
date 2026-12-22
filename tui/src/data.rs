@@ -2663,7 +2663,7 @@ impl std::fmt::Display for Unlisted {
 /// or an agent list that is empty ([`agents_named`], #2066): without the list, a claude with no
 /// @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
-    let rows = pane_listing("layout save", FIELDS, SEP).map_err(|e| match e {
+    let rows = pane_listing("layout listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Cut(_) => Unlisted::Cut,
         Reread::Tmux(_) => Unlisted::Failed(UNREACHABLE.into()),
         Reread::Bad(why) => Unlisted::Failed(why),
