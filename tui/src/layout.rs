@@ -1047,8 +1047,9 @@ fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
 /// in [`LAST`], whatever came of it, with the time [`World::now`] gives. The record goes out while
 /// the save still holds the folder, so of two saves at once the later record is the later save's.
 /// The save's line, or why it was refused. When tmux does not take the record, those stay as they
-/// are, and a save by hand says so in one line on stderr. An automatic save that tmux's cut pane
-/// listing refused, which prints nothing, says so in one line in the log (#2718).
+/// are, and a save by hand says so in one line on stderr. An automatic save that was refused,
+/// which prints nothing, says so in one line in the log: tmux's cut pane listing (#2718), or a
+/// failure in its own words (#2747).
 fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     let mut held = None;
     let said = save(w, trigger, &mut held);
@@ -1058,9 +1059,13 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
         Err(Refused::Failed(why)) => format!("failed: {why}"),
     };
     if trigger != Trigger::Manual
-        && let Err(Refused::Cut) = said
+        && let Err(r) = &said
     {
-        crate::data::log(&format!("layout save --auto {}: {}", trigger.word(), no_save()));
+        let why = match r {
+            Refused::Cut => no_save(),
+            Refused::Failed(_) => outcome.clone(),
+        };
+        crate::data::log(&format!("layout save --auto {}: {why}", trigger.word()));
     }
     let kept = record(w, trigger, &outcome);
     drop(held);
@@ -2725,6 +2730,44 @@ mod tests {
         assert_eq!(go(&w, &["save", "--auto", "timer"]), Ok(String::new()));
         assert_eq!((names(&w).len(), w.displays.get()), (60, 6));
         assert_eq!(*w.last.borrow(), format!("1795951160\ttimer\tfailed: {why}"));
+    }
+
+    /// #2747: the child half of the next row. With `LAYOUT_LOG_CHILD` set, an automatic save
+    /// whose server read tmux cut three times; unset, it returns. COCKPIT_LOG is process-wide, so
+    /// the save logs in a process of its own.
+    #[test]
+    fn log_child() {
+        if std::env::var("LAYOUT_LOG_CHILD").is_err() {
+            return;
+        }
+        let t = Tmp::new("logchild");
+        let w = Fake::new(&t.0);
+        let cut = || Said::Cut("1795900000\u{1f}1\u{1f}\n".into());
+        w.said.borrow_mut().extend([cut(), cut(), cut()]);
+        assert_eq!(go(&w, &["save", "--auto", "timer"]), Ok(String::new()));
+    }
+
+    /// #2747: an automatic save that fails prints nothing, so it says why in the log as well as
+    /// in the record: one line. Red if the failed refusal logs nothing.
+    #[test]
+    fn an_automatic_save_that_fails_says_why_in_the_log() {
+        let d = std::env::temp_dir().join(format!("cockpit-layout-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "layout::tests::log_child", "--test-threads=1"])
+            .env("LAYOUT_LOG_CHILD", "1")
+            .env("COCKPIT_LOG", d.join("log"))
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        let log = std::fs::read_to_string(d.join("log")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&d);
+        let lines: Vec<&str> = log.lines().map(|l| l.split_once(' ').map_or(l, |(_, s)| s)).collect();
+        let want = "layout save --auto timer: failed: tmux cut the server read three times";
+        assert_eq!(lines, [want], "{log}");
     }
 
     /// #2747: a whole answer with the kept count empty is the option unset: 50 kept, after one

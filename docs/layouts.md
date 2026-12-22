@@ -661,8 +661,9 @@ on top.
   and the server's pid: a cut there would read the count as unset. So a read tmux's format time
   limit cut is read again, up to three times (#2747). Cut at each read, the save fails: it writes
   and removes nothing, says `tmux cut the server read three times`, and records it as
-  `failed:`. An automatic save prints nothing, so the record is where that shows: `layout
-  last`, and the doctor's `layout-save` row, which warns on a `failed:` record. Of the older ones,
+  `failed:`. An automatic save prints nothing, so the record and the log are where that shows:
+  `layout last`, the doctor's `layout-save` row, which warns on a `failed:` record, and the
+  line `layout save --auto <trigger>: failed: <why>` in tui.log. Of the older ones,
   a save keeps the newest in each clock hour for 24 h and the newest in each day for 7 days,
   and removes the rest. Ages count from the newest save in the folder. Hours and days
   are UTC's, so a day ends at midnight UTC, not at local midnight. The rules add up, as borg's
