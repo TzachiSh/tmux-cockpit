@@ -862,7 +862,7 @@ mod tests {
     #[test]
     fn exit_code_is_0_1_or_2_with_the_line_that_says_why() {
         assert_eq!(exit_code(Ok(())), (0, None));
-        let usage = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who";
+        let usage = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg list --launcher <path> --session <id>\n       cockpit-tui msg who";
         assert_eq!(exit_code(Err(Fail::Usage)), (2, Some(usage.to_string())));
         let refused = exit_code(Err(Fail::Refused("why".into())));
         assert_eq!(refused, (1, Some("cockpit-tui: msg: why".to_string())));
@@ -1713,6 +1713,168 @@ mod tests {
         );
         assert_eq!(read_b(&t), (no(&why), "b\n".into()));
         assert!(!read.join(ID).exists());
+    }
+
+    /// B lists its unread messages.
+    fn list_b(t: &Path) -> (Result<(), Fail>, String) {
+        go(&as_b(world(t)), &["list", "--launcher", LAUNCHER, "--session", HB])
+    }
+
+    /// A message from A to B with the summary given, the random bytes `r` and the clock `secs`
+    /// past NOW.
+    fn sent_at(t: &Path, secs: u64, r: [u8; 16], summary: &str) {
+        let mut w = world(t);
+        (w.random, w.now) = (Some(r), UNIX_EPOCH + Duration::from_secs(NOW + secs));
+        assert_eq!(send_ab(&w, t, summary, "b\n").0, Ok(()));
+    }
+
+    /// The line list prints for message `id` from A to B.
+    fn line_b(id: &str, summary: &str) -> String {
+        format!("{id}\t{HA}\t{summary}\t'{LAUNCHER}' read --session {HB} {id}\n")
+    }
+
+    #[test]
+    fn list_is_taken_in_its_one_shape() {
+        let t = Tmp::new("listshape");
+        assert_eq!(list_b(&t), (Ok(()), String::new()));
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let bads: [&[&str]; 7] = [
+            &["list"],
+            &["list", "--session", HB],
+            &["list", "--launcher", LAUNCHER],
+            &["list", "--launcher", LAUNCHER, "--session"],
+            &["list", "--launcher", LAUNCHER, "--session", HB, "x"],
+            &["list", "--session", HB, "--launcher", LAUNCHER],
+            &["list", "--launcher", LAUNCHER, "--sess", HB],
+        ];
+        for bad in bads {
+            assert_eq!(parse(&args(bad)), Err(Fail::Usage), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn list_prints_each_unread_message_oldest_first_with_its_fetch_line() {
+        let t = Tmp::new("listorder");
+        let (old, new) = ("ab".repeat(16), "cd".repeat(16));
+        sent_at(&t, 0, [0xab; 16], "first\n");
+        sent_at(&t, 1, [0xcd; 16], "third\n");
+        sent_at(&t, 1, RAND, "second\n");
+        let all = [line_b(&old, "first"), line_b(ID, "second"), line_b(&new, "third")].concat();
+        assert_eq!(list_b(&t), (Ok(()), all), "by time, then by msg_id");
+        assert_eq!(read_b(&t), (Ok(()), "b\n".into()));
+        let left = [line_b(&old, "first"), line_b(&new, "third")].concat();
+        assert_eq!(list_b(&t), (Ok(()), left), "a message read is left out");
+    }
+
+    #[test]
+    fn list_of_an_empty_or_absent_inbox_prints_nothing_and_makes_no_folder() {
+        let t = Tmp::new("listnone");
+        assert_eq!(list_b(&t), (Ok(()), String::new()));
+        assert!(!t.join("state").exists(), "no store, and none is made");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let before = tree(&t.root());
+        let a = go(&world(&t), &["list", "--launcher", LAUNCHER, "--session", HA]);
+        assert_eq!(a, (Ok(()), String::new()));
+        assert_eq!(tree(&t.root()), before, "A has no inbox, and none is made");
+        std::fs::remove_file(t.root().join(format!("msg/{HB}/{ID}.json"))).unwrap();
+        assert_eq!(list_b(&t), (Ok(()), String::new()), "an empty inbox");
+    }
+
+    #[test]
+    fn list_leaves_out_names_that_are_no_envelope() {
+        let t = Tmp::new("listnames");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let inbox = t.root().join(format!("msg/{HB}"));
+        std::fs::write(inbox.join(format!(".{ID}.json.1.new")), "half").unwrap();
+        std::fs::write(inbox.join(format!("{ID}.json.bak")), "{}").unwrap();
+        std::fs::write(inbox.join("0123.json"), "{}").unwrap();
+        std::fs::create_dir(inbox.join("read")).unwrap();
+        std::fs::set_permissions(inbox.join("read"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")));
+    }
+
+    #[test]
+    fn list_refuses_a_message_that_fails_its_checks_and_prints_none() {
+        let t = Tmp::new("listbad");
+        sent_at(&t, 0, [0xab; 16], "fine\n");
+        let summary = t.root().join(format!("refs/{ID}.txt"));
+        let to_a = ENVELOPE.replacen(&format!(r#""to":"{HB}""#), &format!(r#""to":"{HA}""#), 1);
+        stored(&t, &to_a, "b\n");
+        std::fs::write(&summary, "hi\n").unwrap();
+        let not_b = no(&format!("message {ID} is not addressed to session {HB}"));
+        assert_eq!(list_b(&t), (not_b, String::new()));
+        let no_time = no(&format!("message {ID} names no sender or no time"));
+        let ts = r#""timestamp":"2026-11-28T08:07:05Z""#;
+        stored(&t, &ENVELOPE.replacen(ts, r#""timestamp":7"#, 1), "b\n");
+        assert_eq!(list_b(&t), (no_time.clone(), String::new()));
+        stored(&t, &ENVELOPE.replacen(&format!(r#""from":"{HA}""#), r#""from":null"#, 1), "b\n");
+        assert_eq!(list_b(&t), (no_time, String::new()));
+        stored(&t, ENVELOPE, "b\n");
+        std::fs::write(&summary, "run `ls`\n").unwrap();
+        let tick = no(&format!("message {ID}: the summary holds a backtick"));
+        assert_eq!(list_b(&t), (tick, String::new()));
+        std::fs::remove_file(&summary).unwrap();
+        let gone = no(&format!("message {ID} has no summary in refs/"));
+        assert_eq!(list_b(&t), (gone, String::new()));
+    }
+
+    #[test]
+    fn list_holds_session_to_the_pane() {
+        let t = Tmp::new("listcaller");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let w = world(&t);
+        let other = no("--session is not the session of pane %1");
+        assert_eq!(go(&w, &["list", "--launcher", LAUNCHER, "--session", HB]), (other, String::new()));
+        assert_eq!(*w.calls.borrow(), ["display-message -p -t %1 #{pane_id}\u{1f}#{@cockpit_session}"]);
+    }
+
+    /// caller() reads the pane alone, so a pane the list leaves out passes it: a cockpit popup
+    /// (#1248), or a pane whose session changed between the two reads.
+    #[test]
+    fn list_refuses_a_session_no_pane_of_the_list_publishes() {
+        let t = Tmp::new("listgone");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let mut w = as_b(world(&t));
+        w.panes = Some(vec![listed("%1", UA, "")]);
+        let gone = no("no pane of this tmux server publishes the session given as --session");
+        assert_eq!(go(&w, &["list", "--launcher", LAUNCHER, "--session", HB]), (gone, String::new()));
+        let calls = ["display-message -p -t %2 #{pane_id}\u{1f}#{@cockpit_session}", "panes"];
+        assert_eq!(*w.calls.borrow(), calls);
+    }
+
+    #[test]
+    fn list_marks_nothing() {
+        let t = Tmp::new("listmarks");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let before = tree(&t.root());
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")));
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")), "a second list shows it again");
+        assert_eq!(tree(&t.root()), before);
+    }
+
+    #[test]
+    fn list_holds_the_store_folders_and_read_marks_to_the_folder_rule() {
+        let t = Tmp::new("listdirs");
+        let r = t.root();
+        for d in ["msg".to_string(), format!("msg/{HB}"), "refs".into(), format!("msg/{HB}/read")] {
+            assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+            std::fs::create_dir(r.join(format!("msg/{HB}/read"))).unwrap();
+            std::fs::set_permissions(r.join(format!("msg/{HB}/read")), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let dir = r.join(&d);
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+            let why = format!("{} is not a private folder: it has mode 750: chmod 700 it", dir.display());
+            assert_eq!(list_b(&t), (no(&why), String::new()), "{d}");
+            std::fs::remove_dir_all(&r).unwrap();
+        }
+    }
+
+    #[test]
+    fn list_says_when_it_cannot_print_the_list() {
+        let t = Tmp::new("listout");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let args = ["list", "--launcher", LAUNCHER, "--session", HB];
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        assert_eq!(run(&args, &as_b(world(&t)), &mut Shut), no("cannot print the list: closed"));
     }
 
     /// A pane of pane_dirs' list that publishes `session` and works in `dir`.
