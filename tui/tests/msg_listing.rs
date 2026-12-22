@@ -24,8 +24,10 @@ fn who(tag: &str, cuts: u32) -> (Option<i32>, String, String, usize) {
         (Field::Win, "@1"),
     ]);
     std::fs::write(t.join("rows"), row + "\n").unwrap();
+    // not named tmux: who needs TMUX set, and the test guard refuses a plain `tmux` with TMUX set
+    // and no -L or -S (data::refuses), so nothing would run
     fake::stub_tmux(
-        &t.join("bin/tmux"),
+        &t.join("bin/msg-tmux"),
         &format!(
             "{listed}case \"$1\" in\n\
              list-panes) echo >> '{s}/listings'; listed \"$@\" < '{s}/rows' ;;\n\
@@ -39,7 +41,7 @@ fn who(tag: &str, cuts: u32) -> (Option<i32>, String, String, usize) {
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["msg", "who"])
         .env("PATH", format!("{s}/bin:{}", std::env::var("PATH").unwrap_or_default()))
-        .env("COCKPIT_TMUX", format!("{s}/bin/tmux"))
+        .env("COCKPIT_TMUX", format!("{s}/bin/msg-tmux"))
         .env("TMUX", "/s/default,1,0")
         .env("TMUX_PANE", "%1")
         .env("HOME", s.to_string())
