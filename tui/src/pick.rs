@@ -117,7 +117,7 @@ pub(crate) fn shown_text(s: &str) -> String {
 }
 
 /// `clean` per line, keeping the line breaks.
-fn clean_lines(s: &str) -> String {
+pub(crate) fn clean_lines(s: &str) -> String {
     s.lines().map(clean).collect::<Vec<_>>().join("\n")
 }
 

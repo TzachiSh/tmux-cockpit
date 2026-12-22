@@ -130,9 +130,14 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
     c.arg("-C").arg(dir).args(SAFE);
     if let Some(i) = index {
         // A copy git splits gets its shared part written into the repo's git
-        // dir, not beside the copy (#2388). The real index never gets this
-        // flag, so a write leaves a user's split index split.
-        c.env("GIT_INDEX_FILE", i).args(["-c", "core.splitIndex=false"]);
+        // dir, not beside the copy (#2388). A sparse index copy is written
+        // full (git-config(1), index.sparse), since add -N in git before 2.56
+        // can crash collapsing an intent-to-add entry in a sparse folder
+        // (#2412). The real index never gets these flags, so a write leaves a
+        // user's split index split and a sparse index sparse. copy_git in
+        // scripts/lib/git.sh is this rule's shell half.
+        c.env("GIT_INDEX_FILE", i)
+            .args(["-c", "core.splitIndex=false", "-c", "index.sparse=false"]);
     }
     c.args(extra)
         .args(args)

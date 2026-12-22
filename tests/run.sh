@@ -8370,6 +8370,21 @@ is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fai
 dc_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
 is "and its fix is lib/tui.sh's TUI_ABI_MSG, as the load's hint is (#1949)" "1" \
    "$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# One at TUI_MIN that gives no answer to hook --abi (#2666): the doctor asks it within
+# TUI_BOUND, ends, and the row says it did not answer, with TUI_FIX, not TUI_ABI_MSG.
+printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n    hook) [ -n "$3" ] || exec sleep 15 ;;\n    *) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;;\nesac\n' \
+    "${dc_va% *}" > "$DC/abihang"
+chmod +x "$DC/abihang"
+dc_t0=$(date +%s%N)
+dcout=$(COCKPIT_TUI_BIN="$DC/abihang" dc "$DCP")
+dc_ms=$(( ($(date +%s%N) - dc_t0) / 1000000 ))
+dc_fast=fast; [ "$dc_ms" -lt 8000 ] || dc_fast="$dc_ms ms"
+dc_ah="cockpit-tui at $DC/abihang did not answer hook --abi within 2 s"
+is "install.sh --check: a hook --abi that does not answer: the row ends and names the silence, not the ABI" \
+   "1|1|0|fast" "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" |
+      grep -E '\] cockpit-tui +' | grep -cF -- "$dc_ah $dc_fix")|$(printf '%s\n' "$dcout" |
+      grep -cF -e "$dc_am")|$dc_fast"
+unset dc_ah dc_t0 dc_ms dc_fast
 # A board at TUI_MIN on hook ABI 5, as 0.8.4 to 0.8.5-rc.2 are, is from before a sub verb's fault
 # left a trace line (#2119).
 dc_abi 5
@@ -9775,6 +9790,22 @@ is "a load with a 9.9.9 binary that has no hook shows the hook ABI hint" "tmux-c
 hk_load "$HKD/other"
 is "a load with a binary on another hook ABI shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
+# A binary that gives no answer to hook --abi (#2666): the load asks it within TUI_BOUND, ends,
+# and says the binary did not answer, not that it is on another ABI, with the fix and the folder
+# it runs in, as the silent --version's line has them.
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) [ -n "$3" ] || exec sleep 15 ;; esac\n' \
+    > "$HKD/hang"
+chmod +x "$HKD/hang"
+hk_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+hk_dir=$(cd -P "$DIR" && pwd)
+hk_t0=$(date +%s%N)
+hk_load "$HKD/hang"
+hk_ms=$(( ($(date +%s%N) - hk_t0) / 1000000 ))
+hk_fast=fast; [ "$hk_ms" -lt 8000 ] || hk_fast="$hk_ms ms"
+is "a hook --abi that does not answer: the load ends and the hint names the silence, not the ABI" \
+   "tmux-cockpit: cockpit-tui at $HKD/hang did not answer hook --abi within 2 s: in $hk_dir, $hk_fix|fast" \
+   "$(hk_hint)|$hk_fast"
+unset hk_fix hk_dir hk_t0 hk_ms hk_fast
 hk_load "$HKD/abi"
 loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
     is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
@@ -9938,6 +9969,7 @@ PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PR
       save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
       refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it\n' >&2; exit 1 ;;
       answer) cat "${0%/*}/answer" ;;
+      hang) exec sleep 15 ;;
     esac ;;
 esac
 exit 0
@@ -10010,6 +10042,50 @@ printf save > "$PRED/mode"
 "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 is "a load after the refusal is fixed offers the save, the restore still undecided" \
    "$pre_want|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+# A layout pinned that gives no answer, as on a stuck drive under the state folder (#2666). The
+# load asks it within TUI_LOCK_BOUND, ends, and says the saves folder did not answer. The board
+# answered --version and hook --abi in the same load, so the line names the saves folder, not the
+# board, and the two ways out, in at most 120 columns. The restore stays undecided, as for a
+# refused one, so an automatic save of the still-empty server writes nothing and records why. The
+# save is the real binary's, on the block's own state folder.
+pre_t0=$(date +%s%N)
+pre_load hang
+pre_ms=$(( ($(date +%s%N) - pre_t0) / 1000000 ))
+pre_fast=fast; [ "$pre_ms" -lt 8000 ] || pre_fast="$pre_ms ms"
+is "a layout pinned that does not answer within its bound: the load ends and the hint says so" \
+   "tmux-cockpit: no answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips it|1|fast" \
+   "$(pre_hint)|$(pre_hook)|$pre_fast"
+if [ ! -x "$DIR/bin/cockpit-tui" ]; then
+    skip_ "and the restore stays undecided, so an automatic save writes nothing (no bin/cockpit-tui; run make tui)"
+else
+    "$TMUX_REAL" -L "$PREL" run-shell \
+        "XDG_STATE_HOME=$(tq "$PRED/hs") $(tq "$DIR/bin/cockpit-tui") layout save --auto event" \
+        >/dev/null 2>&1
+    is "and the restore stays undecided, so an automatic save writes nothing" \
+       "|event	skipped: the restore is not decided yet|0" \
+       "$(pre_dec)|$("$TMUX_REAL" -L "$PREL" show -gqv @cockpit_layout_last | cut -f2-)|$(
+          find "$PRED/hs" -name '*.json' 2>/dev/null | grep -c .)"
+fi
+# A layout pinned that waits on the saves folder's lock, held by another layout command past the
+# load's bound (#2666). The read's bound is past the lock's own 2 s wait, so the binary answers
+# first: the hint is its held line, not the silence, and the restore stays undecided.
+if [ ! -x "$DIR/bin/cockpit-tui" ] || ! command -v flock >/dev/null 2>&1; then
+    skip_ "a layout pinned on a held saves folder answers before its bound: the hint is the held line, the restore undecided (no bin/cockpit-tui or no flock)"
+else
+    exit_saves "$PRED/lk"
+    flock -x "$PRED/lk/tmux-cockpit/layouts" sh -c ': > "$1"; sleep 6' sh "$PRED/lk-held" &
+    pre_lf=$!
+    until_out '?*' ls "$PRED/lk-held"
+    XDG_STATE_HOME="$PRED/lk" COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
+    "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+    is "a layout pinned on a held saves folder answers before its bound: the hint is the held line, the restore undecided" \
+       "tmux-cockpit: cockpit-tui: layout: another layout command held <dir> for 2 s|1|" \
+       "$(pre_hint | sed 's/held .* for 2 s$/held <dir> for 2 s/')|$(pre_hook)|$(pre_dec)"
+    wait "$pre_lf" 2>/dev/null
+    unset pre_lf
+fi
+unset pre_t0 pre_ms pre_fast
 # An answer with exit 0 that is not layout list's line, one line of four tab-separated fields
 # with none empty, is refused as a refused layout pinned is, by a line that names it, its
 # control characters as spaces (#1827). Each answer, then the words the line shows it by.
@@ -16131,8 +16207,29 @@ printf '#!/bin/sh\ncase " $* " in *" add "*) echo "fatal: add refused" >&2; exit
     "$(tq "$(command -v git)")" > "$TSP3.bin/git"; chmod +x "$TSP3.bin/git"
 is "#2636: an add that fails makes tree_diff fail, with no diff" "1|" \
    "$(PATH="$TSP3.bin:$PATH" tdiff "$TSP3" --numstat > "$TSP3.out" 2> /dev/null; printf '%s|' "$?"; cat "$TSP3.out")"
-rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin"
-unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3
+# git 2.53's add -N crashed (exit 139) on the index copy of a sparse index with an untracked file
+# in a collapsed folder, so tree_diff failed. copy_git writes the copy full (#2412).
+TSP4=$(tsp_repo sparse-index); printf 'n\n' > "$TSP4/in/n"
+is "#2412: tree_diff in a sparse-index repo with an untracked file in a collapsed folder lists the diff" \
+   "0|1	1	in/a|1	0	in/n|1	0	out/u" "$(tdiff "$TSP4" --numstat > "$TSP4.out"; printf '%s|' "$?"; paste -sd'|' "$TSP4.out")"
+# The row above passes on a git with git's own fix (2.56 and later) whatever copy_git passes. A git
+# first on PATH logs each call's GIT_INDEX_FILE and arguments: every git on the index copy, in
+# tree_diff and approve, passes -c index.sparse=false, and no other git does (#2412). git()'s
+# filter-driver read runs inside copy_git with the copy in its environment, but config reads no
+# index, so the row leaves config out.
+mkdir -p "$TSP4.bin"
+printf '#!/bin/sh\nprintf "%%s|%%s\\n" "${GIT_INDEX_FILE-}" "$*" >> %s\nexec %s "$@"\n' \
+    "$(tq "$TSP4.log")" "$(tq "$(command -v git)")" > "$TSP4.bin/git"; chmod +x "$TSP4.bin/git"
+PATH="$TSP4.bin:$PATH" tdiff "$TSP4" --numstat > /dev/null 2>&1
+PATH="$TSP4.bin:$PATH" tsp_approve "$TSP4" > /dev/null
+is "#2412: every git but config on the index copy passes -c index.sparse=false, and none on the real index does" \
+   "copy+flag|real" "$(awk -F'|' '{ a = " " substr($0, length($1) + 2) " " }
+       index(a, " config ") { next }
+       { k = ($1 == "" ? "real" : "copy") }
+       index(a, " -c index.sparse=false ") { k = k "+flag" }
+       { print k }' "$TSP4.log" | sort -u | paste -sd'|')"
+rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin" "$TSP4" "$TSP4.out" "$TSP4.bin" "$TSP4.log"
+unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3 TSP4
 
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)
@@ -24875,6 +24972,83 @@ case "$(kb_cap)" in
 kb_gone "$KBW"
 is "and nothing was written" "" "$(cat "$KG/act" 2>/dev/null)$(cat "$KG/act.expect" 2>/dev/null)"
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
+fi
+
+echo "== the ask popup (#1506): a opens it on a waiting ask, jumps elsewhere, closes when answered, ↵ jumps =="
+# The real binary on a private server with two ▲ agents. AUQ's transcript, under the board's
+# CLAUDE_CONFIG_DIR, holds an open main-thread AskUserQuestion in Claude Code's rows; AUP has no
+# transcript, as a tool's permission prompt leaves it. Each board writes its action to its own
+# COCKPIT_ACTION file, as the wrapper sets it. A row's question shows on its line once the fetch
+# has read the ask, so a waits for that line before it is sent.
+if need_tmux "the ask popup"; then :; else
+AU="cockpit-au-$$"; SOCKS="$SOCKS $AU"; AUD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$AUD/state" "$AUD/cfg/projects/-p" "$AUD/q" "$AUD/p"
+AUT="$AUD/cfg/projects/-p/s.jsonl"
+au_ask() {                    # <tool_use id> <question>: an assistant row that asks it
+    local u='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s",'
+    u+='"name":"AskUserQuestion","input":{"questions":[{"question":"%s","header":"Merge",'
+    u+='"multiSelect":false,"options":[{"label":"Yes","description":"squash"},'
+    u+='{"label":"No","description":"wait"}]}]}}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1" "$2"
+}
+au_result() {                 # <tool_use id>: the user row that answers it in the pane
+    local u='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s",'
+    u+='"content":"Yes"}]}}\n'
+    # shellcheck disable=SC2059  # the row is the format
+    printf "$u" "$1"
+}
+au_ask toolu_1 'Merge the au branch?' > "$AUT"
+"$TMUX_REAL" -L "$AU" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$AUD" \
+    'exec sleep 3600' >/dev/null 2>&1
+AUQ=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+AUP=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+    'exec -a claude sleep 3600')
+"$TMUX_REAL" -L "$AU" set -p -t "$AUQ" @panestate needs-input \; \
+    set -p -t "$AUQ" @cockpit_transcript "$AUT" \; \
+    set -p -t "$AUP" @panestate needs-input \; \
+    set -p -t "$AUP" @panestate_msg 'Bash: git push' >/dev/null 2>&1
+au_open() {                   # <pane> <action-dir> -> AUW, a board on that pane
+    AUW=$("$TMUX_REAL" -L "$AU" new-window -d -P -F '#{pane_id}' -t t: -c "$AUD" \
+        "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$AUD/state") CLAUDE_CONFIG_DIR=$(tq "$AUD/cfg") \
+COCKPIT_ACTION=$(tq "$2/act") $(tq "$COCKPIT_TUI_BIN") board --select $1")
+    until_cap "$AU" "$AUW" '*board · 2 agents*'
+}
+au_cap() { "$TMUX_REAL" -L "$AU" capture-pane -p -J -t "$AUW" 2>/dev/null; }
+au_foot='read-only · answer in the pane · ↵ jump'
+au_row="#1506: a on a ▲ agent with an open ask opens the popup on its question"
+au_open "$AUQ" "$AUD/q"
+until_cap "$AU" "$AUW" '*Merge the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+if until_cap "$AU" "$AUW" "*$au_foot*" && [ -z "$(cat "$AUD/q/act" 2>/dev/null)" ]; then
+    case "$(au_cap)" in *'( ) Yes'*'( ) No'*) ok "$au_row" ;;
+        *) bad "$au_row" "the question's options, nothing picked" "$(au_cap)" ;; esac
+else bad "$au_row" "$au_foot, no action" "$(au_cap)|$(cat "$AUD/q/act" 2>/dev/null)"
+fi
+au_row="#1506: the ask answered in the pane closes the popup with a note on the next snapshot"
+au_result toolu_1 >> "$AUT"
+if until_cap "$AU" "$AUW" '*the question is no longer open*'; then
+    case "$(au_cap)" in *read-only*) bad "$au_row" "no popup" "$(au_cap)" ;;
+        *) ok "$au_row" ;; esac
+else bad "$au_row" "the question is no longer open" "$(au_cap)"
+fi
+au_row="#1506: ↵ in the popup jumps to its pane"
+au_ask toolu_2 'Ship the au branch?' >> "$AUT"
+until_cap "$AU" "$AUW" '*Ship the au branch?*'
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_cap "$AU" "$AUW" "*$au_foot*" || bad "$au_row" "the popup on the newer ask" "$(au_cap)"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" Enter
+until_file "$AUD/q/act" 'jump*'
+is "$au_row" "jump $AUQ" "$(cat "$AUD/q/act" 2>/dev/null)"
+au_open "$AUP" "$AUD/p"
+"$TMUX_REAL" -L "$AU" send-keys -t "$AUW" a
+until_file "$AUD/p/act" 'jump*'
+is "#1506: a on a ▲ agent with no open ask, a permission prompt, still jumps" "jump $AUP" \
+   "$(cat "$AUD/p/act" 2>/dev/null)"
+"$TMUX_REAL" -L "$AU" kill-server >/dev/null 2>&1
+unset -f au_ask au_result au_open au_cap
+unset au_foot au_row
 fi
 
 echo "== cockpit-board: folds survive a reopen (board.state fold lines) =="
@@ -35258,79 +35432,139 @@ BRP=$("$TMUX_REAL" -L "$BRS" list-panes -a -F '#{pane_id}' | head -1)
 BRO="cockpit-br246o-$$"; SOCKS="$SOCKS $BRO"
 "$TMUX_REAL" -L "$BRO" -f /dev/null new-session -d -s o -x 100 -y 32 \
     "TERM=xterm-256color exec $TMUX_REAL -L $BRS attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$BRS" list-clients -F '#{client_name}'
+until_out '?*' "$TMUX_REAL" -L "$BRS" list-clients -F '#{client_name}' ||
+    bad "a client attaches to the branch popup's server" "a client" "none"
 brn=0
-br_run() {                    # start the script in the pane; wait for the picker
+# Each wait names the row it serves and fails that row at once, with what it waited
+# for and the screen (#1325). A wait whose time-out went unread let the next keys go
+# to whatever held the pane: one timed-out wait typed the next row's command into an open
+# picker and turned eight rows red. A failed row skips its own later checks, and the
+# next br_run starts from a fresh shell when the last run did not print BRDONE.
+br_wait() {                   # br_wait <pattern>: the pane shows it, or $BRL fails here
+    until_cap "$BRS" "$BRP" "$1" && return 0
+    bad "$BRL" "the pane showing $1" "$(br_why)"
+    return 1
+}
+# What a timed-out wait saw, for a cause no run has shown yet: the pane's command, the
+# processes under its shell and the whole screen.
+br_why() {
+    local pp
+    pp=$("$TMUX_REAL" -L "$BRS" display -p -t "$BRP" '#{pane_pid} #{pane_current_command}')
+    printf 'pane pid and command: %s\n' "$pp"
+    ps -e -o pid=,ppid=,stat=,args= | awk -v r="${pp%% *}" '
+        { pid[NR] = $1; pp[NR] = $2; ln[NR] = $0 }
+        END { k[r] = 1
+              do { c = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in k) && (pp[i] in k)) { k[pid[i]] = 1; c = 1 } } while (c)
+              for (i = 1; i <= NR; i++) if (pid[i] in k) print "process:" ln[i] }'
+    br_cap
+}
+br_fresh() {                  # a new shell in the pane, which has run what was typed to it
+    "$TMUX_REAL" -L "$BRS" respawn-pane -k -t "$BRP" -c "$BRR"
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "echo BRFRESH$brn=\$((40+2))" Enter
+    br_wait "*BRFRESH$brn=42*"
+}
+br_run() {                    # br_run <row>: the script's picker drawn, the list in it
+    BRL=$1
+    if [ "$brn" -gt 0 ]; then
+        case "$(br_cap)" in
+            *"BRDONE$brn="[0-9]*) ;;
+            *) br_fresh || return 1 ;;
+        esac
+    fi
     brn=$((brn+1))
     "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" \
         "'$DIR/scripts/tmux-branch' '$BRR'; echo BRDONE$brn=\$?" Enter
-    until_cap "$BRS" "$BRP" '*branch>*'
+    br_wait '*branch> ▏*1/[0-9]*'
 }
-br_done() { until_cap "$BRS" "$BRP" "*BRDONE$brn=[0-9]*"; }
-br_type() { "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" -l "$1"; }
-br_key()  { "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "$@"; }
+# The filter's frame: the typed text and the count drawn for it, "<sel>/<k> of <n>", or
+# "0/0" when nothing matches: the picker draws text and count in one frame, so the count is
+# the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
+br_filter() { br_type "$1" && br_wait "*branch> $1▏*${2:-[0-9] of [0-9]}*"; }
+br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
+br_type() {
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" -l "$1" && return 0
+    bad "$BRL" "send-keys to type $1" "tmux refused it"; return 1
+}
+br_key() {
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "$@" && return 0
+    bad "$BRL" "send-keys to press $*" "tmux refused it"; return 1
+}
 br_cap()  { "$TMUX_REAL" -L "$BRS" capture-pane -p -J -t "$BRP"; }
 
-br_run; br_type old; until_cap "$BRS" "$BRP" '*branch> old*'; br_key Enter; br_done
-is "↵ on a local branch switches to it" "old" "$(br_cur "$BRR")"
+if br_run "↵ on a local branch switches to it" && br_filter old && br_key Enter && br_done; then
+    is "$BRL" "old" "$(br_cur "$BRR")"
+fi
 git -C "$BRR" switch -q main
 
-br_run; br_type only-remote; until_cap "$BRS" "$BRP" '*branch> only-remote*'; br_key Enter; br_done
-is "↵ on a remote-only branch creates a local one" "only-remote" "$(br_cur "$BRR")"
-is "and it tracks the remote" "origin/only-remote" \
-   "$(git -C "$BRR" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)"
+if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote &&
+    br_key Enter && br_done; then
+    is "$BRL" "only-remote" "$(br_cur "$BRR")"
+    is "and it tracks the remote" "origin/only-remote" \
+       "$(git -C "$BRR" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)"
+fi
 git -C "$BRR" switch -q main
 
-br_run; br_type newbr; until_cap "$BRS" "$BRP" '*branch> newbr*'; br_key M-Enter; br_done
-is "alt-↵ creates the branch named by the filter" "newbr" "$(br_cur "$BRR")"
+if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr 0/0 &&
+    br_key M-Enter && br_done; then
+    is "$BRL" "newbr" "$(br_cur "$BRR")"
+fi
 git -C "$BRR" switch -q main
 
-br_run; br_type held; until_cap "$BRS" "$BRP" '*branch> held*'
-case "$(br_cap)" in
-    *⑂*) ok "a branch held by another worktree wears ⑂" ;;
-    *) bad "a branch held by another worktree wears ⑂" "a ⑂ mark" "$(br_cap | sed -n 1,6p)" ;;
-esac
-br_key Enter; br_done
-# #303: not a note any more; with no pane in that worktree, a window opens there.
-# #566: its path reads empty until tmux finds its shell, so wait for it.
-br_win1_path() {
-    "$TMUX_REAL" -L "$BRS" list-panes -a -F '#{window_index} #{pane_current_path}' |
-        sed -n 's/^1 //p'
-}
-until_out "$(printf '%q' "$BRW")" br_win1_path
-is "↵ on it opens a window in that worktree (#303)" "$BRW" "$(br_win1_path)"
-"$TMUX_REAL" -L "$BRS" kill-window -t t:1; "$TMUX_REAL" -L "$BRS" select-window -t "$BRP"
-is "and nothing was switched" "main" "$(br_cur "$BRR")"
+if br_run "a branch held by another worktree wears ⑂" && br_filter held; then
+    case "$(br_cap)" in
+        *⑂*) ok "$BRL" ;;
+        *) bad "$BRL" "a ⑂ mark" "$(br_cap | sed -n 1,6p)" ;;
+    esac
+    BRL="↵ on it opens a window in that worktree (#303)"
+    if br_key Enter && br_done; then
+        # #303: not a note any more; with no pane in that worktree, a window opens there.
+        # #566: its path reads empty until tmux finds its shell, so wait for it.
+        br_win1_path() {
+            "$TMUX_REAL" -L "$BRS" list-panes -a -F '#{window_index} #{pane_current_path}' |
+                sed -n 's/^1 //p'
+        }
+        until_out "$(printf '%q' "$BRW")" br_win1_path
+        is "$BRL" "$BRW" "$(br_win1_path)"
+        "$TMUX_REAL" -L "$BRS" kill-window -t t:1; "$TMUX_REAL" -L "$BRS" select-window -t "$BRP"
+        is "and nothing was switched" "main" "$(br_cur "$BRR")"
+    fi
+fi
 
 # A name made of shell syntax: printed as itself, handled as itself.
 BRH='feat/$(touch${IFS}x);`id`'
-br_run; br_type 'feat/'; until_cap "$BRS" "$BRP" '*branch> feat/*'
-case "$(br_cap)" in
-    *'feat/$(touch${IFS}x);`id`'*) ok "a branch named with shell syntax is drawn exactly" ;;
-    *) bad "a branch named with shell syntax is drawn exactly" "$BRH" "$(br_cap | sed -n 1,5p)" ;;
-esac
-br_key Enter; br_done
-is "↵ switches to that exact ref" "$BRH" "$(br_cur "$BRR")"
-is "and no command in the name ran" "none" \
-    "$([ -e "$BRR/x" ] || [ -e "$HOME/x" ] && echo ran || echo none)"
+if br_run "a branch named with shell syntax is drawn exactly" && br_filter 'feat/'; then
+    case "$(br_cap)" in
+        *'feat/$(touch${IFS}x);`id`'*) ok "$BRL" ;;
+        *) bad "$BRL" "$BRH" "$(br_cap | sed -n 1,5p)" ;;
+    esac
+    BRL="↵ switches to that exact ref"
+    if br_key Enter && br_done; then
+        is "$BRL" "$BRH" "$(br_cur "$BRR")"
+        is "and no command in the name ran" "none" \
+            "$([ -e "$BRR/x" ] || [ -e "$HOME/x" ] && echo ran || echo none)"
+    fi
+fi
 git -C "$BRR" switch -q main
 
 # tmux formats: a name with #( ) or #{ } must stay text wherever it is shown. The
 # popup and git's "Switched to" line are drawn by the pane itself, so the proof is
 # that the literal survives to the screen and no #(...) ran.
 BRF='#(touch${IFS}F)#{pid}'
-br_run; br_type '#{pid}'; until_cap "$BRS" "$BRP" '*branch> #{pid}*'
-case "$(br_cap)" in
-    *'#(touch${IFS}F)#{pid}'*) ok "a #( ) #{ } branch name is drawn exactly" ;;
-    *) bad "a #( ) #{ } branch name is drawn exactly" "$BRF" "$(br_cap | sed -n 1,5p)" ;;
-esac
-br_key Enter; br_done
-is "↵ switches to that exact ref" "$BRF" "$(br_cur "$BRR")"
-case "$(br_cap)" in
-    *"Switched to branch '$BRF'"*) ok "git's message shows the name unexpanded" ;;
-    *) bad "git's message shows the name unexpanded" "Switched to branch '$BRF'" \
-            "$(br_cap | tail -5)" ;;
-esac
+if br_run "a #( ) #{ } branch name is drawn exactly" && br_filter '#{pid}'; then
+    case "$(br_cap)" in
+        *'#(touch${IFS}F)#{pid}'*) ok "$BRL" ;;
+        *) bad "$BRL" "$BRF" "$(br_cap | sed -n 1,5p)" ;;
+    esac
+    BRL="↵ switches to that exact ref"
+    if br_key Enter && br_done; then
+        is "$BRL" "$BRF" "$(br_cur "$BRR")"
+        case "$(br_cap)" in
+            *"Switched to branch '$BRF'"*) ok "git's message shows the name unexpanded" ;;
+            *) bad "git's message shows the name unexpanded" "Switched to branch '$BRF'" \
+                    "$(br_cap | tail -5)" ;;
+        esac
+    fi
+fi
 # The argv log is deterministic where the file check is not (#() runs async).
 is "and tmux was never handed the name" "0" "$(grep -c -e '#{pid}' -e 'touch' "$BRTL" 2>/dev/null)"
 is "(the shim saw the script's own tmux calls)" "yes" "$([ -s "$BRTL" ] && echo yes || echo no)"
@@ -35343,23 +35577,27 @@ git -C "$BRR" switch -q main
 # git's own refusal is the popup's ✕ note, verbatim, and the picker stays (#228):
 # no [any key] screen in between.
 echo dirty > "$BRR/a"
-br_run; br_type conf; until_cap "$BRS" "$BRP" '*branch> conf*'; br_key Enter
-if until_cap "$BRS" "$BRP" '*✕*overwritten*'; then ok "a refused switch is git's wording on the ✕ note"
-else bad "a refused switch is git's wording on the ✕ note" "✕ … overwritten" "$(br_cap | head -8)"; fi
-case "$(br_cap)" in
-    *'any key'*) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
-    *'branch> conf'*) ok "the picker stays, with no [any key] screen" ;;
-    *) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
-esac
-is "and the refused switch switched nothing" "main" "$(br_cur "$BRR")"
-br_key Escape; br_done
+if br_run "a refused switch is git's wording on the ✕ note" && br_filter conf && br_key Enter &&
+    br_wait '*✕*overwritten*'; then
+    ok "$BRL"
+    case "$(br_cap)" in
+        *'any key'*) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
+        *'branch> conf'*) ok "the picker stays, with no [any key] screen" ;;
+        *) bad "the picker stays, with no [any key] screen" "branch> conf" "$(br_cap | head -8)" ;;
+    esac
+    is "and the refused switch switched nothing" "main" "$(br_cur "$BRR")"
+    BRL="esc leaves the refused picker"
+    br_key Escape && br_done
+fi
 git -C "$BRR" checkout -q -- a
 
 # ctrl-n moves down: it never creates a branch from the filter text.
 before=$(git -C "$BRR" for-each-ref --format='%(refname)' refs/heads | sort | tr '\n' ' ')
-br_run; br_type zzz; until_cap "$BRS" "$BRP" '*branch> zzz*'; br_key C-n Escape; br_done
-is "ctrl-n after typing creates no branch" "$before" \
-   "$(git -C "$BRR" for-each-ref --format='%(refname)' refs/heads | sort | tr '\n' ' ')"
+if br_run "ctrl-n after typing creates no branch" && br_filter zzz 0/0 && br_key C-n Escape &&
+    br_done; then
+    is "$BRL" "$before" \
+       "$(git -C "$BRR" for-each-ref --format='%(refname)' refs/heads | sort | tr '\n' ' ')"
+fi
 "$TMUX_REAL" -L "$BRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$BRS" kill-server >/dev/null 2>&1
 git -C "$BRR" worktree remove --force "$BRW" >/dev/null 2>&1

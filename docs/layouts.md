@@ -157,7 +157,8 @@ has restored or its offer was declined, and the client it attaches is then not s
 On the paths `tm` does not see, the line's one-shot sets it once the first client has been
 shown the line. A load sets it at once when `layout pinned` names no save, or
 when a client is on a session already (the plugin added to, or reloaded into, a
-running server). A `cockpit-tui` that cannot say (missing, stale, or refusing it) leaves the
+running server). A `cockpit-tui` that cannot say (missing, stale, refusing it, or silent past
+its bound) leaves the
 decision to a later load: a reload decides at once, since a client is
 on a session then, and otherwise it is the next server's start. The automatic saves wait for
 the decision: until it is made, each one writes no save and records `skipped: the restore is
@@ -168,7 +169,10 @@ cockpit-tui: layout: the save to restore, <name>, cannot be read: <why>` for a s
 in schema 1, which `tm -r` would refuse too. An answer with exit 0 that is not a save line, one
 line of `layout list`'s four tab-separated fields with none empty, is refused the same way, by
 `tmux-cockpit: cockpit-tui layout pinned's answer is not a save line: <answer>`, its control
-characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`.
+characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`. A `layout
+pinned` that gives no answer within its bound, `TUI_LOCK_BOUND` (4 s), shows `tmux-cockpit: no
+answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload
+skips it` ([Installing](install.md) says more, #2666).
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
