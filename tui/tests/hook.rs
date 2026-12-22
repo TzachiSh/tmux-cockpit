@@ -3147,6 +3147,13 @@ const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
 /// the session plugin's pane read, which rides in that call under its key, with `read`. It gives
 /// the exit, the calls logged, the one trace line, read right after the hook, and stdout.
 fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
+    routed_with(name, trace, switch, read, "")
+}
+
+/// [`routed`] with `mark` set: the stub answers each state write, a call that holds a mark
+/// (#2719), with a mark tmux's format time limit cut, `running` and no pid, and with a whole one
+/// from its fifth such call on.
+fn routed_with(name: &str, trace: &str, switch: &str, read: &str, mark: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
@@ -3157,7 +3164,11 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
          {READS} ;;\n\
-         esac\n"
+         esac\n\
+         [ -z \"$STUB_MARK\" ] || for a; do case $a in *cockpit-mark:*)\n\
+         n=$(($(cat '{d}/marks' 2>/dev/null || echo 0) + 1)); echo $n > '{d}/marks'\n\
+         if [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
+         break ;; esac; done\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let stub = f.0.join("stub-tmux");
@@ -3170,6 +3181,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         ("STUB_SWITCH", switch),
         ("STUB_READ", read),
         ("STUB_PANE", "%5"),
+        ("STUB_MARK", mark),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
@@ -3181,6 +3193,14 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         serde_json::from_str(&t).expect("a JSON line")
     });
     (code, calls, line, out)
+}
+
+/// #2719: a state write whose mark tmux cuts on every call is sent again, three calls in all, and
+/// then fails the verb: it is never sent a fourth time, though the stub's fifth would be whole.
+#[test]
+fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
+    let (code, calls, _, _) = routed_with("mark-cut-always", "", "", WHOLE, "1");
+    assert_eq!((code, calls.matches("cockpit-mark:").count()), (Some(1), 3), "{calls}");
 }
 
 /// The session plugin's entry in `line`, its time left out. A UserPromptSubmit runs the wake plugin
