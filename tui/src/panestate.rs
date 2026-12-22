@@ -295,7 +295,9 @@ fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
 /// ([`quoted`]), runs only when `@panestate` still equals `held`, the state the mark showed, and
 /// `when` reads 1, both read whole ([`guard_whole`]). Unlike [`guard`], whose cut test runs a
 /// write that is due, a test the format time limit cuts writes nothing, as a resend that cannot read
-/// the state whole must never cover a newer hook's write. Over needs-input it also needs the ask's
+/// the state whole must never cover a newer hook's write. Its else body, at both levels
+/// ([`cut_else`]), tells a refusal from a cut: silence for the test read whole as 0, a newer write
+/// there, and a mark with no pid for anything else, so [`settle`] sends it again. Over needs-input it also needs the ask's
 /// key and text unset, as the first call's body had just unset them ([`ask_unset`]): a key or text
 /// there is a newer hook's ask, whose needs-input its own guard refused as already there. A newer
 /// write of the same state the mark showed, as done over running and running again, is covered,
@@ -307,7 +309,20 @@ fn resend(pane: &str, when: &str, held: &str, body: &str) -> Vec<String> {
     } else {
         held_test
     };
-    guard_whole(pane, &format!("#{{&&:{held_test},{when}}}"), body)
+    let test = format!("#{{&&:{held_test},{when}}}");
+    let e = cut_else(pane, &test);
+    let mut c = guard_whole(pane, &test, body);
+    c[5] += &format!(" \"{}\"", quoted(&e));
+    c.push(e);
+    c
+}
+
+/// The else body of a resend whose test is `test` ([`resend`], #2719): nothing when `test`
+/// reads 0 whole, a refusal, and else, a cut test, a mark with `@panestate` and no pid, which
+/// [`mark_of`] reads as a cut. Its own test chooses its 1 after the compare, as [`guard_whole`]'s
+/// does, so a cut there shows the mark too. It only shows: it never writes.
+fn cut_else(pane: &str, test: &str) -> String {
+    format!("if -F -t {pane} '#{{?#{{==:{test},0}},1,0}}' '' \"display-message -p -t {pane} '{MARK}0:#{{@panestate}}:'\"")
 }
 
 /// An ask's text as `@panestate_msg` keeps it, the poller's and a Notification's alike: untrusted
@@ -819,6 +834,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         }
         return c;
     }
+    let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
     let ask = match &r {
         Req::Asked(a) => ask_writes(pane, a),
         Req::Notice(m) => msg_writes(pane, m),
@@ -826,13 +842,8 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
     };
     ask.into_iter()
         .chain(own_part(pane, &own.config, own.scrub, now))
-        .chain(call_with(pane, &r, Some(now), &fg_clause(pane, now), mark))
+        .chain(call_with(pane, &r, Some(now), &fg, mark))
         .collect()
-}
-
-/// The `@cockpit_fg` refresh in [`own_call`]'s guarded body, to `now`.
-fn fg_clause(pane: &str, now: u64) -> String {
-    format!(" ; set-option -pq -t {pane} @cockpit_fg {now}")
 }
 
 /// The request `r`'s call for `pane`, with `now` the unix second for needs-input's stamp, none for a
@@ -1056,7 +1067,7 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
         if mark.is_some() {
             marked.push(r.clone());
         }
-        let call = match own_of(&r, own) {
+        let call = match own.filter(|_| owns(&r) || matches!(r, Req::Relayed { .. })) {
             Some((o, at)) => own_call(pane, r, at, o, mark),
             None => request_call(pane, r, now, mark),
         };
@@ -1069,7 +1080,7 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
     if !argv.is_empty() {
         let said = sent(&argv)?;
         for (at, r) in marked.iter().enumerate() {
-            if let Some(why) = settle(pane, r, now, own, &said, at)? {
+            if let Some(why) = settle(pane, r, now, &said, at) {
                 report.get_or_insert(why);
             }
         }
@@ -1077,17 +1088,11 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
     for r in lone {
         let mark = sets(&r).map(|_| 0);
         let said = sent(&request_call(pane, r.clone(), now, mark))?;
-        if let Some(why) = settle(pane, &r, now, own, &said, 0)? {
+        if let Some(why) = settle(pane, &r, now, &said, 0) {
             report = report.or(Some(why));
         }
     }
     Ok(report)
-}
-
-/// `own` when the state `r` is the hook's own pane's call ([`owns`], or a relay's), as
-/// [`send_with`] picks [`own_call`].
-fn own_of<'a>(r: &Req, own: Option<(&'a Own, u64)>) -> Option<(&'a Own, u64)> {
-    own.filter(|_| owns(r) || matches!(r, Req::Relayed { .. }))
 }
 
 /// The state word `r`'s guarded call sets on `@panestate`, which its mark is read against (#2719):
@@ -1132,7 +1137,7 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// mark: the guard refused, and that is done. A whole mark with the state `r` sets: done. Any
 /// other mark, a state the set did not leave or a mark tmux's format time limit cut, is a cut: it
 /// writes one line in the log and sends the guarded call alone again ([`resend`]), never the
-/// pane writes or the rest of the list, under a test that also needs `@panestate` to hold what
+/// pane writes, the own part or the rest of the list, under a test that also needs `@panestate` to hold what
 /// the mark showed, so a newer hook's write of a different state stays ([`resend`]). A set that
 /// did land and only lost its mark is refused by its own guard, which never passes over the state
 /// it sets. A cut mark that shows no state cannot tell whether the set landed: two cuts in one
@@ -1140,47 +1145,48 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// and is not sent again. Up to
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
-/// into a guard's format.
-fn settle(pane: &str, r: &Req, now: Option<u64>, own: Option<(&Own, u64)>, said: &str, at: usize) -> Result<Report, String> {
-    let Some(want) = sets(r) else { return Ok(None) };
+/// into a guard's format. A resend tmux refuses or does not answer is the error too, and like the
+/// others it ends no list ([`Report`]).
+fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Report {
+    let Some(want) = sets(r) else { return None };
     let tries = crate::data::READ_TRIES;
     let mut seen = mark_of(said, at);
     for n in 1..=tries {
         let shown = match seen {
-            None => return Ok(None),
-            Some((s, true)) if s == want => return Ok(None),
+            None => return None,
+            Some((s, true)) if s == want => return None,
             Some((s, false)) if s.is_empty() => {
-                return Ok(Some(format!(
+                return Some(format!(
                     "tmux cut the state write of {pane} and its report, so it may not have landed"
-                )));
+                ));
             }
             Some((s, _)) => s,
         };
         if !["", "running", "needs-input", "done", "error"].contains(&shown.as_str()) {
-            return Ok(Some(format!(
+            return Some(format!(
                 "the state write of {pane} found @panestate holding {shown:?}, which no state write leaves"
-            )));
+            ));
         }
         if n == tries {
-            return Ok(Some(format!("tmux cut the state write of {pane} {tries} times")));
+            return Some(format!("tmux cut the state write of {pane} {tries} times"));
         }
         crate::data::log(&format!("tmux cut the state write {pane}, try {n} of {tries}"));
         let mark = Some(Mark {
             at: 0,
             held: Some(shown.as_str()),
         });
-        let call = match own_of(r, own) {
-            Some((_, t)) if matches!(r, Req::Relayed { .. }) => call_with(pane, r, Some(t), "", mark),
-            Some((_, t)) => call_with(pane, r, Some(t), &fg_clause(pane, t), mark),
-            None => call_with(pane, r, now, "", mark),
-        };
-        seen = mark_of(&sent(&call)?, 0);
+        // the first call's body already refreshed the own part's @cockpit_fg, so the resend has no more
+        match sent(&call_with(pane, r, now, "", mark)) {
+            Ok(said) => seen = mark_of(&said, 0),
+            Err(e) => return Some(e),
+        }
     }
-    Ok(None)
+    None
 }
 
 /// What [`settle`] says of a state write that tmux took (#2719): none when it landed or was
-/// refused, else why it may not have. Unlike a call tmux refused or did not answer, it ends no list:
+/// refused, else why it may not have, a resend tmux refused or did not answer among them. Unlike a
+/// first call tmux refused or did not answer, it ends no list:
 /// [`send_with`] sends the calls after it and gives the first such word back at the end, and the
 /// hook runs its put-back and poller start before it says it.
 pub type Report = Option<String>;
@@ -1413,11 +1419,12 @@ pub fn poll(pane: &str, st: State, ask: Option<&str>) -> Result<(), TmuxError> {
 mod tests {
     use super::*;
 
-    /// #2719: a state write sent again is its guarded call alone, [`guard_whole`]'s, and neither its
-    /// if-shell nor the inner if has an else body, so a test the format time limit cuts writes
-    /// nothing. [`guard`]'s else body runs on a cut test, which is right for a due write only.
+    /// #2719: a state write sent again is its guarded call alone, [`guard_whole`]'s, with an else
+    /// body at both levels that only shows a mark ([`cut_else`]), so a test the format time limit
+    /// cuts writes nothing and is sent again. [`guard`]'s else body runs the write on a cut test,
+    /// which is right for a due write only.
     #[test]
-    fn a_resend_has_no_else_body_at_either_level() {
+    fn a_resend_s_else_writes_nothing_at_either_level() {
         let r = Req::PostTool(Caller::Main, "Bash".into());
         // the body as the first send's guard() holds it, in its inner if's double quotes
         let first = call_with("%3", &r, None, "", Some(Mark { at: 0, held: None }));
@@ -1430,8 +1437,11 @@ mod tests {
         let c = call_with("%3", &r, None, "", Some(Mark { at: 0, held: Some("done") }));
         let when = keyed(&ask_test(&Caller::Main, Some("Bash")));
         let test = format!("#{{&&:#{{==:#{{@panestate}},done}},{when}}}");
-        assert_eq!(c, guard_whole("%3", &test, body));
-        assert_eq!(c.len(), 6, "an if-shell with no else word: {c:?}");
+        let (whole, e) = (guard_whole("%3", &test, body), cut_else("%3", &test));
+        assert_eq!(c.len(), 7, "an if-shell with an else body: {c:?}");
+        assert_eq!((&c[..5], &c[6]), (&whole[..5], &e));
+        assert_eq!(c[5], format!("{} \"{}\"", whole[5], quoted(&e)));
+        assert!(!e.contains("set-option") && e.contains("display-message -p"), "{e}");
     }
 
     /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook
