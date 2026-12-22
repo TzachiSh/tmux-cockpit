@@ -32,13 +32,20 @@ pub(crate) fn read() -> Result<Found, String> {
     find(Path::new(&home))
 }
 
-/// `HOME` as it is spelled, where the accounts' folders are, or why there is none.
+/// `HOME` as it is spelled, where the accounts' folders are, or why there is none. A `HOME` that
+/// is not UTF-8 reads as unset.
 pub(crate) fn home() -> Result<String, String> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    if !Path::new(&home).is_absolute() {
+    home_from(std::env::var("HOME").ok().as_deref())
+}
+
+/// [`home`]'s rule on a `HOME` value given to it: the value as it is spelled when it is an
+/// absolute path, or why it is not one (unset, empty or relative).
+pub(crate) fn home_from(home: Option<&str>) -> Result<String, String> {
+    let home = home.unwrap_or_default();
+    if !Path::new(home).is_absolute() {
         return Err("HOME is not an absolute path".into());
     }
-    Ok(home)
+    Ok(home.to_owned())
 }
 
 /// The highest number [`next_folder`] tries, so a home full of `.claude-<N>` entries ends it.
