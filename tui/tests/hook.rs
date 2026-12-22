@@ -4013,12 +4013,10 @@ fn reviewed_with(
     trace: &str,
     refuse: bool,
 ) -> (Option<i32>, String, String, bool, Option<serde_json::Value>) {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
     if let Some(body) = delta {
-        std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\n{body}\n", ran.display())).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake::write_exec(&tool, &format!("#!/bin/sh\n: > '{}'\n{body}\n", ran.display()));
     }
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[{tasks}]}}"#);
     let (said, path) = (format!("%5\u{1f}{review}"), tool.display().to_string());
@@ -4089,11 +4087,9 @@ fn drained(
     more: &[(&str, &str)],
     at: impl FnOnce(&Path),
 ) -> (Option<i32>, String, String, String, bool) {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(&format!("{name}-delta"));
     let (tool, ran) = (f.0.join("tmux-review"), f.0.join("ran"));
-    std::fs::write(&tool, format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display())).unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&tool, &format!("#!/bin/sh\n: > '{}'\nexit 0\n", ran.display()));
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]{extra}}}"#);
     let (said, path) = (format!("%5\u{1f}\u{1f}\u{1f}{queued}"), tool.display().to_string());
     let mut env = vec![("STUB_REVIEW", said.as_str()), ("COCKPIT_TMUX_REVIEW", path.as_str())];
@@ -4150,11 +4146,9 @@ fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
     assert!(!calls.contains("x ; kill-server"), "the value is in no command: {calls}");
     assert!(calls.lines().any(|l| l == set(&calls)), "{calls}");
     let p = format!(r#"{{"hook_event_name":"Stop","session_id":"{ROUTED}","background_tasks":[]}}"#);
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture("rq-lost-same-delta");
     let tool = f.0.join("tmux-review");
-    std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&tool, "#!/bin/sh\nexit 0\n");
     let path = tool.display().to_string();
     let env = [
         ("STUB_REVIEW", "%5\u{1f}pending\u{1f}\u{1f}cockpit-review-5"),
