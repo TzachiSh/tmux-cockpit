@@ -59,8 +59,10 @@ spaces:
   tag follows a space or starts the description. A `qty` is `<name> <number><unit>`, with one
   space and no space before the unit. Anything else is shown as text.
 - Bars appear only when every option of the question has a `qty` of the same name and the same
-  non-empty unit. The numbers are printed beside them, and under `NO_COLOR` no colour escape is
-  written.
+  non-empty unit, and two options or more, not all 0. Each option then gets a line under its
+  text: the name, a bar in the accent colour, and the number and unit as written, as in
+  `size ███▊ 3mb`. The largest bar is 10 cells and the others scale to it in eighths of a cell.
+  The ascii tier draws a `#` per whole cell. Under `NO_COLOR` no colour escape is written.
 
 **The action tag** goes at the end of the question's text: `[cockpit: <action> <key>=<value>
 ...]`, with `<action>` one of `merge`, `cleanup-lane` and `continue-queue`, `<key>`
@@ -213,7 +215,8 @@ tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
 `golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
 pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
 passes the description's text without its tags as `note`, `★ recommended` and `easiest` as
-`badges`, and `why`, `risk` and the undo as `meta`, all worded in `ask::popup`'s `tag_words`.
+`badges`, `why`, `risk` and the undo as `meta`, and the qty's name, bar and number as `bar`,
+all worded in `ask::popup`'s `tag_words`.
 
 ## Defaults
 

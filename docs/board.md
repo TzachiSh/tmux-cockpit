@@ -764,8 +764,9 @@ question by its digit with its picks, or `— not answered`.
 An option's tags ([ask.md, "Tags"](ask.md#tags)) are not shown as text. `★ recommended` and
 `easiest` follow its label (`*` in ascii), and a dim line under its description reads
 `why: <reason> · risk: <level> · can't be undone` (or `can be undone`), each part only when
-its tag is there. `risk: high` takes the warning colour. A tag that is not well formed stays in
-the text as written.
+its tag is there. `risk: high` takes the warning colour. When the options' quantities compare,
+each option has a bar line under that, as `size ███▊ 3mb` ([ask.md, "Tags"](ask.md#tags)).
+A tag that is not well formed stays in the text as written.
 
 | key | does |
 |-----|------|

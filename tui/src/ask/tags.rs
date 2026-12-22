@@ -1,6 +1,6 @@
 //! The option tags (#1505, D2 in docs/ask.md "Tags"): read off the end of an option's
 //! description, so the popup can show the text apart from the agent's recommendation, risk,
-//! undo, easiest mark and quantity.
+//! undo, easiest mark and quantity, and draw bars when the quantities compare.
 //!
 //! The parse is strict and guesses nothing. Each tag has the one form the doc's table gives:
 //! `[easiest]`, or the lower-case name, a colon, exactly one space and the value, as in
@@ -10,6 +10,9 @@
 //! A `qty` is a name, one space, then the number and the unit with nothing between them.
 //! A group follows one or more spaces (not a tab), or starts the description, and the spaces
 //! between groups and after the last one are not text.
+
+/// The length in eighths of a cell of the largest bar: 10 cells.
+pub const BAR_MAX: u16 = 80;
 
 /// An option's tags. A tag the agent did not give is `None`, or `false` for `easiest`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -34,6 +37,8 @@ pub enum Risk {
 pub struct Qty {
     pub name: String,
     pub value: f64,
+    /// the number as the tag wrote it, which the popup prints
+    pub text: String,
     pub unit: String,
 }
 
@@ -126,18 +131,44 @@ fn qty(v: &str) -> Option<Qty> {
     Some(Qty {
         name: name.to_string(),
         value,
+        text: number.to_string(),
         unit: unit.to_string(),
     })
+}
+
+/// One bar per option, in eighths of a cell, or `None` unless there are two options or
+/// more, each with a qty, all of one name and one non-empty unit, and not all 0. The
+/// largest value gets `BAR_MAX` and each other `value * BAR_MAX / largest`, rounded half
+/// up; 0 gets 0 and any other value at least 1.
+pub fn bars(qtys: &[Option<&Qty>]) -> Option<Vec<u16>> {
+    let qtys: Vec<&Qty> = qtys.iter().copied().collect::<Option<_>>()?;
+    let first = qtys.first()?;
+    if qtys.len() < 2 || first.unit.is_empty() || qtys.iter().any(|q| q.name != first.name || q.unit != first.unit) {
+        return None;
+    }
+    let max = qtys.iter().map(|q| q.value).fold(0.0, f64::max);
+    if max == 0.0 {
+        return None;
+    }
+    let eighths = |v: f64| {
+        if v == 0.0 {
+            0
+        } else {
+            ((v * f64::from(BAR_MAX) / max).round() as u16).max(1)
+        }
+    };
+    Some(qtys.iter().map(|q| eighths(q.value)).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn q(name: &str, value: f64, unit: &str) -> Qty {
+    fn q(name: &str, text: &str, unit: &str) -> Qty {
         Qty {
             name: name.into(),
-            value,
+            value: text.parse().unwrap(),
+            text: text.into(),
             unit: unit.into(),
         }
     }
@@ -227,21 +258,28 @@ mod tests {
             (
                 "[qty: p-95_ms 12.5ms]",
                 Tags {
-                    qty: Some(q("p-95_ms", 12.5, "ms")),
+                    qty: Some(q("p-95_ms", "12.5", "ms")),
+                    ..Tags::default()
+                },
+            ),
+            (
+                "[qty: size 007.50mb]",
+                Tags {
+                    qty: Some(q("size", "007.50", "mb")),
                     ..Tags::default()
                 },
             ),
             (
                 "[qty: files 3]",
                 Tags {
-                    qty: Some(q("files", 3.0, "")),
+                    qty: Some(q("files", "3", "")),
                     ..Tags::default()
                 },
             ),
             (
                 "[qty: cpu 40%]",
                 Tags {
-                    qty: Some(q("cpu", 40.0, "%")),
+                    qty: Some(q("cpu", "40", "%")),
                     ..Tags::default()
                 },
             ),
@@ -266,7 +304,7 @@ mod tests {
             risk: Some(Risk::Medium),
             undo: Some(false),
             easiest: true,
-            qty: Some(q("lines", 120.0, "")),
+            qty: Some(q("lines", "120", "")),
         };
         for n in 0..120 {
             let (mut pool, mut k, mut order) = (TAGS.to_vec(), n, Vec::new());
@@ -414,7 +452,7 @@ mod tests {
                 "[qty: a 1s]",
                 "[qty: a 2s]",
                 Tags {
-                    qty: Some(q("a", 2.0, "s")),
+                    qty: Some(q("a", "2", "s")),
                     ..Tags::default()
                 },
             ),
@@ -516,9 +554,9 @@ mod tests {
             if r.range(0, 1) == 1 {
                 let name = r.pick(&["size", "p-95", "cost_usd"]);
                 let whole = r.range(0, 999);
-                let (frac, part) = [("", 0.0), (".5", 0.5), (".25", 0.25), (".75", 0.75)][r.range(0, 3)];
+                let frac = r.pick(&["", ".5", ".25", ".75"]);
                 let unit = r.pick(&["", "s", "%", "kb"]);
-                want.qty = Some(q(name, whole as f64 + part, unit));
+                want.qty = Some(q(name, &format!("{whole}{frac}"), unit));
                 groups.push(format!("[qty: {name} {whole}{frac}{unit}]"));
             }
             for i in (1..groups.len()).rev() {
@@ -533,5 +571,70 @@ mod tests {
             d.push_str(&" ".repeat(r.range(0, 2)));
             assert_eq!(option_tags(&d), (text, want), "{d}");
         }
+    }
+
+    /// #1505: the largest value gets BAR_MAX and the others scale to it, rounded half up;
+    /// 0 gets 0.
+    #[test]
+    fn bars_scale_so_the_largest_gets_bar_max() {
+        let qs = [
+            q("lines", "160", "l"),
+            q("lines", "3", "l"),
+            q("lines", "7", "l"),
+            q("lines", "0", "l"),
+            q("lines", "100", "l"),
+        ];
+        let refs: Vec<Option<&Qty>> = qs.iter().map(Some).collect();
+        assert_eq!(bars(&refs), Some(vec![BAR_MAX, 2, 4, 0, 50]));
+    }
+
+    /// #1505: a value too small to round to an eighth still gets one.
+    #[test]
+    fn a_tiny_value_gets_one_eighth() {
+        let (big, tiny) = (q("cost", "1000", "usd"), q("cost", "0.01", "usd"));
+        assert_eq!(bars(&[Some(&big), Some(&tiny)]), Some(vec![BAR_MAX, 1]));
+    }
+
+    /// #1505: quantities of two names give no bars.
+    #[test]
+    fn two_names_give_no_bars() {
+        let (a, b) = (q("size", "3", "kb"), q("lines", "4", "kb"));
+        assert_eq!(bars(&[Some(&a), Some(&b)]), None);
+    }
+
+    /// #1505: quantities of two units give no bars.
+    #[test]
+    fn two_units_give_no_bars() {
+        let (a, b) = (q("size", "3", "kb"), q("size", "4", "mb"));
+        assert_eq!(bars(&[Some(&a), Some(&b)]), None);
+    }
+
+    /// #1505: quantities with no unit give no bars.
+    #[test]
+    fn an_empty_unit_gives_no_bars() {
+        let (a, b) = (q("files", "3", ""), q("files", "4", ""));
+        assert_eq!(bars(&[Some(&a), Some(&b)]), None);
+    }
+
+    /// #1505: one option with no qty gives no bars to the others.
+    #[test]
+    fn a_missing_qty_gives_no_bars() {
+        let (a, b) = (q("size", "3", "kb"), q("size", "4", "kb"));
+        assert_eq!(bars(&[Some(&a), None, Some(&b)]), None);
+    }
+
+    /// #1505: a single option, or none, has nothing to compare and gets no bar.
+    #[test]
+    fn a_single_option_gets_no_bar() {
+        let a = q("size", "3", "kb");
+        assert_eq!(bars(&[Some(&a)]), None);
+        assert_eq!(bars(&[]), None);
+    }
+
+    /// #1505: when every value is 0 there are no bars.
+    #[test]
+    fn all_zeros_give_no_bars() {
+        let (a, b) = (q("size", "0", "kb"), q("size", "0", "kb"));
+        assert_eq!(bars(&[Some(&a), Some(&b)]), None);
     }
 }

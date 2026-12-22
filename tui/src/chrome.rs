@@ -150,13 +150,15 @@ pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back
 /// One option as [`question`] draws it: the label, the note wrapped in full
 /// under it, and the mark before it (the panel's ★, or a blank). The badges go
 /// after the label, and the meta parts on a dim line under the note, each set
-/// joined by a dot; the panel passes none of either.
+/// joined by a dot. The bar parts go on a line of their own under those, joined
+/// by a space. The panel passes none of the three.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
     pub badges: Vec<String>,
     pub meta: Vec<Span<'static>>,
+    pub bar: Vec<Span<'static>>,
 }
 
 /// A picker entry: the cursor, the number, the text wrapped under itself, and
@@ -232,30 +234,33 @@ pub fn question(
             if !r.note.is_empty() {
                 out.extend(many(&r.note, tw, &pad, dim));
             }
-            // the meta parts fill a line each in turn, and a part wider than a line wraps alone
+            // the meta parts, then the bar's, fill a line each in turn, and a part wider than a
+            // line wraps alone
             let room = tw.saturating_sub(pad.width());
-            let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
-            for part in &r.meta {
-                let pw = part.width();
-                if !line.is_empty() && used + sep.width() + pw > room {
-                    out.push(Line::from(std::mem::take(&mut line)));
-                    used = 0;
+            for (parts, gap) in [(&r.meta, sep.as_str()), (&r.bar, " ")] {
+                let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
+                for part in parts {
+                    let pw = part.width();
+                    if !line.is_empty() && used + gap.width() + pw > room {
+                        out.push(Line::from(std::mem::take(&mut line)));
+                        used = 0;
+                    }
+                    if pw > room {
+                        out.extend(many(&part.content, tw, &pad, part.style));
+                        continue;
+                    }
+                    if line.is_empty() {
+                        line.push(Span::raw(pad.clone()));
+                    } else {
+                        line.push(Span::styled(gap.to_string(), dim));
+                        used += gap.width();
+                    }
+                    used += pw;
+                    line.push(part.clone());
                 }
-                if pw > room {
-                    out.extend(many(&part.content, tw, &pad, part.style));
-                    continue;
+                if !line.is_empty() {
+                    out.push(Line::from(line));
                 }
-                if line.is_empty() {
-                    line.push(Span::raw(pad.clone()));
-                } else {
-                    line.push(Span::styled(sep.clone(), dim));
-                    used += sep.width();
-                }
-                used += pw;
-                line.push(part.clone());
-            }
-            if !line.is_empty() {
-                out.push(Line::from(line));
             }
             out
         })

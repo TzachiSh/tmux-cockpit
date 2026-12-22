@@ -83,10 +83,12 @@ fn mark(multi: bool, picked: bool) -> &'static str {
     }
 }
 
-/// An option's tags as the popup shows them (#1505): the badges after its label, and the parts
-/// of the dim line under its description, `risk: high` in the warning colour. Every word the
-/// popup shows for a tag is here; a `qty` is not shown.
-fn tag_words(th: &Theme, t: &Tags) -> (Vec<String>, Vec<Span<'static>>) {
+/// An option's tags as the popup shows them (#1505): the badges after its label, the parts of
+/// the dim line under its description, `risk: high` in the warning colour, and the bar line's
+/// parts when the question's quantities compare (`eighths` is this option's bar from
+/// [`tags::bars`]): the qty's name, the bar in the accent colour, and the number and unit as
+/// the tag wrote them. Every word the popup shows for a tag is here.
+fn tag_words(th: &Theme, t: &Tags, eighths: Option<u16>) -> (Vec<String>, Vec<Span<'static>>, Vec<Span<'static>>) {
     let mut badges = vec![];
     if t.rec.is_some() {
         badges.push(format!("{} recommended", th.g.star));
@@ -110,7 +112,18 @@ fn tag_words(th: &Theme, t: &Tags) -> (Vec<String>, Vec<Span<'static>>) {
     if let Some(yes) = t.undo {
         meta.push(Span::styled(if yes { "can be undone" } else { "can't be undone" }, dim));
     }
-    (badges, meta)
+    let mut bar = vec![];
+    if let (Some(q), Some(n)) = (&t.qty, eighths) {
+        let (e, n) = (&th.g.eighths, usize::from(n));
+        bar.push(Span::styled(q.name.clone(), dim));
+        let cells = format!("{}{}", e[8].repeat(n / 8), e[n % 8]);
+        // a 0, or under a whole cell in the ascii tier, draws no bar, and the number follows the name
+        if !cells.is_empty() {
+            bar.push(Span::styled(cells, Style::new().fg(th.accent)));
+        }
+        bar.push(Span::styled(format!("{}{}", q.text, q.unit), dim));
+    }
+    (badges, meta, bar)
 }
 
 fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
@@ -270,19 +283,23 @@ impl Popup {
     fn question(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
         let (s, n) = (self.step, self.ask.questions.len());
         let q = &self.ask.questions[s];
+        let parsed: Vec<(String, Tags)> = q.options.iter().map(|o| tags::option_tags(&o.description)).collect();
+        let qtys: Vec<Option<&tags::Qty>> = parsed.iter().map(|(_, t)| t.qty.as_ref()).collect();
+        let bars = tags::bars(&qtys);
         let rows: Vec<chrome::Row> = q
             .options
             .iter()
+            .zip(&parsed)
             .enumerate()
-            .map(|(i, o)| {
-                let (text, t) = tags::option_tags(&o.description);
-                let (badges, meta) = tag_words(th, &t);
+            .map(|(i, (o, (text, t)))| {
+                let (badges, meta, bar) = tag_words(th, t, bars.as_ref().map(|b| b[i]));
                 chrome::Row {
                     label: clean(&o.label),
-                    note: clean_lines(&text),
+                    note: clean_lines(text),
                     mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
                     badges,
                     meta,
+                    bar,
                 }
             })
             .collect();
