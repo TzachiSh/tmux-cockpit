@@ -521,7 +521,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other. The footer says which. Phase 1 jumps on a `▲` and notes it on the rest. Phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
-| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. There it leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
+| `m` | on a claude between turns, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. A claude is between turns when its hooks say `done` or `error`, or when they set no state yet, as from its start until its first prompt or after an interrupt, while no task holds its turn (`@cockpit_bg`) and its hooks saw that claude start (`@cockpit_claude_pid`, #2671). There it leaves the note `switch is for a claude between turns: done, error, or started with no turn running, with no background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -539,7 +539,7 @@ priority order, and drops one whole hint at a time from the right as the width
 shrinks. `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`,
 `r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
-`m switch` on a claude whose hooks say its turn is over. The cut drops those first. On a list
+`m switch` on a claude between turns. The cut drops those first. On a list
 header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
 `n p sessions`, `/ find`. With a kept filter, `esc clear filter` comes before
 `? keys`. In the find field the bar is the field's:

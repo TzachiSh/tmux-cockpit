@@ -1,7 +1,7 @@
 //! The fleet's two headless forms and the widths a row is drawn at. The widths
 //! stay because `--rows` consumers size columns from them.
 use crate::branch::{FolderFault, folder_fault};
-use crate::data::{Pane, State, fmt_dur};
+use crate::data::{Asker, Busy, Pane, State, fmt_dur};
 use crate::theme::Theme;
 use std::path::Path;
 
@@ -253,7 +253,9 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane] if crate::board::is_pane_id(pane) => accounts_switch(pane, &stderr_note, &managed).map(|m| stderr_note(&m.said)),
+        ["switch", pane] if crate::board::is_pane_id(pane) => {
+            accounts_switch(pane, Asker::Person, &stderr_note, &managed).map(|m| stderr_note(&m.said))
+        }
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
         ["auto-all", name] => auto_all_logged(name, &managed),
@@ -477,11 +479,12 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// below) or restarted as a new session with no resume.
 /// [`switch_args`] respawns the pane, so it keeps its id and runs claude directly, as an
 /// `accounts start` window does: whatever ran in the pane before ends with the restart, a shell
-/// included. Only a claude whose hooks say its turn is over moves ([`Pane::turn_over`]), as a
-/// restart would lose a turn in flight or end its background subagents (#1984), and through the
-/// account mod one turn's requests go out on one account (#1817). Refused, with
-/// why: a pane that runs no claude ([`is_claude`](crate::data::agentid::is_claude)), one in any
-/// other state, a done or error one whose subagents still run ([`Pane::subs_running`]) or whose
+/// included. Only a claude between turns for `by` moves ([`Pane::busy`], #2671): the hand switch
+/// and the board's `m` ask as a person, auto mode as itself. A restart would lose a turn in flight
+/// or end its background subagents (#1984), and through the account mod one turn's requests go out
+/// on one account (#1817). Refused, with
+/// why: a pane that runs no claude ([`is_claude`](crate::data::agentid::is_claude)), one that
+/// [`Pane::busy`] holds, each with its reason ([`busy_line`]), one whose
 /// subagent files it cannot all read or whose `@cockpit_subs` is not a count (#2029)
 /// ([`take_unread`](crate::data::subagents::take_unread)), one
 /// the board names no account for, no pool or one that leaves the pane's account out, no other
@@ -504,7 +507,7 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
 /// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. What it
 /// did, with the account it moved to and the pane's label.
-fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, String> {
+fn accounts_switch(pane: &str, by: Asker, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
     let listed = accounts::read()?.accounts;
@@ -522,16 +525,8 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
     }
     // Only between turns: a restart would lose the turn and end the subagents, and through the
     // account mod one turn's requests go out on one account.
-    if !p.turn_over() {
-        let busy = match p.state {
-            State::Running => "is running a turn: switch it once it is done",
-            State::NeedsInput => "waits for an answer in its turn: switch it once it is done",
-            State::Done | State::Error if p.subs_running() > 0 => "has background subagents still running: switch it once they are done",
-            State::Unknown | State::Done | State::Error => {
-                "has no state from its hooks yet, so a turn may be running: switch it once it is done"
-            }
-        };
-        return Err(format!("{pane} {busy}"));
+    if let Some(busy) = p.busy(by) {
+        return Err(busy_line(pane, busy));
     }
     let on = on
         .filter(|n| n != accounts::UNSEEN)
@@ -634,6 +629,31 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
         label,
         restart: Some(why),
     })
+}
+
+/// #2671: the switch's refusal of `pane`, which [`Pane::busy`] holds for `busy`, with what to do
+/// next where there is something to do.
+fn busy_line(pane: &str, busy: Busy) -> String {
+    match busy {
+        Busy::Running => format!("{pane} is running a turn: switch it once it is done"),
+        Busy::Asking => format!("{pane} waits for an answer in its turn: switch it once it is done"),
+        Busy::Subagents => format!("{pane} has background subagents still running: switch it once they are done"),
+        Busy::NoState => format!("{pane} has no state from its hooks yet, so a turn may be running: switch it once it is done"),
+        Busy::Job => format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to switch"),
+        Busy::BgHeld => format!("{pane} has background tasks that hold its turn: switch it once they are done"),
+        Busy::BgBad(v) => format!(
+            "{pane} was not switched, as @cockpit_bg reads {v:?}, not a count of tasks: send it a prompt, which clears it, then switch it once its turn is done"
+        ),
+        Busy::ClaudeUnseen => {
+            format!("{pane}'s hooks have not seen its claude start, so a turn may be running: switch it once it has had a turn")
+        }
+        Busy::ClaudeOther => format!(
+            "{pane}'s claude is not the one its hooks saw start, so it may still be starting: switch it once it has started, or once it has had a turn"
+        ),
+        Busy::ClaudeBad(why) => format!(
+            "{pane} was not switched, as cockpit cannot tell which claude its hooks saw start: {why}: switch it once it has had a turn"
+        ),
+    }
 }
 
 /// #1817: what [`accounts_switch`] did: the account the pane moved to, its label, and for a
@@ -806,7 +826,7 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
     };
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
-    match accounts_switch(pane, &note, managed) {
+    match accounts_switch(pane, Asker::Auto, &note, managed) {
         Ok(Moved { to, label, restart, .. }) => {
             let how = restart.map(|why| format!(", restarted: {why}")).unwrap_or_default();
             let said = format!("cockpit: {label} moved from {on} to {to}: {closed}{how}");

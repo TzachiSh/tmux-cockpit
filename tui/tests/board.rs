@@ -8,7 +8,7 @@ mod fake;
 
 use cockpit_tui::board::{self, Act, EXTRAS, Focus, Grid, KEYS, Nav, Row, Sel, View};
 use cockpit_tui::data::subagents::{Sub, SubState};
-use cockpit_tui::data::{Pane, ReadFail, TmuxError};
+use cockpit_tui::data::{Mark, Pane, ReadFail, TmuxError};
 use cockpit_tui::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fake::Scratch;
@@ -2411,6 +2411,10 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
         let p = pane("%5", "api:0", "server", state);
         assert!(!(e.offered)(&p) && !listed(&p), "{state:?}");
     }
+    // #2671: with no state from its hooks, a claude its hooks saw start is between turns
+    let mut fresh = pane("%5", "api:0", "server", "");
+    fresh.claude = Mark::Own;
+    assert!((e.offered)(&fresh) && listed(&fresh), "a claude that has not had a turn");
     let mut shell = pane("%5", "api:0", "server", "done");
     shell.cmd = "bash".into();
     assert!(!(e.offered)(&shell) && !listed(&shell), "a pane whose claude is gone");
@@ -2421,7 +2425,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     assert!(!(e.offered)(&guessed) && !listed(&guessed), "a done the hooks did not set");
     assert_eq!(
         e.not_here,
-        "switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running"
+        "switch is for a claude between turns: done, error, or started with no turn running, with no background work running"
     );
 }
 

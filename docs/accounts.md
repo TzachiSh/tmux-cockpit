@@ -240,17 +240,20 @@ so a respawn it refuses unsets nothing. The folder's options, `@cockpit_dir`, `@
 the new claude's hooks run, the tile shows no state and names no account, and a layout save records
 no config dir for the pane.
 
-It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
-hits its limit ends, and none of whose background subagents still runs, since a restart would
-lose a turn still running and end those subagents, and through the account mod one turn's
-requests go out on one account. Otherwise it moves nothing and says why. The
+It moves only a claude between turns, and none of whose background subagents still runs, since
+a restart would lose a turn still running and end those subagents, and through the account mod
+one turn's requests go out on one account. Its hooks' `done`, or `error`, which is how a turn
+that hits its limit ends, is between turns. So, for the switch by hand and the board's `m`, is a
+claude whose hooks set no state yet, as from its start until its first prompt or after an
+interrupt, while no task holds its turn (`@cockpit_bg`) and its hooks saw that claude start
+(`@cockpit_claude_pid` names the claude in the pane, #2671). Auto mode moves only on `done` or
+`error`. Otherwise it moves nothing and says why, and what to do next. The
 reasons include no pool, the pane's account left out of it, no other account open, a reading it
 cannot read, a pane that is busy, still runs background subagents or has subagent files it cannot
 read, runs no claude or has no account (`?`), and a folder tmux could not enter.
 
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only
-on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
-transcript, and a refusal stays on the footer until a key. The pane keeps its id, and the board
+on a claude between turns by the same rule, and a refusal stays on the footer until a key. The pane keeps its id, and the board
 comes back with it selected. The board's note is the last line the switch wrote on stderr, with
 the pane's label in place of its id:
 

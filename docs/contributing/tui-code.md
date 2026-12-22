@@ -124,7 +124,7 @@ id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
 subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
-role, allow: Option<Allowance>, account: Option<String>
+role, allow: Option<Allowance>, account: Option<String>, bg: Count, claude: Mark
 ```
 
 Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the three ages
@@ -287,6 +287,19 @@ sessions (`Fleet`), not on a `Pane`. The worker keeps the last good read's, as i
 panes. The header ends with it, `✕ agent view cannot poll: <message>`, its message cut to fit
 beside the stale age, the one part that outlasts it, and the redraw gate takes it, so a change
 to it alone redraws a settled board (#1738).
+
+**`bg`:** `@cockpit_bg` (FIELDS' `Field::Bg`), the tasks that hold the pane's turn at its last
+`Stop`, as a `Count`: `Unset` when empty, `Held` for a count above 0, as the hook writes it, and
+`Bad` with the value as read for anything else. Every row reads it. Only `Pane::busy` uses it
+(#2671).
+
+**`claude`:** whether `@cockpit_claude_pid` (FIELDS' `Field::ClaudePid`), the claude the session
+hook named at its `SessionStart`, names the claude in the pane, as a `Mark`: `Unset`, `Own` when
+it equals that claude's `<pid>:<start>` (`data::claude_proc`'s shape), `Other`, or `Bad` with why
+it cannot be told. A row reads it only when the hooks set no state, with one read of the
+pane's claude under `/proc`, and it is `Unset` on every other row. Only `Pane::busy` uses it,
+which with `Asker::Person` takes such a claude as between turns when the mark is `Own` and `bg`
+is `Unset`. `Asker::Auto` keeps the hooks' `done` or `error` alone (#2671).
 
 ### Signatures and the transcript reader
 
