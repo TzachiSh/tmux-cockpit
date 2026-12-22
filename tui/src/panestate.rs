@@ -1080,6 +1080,34 @@ pub fn gone(root: &Path, pane: &str, mark: &str, glob: &str, cmd: &str) -> Optio
     (!runs_agent(glob, cmd) && mark_gone(root, mark)).then(|| call_with(pane, &Req::Gone(mark.into()), None, ""))
 }
 
+/// The heal (#2711): [`gone`]'s call for each pane with a state and a mark whose claude is gone
+/// and that runs no agent, from one pane list. The sweep runs it, and so does the hook's dispatcher
+/// at a turn's edge that woke no poller (crate::hook::dispatch). The list or each call that tmux
+/// refused or gave no answer to, in its words.
+pub fn heal() -> Vec<String> {
+    // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
+    // out of this list and the next heal sends its call. A row cut short can send gone's call, but its guard
+    // clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
+    let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
+    let row = format!("#{{pane_id}} {GLOB_FIELD} #{{@cockpit_claude_pid}} #{{pane_current_command}}");
+    let l = match tmux_said(&["list-panes", "-a", "-f", marked, "-F", &row]) {
+        Ok(l) => l,
+        Err(e) => return vec![format!("list-panes: {e}")],
+    };
+    let root = proc_root();
+    let mut refused = Vec::new();
+    let rows = l.lines().map(|r| r.splitn(4, ' ').collect::<Vec<_>>());
+    for c in rows.filter_map(|f| match f[..] {
+        [p, g, m, cmd] => gone(&root, p, m, g, cmd),
+        _ => None,
+    }) {
+        if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
+            refused.push(e);
+        }
+    }
+    refused
+}
+
 /// What a sweep did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Swept {
@@ -1091,8 +1119,7 @@ pub enum Swept {
     Nothing,
 }
 
-/// The sweep: first [`gone`]'s call for each pane with a state and a mark whose claude is gone
-/// and that runs no agent, from one pane list, then the formats' write, every window's sums, every session's and the
+/// The sweep: first the [`heal`], then the formats' write, every window's sums, every session's and the
 /// fleet's, in batches under [`BATCH_MAX`], each one `if-shell -F 1` call. tmux's hooks run it for what moves
 /// or ends panes with no transition (cockpit.tmux), and the load runs it with no seq. With a seq of
 /// digits it waits [`SWEEP_PAUSE`] first and walks only if no newer event bumped
@@ -1115,27 +1142,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     let Some(last) = windows.last() else {
         return Swept::Nothing;
     };
-    let mut refused = Vec::new();
-    // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
-    // out of this sweep and the next sweep sends its call. A row cut short can send gone's call, but its guard
-    // clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
-    let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
-    let row = format!("#{{pane_id}} {GLOB_FIELD} #{{@cockpit_claude_pid}} #{{pane_current_command}}");
-    match tmux_said(&["list-panes", "-a", "-f", marked, "-F", &row]) {
-        Ok(l) => {
-            let root = proc_root();
-            let rows = l.lines().map(|r| r.splitn(4, ' ').collect::<Vec<_>>());
-            for c in rows.filter_map(|f| match f[..] {
-                [p, g, m, cmd] => gone(&root, p, m, g, cmd),
-                _ => None,
-            }) {
-                if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
-                    refused.push(e);
-                }
-            }
-        }
-        Err(e) => refused.push(format!("list-panes: {e}")),
-    }
+    let mut refused = heal();
     let mut clauses = vec![format!(" ; {}", defs())];
     clauses.extend(windows.iter().map(|&w| win_sums(w)));
     match tmux_said(&["list-sessions", "-F", "#{session_id}"]) {

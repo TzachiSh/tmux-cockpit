@@ -446,12 +446,16 @@ window, session and fleet sums and the boards' wake in one guarded tmux call, wh
 state, and writes nothing of the pane's own, which the hook verbs write. It exits 0 when tmux took
 the call, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
 stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
-(`panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
+(`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
 `@cockpit_claude_pid`, a pane that runs no agent (`runs_agent` in data.rs, the test the poller's
 scan makes too) and whose mark names a pid that is gone or another start time gets off's call,
 the mark unset and its queued review's buffer deleted, under a guard that tmux tests again and
 that clears only on a test that reads 1 whole. The poller's tick sends the same call for a pane
-of its dir. Then sweep writes the formats, every window's sums, every session's and the fleet's, in
+of its dir. The hook's dispatcher runs the same heal after its writes at a turn's edge (a
+prompt, a Stop, a SessionStart's off) when its poke woke no poller: `push::poke` counts the FIFOs
+whose reader it reached, a full pipe's included. With no poke (the wake plugin off or observed, or
+no state folder) it does not heal. The trace's `tmux_calls` leaves the heal's calls out, as the
+line is written before them. Then sweep writes the formats, every window's sums, every session's and the fleet's, in
 `if-shell -F 1` batches under 12000 bytes, as tmux's client refuses a command over 16384 bytes. With
 a SEQ of digits it waits 200 ms and lists the windows only while `@cockpit_sweep_seq` still holds
 it, so of a burst of window events the newest walks. It exits 0 after a walk tmux took

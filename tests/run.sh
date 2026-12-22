@@ -14132,6 +14132,45 @@ u_shim "$GND/t/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) '"$(tq "$S
     sed "s/^'"$GNE"' 1 \(.*\) claude\$/'"$GNE"' 0 \1 sh/"; exit 0 ;; esac'
 is "#2711: ...and an agent the pane list missed keeps its state" "rc=0|needs-input" \
     "$(PATH="$GND/t:$PATH" gn_sweep)|$(gn display -p -t e: '#{@panestate}')"
+# A hook at a turn's edge in any pane heals the same panes once its own write and its poke are
+# made, when the poke woke no poller: a woken poller's tick heals the panes of its dir. Each hook
+# runs in e, the stand-in claude, whose heal leaves it as it is. A FIFO held open on fd 8 is a
+# poller's (#2255). The stand-in tmux logs each pane list of the heal's.
+GNU=bbbbbbbb-2711-4222-8333-444444444444; GNABI=$("$COCKPIT_TUI_BIN" hook --abi)
+mkdir -m 700 "$GND/st" "$GND/st/tmux-cockpit" "$GND/st/tmux-cockpit/wake" "$GND/f" "$GND/l"
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$GND/l/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) echo x >> '"$(tq "$GND/lp")"' ;; esac'
+gn_hook() {                   # <verb> <event> <payload rest> [env...]: a hook in e, "rc=N"
+    printf '{"session_id":"%s","hook_event_name":"%s"%s}\n' "$GNU" "$2" "$3" |
+        env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_PID TMUX="$SOCKDIR/$GN,0,0" TMUX_PANE="$GNE" \
+            XDG_STATE_HOME="$GND/st" COCKPIT_PROC_DIR="$GND/proc" PATH="$GND/l:$PATH" "${@:4}" \
+            "$COCKPIT_TUI_BIN" hook --abi "$GNABI" "$1" >/dev/null 2>&1
+    echo "rc=$?"
+}
+gn_dead() { : > "$GND/lp"; gn set -p -t a: @panestate needs-input \; set -p -t a: @cockpit_claude_pid 4242:9 \
+    \; set -p -t e: @panestate needs-input >/dev/null 2>&1; }
+gn_ae() { echo "$(gn display -p -t a: '#{@panestate}')|$(gn display -p -t a: '#{@cockpit_claude_pid}')|$(
+    gn display -p -t e: '#{@panestate}')"; }
+gn_lists() { wc -l < "$GND/lp" | tr -d ' '; }
+gn_dead
+is "#2711: a UserPromptSubmit whose wake reached no poller ends a gone claude's state in another pane" \
+    "rc=0|||running|1" "$(gn_hook session UserPromptSubmit ',"prompt":"go"')|$(gn_ae)|$(gn_lists)"
+gn_dead
+# shellcheck disable=SC2016 # the shim's own words, read when it runs
+u_shim "$GND/f/tmux" "$SHIM/tmux" 'case "$*" in "list-panes -a -f "*) exit 1 ;; esac'
+is "#2711: ...and a pane list tmux refuses is the verb's error after the hook's own write" \
+    "rc=1|needs-input|4242:9|running" "$(gn_hook session UserPromptSubmit ',"prompt":"go"' PATH="$GND/f:$PATH")|$(gn_ae)"
+# A SessionStart of a fork wakes the board and writes no state: no turn's edge.
+gn_dead
+is "#2711: ...and a hook that pokes at no turn's edge ends none" "rc=0|needs-input|4242:9|needs-input|0" \
+    "$(gn_hook session SessionStart ',"source":"fork","cwd":"/"')|$(gn_ae)|$(gn_lists)"
+gn_dead
+mkfifo -m 600 "$GND/st/tmux-cockpit/wake/1.0"
+exec 8<>"$GND/st/tmux-cockpit/wake/1.0"
+GNR=$(gn_hook session UserPromptSubmit ',"prompt":"go"')"|$(gn_ae)|$(gn_lists)"
+exec 8<&-
+is "#2711: ...and one whose wake a poller took ends none and lists no pane" "rc=0|needs-input|4242:9|running|0" "$GNR"
+unset -f gn_hook gn_dead gn_ae gn_lists
 gn kill-server >/dev/null 2>&1
 fi
 
