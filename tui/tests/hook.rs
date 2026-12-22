@@ -3675,12 +3675,18 @@ fn routed_with(
     (code, calls, line, out)
 }
 
+/// The calls in a stub's `calls` log whose text holds a mark (#2719). A resend's text holds three
+/// marks, its body's and its else's at both levels, so the calls are counted, not the marks.
+fn marked(calls: &str) -> usize {
+    calls.split('\u{1e}').filter(|c| c.contains("cockpit-mark:")).count()
+}
+
 /// #2719: a state write whose mark tmux cuts on every call is sent again, three calls in all, and
 /// then fails the verb: it is never sent a fourth time, though the stub's fifth would be whole.
 #[test]
 fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
     let (code, calls, _, _) = routed_with("mark-cut-always", "", "", WHOLE, "", "1");
-    assert_eq!((code, calls.matches("cockpit-mark:").count()), (Some(1), 3), "{calls}");
+    assert_eq!((code, marked(&calls)), (Some(1), 3), "{calls}");
 }
 
 /// #2719: a mark cut whole, an empty line, cannot tell whether the set landed: the verb fails
@@ -3688,7 +3694,7 @@ fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
 #[test]
 fn a_mark_cut_whole_fails_the_verb_and_sends_nothing_again() {
     let (code, calls, _, _) = routed_with("mark-cut-whole", "", "", WHOLE, "", "empty");
-    assert_eq!((code, calls.matches("cockpit-mark:").count()), (Some(1), 1), "{calls}");
+    assert_eq!((code, marked(&calls)), (Some(1), 1), "{calls}");
 }
 
 /// #2719: a whole mark whose state no state write leaves, as another writer's `@panestate` would
@@ -3696,7 +3702,7 @@ fn a_mark_cut_whole_fails_the_verb_and_sends_nothing_again() {
 #[test]
 fn a_mark_with_a_foreign_state_fails_the_verb_and_sends_nothing_again() {
     let (code, calls, _, _) = routed_with("mark-foreign", "", "", WHOLE, "", "bogus");
-    assert_eq!((code, calls.matches("cockpit-mark:").count()), (Some(1), 1), "{calls}");
+    assert_eq!((code, marked(&calls)), (Some(1), 1), "{calls}");
 }
 
 /// The session plugin's entry in `line`, its time left out. A UserPromptSubmit runs the wake plugin
