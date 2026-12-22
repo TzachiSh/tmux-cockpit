@@ -1,0 +1,83 @@
+//! #2718: `cockpit-tui --json` and `cockpit-tui sessions` read the panes through the one pane
+//! listing, so a listing tmux's format time limit cut at each of its three reads is no list: each
+//! exits with why, in the listing's own words. Here through a stand-in tmux that answers list-panes
+//! with the rows given, cut in each of the first `STUB_CUTS` listings ([`fake::LISTED`]).
+mod fake;
+
+use cockpit_tui::data::Field;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// `cockpit-tui <args>` with list-panes answering `rows`, each cut in the first `cuts`
+/// listings: its exit, stdout and stderr.
+fn run(tag: &str, args: &[&str], rows: &str, cuts: u32) -> (Option<i32>, String, String) {
+    let t = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("list-cut-{tag}-{}", std::process::id())));
+    std::fs::create_dir_all(t.join("bin")).unwrap();
+    let s = t.display();
+    std::fs::write(t.join("rows"), rows).unwrap();
+    // not named tmux, as the test guard (data::refuses) refuses a plain `tmux` that would reach a
+    // caller's server
+    fake::stub_tmux(
+        &t.join("bin/cut-tmux"),
+        &format!(
+            "{listed}case \"$1\" in\n\
+             list-panes) listed \"$@\" < '{s}/rows' ;;\n\
+             show-option) printf '|claude|codex|' ;;\n\
+             esac\n",
+            listed = fake::LISTED
+        ),
+    );
+    // no agent in a pane's process tree: no proc under the root, and a ps that lists none
+    fake::write_exec(&t.join("bin/ps"), "#!/bin/sh\n");
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(args)
+        .env("PATH", format!("{s}/bin:{}", std::env::var("PATH").unwrap_or_default()))
+        .env("COCKPIT_TMUX", format!("{s}/bin/cut-tmux"))
+        .env("HOME", s.to_string())
+        .env("CLAUDE_CONFIG_DIR", format!("{s}/.claude"))
+        .env("XDG_STATE_HOME", format!("{s}/state"))
+        .env("COCKPIT_PROC_DIR", format!("{s}/proc"))
+        .env("STUB_CUTS", cuts.to_string())
+        .env("STUB_CUTN", format!("{s}/cutn"))
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("COCKPIT_LOG")
+        .env_remove("COCKPIT_ACTION")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// #2718: `--json` with every read of the listing cut exits 1 with why, and prints no list.
+/// Before, the cut row was left out, and it printed `[]` and exit 0, as for a server with no agent.
+#[test]
+fn json_with_the_listing_cut_at_each_read_exits_1_and_says_why() {
+    let row = fake::board_row_at(&[
+        (Field::Id, "%1"),
+        (Field::Wher, "t:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, "running"),
+        (Field::Pid, "101"),
+        (Field::Win, "@1"),
+    ]);
+    let why = "cockpit-tui: tmux cut the pane listing three times\n";
+    assert_eq!(
+        run("json", &["--json"], &(row + "\n"), 99),
+        (Some(1), String::new(), why.to_string())
+    );
+}
+
+/// #2718: the sessions popup with every read of the listing cut exits 2 with why before it opens.
+/// Before, the cut row was left out, and it went on to open a list without that session.
+#[test]
+fn sessions_with_the_listing_cut_at_each_read_exits_2_and_says_why() {
+    let rec = ["$1", "1", "100", "0", "1", "%1", "1", "running", "", "", "win", "s"].join("\u{1f}");
+    let why = "cockpit-tui: sessions: tmux cut the pane listing three times\n";
+    assert_eq!(
+        run("sessions", &["sessions"], &(rec + "\n"), 99),
+        (Some(2), String::new(), why.to_string())
+    );
+}
