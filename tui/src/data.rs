@@ -3016,6 +3016,32 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
     Some((p, account_of(&f, listed), login_of(&f, listed)))
 }
 
+/// #2695: what the person saw of a pane when they asked to move it, for [`unchanged`] to check
+/// against the pane as it is now: the account the board named for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seen {
+    Account(String),
+}
+
+/// #2695: `Ok` while `pane` is still as `seen`, by a fresh read of its account ([`account_at`],
+/// [`account_of`]'s rule), else why nothing changed. A switch tmux answered late may still have
+/// moved the pane, so a second press made from the same screen is refused, not moved again.
+pub fn unchanged(pane: &str, seen: &Seen) -> Result<(), String> {
+    unchanged_by(pane, account_at(pane).as_deref(), seen)
+}
+
+/// [`unchanged`] on `now`, the account read for `pane` (`None` when the board names none).
+fn unchanged_by(pane: &str, now: Option<&str>, seen: &Seen) -> Result<(), String> {
+    let Seen::Account(want) = seen;
+    match now {
+        Some(n) if n == want => Ok(()),
+        _ => Err(format!(
+            "{pane} is on {}, not {want} as when you pressed it: nothing changed",
+            now.unwrap_or("no account the board names")
+        )),
+    }
+}
+
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
 /// runs, not ended, by its own read and agent test ([`row_pane`]). A claude started outside tmux,
 /// or one whose hooks have not run or saw no dir, is no such pane. `Err` when the board cannot
@@ -4641,6 +4667,22 @@ mod tests {
         let refused = WriteError::Refused("no such window: @9".into());
         assert_eq!(refused.to_string(), "no such window: @9");
         assert_eq!(refused.refused_as(|e| format!("own words: {e}")), "own words: no such window: @9");
+    }
+
+    /// #2695: a pane still on the account the person saw goes ahead; one on another account, or on
+    /// none the board names, is left with the words that say so.
+    #[test]
+    fn a_pane_that_moved_since_it_was_seen_is_left_alone() {
+        let seen = Seen::Account("main".into());
+        assert_eq!(unchanged_by("%5", Some("main"), &seen), Ok(()));
+        assert_eq!(
+            unchanged_by("%5", Some("2"), &seen),
+            Err("%5 is on 2, not main as when you pressed it: nothing changed".into())
+        );
+        assert_eq!(
+            unchanged_by("%5", None, &seen),
+            Err("%5 is on no account the board names, not main as when you pressed it: nothing changed".into())
+        );
     }
 
     /// #2364: the call past its wait is killed with its group: the stand-in and the sleep it

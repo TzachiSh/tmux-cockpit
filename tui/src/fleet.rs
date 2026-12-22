@@ -254,7 +254,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane] if crate::board::is_pane_id(pane) => return switch_main(pane, &managed),
+        ["switch", pane] if crate::board::is_pane_id(pane) => return switch_main(pane, None, &managed),
+        ["switch", pane, "--seen", acct] if crate::board::is_pane_id(pane) => {
+            return switch_main(pane, Some(&crate::data::Seen::Account((*acct).to_string())), &managed);
+        }
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
         ["auto-all", name] => auto_all_logged(name, &managed),
@@ -266,7 +269,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude"] => return claude_main(),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]",
             );
             return 2;
         }
@@ -282,9 +285,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
 
 /// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
 /// says how, 4 when tmux did not answer its write, which may still move the pane, and 1 for the
-/// rest, each line on stderr as [`accounts_main`] says its error.
-fn switch_main(pane: &str, managed: &Path) -> i32 {
-    match accounts_switch(pane, &stderr_note, managed) {
+/// rest, each line on stderr as [`accounts_main`] says its error. `seen`, from `--seen`, is the
+/// account the board showed when `m` was pressed; a switch typed by hand reads the pane as it runs.
+fn switch_main(pane: &str, seen: Option<&crate::data::Seen>, managed: &Path) -> i32 {
+    match accounts_switch(pane, seen, &stderr_note, managed) {
         Ok(m) => {
             stderr_note(&m.said);
             0
@@ -519,9 +523,11 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// (<https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223>, answer 3).
 /// Each way returns one line in `said` that says what it did, and the restart's line says why. The
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
-/// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. What it
-/// did, with the account it moved to and the pane's label.
-fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, Unswitched> {
+/// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. With
+/// `seen`, a pane that has moved off the account it names since is left alone
+/// ([`unchanged`](crate::data::unchanged), #2695), checked last before the writes. What it did,
+/// with the account it moved to and the pane's label.
+fn accounts_switch(pane: &str, seen: Option<&crate::data::Seen>, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
     let listed = accounts::read()?.accounts;
@@ -583,7 +589,12 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
             .ok_or_else(|| "claude process cannot be read, so the switch cannot tell whether it loaded the account mod".to_string())
     };
     let way = switch_way(&next, login.as_deref(), mark, said, live).map_err(|e| format!("{pane}'s {e}"))?;
-    let why = match token_kept(way, &next)? {
+    let way = token_kept(way, &next)?;
+    // #2695: last before the writes, so a pane that moved since `seen` is left alone
+    if let Some(s) = seen {
+        crate::data::unchanged(pane, s)?;
+    }
+    let why = match way {
         Way::Mod => {
             let file = accounts_token::path_for(&next)?;
             let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
@@ -865,7 +876,7 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
     };
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
-    match accounts_switch(pane, &note, managed) {
+    match accounts_switch(pane, Some(&crate::data::Seen::Account(on.clone())), &note, managed) {
         Ok(Moved { to, label, restart, .. }) => {
             let how = restart.map(|why| format!(", restarted: {why}")).unwrap_or_default();
             let said = format!("cockpit: {label} moved from {on} to {to}: {closed}{how}");

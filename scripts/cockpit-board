@@ -297,10 +297,17 @@ while :; do
         # account mod, back on the login, or restarted and why not through the mod. Every line it
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
         # (#1407). Its exit 4 is a write tmux did not answer, which may still move the pane: that
-        # note has no "not switched" (#2695).
+        # note has no "not switched" (#2695). $f.expect is the account the tile showed, passed as
+        # --seen: a pane that has moved off it since, as after a switch tmux answered late, is left
+        # alone. An account name is letters, digits, - and _; any other value, or none, is refused.
         switch)
             lbl=$(label_ask "$target")
-            if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
+            want=
+            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
+            case $want in *[!A-Za-z0-9_-]*) want= ;; esac
+            if [ -z "$want" ]; then
+                printf '✕ cockpit: not switched: the board named no account to check\n' > "$note"
+            elif why=$("$BIN" accounts switch "$target" --seen "$want" 2>&1 >/dev/null); then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
                 did=${did//"$target"/"$lbl"}

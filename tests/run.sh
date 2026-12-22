@@ -24284,10 +24284,11 @@ printf 'cockpit: sent to %%1\n' > "$BD/pnote"
 # The fake binary acts once and then exits with no action, the ordinary q, so a
 # verb that returns runs it exactly twice; $BD/bargv is every run's argv, and
 # the note it was handed.
-wact() {                      # <action-line> [-] -> every argv the wrapper produced; - gives no -c
+wact() {                      # <action-line> [-] [<expect>] -> every argv the wrapper produced; - gives no -c
     local -a bwc=(-c cl)
     [ "${2:-}" != - ] || bwc=()
-    : > "$BD/wargv"; : > "$BD/bargv"; rm -f "$BD/once"; printf '%s\n' "$1" > "$BD/line"
+    : > "$BD/wargv"; : > "$BD/bargv"; rm -f "$BD/once" "$BD/expect"; printf '%s\n' "$1" > "$BD/line"
+    [ -z "${3:-}" ] || printf '%s\n' "$3" > "$BD/expect"
     cat > "$BD/p/bin/cockpit-tui" <<BDBIN
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
@@ -24296,6 +24297,7 @@ printf '%s\\n' "\$*" >> "$BD/bargv"
 [ -e "$BD/once" ] && exit 0
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
+[ ! -e "$BD/expect" ] || cat "$BD/expect" > "\$COCKPIT_ACTION.expect"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
@@ -24393,14 +24395,14 @@ case "$bwj|$(bruns)" in
            "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
 esac
 # A switch the stand-in binary answers with no line moved the pane: its note is "✓ cockpit: ".
-wact 'switch %1' >/dev/null
+wact 'switch %1' '' main >/dev/null
 case "$(bruns)" in
     *"--select"*) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
            "the board ran once, then the switch" "$(bruns)" ;;
-    "board;"*"accounts switch %1;")
+    "board;"*"accounts switch %1 --seen main;")
         ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
     *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
-           "board;...accounts switch %1;" "$(bruns)" ;;
+           "board;...accounts switch %1 --seen main;" "$(bruns)" ;;
 esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
@@ -28030,7 +28032,7 @@ ams_done loaded
 ams_run() {
     HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" \
         COCKPIT_CLAUDE="$amsd/zzclaude" TMUX="$SOCKDIR/$AMS,0,0" \
-        "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
+        "$COCKPIT_TUI_BIN" accounts switch "$@" 2>&1
 }
 ams_pid() { "$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{pane_pid}' 2>/dev/null; }
 ams_bill() {
@@ -28131,6 +28133,19 @@ amso="$(ams_fail late);$(ams_bill)"
 amso="$amso;$(ams_fail late);$(ams_bill)"
 is "a switch whose bill or its drop tmux does not answer says it may still land, and it lands (#2695)" \
     "$amslate;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|;$amslate;||$amsm|" "$amso"
+# #2695: m pressed again after a switch tmux answered late moves the pane once. The board sends
+# the account its tile showed as --seen. The first switch billed the pane to 2 though tmux answered
+# late, so the second, sent with main as the person saw it, is left alone. A pool of two: a second
+# move would take the pane back to main.
+"$TMUX_REAL" -L "$AMS" set -g @cockpit_pool "main 2" \; set -pqu -t "$amsp" @cockpit_bill \; \
+    set -pqu -t "$amsp" @cockpit_bill_file \; set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+ams_done loaded
+amso="$(AMSFAIL=late COCKPIT_TMUX="$amsd/zztmux" ams_run "$amsp" --seen main);$(ams_bill)"
+amso="$amso;$(ams_run "$amsp" --seen main);$(ams_bill)"
+is "m pressed again after a switch tmux answered late moves the pane once (#2695)" \
+    "$amslate;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|;cockpit-tui: accounts: $amsp is on 2, not main as when you pressed it: nothing changed;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|" \
+    "$amso"
+"$TMUX_REAL" -L "$AMS" set -g @cockpit_pool "main 2 3" >/dev/null 2>&1
 # <reason>: agent-state sub-end at the pane's SessionEnd for that reason, as its claude's hook runs it
 ams_end() {
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' \
@@ -33690,6 +33705,7 @@ printf '%s\n' "\$*" >> "$SWD/bargv"
 [ ! -e "$SWD/once" ] || exit 0
 : > "$SWD/once"
 printf 'switch %s\n' "\$SW_PANE" > "\$COCKPIT_ACTION"
+[ -n "\${SW_NOEXP:-}" ] || printf 'main\n' > "\$COCKPIT_ACTION.expect"
 SWBIN
 chmod +x "$SWD/bin"
 "$TMUX_REAL" -L "$SWB" -f /dev/null new-session -d -s t -x 120 -y 40 -c "$SWD" \
@@ -33726,8 +33742,8 @@ case $swo in
     *) bad "a switch through the account mod comes back as a ✓ note naming the account (#1817)" \
            "board --select $SWP --note <file>, then $swmod" "$swo" ;;
 esac
-is "switch %N runs accounts switch on the pane the board named (#1725)" \
-    "accounts switch $SWP" "$(cat "$SWD/sargv" 2>/dev/null)"
+is "switch %N runs accounts switch on the pane the board named, with the account its tile showed (#1725, #2695)" \
+    "accounts switch $SWP --seen main" "$(cat "$SWD/sargv" 2>/dev/null)"
 swno="✕ cockpit: not switched: lbl${SWP#%} is running a turn: switch it once it is done"
 swo=$(SW_ENV=SW_NO=1 sw_run)
 case $swo in
@@ -33743,6 +33759,15 @@ case $swo in
         ok "a switch whose write tmux did not answer comes back as a ✕ note with no not switched (#2695)" ;;
     *) bad "a switch whose write tmux did not answer comes back as a ✕ note with no not switched (#2695)" \
            "board --select $SWP --note <file>, then $swlate" "$swo" ;;
+esac
+# #2695: with no account from the board to pass as --seen, the arm runs no switch and says so.
+swnoexp="✕ cockpit: not switched: the board named no account to check"
+swo="$(SW_ENV=SW_NOEXP=1 sw_run)|$(cat "$SWD/sargv" 2>/dev/null)"
+case $swo in
+    "board --select $SWP --note "*$'\n'"$swnoexp|")
+        ok "a switch the board named no account for runs no switch and says so (#2695)" ;;
+    *) bad "a switch the board named no account for runs no switch and says so (#2695)" \
+           "board --select $SWP --note <file>, then $swnoexp|" "$swo" ;;
 esac
 "$TMUX_REAL" -L "$SWB" kill-server >/dev/null 2>&1
 unset -f sw_run
