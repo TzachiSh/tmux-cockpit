@@ -25,6 +25,21 @@ const PREFIX: &str = ".claude-";
 pub(crate) struct Found {
     pub(crate) accounts: Vec<(String, PathBuf)>,
     pub(crate) skipped: Vec<(PathBuf, String)>,
+    /// #2714: why `@cockpit_pool` could not be read, when a folder needed it: a folder only the
+    /// pool names is then left out of `accounts`.
+    pub(crate) pool_unread: Option<String>,
+}
+
+impl Found {
+    /// #2714: `why`, a caller's reason that a name is not among the accounts, and when a folder
+    /// needed `@cockpit_pool` and it could not be read, that too, as the name may be one only the
+    /// pool names.
+    pub(crate) fn with_pool_note(&self, why: String) -> String {
+        match &self.pool_unread {
+            None => why,
+            Some(e) => format!("{why} (a folder only @cockpit_pool names is left out, as the pool cannot be read: {e})"),
+        }
+    }
 }
 
 /// [`find`] under `HOME`, with the pool tmux holds ([`tmux_pool`]), or why there is none to look
@@ -37,6 +52,13 @@ pub(crate) fn read() -> Result<Found, String> {
 pub(crate) fn read_with(pool: &dyn Fn() -> Result<String, String>) -> Result<Found, String> {
     let home = home().map_err(|e| format!("no account: {e}"))?;
     find(Path::new(&home), pool)
+}
+
+/// #2714: no pool, for [`find`] in a reader that needs only folders that show use: `accounts
+/// dirs`, which install.sh --check reads with maybe no tmux, and the same-login check, as a folder
+/// only the pool lets in holds no login.
+pub(crate) fn no_pool() -> Result<String, String> {
+    Ok(String::new())
 }
 
 /// #2714: `@cockpit_pool` as tmux holds it, for [`find`]: its names count as accounts.
@@ -330,12 +352,27 @@ fn logged_out(out: &[u8]) -> Result<(), String> {
 }
 
 /// [`read`]'s accounts, with none and the log saying why when there is no home to look under or
-/// it cannot be read. A fetch calls it once, for its every pane.
+/// it cannot be read. A fetch calls it once, for its every pane. A pool that could not be read is
+/// logged too (#2714).
 pub(crate) fn listed() -> Vec<(String, PathBuf)> {
-    read().map(|f| f.accounts).unwrap_or_else(|e| {
-        super::log(&e);
-        vec![]
-    })
+    read()
+        .map(|f| {
+            log_pool_unread(&f);
+            f.accounts
+        })
+        .unwrap_or_else(|e| {
+            super::log(&e);
+            vec![]
+        })
+}
+
+/// #2714: a log line when `found` left a folder out as `@cockpit_pool` could not be read.
+pub(crate) fn log_pool_unread(found: &Found) {
+    if let Some(e) = &found.pool_unread {
+        super::log(&format!(
+            "accounts: a folder only @cockpit_pool names is left out, as the pool cannot be read: {e}"
+        ));
+    }
 }
 
 /// The accounts under `home`, each folder resolved, symlinks followed, so a pane's dir matches it
@@ -394,7 +431,12 @@ pub(crate) fn find(home: &Path, pool: &dyn Fn() -> Result<String, String>) -> Re
         }
     }
     skipped.sort();
-    Ok(Found { accounts, skipped })
+    let pool_unread = said.and_then(Result::err);
+    Ok(Found {
+        accounts,
+        skipped,
+        pool_unread,
+    })
 }
 
 /// #2714: whether the `.claude-<name>` folder `dir` under `home` is an account, or why not, so a
@@ -402,10 +444,13 @@ pub(crate) fn find(home: &Path, pool: &dyn Fn() -> Result<String, String>) -> Re
 /// [`next_folder`] made it ([`made_number`]), it holds a `projects` folder, as a session of any
 /// login leaves, its `.claude.json` holds a login ([`login`]), or `pool`, `@cockpit_pool`'s
 /// value, names it. A `.claude.json` that `claude auth status` leaves holds no login, and one that
-/// cannot be read is said in the reason, as is a pool that cannot be read.
+/// cannot be read is said in the reason, as is a pool that cannot be read. The reason ends with the
+/// two ways in, the login as a shell runs it, the folder quoted
+/// ([`sh_quote`](crate::msg::sh_quote)). [`made_number`] is asked with the folder spelled as
+/// [`made_folder`] spells it, so a `HOME` that ends in `/` still knows a folder Add account made.
 fn way_in(home: &Path, name: &str, dir: &Path, pool: &mut dyn FnMut() -> Result<String, String>) -> Result<(), String> {
-    let entry = home.join(format!("{PREFIX}{name}"));
-    if made_number(&home.to_string_lossy(), &entry.to_string_lossy()).is_some() || dir.join("projects").is_dir() {
+    let spelled = home.to_string_lossy();
+    if made_number(&spelled, &format!("{spelled}/{PREFIX}{name}")).is_some() || dir.join("projects").is_dir() {
         return Ok(());
     }
     let login = match login(&global_config(home, Some(dir))) {
@@ -418,8 +463,9 @@ fn way_in(home: &Path, name: &str, dir: &Path, pool: &mut dyn FnMut() -> Result<
         Ok(_) => String::new(),
         Err(e) => format!(", and @cockpit_pool cannot be read, {e}"),
     };
+    let set = crate::msg::sh_quote(&format!("CLAUDE_CONFIG_DIR={}", home.join(format!("{PREFIX}{name}")).display()));
     Err(format!(
-        "never used, no login in its .claude.json and no projects folder{login}{pool}: start claude there once, or name it in @cockpit_pool"
+        "never used, no login in its .claude.json and no projects folder{login}{pool}: log in once with {set} claude, or name {name} in @cockpit_pool"
     ))
 }
 
@@ -960,11 +1006,19 @@ mod tests {
         assert_eq!(got.skipped, [(h.0.join(".claude"), "not a folder".to_string())]);
     }
 
-    /// #2714: the two ways in that end the reason a folder never used is skipped.
-    const WAYS: &str = ": start claude there once, or name it in @cockpit_pool";
-    /// #2714: why a folder never used is skipped, `more` said before the two ways in.
-    fn never_used(more: &str) -> String {
-        format!("never used, no login in its .claude.json and no projects folder{more}{WAYS}")
+    /// #2714: the two ways in that end the reason the folder `.claude-<n>` under `h`, never
+    /// used, is skipped: the login with the folder set, single-quoted as a shell reads it, as no
+    /// path here holds a quote, and the pool.
+    fn ways_in(h: &Path, n: &str) -> String {
+        let dir = h.join(format!(".claude-{n}")).display().to_string();
+        format!(": log in once with 'CLAUDE_CONFIG_DIR={dir}' claude, or name {n} in @cockpit_pool")
+    }
+    /// #2714: why that folder is skipped, `more` said before the two ways in.
+    fn never_used(h: &Path, n: &str, more: &str) -> String {
+        format!(
+            "never used, no login in its .claude.json and no projects folder{more}{}",
+            ways_in(h, n)
+        )
     }
     /// The folder `.claude-<n>` under `h`, holding each of `files`, a name and its text.
     fn folder_with(h: &Path, n: &str, files: &[(&str, &str)]) {
@@ -993,7 +1047,7 @@ mod tests {
         folder_with(&h.0, "mem", &[("settings.json", "{}")]);
         let found = find(&h.0, &empty_pool).unwrap();
         assert!(!is_listed(&found, "mem"));
-        assert_eq!(why_skipped(&found, &h.0, "mem"), Some(never_used("").as_str()));
+        assert_eq!(why_skipped(&found, &h.0, "mem"), Some(never_used(&h.0, "mem", "").as_str()));
     }
 
     /// #2714: the same with a `.claude.json` that holds no login, as `claude auth status` leaves
@@ -1008,7 +1062,7 @@ mod tests {
         );
         let found = find(&h.0, &empty_pool).unwrap();
         assert!(!is_listed(&found, "st"));
-        assert_eq!(why_skipped(&found, &h.0, "st"), Some(never_used("").as_str()));
+        assert_eq!(why_skipped(&found, &h.0, "st"), Some(never_used(&h.0, "st", "").as_str()));
     }
 
     /// #2714: a folder named as Add account names one is an account whatever it holds: empty, or
@@ -1060,7 +1114,7 @@ mod tests {
         let found = find(&h.0, &|| Ok("main".into())).unwrap();
         for n in ["x", "0042"] {
             assert!(!is_listed(&found, n), "{n}");
-            assert_eq!(why_skipped(&found, &h.0, n), Some(never_used("").as_str()), "{n}");
+            assert_eq!(why_skipped(&found, &h.0, n), Some(never_used(&h.0, n, "").as_str()), "{n}");
         }
     }
 
@@ -1075,7 +1129,7 @@ mod tests {
             "never used, no login in its .claude.json and no projects folder, {}: it is not a JSON object (line 1, column ",
             h.0.join(".claude-bad/.claude.json").display()
         );
-        assert!(why.starts_with(&cut) && why.ends_with(WAYS), "{why}");
+        assert!(why.starts_with(&cut) && why.ends_with(&ways_in(&h.0, "bad")), "{why}");
     }
 
     /// #2714: the pool is read once for all the folders that need it, and a pool tmux cannot give
@@ -1092,9 +1146,48 @@ mod tests {
         })
         .unwrap();
         assert_eq!(reads.get(), 1);
-        let said = never_used(", and @cockpit_pool cannot be read, tmux is gone");
-        assert_eq!(why_skipped(&found, &h.0, "mem"), Some(said.as_str()));
-        assert_eq!(why_skipped(&found, &h.0, "x"), Some(said.as_str()));
+        let more = ", and @cockpit_pool cannot be read, tmux is gone";
+        assert_eq!(why_skipped(&found, &h.0, "mem"), Some(never_used(&h.0, "mem", more).as_str()));
+        assert_eq!(why_skipped(&found, &h.0, "x"), Some(never_used(&h.0, "x", more).as_str()));
+    }
+
+    /// #2714: a pool that could not be read, when a folder needed it, is kept in what `find` found,
+    /// and a caller's reason that a name is not there says it, as the name may be one only the pool
+    /// names. With the pool read, or not needed, the reason is the caller's alone.
+    #[test]
+    fn a_name_not_found_says_the_pool_could_not_be_read() {
+        let h = home("unread");
+        claude_dir(&h.0, "x");
+        let why = || "\"x\" is not an account".to_string();
+        let shut = find(&h.0, &|| Err("tmux is gone".into())).unwrap();
+        assert_eq!(
+            shut.with_pool_note(why()),
+            "\"x\" is not an account (a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux is gone)"
+        );
+        assert_eq!(find(&h.0, &empty_pool).unwrap().with_pool_note(why()), why());
+    }
+
+    /// #2714: the advice to log in names the folder quoted as a shell reads it, so it works as
+    /// typed though the folder's path holds a single quote.
+    #[test]
+    fn the_advice_quotes_the_folder_as_a_shell_reads_it() {
+        let h = home("it's");
+        claude_dir(&h.0, "x");
+        let found = find(&h.0, &empty_pool).unwrap();
+        let dir = h.0.join(".claude-x").display().to_string().replace('\'', r"'\''");
+        let set = format!(": log in once with 'CLAUDE_CONFIG_DIR={dir}' claude, or name x in @cockpit_pool");
+        let why = why_skipped(&found, &h.0, "x").unwrap_or_default();
+        assert!(why.ends_with(&set), "{why}");
+    }
+
+    /// #2714: a HOME that ends in `/` still knows a folder Add account made, as Add account spells
+    /// it under that HOME.
+    #[test]
+    fn a_home_ending_in_a_slash_still_knows_a_folder_add_account_made() {
+        let h = home("slash");
+        claude_dir(&h.0, "5");
+        let found = find(Path::new(&format!("{}/", h.0.display())), &empty_pool).unwrap();
+        assert!(is_listed(&found, "5"), "{:?}", found.skipped);
     }
 
     /// #2714: a pool that names a folder never used lets it in, so the pool's own check takes it.

@@ -332,7 +332,7 @@ fn accounts_list() -> Result<(), String> {
 fn accounts_dirs() -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
-    let found = crate::data::accounts::read_with(&|| Ok(String::new()))?;
+    let found = crate::data::accounts::read_with(&crate::data::accounts::no_pool)?;
     let mut out = vec![];
     for (name, dir) in &found.accounts {
         let d = dir.as_os_str().as_bytes();
@@ -391,8 +391,8 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// parent-death signal).
 fn picker(managed: &Path) -> i32 {
     use crate::data::accounts;
-    let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f.accounts)));
-    let (root, listed) = match found {
+    let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f)));
+    let (root, found) = match found {
         Ok(f) => f,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
@@ -403,13 +403,15 @@ fn picker(managed: &Path) -> i32 {
         crate::out::err_line(format_args!("cockpit-tui: accounts: {why}"));
         return 2;
     }
+    accounts::log_pool_unread(&found);
     let claude = crate::panel::request::claude_path();
     // #2541: one folder for every check; a refusal is each row's no answer
     let none = accounts::no_profile_dir(&root);
-    let dirs: Vec<Result<Option<std::path::PathBuf>, String>> = listed
+    let dirs: Vec<Result<Option<std::path::PathBuf>, String>> = found
+        .accounts
         .iter()
         .map(|(name, _)| {
-            let (dir, set) = account_run(&listed, name)?;
+            let (dir, set) = account_run(&found, name)?;
             accounts::api_key_helper(managed, dir)?;
             Ok(set.map(std::path::PathBuf::from))
         })
@@ -429,7 +431,8 @@ fn picker(managed: &Path) -> i32 {
         answers
     };
     let home = accounts::home();
-    let rows = listed
+    let rows = found
+        .accounts
         .into_iter()
         .map(|(name, dir)| {
             let reading = accounts::reading(&root, &name);
@@ -460,8 +463,8 @@ fn picker(managed: &Path) -> i32 {
 /// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606) and a folder tmux could not
 /// enter ([`folder_refused`], #1796) are refused. [`launch`] opens the window.
 fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> {
-    let listed = crate::data::accounts::read()?.accounts;
-    let (dir, set) = account_run(&listed, name)?;
+    let found = crate::data::accounts::read()?;
+    let (dir, set) = account_run(&found, name)?;
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
     let (win, cwd) = pane_at(pane)?;
@@ -508,9 +511,10 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
-    let listed = accounts::read()?.accounts;
-    let root = kept_root(&listed)?;
-    let (p, on, login) = crate::data::agent_at(pane, &listed)
+    let found = accounts::read()?;
+    let listed = &found.accounts;
+    let root = kept_root(listed)?;
+    let (p, on, login) = crate::data::agent_at(pane, listed)
         .filter(|(p, _, _)| crate::data::agentid::is_claude(&p.cmd, true))
         .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
     // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
@@ -538,7 +542,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
         .filter(|n| n != accounts::UNSEEN)
         .ok_or_else(|| format!("the board names no account for {pane}, so the switch cannot tell which one it leaves"))?;
     let raw = crate::data::global_option("@cockpit_pool")?;
-    let pool = accounts::pool(&raw, &listed)?;
+    let pool = accounts::pool(&raw, listed).map_err(|e| found.with_pool_note(e))?;
     if !pool.contains(&on) {
         return Err(format!(
             "{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there"
@@ -619,7 +623,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
         }
         Way::Restart(why) => why,
     };
-    let (dir, set) = account_run(&listed, &next)?;
+    let (dir, set) = account_run(&found, &next)?;
     accounts::api_key_helper(managed, dir).map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
     let work = crate::data::pane_work(pane, &cwd).0;
@@ -820,15 +824,18 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// #1724, #1725: account `name`'s dir in `listed`, and the dir its claude runs under: `None` for
+/// #1724, #1725: account `name`'s dir in `found`, and the dir its claude runs under: `None` for
 /// the account whose dir is Claude Code's default, `~/.claude`, which runs with
 /// `CLAUDE_CONFIG_DIR` unset, as the board names that account for a pane whose hooks saw none. Set,
-/// Claude Code would look for its global config in that dir and not in home.
-fn account_run<'a>(listed: &'a [(String, std::path::PathBuf)], name: &str) -> Result<(&'a std::path::Path, Option<&'a str>), String> {
-    let (_, dir) = listed
+/// Claude Code would look for its global config in that dir and not in home. A name not there is
+/// Err, with the pool's read error when it left a folder out
+/// ([`with_pool_note`](crate::data::accounts::Found::with_pool_note), #2714).
+fn account_run<'a>(found: &'a crate::data::accounts::Found, name: &str) -> Result<(&'a std::path::Path, Option<&'a str>), String> {
+    let (_, dir) = found
+        .accounts
         .iter()
         .find(|(n, _)| n == name)
-        .ok_or_else(|| format!("{name:?} is not an account"))?;
+        .ok_or_else(|| found.with_pool_note(format!("{name:?} is not an account")))?;
     let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
     let default = crate::data::default_config_dir().and_then(|d| std::fs::canonicalize(d).ok());
     Ok((dir, (default.as_ref() != Some(dir)).then_some(text)))
@@ -1371,10 +1378,12 @@ struct OtherLogin {
 /// ([`find`](crate::data::accounts::find)), and whether its login is the same as `login`
 /// ([`Login::same`](crate::data::accounts::Login::same)), read from its global config
 /// ([`account_config`](crate::data::accounts::account_config)), or why that config cannot be read.
-/// Err when the list cannot be read.
+/// Err when the list cannot be read. Like `accounts dirs`, it reads no `@cockpit_pool`
+/// ([`no_pool`](crate::data::accounts::no_pool)): a folder only the pool lets in holds no login it
+/// could share (#2714).
 fn same_login(home: &std::path::Path, name: &str, login: &crate::data::accounts::Login) -> Result<Vec<OtherLogin>, String> {
     use crate::data::accounts;
-    let found = accounts::find(home, &accounts::tmux_pool)?;
+    let found = accounts::find(home, &accounts::no_pool)?;
     Ok(found
         .accounts
         .into_iter()

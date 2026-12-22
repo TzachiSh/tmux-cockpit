@@ -21,7 +21,10 @@ folders in your home, with nothing to set (#1814):
 - `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude` or `~/.claude-…` it
   skipped and why: a bad name, one named `main`, not a folder, one it cannot resolve such as a
   broken link, the same folder as an account listed, or a folder never used, with the two ways
-  to let it in. When it cannot read your home folder it lists none and says why. The board then
+  to let it in: log in once with `CLAUDE_CONFIG_DIR` set to the folder, or name it in
+  `@cockpit_pool`. When a folder needed the pool and tmux did not give it, `accounts start`,
+  `accounts switch` and `accounts token` say so with a name they do not find, and the board
+  logs it. When it cannot read your home folder it lists none and says why. The board then
   names no account and logs why at each refresh.
 - They are listed `main` first, then all-digit names by number, then the rest.
 - `cockpit-tui accounts dirs` prints each account's name and folder, a tab apart, a line each,

@@ -3027,11 +3027,12 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
     let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
     agents_read()?;
     agents_named()?;
-    let listed = accounts::read()?.accounts;
+    let found = accounts::read()?;
+    let listed = &found.accounts;
     if !listed.iter().any(|(n, _)| n == name) {
-        return Err(format!(
+        return Err(found.with_pool_note(format!(
             "account {name} is not listed (cockpit-tui accounts says why), so no pane is named for it"
-        ));
+        )));
     }
     let (mut procs_t, mut skipped) = (None, 0);
     let on: Vec<String> = out
@@ -3044,7 +3045,7 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
                 return None;
             }
             let (p, _) = row_pane(&f, &mut procs_t, true)?;
-            (!p.ended && account_of(&f, &listed).as_deref() == Some(name)).then_some(p.id)
+            (!p.ended && account_of(&f, listed).as_deref() == Some(name)).then_some(p.id)
         })
         .collect();
     skipped_rows("accounts list-panes", skipped);
