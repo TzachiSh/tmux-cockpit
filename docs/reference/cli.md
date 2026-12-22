@@ -48,11 +48,13 @@ the plugin's scripts call.
 | `nested-repos <dir>` | none | 0, with one `:(top,exclude,literal)<path>` record per untracked nested repo in `<dir>`'s repo, each ended by a NUL, the path from the root: the excludes `tmux-review`'s add takes, so a nested repo stays out of `prefix r`'s diff as it stays out of the board's count (#2585). Nothing for a repo with none. 1 when git fails, with `cockpit-tui: nested-repos: <why>` on stderr when the wait for git failed, 3 with `cockpit-tui: nested-repos: git timed out after 20 s` when its git runs past 20 s, and 2 with `usage: cockpit-tui nested-repos <dir>` for any other argument |
 
 `HOOK_ABI` in `scripts/lib/tui.sh` holds the hook ABI the plugin expects. When the
-plugin loads a binary that meets `TUI_MIN`, it asks `hook --abi` (`hook_abi_ok`).
-On any other answer it shows `TUI_ABI_MSG`, "cockpit-tui is not on the plugin's
+plugin loads a binary that meets `TUI_MIN`, it asks `hook --abi` (`hook_abi_ok`),
+within `TUI_BOUND`. On any other answer it shows `TUI_ABI_MSG`, "cockpit-tui is not on the plugin's
 hook ABI N: run make tui", and `install.sh --check` fails its cockpit-tui row with
 that message as the fix. Unpinned, tui-fetch keeps such a binary, so the fix is a
-build from the tree. On ABI 9, a hook verb may print one line of Claude Code's hook
+build from the tree. A binary that gives no answer within the bound gets
+`cockpit-tui at <path> did not answer hook --abi within 2 s` instead, with the plugin's
+folder and `TUI_FIX` at the load (#2666). On ABI 9, a hook verb may print one line of Claude Code's hook
 JSON on stdout, which `hook_run` hands on for `sub-reconcile` alone.
 
 `tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin
