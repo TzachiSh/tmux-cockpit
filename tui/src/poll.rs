@@ -1154,6 +1154,24 @@ mod tests {
         assert_eq!(stopped, Woke::Signal);
     }
 
+    /// #2718: a save refused on a cut pane listing records `cut:`, and the timer tries again a
+    /// minute after it, not a whole interval later. A `failed:` record still waits the interval,
+    /// and with the timer off nothing is due.
+    #[test]
+    fn a_save_refused_on_a_cut_listing_is_tried_again_a_minute_later() {
+        let r = |ival: &str, rec: &str| read_interval(&format!("1060\x1f5\x1f{ival}\x1f{rec}\x1f\n"), true).1;
+        assert_eq!(
+            (
+                r("", "1000\ttimer\tcut: x"),
+                r("", "1001\ttimer\tcut: x"),
+                r("", "1000\tevent\tcut: x"),
+                r("", "1000\ttimer\tfailed: x"),
+                r("off", "1000\ttimer\tcut: x")
+            ),
+            (true, false, true, false, false)
+        );
+    }
+
     #[test]
     fn the_interval_read_gives_the_wait_and_whether_the_timed_save_is_due() {
         let r = |poll: &str, ival: &str, rec: &str| read_interval(&format!("1000\x1f{poll}\x1f{ival}\x1f{rec}\x1f\n"), true);
