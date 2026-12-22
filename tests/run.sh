@@ -27703,13 +27703,14 @@ echo "== accounts switch restarts a pane's claude under the next open account (#
 # session, and without the login variable tmux's environment holds. The stub then waits, so the
 # pane stays to be counted. The done pane holds a session id, which the switch unsets in the call
 # that restarts the pane (#1604). The stub's first act, as the new claude's first hook would, sets
-# @panestate, and that write lands after the unsets and stays.
+# @panestate, and that write lands after the unsets and stays. Asked `auth status` before a restart
+# (#2696), the stub says logged in.
 if need_tmux "accounts switch"; then :; else
 ASW="cockpit-asw-$$"; SOCKS="$SOCKS $ASW"
 aswd=$(cd -P "$(mktmpd)" && pwd); aswh="$aswd/h"; aswf="$aswd/a b'c #d"
 mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
-printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
+printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_API_KEY-none}' \
     '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @panestate running' \
     'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$ASWOUT.pcd"' \
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
@@ -27903,7 +27904,10 @@ amstok="$amsd/cfg/tmux-cockpit/tokens/2"
 mkdir -p "$amsd/bin"
 ln -s "$(command -v python3)" "$amsd/bin/claude"
 AMSPANE="exec -a claude $(tq "$amsd/bin/claude") -c 'import time; time.sleep(14400)'"
-printf '%s\n' '#!/bin/sh' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
+printf '%s\n' '#!/bin/sh' 'if [ "$*" = "auth status" ]; then' \
+    '    printf "%s\n" "${CLAUDE_CONFIG_DIR-main}" >> "$AMSAUTH"' \
+    '    [ ! -f "$AMSAUTH.out" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
+    '    exit 0' 'fi' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
     'exec tail --pid="$AMSPID" -f "$SUITE_IDLE"' > "$amsd/zzclaude"
 chmod +x "$amsd/zzclaude"
 SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$AMS" -f /dev/null -- -d -s t \
@@ -27931,7 +27935,7 @@ ams_done loaded
     set-environment -g AMSOUT "$amsd/out" \; set-environment -g AMSPID "$$" >/dev/null 2>&1
 ams_run() {
     HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" \
-        COCKPIT_CLAUDE="$amsd/zzclaude" TMUX="$SOCKDIR/$AMS,0,0" \
+        COCKPIT_CLAUDE="$amsd/zzclaude" AMSAUTH="$amsd/auth" TMUX="$SOCKDIR/$AMS,0,0" \
         "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
 }
 ams_pid() { "$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{pane_pid}' 2>/dev/null; }
@@ -27940,6 +27944,9 @@ ams_bill() {
         '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_mod}|#{@cockpit_bill_said}' 2>/dev/null
 }
 amspid=$(ams_pid)
+# #2696: the stub claude says every folder is not logged in, which only a restart asks: the mod's
+# way bills on the account's setup-token, not the folder's login, so it asks nothing.
+: > "$amsd/auth.out"
 amso=$(ams_run "$amsp")
 is "accounts switch on a pane with the account mod keeps its claude's process (#1817)" \
     "$amspid" "$(ams_pid)"
@@ -27951,6 +27958,9 @@ amso=$(ams_run "$amsp")
 is "a switch onto the pane's own login account clears the bill and restarts nothing (#1817)" \
     "$amspid|||$amsm||cockpit-tui: accounts: $amsp is billed to its login account main again" \
     "$(ams_pid)|$(ams_bill)|$amso"
+is "a switch through the account mod asks no folder's login, though claude would say it is out (#2696)" \
+    "" "$(cat "$amsd/auth" 2>/dev/null)"
+rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
     set -p -t "$amsp" @cockpit_bill_said 'refused 2 it was answered 401' >/dev/null 2>&1
