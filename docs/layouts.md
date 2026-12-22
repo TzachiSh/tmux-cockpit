@@ -877,7 +877,7 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   now, or is added at another index or into the session that is there now. Else its panes fail
   with tmux's words. When that read fails or leaves rows out, a pane's line adds the read's error
   to tmux's words.
-- **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
+- **What a pane runs.** Claude Code: the line that resumes its session (`resume::line`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' 'ANTHROPIC_CONFIG_DIR=<none>'
   '<claude>' --resume '<id>'`, or `env -u <name>... -u CLAUDE_CONFIG_DIR
