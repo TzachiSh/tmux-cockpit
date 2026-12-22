@@ -2700,11 +2700,15 @@ is "an empty array after a 1 MB message is done" done "$(bgo @panestate)"
 # agent-state exits (opened read-write, so a writer gone at its guard cannot block the
 # release). The hook's read ends at the close of the payload's JSON value.
 BGF="$(mktmpd)/hold"; mkfifo "$BGF"; BGIN="${BGF%/*}/in"; mkfifo "$BGIN"
-bgheld() {                    # <payload> <end>: the Stop's hook on a held pipe
-    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <> "$BGF"; } > "$BGIN" &   # pipe kept: held stdin
+# The writer's stderr goes to held.err: a hook that closes the fifo before it reads all of the
+# payload leaves the writer's EPIPE there, not a stray line on par.sh's shard (#2562). The
+# writer opens the release fifo before its stdin, so a release sent before it reaches its read,
+# as after a write that failed at once, waits in the fifo and is not lost.
+bgread() { TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile; }
+bgheld() {                    # <payload> <end>: the Stop's hook (bgread) on a held pipe
+    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <&3; } 3<> "$BGF" > "$BGIN" 2> "${BGF%/*}/held.err" &   # pipe kept: held stdin
     local w=$!
-    TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
-        < "$BGIN" >/dev/null 2>&1
+    bgread < "$BGIN" >/dev/null 2>&1
     printf 'x\n' 1<> "$BGF"; wait "$w"; }
 bgst session "$BGU"; bgheld "$(bgstop "$BGT")" $'\n'
 is "a Stop with stdin held open past its newline still holds" "running|1" \
@@ -2714,6 +2718,12 @@ is "a Stop with stdin held open past its newline still holds" "running|1" \
 bgst session "$BGU"; bgheld "$(bgstop "$BGT")" ""
 is "a Stop with no newline and stdin held open is read to its close and holds" "running|1" \
     "$(bgo @panestate)|$(bgo @cockpit_bg)"
+# A hook that closes the fifo unread, with SIGPIPE ignored as on GitHub's runners: the 1 MB
+# writer, past the pipe's buffer, gets its EPIPE, and the error goes to held.err, not to the row.
+rm -f "${BGF%/*}/held.err"
+is "#2562: a held writer the hook cuts off prints nothing, its broken pipe in held.err" "|1" \
+   "$( trap '' PIPE; bgread() { :; }; bgheld "$BGBIG" "" 2>&1 )|$(grep -c 'write error: Broken pipe' \
+       "${BGF%/*}/held.err" 2>/dev/null)"
 # A slow pipe is not a stuck one (#743): a writer that pauses 3 s mid-payload, past the other
 # verbs' 2 s, is read whole within a Stop's 10 s and still holds.
 BGPL=$(bgstop "$BGT")
@@ -2766,7 +2776,7 @@ else
     skip_ "the feeder ends when its reader is gone, with SIGPIPE ignored (no timeout)"
     skip_ "a line sent while the feeder is blocked on a full pipe still ends it (no timeout)"
 fi
-unset -f bgfeed
+unset -f bgfeed bgread
 
 # Sticky states stay sticky: a subagent's PermissionRequest lands on the main pane.
 bgst session "$BGU"
