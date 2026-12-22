@@ -607,3 +607,314 @@ fn moving_onto_an_option_partly_in_view_shows_it_whole() {
         "↑ shows the whole of First:\n{s}"
     );
 }
+
+/// #2669 review 3: a question whose head is taller than the view opens at its first line. At
+/// 45x12 four 12-column headers take two step lines, leaving six rows, and the head (the
+/// "question 1 of 4" line, five lines of text and a blank) takes seven. ↓ scrolls through the
+/// head a line at a time to the first option, and ↑ comes back to the first line and stays.
+#[test]
+fn a_head_taller_than_the_view_opens_at_its_first_line() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 45, 12);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: (1..=4)
+            .map(|k| one(&format!("Header {k:05}"), &words(30), vec![choice("Yes", ""), choice("No", "")]))
+            .collect(),
+    };
+    let mut p = Popup::open(a);
+    let s = draw(45, 12, &th, &p);
+    assert!(
+        s.contains("question 1 of 4") && s.contains("word01") && !s.contains("Yes"),
+        "the popup does not open at the question's first line:\n{s}"
+    );
+    for k in 1..=2 {
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+        assert_eq!((p.cur[0], p.top[0]), (0, k), "↓ scrolls the head a line");
+    }
+    let s = draw(45, 12, &th, &p);
+    assert!(s.contains("Yes"), "↓ never reached the first option:\n{s}");
+    for _ in 0..4 {
+        assert_eq!(p.key(&th, KeyCode::Up, area), Step::Stay);
+    }
+    assert_eq!((p.cur[0], p.top[0]), (0, 0), "↑ stops at the first line");
+    let s = draw(45, 12, &th, &p);
+    assert!(s.contains("question 1 of 4"), "↑ never brought the first line back:\n{s}");
+}
+
+/// #2669 review 3: a question with no options and a text taller than the view scrolls a line
+/// per ↓ to the text's last line, and ↑ back to its first.
+#[test]
+fn a_question_with_no_options_scrolls_its_long_text() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let text = (1..=20).map(|i| format!("line{i:02}")).collect::<Vec<_>>().join("\n");
+    let mut p = Popup::open(Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one("Empty", &text, vec![])],
+    });
+    assert!(!draw(60, 12, &th, &p).contains("line20"), "the text fits after all");
+    for _ in 0..30 {
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+    }
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("line20"), "↓ never reached the text's last line:\n{s}");
+    for _ in 0..30 {
+        assert_eq!(p.key(&th, KeyCode::Up, area), Step::Stay);
+    }
+    assert_eq!(p.top[0], 0);
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("line01"), "↑ never reached the text's first line:\n{s}");
+}
+
+/// #2669 review 3: at 40 columns a header wider than the step line is cut with the ellipsis,
+/// its mark kept, and the check goes to the next line.
+#[test]
+fn a_header_wider_than_the_step_line_is_cut() {
+    let th = Theme::fixed();
+    let header = "a header far wider than the step line can hold";
+    let p = Popup::open(Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(header, "Which one?", vec![choice("Yes", "")])],
+    });
+    let s = draw(40, 12, &th, &p);
+    // the step line is the popup's inner width: 40 less two borders and a blank each side
+    let cut = th.g.trunc(&format!("{}{header}", th.g.active), 36);
+    assert!(cut.ends_with(th.g.ellipsis), "{cut:?}");
+    assert!(s.contains(&cut) && s.contains(" check"), "the header is not cut:\n{s}");
+}
+
+/// #2669 review 3: in the ascii tier the footer is wider than 40 columns, and is cut to the
+/// width with the ellipsis.
+#[test]
+fn the_footer_is_cut_to_the_width() {
+    let th = Theme {
+        g: Glyphs::ascii(),
+        ..Theme::fixed()
+    };
+    let g = &th.g;
+    let say = format!("read-only {} answer in the pane {} {} jump", g.dot, g.dot, g.key_enter);
+    assert!(say.len() > 39, "the footer fits after all");
+    let s = draw(40, 12, &th, &Popup::open(ask("toolu_01")));
+    let cut = format!(" {}", g.trunc(&say, 39));
+    assert!(s.contains(&cut), "the footer is not cut to {cut:?}:\n{s}");
+}
+
+/// #2669 review 3: j and k move as ↓ and ↑ do, and F1 opens the help as ? does.
+#[test]
+fn j_k_and_f1_do_what_their_twins_do() {
+    for (key, twin) in [
+        (KeyCode::Char('j'), KeyCode::Down),
+        (KeyCode::Char('k'), KeyCode::Up),
+        (KeyCode::F(1), KeyCode::Char('?')),
+    ] {
+        let (mut a, mut b) = (Popup::open(ask("toolu_01")), Popup::open(ask("toolu_01")));
+        keys(&mut a, &[KeyCode::Down, key]);
+        keys(&mut b, &[KeyCode::Down, twin]);
+        assert_eq!((&a.cur, &a.top, a.help), (&b.cur, &b.top, b.help), "{key:?} is not {twin:?}");
+    }
+}
+
+/// A fixed-seed xorshift: the walk's shapes are the same on every run.
+struct Rng(u64);
+
+impl Rng {
+    fn bits(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    /// A number in `lo..=hi`.
+    fn range(&mut self, lo: usize, hi: usize) -> usize {
+        lo + (self.bits() % (hi - lo + 1) as u64) as usize
+    }
+}
+
+/// `lines` lines of words made of the letter `l` alone: most short, one in ten long
+/// enough to be cut across lines, one in ten the letter and wide characters. Every drawn line
+/// of such a text holds the letter.
+fn letter_text(r: &mut Rng, l: char, lines: usize) -> Vec<String> {
+    const WIDE: [&str; 5] = ["中", "文", "字", "😀", "🎉"];
+    let mut out = vec![];
+    for _ in 0..lines {
+        let mut words = vec![];
+        for _ in 0..r.range(1, 8) {
+            let word = match r.range(0, 9) {
+                0 => l.to_string().repeat(r.range(30, 150)),
+                1 => {
+                    let mut w = l.to_string();
+                    for _ in 0..r.range(1, 4) {
+                        w.push_str(WIDE[r.range(0, 4)]);
+                    }
+                    w
+                }
+                _ => l.to_string().repeat(r.range(1, 8)),
+            };
+            words.push(word);
+        }
+        out.push(words.join(" "));
+    }
+    out
+}
+
+/// Whether the screen shows a line of the cursor's option in step `s` or, for the first option, a
+/// line of the head. Option k's lines hold the letter A + k, the text's lines Z.
+fn shows_cursor(p: &Popup, s: usize, scr: &str) -> bool {
+    let Some(q) = p.ask.questions.get(s) else {
+        return true;
+    };
+    if q.options.is_empty() {
+        return true;
+    }
+    let c = p.cur[s];
+    let head = scr.contains('Z') || scr.contains(&format!("question {} of {}", s + 1, p.ask.questions.len()));
+    scr.contains((b'A' + c as u8) as char) || (c == 0 && head)
+}
+
+/// #2669 review 3: a walk over shapes of a fixed seed, 40x10 to 120x40, one to five questions
+/// of none to six options, texts and descriptions from none to three views tall with long
+/// words and wide characters. On each step ↓ runs to the end and ↑ back to the first line,
+/// drawn after every key, and once on each step the area changes size. R1: every option's
+/// label and last word, the head's first and last line, and on the check every row, are on
+/// screen at some point. R2: moving one way the top never goes back. R3: after every key, and
+/// R4 after the resize, the cursor's option, or for the first option the head, has a line on
+/// screen.
+#[test]
+fn walking_every_shape_keeps_the_scroll_rules() {
+    const SHAPES: usize = 80;
+    const HEADS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let th = Theme::fixed();
+    let mut r = Rng(0x2669_1506_5eed_0003);
+    for i in 0..SHAPES {
+        let (w, h) = (r.range(40, 120) as u16, r.range(10, 40) as u16);
+        // a view: the rows a step gets under a three-line step line, its blank, the border and the footer
+        let v = h as usize - 7;
+        let n = r.range(1, 5);
+        let mut questions = vec![];
+        for _ in 0..n {
+            let header: String = (0..r.range(1, 14)).map(|_| HEADS[r.range(0, 35)] as char).collect();
+            let lines = match r.range(0, 9) {
+                0..=3 => r.range(0, 2),
+                4..=7 => r.range(1, v),
+                _ => r.range(v, 3 * v),
+            };
+            let mut text = letter_text(&mut r, 'Z', lines);
+            if let Some(last) = text.last_mut() {
+                last.push_str(" ZeZ");
+                text[0].insert_str(0, "ZbZ ");
+            }
+            let multi = r.range(0, 1) == 1;
+            let mut options = vec![];
+            for k in 0..r.range(0, 6) {
+                let l = (b'A' + k as u8) as char;
+                let lines = match r.range(0, 19) {
+                    0..=9 => 0,
+                    10..=16 => r.range(1, 3),
+                    17 | 18 => r.range(1, v),
+                    _ => r.range(v, 3 * v),
+                };
+                let mut note = letter_text(&mut r, l, lines);
+                if let Some(last) = note.last_mut() {
+                    last.push_str(&format!(" {l}e{l}"));
+                }
+                options.push(choice(&format!("{l}x{l}"), &note.join("\n")));
+            }
+            questions.push(Question {
+                text: text.join("\n"),
+                header,
+                multi,
+                options,
+            });
+        }
+        let mut p = Popup::open(Ask {
+            use_id: "toolu_01".into(),
+            questions,
+        });
+        let mut area = Rect::new(0, 0, w, h);
+        for s in 0..=n {
+            // the key after which this step's walk changes size, and the size
+            let (at, rw, rh) = (r.range(1, 24), r.range(40, 120) as u16, r.range(10, 40) as u16);
+            if s > 0 {
+                assert_eq!(p.key(&th, KeyCode::Tab, area), Step::Stay);
+            }
+            assert_eq!(p.step, s);
+            let shape = format!("shape {i} ({w}x{h}, {n} questions), step {s}");
+            let mut seen = draw(area.width, area.height, &th, &p);
+            assert!(shows_cursor(&p, s, &seen), "{shape}: R3 at the start:\n{seen}");
+            let mut k = 0;
+            for up in [false, true] {
+                let key = if up { KeyCode::Up } else { KeyCode::Down };
+                let mut last = Some(p.top[s]);
+                for tries in 0.. {
+                    let what = format!("{shape}, {key:?} {tries} at {}x{}", area.width, area.height);
+                    assert!(tries < 2000, "{what}: the walk never stops");
+                    let before = (p.cur.get(s).copied(), p.top[s]);
+                    assert_eq!(p.key(&th, key, area), Step::Stay);
+                    let after = (p.cur.get(s).copied(), p.top[s]);
+                    let scr = draw(area.width, area.height, &th, &p);
+                    if let Some(t) = last {
+                        let kept = if up { after.1 <= t } else { after.1 >= t };
+                        assert!(kept, "{what}: R2 the top went back from {t} to {}:\n{scr}", after.1);
+                    }
+                    last = Some(after.1);
+                    assert!(shows_cursor(&p, s, &scr), "{what}: R3 the cursor {after:?} is off screen:\n{scr}");
+                    seen.push_str(&scr);
+                    k += 1;
+                    if k == at {
+                        area = Rect::new(0, 0, rw, rh);
+                        last = None;
+                        let scr = draw(rw, rh, &th, &p);
+                        assert!(
+                            shows_cursor(&p, s, &scr),
+                            "{what}: R4 off screen after a resize to {rw}x{rh}:\n{scr}"
+                        );
+                        seen.push_str(&scr);
+                    }
+                    if after == before {
+                        break;
+                    }
+                }
+            }
+            let scr = draw(area.width, area.height, &th, &p);
+            assert_eq!(
+                (p.cur.get(s).copied().unwrap_or(0), p.top[s]),
+                (0, 0),
+                "{shape}: ↑ did not end at the first line:\n{scr}"
+            );
+            let want: Vec<String> = match p.ask.questions.get(s) {
+                None => p
+                    .ask
+                    .questions
+                    .iter()
+                    .enumerate()
+                    .map(|(k, q)| format!("{} {}:", k + 1, q.header))
+                    .collect(),
+                Some(q) => {
+                    let mut want = vec![];
+                    if n > 1 {
+                        want.push(format!("question {} of {n}", s + 1));
+                    }
+                    if !q.text.is_empty() {
+                        want.extend(["ZbZ".to_string(), "ZeZ".to_string()]);
+                    }
+                    for (c, o) in q.options.iter().enumerate() {
+                        let l = (b'A' + c as u8) as char;
+                        want.push(format!("{l}x{l}"));
+                        if !o.description.is_empty() {
+                            want.push(format!("{l}e{l}"));
+                        }
+                    }
+                    want
+                }
+            };
+            for m in &want {
+                assert!(
+                    seen.contains(m.as_str()),
+                    "{shape}: R1 {m:?} was never on screen; the last screen:\n{scr}"
+                );
+            }
+        }
+    }
+}

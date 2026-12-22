@@ -47,7 +47,8 @@ struct Laid {
     options: Vec<Range<usize>>,
     rows: usize,
     /// the first line on screen: the stored top, kept within the lines and moved only to bring
-    /// in a cursor's option with no line in view, as after a resize
+    /// in a cursor's option with no line in view, as after a resize; the head counts as the
+    /// first option's
     top: usize,
 }
 
@@ -164,7 +165,8 @@ impl Popup {
             if up { t.saturating_sub(1) } else { t + 1 }
         } else {
             let c = self.cur[s];
-            let at = b.options.get(c).cloned().unwrap_or(0..0);
+            // with no options the head is all there is to read
+            let at = b.options.get(c).cloned().unwrap_or(0..b.lines.len());
             if up && at.start < t {
                 t - 1
             } else if !up && at.end > t + b.rows {
@@ -293,6 +295,8 @@ impl Popup {
         let top = self.top[self.step].min(lines.len().saturating_sub(rows));
         // an option partly in view keeps the top, so a tall one read mid-way stays put
         let top = match self.cur.get(self.step).and_then(|&c| options.get(c)) {
+            // the head belongs to the first option: a top in it stays, so its first line is read
+            Some(r) if self.cur[self.step] == 0 && top < r.start => top,
             Some(r) if r.end <= top || r.start >= top + rows => shown(top, r, rows),
             _ => top,
         };
