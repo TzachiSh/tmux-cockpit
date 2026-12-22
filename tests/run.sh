@@ -39607,28 +39607,32 @@ oc_popups() {
     grep -F -- "display-popup [display-popup] [-c] [$OC0] [-t] [$2] " "$OCD/calls" |
         grep -cF -- "'$1' '$OC0' '$2']"
 }
+# The click row runs first. A failed run-shell -b leaves its exit in view mode on its pane, so an
+# o that fails (mutant m1) would put that line where the click reads the names. A click that
+# fails leaves the same on P, but o comes in through the cockpit key table and reads no screen.
+# Ctrl+right-click on P's first row, under the top border, as the quoted-path block sends it,
+# once C0 shows P's names and P is C0's pane.
+until_cap "$OCO" rc:0 '*a.txt b.txt*'
+until_out "$OCP" "$TMUX_REAL" -L "$OCS" display-message -p -c "$OC0" '#{pane_id}'
 # loading cockpit.tmux logged its own calls: each row reads only what its press logs
+: > "$OCD/calls"
+"$TMUX_REAL" -L "$OCO" send-keys -t rc:0 -H 1b 5b 3c 31 38 3b 32 3b 32 4d >/dev/null 2>&1
+until_out 1 oc_popups --pick "$OCP"
+# On red, the got carries the shim's calls and C0's screen, so the run says what happened
+oc_got=$(oc_popups --pick "$OCP")
+[ "$oc_got" = 1 ] || oc_got="$oc_got|calls: $(tr '\n' ';' < "$OCD/calls")|C0: $(
+    "$TMUX_REAL" -L "$OCO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')"
+is "#2630: a Ctrl+right-click on C0 opens the path picker on C0, and its re-entry carries C0" "1" \
+    "$oc_got"
 : > "$OCD/calls"
 "$TMUX_REAL" -L "$OCS" switch-client -c "$OC0" -T cockpit >/dev/null 2>&1
 rc_keys "$OCO" 0 o
 until_out 1 oc_popups --browse "$OCP"
 is "#2630: o on C0 opens the files popup on C0, and its re-entry carries C0" "1" \
     "$(oc_popups --browse "$OCP")"
-# The click gets a pane of its own, Q, in a new window that both clients then show. An o that
-# fails leaves its run-shell's exit in view mode on P, and a click on P would read that line, not
-# the names (mutant m1 of slot-2630-1 found it).
-OCQ=$("$TMUX_REAL" -L "$OCS" new-window -P -F '#{pane_id}' -t s: -c "$OCD/w" \
-    'printf "a.txt b.txt\n"; exec sleep 300' 2>/dev/null)
-# Ctrl+right-click on Q's first row, under the top border, as the quoted-path block sends it
-until_cap "$OCO" rc:0 '*a.txt b.txt*'
-: > "$OCD/calls"
-"$TMUX_REAL" -L "$OCO" send-keys -t rc:0 -H 1b 5b 3c 31 38 3b 32 3b 32 4d >/dev/null 2>&1
-until_out 1 oc_popups --pick "$OCQ"
-is "#2630: a Ctrl+right-click on C0 opens the path picker on C0, and its re-entry carries C0" "1" \
-    "$(oc_popups --pick "$OCQ")"
 "$TMUX_REAL" -L "$OCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OCS" kill-server >/dev/null 2>&1
-unset -f oc_popups
+unset -f oc_popups; unset oc_got
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
