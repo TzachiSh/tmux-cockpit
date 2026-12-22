@@ -67,10 +67,11 @@ claude_accounts() {
 # not given for a reason the board's own line would mislead about, the same for install.sh
 # --check's hooks/accounts row and the load's hint (#2062). A board that meets TUI_MIN but has no
 # accounts dirs answers with accounts' usage, which tui_stale reads as an older board's: REPLY is
-# stale_fix's line. Only --check meets that board, as a load holds any board off the hook ABI. A list with no answer within TUI_BOUND (bound's 124) is no sign of an old
-# board: the list reads HOME and each account folder, so a slow or stuck drive under them holds
-# it, and REPLY says so with no rebuild, as the load's layout pinned line names the saves folder
-# (#2666). 1 for any other failure, which the caller gives in the board's words.
+# stale_fix's line. Only --check meets that board, as a load holds any board off the hook ABI. A
+# list with no answer within TUI_BOUND (bound's 124) is no sign of an old board: the list reads
+# HOME and each account folder, so a slow or stuck drive under them holds it, and REPLY says so
+# with no rebuild, as the load's layout pinned line names the saves folder (#2666). 1 for any
+# other failure, which the caller gives in the board's words.
 accounts_unread() {
     if tui_stale "$ca_rc" /dev/stdin <<< "$ca_out"; then
         stale_fix

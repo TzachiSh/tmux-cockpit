@@ -384,7 +384,6 @@ board cannot give is the hint, or a `hooks/accounts` fail row, in the board's
 words. Add account runs `install.sh --hooks` for a folder it makes. For one
 you logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
-
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
 ### The mod
