@@ -1441,7 +1441,19 @@ is "run-lint (#1861): a kept pipe with no reason fails" "1|$RL/bare.sh:1: $rl_ol
    "$(rl bare "$rl_old   # pipe kept:")"
 is "run-lint (#1861): tests/run.sh pipes no payload" "" \
    "$("$DIR/tests/run-lint.sh" "$DIR/tests/run.sh" 2>&1)"
-rm -rf "$RL"; unset -f rl; unset RL rl_old
+# The reader carries quote, $( ) and here-doc state from line to line, so a slip anywhere in
+# run.sh would hide the rest of it and keep the row above green. An old pipe after run.sh's last
+# line, and one before the first block title past its middle, are each named by their number.
+rl_n=$(wc -l < "$DIR/tests/run.sh")
+{ cat "$DIR/tests/run.sh"; printf '%s\n' "$rl_old"; } > "$RL/tail.sh"
+is "run-lint (#1861): an old pipe after run.sh's last line is named by its number" \
+   "$RL/tail.sh:$((rl_n + 1)): $rl_old" "$("$DIR/tests/run-lint.sh" "$RL/tail.sh" 2>/dev/null)"
+rl_m=$(awk -v h="$((rl_n / 2))" 'NR > h && /^echo "== / { print NR; exit }' "$DIR/tests/run.sh")
+RLL=$rl_old awk -v m="$rl_m" 'NR == m { print ENVIRON["RLL"] } { print }' "$DIR/tests/run.sh" \
+    > "$RL/mid.sh"
+is "run-lint (#1861): an old pipe before a block title past run.sh's middle is named by its number" \
+   "$RL/mid.sh:$rl_m: $rl_old" "$("$DIR/tests/run-lint.sh" "$RL/mid.sh" 2>/dev/null)"
+rm -rf "$RL"; unset -f rl; unset RL rl_old rl_n rl_m
 
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions
