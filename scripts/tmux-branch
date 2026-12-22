@@ -68,6 +68,10 @@ fi
 . "${d%/*}/lib/fmt.sh" || exit 1
 # shellcheck source=lib/tmpdir.sh
 . "${d%/*}/lib/tmpdir.sh" || exit 1
+# git_entry_above, the rule that tells a repo git refuses from no repo (#1286, #2748). Not
+# followed by shellcheck: its functions' "local -a from" would read as this script's $from.
+# shellcheck source=/dev/null
+. "${d%/*}/lib/review-diff.sh" || exit 1
 
 # The popup closes when this script exits, taking any error with it.
 pause() { printf '\n[any key]'; read -rsn1; }
@@ -109,9 +113,14 @@ git_refused .; rc=$?
 [ "$rc" != 0 ] || fail "$GIT_REFUSAL"
 ! git_why "$rc" config || fail "cockpit: $REPLY, reading the filter drivers in $DIR"
 
-git rev-parse --git-dir >/dev/null 2>&1; rc=$?
+# git's 128 with a .git on the walk up is a repo git refuses, as one another user owns
+# (safe.directory): git's own words say why and what fixes it (#2748). Any other end is no repo.
+why=$(git rev-parse --git-dir 2>&1 >/dev/null); rc=$?
 ! git_why "$rc" rev-parse || fail "cockpit: $REPLY in $DIR"
-[ "$rc" = 0 ] || fail "cockpit: not a git repository: $DIR"
+if [ "$rc" != 0 ]; then
+    [ "$rc" = 128 ] && git_entry_above . && fail "cockpit: git refuses $DIR:"$'\n'"$why"
+    fail "cockpit: not a git repository: $DIR"
+fi
 
 redraw() { [ -n "${TMUX:-}" ] && tmux refresh-client -S 2>/dev/null; return 0; }
 
