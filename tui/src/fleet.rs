@@ -243,7 +243,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// path holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or
 /// can't be entered (#1796), when the account's settings set an `apiKeyHelper` or cannot be read for
 /// one (#2606), or when tmux refuses the window, and 2 for any other arguments.
-/// `accounts switch` and `accounts token` also exit 1 for each refusal they name, and
+/// `accounts switch` and `accounts token` also exit 1 for each refusal they name, `accounts switch`
+/// 4 when tmux does not answer its write, which may still move the pane ([`switch_main`]), and
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
 /// `accounts login` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
@@ -253,7 +254,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane] if crate::board::is_pane_id(pane) => accounts_switch(pane, &stderr_note, &managed).map(|m| stderr_note(&m.said)),
+        ["switch", pane] if crate::board::is_pane_id(pane) => return switch_main(pane, &managed),
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
         ["auto-all", name] => auto_all_logged(name, &managed),
@@ -273,8 +274,24 @@ pub fn accounts_main(args: &[String]) -> i32 {
     match run {
         Ok(()) => 0,
         Err(e) => {
-            crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
+            stderr_note(&e);
             1
+        }
+    }
+}
+
+/// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
+/// says how, 4 when tmux did not answer its write, which may still move the pane, and 1 for the
+/// rest, each line on stderr as [`accounts_main`] says its error.
+fn switch_main(pane: &str, managed: &Path) -> i32 {
+    match accounts_switch(pane, &stderr_note, managed) {
+        Ok(m) => {
+            stderr_note(&m.said);
+            0
+        }
+        Err(e) => {
+            stderr_note(&e.to_string());
+            e.exit()
         }
     }
 }
@@ -504,7 +521,7 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
 /// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. What it
 /// did, with the account it moved to and the pane's label.
-fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, String> {
+fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
     let listed = accounts::read()?.accounts;
@@ -516,9 +533,9 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
     // a `@cockpit_subs` that is not a count (#2029). Nothing in this process reads subagents
     // before `agent_at`, so the reason is that read's first.
     if let Some(why) = crate::data::subagents::take_unread() {
-        return Err(format!(
-            "{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}"
-        ));
+        return Err(
+            format!("{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}").into(),
+        );
     }
     // Only between turns: a restart would lose the turn and end the subagents, and through the
     // account mod one turn's requests go out on one account.
@@ -531,7 +548,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
                 "has no state from its hooks yet, so a turn may be running: switch it once it is done"
             }
         };
-        return Err(format!("{pane} {busy}"));
+        return Err(format!("{pane} {busy}").into());
     }
     let on = on
         .filter(|n| n != accounts::UNSEEN)
@@ -539,9 +556,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
     let raw = crate::data::global_option("@cockpit_pool")?;
     let pool = accounts::pool(&raw, &listed)?;
     if !pool.contains(&on) {
-        return Err(format!(
-            "{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there"
-        ));
+        return Err(format!("{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there").into());
     }
     let now = crate::data::sessions::now();
     let next = accounts::next_open(&pool, &on, |n| {
@@ -594,7 +609,8 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
                 pane,
                 bill[2],
             ];
-            crate::data::tmux_write_said(&args).map_err(|e| e.refused_as(|_| format!("tmux did not bill {pane} to {next}")))?;
+            crate::data::tmux_write_said(&args)
+                .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
             return Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod"),
                 to: next,
@@ -608,7 +624,8 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
                 .flat_map(|&o| [";", "set-option", "-pqu", "-t", pane, o])
                 .skip(1)
                 .collect();
-            crate::data::tmux_write_said(&args).map_err(|e| e.refused_as(|_| format!("tmux did not bill {pane} to {next}")))?;
+            crate::data::tmux_write_said(&args)
+                .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
             return Ok(Moved {
                 said: format!("{pane} is billed to its login account {next} again"),
                 to: next,
@@ -623,11 +640,12 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
     let none = profiles_none().map_err(|why| format!("{pane} was not restarted under {next}: {why}"))?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
-        return Err(format!("{pane} was not restarted under {next}: {why}"));
+        return Err(format!("{pane} was not restarted under {next}: {why}").into());
     }
     let mut args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
     args.extend(crate::data::forget_claude(pane));
-    launch(&next, dir, set.is_some(), &args, note).map_err(|e| e.refused_as(|_| format!("tmux did not restart {pane} under {next}")))?;
+    launch(&next, dir, set.is_some(), &args, note)
+        .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane} under {next}"))))?;
     Ok(Moved {
         said: format!("{pane} restarts under {next}, not through the account mod: {why}"),
         to: next,
@@ -643,6 +661,47 @@ struct Moved {
     label: String,
     restart: Option<String>,
     said: String,
+}
+
+/// #2695: why [`accounts_switch`] moved nothing: its tmux write's error in `Write`, which may be
+/// one tmux did not answer and may still make, or any other refusal in `Not`.
+enum Unswitched {
+    Write(crate::data::WriteError),
+    Not(String),
+}
+
+impl From<String> for Unswitched {
+    fn from(why: String) -> Unswitched {
+        Unswitched::Not(why)
+    }
+}
+
+impl std::fmt::Display for Unswitched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unswitched::Write(e) => std::fmt::Display::fmt(e, f),
+            Unswitched::Not(why) => f.write_str(why),
+        }
+    }
+}
+
+impl Unswitched {
+    /// `accounts switch`'s exit for it: 4 for a write tmux did not answer, 1 for the rest.
+    fn exit(&self) -> i32 {
+        match self {
+            Unswitched::Write(crate::data::WriteError::Late(_)) => 4,
+            Unswitched::Write(crate::data::WriteError::Refused(_)) | Unswitched::Not(_) => 1,
+        }
+    }
+
+    /// The line a caller says for it: [`WriteError::refused_as`](crate::data::WriteError::refused_as)
+    /// for a write, and `refused`'s words, given the reason, for the rest.
+    fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
+        match self {
+            Unswitched::Write(e) => e.refused_as(refused),
+            Unswitched::Not(why) => refused(why),
+        }
+    }
 }
 
 /// #1817: how [`accounts_switch`] moves a pane to account `next`.
@@ -814,7 +873,10 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
             let shown = crate::pick::shown_text(&said);
             crate::data::tmux_set(&["display-message", "-t", pane, "-l", shown.as_str()]);
         }
-        Err(why) => log(&format!("accounts auto {pane}: stays, {closed}: {why}")),
+        Err(why) => log(&format!(
+            "accounts auto {pane}: {}",
+            why.refused_as(|why| format!("stays, {closed}: {why}"))
+        )),
     }
     Ok(())
 }

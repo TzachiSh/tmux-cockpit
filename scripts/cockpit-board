@@ -296,7 +296,8 @@ while :; do
         # nothing. When it moved the pane, that last line says how (#1817): billed through the
         # account mod, back on the login, or restarted and why not through the mod. Every line it
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
-        # (#1407).
+        # (#1407). Its exit 4 is a write tmux did not answer, which may still move the pane: that
+        # note has no "not switched" (#2695).
         switch)
             lbl=$(label_ask "$target")
             if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
@@ -311,9 +312,16 @@ while :; do
                 esac
                 log "switched $target ($lbl): $why"
             else
+                swrc=$?
                 why=${why##*$'\n'}
                 why=${why//"$target"/"$lbl"}
-                printf '✕ cockpit: not switched: %s\n' "${why#cockpit-tui: accounts: }" > "$note"
+                why=${why#cockpit-tui: accounts: }
+                # #2695: exit 4 is a write tmux did not answer, which may still move the pane
+                if [ "$swrc" = 4 ]; then
+                    printf '✕ cockpit: %s\n' "$why" > "$note"
+                else
+                    printf '✕ cockpit: not switched: %s\n' "$why" > "$note"
+                fi
             fi
             ;;
         # Version skew: a verb from a board built from another tree. tui-fetch keeps an unpinned

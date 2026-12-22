@@ -259,6 +259,8 @@ the pane's label in place of its id:
   login account.
 - `✓ cockpit: <label> restarts under the next open account: <why>` after a restart.
 - `✕ cockpit: not switched: <reason>` for a refusal.
+- `✕ cockpit: tmux did not answer <word> in 2 s; it may still do it` when tmux did not answer the
+  switch's write, which may still move the pane (#2695).
 
 After a switch that went through, the board's log gets `switched %N (<label>): <lines>`, with each
 line the switch wrote on stderr.

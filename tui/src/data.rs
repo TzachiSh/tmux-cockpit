@@ -432,14 +432,19 @@ impl std::fmt::Display for WriteError {
 }
 
 impl WriteError {
-    /// The line a caller says for a write that failed: this Display when tmux did not answer, as
-    /// the write may still land, and the caller's own `refused` words, given tmux's, when it was
-    /// not made.
-    pub fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
+    /// This error with the caller's own `refused` words, given tmux's, when the write was not
+    /// made, and as it is when tmux did not answer, as the write may still land.
+    pub fn map_refused(self, refused: impl FnOnce(String) -> String) -> WriteError {
         match self {
-            WriteError::Late(_) => self.to_string(),
-            WriteError::Refused(said) => refused(said),
+            WriteError::Late(_) => self,
+            WriteError::Refused(said) => WriteError::Refused(refused(said)),
         }
+    }
+
+    /// The line a caller says for a write that failed: [`map_refused`](Self::map_refused)'s
+    /// Display.
+    pub fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
+        self.map_refused(refused).to_string()
     }
 }
 
