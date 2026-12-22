@@ -30037,6 +30037,7 @@ is "agent-context in a bg worker: exit 0, no tmux call" "0 0" \
 AVMARK=$'\e]8;;cockpit-job:s-aa\e\\\xc2\xb7\e]8;;\e\\'
 AVCTX='{"session_id":"s-aa","model":{"display_name":"Opus"},'
 AVCTX+='"context_window":{"used_percentage":42}}'
+# shellcheck disable=SC2120 # its arguments come through feed: feed "$AVCTX" avctx --pass
 avctx() {                     # avctx [args]: agent-context in a worker, the payload on stdin
     : > "$AVLOG"
     env -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$AVREC/job" PATH="$AVREC:$PATH" \
@@ -30045,6 +30046,7 @@ avctx() {                     # avctx [args]: agent-context in a worker, the pay
 avout=$(feed "$AVCTX" avctx)
 is "agent-context in a bg worker prints the job marker in its line, with no tmux call (#2255)" \
    "Opus $AVMARK ctx 42%|0" "$avout|$(wc -l < "$AVLOG" | tr -d ' ')"
+# shellcheck disable=SC2119 # this call takes none; the --pass one comes through feed
 avout=$(printf '%s' "$AVCTX" | sed 's|"s-aa"|"../s aa"|' | avctx)
 is "a session_id that is no plain id prints no marker: the line as a pane's" "Opus · ctx 42%" \
    "$avout"
