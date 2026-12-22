@@ -206,9 +206,13 @@ prune never removes the save `layout pinned` names for the running server. The l
 within 120 columns, as tmux cuts a message at the client's width. `tmux show-messages` holds
 the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for
 it on these calls, so it kills the process, and a read in a killable wait ends with it, as an
-NFS or 9p read does since Linux 2.6.25. A read in an uninterruptible wait does not end:
-`timeout` waits for its child, and the load waits with it. Two such cases are a local disk's
-read stuck in the block layer, and a FUSE read that the daemon has taken and never answers.
+NFS read does since Linux 2.6.25. A read that does not end on that signal holds the call:
+`timeout` waits for its child, and the load waits with it. Three such cases are a local disk's
+read of a directory or inode block stuck in the block layer (the wait for a file's own data
+ends on the signal), a FUSE read that the daemon has taken and never answers, and a 9p request
+whose server answers nothing: the 9p client clears the pending signal, sends a flush
+and waits for its answer (`p9_client_rpc`). WSL mounts the Windows drives over 9p, so a state
+folder there meets that case. `tm`'s offer has the same bound (#2688).
 The plugin's scripts name one fix for a board that is missing, silent on `--version` or too
 old, `TUI_FIX` in
 `scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
@@ -351,7 +355,9 @@ cannot read, or no `jq`. It shows only when no other load hint does, and not
 at all when that config dir is not there. When that config dir gives no
 hint, or is not there, the load reads each account folder the same way (#2062), as the board
 lists them (`cockpit-tui accounts dirs`), in its order, leaving out that config
-dir. The hint names the first folder whose hooks are missing, retired or
+dir. That list reads no `@cockpit_pool`, so a folder only the pool lets in,
+never used yet, is not read (#2714).
+The hint names the first folder whose hooks are missing, retired or
 unreadable, and its fix runs `install.sh --hooks` with `CLAUDE_CONFIG_DIR` set
 to that folder, quoted. When more folders need it, the hint ends with how many, and
 `install.sh --check` names them. `install.sh --check` reads the same folders,
@@ -368,6 +374,7 @@ and that `install.sh --check` reads them once it answers. Any other list the
 board cannot give is the hint, or a `hooks/accounts` fail row, in the board's
 words. Add account runs `install.sh --hooks` for a folder it makes. For one you
 logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
+
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
@@ -448,7 +455,15 @@ private folder (`store::present_dir`). One that is a link, another user's or ope
 warns with the store's line, which says what to do, and nothing in it is read. A log or
 `.live` file it cannot read warns too, with `cannot read <file>: <error>`, and so does one it
 cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it does not open, in
-the words the board's footer uses (#2038). Any other
+the words the board's footer uses (#2038). The read has 10 s, `RECONCILE_BOUND`, about four
+times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk. No answer in time
+warns with `no answer from the hooks' subs folder in 10 s` and the fix `the drive under it may be
+slow or stuck: run install.sh --check again once it answers`, and the check goes on to its later
+rows (#2705).
+The bound ends the read with `timeout`'s SIGTERM, which ends a read in a killable wait, as an NFS
+read. A read that does not end on that signal holds the check, as `timeout` waits for its child:
+a local disk's read of a directory or inode block stuck in the block layer, a FUSE read the daemon
+has taken and never answers, or a 9p request whose server answers nothing. Any other
 exit, or a line the doctor cannot read, fails with that line. With a `cockpit-tui` that is
 missing, will not run, does not answer `--version` within 2 s or is older than `TUI_MIN`, as
 0.8.3, the board without the verb, is, the row is `skip` and runs no verb, as `layout-save`

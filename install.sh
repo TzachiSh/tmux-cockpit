@@ -466,7 +466,10 @@ set*\ @catppuccin_window_current_text\ *)
     # own. The check sees only the scrub this shell sets. Exit 1 is the store's refusal or a read
     # error, with its line. Any other exit or level is a fail row that quotes the line. A board
     # missing or older than TUI_MIN runs no verb (tui_gate, #1899), as 0.8.3, the board without
-    # the verb, is. One on another hook ABI still runs it.
+    # the verb, is. One on another hook ABI still runs it. The read has RECONCILE_BOUND, as a slow
+    # or stuck drive under the state folder would hold the check: no answer in time is a warn row
+    # in folder_silent's words, which name the drive, not a rebuild, since the board just answered
+    # --version, and the rows after it still come (#2705).
     rfix="the check sees CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which moves the hooks' dir to"
     rfix="$rfix the tmux server's XDG_STATE_HOME, only when this shell sets it"
     rwarn="their newest Stop's background_tasks did not parse, so stopped agents can read"
@@ -477,7 +480,9 @@ set*\ @catppuccin_window_current_text\ *)
         row skip reconcile 'no session logs' \
             "read nothing: the scrub is on and no tmux server answered; $rfix"
     else
-        rout=$(XDG_STATE_HOME=$rst "$COCKPIT_TUI_BIN" subs reconcile 2>&1); rrc=$?
+        # A subshell exports it: env would read a board path that holds = as a setting (#1808).
+        rout=$(export XDG_STATE_HOME="$rst"
+               bound "$RECONCILE_BOUND" "$COCKPIT_TUI_BIN" subs reconcile 2>&1); rrc=$?
         IFS=$'\t' read -r rlv rfound rdir <<< "$rout"
         rone=${rout%%$'\n'*}
         case $rrc:$rlv in
@@ -486,6 +491,8 @@ set*\ @catppuccin_window_current_text\ *)
             0:skip) row skip reconcile "$rfound" "read ${rdir:-nothing: no state folder}; $rfix" ;;
             0:*) row fail reconcile "cockpit-tui subs reconcile printed: $rone" "$rbug" ;;
             1:*) row warn reconcile "$rone" ;;
+            124:*) folder_silent "the hooks' subs folder" "$RECONCILE_BOUND"
+                   row warn reconcile "$REPLY" "$FOLDER_FIX: run install.sh --check again once it answers" ;;
             *) row fail reconcile "cockpit-tui subs reconcile exited $rrc: $rone" "$rbug" ;;
         esac
     fi
