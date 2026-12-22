@@ -1545,6 +1545,44 @@ printf '%s' "$p" | "$DIR/scripts/agent-state" session
 RL_OP
 rl_g=$("$DIR/tests/run-lint.sh" "$RL/op.sh" 2>/dev/null)
 is "run-lint (#1861): a file that ends inside an open here-doc exits 2" "2|" "$?|$rl_g"
+# More shapes, one made-up file each: the rc it wants, the line it names (0: none), the row's
+# title, and the file, its lines split at ~~. The table is a here-doc, which run-lint skips.
+rl_i=0
+while IFS='|' read -r rl_w rl_l rl_t rl_in; do
+    rl_i=$((rl_i + 1))
+    printf '%s\n' "${rl_in//\~\~/$'\n'}" > "$RL/t$rl_i.sh"
+    rl_g=$("$DIR/tests/run-lint.sh" "$RL/t$rl_i.sh" 2>/dev/null); rl_c=$?
+    rl_e="$rl_w|"
+    [ "$rl_w" = 1 ] && rl_e="1|$RL/t$rl_i.sh:$rl_l: $(sed -n "${rl_l}p" "$RL/t$rl_i.sh")"
+    is "run-lint (#1861): $rl_t" "$rl_e" "$rl_c|$rl_g"
+done <<'RL_ROWS'
+1|1|"$@" before the reader is named|printf p | "$@" "$DIR/scripts/a" b
+1|1|a path that holds scripts/ with no $DIR is named|printf p | scripts/a b
+1|1|a path that ends in cockpit-tui is named|printf p | "$X/cockpit-tui" b
+0|0|a name that only starts with cockpit-tui passes|printf p | "$X/cockpit-tui-x" b
+1|1|${COCKPIT_TUI_BIN} in braces is named|printf p | "${COCKPIT_TUI_BIN}" hook
+1|1|a ( ) inside a $( ) in double quotes keeps the quote in its place|x="$( (cd a); printf p | "$DIR/scripts/a" b )"
+1|2|an ANSI-C string with an escaped quote closes at its end|x=a\'b'~~printf p | "$DIR/scripts/a"
+0|0|a double bar is no pipe|true || "$DIR/scripts/a" b
+0|0|an escaped pipe is no pipe|echo a \| "$DIR/scripts/a"
+0|0|an escaped quote inside double quotes keeps them open|echo "a \" | $DIR/scripts/a"
+0|0|a pipe inside single quotes is no pipe|echo 'a | "$DIR/scripts/a"'
+0|0|a comment after a word holds no pipe|true   # x | "$DIR/scripts/a"
+0|0|a comment line holds no pipe|# x | "$DIR/scripts/a"
+1|1|a # inside a word starts no comment|printf p${x#y} | "$DIR/scripts/a"
+1|1|a brace group around the reader is named|printf p | { "$DIR/scripts/a"; }
+1|1|timeout with an option and a unit before the reader is named|printf p | timeout -k 1 5s "$DIR/scripts/a"
+1|1|a double-quoted assignment before the reader is named|printf p | A="x y" "$DIR/scripts/a"
+1|1|a single-quoted assignment before the reader is named|printf p | B='p q' "$DIR/scripts/a"
+1|1|a bare assignment before the reader is named|printf p | C=r "$DIR/scripts/a"
+1|4|a <<- here-doc ends at its tab-indented delimiter|cat <<-X~~	printf p | "$DIR/scripts/a"~~	X~~printf p | "$DIR/scripts/a"
+1|2|a << inside quotes opens no here-doc|echo "<<X"~~printf p | "$DIR/scripts/a"
+1|2|a <<< string opens no here-doc|cat <<< "y"~~printf p | "$DIR/scripts/a"
+2|0|a file that ends inside a quote exits 2|echo "a
+2|0|a file that ends after a trailing pipe exits 2|printf p |~~
+1|1|a quote over lines is one command, named at its first line|x="a~~b"; printf p | "$DIR/scripts/a"
+0|0|a kept mark on the first line of a command keeps it|printf p |   # pipe kept: it drips~~    "$DIR/scripts/a"
+RL_ROWS
 is "run-lint (#1861): tests/run.sh pipes no payload" "" \
    "$("$DIR/tests/run-lint.sh" "$DIR/tests/run.sh" 2>&1)"
 # The reader carries quote, $( ) and here-doc state from line to line, so a slip anywhere in
@@ -1559,7 +1597,7 @@ RLL=$rl_old awk -v m="$rl_m" 'NR == m { print ENVIRON["RLL"] } { print }' "$DIR/
     > "$RL/mid.sh"
 is "run-lint (#1861): an old pipe before a block title past run.sh's middle is named by its number" \
    "$RL/mid.sh:$rl_m: $rl_old" "$("$DIR/tests/run-lint.sh" "$RL/mid.sh" 2>/dev/null)"
-rm -rf "$RL"; unset -f rl; unset RL rl_old rl_n rl_m rl_g rl_h
+rm -rf "$RL"; unset -f rl; unset RL rl_old rl_n rl_m rl_g rl_h rl_i rl_w rl_l rl_t rl_in rl_e rl_c
 
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions

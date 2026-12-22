@@ -28,8 +28,8 @@ BEGIN { n = split(helpers, h, " "); for (i = 1; i <= n; i++) hk[h[i]] = 1 }
 # under scripts/ or tests/adapters/, cockpit-tui or a listed helper
 function reader(t,   w) {
     while (sub(/^([ \t({]|env([ \t]+-u[ \t]*[A-Za-z_0-9]+|[ \t]+-i)*[ \t]|timeout([ \t]+-[a-z][ \t]*[0-9.]+)*[ \t]+[0-9.]+[smh]?[ \t]|[A-Za-z_][A-Za-z0-9_]*=("\$\([^)]*\)"|"[^"]*"|'"'"'[^'"'"']*'"'"'|[^ \t"'"'"']*)[ \t]|"\$@"[ \t]|"\$\{@:[0-9]+\}"[ \t]|exec[ \t]|cd[ \t]+[^ \t]+[ \t]*\001)/, "", t)) ;
-    if (t ~ /^"?(\$DIR|\$\{DIR\})\/(scripts|tests\/adapters)\// || t ~ /^"?[^ \t"]*scripts\//) return 1
-    if (t ~ /^"?(\$COCKPIT_TUI_BIN|\$\{COCKPIT_TUI_BIN\})/ || t ~ /^"?[^ \t"]*cockpit-tui"?([ \t;)]|$)/) return 1
+    if (t ~ /^"?[^ \t"]*(scripts|tests\/adapters)\//) return 1
+    if (t ~ /^"?\$\{?COCKPIT_TUI_BIN\}?"?([ \t;)]|$)/ || t ~ /^"?[^ \t"]*cockpit-tui"?([ \t;)]|$)/) return 1
     w = t; sub(/[ \t;)].*/, "", w)
     return w in hk
 }
@@ -44,14 +44,17 @@ function check(   t, s, k, i) {
         }
     }
 }
-# mask <line>: the line with each | ; & and # inside quotes made a _, and its comment cut.
-# A $( in double quotes opens unquoted text again, up to its ). The quote the line ends in, if
-# any, carries on to the next line.
+# mask <line>: the line with each | and < inside quotes, and each escaped character, made a _,
+# and its comment cut. An ANSI-C string (a dollar sign before its quote), where a backslash
+# escapes the quote, is all _. A $( in double quotes opens unquoted text again, up to its ).
+# The quote the line ends in, if any, carries on to the next line.
 function mask(s,   o, i, ch) {
     o = ""
     for (i = 1; i <= length(s); i++) {
         ch = substr(s, i, 1)
-        if (q == "" && ch == "\\") { o = o substr(s, i, 2); i++; continue }
+        if (q == "" && ch == "\\") { o = o (i < length(s) ? "__" : ch); i++; continue }
+        if (q == "" && substr(s, i, 2) == "$\047") { q = "$"; o = o "__"; i++; continue }
+        if (q == "$") { if (ch == "\\") i++; else if (ch == "\047") q = ""; o = o "_"; continue }
         if (q == "\"" && ch == "\\") { o = o "__"; i++; continue }
         if (q == "\"" && substr(s, i, 2) == "$(") { st[++sp] = q; dp[sp] = 0; q = ""; o = o "$("; i++; continue }
         if (q == "" && ch == "(") dp[sp]++
@@ -59,7 +62,7 @@ function mask(s,   o, i, ch) {
         if (q == "" && ch == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) break
         if (q == "" && (ch == "'"'"'" || ch == "\"")) q = ch
         else if (ch == q) q = ""
-        else if (q != "" && ch ~ /[|;&#]/) ch = "_"
+        else if (q != "" && ch ~ /[|<]/) ch = "_"
         o = o ch
     }
     return o
@@ -75,13 +78,13 @@ function mask(s,   o, i, ch) {
     if (c ~ /\\$/) { sub(/\\$/, "", c); cont = 1 } else if (c ~ /(\||&&)[ \t]*$/ || (pipe && c ~ /^[ \t]*$/)) cont = 1
     pipe = c ~ /(\||&&)[ \t]*$/ || (pipe && c ~ /^[ \t]*$/)
     text = text " " c
-    if (q == "" && c ~ /<<-?[ \t]*["'"'"'\\]?[A-Za-z_][A-Za-z_0-9]*/ && c !~ /<<</) {
+    if (c ~ /<<-?[ \t]*["'"'"'\\]?[A-Za-z_][A-Za-z_0-9]*/ && c !~ /<<</) {
         delim = c; sub(/.*<<-?[ \t]*["'"'"'\\]?/, "", delim); sub(/[^A-Za-z_0-9].*/, "", delim)
     }
     if (!cont) { check(); text = "" }
 }
 END {
-    if (delim != "" || q != "" || text != "") {
+    if (delim != "" || text != "") {
         print "run-lint: " file " ends inside an open here-doc, quote or command" > "/dev/stderr"; exit 2
     }
     if (bad) { print "run-lint: " bad " line(s) pipe a payload; use feed (#1861) or mark \"# pipe kept: <reason>\"" > "/dev/stderr"; exit 1 }
