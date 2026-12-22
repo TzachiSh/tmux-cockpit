@@ -35306,11 +35306,12 @@ BRP=$("$TMUX_REAL" -L "$BRS" list-panes -a -F '#{pane_id}' | head -1)
 BRO="cockpit-br246o-$$"; SOCKS="$SOCKS $BRO"
 "$TMUX_REAL" -L "$BRO" -f /dev/null new-session -d -s o -x 100 -y 32 \
     "TERM=xterm-256color exec $TMUX_REAL -L $BRS attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$BRS" list-clients -F '#{client_name}'
+until_out '?*' "$TMUX_REAL" -L "$BRS" list-clients -F '#{client_name}' ||
+    bad "a client attaches to the branch popup's server" "a client" "none"
 brn=0
 # Each wait names the row it serves and fails that row at once, with what it waited
 # for and the screen (#1325). A wait whose time-out went unread let the next keys go
-# to whatever held the pane: one late draw typed the next row's command into an open
+# to whatever held the pane: one timed-out wait typed the next row's command into an open
 # picker and turned eight rows red. A failed row skips its own later checks, and the
 # next br_run starts from a fresh shell when the last run did not print BRDONE.
 br_wait() {                   # br_wait <pattern>: the pane shows it, or $BRL fails here
@@ -35350,11 +35351,18 @@ br_run() {                    # br_run <row>: the script's picker drawn, the lis
     br_wait '*branch> ▏*1/[0-9]*'
 }
 # The filter's frame: the typed text and the count drawn for it, "<sel>/<k> of <n>", or
-# "0/0" when nothing matches. The text alone can show before the list is filtered.
+# "0/0" when nothing matches: the picker draws text and count in one frame, so the count is
+# the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
 br_filter() { br_type "$1" && br_wait "*branch> $1▏*${2:-[0-9] of [0-9]}*"; }
 br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
-br_type() { "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" -l "$1"; }
-br_key()  { "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "$@"; }
+br_type() {
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" -l "$1" && return 0
+    bad "$BRL" "send-keys to type $1" "tmux refused it"; return 1
+}
+br_key() {
+    "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" "$@" && return 0
+    bad "$BRL" "send-keys to press $*" "tmux refused it"; return 1
+}
 br_cap()  { "$TMUX_REAL" -L "$BRS" capture-pane -p -J -t "$BRP"; }
 
 if br_run "↵ on a local branch switches to it" && br_filter old && br_key Enter && br_done; then
