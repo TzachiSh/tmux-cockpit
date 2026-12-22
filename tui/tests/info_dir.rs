@@ -607,8 +607,27 @@ fn stand_in(t: &Tmp, on: &str) {
     let body = format!("#!/bin/sh\nfor a; do {on}; done\nexec '{}' \"$@\"\n", real.display());
     let bin = t.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("git"), body).unwrap();
-    std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fake::write_exec(&bin.join("git"), &body);
+}
+
+/// #2698: [`stand_in`]'s git is written by a `cp` child (`fake::write_exec`) and renamed in,
+/// so this process never opens the file that runs for writing. A fork on any other thread holds
+/// a copy of each fd this process has open until it execs, a writer on the script among them,
+/// and a run of the script is then ETXTBSY. That race cannot be held, so the row reads its
+/// cause: a file already at the path is linked from elsewhere, and its bytes stay as they were,
+/// so the stand-in was put in place as a new file, not written into the one there.
+#[test]
+fn a_stand_in_git_is_put_in_place_not_written_into() {
+    let _g = fake::env_lock();
+    let t = Tmp::new("stand-in-new");
+    let old = t.0.join("old");
+    std::fs::write(&old, "old\n").unwrap();
+    std::fs::create_dir_all(t.0.join("bin")).unwrap();
+    std::fs::hard_link(&old, t.0.join("bin/git")).unwrap();
+    stand_in(&t, "true");
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "old\n", "written in place");
+    let git = std::fs::read_to_string(t.0.join("bin/git")).unwrap();
+    assert!(git.starts_with("#!/bin/sh\nfor a; do true; done\n"), "{git}");
 }
 
 /// #2367: info's `root` and `base` rows for a pane in a one-commit repo, under a git that
