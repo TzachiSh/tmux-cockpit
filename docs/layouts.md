@@ -968,10 +968,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   window while it is waited for, so its window (and a new session) closes with it: the window is
   made again from its next pane, and the failure stays on that one pane. A later pane that ends
   leaves the split chain, which goes on from the last pane that is there. A read tmux refuses is a
-  note, `claude <id8> in %N:
-  its start could not be read: …`. A read with no end was cut by tmux's format time limit and is
-  made again, up to three reads in all (#2701); a third cut is that note, ending `tmux cut the
-  read of pane %N three times`, and the pane is kept.
+  note, `claude <id8> in %N: its start could not be read: …`. A read with no end was cut by tmux's
+  format time limit and is made again, up to three reads in all (#2701); a third cut is that note,
+  ending `tmux cut the read of pane %N three times`, and the pane is kept.
 - **The report is kept** in the saves folder as `last-restore.txt` (0600), after a first line
   `restore of <save>`, for `tm` and the picker (tasks 4-5). A restore refused before any step
   keeps none. One that cannot keep it says so on its last line, `the report was not kept: <path>:
