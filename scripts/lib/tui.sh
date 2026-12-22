@@ -26,9 +26,16 @@ esac
 
 # The seconds cockpit-tui has to answer --version: the board's in tui_check (#2152), and a release
 # binary's in tui-fetch before it installs one (#2166). It prints a constant (tui/src/main.rs), so
-# an answer takes as long as a process start. The load's other calls to the board have the same
-# bound: hook --abi in hook_abi_ok, and layout pinned, which reads the saves folder (#2666).
+# an answer takes as long as a process start. hook_abi_ok's hook --abi at the load has the same
+# bound (#2666).
 TUI_BOUND=2
+# The seconds a board call that takes the saves folder's lock has: LOCK_WAIT (2 s,
+# tui/src/layout.rs), the board's own wait for a lock another layout command holds, plus
+# TUI_BOUND's 2 s that any board call gets. So the board's "another layout command held" answer
+# comes before the bound ends it. Only for calls that take that lock: the load's layout pinned
+# (#2666).
+# shellcheck disable=SC2034  # read by cockpit.tmux
+TUI_LOCK_BOUND=4
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN; 3: no answer to
 # --version within TUI_BOUND seconds, which timeout ends with 124; 4: no timeout on PATH, so the
@@ -170,14 +177,15 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
-# tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
-# TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
-# the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
-# --abi) at the load and in install.sh --check's cockpit-tui row, the load's layout pinned
-# (#2666), and the doctor's layout-save row (layout every, #2255). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
+# tui_silent SECS VERB: a board that gave no answer to VERB within SECS, the bound that applied,
+# which bound ends with 124: TUI_WHY names it by its path and SECS, TUI_HOW is TUI_FIX, and REPLY
+# is the line. It words the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version),
+# hook_abi_ok's 3 (hook --abi) at the load and in install.sh --check's cockpit-tui row, and the
+# doctor's layout-save row (layout every, #2255); and of the load's layout pinned, bound by
+# TUI_LOCK_BOUND (#2666). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
 # with no rebuild hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
-    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
+    TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $2 within $1 s"
     TUI_HOW=$TUI_FIX
     REPLY="$TUI_WHY: $TUI_HOW"
 }
@@ -197,7 +205,7 @@ tui_refusal() {
     TUI_HOW=$TUI_FIX
     case ${1:-} in
         2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;
-        3) tui_silent --version ;;
+        3) tui_silent "$TUI_BOUND" --version ;;
         4) TUI_WHY="$BOUND_MISS, so cockpit-tui at $COCKPIT_TUI_BIN was not asked --version"
            TUI_HOW=$BOUND_FIX ;;
         *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN" ;;

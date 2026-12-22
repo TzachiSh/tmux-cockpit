@@ -158,7 +158,7 @@ On the paths `tm` does not see, the line's one-shot sets it once the first clien
 shown the line. A load sets it at once when `layout pinned` names no save, or
 when a client is on a session already (the plugin added to, or reloaded into, a
 running server). A `cockpit-tui` that cannot say (missing, stale, refusing it, or silent past
-`TUI_BOUND`) leaves the
+its bound) leaves the
 decision to a later load: a reload decides at once, since a client is
 on a session then, and otherwise it is the next server's start. The automatic saves wait for
 the decision: until it is made, each one writes no save and records `skipped: the restore is

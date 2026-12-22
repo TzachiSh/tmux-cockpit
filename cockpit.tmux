@@ -449,7 +449,7 @@ case $tui_rc in
     0) hook_abi_ok
        case $? in
            0) ;;
-           3) tui_silent "hook --abi"; lhint "tmux-cockpit: $REPLY" ;;
+           3) tui_silent "$TUI_BOUND" "hook --abi"; lhint "tmux-cockpit: $REPLY" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
        esac ;;
@@ -616,12 +616,13 @@ fi
 # The line does not say the save is from before the start: on a server with no session
 # `layout pinned` counts the server's own saves too (#1891), and the newest may be one of them.
 # An answer that is not a save line is refused by pinned_fields' words, as a refused one is by
-# the binary's (#1827). The read has TUI_BOUND, as a stuck drive under the state folder would hold
-# the load: no answer in time is tui_silent's line, and the restore stays undecided, as for a
-# refused one (#2666). With no timeout on PATH it is tui_refusal's line, and nothing is read.
+# the binary's (#1827). The read has TUI_LOCK_BOUND, as a stuck drive under the state folder would
+# hold the load: it takes the saves folder's lock, so a held lock is the binary's own line, and no
+# answer in time is tui_silent's line. Either way the restore stays undecided, as for a refused
+# one (#2666). With no timeout on PATH it is tui_refusal's line, and nothing is read.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
-    lh_pin=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" layout pinned 2>&1)
+    lh_pin=$(bound "$TUI_LOCK_BOUND" "$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in
         0) if [ -z "$lh_pin" ]; then
                lh_none=1
@@ -632,7 +633,7 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
-        124) tui_silent "layout pinned"; lhint "tmux-cockpit: $REPLY" ;;
+        124) tui_silent "$TUI_LOCK_BOUND" "layout pinned"; lhint "tmux-cockpit: $REPLY" ;;
         125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
@@ -680,7 +681,7 @@ fi
 # while the server is still empty must not become the newest one. A load makes it at once when
 # `layout pinned` names no save, or when a client is on a session
 # already, as when the plugin is added to, or reloaded into, a running server. A binary that
-# cannot say (missing, stale, refused, or silent past TUI_BOUND) leaves it to a later load: the
+# cannot say (missing, stale, refused, or silent past its bound) leaves it to a later load: the
 # saves cannot run with it either, and once it is fixed, a load with no client on a session
 # offers the save again.
 if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
