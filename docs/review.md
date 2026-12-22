@@ -22,7 +22,7 @@ for every pane. When the binary exits 1 or prints anything but an absolute
 directory, it takes `@cockpit_dir`, else the cwd. When the call runs past its
 bound or exits with any other non-zero status, tmux-review reviews nothing and
 says `cockpit-tui workdir took over 3 s for the pane %N` or `cockpit-tui workdir
-failed for the pane %N`: in a message for `r`, on stderr with exit 1 for
+failed for the pane %N`: in a message on the board's client for `r`, on stderr with exit 1 for
 `--request` and with exit 4 for `--dir` (#2640). A binary that is missing, will
 not run, does not answer
 `--version` within 2 s or is below `TUI_MIN` is not asked, nor is any with no `timeout` on PATH:

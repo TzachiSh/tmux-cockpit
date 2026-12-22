@@ -383,7 +383,7 @@ unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_MODEL COCKPIT_PANEL_EFFORT COCKPIT_P
 unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_VIEW_ASK
 unset COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
-unset TM_NEEDS MD_EDIT REVIEW_PANE_ID
+unset TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
 # The key cockpit-panel tells the binary (#1121): a caller's would name a key in the help.
 unset COCKPIT_PANEL_KEY
 # The board's Termux test (#1115): a TERMUX_VERSION, or a PREFIX in Termux's own tree, opens
@@ -17770,9 +17770,9 @@ cat > "$WD/dm/tmux" <<WDEOF
 exec $(tq "$SHIM/tmux") "\$@"
 WDEOF
 chmod +x "$WD/dm/tmux"
-is "#2640: tmux-review -p with a board past its bound says so in a message and exits 0" \
-   "0||display-message -l cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
-   "$(PATH="$WD/dm:$PATH" COCKPIT_TUI_BIN="$WD/ct" WD_CT=x124 wd5 -p "$WDP")|$(cat "$WD/dm.log")"
+is "#2640: tmux-review -p with a board past its bound says so to its client and exits 0" \
+   "0||display-message -c wdc -l cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
+   "$(PATH="$WD/dm:$PATH" COCKPIT_TUI_BIN="$WD/ct" WD_CT=x124 wd5 -p "$WDP" -c wdc)|$(cat "$WD/dm.log")"
 # The board is asked for its version once, as lib/workdir.sh loads, and every subshell after
 # that reads the kept answer.
 printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo "cockpit-tui 9.9.9"\n' \
@@ -17948,7 +17948,7 @@ is "#2572: delta_mode, git_root's no repo is nothing to review (1)" "rc=1" \
 rgf_loop() {                  # <pattern> <skip> <keys> -> status|revdiff.err
     rgf_mode 128 "$1" "$2"
     rm -f "$RGF/s/revdiff.err" "$RGF/tmux.log"; : > "$RGF/s/comments.md"
-    feed "$3" env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$RGF/bin:$PATH" \
+    feed "$3" env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID REVIEW_CLIENT=c1 PATH="$RGF/bin:$PATH" \
         "$DIR/scripts/tmux-review" --loop "$RGFR" "$RGF/s/comments.md" >/dev/null 2>&1
     printf '%s|%s' "$?" "$(cat "$RGF/s/revdiff.err" 2>/dev/null)"
 }
@@ -18020,7 +18020,7 @@ RGQEOF
     rgm() {                   # -> dmsg lines saying the repo unread|stores made
         printf '128\n' > "$RGF/q/mode"; rm -rf "$RGF/q/dmsg" "$RGF/q/m"
         PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q/m" timeout 30 "$DIR/scripts/tmux-review" \
-            -p "$RGQP" < /dev/null > /dev/null 2>&1
+            -p "$RGQP" -c c1 < /dev/null > /dev/null 2>&1
         printf '%s|%s' \
             "$(grep -c '^cockpit: git could not read the repo at ' "$RGF/q/dmsg" 2>/dev/null)" \
             "$(find "$RGF/q/m" -name comments.md 2>/dev/null | grep -c .)"
@@ -23560,7 +23560,7 @@ gv_names() {
           COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN
           COCKPIT_VIEW_ASK COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE
           COCKPIT_TEST_TMUX_GUARD COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO
-          TM_SID TM_CLIENT TM_PANE TM_POPUP TM_NEEDS MD_EDIT REVIEW_PANE_ID
+          TM_SID TM_CLIENT TM_PANE TM_POPUP TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
           COCKPIT_PANEL_KEY
           TERMUX_VERSION PREFIX"
 }
@@ -24827,7 +24827,8 @@ BDBIN
 # blocked pane from where you are, and the board has already chosen the pane.
 is "jump %9 goes to that pane and runs nothing else" \
    "switch-client -c cl -t %9;select-window -t %9;select-pane -t %9;" "$(wact 'jump %9')"
-is "review %1 runs tmux-review on it and nothing else" "tmux-review -p %1;" "$(wact 'review %1')"
+is "review %1 runs tmux-review on it, with the client, and nothing else" "tmux-review -p %1 -c cl;" \
+   "$(wact 'review %1')"
 is "panel %1 runs cockpit-panel on it and nothing else" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 case "$(wact 'zzverb %1')" in
     "$(pw_unk zzverb)") \
@@ -24860,6 +24861,14 @@ case "$bwj|$(bruns)" in
     *) bad "#2567: with no client jump runs no tmux call and comes back with the note" \
            "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
 esac
+# #2630: nor does review run, as its lines would have no client to go to.
+bwr=$(wact 'review %1' -)
+case "$bwr|$(bruns)" in
+    "|board;board --select %1 --note "*"/note;✕ cockpit: no review: the board was opened with no client; open it again;")
+        ok "#2630: with no client review runs no tmux-review and comes back with the note" ;;
+    *) bad "#2630: with no client review runs no tmux-review and comes back with the note" \
+           "|board;board --select %1 --note .../note;✕ cockpit: no review: ..." "$bwr|$(bruns)" ;;
+esac
 wact 'review %1' >/dev/null
 is "review %1 brings the board back with --select %1, and no note" \
     "board;board --select %1;" "$(bruns)"
@@ -24887,10 +24896,11 @@ printf 'review %%1\n' > "\$COCKPIT_ACTION"
 BDBIN
 chmod +x "$BD/p/bin/cockpit-tui"; rm -f "$BD/once" "$BD/bexp"
 PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
-    "$BD/p/scripts/cockpit-board" </dev/null >/dev/null 2>&1
+    "$BD/p/scripts/cockpit-board" -c cl </dev/null >/dev/null 2>&1
 is "a trip's .expect is gone before the board runs again" "" "$(cat "$BD/bexp" 2>/dev/null)"
 printf 'off\n' > "$BD/ret"
-is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1;" "$(wact 'review %1')"
+is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1 -c cl;" \
+   "$(wact 'review %1')"
 is "and the board ran once" "board;" "$(bruns)"
 is "@cockpit_board_return off: panel too" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 is "and the board ran once again" "board;" "$(bruns)"
@@ -25098,14 +25108,16 @@ rb_open ||
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" 2 r
 until_file "$RBD/rv" '*-p*'
-is "r on tile 2 reviews its pane" "-p $RBX;" "$(rb_rv)"
+is "r on tile 2 reviews its pane, its lines said to the board's client" "-p $RBX -c rb-client;" \
+   "$(rb_rv)"
 # the stub returns at once: the board must come back, on that same pane
 until_cap "$RB" "$RBW" '*board · 3 agents*' ||
     bad "r returns to the board" "board · 3 agents" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*'
-is "r, then the return, lands on the same pane" "-p $RBX;-p $RBX;" "$(rb_rv)"
+is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c rb-client;" \
+   "$(rb_rv)"
 
 until_cap "$RB" "$RBW" '*board · 3 agents*'
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" f
@@ -25118,7 +25130,8 @@ until_cap "$RB" "$RBW" '*board · 3 agents*' ||
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*-p*'
-is "f, then esc on Home, returns on the same pane" "-p $RBX;-p $RBX;-p $RBX;" "$(rb_rv)"
+is "f, then esc on Home, returns on the same pane" \
+   "-p $RBX -c rb-client;-p $RBX -c rb-client;-p $RBX -c rb-client;" "$(rb_rv)"
 
 until_cap "$RB" "$RBW" '*board · 3 agents*'
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
@@ -25138,7 +25151,7 @@ is "created 0600" "600" "$(stat -c %a "$RBD/state/tmux-cockpit/board.state" 2>/d
 rb_open
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*-p*-p*'
-is "a fresh board opens on the saved pane" "-p $RBX" "$(tail -1 "$RBD/rv")"
+is "a fresh board opens on the saved pane" "-p $RBX -c rb-client" "$(tail -1 "$RBD/rv")"
 rb_gone "$RBW" ||
     bad "@cockpit_board_return off keeps r one-way" "the window closes" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
@@ -30073,20 +30086,22 @@ RRNOFZF
     rm -rf "$d"
 }
 rr_repo
-case "$(rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" in
-    *"display-message cockpit: "*) \
+# The loop's lines go to its client (say_to, #2630), here a stand-in name.
+case "$(REVIEW_CLIENT=c1 rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" in
+    *"display-message -c c1 -l cockpit: "*) \
             ok "the review loop's no-revdiff refusal is a prefixed display-message" ;;
     *) bad "the review loop's no-revdiff refusal is a prefixed display-message" \
-            "display-message cockpit: ..." \
-         "$(rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" ;;
+            "display-message -c c1 -l cockpit: ..." \
+         "$(REVIEW_CLIENT=c1 rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" ;;
 esac
 # #2146: --loop with no pane reads none, so it makes no board check: with a board that answers
 # no version it still gets as far as the no-revdiff refusal.
 RRV=$(mktmpd); printf '#!/bin/sh\n' > "$RRV/vt"; chmod +x "$RRV/vt"
-rr_o=$(REVIEW_PANE_ID='' COCKPIT_TUI_BIN="$RRV/vt" rr_nofzf --loop "$RRDIR" "$STATE/rr-nov-store")
+rr_o=$(REVIEW_PANE_ID='' REVIEW_CLIENT=c1 COCKPIT_TUI_BIN="$RRV/vt" rr_nofzf --loop "$RRDIR" \
+    "$STATE/rr-nov-store")
 case $rr_o in
-    *"display-message cockpit: "*) ok "--loop with no pane makes no board check" ;;
-    *) bad "--loop with no pane makes no board check" "display-message cockpit: ..." "$rr_o" ;;
+    *"display-message -c c1 -l cockpit: "*) ok "--loop with no pane makes no board check" ;;
+    *) bad "--loop with no pane makes no board check" "display-message -c c1 -l cockpit: ..." "$rr_o" ;;
 esac
 unset rr_o
 rm -rf "$RRV"
@@ -33404,7 +33419,7 @@ LBP=$("$TMUX_REAL" -L "$LB" new-window -d -P -F '#{pane_id}' -n rv -t t: -c "$LB
 LBL='t:1 · rv'
 cat > "$LBD/bin/tmux" <<LBTMUX
 #!/bin/sh
-case "\$*" in *'display-message -l'*) printf '%s\n' "\$*" >> $(tq "$LBD/said") ;; esac
+case "\$*" in *'display-message -l'*|*'display-message -c '*' -l '*) printf '%s\n' "\$*" >> $(tq "$LBD/said") ;; esac
 exec $(tq "$TMUX_REAL") -L $LB "\$@"
 LBTMUX
 chmod +x "$LBD/bin/tmux"
@@ -33441,9 +33456,10 @@ is "--request with no client attached names the pane by its label" \
 is "--request on a pane that is gone says the pane is gone" "tmux-review: the pane is gone" \
    "$(lb "$DIR/scripts/tmux-review" --request %99999 2>&1 >/dev/null)"
 : > "$LBD/said"
-lb "$DIR/scripts/tmux-review" -p %99999 >/dev/null 2>&1
-is "the review key on a pane that is gone says the pane is gone, no id" "1|0" \
-   "$(grep -cF 'cockpit: the pane is gone' "$LBD/said")|$(grep -cF '%99999' "$LBD/said")"
+lb "$DIR/scripts/tmux-review" -p %99999 -c lbc >/dev/null 2>&1
+is "the review key on a pane that is gone says the pane is gone to its client, no id" "1|0" \
+   "$(grep -cF 'display-message -c lbc -l cockpit: the pane is gone' "$LBD/said")|$(
+      grep -cF '%99999' "$LBD/said")"
 # tmux-rename's pane row on a pane that is gone, as when set-option fails (#1408)
 : > "$LBD/said"; "$TMUX_REAL" -L "$LB" set-option -g @cockpit_rename_to x1
 lb "$DIR/scripts/tmux-rename" pane %99999 >/dev/null 2>&1
@@ -37318,6 +37334,7 @@ FE="cockpit-fesc-$$"; FEO="cockpit-fesco-$$"; SOCKS="$SOCKS $FE $FEO"; FED=$(mkt
     "TERM=xterm-256color exec $TMUX_REAL -L $FE attach -t t" >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}'
 FEP=$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{pane_id}')
+FEC=$("$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}' | head -1)
 FETMUX="$SOCKDIR/$FE,1,0"
 fe_msgs() { "$TMUX_REAL" -L "$FE" show-messages 2>/dev/null | grep -v ' command: '; }
 fe_ran() { [ -e "$FED/pwned" ] && echo ran || echo none; }
@@ -37370,8 +37387,8 @@ FER="$FED/x##y#[z#(touch \$FEMK)"; mkdir -p "$FER"
 ( cd "$FER" && git init -q -b main . &&
     git -c user.name=t -c user.email=t@e commit -q --allow-empty -m init ) >/dev/null 2>&1
 mkdir -p "$FED/rs"
-TMUX=$FETMUX PATH="$FEBIN:$PATH" "$DIR/scripts/tmux-review" --loop "$FER" "$FED/rs/comments.md" \
-    </dev/null >/dev/null 2>&1
+TMUX=$FETMUX REVIEW_CLIENT=$FEC PATH="$FEBIN:$PATH" "$DIR/scripts/tmux-review" --loop "$FER" \
+    "$FED/rs/comments.md" </dev/null >/dev/null 2>&1
 fe_want="cockpit: no uncommitted changes in $FER"
 # This row pins what is seen: the client's drawn status line, not the message log, which
 # since #1096 holds each # doubled as dmsg sent it. display-time 0 keeps it drawn, and
@@ -37391,7 +37408,7 @@ esac
 
 # review-fleet: the session dir in "could not create" (XDG_STATE_HOME is a file).
 FES="$FED/st##y#[z#(touch \$FEMK)"; : > "$FES"
-TMUX=$FETMUX XDG_STATE_HOME=$FES REVIEW_PANE_ID=$FEP "$DIR/scripts/tmux-review" \
+TMUX=$FETMUX XDG_STATE_HOME=$FES REVIEW_PANE_ID=$FEP REVIEW_CLIENT=$FEC "$DIR/scripts/tmux-review" \
     </dev/null >/dev/null 2>&1
 # This row pins what is seen, as the one above: it waits for its own message drawn.
 until_cap "$FEO" o "*cockpit: could not create $FES/*"
@@ -38280,7 +38297,8 @@ is "git_refused: false for a repo, a non-repo and a missing dir" "no no no" \
    "$(bash -c '. "$1/git.sh"; for d in "$2" "$3" "$4"; do git_refused "$d" && printf "yes " || printf "no "; done' _ \
       "$DIR/scripts/lib" "$GD/ok" "$GD/plain" "$GD/missing" | sed 's/ $//')"
 git -C "$GD/ok" checkout -q y; : > "$GD/msgs"
-rf "$DIR/scripts/tmux-review" --loop "$GD/ok" "$RFS/ok-store" >"$GD/ok.out" 2>&1 </dev/null; rfrc=$?
+rf env REVIEW_CLIENT=c1 "$DIR/scripts/tmux-review" --loop "$GD/ok" "$RFS/ok-store" >"$GD/ok.out" 2>&1 \
+    </dev/null; rfrc=$?
 is "--loop on a clean repo: still 'no uncommitted changes', status 0" \
     "cockpit: no uncommitted changes in $GD/ok|0" "$(head -1 "$GD/msgs")|$rfrc"
 fi
@@ -38315,7 +38333,7 @@ SHIMEOF
 chmod +x "$UDD/bin/mktemp" "$UDD/bin/revdiff" "$UDD/bin/tmux"
 ud() {                        # <fail -d from this call> <stdin> -> the loop's status
     rm -f "$UDD/n"; echo "$1" > "$UDD/from"; : > "$UDD/msgs"
-    feed "$2" env -u TMUX PATH="$UDD/bin:$PATH" XDG_STATE_HOME="$UDD/st" \
+    feed "$2" env -u TMUX PATH="$UDD/bin:$PATH" XDG_STATE_HOME="$UDD/st" REVIEW_CLIENT=c1 \
         "$DIR/scripts/tmux-review" --loop "$UDD/r" "$UDD/store" >/dev/null 2>&1
 }
 # The popup: the first tree_diff fails. It says so and keeps the pinned comments.
@@ -40798,6 +40816,64 @@ rc=0" "$(ol_gone "$OLD/dead,0,0")"
 "$TMUX_REAL" -L "$OLO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OLS" kill-server >/dev/null 2>&1
 unset -f ol_row ol_gone; unset ol_fix
+fi
+
+echo "== the review's lines go to the client that pressed (#2630) =="
+# tmux-review with no mode and no -p guesses no pane: a bare display-message -p reads the most
+# recently active client's pane, which may be another device's.
+is "tmux-review with no -p and no mode refuses, exit 2, and says what it needs" \
+   "2|tmux-review: no pane: give -p, the pane the key was pressed in, and -c, its client" \
+   "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID "$DIR/scripts/tmux-review" -c c1 </dev/null \
+        2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
+rm -f "$STATE/rv2630.err"
+# Two real clients from rc_host on one session, C0 and C1. C0 presses the board key; the
+# stand-in board waits on a file, then writes "review <pane>". Meanwhile C1 takes a key, which
+# makes it the most recently active client, where a display-message with no -c posts. The pane
+# sits in a clean repo, so the review's loop says there is nothing to review, and that line must
+# reach C0's status line and not C1's. display-time 0 keeps a line until a key.
+if need_tmux "the review's lines on the pressing client"; then :; else
+CRS="cockpit-cr2630-$$"; CRO="cockpit-cr2630o-$$"; SOCKS="$SOCKS $CRS"; CRD=$(mktmpd)
+mkdir -p "$CRD/state" "$CRD/bin" "$CRD/r"
+( cd "$CRD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+printf '#!/bin/sh\nexit 0\n' > "$CRD/bin/revdiff"
+{ printf '#!/bin/sh\ncase $1 in\n    --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '    board) [ ! -e %s ] || exit 0\n' "$(tq "$CRD/ran")"
+  printf '        echo x > %s\n' "$(tq "$CRD/ran")"
+  printf '        while [ ! -e %s ]; do sleep 0.1; done\n' "$(tq "$CRD/go")"
+  printf '        printf "review %%s\\n" "$CR_PANE" > "$COCKPIT_ACTION" ;;\n'
+  printf '    *) exit 1 ;;\nesac\n'; } > "$CRD/tui"
+chmod +x "$CRD/tui" "$CRD/bin/revdiff"
+"$TMUX_REAL" -L "$CRS" -f /dev/null new-session -d -s s -x 200 -y 24 -c "$CRD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+CRP=$("$TMUX_REAL" -L "$CRS" list-panes -t s -F '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$CRS" set -g display-time 0 \; set-environment -g COCKPIT_TUI_BIN "$CRD/tui" \; \
+    set-environment -g COCKPIT_LOG "$CRD/log" \; set-environment -g XDG_STATE_HOME "$CRD/state" \; \
+    set-environment -g CR_PANE "$CRP" \; set-environment -g PATH "$CRD/bin:$PATH" >/dev/null 2>&1
+"$TMUX_REAL" -L "$CRS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+rc_host "$CRS" "$CRO" 200x24 s s || bad "two real clients attach to the #2630 review server" \
+    "2 clients" "$(rc_count "$CRS") clients"
+CR1=${RC_CLIENTS[1]:-}
+# The folder as git names its top level, every link resolved.
+cr_want="cockpit: no uncommitted changes in $(cd "$CRD/r" && pwd -P)"
+rc_keys "$CRO" 0 C-b w
+until_file "$CRD/ran" x
+rc_keys "$CRO" 1 z
+until_out "$CR1" "$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}'
+: > "$CRD/go"
+if until_cap "$CRO" rc:0 "*$cr_want*"; then cr0=1; else cr0=0; fi
+cr1=0; "$TMUX_REAL" -L "$CRO" capture-pane -p -t rc:1 2>/dev/null | grep -qF -- "$cr_want" && cr1=1
+# On red the got carries both screens and the client tmux names as the most recent.
+if [ "$cr0$cr1" = 10 ]; then cr_got="C0:1 C1:0"; else
+    cr_got="C0:$cr0 C1:$cr1|recent: $("$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}' \
+        2>/dev/null)|C0: $("$TMUX_REAL" -L "$CRO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')"
+    cr_got+="|C1: $("$TMUX_REAL" -L "$CRO" capture-pane -p -t rc:1 2>/dev/null | tr '\n' ';')"
+fi
+is "#2630: the review's loop says its line on the client that pressed, not the most recent one" \
+    "C0:1 C1:0" "$cr_got"
+"$TMUX_REAL" -L "$CRO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$CRS" kill-server >/dev/null 2>&1
+rm -rf "$CRD"; unset CRS CRO CRD CRP CR1 cr_want cr0 cr1 cr_got
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="

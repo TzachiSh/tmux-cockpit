@@ -59,8 +59,8 @@ ingest_revdiff() {            # <dir> <store> <revdiff-output> <base-rev>
     parse_store_revdiff "$out"
     if [ -n "$STORE_BAK" ]; then
         rm -f -- "$STORE_BAK"
-        tmux display-message \
-            "cockpit: revdiff wrote something unreadable, the store is unchanged" 2>/dev/null
+        say_to "$REVIEW_CLIENT" \
+            "cockpit: revdiff wrote something unreadable, the store is unchanged"
         return 1
     fi
     for ((i = 0; i < STORE_N; i++)); do
@@ -73,7 +73,7 @@ ingest_revdiff() {            # <dir> <store> <revdiff-output> <base-rev>
         STORE[$i.frag]=$frag
     done
     [ ! -L "$store" ] || {
-        dmsg "cockpit: ${store##*/} is a symlink, refusing to write" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: ${store##*/} is a symlink, refusing to write"
         return 1
     }
     format_store "$store"
@@ -104,7 +104,7 @@ review_loop() {
     command -v revdiff >/dev/null 2>&1 || {
         # display-message too: under display-popup -E, stderr of a command that
         # exits at once reaches nobody.
-        tmux display-message "cockpit: revdiff not found: install it, see #233" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: revdiff not found: install it, see #233"
         printf 'revdiff not found: install it, see #233\n' >&2
         exit 127
     }
@@ -117,13 +117,13 @@ review_loop() {
     local frc=0
     git_refused "$dir" || frc=$?
     if [ "$frc" -eq 0 ]; then
-        dmsg "$GIT_REFUSAL" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "$GIT_REFUSAL"
         printf '%s\n' "$GIT_REFUSAL" >&2
         [ -s "$store" ] || drop_store "$store"
         exit 125
     fi
     if git_why "$frc" config; then
-        dmsg "cockpit: $REPLY, reading the filter drivers in $dir" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: $REPLY, reading the filter drivers in $dir"
         printf '%s, reading the filter drivers in %s\n' "$REPLY" "$dir" > "${store%/*}/revdiff.err"
         [ -s "$store" ] || drop_store "$store"
         exit 124
@@ -151,7 +151,7 @@ review_loop() {
                 return 0
             fi
         fi
-        dmsg "cockpit: could not read the review base in $dir" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: could not read the review base in $dir"
         printf 'could not read the review base in %s\n' "$dir" > "${store%/*}/revdiff.err"
         exit 124
     }
@@ -163,17 +163,17 @@ review_loop() {
     # as a failure: the agent must not read it as a review that pinned nothing.
     local tdo
     if ! tdo=$(tree_diff "$dir" --numstat); then
-        dmsg "cockpit: could not read the diff in $dir" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: could not read the diff in $dir"
         printf 'could not read the diff in %s\n' "$dir" > "${store%/*}/revdiff.err"
         exit 124
     fi
     if [ -z "$tdo" ]; then
-        dmsg "cockpit: no uncommitted changes in $dir" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: no uncommitted changes in $dir"
         drop_store "$store"
         exit 0
     fi
     if [ -s "$store" ]; then
-        dmsg "cockpit: resumed $(grep -c '^## ' -- "$store") pinned comment(s)" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: resumed $(grep -c '^## ' -- "$store") pinned comment(s)"
     fi
 
     local rc n key choice to msg hrc errf="${store%/*}/revdiff.err"
@@ -192,12 +192,12 @@ review_loop() {
                    2) why="no review: a big tracked file's name starts or ends with whitespace" ;;
                    3) why="no review: git could not list the big files" ;;   # #2572
                esac
-               dmsg "cockpit: $why" 2>/dev/null
+               say_to "$REVIEW_CLIENT" "cockpit: $why"
                printf 'cockpit: %s\n' "$why" > "$errf"
                if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
                exit 124 ;;
         esac
-        [ -z "$why" ] || dmsg "cockpit: $why" 2>/dev/null
+        [ -z "$why" ] || say_to "$REVIEW_CLIENT" "cockpit: $why"
         # The default view is the uncommitted one; any other base is a ref.
         args=(${rdx[@]+"${rdx[@]}"} --exit-code-on-annotations -o "$store.rdout"
               --history-dir "${store%/*}/history")
@@ -221,7 +221,7 @@ review_loop() {
                     [ "$choice" = y ] && rm -f -- "$store"
                 fi ;;
             *)  # Kept, for --request to print once the popup is gone.
-                dmsg "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)" 2>/dev/null
+                say_to "$REVIEW_CLIENT" "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)"
                 printf 'revdiff exited %s\n' "$rc" >&2; cat -- "$errf" >&2 2>/dev/null
                 drop_scratch "$store"; exit 126 ;;
         esac
@@ -250,13 +250,13 @@ review_loop() {
                    hrc=0
                    head_state "$dir" || hrc=$?
                    if [ "$hrc" -eq 1 ]; then
-                       tmux display-message \
-                           "cockpit: nothing to approve before the first commit" 2>/dev/null
+                       say_to "$REVIEW_CLIENT" \
+                           "cockpit: nothing to approve before the first commit"
                        continue
                    fi
                    if [ "$hrc" -eq 0 ] && approve "$dir"; then drop_store "$store"; exit 21; fi
-                   tmux display-message \
-                       "cockpit: could not mark the branch reviewed" 2>/dev/null
+                   say_to "$REVIEW_CLIENT" \
+                       "cockpit: could not mark the branch reviewed"
                    continue ;;
                 r) break ;;
                 b) [ -n "$nxt" ] || continue
@@ -265,9 +265,9 @@ review_loop() {
                    set_base_line
                    if ! tdo=$(tree_diff "$dir" --numstat); then
                        msg="cockpit: could not read the diff against $label"
-                       dmsg "$msg" 2>/dev/null
+                       say_to "$REVIEW_CLIENT" "$msg"
                    elif [ -z "$tdo" ]; then
-                       dmsg "cockpit: nothing to review against $label" 2>/dev/null
+                       say_to "$REVIEW_CLIENT" "cockpit: nothing to review against $label"
                    fi
                    break ;;
                 x) [ "$n" -gt 0 ] || continue

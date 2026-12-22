@@ -593,7 +593,9 @@ line still runs the board once more to show it, and the next action is one-way a
 The note is the action's last line. For `panel` it is what `cockpit-panel`
 would have put in the status line (`cockpit: sent to api:0 · server`, the pane by its
 label, #1407); `review` writes
-none. `i` never leaves the board: it draws the info card in-process. A line that starts with
+none, except when the board was opened with no client, where it runs no review and its `✕`
+note says so, as `jump` does. The review's own lines go to the board's client
+(#2630). `i` never leaves the board: it draws the info card in-process. A line that starts with
 `✕` reports a failure or a refusal and stays until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
@@ -913,7 +915,8 @@ the store and the exit codes.
 **Row cells.** The list draws, between the message and the age: the diff stat
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
-count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only untracked files changed, `clean`,
+count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only
+untracked files changed, `clean`,
 `no repo`, `unresolved`, `git slow`, `git timed out` (#2367), `git wait failed`
 (#2459), or blank while a folder's first scan is
 under 1 s old (#2363, below). The stat of a repo with untracked files needs git
