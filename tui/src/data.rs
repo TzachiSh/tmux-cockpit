@@ -143,11 +143,12 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// are what tmux's format time limit leaves, so the whole call is made again by [`reread`], up to
 /// [`READ_TRIES`] calls in all, each answer read whole on its own, never joined to the records of
 /// an earlier one (#2704); a third cut is the error. Nothing to read makes no call: tmux with no
-/// command at all is new-session.
-pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
+/// command at all is new-session. With the values and the answers comes how many tmux calls were
+/// made, each try one (#2699).
+pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
-        return Ok((vec![], vec![]));
+        return Ok((vec![], vec![], 0));
     }
     let gave = |e: &str| format!("tmux gave no {}: {e}", names.join(", "));
     let mut argv: Vec<String> = vec![];
@@ -192,14 +193,16 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         })?;
         Ok((values, answers))
     };
-    reread(&argv, parse).map_err(|e| match e {
-        Reread::Tmux(e) => gave(&e.to_string()),
-        Reread::Cut(why) | Reread::Bad(why) => why,
-    })
+    reread(&argv, parse)
+        .map(|((values, answers), calls)| (values, answers, calls))
+        .map_err(|e| match e {
+            Reread::Tmux(e) => gave(&e.to_string()),
+            Reread::Cut(why) | Reread::Bad(why) => why,
+        })
 }
 
 /// The most calls [`reread`] makes for one read (#2704).
-pub(crate) const READ_TRIES: usize = 3;
+pub(crate) const READ_TRIES: u32 = 3;
 
 /// How [`reread`]'s `parse` read one answer it could not take.
 pub(crate) enum Parsed {
@@ -225,13 +228,14 @@ pub(crate) enum Reread {
 /// the hook gives up on leaves a pane's state as it was until a later hook, which after a turn's
 /// last tool never comes (#2704). At most [`READ_TRIES`] calls. Each answer is parsed whole on its
 /// own, never joined to an earlier one, so no value is put together from two moments. A failed
-/// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three.
-pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<T, Reread> {
+/// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three. The
+/// value comes with how many calls were made (#2699).
+pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<(T, u32), Reread> {
     let mut cut = String::new();
-    for _ in 0..READ_TRIES {
+    for calls in 1..=READ_TRIES {
         let out = tmux_said(args).map_err(Reread::Tmux)?;
         match parse(&out) {
-            Ok(v) => return Ok(v),
+            Ok(v) => return Ok((v, calls)),
             Err(Parsed::Cut(why)) => cut = why,
             Err(Parsed::Bad(why)) => return Err(Reread::Bad(why)),
         }
@@ -3046,10 +3050,12 @@ pub(crate) fn claude_id(p: &Pane) -> String {
 /// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
 /// turn is not over ([`Pane::turn_over`]: it started working, or its background subagents run or
 /// cannot be read), it runs another claude, or it is on another account. An accounts list that
-/// cannot be read is its own reason.
+/// cannot be read is its own reason. A pane on another account carries the pool's note
+/// ([`accounts::Found::with_pool_note`], #2714), as one billed to an account only the pool lets
+/// in reads as on no account when the pool cannot be read.
 pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
-    let listed = accounts::read()?.accounts;
-    let Some((p, on, _)) = agent_at(pane, &listed).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
+    let found = accounts::read()?;
+    let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
         return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
     };
     let unread = subagents::take_unread();
@@ -3082,7 +3088,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
             }
             Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed"));
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed")));
             }
             Seen::Claude(_) | Seen::Account(_) => {}
         }
@@ -3100,11 +3106,12 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
     let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
     agents_read()?;
     agents_named()?;
-    let listed = accounts::read()?.accounts;
+    let found = accounts::read()?;
+    let listed = &found.accounts;
     if !listed.iter().any(|(n, _)| n == name) {
-        return Err(format!(
+        return Err(found.with_pool_note(format!(
             "account {name} is not listed (cockpit-tui accounts says why), so no pane is named for it"
-        ));
+        )));
     }
     let (mut procs_t, mut skipped) = (None, 0);
     let on: Vec<String> = out
@@ -3117,7 +3124,7 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
                 return None;
             }
             let (p, _) = row_pane(&f, &mut procs_t, true)?;
-            (!p.ended && account_of(&f, &listed).as_deref() == Some(name)).then_some(p.id)
+            (!p.ended && account_of(&f, listed).as_deref() == Some(name)).then_some(p.id)
         })
         .collect();
     skipped_rows("accounts list-panes", skipped);
