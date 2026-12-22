@@ -44,6 +44,23 @@ bad()  { fail=$((fail+1))
         "${2//$'\n'/$m}" "${3//$'\n'/$m}"
 }
 is()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
+# A payload on a command's stdin as a file, never a pipe (#1861). A command that exits before it
+# reads all of a piped payload leaves the writer an EPIPE, and with SIGPIPE ignored, as on
+# GitHub's runners, printf then prints "write error: Broken pipe", a stray line to par.sh. A
+# file has no writer; a here-string would add a newline. The group opens the file and unlinks
+# it before the command runs with it open, so a killed or backgrounded call leaves none. A
+# prefix assignment (FOO=1 feed ...) reaches the command: bash's manual, ENVIRONMENT, "The
+# environment for any simple command or function may be augmented temporarily by prefixing it
+# with parameter assignments".
+feed() {                      # <payload> <cmd> [args...]: <cmd> with <payload> on stdin, its status
+    local feed_f
+    feed_f=$(mktemp) || return 1
+    printf '%s' "$1" > "$feed_f" || { rm -f -- "$feed_f"
+        echo "feed: the payload could not be written to $feed_f" >&2; return 1; }
+    shift
+    # shellcheck disable=SC2094 # the group reads the file; the rm unlinks it, nothing writes it
+    { rm -f -- "$feed_f"; "$@"; } < "$feed_f"
+}
 
 plain() { sed 's/#\[[^]]*\]//g'; }
 # Columns, not bytes and not characters-if-the-locale-happens-to-be-UTF-8. The
@@ -1333,6 +1350,50 @@ unset -f ro_run
 "$TMUX_REAL" -L "$RO" kill-server >/dev/null 2>&1
 fi
 
+echo "== feed: a hook that exits at once never gets a Broken pipe line (#1861) =="
+# A stand-in hook that exits without reading, as agent-state does past its gate. SIGPIPE is
+# ignored as on GitHub's runners, and 300 KB is past a 64 KiB pipe, so the old pipe's printf
+# always blocks and gets EPIPE: its row shows that this block sees the line.
+FY=$(mktmpd); mkdir "$FY/t"
+printf '#!/bin/sh\nexit 0\n' > "$FY/quit"; printf '#!/bin/sh\nexit 3\n' > "$FY/three"
+# hold <file>: its pid into <file>, then a sleep. slow <n> <up>: marks <up>, waits, then counts
+# its stdin into <n>.
+# shellcheck disable=SC2016 # expanded by the stand-ins
+printf '#!/bin/sh\necho $$ > "$1.n"; mv "$1.n" "$1"; exec sleep 30\n' > "$FY/hold"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n: > "$2"; sleep 0.2; wc -c > "$1"\n' > "$FY/slow"
+chmod +x "$FY/quit" "$FY/three" "$FY/hold" "$FY/slow"
+FYBIG=$(head -c 300000 /dev/zero | tr '\0' x)
+fy_up() { local _; for _ in $(seq 1 100); do [ -e "$1" ] && return; sleep 0.05; done; }   # <file>
+fy_out=$( { trap '' PIPE; printf '%s' "$FYBIG" | "$FY/quit"; } 2>&1 )
+case $fy_out in
+    *'write error'*) ok "feed (#1861): the old pipe into it prints a write error" ;;
+    *) bad "feed (#1861): the old pipe into it prints a write error" \
+         "a write error" "$fy_out" ;;
+esac
+is "feed (#1861): 200 calls into it print nothing, SIGPIPE ignored" "" \
+   "$(trap '' PIPE; for _ in $(seq 1 200); do TMPDIR="$FY/t" feed "$FYBIG" "$FY/quit"; done 2>&1)"
+is "feed (#1861): and leave no file in TMPDIR" "" "$(ls -A "$FY/t")"
+is "feed (#1861): the command's exit status is feed's" 3 \
+   "$(TMPDIR="$FY/t" feed x "$FY/three"; echo "$?")"
+is "feed (#1861): the payload's bytes reach the command, no newline added" 3 \
+   "$(TMPDIR="$FY/t" feed abc wc -c)"
+# The shell that runs feed is killed while its command runs: the file went before the command
+# started. 2>/dev/null takes bash's notice of the killed job.
+fy_k=$( { ( TMPDIR="$FY/t" feed "$FYBIG" "$FY/hold" "$FY/pid" ) & fy_s=$!
+          fy_up "$FY/pid"; kill -KILL "$fy_s"; wait "$fy_s"; printf '%s|' "$?"
+          kill "$(cat "$FY/pid")"; } 2>/dev/null; ls -A "$FY/t" )
+is "feed (#1861): a call whose shell is killed mid-command leaves no file" "137|" "$fy_k"
+fy_b=$( TMPDIR="$FY/t" feed "$FYBIG" "$FY/slow" "$FY/n" "$FY/up" & fy_s=$!
+        fy_up "$FY/up"; ls -A "$FY/t"; wait "$fy_s" )
+is "feed (#1861): a backgrounded call's file is gone while its command runs" "" "$fy_b"
+is "feed (#1861): and its command still reads the whole payload, leaving no file" "300000|" \
+   "$(tr -d ' ' < "$FY/n")|$(ls -A "$FY/t")"
+# shellcheck disable=SC2016 # sh expands it
+is "feed (#1861): a prefix assignment reaches the command" 1 \
+   "$(TMPDIR="$FY/t" FYV=1 feed "" sh -c 'printf %s "${FYV:-}"')"
+rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s
+
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions
 # queried the USER'S running server, so a regression in the repo's own formats
@@ -2331,7 +2392,7 @@ if [ "$bg_iso" != ok ]; then skip_ "background subagents: the rest, not isolated
 "$TMUX_REAL" -L "$BG" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 BGP=$("$TMUX_REAL" -L "$BG" list-panes -t t -F '#{pane_id}')
 bgst() {                      # <verb> <payload>: one hook, its payload on stdin
-    printf '%s\n' "$2" | HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
+    feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
         TMUX_PANE="$BGP" "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
 bgo() { "$TMUX_REAL" -L "$BG" display-message -p -t "$BGP" "#{$1}"; }
 bgis() {                      # <name> <pane> <window> <session needs-input count>
@@ -2435,7 +2496,7 @@ is "an empty array after a 1 MB message is done" done "$(bgo @panestate)"
 # release). The hook's read ends at the close of the payload's JSON value.
 BGF="$(mktmpd)/hold"; mkfifo "$BGF"; BGIN="${BGF%/*}/in"; mkfifo "$BGIN"
 bgheld() {                    # <payload> <end>: the Stop's hook on a held pipe
-    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <> "$BGF"; } > "$BGIN" &
+    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <> "$BGF"; } > "$BGIN" &   # pipe kept: held stdin
     local w=$!
     TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
         < "$BGIN" >/dev/null 2>&1
@@ -2667,7 +2728,7 @@ chmod +x "$BGL/tmux"
 bgbad() {                     # <copy> <payload> <args...>: bgst, run from a copy that lacks a lib
     local c=$1 p=$2; shift 2
     : > "$BGLLOG"
-    printf '%s\n' "$p" | PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+    feed "$p"$'\n' env PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
         TMUX="$SOCKDIR/$BG,0,0" "$BGL/$c/scripts/agent-state" "$@" >/dev/null 2>&1; }
 BGLM='display-message -d 0 -l tmux-cockpit: agent-state'
 bgst session "$BGU"; bgbad nohook "$BGSF" error "$BGP"
@@ -2752,7 +2813,7 @@ chmod +x "$BQF/tmux"
 bqold() {                     # <payload>: an old running line's hook: its tmux calls|exit|stderr
     local rc=0
     : > "$BQF/calls"
-    printf '%s\n' "$1" | PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+    feed "$1"$'\n' env PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
         TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" running "$BGP" \
         >/dev/null 2>"$BQF/err" || rc=$?
     printf '%s|%s|%s' "$(tr -cd '\036' < "$BQF/calls" | wc -c | tr -d ' ')" "$rc" "$(cat "$BQF/err")"; }
@@ -2931,7 +2992,7 @@ lq_no=""
 lqs() {                       # <copy> <payload> <TMUX_PANE> <args...>: one call, its exit status
     local c=$1 p=$2 tp=$3; shift 3
     : > "$LQLOG"
-    printf '%s\n' "$p" | PATH="$LQD:$PATH" LQNO="$lq_no" TMUX="$SOCKDIR/$LQ,0,0" \
+    feed "$p"$'\n' env PATH="$LQD:$PATH" LQNO="$lq_no" TMUX="$SOCKDIR/$LQ,0,0" \
         TMUX_PANE="$tp" COCKPIT_TUI_BIN="$LQD/board" XDG_STATE_HOME="$LQD/state" \
         "$LQD/$c/scripts/agent-state" "$@" > "$LQD/out" 2>/dev/null
 }
@@ -3087,7 +3148,7 @@ chmod +x "$LGD/tmux"
 lgr() {                       # <dir> <script> <payload> [args...]: one call, its exit status
     local s=$1 c=$2 p=$3; shift 3
     : > "$LGLOG"
-    printf '%s\n' "$p" | PATH="$LGD:$PATH" TMUX="$SOCKDIR/$LG,0,0" TMUX_PANE="$LGP" \
+    feed "$p"$'\n' env PATH="$LGD:$PATH" TMUX="$SOCKDIR/$LG,0,0" TMUX_PANE="$LGP" \
         COCKPIT_TUI_BIN="$LGD/board" XDG_STATE_HOME="$LGD/state" \
         "$s/$c" "$@" > "$LGD/out" 2> "$LGD/err"
 }
@@ -28633,7 +28694,7 @@ atp=$("$TMUX_REAL" -L "$ATR" display -p -t t: '#{pane_id}' 2>/dev/null)
     set-environment -g COCKPIT_TUI_BIN "$atd/tui" \; set-environment -g ATRD "$atd" \; \
     set-environment -g COCKPIT_LOG "$atd/log" >/dev/null 2>&1
 atr() {                       # <state> <payload>: one hook of the pane's own claude
-    printf '%s\n' "$2" | env -u CLAUDE_CONFIG_DIR HOME="$atd" XDG_STATE_HOME="$atd/st" \
+    feed "$2"$'\n' env -u CLAUDE_CONFIG_DIR HOME="$atd" XDG_STATE_HOME="$atd/st" \
         TMUX="$SOCKDIR/$ATR,0,0" TMUX_PANE="$atp" COCKPIT_TUI_BIN="$atd/tui" \
         "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
 atc() { cat "$atd/calls" 2>/dev/null; }
@@ -29855,7 +29916,7 @@ is "under --pass in a bg worker the marker goes to fd 3, the payload to stdout u
 # TMUX_PANE unset.
 avgate() {                    # avgate [NAME=value...]: agent-context, "<its line>|<tmux calls>"
     : > "$AVLOG"
-    avout=$(printf '%s' "$AVCTX" | env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR \
+    avout=$(feed "$AVCTX" env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR \
         PATH="$AVREC:$PATH" XDG_STATE_HOME="$AVREC/state" "$@" "$DIR/scripts/agent-context" \
         2>/dev/null)
     printf '%s|%s' "$avout" "$(wc -l < "$AVLOG" | tr -d ' ')"
@@ -30128,8 +30189,8 @@ is "a pane a foreground session owns keeps its state when the bind ends" "||runn
 # A foreground session's pane is its hooks': its own status line shows no marker, so no job's
 # state overwrites what they write, whatever its title says.
 av_fg() {                     # av_fg <pane> <notification type> [message]: a hook of that session
-    printf '{"notification_type":"%s","message":"%s"}' "$2" "${3:-}" \
-        | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
+    feed "$(printf '{"notification_type":"%s","message":"%s"}' "$2" "${3:-}")" \
+        env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 AVF1=$(av_mk ""); av_tm select-pane -t "$AVF1" -T "alpha"
@@ -30146,8 +30207,8 @@ is "...and a title change then does not wipe its state" "||needs-input|perm fg" 
 av_fgoff() {                  # av_fgoff <pane> <event>: that session's off, session's hook at
     # SessionStart and sub-end's at SessionEnd (#2112)
     local v=sub-end; [ "$2" != SessionStart ] || v=session
-    printf '{"session_id":"s","cwd":"/x","hook_event_name":"%s","source":"startup"}' "$2" \
-        | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
+    feed "$(printf '{"session_id":"s","cwd":"/x","hook_event_name":"%s","source":"startup"}' "$2")" \
+        env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
             "$DIR/scripts/agent-state" "$v" >/dev/null 2>&1
 }
 av_fgst() {                   # av_fgst <pane> <verb>: that session's state hook
@@ -30427,8 +30488,8 @@ av_tm set-environment -g AV_RC 1
 av_tm set-option -g @cockpit_bg_poll 3600
 av_hook() {                   # av_hook <type>: a front end's relayed notification, as a hook
     : > "$AVLOG"
-    printf '{"notification_type":"%s","message":"m1"}' "$1" \
-        | env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+    feed "$(printf '{"notification_type":"%s","message":"m1"}' "$1")" \
+        env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
@@ -30697,7 +30758,7 @@ av_plain() {                  # av_plain <verb> [args]: a hook of the pane's own
     local p='{"notification_type":"permission_prompt","message":"Claude needs your permission"}'
     [ -z "${AVPAY_PLAIN:-}" ] || p=$AVPAY_PLAIN
     : > "$AVLOG"
-    printf '%s' "$p" | env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+    feed "$p" env TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
         "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1
 }
 av_hook agent_needs_input
@@ -37210,7 +37271,7 @@ is "a payload that ends inside the cwd (its writer died) is not saved" "$SCD/w" 
 sc_cut() {                    # <bytes before the cut> <tail>
     local pre='{"hook_event_name":"UserPromptSubmit","pad":"' sfx="\",\"cwd\":\"$SCD/cut" pad
     pad=$(head -c $(( $1 - ${#pre} - ${#sfx} )) /dev/zero | tr '\0' x)
-    printf '%s%s%s%s"}\n' "$pre" "$pad" "$sfx" "$2" | sc_raw; }
+    feed "$(printf '%s%s%s%s"}' "$pre" "$pad" "$sfx" "$2")"$'\n' sc_raw; }
 sc_clear; sc_cut 262143 '"'
 is "a cwd whose closing quote is byte 262144 is saved" "$SCD/cut" "$(sc_dir)"
 sc_clear; sc_cut 262144 '/deeper"'
@@ -37463,7 +37524,7 @@ is "#2118: a board that answers workdir --set with its old usage says run make t
 # old line (#2112).
 sc_endp() {                   # <payload> [word]: agent-state with that word through $SCF's tmux
     : > "$SCF/shown"
-    printf '%s\n' "$1" | env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
+    feed "$1"$'\n' env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" \
         TMUX="$SOCKDIR/$SUITE_SOCK,0,0" PATH="$SCF:$PATH" "$DIR/scripts/agent-state" "${@:2}"
 }
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"
@@ -40743,7 +40804,7 @@ echo "== agent-state sub-*: the documented subagent hooks append to a per-sessio
 SLD=$(mktmpd); SLS=aaaaaaaa-1111-4222-8333-444444444444; SLT=bbbbbbbb-1111-4222-8333-444444444444
 SLDIR="$SLD/state/tmux-cockpit/subs"
 sl() {                        # <cmd> <json>  one payload through the hook, exit status last
-    printf '%s\n' "$2" | env XDG_STATE_HOME="$SLD/state" "$DIR/scripts/agent-state" "$1" 2>&1
+    feed "$2"$'\n' env XDG_STATE_HOME="$SLD/state" "$DIR/scripts/agent-state" "$1" 2>&1
     echo "rc=$?"
 }
 slp() { printf '{"session_id":"%s","hook_event_name":"%s","agent_id":"%s","agent_type":"x"}' "$1" \
@@ -41974,7 +42035,7 @@ echo "== agent-state post-tool's TaskStop and sub-reconcile: a TaskStop in the s
 TSD=$(mktmpd); TSS=abb33da9-fbf7-4833-820e-2c21cad69dac
 TSLOG="$TSD/state/tmux-cockpit/subs/$TSS.log"
 ts() {                        # <cmd> <json>  one payload through the hook, exit status last
-    printf '%s\n' "$2" | env XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" "$1" 2>&1
+    feed "$2"$'\n' env XDG_STATE_HOME="$TSD/state" "$DIR/scripts/agent-state" "$1" 2>&1
     echo "rc=$?"
 }
 TSLIVE="$TSD/state/tmux-cockpit/subs/$TSS.live"
@@ -42904,8 +42965,8 @@ pd_tm set-environment -g TMUX_COCKPIT_DIR "$DIR"
 PD1=$(pd_tm list-panes -t t -F '#{pane_id}')
 PD2=$(pd_tm new-window -d -P -F '#{pane_id}' -c "$PD" 'exec -a claude bash')
 pd_hook() {                   # pd_hook <pane> [env...]: a relayed agent_needs_input from <pane>
-    printf '{"notification_type":"agent_needs_input","message":"m"}' \
-        | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART "${@:2}" TMUX="$PDT" TMUX_PANE="$1" \
+    feed '{"notification_type":"agent_needs_input","message":"m"}' \
+        env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART "${@:2}" TMUX="$PDT" TMUX_PANE="$1" \
             PATH="$AVREC:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 pd_key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
@@ -43035,8 +43096,8 @@ kc_tm set -g @cockpit_agents_glob '|claude|'
 chmod +x "$KCD/bin/tmux"
 kc_hook() {                   # [J]: a relayed agent_needs_input, the hook's call armed at J
     [ -z "${1:-}" ] || printf '%s\n' "$1" > "$KCD/cutj"
-    printf '{"notification_type":"agent_needs_input","message":"m"}' \
-        | env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB COCKPIT_NO_AUTOSTART=1 \
+    feed '{"notification_type":"agent_needs_input","message":"m"}' \
+        env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB COCKPIT_NO_AUTOSTART=1 \
             CLAUDE_CONFIG_DIR="$KCD/cfg" TMUX="$SOCKDIR/$KCS,0,0" TMUX_PANE="$KCP" \
             PATH="$KCD/bin:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
     rm -f "$KCD/cutj"
@@ -43515,8 +43576,8 @@ for rdbad in "newline:"$'\n' "ESC:"$'\e'; do
         set-environment -g CLAUDE_CONFIG_DIR "$RD/S" \; set-environment -g TMUX_COCKPIT_DIR "$DIR"
     RDP=$(rd_tm list-panes -t t -F '#{pane_id}'); : > "$RDLOG"
     # A relayed agent_completed: the view part, and no state of its own on the pane.
-    printf '{"notification_type":"agent_completed"}' \
-        | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART CLAUDE_CONFIG_DIR="$RD/a${rdbad#*:}b" \
+    feed '{"notification_type":"agent_completed"}' \
+        env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART CLAUDE_CONFIG_DIR="$RD/a${rdbad#*:}b" \
             TMUX="$SOCKDIR/$RDS,0,0" TMUX_PANE="$RDP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
     av_wait rd_live
@@ -44473,8 +44534,8 @@ na_srv() {                    # na_srv <tag>: a fresh server of av_srv's, with n
 }
 na_hook() {                   # na_hook <type> [env args...]: a relayed notification, as a hook
     : > "$AVLOG"
-    printf '{"notification_type":"%s","message":"m1"}' "$1" \
-        | env -u CLAUDE_CONFIG_DIR "${@:2}" TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
+    feed "$(printf '{"notification_type":"%s","message":"m1"}' "$1")" \
+        env -u CLAUDE_CONFIG_DIR "${@:2}" TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
 na_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
@@ -44929,7 +44990,7 @@ ieend() {                     # the mod's line at a main turn's answer
         "$IEP" "$IESA" | TMUX="$SOCKDIR/$IE,0,0" "$DIR/scripts/cockpit-event" >/dev/null 2>&1
 }
 iehook() {                    # <request> <payload>: one settings hook of the pane, its payload on stdin
-    printf '%s\n' "$2" | TMUX="$SOCKDIR/$IE,0,0" TMUX_PANE="$IEP" "$DIR/scripts/agent-state" "$1" \
+    feed "$2"$'\n' env TMUX="$SOCKDIR/$IE,0,0" TMUX_PANE="$IEP" "$DIR/scripts/agent-state" "$1" \
         >/dev/null 2>&1
 }
 ieclear() {                   # a running pane with no ask and no mark
