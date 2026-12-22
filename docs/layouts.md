@@ -620,10 +620,11 @@ on top.
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields `Field::PaneIndex` and `Field::Layout` for it, and as
   `Field::PathOdd` whether the folder holds a newline, a tab or `\037`. The board's field
-  turns those into spaces, so such a folder is saved as `null`, never as the spaced copy. Its
-  `Field::AutoRename` is `#{automatic-rename}`, which tmux prints as `1` or `0`. A row with
-  anything else there is left out. `Field::ResumeDir` is `@cockpit_resume_dir`, its
-  newlines, tabs and `\037`s turned into spaces as in `Field::Cfg`.
+  turns those into spaces, so such a folder is saved as `null`, never as the spaced copy. A
+  folder tmux could not read, which it prints as nothing, as for a dead pane, is saved as
+  `null` too (#2689). Its `Field::AutoRename` is `#{automatic-rename}`, which tmux prints as
+  `1` or `0`. A row with anything else there is left out. `Field::ResumeDir` is
+  `@cockpit_resume_dir`, its newlines, tabs and `\037`s turned into spaces as in `Field::Cfg`.
   A read of the agent list (`@cockpit_agents_glob`) that fails refuses the save, and so does
   a list that is empty, as on a server where cockpit.tmux never ran (#2066): without it a
   claude with no `@panestate` would be saved as a shell. The empty list's refusal names the
@@ -783,9 +784,10 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   folder saved is checked for its account first, as below, then `no start folder for <id8>:
   no transcript under <config dir>/projects`, `...: its projects folder cannot be read: <why>`,
   `...: its transcript cannot be read: <why>` or `...: its transcript names no folder in its
-  first 8 MB` (#2406). Every pane: the folder it starts in, `no folder saved`, `folder gone:
-  <dir>` (missing, or not a folder, after links are followed) and `folder can't be entered:
-  <dir>` (no permission to enter it, or to reach it through its parents, #1796).
+  first 8 MB` (#2406). Every pane: the folder it starts in, `no folder saved` (`null`, or an
+  empty folder, which names none, #2689), `folder gone: <dir>` (missing, or not a folder,
+  after links are followed) and `folder can't be entered: <dir>` (no permission to enter it,
+  or to reach it through its parents, #1796).
   Read permission is not needed. A conversation to resume: `account unknown` (the hooks
   recorded none), `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one),
   `<file> sets apiKeyHelper, whose key outranks the account's sign-in` or `cannot tell whether

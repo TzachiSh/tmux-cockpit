@@ -459,12 +459,18 @@ observed plugin's, is dropped and named `board` in the trace line. docs/referenc
 window, session and fleet sums and the boards' wake in one guarded tmux call, whatever the pane's
 state, and writes nothing of the pane's own, which the hook verbs write. It exits 0 when tmux took
 the call, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
-stderr. sweep writes the formats, then every window's sums, every session's and the fleet's, in
+stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
+(`panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
+`@cockpit_claude_pid`, a pane that runs no agent (`runs_agent` in data.rs, the test the poller's
+scan makes too) and whose mark names a pid that is gone or another start time gets off's call,
+the mark unset and its queued review's buffer deleted, under a guard that tmux tests again and
+that clears only on a test that reads 1 whole. The poller's tick sends the same call for a pane
+of its dir. Then sweep writes the formats, every window's sums, every session's and the fleet's, in
 `if-shell -F 1` batches under 12000 bytes, as tmux's client refuses a command over 16384 bytes. With
 a SEQ of digits it waits 200 ms and lists the windows only while `@cockpit_sweep_seq` still holds
 it, so of a burst of window events the newest walks. It exits 0 after a walk tmux took
-whole, 1 after a walk with a refused call or a window list tmux gave no answer to within
-`TMUX_WAIT`, each named on stderr, and 3 when it walked nothing (no server, no window, or a newer
+whole, 1 after a walk with a refused call, a refused or unanswered pane list, or a window list tmux
+gave no answer to within `TMUX_WAIT`, each named on stderr, and 3 when it walked nothing (no server, no window, or a newer
 seq). After a walk, 0 or 1, it makes sure one poller runs for each config dir in use
 (`poll::ensure`), the start that was lib/hook.sh's: one tmux read of the default slot,
 `@cockpit_bg_poll`, `@cockpit_cfg_any` and `@cockpit_poll_err`, the take-back of a hook's message
