@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 /// One AskUserQuestion call: its `tool_use` id and its questions, in order.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
     pub use_id: String,
     pub questions: Vec<Question>,
@@ -12,7 +12,7 @@ pub struct Ask {
 
 /// One question: its text, its chip header, whether more than one option may be
 /// picked, and its options in order.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Question {
     pub text: String,
     pub header: String,
@@ -21,7 +21,7 @@ pub struct Question {
 }
 
 /// One option: its label, its description and the preview shown while it has focus.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub label: String,
     pub description: String,
