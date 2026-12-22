@@ -1091,8 +1091,9 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
 /// ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
 /// claude in under it ([`add_args`]), then runs the board's command, which the plugin keeps in
 /// `@cockpit_tui_cmd`, with the folder's mark
-/// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux opens no window the
-/// folder, still empty, goes again.
+/// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux refuses the window
+/// the folder, still empty, goes again. When tmux does not answer, the window may still open and
+/// log in under the folder, so it stays and the error names it (#2695).
 fn accounts_add(pane: &str) -> Result<(), String> {
     let home = crate::data::accounts::home()?;
     let (win, _) = pane_at(pane)?;
@@ -1108,14 +1109,22 @@ fn accounts_add(pane: &str) -> Result<(), String> {
             let mark = crate::data::accounts::made_mark(&dir)?;
             add_args(&win, &home, n, d, &mark, &crate::panel::request::claude_path(), &cmd)
         })
+        .map_err(crate::data::WriteError::Refused)
         .and_then(|args| {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            crate::data::tmux_write(&args).ok_or_else(|| "tmux opened no window to log in".to_string())
+            crate::data::tmux_write_said(&args).map_err(|e| e.map_refused(|said| format!("tmux opened no window to log in: {said}")))
         });
-    if opened.is_err() {
-        let _ = std::fs::remove_dir(&dir); // made empty above; the error says what failed
+    match opened {
+        Ok(_) => Ok(()),
+        Err(e @ crate::data::WriteError::Late(_)) => Err(format!(
+            "{e}. {} is kept for its login. If no Add account window opens, it is empty and safe to remove",
+            crate::store::shown(&dir)
+        )),
+        Err(e) => {
+            let _ = std::fs::remove_dir(&dir); // made empty above; the error says what failed
+            Err(e.to_string())
+        }
     }
-    opened.map(drop)
 }
 
 /// #1815, #1817: new-window's arguments for account `n`'s login: after window `win`, named `add
