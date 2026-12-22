@@ -112,11 +112,21 @@ review_loop() {
     . "$LIBDIR/review-store.sh" || exit 3      # 3: could not load, never a verdict (#959)
 
     # 125: refused, so --request can tell it from "reviewed, no comments" (0). A pinned batch stays.
-    if git_refused "$dir"; then
+    # A filter read past its bound, or none run for want of timeout, is no review opened (124),
+    # said as that (#2572).
+    local frc=0
+    git_refused "$dir" || frc=$?
+    if [ "$frc" -eq 0 ]; then
         dmsg "$GIT_REFUSAL" 2>/dev/null
         printf '%s\n' "$GIT_REFUSAL" >&2
         [ -s "$store" ] || drop_store "$store"
         exit 125
+    fi
+    if git_why "$frc" config; then
+        dmsg "cockpit: $REPLY, reading the filter drivers in $dir" 2>/dev/null
+        printf '%s, reading the filter drivers in %s\n' "$REPLY" "$dir" > "${store%/*}/revdiff.err"
+        [ -s "$store" ] || drop_store "$store"
+        exit 124
     fi
 
     # The base chosen with b, kept beside the store so a resumed review keeps it.

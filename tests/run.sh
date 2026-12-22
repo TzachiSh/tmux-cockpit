@@ -4210,6 +4210,231 @@ is "worktree-remove of a tree with no .repo sidecar is quiet, not a bash error" 
    "$(printf '{"worktree_path":"%s"}' "$WCCACHE/cockpit-wt/nosidecar" |
        XDG_CACHE_HOME="$WCCACHE" "$DIR/scripts/worktree-remove" 2>&1; echo "$?:")"
 
+echo "== git.sh: a git past its bound is killed with its group and said (#2572) =="
+# A stand-in git first on PATH sleeps 30 s for the one subcommand $GBD/mode names, after it logs
+# its pid, and runs the real git for every other call: the filter-driver read included, unless
+# the mode is config. git.sh's git() runs both under bound; GIT_BOUND, set to 1 s after git.sh
+# is sourced, keeps the library rows short. The scripts source git.sh themselves, so their rows
+# wait out its 10 s. The sleep is waited for with pids_gone, and none is signalled here.
+GBD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$GBD/bin" "$GBD/bare" "$GBD/r"
+git -C "$GBD/r" init -q -b main
+git -C "$GBD/r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm i --allow-empty
+gb_git=$(command -v git)
+cat > "$GBD/bin/git" <<GBEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$GBD/calls"
+read -r gb_m < "$GBD/mode"
+case " \$* " in *" \$gb_m "*)
+    printf '%s\n' "\$\$" >> "$GBD/pids"; exec sleep 30 ;;
+esac
+exec "$gb_git" "\$@"
+GBEOF
+chmod +x "$GBD/bin/git"
+ln -s "$GBD/bin/git" "$GBD/bare/git"
+gb_lib() {                    # <mode> <git args...> -> rc|stderr, from git() at a 1 s bound
+    printf '%s\n' "$1" > "$GBD/mode"; shift
+    rm -f "$GBD/pids"
+    ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1
+      git -C "$GBD/r" "$@" > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" )
+}
+is "#2572: git() past its bound returns 124 and says which git" \
+   "124|git.sh: git status timed out after 1 s" "$(gb_lib status status)"
+is "#2572: and no stand-in sleep outlives it" "" "$(pids_gone "$GBD/pids" 3 sleep)"
+is "#2572: a filter-driver read past its bound refuses the call" \
+   "124|git.sh: refusing: git config timed out after 1 s, reading the filter drivers" \
+   "$(gb_lib --get-regexp diff)"
+printf '%s\n' --get-regexp > "$GBD/mode"; rm -f "$GBD/pids"
+# shellcheck disable=SC2034  # GIT_BOUND is read by git.sh's git_bound
+is "#2572: a timed-out filter read is not kept: the next call reads again" "2" \
+   "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1
+         git -C "$GBD/r" diff; git -C "$GBD/r" diff ) > /dev/null 2>&1; grep -c . "$GBD/pids")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+printf '%s\n' none > "$GBD/mode"; rm -f "$GBD/calls"
+is "#2572: with no timeout on PATH git() runs no git and says so" \
+   "125|git.sh: no timeout on PATH|none" \
+   "$(# shellcheck disable=SC2016  # the script's own $1..$3, expanded by the bash it starts
+       env PATH="$GBD/bare" "$BASH" -c '. "$1/git.sh"; git -C "$2" rev-parse HEAD > /dev/null 2> "$3"
+           printf "%s|%s|" "$?" "$(< "$3")"' _ "$DIR/scripts/lib" "$GBD/r" "$GBD/err"
+       [ -e "$GBD/calls" ] && printf 'ran' || printf 'none')"
+printf '%s\n' rev-parse > "$GBD/mode"; rm -f "$GBD/pids"
+is "#2572: tmux-branch names a rev-parse past its bound" \
+   "cockpit: git rev-parse timed out after 10 s in $GBD/r" \
+   "$(env -u TMUX PATH="$GBD/bin:$PATH" "$DIR/scripts/tmux-branch" "$GBD/r" < /dev/null 2>&1 |
+       grep -F 'timed out')"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+printf '%s\n' --get-regexp > "$GBD/mode"
+is "#2572: tmux-branch names a filter-driver read past its bound, not a refused repo" \
+   "cockpit: git config timed out after 10 s, reading the filter drivers in $GBD/r" \
+   "$(env -u TMUX PATH="$GBD/bin:$PATH" "$DIR/scripts/tmux-branch" "$GBD/r" < /dev/null 2>&1 |
+       grep -F 'timed out')"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+gb_wc() {                     # <mode> <name>: worktree-create's rc|its last stderr line
+    printf '%s\n' "$1" > "$GBD/mode"
+    ( cd "$GBD/r" && printf '{"hook_event_name":"WorktreeCreate","name":"%s"}' "$2" |
+      PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" \
+          > "$GBD/out" 2> "$GBD/err"; printf '%s|%s' "$?" "$(tail -n 1 "$GBD/err")" )
+}
+rm -f "$GBD/pids"
+is "#2572: worktree-create stops on a branch-name check past its bound, and says so" \
+   "1|worktree-create: git check-ref-format timed out after 10 s" "$(gb_wc check-ref-format gb-v)"
+is "#2572: worktree-create stops on a prune past its bound, and says so" \
+   "1|worktree-create: git worktree prune timed out after 10 s" "$(gb_wc prune gb-x)"
+mkdir -p "$GBD/cache/cockpit-wt/gb-l"
+is "#2572: worktree-create stops on a worktree list past its bound, and says so" \
+   "1|worktree-create: git worktree list timed out after 10 s" "$(gb_wc list gb-l)"
+is "#2572: worktree-create stops on a branch lookup past its bound, and says so" \
+   "1|worktree-create: git show-ref timed out after 10 s" "$(gb_wc show-ref gb-s)"
+is "#2572: worktree-create says a repo read past its bound, and still gives the tree" \
+   "0|worktree-create: git rev-parse timed out after 10 s, so worktree-remove will not find the repo of $GBD/cache/cockpit-wt/gb-c|$GBD/cache/cockpit-wt/gb-c" \
+   "$(gb_wc --git-common-dir gb-c)|$(tail -n 1 "$GBD/out")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+# a worktree add gets GIT_BOUND_WORKTREE: one that takes 12 s is not cut at git.sh's 10 s
+printf '%s\n' add > "$GBD/mode"; sed -i 's/exec sleep 30/exec sleep 12/' "$GBD/bin/git"
+is "#2572: worktree-create waits out a worktree add of 12 s" "0|$GBD/cache/cockpit-wt/gb-z" \
+   "$( ( cd "$GBD/r" && printf '{"hook_event_name":"WorktreeCreate","name":"gb-z"}' |
+         PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" \
+             > "$GBD/out" 2> /dev/null; printf '%s|%s' "$?" "$(tail -n 1 "$GBD/out")" ) )"
+sed -i 's/exec sleep 12/exec sleep 30/' "$GBD/bin/git"
+mkdir -p "$GBD/cache/cockpit-wt"
+printf '%s\n' "$GBD/r/.git" > "$GBD/cache/cockpit-wt/gb-y.repo"
+printf '%s\n' prune > "$GBD/mode"; rm -f "$GBD/pids"
+is "#2572: worktree-remove says a prune past its bound, and still exits 0" \
+   "0|worktree-remove: git worktree prune timed out after 10 s" \
+   "$( ( cd "$GBD/r" &&
+         printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}' "$GBD/cache/cockpit-wt/gb-y" |
+         PATH="$GBD/bin:$PATH" XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-remove" \
+             > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(head -n 1 "$GBD/err")" ) )"
+is "#2572: and no stand-in sleep outlives the remove hook" "" "$(pids_gone "$GBD/pids" 3 sleep)"
+# A read runs under timeout --foreground, in its caller's process group: a HUP to that group
+# (a closed popup) reaches git at once, and the caller's trap runs with no wait. Under timeout's
+# own group, git would run on to its bound, here 20 s, and the trap with it.
+if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group (no setsid)"
+else
+    printf '%s\n' status > "$GBD/mode"; rm -f "$GBD/pids"
+    gb_t0=$(date +%s%N)
+    env PATH="$GBD/bin:$PATH" setsid "$BASH" -c '. "$1/git.sh"; GIT_BOUND=20; trap "exit 129" HUP
+        git -C "$2" status > /dev/null 2>&1; exit 0' _ "$DIR/scripts/lib" "$GBD/r" & gb_p=$!
+    for _ in $(seq 1 "$POLLS"); do [ -s "$GBD/pids" ] && break; sleep 0.1; done
+    kill -HUP -- "-$gb_p"
+    wait "$gb_p"; gb_rc=$?
+    gb_ms=$(( ($(date +%s%N) - gb_t0) / 1000000 ))
+    is "#2572: a HUP to the caller's group ends a read and the caller at once" "129|under 5 s|" \
+       "$gb_rc|$([ "$gb_ms" -lt 5000 ] && echo "under 5 s" || echo "$gb_ms ms")|$(pids_gone "$GBD/pids" 3 sleep)"
+fi
+# worktree add starts gits of its own, so its bound kills its whole group: a stand-in add whose
+# child sleeps leaves neither behind.
+mkdir -p "$GBD/kids"
+cat > "$GBD/kids/git" <<GBEOF
+#!/bin/sh
+case " \$* " in *" add "*)
+    sleep 30 & printf '%s\n' "\$!" >> "$GBD/pids"; wait; exit 0 ;;
+esac
+exec "$gb_git" "\$@"
+GBEOF
+chmod +x "$GBD/kids/git"
+rm -f "$GBD/pids"
+# shellcheck disable=SC2034  # GIT_BOUND_WORKTREE is read by git.sh's git_bound
+is "#2572: a worktree add past its bound is killed with the gits it started" \
+   "124|git.sh: git worktree add timed out after 1 s|" \
+   "$( ( PATH="$GBD/kids:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND_WORKTREE=1
+         git -C "$GBD/r" worktree add -b gb-k "$GBD/k" > /dev/null 2> "$GBD/err"
+         printf '%s|%s|' "$?" "$(cat "$GBD/err")" )
+       pids_gone "$GBD/pids" 3 sleep)"
+# worktree-create reads the filter drivers before its branch-name check, so a read past its
+# bound, or a refused repo, is said as that, not as the check's.
+is "#2572: worktree-create names a filter-driver read past its bound, not the branch-name check" \
+   "1|worktree-create: git config timed out after 10 s, reading the filter drivers" \
+   "$(gb_wc --get-regexp gb-g)"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+git -C "$GBD" init -q -b main q
+git -C "$GBD/q" config 'filter.a=b.clean' true
+is "#2572: worktree-create says a refused repo as refused, not as a bad branch name" \
+   "1|cockpit: refusing this repo: a git filter driver name contains '=' (see #331)" \
+   "$( ( cd "$GBD/q" && printf '{"hook_event_name":"WorktreeCreate","name":"gb-q"}' |
+         XDG_CACHE_HOME="$GBD/cache" "$DIR/scripts/worktree-create" > /dev/null 2> "$GBD/err"
+         printf '%s|%s' "$?" "$(tail -n 1 "$GBD/err")" ) )"
+# A read of the whole tree waits GIT_BOUND_TREE, not GIT_BOUND: an ls-files of 2 s ends.
+printf '%s\n' ls-files > "$GBD/mode"; sed -i 's/exec sleep 30/exec sleep 2/' "$GBD/bin/git"
+# shellcheck disable=SC2034  # GIT_BOUND and GIT_BOUND_TREE are read by git.sh's git_bound
+is "#2572: an ls-files gets GIT_BOUND_TREE, not GIT_BOUND" "0|" \
+   "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=5
+         git -C "$GBD/r" ls-files > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" ) )"
+sed -i 's/exec sleep 2 ;;/exec sleep 30 ;;/' "$GBD/bin/git"
+# add, diff and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
+# that child from its exec path, which it puts first on the child's PATH, so the stand-in goes
+# there too (GIT_EXEC_PATH=$GBD/bin), and the child is the one that sleeps. The bound kills the
+# whole group: neither git nor its child is left.
+git -C "$GBD" init -q -b main s
+git -C "$GBD/s" init -q -b main sub
+printf 'a\n' > "$GBD/s/sub/f"
+git -C "$GBD/s/sub" add f
+git -C "$GBD/s/sub" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+git -C "$GBD/s" add sub 2> /dev/null
+git -C "$GBD/s" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+printf 'b\n' > "$GBD/s/sub/f"
+gb_sm() {                     # <git args...> -> rc|stderr|pids left, git() at a 1 s tree bound
+    printf '%s\n' --porcelain=2 > "$GBD/mode"; rm -f "$GBD/pids"
+    # shellcheck disable=SC2034  # GIT_BOUND and GIT_BOUND_TREE are read by git.sh's git_bound
+    ( PATH="$GBD/bin:$PATH"; export GIT_EXEC_PATH="$GBD/bin"; . "$DIR/scripts/lib/git.sh"
+      GIT_BOUND=1 GIT_BOUND_TREE=1
+      git -C "$GBD/s" "$@" > /dev/null 2> "$GBD/err"; printf '%s|%s|' "$?" "$(cat "$GBD/err")" )
+    pids_gone "$GBD/pids" 3 sleep
+}
+is "#2572: an add whose submodule status hangs is killed at its bound with that child" \
+   "124|git.sh: git add timed out after 1 s|" "$(gb_sm add -A)"
+is "#2572: a diff whose submodule status hangs is killed at its bound with that child" \
+   "124|git.sh: git diff timed out after 1 s|" "$(gb_sm diff)"
+# A tree read that starts no child keeps --foreground: a HUP to the caller's group ends it at once.
+if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group ends an ls-files (no setsid)"
+else
+    printf '%s\n' ls-files > "$GBD/mode"; rm -f "$GBD/pids"
+    gb_t0=$(date +%s%N)
+    env PATH="$GBD/bin:$PATH" setsid "$BASH" -c '. "$1/git.sh"; GIT_BOUND_TREE=20; trap "exit 129" HUP
+        git -C "$2" ls-files > /dev/null 2>&1; exit 0' _ "$DIR/scripts/lib" "$GBD/r" & gb_p=$!
+    for _ in $(seq 1 "$POLLS"); do [ -s "$GBD/pids" ] && break; sleep 0.1; done
+    kill -HUP -- "-$gb_p"
+    wait "$gb_p"; gb_rc=$?
+    gb_ms=$(( ($(date +%s%N) - gb_t0) / 1000000 ))
+    is "#2572: a HUP to the caller's group ends an ls-files and the caller at once" "129|under 5 s|" \
+       "$gb_rc|$([ "$gb_ms" -lt 5000 ] && echo "under 5 s" || echo "$gb_ms ms")|$(pids_gone "$GBD/pids" 3 sleep)"
+fi
+# git_bound's table: each verb it names, and status for the default arm. Three distinct bounds
+# show the arm each verb takes, and GIT_HOW whether it keeps --foreground.
+# shellcheck disable=SC2034  # GIT_BOUND* are read by git.sh's git_bound
+is "#2572: git_bound gives each verb its bound and its mode" \
+   "worktree add=3
+worktree remove=3
+add=2
+diff=2
+diff-index=2
+diff-tree=--foreground 2
+ls-files=--foreground 2
+write-tree=--foreground 2
+cat-file=--foreground 2
+update-index=--foreground 2
+status=--foreground 1" \
+   "$( . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=2 GIT_BOUND_WORKTREE=3
+       for gbt_v in 'worktree add' 'worktree remove' add diff diff-index diff-tree ls-files \
+                   write-tree cat-file update-index status; do
+           read -ra gbt_a <<< "$gbt_v"; git_bound "${gbt_a[@]}"
+           printf '%s=%s\n' "$gbt_v" "${GIT_HOW[*]}"
+       done )"
+# review's --loop reads the filter drivers first (git_refused): a read past its bound opens no
+# review (124) and says the time-out, not a diff it cannot read after a second wait.
+mkdir -p "$GBD/rv" "$GBD/st"
+printf '#!/bin/sh\nexit 0\n' > "$GBD/rv/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$GBD/rv/revdiff"
+chmod +x "$GBD/rv/tmux" "$GBD/rv/revdiff"
+printf '%s\n' --get-regexp > "$GBD/mode"; rm -f "$GBD/pids"; : > "$GBD/st/comments.md"
+is "#2572: --loop, a filter-driver read past its bound opens no review (124) and says so" \
+   "124|git config timed out after 10 s, reading the filter drivers in $GBD/r" \
+   "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$GBD/rv:$GBD/bin:$PATH" \
+        "$DIR/scripts/tmux-review" --loop "$GBD/r" "$GBD/st/comments.md" < /dev/null > /dev/null 2>&1
+      printf '%s|%s' "$?" "$(cat "$GBD/st/revdiff.err" 2>/dev/null)")"
+pids_gone "$GBD/pids" 3 sleep > /dev/null
+rm -rf "$GBD"; unset GBD gb_git gb_t0 gb_p gb_rc gb_ms
+
 echo "== review-gate plugin: hands a queued review over once, flags ◆ on a finished unreviewed diff, never blocks =="
 if need_tmux "review-gate"; then :; else
 RG="cockpit-rg-$$"; SOCKS="$SOCKS $RG"; RGSTATE=$(mktmpd); RGDIR=$(mktmpd)
@@ -10146,9 +10371,11 @@ cr_repo() {   # <name>: a fresh repo at $CRD/<name>, its filter's marker $CRD/<n
 }
 mkdir "$CRD/self" "$CRD/parent"
 # self: the config git killed. parent: the shell around it killed too, so git.sh gets no rc.
+# git runs under timeout(1), so that shell is the parent of the stand-in's parent when the
+# latter's comm is timeout, read from /proc, where comm is one word (#2572).
 printf '#!/bin/sh\nfor a; do [ "$a" = config ] && kill -KILL $$; done\nexec %s "$@"\n' \
     "$(tq "$(command -v git)")" > "$CRD/self/git"
-printf '#!/bin/sh\nfor a; do [ "$a" = config ] && { kill -KILL $PPID; kill -KILL $$; }; done\nexec %s "$@"\n' \
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && { p=$PPID; read -r c < /proc/$p/comm; [ "$c" = timeout ] && read -r _ _ _ p _ < /proc/$p/stat; kill -KILL $p; kill -KILL $$; }; done\nexec %s "$@"\n' \
     "$(tq "$(command -v git)")" > "$CRD/parent/git"
 chmod +x "$CRD/self/git" "$CRD/parent/git"
 cr_repo ds
@@ -17025,13 +17252,14 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER
   printf 'b\n' >> f ) >/dev/null 2>&1
 cat > "$TDK/bin/git" <<STUB
 #!/usr/bin/env bash
-case " \$* " in *" add "*) kill -"\${TDK_SIG:-TERM}" "\$PPID"; exit 0 ;; esac
+case " \$* " in *" add "*) kill -"\${TDK_SIG:-TERM}" "\$TDK_TO"; exit 0 ;; esac
 exec $(command -v git) "\$@"
 STUB
 chmod +x "$TDK/bin/git"
 # <signal> [sub] -> status|left in its TMPDIR. tree_diff runs in bash -c's main shell, or with sub
-# in a command substitution there, as review-revdiff.sh runs it. The shim sends the signal to its
-# parent, the shell that runs tree_diff. The signal is at its default for bash -c, so the trap
+# in a command substitution there, as review-revdiff.sh runs it. The shim sends the signal to the
+# shell that runs tree_diff, by the pid that shell exports in TDK_TO: git runs under timeout(1),
+# so the shim's parent is timeout, not that shell (#2572). The signal is at its default for bash -c, so the trap
 # that scratch_index arms takes it. A child that dies by a signal can make the shell that waits
 # on it print a line: none reaches the suite's output.
 td_kill() {
@@ -17040,11 +17268,11 @@ td_kill() {
     rm -rf "$TDK/tmp"; mkdir -p "$TDK/tmp"
     if [ "${2-}" = sub ]; then
         rc=$( { env "${d[@]}" TDK_SIG="$1" PATH="$TDK/bin:$PATH" TMPDIR="$TDK/tmp" bash -c \
-            '. "$1/git.sh"; . "$1/review-diff.sh"; o=$(tree_diff "$2"); echo "after rc=$?"' \
+            '. "$1/git.sh"; . "$1/review-diff.sh"; o=$(export TDK_TO=$BASHPID; tree_diff "$2"); echo "after rc=$?"' \
             _ "$DIR/scripts/lib" "$TDK/repo" 2>/dev/null; } 2>/dev/null)
     else
         { env "${d[@]}" TDK_SIG="$1" PATH="$TDK/bin:$PATH" TMPDIR="$TDK/tmp" bash \
-            -c '. "$1/git.sh"; . "$1/review-diff.sh"; tree_diff "$2"' _ "$DIR/scripts/lib" \
+            -c '. "$1/git.sh"; . "$1/review-diff.sh"; export TDK_TO=$$; tree_diff "$2"' _ "$DIR/scripts/lib" \
             "$TDK/repo" >/dev/null 2>&1; } 2>/dev/null; rc=$?
     fi
     printf '%s|%s' "$rc" "$(ls -A "$TDK/tmp")"
