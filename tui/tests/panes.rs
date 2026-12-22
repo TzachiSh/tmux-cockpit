@@ -159,8 +159,9 @@ fn a_name_unknown_repeated_or_missing_is_usage() {
     }
 }
 
-/// #2718: on a real tmux each name reads its own field: the session option with its newline as a
-/// space, agent by the glob, the command as tmux names it, and state and review only on the
+/// #2718: on a real tmux each name reads its own field: the session option with its newline, tab
+/// and `\x1f` each as a space (the class of `data::clean_option`), so the value splits no row or
+/// field, agent by the glob, the command as tmux names it, and state and review only on the
 /// pane that runs an agent, so a mark left on a shell is not read.
 #[test]
 fn each_name_reads_its_field_on_a_real_tmux() {
@@ -193,7 +194,7 @@ fn each_name_reads_its_field_on_a_real_tmux() {
     };
     let claude = pane("claude");
     let shell = pane("shellx");
-    for (p, session, review) in [(&claude, "c-1", "sent"), (&shell, "a\nb", "pending")] {
+    for (p, session, review) in [(&claude, "c-1", "sent"), (&shell, "a\nb\tc\u{1f}d", "pending")] {
         tmux(&["set-option", "-p", "-t", p, "@cockpit_session", session]);
         tmux(&["set-option", "-p", "-t", p, "@panestate", "needs-input"]);
         tmux(&["set-option", "-p", "-t", p, "@cockpit_review", review]);
@@ -212,5 +213,5 @@ fn each_name_reads_its_field_on_a_real_tmux() {
         line(&claude),
         Some(format!("{claude}\u{1f}c-1\u{1f}1\u{1f}claude\u{1f}needs-input\u{1f}sent"))
     );
-    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}a b\u{1f}0\u{1f}shellx\u{1f}\u{1f}")));
+    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}a b c d\u{1f}0\u{1f}shellx\u{1f}\u{1f}")));
 }
