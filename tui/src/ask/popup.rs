@@ -36,7 +36,8 @@ pub struct Popup {
 
 /// The popup laid out for an area, by [`Popup::lay`] for its keys and its draw alike: the box,
 /// the text inside it, the step line's rows, the step's lines (a question's head and options,
-/// or the check), each option's lines among them, and the rows they get under the step line.
+/// or the check), each option's lines among them, the rows they get under the step line, and
+/// the first line shown.
 struct Laid {
     frame: Rect,
     foot: Rect,
@@ -45,6 +46,9 @@ struct Laid {
     lines: Vec<Line<'static>>,
     options: Vec<Range<usize>>,
     rows: usize,
+    /// the first line on screen: the stored top, kept within the lines and moved only to bring
+    /// in a cursor's option with no line in view, as after a resize
+    top: usize,
 }
 
 /// The first line on screen that brings option `r` into view from `top`: its start when it
@@ -82,7 +86,7 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
     let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
     vec![
         kv("↑ ↓ j k", "move, and scroll a long option"),
-        kv("space", "pick: a multi-select question toggles it, another replaces its pick"),
+        kv("space", "pick: a multi-select toggles, others replace the pick"),
         kv("← → ⇥ ⇧⇥", "change question"),
         kv("c", "check: every question and its picks"),
         kv("1-9", "on the check, back to that question"),
@@ -155,8 +159,7 @@ impl Popup {
     fn mv(&mut self, th: &Theme, area: Rect, up: bool) {
         let b = self.lay(th, area);
         let s = self.step;
-        let max = b.lines.len().saturating_sub(b.rows);
-        let t = self.top[s].min(max);
+        let t = b.top;
         let t = if s == self.ask.questions.len() {
             if up { t.saturating_sub(1) } else { t + 1 }
         } else {
@@ -179,7 +182,7 @@ impl Popup {
                 }
             }
         };
-        self.top[s] = t.min(max);
+        self.top[s] = t;
     }
 
     /// The cursor's option in question `s`: a multi-select question toggles it, another
@@ -241,7 +244,7 @@ impl Popup {
             .enumerate()
             .map(|(i, o)| chrome::Row {
                 label: clean(&o.label),
-                note: clean(&o.description),
+                note: clean_lines(&o.description),
                 mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
             })
             .collect();
@@ -287,6 +290,12 @@ impl Popup {
         };
         // the step line, then a blank one
         let rows = (inner.height as usize).saturating_sub(steps.len() + 1);
+        let top = self.top[self.step].min(lines.len().saturating_sub(rows));
+        // an option partly in view keeps the top, so a tall one read mid-way stays put
+        let top = match self.cur.get(self.step).and_then(|&c| options.get(c)) {
+            Some(r) if r.end <= top || r.start >= top + rows => shown(top, r, rows),
+            _ => top,
+        };
         Laid {
             frame,
             foot,
@@ -295,6 +304,7 @@ impl Popup {
             lines,
             options,
             rows,
+            top,
         }
     }
 
@@ -318,8 +328,7 @@ impl Popup {
         let n = b.steps.len() as u16;
         let [steps, _, rest] = Layout::vertical([Constraint::Length(n), Constraint::Length(1), Constraint::Min(0)]).areas(b.inner);
         f.render_widget(Paragraph::new(b.steps), steps);
-        let top = self.top[self.step].min(b.lines.len().saturating_sub(b.rows));
-        f.render_widget(Paragraph::new(b.lines.into_iter().skip(top).collect::<Vec<_>>()), rest);
+        f.render_widget(Paragraph::new(b.lines.into_iter().skip(b.top).collect::<Vec<_>>()), rest);
         let g = &th.g;
         let say = format!("read-only {} answer in the pane {} {} jump", g.dot, g.dot, g.key_enter);
         let say = format!(" {}", g.trunc(&say, (area.width as usize).saturating_sub(1)));

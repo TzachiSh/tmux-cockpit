@@ -322,6 +322,156 @@ fn an_option_taller_than_the_popup_scrolls_before_the_cursor_moves() {
     assert!(s.contains("Pick one of the two?"), "↑ never reached the question:\n{s}");
 }
 
+/// The ask of the tall-option rows: a short first option and a second of 60 words.
+fn tall_second() -> Ask {
+    Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one of the two?",
+            vec![choice("First", "the short one"), choice("Second", &words(60))],
+        )],
+    }
+}
+
+/// #2669 review 2 finding 1: ↑ inside a tall option that is not the first scrolls it a line
+/// before the cursor moves to the option above.
+#[test]
+fn up_inside_a_tall_second_option_scrolls_before_the_cursor_moves() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let mut p = Popup::open(tall_second());
+    assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+    assert_eq!(p.cur[0], 1);
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Second"), "a tall option below comes in at its start:\n{s}");
+    for _ in 0..20 {
+        if draw(60, 12, &th, &p).contains("word60") {
+            break;
+        }
+        p.key(&th, KeyCode::Down, area);
+        assert_eq!(p.cur[0], 1, "↓ left the option before its last line showed");
+    }
+    let t = p.top[0];
+    assert!(
+        t > 0 && draw(60, 12, &th, &p).contains("word60"),
+        "↓ never reached the option's end"
+    );
+    p.key(&th, KeyCode::Up, area);
+    assert_eq!((p.cur[0], p.top[0]), (1, t - 1), "↑ inside the option scrolls a line");
+}
+
+/// #2669 review 2 finding 1: ↓ and ↑ on the check step scroll it a line. At 40x10 the step
+/// line takes three rows, so five questions leave three rows for five; a taller area shows all.
+#[test]
+fn the_check_step_scrolls_a_line() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 40, 10);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: (1..=5)
+            .map(|k| one(&format!("Header {k:05}"), "Which one?", vec![choice("Yes", ""), choice("No", "")]))
+            .collect(),
+    };
+    let row = |k: usize| format!("{k} Header {k:05}:");
+    let mut p = Popup::open(a);
+    assert_eq!(p.key(&th, KeyCode::Char('c'), area), Step::Stay);
+    let s = draw(40, 10, &th, &p);
+    assert!(s.contains(&row(1)) && !s.contains(&row(5)), "the check fits after all:\n{s}");
+    for _ in 0..5 {
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+    }
+    let s = draw(40, 10, &th, &p);
+    assert!(
+        s.contains(&row(5)) && !s.contains(&row(1)),
+        "↓ never showed the last question:\n{s}"
+    );
+    let s = draw(40, 24, &th, &p);
+    assert!((1..=5).all(|k| s.contains(&row(k))), "a taller area shows every question:\n{s}");
+    // the third ↑ is at the first line already
+    for _ in 0..3 {
+        p.key(&th, KeyCode::Up, area);
+    }
+    let s = draw(40, 10, &th, &p);
+    assert!(s.contains(&row(1)), "↑ never brought the first question back:\n{s}");
+}
+
+/// #2669 review 2 finding 2: the draw keeps the cursor's option on screen after a resize, below
+/// the view or above it, and ↑ goes on from what was drawn.
+#[test]
+fn the_cursors_option_stays_on_screen_after_a_resize() {
+    let th = Theme::fixed();
+    let names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one?",
+            names.iter().map(|n| choice(n, &format!("the {} one", n.to_lowercase()))).collect(),
+        )],
+    };
+    let mut p = Popup::open(a);
+    keys(&mut p, &[KeyCode::Down; 4]);
+    assert_eq!((p.cur[0], p.top[0]), (4, 0), "all five fit at 80x24");
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Echo"), "the cursor's option is off screen after the resize:\n{s}");
+    let small = Rect::new(0, 0, 60, 12);
+    p.key(&th, KeyCode::Down, small);
+    assert_eq!((p.cur[0], p.top[0]), (4, 5), "↓ on the last option keeps the drawn top");
+    p.key(&th, KeyCode::Up, small);
+    assert_eq!((p.cur[0], p.top[0]), (3, 5), "↑ goes on from the drawn top");
+    // a top kept from a layout where the option above it was in view
+    p.cur[0] = 0;
+    p.top[0] = usize::MAX;
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Alpha"), "the cursor's option above the view is not brought in:\n{s}");
+}
+
+/// #2669 review 2 finding 2: a tall option read mid-way keeps its line across a redraw, and the
+/// next ↓ goes on from there.
+#[test]
+fn a_tall_option_read_mid_way_keeps_its_place() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one of the two?",
+            vec![choice("First", &words(60)), choice("Second", "the other one")],
+        )],
+    };
+    let mut p = Popup::open(a);
+    for _ in 0..3 {
+        p.key(&th, KeyCode::Down, area);
+    }
+    assert_eq!((p.cur[0], p.top[0]), (0, 3));
+    for _ in 0..2 {
+        let s = draw(60, 12, &th, &p);
+        assert!(!s.contains("First") && s.contains("word"), "the draw moved the option:\n{s}");
+    }
+    p.key(&th, KeyCode::Down, area);
+    assert_eq!((p.cur[0], p.top[0]), (0, 4));
+}
+
+/// #2669 review 2 finding 3: a description's line breaks stay, so its lines are not joined.
+#[test]
+fn a_description_keeps_its_line_breaks() {
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one?",
+            vec![choice("One", "first line\nsecond line"), choice("Two", "")],
+        )],
+    };
+    let s = draw(80, 24, &Theme::fixed(), &Popup::open(a));
+    assert!(!s.contains("linesecond"), "the lines are joined:\n{s}");
+    let at = |t: &str| s.lines().position(|l| l.contains(t));
+    let (first, second) = (at("first line"), at("second line"));
+    assert!(first.is_some() && second.is_some() && first != second, "{s}");
+}
+
 /// #2669 finding 2: `?` opens the help, ↓ scrolls it on an area too short for its rows, and
 /// any other key closes it.
 #[test]
@@ -331,9 +481,29 @@ fn the_help_opens_scrolls_and_closes() {
     assert_eq!(p.key(&th, KeyCode::Char('?'), AREA), Step::Stay);
     assert_eq!(p.help, Some(0));
     let s = draw(80, 24, &th, &p);
-    assert!(s.contains("move, and scroll a long option"), "no help row:\n{s}");
+    // every row whole, its words starting in one column
+    let rows = [
+        "move, and scroll a long option",
+        "pick: a multi-select toggles, others replace the pick",
+        "change question",
+        "check: every question and its picks",
+        "on the check, back to that question",
+        "jump to the pane",
+        "close",
+        "this help",
+    ];
+    let cols: Vec<Option<usize>> = rows
+        .iter()
+        .map(|v| s.lines().find_map(|l| l.find(&format!("  {v}")).map(|i| l[..i].chars().count())))
+        .collect();
+    assert!(cols.iter().all(|c| c.is_some() && *c == cols[0]), "{cols:?}:\n{s}");
     assert_eq!(p.key(&th, KeyCode::Down, Rect::new(0, 0, 80, 9)), Step::Stay);
     assert_eq!(p.help, Some(1), "↓ scrolls a help taller than the area");
+    let s = draw(80, 24, &th, &p);
+    assert!(
+        s.contains("move, and scroll a long option"),
+        "a help that fits shows its first row:\n{s}"
+    );
     assert_eq!(p.key(&th, KeyCode::Char('x'), AREA), Step::Stay);
     assert_eq!(p.help, None, "another key closes the help");
 }
