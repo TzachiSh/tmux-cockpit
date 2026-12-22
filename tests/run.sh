@@ -45039,6 +45039,8 @@ is "a popup whose command exits 3 returns 3, and one that exits 0 returns 0" "3 
 . "$DIR/scripts/lib/fmt.sh"
 "$TMUX_REAL" -L "$MPX" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 mpx_n() { "$TMUX_REAL" -L "$MPX" list-panes -a "$@" -F '#{pane_id}' | grep -c .; }
+# The board's one pane listing (#2718), the one the scripts read through cockpit-tui panes.
+mpx_listed() { TMUX="$SOCKDIR/$MPX,0,0" "$COCKPIT_TUI_BIN" panes id | grep -c .; }
 mpx_open() {                  # mpx_open <command>: a popup on the client, nothing waits on it
     "$TMUX_REAL" -L "$MPX" run-shell -b \
         "$(printf %q "$TMUX_REAL") -L $MPX display-popup -c $MPXC -E $(printf %q "$1")" \
@@ -45057,18 +45059,18 @@ else
     is "the popup is a modal pane started with the mark" '1|"COCKPIT_POPUP=1 ' \
        "$("$TMUX_REAL" -L "$MPX" display -p -t "$MPXP" \
            '#{pane_modal_flag}|#{=17:pane_start_command}')"
-    is "list-panes counts it, the scans' filter does not" "$((MPXB + 1)) $MPXB" \
-       "$(mpx_n) $(mpx_n -f "${COCKPIT_NOT_POPUP-}")"
+    is "list-panes counts it, the board's pane listing does not" "$((MPXB + 1)) $MPXB" \
+       "$(mpx_n) $(mpx_listed)"
     TMUX="$SOCKDIR/$MPX,0,0" "$DIR/scripts/agent-state" request needs-input "$MPXP" >/dev/null 2>&1
     is "a claude in it waiting is no ▲ in the fleet" "" \
        "$("$TMUX_REAL" -L "$MPX" show-option -gqv @cockpit_fleet)"
     mpx_close; until_out "$MPXB" mpx_n
     mpx_open "exec sleep 300"; until_out "$((MPXB + 1))" mpx_n
-    is "a popup without the mark is still listed through the filter" "$((MPXB + 1))" \
-       "$(mpx_n -f "${COCKPIT_NOT_POPUP-}")"
+    is "a popup without the mark is still in the board's pane listing" "$((MPXB + 1))" \
+       "$(mpx_listed)"
     mpx_close; until_out "$MPXB" mpx_n
 fi
-unset -f mpx_n mpx_open mpx_close
+unset -f mpx_n mpx_listed mpx_open mpx_close
 "$TMUX_REAL" -L "$MPXO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MPX" kill-server >/dev/null 2>&1
 unset -f mpx_rc
@@ -45137,17 +45139,16 @@ esac
 unset -f mpo_run
 
 echo "== the popup filter: only a modal pane whose command starts with the mark (#1248) =="
-# lib/fmt.sh's COCKPIT_NOT_POPUP read on four panes of a private server: 0 skips, 1 keeps. The
-# pattern starts with the " args_escape puts before a string with a space, and holds a space
-# itself; a row per way it could match too much or too little.
+# The board's NOT_POPUP on four panes of a private server, read through cockpit-tui panes, the
+# listing the scripts take (#2718): 0 skips, 1 keeps. The pattern starts with the " args_escape
+# puts before a string with a space, and holds a space itself; a row per way it could match too
+# much or too little.
 if need_tmux "popup filter pattern"; then :; else
-# shellcheck source=../scripts/lib/fmt.sh
-. "$DIR/scripts/lib/fmt.sh"
 MPF="cockpit-mpf-$$"; SOCKS="$SOCKS $MPF"; MPFD=$(mktmpd)
 "$TMUX_REAL" -L "$MPF" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$MPFD" \
     'exec sleep 300' >/dev/null 2>&1
 mpf_is() {                    # mpf_is <row> <want> <pane>
-    is "$1" "$2" "$("$TMUX_REAL" -L "$MPF" display -p -t "$3" "${COCKPIT_NOT_POPUP-}")"
+    is "$1" "$2" "$(TMUX="$SOCKDIR/$MPF,0,0" "$COCKPIT_TUI_BIN" panes id | grep -cxF -- "$3")"
 }
 mpf_is "a modal pane started with the mark is skipped" 0 \
     "$(mp_modal "$MPF" "$MPFD" "$MPFD" "COCKPIT_POPUP=1 exec sleep 300")"

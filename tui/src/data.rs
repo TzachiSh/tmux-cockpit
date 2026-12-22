@@ -2115,7 +2115,8 @@ const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIE
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
-/// tmux 3.8 prints 0 or 1, never empty. A copy of scripts/lib/fmt.sh's `COCKPIT_NOT_POPUP`.
+/// tmux 3.8 prints 0 or 1, never empty. The scripts take the panes through `cockpit-tui panes`
+/// (#2718), so the test has no shell copy.
 pub const NOT_POPUP: &str = "#{?pane_modal_flag,#{?#{m:\"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}";
 
 /// `-` back to empty. A sentinelled option whose real value is a bare `-` would

@@ -64,10 +64,11 @@ tui_check() {
 # tui_check and keeps its code in TUI_RC and the version in TUI_VER. A later call forks nothing.
 # It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
 # Neither is exported, and the lib drops an inherited one as it loads, so a child script runs
-# its own check. tm, the board, the panel, tmux-branch, tmux-open-path and tmux-review ask it
-# before a verb, and the two libs that hold workdir_ask and label_ask as they load, so both and
-# every subshell after them read the kept answer and fork nothing. Those libs are not named by
-# file here: tests/changed.sh reads a lib's name in another lib as a dependency (#748).
+# its own check. tm, the board, the panel, tmux-branch, tmux-jump, tmux-open-path and
+# tmux-review ask it before a verb, and the two libs that hold workdir_ask and label_ask as they
+# load, so both and every subshell after them read the kept answer and fork nothing. Those libs
+# are not named by file here: tests/changed.sh reads a lib's name in another lib as a dependency
+# (#748).
 # agent-state's account arms and its dir ask it before their verb, and hook_run
 # and stale_fix after a refusal, so a run asks the board's --version once (#2155).
 tui_state() {
@@ -277,7 +278,7 @@ tui_stale() {
 # with ERR on its stderr, in REPLY, for hook_fault. stale_fix's line for an answer tui_stale reads
 # as a board older than the plugin, and for a board tui_state refuses. Otherwise "cockpit-tui VERB
 # exited RC", with ERR's first line after it when there is one (err_line). agent-state's state
-# verbs say it (#2112).
+# verbs say it (#2112), and tmux-jump for panes (#2718).
 tui_failed() {
     if ! tui_stale "$1" /dev/stdin <<< "$3" && tui_state; then
         err_line "$3"
