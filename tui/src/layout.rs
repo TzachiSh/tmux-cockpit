@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Runs, TmuxError, Wrapper, pane_answer};
+use crate::data::{LISTING_CUT, LayoutPane, Parsed, READ_END, READ_TRIES, Reread, Runs, TmuxError, Unlisted, Wrapper, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -83,9 +83,9 @@ trait World {
     fn var(&self, name: &str) -> Option<String>;
     /// A tmux read ([`crate::data::tmux_said`]): its output, or how it failed, by its kind (#2374).
     fn tmux(&self, args: &[&str]) -> Result<String, TmuxError>;
-    /// Every pane off one list-panes, and how many rows it left out; `Err` names the read
-    /// that failed.
-    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String>;
+    /// Every pane off one list-panes, and how many rows it left out; `Err` says tmux cut the
+    /// listing at each read, or names the read that failed.
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted>;
     fn now(&self) -> SystemTime;
     /// The pane that runs Claude Code session `id` now ([`crate::resume::running`]).
     fn running(&self, id: &str) -> Result<Option<String>, String>;
@@ -103,10 +103,11 @@ trait World {
     fn managed(&self) -> PathBuf;
     /// Pane `pane`'s `@cockpit_session`, which Claude Code's SessionStart hook sets
     /// (`cockpit-tui hook session`); `None` when the pane is not there ([`pane_answer`]),
-    /// `Err` tmux's words when it answered nothing.
+    /// `Err` tmux's words when it answered nothing, or the cut when tmux cut each read ([`pane_read`]).
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String>;
     /// Pane `pane`'s command as tmux names it, `#{pane_current_command}` (#1796); `None` when
-    /// the pane is not there ([`pane_answer`]), `Err` tmux's words when it answered nothing.
+    /// the pane is not there ([`pane_answer`]), `Err` tmux's words when it answered nothing, or
+    /// the cut when tmux cut each read ([`pane_read`]).
     fn pane_command(&self, pane: &str) -> Result<Option<String>, String>;
     fn sleep(&self, d: Duration);
     /// One line on stderr, a restore's progress or a save's record that was not kept: stdout is
@@ -125,8 +126,8 @@ impl World for Os {
         crate::data::tmux_said(args)
     }
 
-    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
-        crate::data::layout_panes().map_err(String::from)
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
+        crate::data::layout_panes()
     }
 
     fn now(&self) -> SystemTime {
@@ -134,7 +135,7 @@ impl World for Os {
     }
 
     fn running(&self, id: &str) -> Result<Option<String>, String> {
-        crate::resume::running(id).map_err(String::from)
+        crate::resume::running(id)
     }
 
     fn server_up(&self) -> Result<bool, String> {
@@ -158,13 +159,11 @@ impl World for Os {
     }
 
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String> {
-        let said = crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_id}\u{1f}#{@cockpit_session}"])?;
-        Ok(pane_answer(pane, &said))
+        pane_read(pane, "#{@cockpit_session}")
     }
 
     fn pane_command(&self, pane: &str) -> Result<Option<String>, String> {
-        let said = crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_id}\u{1f}#{pane_current_command}"])?;
-        Ok(pane_answer(pane, &said))
+        pane_read(pane, "#{pane_current_command}")
     }
 
     fn sleep(&self, d: Duration) {
@@ -175,6 +174,29 @@ impl World for Os {
         crate::out::err_line(format_args!("{line}"));
     }
 }
+
+/// Pane `pane`'s `field`, one `display-message` of the pane's own id, the field and
+/// [`READ_END`] (#2701): `None` when the pane is not there ([`pane_answer`]). An answer with no
+/// end was cut by tmux's format time limit, which a live pane's read on a busy machine trips, so it
+/// is read again ([`crate::data::reread`]); a third cut is the error `tmux cut the read of pane
+/// <pane> three times`, and a failed call is tmux's words.
+fn pane_read(pane: &str, field: &str) -> Result<Option<String>, String> {
+    let format = format!("#{{pane_id}}\u{1f}{field}{READ_END}");
+    // tmux 3.8, display-message on a pane that is gone: exit 0, empty fields, end mark present. So a gone
+    // pane's answer is whole with an empty id, and reads as gone at once, never as a cut.
+    let parse = |out: &str| -> Result<Option<String>, Parsed> {
+        let body = crate::data::read_whole(out).ok_or_else(|| Parsed::Cut(format!("tmux cut the read of pane {pane} three times")))?;
+        Ok(pane_answer(pane, &body))
+    };
+    crate::data::reread(&["display-message", "-p", "-t", pane, format.as_str()], parse)
+        .map(|(read, _)| read)
+        .map_err(|e| match e {
+            Reread::Tmux(e) => e.into(),
+            Reread::Cut(why) | Reread::Bad(why) => why,
+        })
+}
+
+const _: () = assert!(READ_TRIES == 3, "pane_read's cut says three");
 
 /// What [`World::server_up`] says when no tmux server runs.
 const NO_SERVER: &str = "no tmux server running";
@@ -209,7 +231,7 @@ impl World for Serverless<'_> {
     fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
         self.0.tmux(args)
     }
-    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
         Ok((Vec::new(), 0))
     }
     fn now(&self) -> SystemTime {
@@ -406,6 +428,18 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail>
     Ok(code)
 }
 
+/// The seconds in a minute, the unit of @cockpit_layout_interval ([`every`]).
+const MINUTE: u64 = 60;
+
+/// The outcome a save records when tmux cut its pane listing at each read ([`Unlisted::Cut`]).
+pub(crate) const CUT: &str = "cut: ";
+
+/// The seconds after a [`CUT`] record that the poller's timer tries the save again, whatever the
+/// interval: the cut came from a stall, not from the layout (#2718).
+pub(crate) const CUT_RETRY: u64 = MINUTE;
+
+const _: () = assert!(CUT_RETRY <= MINUTE, "a cut save's retry is never later than the shortest interval");
+
 /// @cockpit_layout_interval's rule (#1691 task 6): the seconds between the poller's timed saves for
 /// the value `v`, or None for off. Minutes, 15 when unset, from 1 to 999999, leading zeros
 /// allowed. Any other value is Err with the words that say so: the poller then runs no timed save,
@@ -413,11 +447,11 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail>
 pub(crate) fn every(v: &str) -> Result<Option<u64>, String> {
     match v {
         "off" => return Ok(None),
-        "" => return Ok(Some(900)),
+        "" => return Ok(Some(15 * MINUTE)),
         _ => {}
     }
     match v.trim_start_matches('0').parse::<u64>() {
-        Ok(m) if v.bytes().all(|b| b.is_ascii_digit()) && (1..=999_999).contains(&m) => Ok(Some(m * 60)),
+        Ok(m) if v.bytes().all(|b| b.is_ascii_digit()) && (1..=999_999).contains(&m) => Ok(Some(m * MINUTE)),
         _ => Err(format!("@cockpit_layout_interval is '{v}': minutes from 1 to 999999, or off")),
     }
 }
@@ -953,6 +987,24 @@ fn now_ms(w: &dyn World) -> Result<u64, String> {
     Ok(since.as_millis() as u64)
 }
 
+/// Why [`save`] wrote no save: tmux cut its pane listing at each read, which [`record`] keeps as
+/// [`CUT`], or any other refusal, kept as `failed:`.
+enum Refused {
+    Cut,
+    Failed(String),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Refused {
+        Refused::Failed(why)
+    }
+}
+
+/// What a save says when tmux cut its pane listing at each read.
+fn no_save() -> String {
+    format!("{LISTING_CUT}; no save written")
+}
+
 /// Why [`lock`] did not take the folder.
 #[derive(Debug)]
 enum Unlocked {
@@ -985,14 +1037,21 @@ fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
 /// in [`LAST`], whatever came of it, with the time [`World::now`] gives. The record goes out while
 /// the save still holds the folder, so of two saves at once the later record is the later save's.
 /// The save's line, or why it was refused. When tmux does not take the record, those stay as they
-/// are, and a save by hand says so in one line on stderr.
+/// are, and a save by hand says so in one line on stderr. An automatic save that tmux's cut pane
+/// listing refused, which prints nothing, says so in one line in the log (#2718).
 fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     let mut held = None;
     let said = save(w, trigger, &mut held);
     let outcome = match &said {
         Ok((outcome, _)) => outcome.clone(),
-        Err(why) => format!("failed: {why}"),
+        Err(Refused::Cut) => format!("{CUT}{}", no_save()),
+        Err(Refused::Failed(why)) => format!("failed: {why}"),
     };
+    if trigger != Trigger::Manual
+        && let Err(Refused::Cut) = said
+    {
+        crate::data::log(&format!("layout save --auto {}: {}", trigger.word(), no_save()));
+    }
     let kept = record(w, trigger, &outcome);
     drop(held);
     if let Err(why) = kept
@@ -1003,7 +1062,10 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
             restore::escaped(&why)
         ));
     }
-    said.map(|(_, line)| line)
+    said.map(|(_, line)| line).map_err(|r| match r {
+        Refused::Cut => no_save(),
+        Refused::Failed(why) => why,
+    })
 }
 
 /// A save's record in [`LAST`]: the time [`World::now`] gives in seconds, `trigger` and
@@ -1040,7 +1102,7 @@ fn saves_dir(w: &dyn World) -> Result<PathBuf, String> {
 /// restore is decided, as a save of a server still empty must not become the newest one, and
 /// when another layout command held the folder past the wait, as a restore does from its plan to
 /// its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
-fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
+fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), Refused> {
     let dir = saves_dir(w)?;
     *held = match lock(&dir, libc::LOCK_EX) {
         Ok(h) => Some(h),
@@ -1048,21 +1110,25 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
             let skipped = format!("skipped: {why}");
             return Ok((skipped.clone(), skipped));
         }
-        Err(u) => return Err(u.into()),
+        Err(u) => return Err(String::from(u).into()),
     };
     let (start, decided, keep) = server(w)?;
     if trigger != Trigger::Manual && !decided {
         let skipped = String::from("skipped: the restore is not decided yet");
         return Ok((skipped.clone(), skipped));
     }
-    let (panes, left_out) = w.panes()?;
+    let (panes, left_out) = match w.panes() {
+        Ok(p) => p,
+        Err(Unlisted::Cut) => return Err(Refused::Cut),
+        Err(Unlisted::Failed(why)) => return Err(why.into()),
+    };
     // never left out quietly: each outcome names them
     let left = match left_out {
         0 => String::new(),
         n => format!("; {}", left_out_rows(n)),
     };
     if panes.is_empty() {
-        return Err(format!("tmux has no pane to save{left}"));
+        return Err(format!("tmux has no pane to save{left}").into());
     }
     let sessions = sessions(&panes);
     let mut note = String::new();
@@ -1088,8 +1154,8 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     let tmp = dir.join(format!(".{name}.{}.new", std::process::id()));
     match create_file(&dir, &tmp, &dir.join(&name), format!("{doc}\n").as_bytes()) {
         Ok(true) => {}
-        Ok(false) => return Err(format!("a save named {name} is there already")),
-        Err((p, e)) => return Err(format!("cannot write {}: {e}", shown(&p))),
+        Ok(false) => return Err(format!("a save named {name} is there already").into()),
+        Err((p, e)) => return Err(format!("cannot write {}: {e}", shown(&p)).into()),
     }
     let (pruned, unsure) = prune(&dir, keep, start).map_err(|why| format!("saved {name}, but {why}"))?;
     let pruned = if pruned > 0 {
@@ -1306,6 +1372,8 @@ mod tests {
         now: RefCell<SystemTime>,
         /// the sessions [`World::running`] finds, and the pane each runs in
         pub(super) running: RefCell<Vec<(String, String)>>,
+        /// what [`World::running`] says in place of an answer, when set
+        pub(super) running_err: RefCell<Option<String>>,
         pub(super) up: RefCell<Result<bool, String>>,
         /// every write, in order
         pub(super) writes: RefCell<Vec<Vec<String>>>,
@@ -1358,6 +1426,7 @@ mod tests {
                 server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
                 running: RefCell::new(Vec::new()),
+                running_err: RefCell::new(None),
                 up: RefCell::new(Ok(true)),
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
@@ -1431,15 +1500,22 @@ mod tests {
                 .clone()
                 .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()))
         }
-        fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
+        fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
             self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let panes = self.panes.borrow().clone().ok_or("tmux is not reachable")?;
+            let panes = self
+                .panes
+                .borrow()
+                .clone()
+                .ok_or_else(|| Unlisted::Failed("tmux is not reachable".into()))?;
             Ok((panes, self.left_out.get()))
         }
         fn now(&self) -> SystemTime {
             *self.now.borrow()
         }
         fn running(&self, id: &str) -> Result<Option<String>, String> {
+            if let Some(why) = self.running_err.borrow().clone() {
+                return Err(why);
+            }
             Ok(self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone()))
         }
         fn server_up(&self) -> Result<bool, String> {
@@ -3421,5 +3497,93 @@ mod tests {
         assert_eq!(age(3599), "59m");
         assert_eq!(age(86399), "23h");
         assert_eq!(age(90000), "1d");
+    }
+
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../tests/fake/exec.rs");
+    }
+
+    /// #2701: the child half of the start-read rows. With `LAYOUT_READ_CHILD` set to `session` or
+    /// `command`, [`Os`]'s read of pane %1, written to `LAYOUT_READ_OUT`; unset, it returns.
+    /// COCKPIT_TMUX is process-wide, so each row reads in a process of its own.
+    #[test]
+    fn read_child() {
+        let Ok(which) = std::env::var("LAYOUT_READ_CHILD") else { return };
+        let read = if which == "session" {
+            Os.pane_session("%1")
+        } else {
+            Os.pane_command("%1")
+        };
+        std::fs::write(std::env::var("LAYOUT_READ_OUT").unwrap(), format!("{read:?}")).unwrap();
+    }
+
+    /// #2701: [`read_child`]'s read (`which`) of pane %1, its tmux a stand-in that answers its
+    /// n-th call with the n-th of `answers`, the last for any later one: what it read, how many
+    /// calls it made, and whether each call's words ended in [`READ_END`].
+    fn read_on(name: &str, which: &str, answers: &[&str]) -> (String, usize, bool) {
+        let d = std::env::temp_dir().join(format!("cockpit-layout-read-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for (i, a) in answers.iter().enumerate() {
+            std::fs::write(d.join(format!("a{}", i + 1)), a).unwrap();
+        }
+        // not named tmux: the test guard refuses a program named tmux with no -L or -S
+        let stub = d.join("stand-in");
+        let body = format!(
+            "#!/bin/sh\ncd '{}' || exit 9\nprintf '%s\\n' \"$*\" >> calls\nn=$(($(wc -l < calls)))\n[ -e a$n ] || n={}\ncat a$n\n",
+            d.display(),
+            answers.len()
+        );
+        exec::write_exec(&stub, &body);
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "layout::tests::read_child", "--test-threads=1"])
+            .env("LAYOUT_READ_CHILD", which)
+            .env("LAYOUT_READ_OUT", d.join("read"))
+            .env("COCKPIT_TMUX", &stub)
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        let read = std::fs::read_to_string(d.join("read")).unwrap();
+        let calls = std::fs::read_to_string(d.join("calls")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&d);
+        (read, calls.lines().count(), calls.lines().all(|c| c.ends_with(READ_END)))
+    }
+
+    /// The session a restored Claude's pane is marked with, in [`read_on`]'s rows.
+    const MARK: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+
+    /// #2701: a pane's session read that tmux's format time limit cut, here to an empty line, is
+    /// read again, and the whole second answer is the session: a live pane, not a gone one.
+    #[test]
+    fn a_cut_session_read_is_read_again() {
+        let whole = format!("%1\u{1f}{MARK}\u{1f}4242\n");
+        let (read, calls, ended) = read_on("session", "session", &["\n", &whole]);
+        assert_eq!((read, calls, ended), (format!("Ok(Some({MARK:?}))"), 2, true));
+    }
+
+    /// #2701: the same for an ssh pane's command, cut after the pane's id.
+    #[test]
+    fn a_cut_command_read_is_read_again() {
+        let (read, calls, ended) = read_on("command", "command", &["%1\u{1f}\n", "%1\u{1f}ssh\u{1f}4242\n"]);
+        assert_eq!((read.as_str(), calls, ended), ("Ok(Some(\"ssh\"))", 2, true));
+    }
+
+    /// #2701: a read tmux cut each of three times is an error that says so, not a gone pane.
+    #[test]
+    fn a_read_cut_three_times_is_an_error() {
+        let (read, calls, _) = read_on("thrice", "session", &["%1\u{1f}\u{1f}\n"]);
+        let cut = "Err(\"tmux cut the read of pane %1 three times\")";
+        assert_eq!((read.as_str(), calls), (cut, 3));
+    }
+
+    /// #2701: a gone pane, which tmux 3.8 answers with exit 0, its fields empty and the end there,
+    /// reads as gone after one call: no cut, so no read again.
+    #[test]
+    fn a_gone_panes_whole_answer_is_gone_at_once() {
+        let (read, calls, _) = read_on("gone", "session", &["\u{1f}\u{1f}4242\n"]);
+        assert_eq!((read.as_str(), calls), ("Ok(None)", 1));
     }
 }

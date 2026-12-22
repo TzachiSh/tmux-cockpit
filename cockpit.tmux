@@ -341,8 +341,9 @@ PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 # Browse folder is the menu's o row. That row and the path tap both send o to
 # the cockpit table, and this binding opens the pane's folder in the cockpit-tui
 # file browser (#363). run-shell expands #{pane_id}; the script's path goes
-# through fesc as pick_on's does.
-tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder #{pane_id}"
+# through fesc as pick_on's does. The client goes first, so the popup and its notes open on the
+# one that pressed, not the most recently active (#2630).
+tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' #{pane_id}"
 # What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
 # on the pressing client at a fixed 78% by 40% (#2627).
 tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
@@ -645,32 +646,96 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     esac
 fi
 
+# lh_hooks_said: the hooks hint for the settings.json claude_hooks_read has just read, from its
+# ch_ globals, in REPLY: what is not wired, or else a line a release retired that is still
+# installed (#2112). Returns 1, REPLY empty, when it is wired with no retired line. lh_unread is
+# set when the file could not be read, so lh_accounts words an account's short hint from the same
+# rule (#2062).
+lh_hooks_said() {
+    local fix="Run $DIR/install.sh --hooks"
+    local old="tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $fix"
+    REPLY='' lh_unread=''
+    case $ch_rc:${ch_n:-0} in
+        0:0) if [ -n "$ch_old" ]; then REPLY=$old
+             else REPLY="tmux-cockpit: $ch_set has no cockpit hooks. $fix"; fi ;;
+        0:*) if [ -n "$ch_lack" ]; then
+                 REPLY="tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $fix"
+             elif [ -n "$ch_old" ]; then REPLY=$old
+             fi ;;
+        *) lh_unread=1
+           REPLY="tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $DIR/install.sh --check says why" ;;
+    esac
+    [ -n "$REPLY" ]
+}
+# lh_accounts: the account folders' hooks hint (#2062), once the config dir's own gives none. Each
+# folder the board lists (cockpit-tui accounts dirs, through claude_accounts) other than that dir
+# is read as it is, in the list's order, each read of its settings.json bounded by TUI_BOUND as
+# the list is (ch_bound). The first that lacks a hook, holds a retired one or cannot be read is
+# named by its account, with how many more do after it, and the one command that names each
+# folder and its fix, install.sh --check: the hint fits a line of about 100 columns, the plugin's
+# folder written from ~ when it is in HOME. A folder whose read gets no answer within the bound
+# ends the walk with the hint that says so. A list with no answer within TUI_BOUND is the hint in
+# accounts_unread's words, as install.sh --check's hooks/accounts row says it. A board too old for
+# accounts dirs never gets here: hook_abi_ok holds any board off the hook ABI with its own hint,
+# and every board on it has accounts dirs, so that case is --check's alone. Any other list the
+# board cannot give is the hint, in the board's words. A list with an account and no jq is the jq
+# hint, as the list itself needs no jq. claude_cfg is this function's own, so the dir the server
+# has is left as it was.
+lh_accounts() {
+    local claude_cfg=$claude_cfg ch_bound=$TUI_BOUND k first='' n=0 more='' cmd="$DIR/install.sh --check"
+    # shellcheck disable=SC2088  # a ~ for the user to read, as the shell expands it when pasted
+    case ${HOME:+$DIR} in "$HOME"/*) cmd="~${DIR#"$HOME"}/install.sh --check" ;; esac
+    if ! claude_accounts "$COCKPIT_TUI_BIN"; then
+        if accounts_unread; then
+            lhint "tmux-cockpit: account folders not read: $REPLY"
+        else
+            lhint "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
+        fi
+        return
+    fi
+    [ "${#ca_dirs[@]}" -gt 0 ] || return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        lhint "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq"
+        return
+    fi
+    for k in "${!ca_dirs[@]}"; do
+        claude_cfg=${ca_dirs[$k]}
+        claude_hooks_read "$DIR"
+        if [ "$ch_rc" = 124 ]; then
+            lhint "tmux-cockpit: no answer from account ${ca_names[$k]}'s folder in $TUI_BOUND s: once its drive answers, install.sh --check reads it"
+            return
+        fi
+        lh_hooks_said || continue
+        if [ -n "$first" ]; then n=$((n + 1))
+        elif [ -n "$lh_unread" ]; then first="account ${ca_names[$k]}'s hooks can't be read"
+        else first="account ${ca_names[$k]} needs cockpit's hooks"
+        fi
+    done
+    [ -n "$first" ] || return 0
+    [ "$n" = 0 ] || more=" (and $n more)"
+    lhint "tmux-cockpit: $first$more: $cmd"
+}
+
 # Claude Code's hooks, the last hint (#1740), only while no other holds the slot and only where
 # Claude Code is in use: claude_here, with CLAUDE_CONFIG_DIR as this server has it, else
 # ~/.claude. claude_hooks_read reads its settings.json against examples/claude-hooks.json as
-# install.sh --check's hooks row does, and the hint names what is not wired, or else a line a
-# release retired that is still installed (#2112). Account folders
-# (~/.claude-<name>) are not read. A claudedir.sh that did not load says so in the same place.
+# install.sh --check's hooks row does, and lh_hooks_said words the hint. When that dir gives none,
+# lh_accounts reads the account folders (#2062). With no such dir, the account folders are read
+# all the same, as install.sh --check reads them, since a box can hold accounts alone: the dir
+# itself gives no hint, and with no jq lh_accounts gives its own jq hint. A board that is
+# missing, old or off the hook ABI never gets here: its own hint above holds the slot. A
+# claudedir.sh that did not load says so in the same place.
 if [ -n "$load_hint" ]; then :
 elif ! declare -F claude_hooks_read >/dev/null; then
     lhint "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git"
-elif ! claude_here; then :
+elif ! claude_here; then
+    lh_accounts
 elif ! command -v jq >/dev/null 2>&1; then
     lh_jq="tmux-cockpit: jq is missing, so cockpit cannot read Claude Code's hooks in $claude_cfg."
     lhint "$lh_jq Install jq, then run $DIR/install.sh --hooks"
 else
     claude_hooks_read "$DIR"
-    lh_fix="Run $DIR/install.sh --hooks" lh_chk="$DIR/install.sh --check says why"
-    lh_old="tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $lh_fix"
-    case $ch_rc:${ch_n:-0} in
-        0:0) if [ -n "$ch_old" ]; then lhint "$lh_old"
-             else lhint "tmux-cockpit: $ch_set has no cockpit hooks. $lh_fix"; fi ;;
-        0:*) if [ -n "$ch_lack" ]; then
-                 lhint "tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $lh_fix"
-             elif [ -n "$ch_old" ]; then lhint "$lh_old"
-             fi ;;
-        *) lhint "tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $lh_chk" ;;
-    esac
+    if lh_hooks_said; then lhint "$REPLY"; else lh_accounts; fi
 fi
 
 # Armed only when no client has a session: on a reload, the hook armed again would show the
@@ -761,7 +826,7 @@ tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
 # Bound from argv, not a sourced file: in a tmux "..." string shq()'s '\'' loses its \.
 pick_on() {
     tmux bind-key -n "$1" select-pane -t= '\;' set -pF -t= @cockpit_click_line '#{mouse_line}' \
-        '\;' run-shell -b "$(fesc "$Q_OPEN") #{pane_id}"
+        '\;' run-shell -b "$(fesc "$Q_OPEN") '#{client_name}' #{pane_id}"
 }
 pick_on C-DoubleClick1Pane
 # Ctrl+right-click: no terminal link handler claims it, unlike Ctrl+left on an OSC 8 link.
