@@ -20845,7 +20845,7 @@ pq_body='mkfifo "$PQ_H/pf"; exec 9<>"$PQ_H/pf"; trap -p HUP INT TERM > "$PQ_H/tr
 pq_body="${pq_body}: > \"\$PQ_H/started\"; read -r -t 20 -u 9 _"
 pq_mk() {                     # <checkout> <its one block's body>
     mkdir -p "$PQ/$1/tests"
-    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\n'
+    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\nfeed_left() { :; }\n'
       awk '/^ok\(\) /, /^is\(\) / { print } /^skip_\(\) / { print }' "$DIR/tests/run.sh"
       printf 'echo %s== pq1 ==%s\n%s\n' "$Q" "$Q" "$2"
     } > "$PQ/$1/tests/run.sh"
@@ -21087,7 +21087,7 @@ oc_in='[ -p "$OC_H/pf" ] || mkfifo "$OC_H/pf"; exec 9<>"$OC_H/pf"; : > "$OC_H/in
 oc_in="${oc_in}read -r -t 20 -u 9 _; "
 oc_body='mkfifo "$OC_H/pf"; exec 9<>"$OC_H/pf"; trap -p HUP INT TERM > "$OC_H/traps"; '
 oc_body="${oc_body}: > \"\$OC_H/started\"; read -r -t 20 -u 9 _"
-printf '%s\n' 'pass=0; fail=0; skipped=0' 'flop_left() { :; }' 'echo "== oc1 =="' : \
+printf '%s\n' 'pass=0; fail=0; skipped=0' 'flop_left() { :; }' 'feed_left() { :; }' 'echo "== oc1 =="' : \
     > "$OC/c/fx.sh"
 printf '%s\n' 'echo "== syntax =="' '# tests: scripts/tool' 'echo "== tool =="' \
     > "$OC/c/tests/run.sh"
@@ -44579,7 +44579,7 @@ PK=$(mktmpd); Q='"'; mkdir -p "$PK/t" "$PK/p/a=b c"
 pk_mk() {                     # <checkout>
     mkdir -p "$PK/$1/tests"
     cp "$DIR/tests/par.sh" "$PK/$1/tests/par.sh"
-    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\n'
+    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\nfeed_left() { :; }\n'
       awk '/^ok\(\) /, /^is\(\) / { print } /^skip_\(\) / { print }' "$DIR/tests/run.sh"
       awk -v q="$Q" 'NR == 1 || /^--$/ { n++; printf "\necho %s== pk%d ==%s\n", q, n, q }
                      !/^--$/'
