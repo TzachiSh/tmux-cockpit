@@ -15,15 +15,14 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$d/lib/fmt.sh" || exit 1   # dmsg, popup_client_size, popup_cells, popup_fits, popup_open
+. "$d/lib/fmt.sh" || exit 1   # say_to, popup_client_size, popup_cells, popup_fits, popup_open
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal
 
 pane=${2:-} client=${1:-}
 # run-shell -b sends the job's stderr nowhere (tmux 3.8 job.c, as in #2552), so a refusal is
-# said on the client's status line too, when there is a client to say it to. With none, a
-# display-message would go to the most recently active client (#296).
-say() { printf '%s\n' "$1" >&2; [ -z "$client" ] || dmsg -c "$client" "$1" 2>/dev/null; }
+# said on the client's status line, by lib/fmt.sh's say_to.
+say() { say_to "$client" "$1"; }
 # The pane and the client are required, checked as tmux-jump checks its own (#2591, #2590).
 is_pane "$pane" || { say "$(pane_refusal key-popup "$pane" "no popup opened")"; exit 1; }
 [ -n "$client" ] ||
@@ -35,14 +34,15 @@ is_pane "$pane" || { say "$(pane_refusal key-popup "$pane" "no popup opened")"; 
 cw=$3 ch=$4 w=$5 h=$6 from=$7 title=$8 script=$9
 shift 9
 # Each script's words are built here, the one place that builds them. cockpit-board takes the
-# client as -c, and tmux-branch as --client, since its -c is the pane's command: renaming
-# either flag would put a rename inside this change. cockpit-info and cockpit-panel take the
-# pane alone, and their popup still opens on the client with -c. cockpit-agents lists every pane
-# and takes neither.
+# client alone, as -c, and cockpit-panel the pane and the client, for their outcome line (#2619,
+# #2667). tmux-branch takes the client as --client, since its -c is the pane's command: renaming
+# that flag would put a rename inside this change. cockpit-info takes the pane alone, and its
+# popup still opens on the client with -c. cockpit-agents lists every pane and takes neither.
 case ${script##*/} in
-    cockpit-board) words=("$script" -p "$pane" -c "$client") ;;
+    cockpit-board) words=("$script" -c "$client") ;;
+    cockpit-panel) words=("$script" -p "$pane" -c "$client") ;;
     tmux-branch) words=("$script" -p "$pane" --client "$client") ;;
-    cockpit-info|cockpit-panel) words=("$script" -p "$pane") ;;
+    cockpit-info) words=("$script" -p "$pane") ;;
     cockpit-agents) words=("$script") ;;
     *) say "cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-panel or\
  cockpit-agents, not $script"
