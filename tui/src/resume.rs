@@ -5,8 +5,8 @@
 //! `scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so "a session
 //! runs" is one rule (#1719). [`in_folder`] is what a pane runs to start a program in a folder
 //! (#1796). [`account`] and [`run_as`] are the account a session resumes under, for the board's
-//! `o` and a layout restore alike (#1746). [`line`] is the whole line a layout restore's pane runs
-//! to resume its session (#2671).
+//! `o` and a layout restore alike (#1746). [`resume_line`] is the whole line a layout restore's
+//! pane runs to resume its session (#2671).
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
@@ -207,7 +207,7 @@ fn pane_words(
 /// #2671: the words that resume session `id` under the account whose recorded config dir is
 /// `config`, with `flags` passed again: [`run_as`], then [`command`]. `None` for an id that is no
 /// session id. `Err` as [`run_as`] refuses, then for `flags` that could not be kept, in that
-/// order. The one chain for the board's `o` ([`pane_words`]) and a layout restore ([`line`]).
+/// order. The one chain for the board's `o` ([`pane_words`]) and a layout restore ([`resume_line`]).
 fn words_under(
     id: &str,
     config: &str,
@@ -227,7 +227,7 @@ fn words_under(
 /// with no message. `None` for an id that is no session id. `Err` for an empty profile folder that
 /// cannot be made or holds anything, a claude program `env` cannot run, and for `flags` that
 /// could not be kept, never a line without them. A layout restore's ([`crate::layout`]).
-pub(crate) fn line(
+pub(crate) fn resume_line(
     id: &str,
     config: &str,
     flags: &Result<Vec<String>, String>,

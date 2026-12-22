@@ -976,10 +976,10 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
 }
 
 /// What a pane the restore makes runs: the resume of its conversation under its account
-/// ([`crate::resume::line`]), or its ssh argv, each word quoted. Either enters the folder the pane
-/// starts in itself ([`crate::resume::in_folder`], #1796), with no message: the report says why a
-/// pane failed. Nothing for a shell, or one standing in for a conversation that runs already.
-/// `Err` as [`crate::resume::line`] refuses, never a command without the flags.
+/// ([`crate::resume::resume_line`]), or its ssh argv, each word quoted. Either enters the folder
+/// the pane starts in itself ([`crate::resume::in_folder`], #1796), with no message: the report says
+/// why a pane failed. Nothing for a shell, or one standing in for a conversation that runs already.
+/// `Err` as [`crate::resume::resume_line`] refuses, never a command without the flags.
 fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, String> {
     let PaneFate::Restore { folder, .. } = &p.fate else {
         return Ok(None);
@@ -990,7 +990,7 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
             config: Some(config),
             flags,
             ..
-        } => crate::resume::line(
+        } => crate::resume::resume_line(
             id,
             config,
             flags,
