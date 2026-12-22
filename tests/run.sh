@@ -1458,21 +1458,21 @@ RL_GG
 rl_g=$("$DIR/tests/run-lint.sh" "$RL/gg.sh" 2>/dev/null)
 is "run-lint (#1861): a reader whose assignment is a quoted \$( ) over lines is still named" \
    "1|$RL/gg.sh:1: printf '%s' \"\$p\" \\" "$?|$rl_g"
-# A filter between the writer and the reader passes the writer on; head behind a filter is text
-# work on a value the suite holds. A group's close, with its redirections, writes a payload, and
-# so does one into the fake adapter under tests/adapters/.
+# Any pipe into a reader of ours is named, whatever writes it: a filter, a group with its
+# redirections, a function of the suite. A pipe into a program not ours (head) passes, and a
+# line that ends in && or || goes on to the next.
 cat > "$RL/sed.sh" <<'RL_SED'
 printf '%s' "$p" | sed 's/a/b/' | "$DIR/scripts/agent-state" session
 RL_SED
 rl_g=$("$DIR/tests/run-lint.sh" "$RL/sed.sh" 2>/dev/null)
-is "run-lint (#1861): a filter between the writer and the reader is named" \
+is "run-lint (#1861): a filter's pipe into a script is named" \
    "1|$RL/sed.sh:1: printf '%s' \"\$p\" | sed 's/a/b/' | \"\$DIR/scripts/agent-state\" session" \
    "$?|$rl_g"
 cat > "$RL/hd.sh" <<'RL_HD'
 x=$(printf '%s\n' "$v" | grep a | head -1)
 RL_HD
 rl_g=$("$DIR/tests/run-lint.sh" "$RL/hd.sh" 2>/dev/null)
-is "run-lint (#1861): head behind a filter passes" "0|" "$?|$rl_g"
+is "run-lint (#1861): a pipe into a program not ours passes" "0|" "$?|$rl_g"
 cat > "$RL/grp.sh" <<'RL_GRP'
 { printf a; head -c 9 /dev/zero | tr '\0' x
     printf b; } \
@@ -1482,12 +1482,25 @@ rl_g=$("$DIR/tests/run-lint.sh" "$RL/grp.sh" 2>/dev/null)
 is "run-lint (#1861): a group over lines piped into a script is named at the line it closes on" \
    "1|$RL/grp.sh:2:     printf b; } \\" "$?|$rl_g"
 cat > "$RL/ad.sh" <<'RL_AD'
-{ printf '%s\n' "$@"; } 2>/dev/null \
+{ printf '%s\n' "$@"; } 2> "$e" \
     | TMUX_PANE="$p" "$DIR/tests/adapters/fake/adapter.sh"
 RL_AD
 rl_g=$("$DIR/tests/run-lint.sh" "$RL/ad.sh" 2>/dev/null)
-is "run-lint (#1861): a group with its stderr sent away, into the fake adapter, is named" \
-   "1|$RL/ad.sh:1: { printf '%s\\n' \"\$@\"; } 2>/dev/null \\" "$?|$rl_g"
+is "run-lint (#1861): a group with its stderr sent to a file, into the fake adapter, is named" \
+   "1|$RL/ad.sh:1: { printf '%s\\n' \"\$@\"; } 2> \"\$e\" \\" "$?|$rl_g"
+cat > "$RL/fn.sh" <<'RL_FN'
+drip "$f" | "$DIR/scripts/agent-state" sub-reconcile
+RL_FN
+rl_g=$("$DIR/tests/run-lint.sh" "$RL/fn.sh" 2>/dev/null)
+is "run-lint (#1861): a function's pipe into a script is named" \
+   "1|$RL/fn.sh:1: drip \"\$f\" | \"\$DIR/scripts/agent-state\" sub-reconcile" "$?|$rl_g"
+cat > "$RL/and.sh" <<'RL_AND'
+x=$( { printf a; sleep 1; } | ( cd "$d" &&
+    timeout 2 "$DIR/scripts/worktree-create" ) )
+RL_AND
+rl_g=$("$DIR/tests/run-lint.sh" "$RL/and.sh" 2>/dev/null)
+is "run-lint (#1861): a line that ends in && goes on, and its pipe is named" \
+   "1|$RL/and.sh:1: x=\$( { printf a; sleep 1; } | ( cd \"\$d\" &&" "$?|$rl_g"
 is "run-lint (#1861): tests/run.sh pipes no payload" "" \
    "$("$DIR/tests/run-lint.sh" "$DIR/tests/run.sh" 2>&1)"
 # The reader carries quote, $( ) and here-doc state from line to line, so a slip anywhere in
@@ -2625,7 +2638,7 @@ bgst session "$BGU"
 # EPIPE there, so the row also proves the hook read the whole payload.
 { printf '%s' "${BGPL:0:40}"; sleep 3; printf '%s\n' "${BGPL:40}"; } 2> "${BGF%/*}/pause.err" \
     | TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
-    >/dev/null 2>&1
+    >/dev/null 2>&1   # pipe kept: a writer that pauses
 is "a writer that pauses 3 s mid-payload still holds" "running|1|" \
     "$(bgo @panestate)|$(bgo @cockpit_bg)|$(cat "${BGF%/*}/pause.err")"
 # A writer that never finishes, 8 KB every 0.2 s and no newline, is cut at the Stop read's 10 s,
@@ -2642,7 +2655,7 @@ bgfeed() {                    # <fifo>: 8 KB every 0.2 s, no newline, until a li
 bgst session "$BGU"
 { bgfeed "$BGF" 2>/dev/null \
     | TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
-    >/dev/null 2>&1; } &
+    >/dev/null 2>&1; } &   # pipe kept: a writer that drips until told
 bghold=$!
 POLLS=150 until_out done bgo @panestate
 is "a writer that never finishes is done within its bound" done "$(bgo @panestate)"
@@ -4374,7 +4387,7 @@ wr_run "$WCREPO"
 git -C "$WCREPO" worktree prune >/dev/null 2>&1
 # Claude Code can hold the hook's stdin open past the payload; $(cat) waited for EOF forever.
 held=$( { printf '{"name":"held"}\n'; sleep 3; } | ( cd "$WCREPO" &&
-    XDG_CACHE_HOME="$WCCACHE" timeout 2 "$DIR/scripts/worktree-create" 2>/dev/null ); echo "rc=$?" )
+    XDG_CACHE_HOME="$WCCACHE" timeout 2 "$DIR/scripts/worktree-create" 2>/dev/null ); echo "rc=$?" )   # pipe kept: held stdin
 is "worktree-create returns while claude holds stdin open" "$WCCACHE/cockpit-wt/held
 rc=0" "$held"
 held=$( { printf '{"worktree_path":"/nonexistent/x"}\n'; sleep 3; } |   # pipe kept: held stdin
@@ -12258,7 +12271,7 @@ DL=$(mktmpf)
 ( for i in 1 2 3 4 5 6 7 8; do printf 'drip %s\n' "$i" 2>/dev/null || break
     echo "$i" >> "$DL"; sleep 1
 done ) \
-    | TMUX_PANE=%999999 "$DIR/scripts/agent-state" notify >/dev/null 2>&1
+    | TMUX_PANE=%999999 "$DIR/scripts/agent-state" notify >/dev/null 2>&1   # pipe kept: a writer that drips
 rc=${PIPESTATUS[1]}; n=$(wc -l < "$DL")
 if [ "$rc" = 0 ] && [ "$n" -lt 8 ]; then ok "a slow drip does not hold the hook open"
 else
