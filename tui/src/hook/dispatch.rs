@@ -214,7 +214,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// nor the heal's, made after the line,
 /// and neither are a plugin's own reads, as review-gate's label for a line it says
 /// ([`crate::data::label_of`]): a display-message, and the first time in a process the agent
-/// list's show-option.
+/// list's show-option. The line is written before the states are sent, so a state write sent
+/// again after a cut (#2719, [`crate::panestate::send_with`]) is not counted either.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sub(
     env: &Env,
@@ -304,10 +305,14 @@ pub fn sub(
         super::apply::apply(root, &r.ops);
         wake = r.wake.then(|| root.join("wake"));
     }
+    // a state write that may not have landed (#2719) is said after the put back and the start
     let sent = cx.pane.map_or(Ok(()), |pane| {
-        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now)))
-            .and_then(|()| back.as_deref().map_or(Ok(()), |d| put_back(pane, d)))
-            .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
+        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now))).and_then(|report| {
+            back.as_deref()
+                .map_or(Ok(()), |d| put_back(pane, d))
+                .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
+                .and_then(|()| report.map_or(Ok(()), Err))
+        })
     });
     let poked = wake.map(|dir| crate::push::poke(&dir));
     // a woken poller's tick heals its dir's panes; with none woken, or a poke that failed, the hook heals them
