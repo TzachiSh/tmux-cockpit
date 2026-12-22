@@ -15554,6 +15554,40 @@ is "#2591: tmux-jump with a pane that is no pane id selects nothing and says why
    "0|tmux-jump: x7 is no pane id, so nothing moved rc=1" \
    "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')|${jjnp//$'\n'/ }"
 "$TMUX_REAL" -L "$JJ" select-window -t t:0 >/dev/null 2>&1
+# #2718: tmux-jump reads the panes through cockpit-tui panes, so a board that cannot answer it
+# moves nothing and says why on the client. A stand-in tmux first on PATH logs each message, and
+# stand-in boards log their argv. One that meets TUI_MIN and has no panes answers as an older board
+# does, unknown screen, exit 2, and gets make tui's fix. One below TUI_MIN is refused before any
+# verb runs. Window 2's pane needs you all along, so a jump would select it.
+JQD=$(mktmpd); mkdir "$JQD/m"; : > "$JQD/said"
+u_shim "$JQD/m/tmux" "$SHIM/tmux" "[ \"\$1\" = display-message ] && [ \"\$2\" != -p ] && printf '%s\\n' \"\$*\" >> $(tq "$JQD/said")"
+jqv=$(sed -n 's/^version = "\(.*\)"/\1/p' "$DIR/tui/Cargo.toml" | head -n 1)
+jqm=$(sed -n 's/^TUI_MIN=//p' "$DIR/scripts/lib/tui.sh")
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\necho "cockpit-tui: unknown screen $1" >&2\nexit 2\n' \
+    "$JQD" "$jqv" > "$JQD/old"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\n[ "$1" = --version ] && { echo "cockpit-tui 0.8.3"; exit 0; }\nexit 1\n' \
+    "$JQD" > "$JQD/low"
+chmod +x "$JQD/old" "$JQD/low"
+jq_run() {
+    : > "$JQD/said"; : > "$JQD/argv"
+    env PATH="$JQD/m:$PATH" TMUX="$SOCKDIR/$JJ,0,0" COCKPIT_TUI_BIN="$1" "$DIR/scripts/tmux-jump" "$JP1" jj-client \
+        </dev/null >/dev/null 2>&1
+    echo "rc=$?|$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')|$(cat "$JQD/said")"
+}
+is "#2718: a board with no panes moves nothing and says make tui on the client" \
+   "rc=1|0|display-message -c jj-client -l cockpit: tmux-jump moved nothing: cockpit-tui is older than the plugin: run make tui|--version|panes id,state,review" \
+   "$(jq_run "$JQD/old")|$(paste -sd'|' "$JQD/argv")"
+is "#2718: a board below TUI_MIN runs no verb, and tmux-jump says why on the client" \
+   "rc=1|0|display-message -c jj-client -l cockpit: tmux-jump moved nothing: cockpit-tui 0.8.3 is older than the plugin, which needs $jqm: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)|--version" \
+   "$(jq_run "$JQD/low")|$(paste -sd'|' "$JQD/argv")"
+# #2718: an empty agent list would read every pane as no agent's, and tmux-jump would say no agent
+# needs you: the board's panes refuses it instead, and tmux-jump says its words.
+"$TMUX_REAL" -L "$JJ" set -g @cockpit_agents_glob '' >/dev/null 2>&1
+is "#2718: an empty agent list moves nothing and is said on the client" \
+   "rc=1|0|display-message -c jj-client -l cockpit: tmux-jump moved nothing: cockpit-tui panes id,state,review exited 1: cockpit-tui: panes: the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config" \
+   "$(jq_run "$COCKPIT_TUI_BIN")"
+"$TMUX_REAL" -L "$JJ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+unset -f jq_run; unset JQD jqv jqm
 "$TMUX_REAL" -L "$JJ" send-keys -t "$JP1" "'$DIR/scripts/tmux-jump' $JP1 jj-client" Enter
 for i in $(seq 1 40); do
     [ "$("$TMUX_REAL" -L "$JJ" display-message -p -t t: '#{window_index}')" = 2 ] && break

@@ -1,0 +1,203 @@
+//! `cockpit-tui panes <names>` (#2718): the one pane listing for the scripts, by named fields.
+//! The listing's reads, cuts and refusals through a stand-in tmux that answers list-panes with the
+//! rows given, cut in each of the first `STUB_CUTS` listings ([`fake::LISTED`]), and the fields
+//! tmux fills on a real tmux, a private `-L` server, never the user's.
+mod fake;
+
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id session agent command state review\n";
+
+/// One stand-in row: id, session, the glob flag, state, review, command, as the verb's listing
+/// orders them.
+fn row(f: [&str; 6]) -> String {
+    f.join("\u{1f}")
+}
+
+/// `cockpit-tui panes <args>` with list-panes answering `rows`, each cut in the first `cuts`
+/// listings, and show-option answering `glob`, or failing for `None`: its exit, stdout and
+/// stderr.
+fn run(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>) -> (Option<i32>, String, String) {
+    let t = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panes-{tag}-{}", std::process::id())));
+    std::fs::create_dir_all(t.join("bin")).unwrap();
+    let s = t.display();
+    std::fs::write(t.join("rows"), rows).unwrap();
+    let show = match glob {
+        Some(g) => format!("printf '%s' '{g}'"),
+        None => "exit 1".to_string(),
+    };
+    // not named tmux, as the test guard (data::refuses) refuses a plain `tmux` that would reach a
+    // caller's server
+    fake::stub_tmux(
+        &t.join("bin/panes-tmux"),
+        &format!(
+            "{listed}case \"$1\" in\n\
+             list-panes) listed \"$@\" < '{s}/rows' ;;\n\
+             show-option) {show} ;;\n\
+             esac\n",
+            listed = fake::LISTED
+        ),
+    );
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+    // no controlling terminal, as the scripts run it from run-shell
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        c.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    };
+    let out = c
+        .arg("panes")
+        .args(args)
+        .env("COCKPIT_TMUX", format!("{s}/bin/panes-tmux"))
+        .env("HOME", s.to_string())
+        .env("XDG_STATE_HOME", format!("{s}/state"))
+        .env("STUB_CUTS", cuts.to_string())
+        .env("STUB_CUTN", format!("{s}/cutn"))
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("COCKPIT_LOG")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+fn two_rows() -> String {
+    let claude = row(["%1", "s1", "1", "needs-input", "sent", "claude"]);
+    let shell = row(["%2", "", "0", "needs-input", "pending", "bash"]);
+    format!("{claude}\n{shell}\n")
+}
+
+/// #2718: a listing tmux cut at its first two reads is read again, and the third, whole, gives
+/// every pane. Before, tmux-jump's own list-panes took a cut listing as it came: a pane whose row
+/// was cut was not there, and a jump went past a pane that needed you.
+#[test]
+fn a_listing_cut_twice_is_read_again_and_gives_every_pane() {
+    let want = "%1\u{1f}needs-input\u{1f}sent\n%2\u{1f}\u{1f}\n".to_string();
+    assert_eq!(
+        run("cut2", &["id,state,review"], &two_rows(), 2, Some("|claude|")),
+        (Some(0), want, String::new())
+    );
+}
+
+/// #2718: a listing tmux cut at each of its three reads is no listing: exit 1 with why, and no
+/// row, so tmux-jump says so and moves nothing.
+#[test]
+fn a_listing_cut_at_each_read_exits_1_and_says_why() {
+    assert_eq!(
+        run("cut3", &["id,state,review"], &two_rows(), 99, Some("|claude|")),
+        (
+            Some(1),
+            String::new(),
+            "cockpit-tui: panes: tmux cut the pane listing three times\n".to_string()
+        )
+    );
+}
+
+/// #2718: with state asked, an empty agent list refuses, as every field would say no agent runs
+/// and tmux-jump would say no agent needs you. id and command alone need no list.
+#[test]
+fn an_empty_agent_list_refuses_the_agent_fields_alone() {
+    let why =
+        "cockpit-tui: panes: the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config\n";
+    assert_eq!(
+        run("empty", &["id,state"], &two_rows(), 0, Some("")),
+        (Some(1), String::new(), why.to_string())
+    );
+    let want = "%1\u{1f}claude\n%2\u{1f}bash\n".to_string();
+    assert_eq!(
+        run("empty-id", &["id,command"], &two_rows(), 0, Some("")),
+        (Some(0), want, String::new())
+    );
+}
+
+/// #2718: with review asked, an agent list tmux did not answer refuses, as an empty one does.
+#[test]
+fn an_unread_agent_list_refuses_the_agent_fields() {
+    let why = "cockpit-tui: panes: tmux did not answer the read of the agent list, @cockpit_agents_glob\n";
+    assert_eq!(
+        run("unread", &["review"], &two_rows(), 0, None),
+        (Some(1), String::new(), why.to_string())
+    );
+}
+
+/// #2718: no names, a name the verb does not know, one asked twice, or two arguments is usage.
+#[test]
+fn a_name_unknown_repeated_or_missing_is_usage() {
+    for (tag, args) in [
+        ("none", &[][..]),
+        ("blank", &[""][..]),
+        ("unknown", &["id,pane_pid"][..]),
+        ("twice", &["id,id"][..]),
+        ("two", &["id", "state"][..]),
+    ] {
+        assert_eq!(
+            run(tag, args, &two_rows(), 0, Some("|claude|")),
+            (Some(2), String::new(), USAGE.to_string()),
+            "{tag}"
+        );
+    }
+}
+
+/// #2718: on a real tmux each name reads its own field: the session option with its newline as a
+/// space, agent by the glob, the command as tmux names it, and state and review only on the
+/// pane that runs an agent, so a mark left on a shell is not read.
+#[test]
+fn each_name_reads_its_field_on_a_real_tmux() {
+    fake::fixed_env();
+    let sock = format!("cockpit-panes-{}", std::process::id());
+    let dir = fake::Scratch::fresh(std::env::temp_dir().join(&sock));
+    let dir_s = dir.canonicalize().unwrap().display().to_string();
+    let mut server = fake::Server::new(&sock);
+    if !server.start(|c| {
+        c.args(["new-session", "-d", "-s", "t", "-c", &dir_s, "sleep 300"]);
+    }) {
+        eprintln!("SKIP: no tmux to run");
+        return;
+    }
+    let tmux = |args: &[&str]| {
+        let out = Command::new("tmux").args(["-L", &sock]).args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+    };
+    tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    // a copy of bash named `name`, so tmux reports that name, waited for until it runs so
+    let pane = |name: &str| {
+        let bin = Path::new(&dir_s).join(name);
+        fake::copy_exec(Path::new("/bin/bash"), &bin);
+        // exec: a default shell that is dash forks the last command instead (#895)
+        let cmd = format!("exec {} -c 'sleep 300; :'", bin.display());
+        let p = tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", &dir_s, &cmd]);
+        let argv = fake::started(&bin);
+        fake::settle(&sock, &p, name, &argv.iter().map(String::as_str).collect::<Vec<_>>());
+        p
+    };
+    let claude = pane("claude");
+    let shell = pane("shellx");
+    for (p, session, review) in [(&claude, "c-1", "sent"), (&shell, "a\nb", "pending")] {
+        tmux(&["set-option", "-p", "-t", p, "@cockpit_session", session]);
+        tmux(&["set-option", "-p", "-t", p, "@panestate", "needs-input"]);
+        tmux(&["set-option", "-p", "-t", p, "@cockpit_review", review]);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["panes", "id,session,agent,command,state,review"])
+        .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    server.stop();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let line = |p: &str| text.lines().find(|l| l.starts_with(&format!("{p}\u{1f}"))).map(String::from);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        line(&claude),
+        Some(format!("{claude}\u{1f}c-1\u{1f}1\u{1f}claude\u{1f}needs-input\u{1f}sent"))
+    );
+    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}a b\u{1f}0\u{1f}shellx\u{1f}\u{1f}")));
+}
