@@ -16575,9 +16575,11 @@ for _ in 1 2 3 4 5; do
         sort -u | grep -c .)
     [ "$pc_secs" != 1 ] || break
 done
+# Each list is read whole, then its first line taken from a here-string: a head reading a pipe
+# could exit while tmux still writes, and an EPIPE error would be a stray line.
+pc_first=$("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity -F '#{client_name}' 2>/dev/null)
 is "tmux 3.8: list-clients -O activity lists the client keyed later first, in the same second" \
-    "1 $PC1" "$pc_secs $("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity \
-        -F '#{client_name}' 2>/dev/null | head -n 1)"
+    "1 $PC1" "$pc_secs $(head -n 1 <<< "$pc_first")"
 is "#2630: a client keyed in the same second as the other, later, gets the popup" "0||$PC1" \
     "$(pc_req "$PCP")"
 pc_key 2 "$PC2"
@@ -16593,9 +16595,10 @@ is "#2630: another session's client, keyed last, never gets the popup" "0||$PC1"
     "exec env -u TMUX -u TMUX_PANE TMUX_TMPDIR=$(tq "$TMUX_TMPDIR") $(tq "$TMUX_REAL") -L $(tq "$PCS") -C attach -t =s" \
     >/dev/null 2>&1
 until_out 4 rc_count "$PCS"
+pc_first=$("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity -F '#{client_control_mode}' \
+    2>/dev/null)
 is "#2630: a control-mode client, attached last, never gets the popup" "1 0||$PC1" \
-    "$("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity -F '#{client_control_mode}' \
-        2>/dev/null | head -n 1) $(pc_req "$PCP")"
+    "$(head -n 1 <<< "$pc_first") $(pc_req "$PCP")"
 pc_o=$(pc_req "$PCU")
 case $pc_o in
     "1|tmux-review: no client is attached to "*"'s session — nowhere to open the review|")
@@ -16614,7 +16617,7 @@ esac
 "$TMUX_REAL" -L "$PCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PCS" kill-server >/dev/null 2>&1
 rm -rf "$PCD"; unset -f pc_best pc_key pc_req pc_names
-unset PCS PCO PCD PCP PCU PC0 PC1 PC2 pc_secs pc_o
+unset PCS PCO PCD PCP PCU PC0 PC1 PC2 pc_secs pc_o pc_first
 fi
 
 echo "== tmux-review --request: its usage and the skill list the exit codes it returns (#1760) =="
