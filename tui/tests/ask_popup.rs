@@ -559,3 +559,51 @@ fn a_question_with_no_options_draws_and_its_keys_change_nothing() {
     let s = draw(60, 12, &th, &p);
     assert!(s.contains("Nothing to pick?"), "the question is drawn:\n{s}");
 }
+
+/// #2669: moving onto an option that is only partly in view brings the whole of it up in one
+/// key. At 60x12 the body has 7 rows; the head takes lines 0-1, First 2-5, Second 6-8 and
+/// Third 9-12. From First, ↓ lands on Second, whose label alone showed at the bottom, and
+/// shows all of it. From Second with First's last line alone at the top, ↑ lands on First and
+/// shows all of it.
+#[test]
+fn moving_onto_an_option_partly_in_view_shows_it_whole() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one?",
+            vec![
+                choice("First", "alpha1\nalpha2\nalpha3"),
+                choice("Second", "beta1\nbeta2"),
+                choice("Third", "gamma1\ngamma2\ngamma3"),
+            ],
+        )],
+    };
+    let mut p = Popup::open(a.clone());
+    let s = draw(60, 12, &th, &p);
+    assert!(
+        s.contains("Second") && !s.contains("beta1"),
+        "Second's label alone at the bottom:\n{s}"
+    );
+    assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+    assert_eq!(p.cur[0], 1);
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Second") && s.contains("beta2"), "↓ shows the whole of Second:\n{s}");
+    let mut p = Popup::open(a);
+    p.cur[0] = 1;
+    p.top[0] = 5;
+    let s = draw(60, 12, &th, &p);
+    assert!(
+        s.contains("alpha3") && !s.contains("alpha2"),
+        "First's last line alone at the top:\n{s}"
+    );
+    assert_eq!(p.key(&th, KeyCode::Up, area), Step::Stay);
+    assert_eq!(p.cur[0], 0);
+    let s = draw(60, 12, &th, &p);
+    assert!(
+        s.contains("First") && s.contains("alpha1") && s.contains("alpha3"),
+        "↑ shows the whole of First:\n{s}"
+    );
+}
