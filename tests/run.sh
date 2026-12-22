@@ -43334,7 +43334,7 @@ printf '%s\n' "\$*" >> "$PFLOG"
 exec "$TMUX_REAL" "\$@"
 PFLEOF
 chmod +x "$PF/late/tmux"
-"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid \; set -gu @cockpit_cfg_any \; set-option -pu -t "$PFP" @cockpit_cfg
 : > "$PFLOG"
 env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" PATH="$PF/late:$PATH" \
     "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>"$PF/late.err"
