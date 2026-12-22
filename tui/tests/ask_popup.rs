@@ -844,9 +844,13 @@ fn walking_every_shape_keeps_the_scroll_rules() {
             let mut seen = draw(area.width, area.height, &th, &p);
             assert!(shows_cursor(&p, s, &seen), "{shape}: R3 at the start:\n{seen}");
             let mut k = 0;
+            // the stored top is the view's only from the first key after a resize: the draw
+            // moves the view without storing it, so R2 counts from that key
+            let mut resized = false;
             for up in [false, true] {
                 let key = if up { KeyCode::Up } else { KeyCode::Down };
-                let mut last = Some(p.top[s]);
+                let mut last = if resized { None } else { Some(p.top[s]) };
+                resized = false;
                 for tries in 0.. {
                     let what = format!("{shape}, {key:?} {tries} at {}x{}", area.width, area.height);
                     assert!(tries < 2000, "{what}: the walk never stops");
@@ -859,12 +863,14 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                         assert!(kept, "{what}: R2 the top went back from {t} to {}:\n{scr}", after.1);
                     }
                     last = Some(after.1);
+                    resized = false;
                     assert!(shows_cursor(&p, s, &scr), "{what}: R3 the cursor {after:?} is off screen:\n{scr}");
                     seen.push_str(&scr);
                     k += 1;
                     if k == at {
                         area = Rect::new(0, 0, rw, rh);
                         last = None;
+                        resized = true;
                         let scr = draw(rw, rh, &th, &p);
                         assert!(
                             shows_cursor(&p, s, &scr),

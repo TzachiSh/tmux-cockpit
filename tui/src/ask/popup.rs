@@ -46,9 +46,8 @@ struct Laid {
     lines: Vec<Line<'static>>,
     options: Vec<Range<usize>>,
     rows: usize,
-    /// the first line on screen: the stored top, kept within the lines and moved only to bring
-    /// in a cursor's option with no line in view, as after a resize; the head counts as the
-    /// first option's
+    /// the first line on screen: the stored top within the lines, moved only when none of the
+    /// cursor's lines is in view (see [`Popup::lay`]), as after a resize
     top: usize,
 }
 
@@ -293,11 +292,19 @@ impl Popup {
         // the step line, then a blank one
         let rows = (inner.height as usize).saturating_sub(steps.len() + 1);
         let top = self.top[self.step].min(lines.len().saturating_sub(rows));
-        // an option partly in view keeps the top, so a tall one read mid-way stays put
-        let top = match self.cur.get(self.step).and_then(|&c| options.get(c)) {
-            // the head belongs to the first option: a top in it stays, so its first line is read
-            Some(r) if self.cur[self.step] == 0 && top < r.start => top,
-            Some(r) if r.end <= top || r.start >= top + rows => shown(top, r, rows),
+        // The top stays while the cursor's lines have one in view, else it moves the least way
+        // to bring its option in. The cursor's lines are its option's, and the first option's
+        // start at the head, since the head is read on the way to it. So a tall option read
+        // mid-way stays put, and a head taller than the view is read from its first line.
+        let top = match self.cur.get(self.step).map(|&c| (c, options.get(c))) {
+            Some((c, Some(r))) => {
+                let from = if c == 0 { 0 } else { r.start };
+                if r.end <= top || from >= top + rows {
+                    shown(top, r, rows)
+                } else {
+                    top
+                }
+            }
             _ => top,
         };
         Laid {
