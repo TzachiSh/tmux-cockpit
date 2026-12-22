@@ -1083,6 +1083,8 @@ pub fn sweep(seq: Option<&str>) -> Swept {
         return Swept::Nothing;
     };
     let mut refused = Vec::new();
+    // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
+    // out of this sweep and the next sweep sends its call. Nothing is cleared by a cut.
     let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
     match tmux_said(&["list-panes", "-a", "-f", marked, "-F", "#{pane_id} #{@cockpit_claude_pid}"]) {
         Ok(l) => {

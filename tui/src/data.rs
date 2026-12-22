@@ -1984,7 +1984,8 @@ impl Field {
 
 const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter. On tmux
+/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and a field of the
+/// poller's listing, where a filter its time limit cut would drop the row whole (#2700). On tmux
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:

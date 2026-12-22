@@ -6848,6 +6848,8 @@ if [ "$1" = layouts ]; then
   exit 0
 fi
 if [ "$1 $2" = 'layout pinned' ] && [ -n "${CT_PIN:-}" ]; then printf '%s\n' "$CT_PIN"; exit 0; fi
+# a layout pinned that gives no answer, as on a stuck drive under the state folder (#2688)
+if [ "$1 $2" = 'layout pinned' ] && [ -n "${CT_PIN_HANG:-}" ]; then exec sleep 15; fi
 case "$1 $2" in
   'layout list'|'layout pinned') [ -n "${CT_NOSAVES:-}" ] ||
     printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
@@ -7180,6 +7182,24 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     is "...and goes on to the name prompt" \
        "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
        "$(grep '^NEW' "$TMR/log")"
+    # A layout pinned that gives no answer, as on a slow or stuck drive under the state folder
+    # (#2688): the offer asks it within TUI_LOCK_BOUND, says so, offers nothing and goes on to the
+    # name prompt. The silence is no answer to the offer, so the server tm starts stays undecided.
+    tm_pinl="cockpit: no answer from the saves folder in 4 s, so no restore is offered. Once it answers: tm -r"
+    tm_pint=$(date +%s%N)
+    out=$(CT_PIN_HANG=1 tmo 'fresh\n' | tr -d '\r')
+    tm_pinms=$(( ($(date +%s%N) - tm_pint) / 1000000 ))
+    tm_pinf=fast; [ "$tm_pinms" -lt 8000 ] || tm_pinf="$tm_pinms ms"
+    case $out in
+        *"$tm_pinl"*'No tmux sessions running.'*'New session name'*) tm_pins=said ;;
+        *) tm_pins=$out ;;
+    esac
+    is "a layout pinned that does not answer within its bound: tm says so, offers nothing and asks for a name" \
+       "said|0|fast|NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+       "$tm_pins|$(grep -c Restore <<< "$out")|$tm_pinf|$(grep '^NEW' "$TMR/log")"
+    is "and the server tm then starts is not marked decided" "" \
+       "$(grep '@cockpit_restore_decided' "$TMR/log")"
+    unset tm_pinl tm_pint tm_pinms tm_pinf tm_pins
     # A board older than TUI_MIN gets no offer and no line (#1899). The offer is a passive path,
     # as the first-start line is: the owner ruled on #1785 that an old cockpit-tui shows no line
     # there, and tm -r refuses with the stale line when it is used. So tm says what it says with
