@@ -228,7 +228,12 @@ left it moves nothing and says `no other account in @cockpit_pool is open: <b> n
 to log in, start a claude under it from the accounts picker and run /login`. A check that gives
 no answer in time, or one it cannot read, moves nothing either: `%N was not restarted under <b>:
 no word on whether <b> is logged in, as <why>`, and no other account is tried. The check comes
-after the restart's other refusals and before the switch writes anything.
+after the restart's other refusals and before the switch writes anything. Each account asked can
+take up to 10 s, and the board's `m` shows `cockpit: checking the login of <b> (up to 10 s)` while
+it waits. Since the pane can change in that time, the switch reads it once more right before it
+writes, and moves nothing when its claude started working, was restarted by another switch, or
+is on another account than when the switch first read it. Its line then says which, and ends
+`nothing changed`.
 
 A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
 `settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
