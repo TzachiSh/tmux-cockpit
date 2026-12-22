@@ -41115,7 +41115,14 @@ chmod 000 "$SLA/.claude"
 is "--check: a main folder this user cannot search, with another account, gets no hooks/main row (#2062)" \
     "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
     "$(slarow hooks/main)|$(slarow hooks/2)"
-chmod 700 "$SLA/.claude"
+# An account folder this user cannot search either: resolve_link enters neither folder, so the
+# two still differ, and the account gets its own fail row. A dedupe that entered each folder
+# (cd -P) would get nothing for both, take them as one and drop the account's row.
+chmod 000 "$SLA/.claude-2"
+is "--check: an account folder this user cannot search, beside such a main folder, gets its own fail row (#2062)" \
+    "|fail cannot read $SLA/.claude-2/settings.json jq . $SLA/.claude-2/settings.json says why" \
+    "$(slarow hooks/main)|$(slarow hooks/2)"
+chmod 700 "$SLA/.claude" "$SLA/.claude-2"
 # The board lists a ~/.claude that is a link by the folder it leads to, and the hooks row reads it
 # through the link: the two are one folder, so it gets no hooks/main row.
 mv "$SLA/.claude" "$SLA/main-real"; ln -s main-real "$SLA/.claude"
