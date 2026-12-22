@@ -191,7 +191,9 @@ reviewer's.
          '.comments[] | select(.author.login == $owner and .authorAssociation == "OWNER"
          and (.body | contains($mark))) | .url'
 
-   If it prints a URL, do not post again. Give that URL.
+   If it prints a URL, do not post again. Give that URL. If gh printed an
+   error, run it again before you decide: a failed call prints no URL
+   either.
 4. Otherwise post the text step 1 linted, as `.claude/rules/gh-posting.md`
    says:
 
