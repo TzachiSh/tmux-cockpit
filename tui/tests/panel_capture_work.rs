@@ -39,7 +39,8 @@ impl Rig {
 
 /// Rows: an agent pane with a dir set by hand, where the resolver's folder is not
 /// pane_current_path; a shell pane the resolver does not count, where pane_current_path
-/// is the fallback.
+/// is the fallback. tmux reads a new pane's folder empty until its process has taken the
+/// pane's terminal (#2690), so the rows start once every pane of session w has one.
 #[test]
 fn the_capture_carries_the_resolvers_folder() {
     let sock = format!("cockpit-capwork-{}", std::process::id());
@@ -57,7 +58,7 @@ fn the_capture_carries_the_resolvers_folder() {
     };
     let first = r.at("pane");
     if !r.server.start(|c| {
-        c.args(["new-session", "-d", "-c", &first, "sleep 300"]);
+        c.args(["new-session", "-d", "-s", "w", "-c", &first, "sleep 300"]);
     }) {
         eprintln!("SKIP: no tmux");
         return;
@@ -73,6 +74,7 @@ fn the_capture_carries_the_resolvers_folder() {
         r.tmux(&["set-option", "-p", "-t", &agent, k, &v]);
     }
     let shell = r.pane();
+    fake::folders(&r.sock, "=w");
     let rows = [
         ("an agent's declared dir", &agent, r.at("hand"), Source::Declared),
         ("a shell pane", &shell, r.at("pane"), Source::PaneCwd),
