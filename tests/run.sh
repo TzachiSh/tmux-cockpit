@@ -1418,6 +1418,31 @@ is "feed (#1861): the run's end calls feed_left, as do par.sh's shards and only.
        command grep -cF 'print "feed_left"' "$DIR/tests/only.sh")"
 rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s fy_e
 
+echo "== run-lint (#1861): a payload piped into a program under test is refused =="
+# Each made-up run.sh holds one line: the old pipe, a feed call, and a kept pipe with a reason
+# and with none. Then the suite itself: run-lint names no line of it.
+RL=$(mktmpd)
+rl() {                        # <name> <line>: the line as <name>.sh, run-lint's rc|its stdout
+    local o
+    printf '%s\n' "$2" > "$RL/$1.sh"
+    o=$("$DIR/tests/run-lint.sh" "$RL/$1.sh" 2>/dev/null)
+    printf '%s|%s' "$?" "$o"
+}
+# shellcheck disable=SC2016 # run-lint reads the line as text
+rl_old='printf '"'%s\\n'"' "$p" | "$DIR/scripts/agent-state" session'
+is "run-lint (#1861): an old pipe into a script fails and is named" \
+   "1|$RL/old.sh:1: $rl_old" "$(rl old "$rl_old")"
+# shellcheck disable=SC2016
+is "run-lint (#1861): a feed call passes" "0|" \
+   "$(rl feed 'feed "$p"$'"'\\n'"' "$DIR/scripts/agent-state" session')"
+is "run-lint (#1861): a kept pipe with a reason passes" "0|" \
+   "$(rl kept "$rl_old   # pipe kept: a reader that drips")"
+is "run-lint (#1861): a kept pipe with no reason fails" "1|$RL/bare.sh:1: $rl_old   # pipe kept:" \
+   "$(rl bare "$rl_old   # pipe kept:")"
+is "run-lint (#1861): tests/run.sh pipes no payload" "" \
+   "$("$DIR/tests/run-lint.sh" "$DIR/tests/run.sh" 2>&1)"
+rm -rf "$RL"; unset -f rl; unset RL rl_old
+
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions
 # queried the USER'S running server, so a regression in the repo's own formats

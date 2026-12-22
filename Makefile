@@ -47,6 +47,7 @@ test-par: tui-bin
 # Advisory: a missing linter must not stop the tests. Extended analysis takes
 # 15+ GB on tests/run.sh and OOMs a CI runner, so it is off where supported.
 lint:
+	@tests/run-lint.sh
 	@if command -v shellcheck >/dev/null 2>&1; then \
 	    xa=; shellcheck --help 2>&1 | grep -q extended-analysis && xa=--extended-analysis=false; \
 	    shellcheck $$xa $(SOURCES) && echo "shellcheck: clean"; \
@@ -116,6 +117,12 @@ SOURCES += tests/tui-clippy-canary.sh
 .PHONY: tui-clippy-canary
 tui-clippy-canary:
 	@$(TUI_ENV) tests/tui-clippy-canary.sh
+
+# The suite pipes no payload into a program under test (#1861): tests/run-lint.sh, in make lint.
+SOURCES += tests/run-lint.sh
+.PHONY: run-lint
+run-lint:
+	@tests/run-lint.sh
 
 # A release build still catches a hook plugin's panic (#2119): tests/tui-hook-canary.sh.
 SOURCES += tests/tui-hook-canary.sh
