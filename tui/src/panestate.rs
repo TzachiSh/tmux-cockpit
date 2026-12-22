@@ -1150,7 +1150,7 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// into a guard's format. A resend tmux refuses or does not answer is the error too, and like the
 /// others it ends no list ([`Report`]).
 fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Report {
-    let Some(want) = sets(r) else { return None };
+    let want = sets(r)?;
     let tries = crate::data::READ_TRIES;
     let mut seen = mark_of(said, at);
     for n in 1..=tries {
