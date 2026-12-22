@@ -4798,8 +4798,8 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
 }
 
 /// #2719: a done whose report tmux cut whole (the stand-in answers done's call with an empty line,
-/// `STUB_DONECUT`) ends no list: the handed-over running is still sent in its call of its own, and
-/// then the verb fails with the report's words.
+/// `STUB_DONECUT`) ends no list: the handed-over running is still sent in its call of its own, then
+/// the heal's list, as no poller woke (#2711), and the verb fails with the report's words.
 #[test]
 fn a_done_whose_report_is_cut_still_sends_the_lone_running() {
     use cockpit_tui::panestate::{Req, request_call};
@@ -4812,8 +4812,8 @@ fn a_done_whose_report_is_cut_still_sends_the_lone_running() {
         .expect("the call writes @cockpit_fg's second");
     let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!(
-        (code, lines.len(), lines.last().copied()),
-        (Some(1), 4, Some(running.as_str())),
+        (code, lines.len(), lines[3], lines[4]),
+        (Some(1), 5, running.as_str(), heal_list().as_str()),
         "{calls}"
     );
     assert!(err.contains("tmux cut the state write of %5 and its report"), "{err}");
@@ -4821,7 +4821,7 @@ fn a_done_whose_report_is_cut_still_sends_the_lone_running() {
 
 /// #2719: a done whose mark tmux cut is sent again, and when tmux refuses that resend
 /// (`STUB_DONECUT` refuse) the list goes on: the handed-over running is still sent in its call of
-/// its own, and then the verb fails with tmux's words.
+/// its own, then the heal's list, as no poller woke (#2711), and the verb fails with tmux's words.
 #[test]
 fn a_refused_resend_still_sends_the_lone_running() {
     use cockpit_tui::panestate::{Req, request_call};
@@ -4834,8 +4834,8 @@ fn a_refused_resend_still_sends_the_lone_running() {
         .expect("the call writes @cockpit_fg's second");
     let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!(
-        (code, lines.len(), lines.last().copied()),
-        (Some(1), 5, Some(running.as_str())),
+        (code, lines.len(), lines[4], lines[5]),
+        (Some(1), 6, running.as_str(), heal_list().as_str()),
         "{calls}"
     );
     assert!(err.contains("refused here"), "{err}");
