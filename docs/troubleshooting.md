@@ -59,11 +59,16 @@ effect"). The exception the page names is a settings file created in a
 folder that did not exist when the session started. Such a pane stays grey
 until it restarts.
 
-**A turn that starts with no prompt keeps its old state while the model thinks.**
-A turn that starts with no prompt fires no hook until its first tool call, so
-the pane keeps its last state, `done` or idle, while the model thinks.
-`TeammateIdle` covers a teammate's wake, and a background subagent's
-report-back fires `UserPromptSubmit`.
+**A turn that starts with no hook keeps its old state while the model thinks.**
+`UserPromptSubmit` fires for a typed prompt and for turns Claude Code starts
+on its own: a session-scoped scheduled task, a `/loop` iteration included, a
+background subagent's report-back and another session's message
+(<https://code.claude.com/docs/en/hooks.md>, "UserPromptSubmit"). Each one
+sets the pane `running`. A teammate's idle message wakes its lead with no
+hook of its own, and `TeammateIdle` lifts the lead's pane from `done` or no
+state to `running` in its place. A turn that starts with neither fires no hook
+until its first tool call, so the pane keeps its last state, `done` or idle,
+while the model thinks.
 
 ## A busy tmux server
 
