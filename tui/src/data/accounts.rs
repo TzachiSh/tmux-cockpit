@@ -831,7 +831,17 @@ mod tests {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
+    /// Each tag [`home`] has handed out in this run of the lib's tests, which run side by side,
+    /// so two tests with one tag would share, and wipe, one folder (#2716).
+    static TAGS: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    /// A new home for `tag`, which no other call in this run may take: a second call with it
+    /// panics and names it (#2716).
     fn home(tag: &str) -> Home {
+        let fresh = TAGS.lock().unwrap().insert(tag.to_string());
+        assert!(
+            fresh,
+            "the home tag {tag} is taken twice in this run: give each use its own tag (#2716)"
+        );
         let h = std::env::temp_dir().join(format!("cockpit-accounts-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&h);
         std::fs::create_dir_all(h.join(".claude")).unwrap();
@@ -839,6 +849,13 @@ mod tests {
             claude_dir(&h, n);
         }
         Home(std::fs::canonicalize(&h).unwrap())
+    }
+    /// #2716: a home tag taken twice in one run panics and names it.
+    #[test]
+    #[should_panic(expected = "the home tag home-twice is taken twice in this run")]
+    fn a_home_tag_taken_twice_panics_and_names_it() {
+        let _first = home("home-twice");
+        let _second = home("home-twice");
     }
     /// The folder `.claude-<n>` under `h`.
     fn claude_dir(h: &Path, n: &str) {

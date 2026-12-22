@@ -74,11 +74,30 @@ impl Drop for Fix {
     }
 }
 
+/// Each tag [`fixture`] has handed out in this run of the binary. Tests run side by side, so two
+/// tests with one tag would share, and wipe, one folder (#2716).
+static TAGS: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// A new folder for the tag `name`, which no other call in this run may take: a second call
+/// with it panics and names it (#2716).
 fn fixture(name: &str) -> Fix {
+    let fresh = TAGS.lock().unwrap().insert(name.to_string());
+    assert!(
+        fresh,
+        "the fixture tag {name} is taken twice in this run: give each use its own tag (#2716)"
+    );
     let d = std::env::temp_dir().join(format!("cockpit-hook-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     Fix(d)
+}
+
+/// #2716: a fixture tag taken twice in one run panics and names it.
+#[test]
+#[should_panic(expected = "the fixture tag fixture-twice is taken twice in this run")]
+fn a_fixture_tag_taken_twice_panics_and_names_it() {
+    let _first = fixture("fixture-twice");
+    let _second = fixture("fixture-twice");
 }
 
 /// `cockpit-tui hook --abi <ABI> <verb>` fed `payload` and a newline, its state folder `state`:
@@ -3062,22 +3081,25 @@ fn session_logged(name: &str, payload: &str) -> (Option<i32>, String, String, St
 fn a_session_payload_that_names_no_event_exits_1_and_calls_no_tmux() {
     const ID: &str = "11111111-2222-4333-8444-555555555555";
     let none = "the payload names no hook_event_name";
-    for (p, why) in [
+    for (n, (p, why)) in [
         (format!(r#"{{"session_id":"{ID}","cwd":"/"}}"#), none),
         (
             format!(r#"{{"hook_event_name":7,"session_id":"{ID}","cwd":"/"}}"#),
             "the payload's hook_event_name is not a string",
         ),
         (String::new(), none),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         assert_eq!(
-            session_logged("session-no-event", &p),
+            session_logged(&format!("session-no-event-{n}"), &p),
             (Some(1), String::new(), format!("cockpit-tui: hook: {why}\n"), String::new()),
             "{p}"
         );
     }
     let ok = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ID}","cwd":"/"}}"#);
-    let (code, _, _, calls) = session_logged("session-no-event", &ok);
+    let (code, _, _, calls) = session_logged("session-no-event-control", &ok);
     assert_eq!(code, Some(0));
     // the session plugin's read and pane-state's, both in the one read
     assert_eq!(calls.matches("display-message -p -t %1 ").count(), 2, "the control: {calls}");
@@ -3093,12 +3115,12 @@ fn a_session_payload_that_names_another_event_exits_1_and_calls_no_tmux() {
     for e in ["Stop", "Notification", "SessionEnd"] {
         let why = format!("cockpit-tui: hook: the payload's hook_event_name is {e}, not SessionStart, UserPromptSubmit or CwdChanged\n");
         assert_eq!(
-            session_logged("session-other-event", &pay(e)),
+            session_logged(&format!("session-other-event-{e}"), &pay(e)),
             (Some(1), String::new(), why, String::new()),
             "{e}"
         );
     }
-    let (code, _, _, calls) = session_logged("session-other-event", &pay("SessionStart"));
+    let (code, _, _, calls) = session_logged("session-other-event-control", &pay("SessionStart"));
     assert_eq!(code, Some(0));
     // the session plugin's read and pane-state's, both in the one read, as pane-state holds
     // SessionStart's grant (#2112)
