@@ -71,7 +71,7 @@ impl Rig {
                  list-panes) cat '{s}/rows' ;;\n\
                  show-option) printf '|claude|codex|' ;;\n\
                  display-message) cat \"{s}/win$4\" 2>/dev/null || exit 1 ;;\n\
-                 new-window) [ ! -e '{s}/fail' ] ;;\n\
+                 new-window) [ ! -e '{s}/slow' ] || sleep 3; [ ! -e '{s}/fail' ] ;;\n\
                  esac\n"
             ),
         );
@@ -394,6 +394,20 @@ fn a_window_tmux_refuses_is_named() {
         r.goto(&w, &Origin::default()),
         Err(format!("cockpit: could not open a window in {w}"))
     );
+}
+
+/// #2695: a new window tmux does not answer in 2 s may still open, and goto says so rather than
+/// that it could not open one. The stand-in took the call before it stopped answering.
+#[test]
+fn a_window_tmux_does_not_answer_may_still_open() {
+    let r = Rig::new("slow");
+    std::fs::write(r.t.join("slow"), "").unwrap();
+    let w = r.p("w");
+    assert_eq!(
+        r.goto(&w, &Origin::default()),
+        Err("cockpit: tmux did not answer new-window in 2 s; it may still do it".into())
+    );
+    assert_eq!(r.writes().len(), 1, "tmux got the new-window");
 }
 
 #[test]
