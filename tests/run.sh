@@ -43605,14 +43605,18 @@ pf_cut() {                    # <cuts>: <run-shells>|<what stderr says>|<run-she
         's/^\(cockpit-tui poll: [^:]*\):.*/\1/p' "$PF/cut.err" | paste -sd'/')" \
         "$(grep 'run-shell' "$PFLOG" | grep -cF "$PFCD")"
 }
-cp "$(command -v sleep)" "$PF/cockpit-poll"; "$PF/cockpit-poll" 60 & PFLIVE=$!
+# The live poller: a bash script named cockpit-poll, which /proc reads as that name, blocked on a
+# fifo. A copy of sleep is no poller: uutils' sleep is one binary that runs by its own name.
+printf '#!/bin/bash\nexec 3<> "$1"; read -r -t 60 -u 3 _\n' > "$PF/cockpit-poll"
+chmod +x "$PF/cockpit-poll"; mkfifo "$PF/live.f"; "$PF/cockpit-poll" "$PF/live.f" </dev/null & PFLIVE=$!
+for _ in $(seq 50); do [ "$(cat "/proc/$PFLIVE/comm" 2>/dev/null)" = cockpit-poll ] && break; sleep 0.1; done
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1 \; set -g @cockpit_poll_pid_99 "$$" \; \
     set -g @cockpit_poll_dir_99 "$PF/gone" \; set -g @cockpit_poll_pid_98 "$PFLIVE" \; \
     set -g @cockpit_poll_dir_98 "$PF/live" \; set-option -p -t t @cockpit_cfg "$PFCD"
 is "#2718: a list of the panes' dirs cut at each read starts no dir's poller, takes back no dir slot, and says why" \
    "1|cockpit-tui poll: cannot list the panes' config dirs|0|$$" "$(pf_cut 3)|$(pf99)"
 is "#2718: ...and a dir slot a running poller holds stays as it is" "$PFLIVE|$PFLIVE" \
-   "$("$TMUX_REAL" -L "$PFS" show-option -gqv @cockpit_poll_pid_98)|$(cat "/proc/$PFLIVE/comm" >/dev/null 2>&1 && echo "$PFLIVE")"
+   "$("$TMUX_REAL" -L "$PFS" show-option -gqv @cockpit_poll_pid_98)|$([ "$(cat "/proc/$PFLIVE/comm" 2>/dev/null)" = cockpit-poll ] && echo "$PFLIVE")"
 is "#2718: a list of the panes' dirs cut once mid-dir is read again, and only the whole dir's poller starts" \
    "2||1" "$(pf_cut 1)"
 kill "$PFLIVE" 2>/dev/null; wait "$PFLIVE" 2>/dev/null
