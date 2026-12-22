@@ -1199,10 +1199,15 @@ the set, `cockpit-mark:<n>:` with `@panestate` as it stands and the server's pid
 its place among the call's marks. The hook reads tmux's answer, so the mark never reaches Claude
 Code or the board. A cut on `@panestate`'s own name ends only that set, so the mark shows the old
 state. The hook then sends that state's guarded call again on its own, without the pane writes or
-the auto-mode run after it, and its guard also needs `@panestate` to hold the state the mark
-showed, so a newer hook's write in between stays. A mark with no pid at its end was cut and is sent
-again the same way. A guard that refuses prints no mark, and that write is done. Only a third cut
-is the verb's error `tmux cut the state write of %N 3 times` (#2719). The writes that unset
+the auto-mode run after it. Its test also needs `@panestate` to hold the state the mark showed, so
+a newer hook's write in between stays, and it has no else body, so a test the time limit cuts
+writes nothing. A mark with no pid at its end was cut and is sent again the same way. A guard that
+refuses prints no mark, and that write is done. Only a third cut is the verb's error `tmux cut the
+state write of %N 3 times` (#2719). Two cuts in one call, one on the set and one on the mark
+before its state, are not healed: such a mark cannot tell whether the set landed, so the hook
+logs `tmux cut the state write %N and its mark, gave up` and sends nothing. A cut on
+`@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
+the new ▲ (#2719). The writes that unset
 `@panestate` (off, a session's end, idle, interrupted, input-ended and gone) carry no `-q`, so a
 cut there fails the whole call, and the verb says so.
 It reads these fields of the hook payload and writes them with `set-option -p`, which does not

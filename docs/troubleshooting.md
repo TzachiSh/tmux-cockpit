@@ -131,8 +131,9 @@ unset option, so cockpit-tui reads the global options it needs with one `show-op
 names none, and checks the end of every line (#2608). A hook's read that comes back cut is made
 again, up to three reads in all, and only a third cut fails the hook (#2704). A state write that
 sets `@panestate` is checked by the mark it prints right after the set, and one a cut left
-unwritten is sent again, up to three calls in all (#2719). The unsets of `@panestate` carry no
-`-q`, so a cut there fails the call and the hook says so. These stay as they are:
+unwritten is sent again, up to three calls in all. Two cuts in one call, on the set and on its
+mark, are not healed (#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
+the call and the hook says so. These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
   the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
   `scripts/agent-context`: a cut name drops that put's retest, so a session's or the

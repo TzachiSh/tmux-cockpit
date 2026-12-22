@@ -248,8 +248,11 @@ fn needs_call(pane: &str, now: Option<u64>, more: &str, mark: Option<Mark>) -> V
         body += &format!(" ; set-option -pq -t {pane} @panestate_since {n}");
     }
     body += more;
-    let when = held_when("#{!=:#{@panestate},needs-input}", mark);
-    guard(pane, &when, &format!("{}{}", quoted(&body), tail(pane)))
+    let (when, body) = ("#{!=:#{@panestate},needs-input}", format!("{}{}", quoted(&body), tail(pane)));
+    match mark.and_then(|m| m.held) {
+        Some(held) => resend(pane, when, held, &body),
+        None => guard(pane, when, &body),
+    }
 }
 
 /// The first word of a state write's mark line (#2719).
@@ -275,12 +278,18 @@ fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
     }
 }
 
-/// `when`, and for a call sent again also `@panestate` equal to the state its mark showed (#2719).
-fn held_when(when: &str, mark: Option<Mark>) -> String {
-    match mark.and_then(|m| m.held) {
-        Some(s) => format!("#{{&&:#{{==:#{{@panestate}},{s}}},{when}}}"),
-        None => when.to_string(),
-    }
+/// The guarded call sent again on `pane` (#2719): `body`, as it stands inside tmux's double quotes
+/// ([`quoted`]), runs only when `@panestate` still equals `held`, the state the mark showed, and
+/// `when` reads true. Unlike [`guard`], whose cut test runs a write that is due, this has no else
+/// body: a test the format time limit cuts reads empty and skips, as a resend that cannot read the
+/// state whole must never cover a newer hook's write. The inner `if` tests again, as the outer one's
+/// command is the quoted body.
+fn resend(pane: &str, when: &str, held: &str, body: &str) -> Vec<String> {
+    let test = format!("#{{&&:#{{==:#{{@panestate}},{held}}},{when}}}");
+    let inner = format!("if -F -t {pane} '{test}' \"{body}\"");
+    ["if-shell", "-F", "-t", pane, test.as_str(), inner.as_str()]
+        .map(String::from)
+        .into()
 }
 
 /// An ask's text as `@panestate_msg` keeps it, the poller's and a Notification's alike: untrusted
@@ -860,24 +869,9 @@ fn ask_test(c: &Caller, tool: Option<&str>) -> String {
 /// [`request_call`] with `more`, clauses that each start with tmux's ` ; `, at the end of its
 /// guarded body, before the tail: [`own_call`]'s `@cockpit_fg` refresh, written only with a state
 /// change, as agent-state wrote it. NeedsInput, a PermissionRequest's Asked and a Notification's
-/// Notice are needs-input's call ([`needs_call`]), with `more` in it. Its guarded call is
-/// [`guarded`]'s, with `mark`'s line in a state set's body.
+/// Notice are needs-input's call ([`needs_call`]), with `more` in it. A state set's body has
+/// `mark`'s line ([`mark_clause`]), and a call sent again is its guarded call alone ([`resend`]).
 fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mark>) -> Vec<String> {
-    let call = guarded(pane, r, now, more, mark);
-    match r {
-        Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
-        Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
-        Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
-        Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
-        Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain(buffer_drop(pane, b)).collect(),
-        _ => call,
-    }
-}
-
-/// [`call_with`]'s guarded call alone, the one a state write sends again (#2719): for a state that
-/// sets `@panestate` ([`sets`]) the mark's line follows the set ([`mark_clause`]), and a call sent
-/// again also needs `@panestate` to hold the state its mark showed ([`held_when`]).
-fn guarded(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mark>) -> Vec<String> {
     let set = |w: &str| format!("set-option -pq -t {pane} @panestate {w}{}", mark_clause(pane, mark));
     let (when, mut body): (String, String) = match r {
         Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => {
@@ -919,7 +913,19 @@ fn guarded(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mark>
         body += &ask_unset(pane);
     }
     body += more;
-    guard(pane, &held_when(&when, mark), &format!("{}{}", quoted(&body), tail(pane)))
+    let body = format!("{}{}", quoted(&body), tail(pane));
+    if let Some(held) = mark.and_then(|m| m.held) {
+        return resend(pane, &when, held, &body);
+    }
+    let call = guard(pane, &when, &body);
+    match r {
+        Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
+        Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
+        Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
+        Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
+        Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain(buffer_drop(pane, b)).collect(),
+        _ => call,
+    }
 }
 
 /// Auto mode at the end of a turn of the pane's own claude (#1604): while `@cockpit_switch` is
@@ -1073,10 +1079,11 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// The state write of `r` on `pane` checked by its mark in `said`, its place `at` (#2719). No
 /// mark: the guard refused, and that is done. A whole mark with the state `r` sets: done. Any
 /// other mark, a state the set did not leave or a mark tmux's format time limit cut, is a cut: it
-/// writes one line in the log and sends the guarded call alone again ([`guarded`]), never the
-/// pane writes or the rest of the list, under a guard that also needs `@panestate` to hold what
+/// writes one line in the log and sends the guarded call alone again ([`resend`]), never the
+/// pane writes or the rest of the list, under a test that also needs `@panestate` to hold what
 /// the mark showed, so a newer hook's write stays. A set that did land and only lost its mark is
-/// refused by its own guard, which never passes over the state it sets. Up to
+/// refused by its own guard, which never passes over the state it sets. A cut mark that shows no
+/// state cannot tell whether the set landed: two cuts in one call, logged and not sent again. Up to
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
 /// into a guard's format.
@@ -1088,6 +1095,10 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, own: Option<(&Own, u64)>, said:
         let shown = match seen {
             None => return Ok(()),
             Some((s, true)) if s == want => return Ok(()),
+            Some((s, false)) if s.is_empty() => {
+                crate::data::log(&format!("tmux cut the state write {pane} and its mark, gave up"));
+                return Ok(());
+            }
             Some((s, _)) => s,
         };
         if !["", "running", "needs-input", "done", "error"].contains(&shown.as_str()) {
@@ -1104,9 +1115,9 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, own: Option<(&Own, u64)>, said:
             held: Some(shown.as_str()),
         });
         let call = match own_of(r, own) {
-            Some((_, t)) if matches!(r, Req::Relayed { .. }) => needs_call(pane, Some(t), "", mark),
-            Some((_, t)) => guarded(pane, r, Some(t), &fg_clause(pane, t), mark),
-            None => guarded(pane, r, now, "", mark),
+            Some((_, t)) if matches!(r, Req::Relayed { .. }) => call_with(pane, r, Some(t), "", mark),
+            Some((_, t)) => call_with(pane, r, Some(t), &fg_clause(pane, t), mark),
+            None => call_with(pane, r, now, "", mark),
         };
         seen = mark_of(&sent(&call)?, 0);
     }
