@@ -16088,8 +16088,13 @@ printf '#!/bin/sh\ncase " $* " in *" add "*) echo "fatal: add refused" >&2; exit
     "$(tq "$(command -v git)")" > "$TSP3.bin/git"; chmod +x "$TSP3.bin/git"
 is "#2636: an add that fails makes tree_diff fail, with no diff" "1|" \
    "$(PATH="$TSP3.bin:$PATH" tdiff "$TSP3" --numstat > "$TSP3.out" 2> /dev/null; printf '%s|' "$?"; cat "$TSP3.out")"
-rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin"
-unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3
+# git 2.53's add -N crashed (exit 139) on the index copy of a sparse index with an untracked file
+# in a collapsed folder, so tree_diff failed. copy_git writes the copy full (#2412).
+TSP4=$(tsp_repo sparse-index); printf 'n\n' > "$TSP4/in/n"
+is "#2412: tree_diff in a sparse-index repo with an untracked file in a collapsed folder lists the diff" \
+   "0|1	1	in/a|1	0	in/n|1	0	out/u" "$(tdiff "$TSP4" --numstat > "$TSP4.out"; printf '%s|' "$?"; paste -sd'|' "$TSP4.out")"
+rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin" "$TSP4" "$TSP4.out"
+unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3 TSP4
 
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="
 RB=$(mktmpd)

@@ -683,6 +683,51 @@ fn an_index_split_before_the_scan_gets_no_new_shared_index_file() {
     assert_eq!(shared(&r), before, "the count wrote a shared index");
 }
 
+/// A cone checkout with a sparse index: in/a and out/b committed, out/ collapsed
+/// to one sparse directory entry, then in/a edited and in/n and out/u untracked.
+fn sparse_index(tag: &str) -> Repo {
+    let r = Repo::new(tag);
+    r.write("in/a", "a\n");
+    r.write("out/b", "b\n");
+    r.commit("top", "t\n", "first");
+    r.git(&["sparse-checkout", "set", "--cone", "--sparse-index", "in"]);
+    assert_eq!(
+        r.git(&["ls-files", "--sparse"]),
+        "in/a\nout/\ntop",
+        "the fixture's index is not sparse"
+    );
+    r.write("in/a", "a2\n");
+    r.write("in/n", "n\n");
+    r.write("out/u", "u\n");
+    r
+}
+
+/// An untracked file in a collapsed folder of a sparse-index repo: the add -N on
+/// the index copy crashed in git 2.53 (exit 139), so the count gave none. The
+/// copy is written full, and the count names the edit and both new files (#2412).
+#[test]
+fn a_sparse_index_repo_with_an_untracked_file_in_a_collapsed_folder_is_counted() {
+    let r = sparse_index("sparse-index");
+    assert_eq!(r.stat(), Some((1, 1, 2, "+1 -1  ?2 new".into())));
+}
+
+/// The count leaves a sparse index's real index byte for byte as it was, still
+/// sparse: out/ is one entry once out/u is gone (#2412). A read with out/u on
+/// disk lists out/b, from an expansion in memory only.
+#[test]
+fn the_count_leaves_a_sparse_index_sparse() {
+    let r = sparse_index("sparse-keep");
+    let before = std::fs::read(r.0.join(".git/index")).unwrap();
+    r.stat();
+    assert_eq!(
+        std::fs::read(r.0.join(".git/index")).unwrap(),
+        before,
+        "the count rewrote the real index"
+    );
+    std::fs::remove_dir_all(r.0.join("out")).unwrap();
+    assert_eq!(r.git(&["ls-files", "--sparse"]), "in/a\nout/\ntop");
+}
+
 /// `cockpit-tui diffstat` on a one-commit repo with a change, under a git first
 /// on PATH that exits `code` from rev-parse --verify and logs that call (#2277):
 /// the exit, stdout, and the logged calls.
