@@ -7,8 +7,8 @@ use super::{
 };
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
-use crate::data::agents::claude_agents;
-use crate::data::{NOT_POPUP, Parsed, READ_END, Reread, TmuxError, cmd_base, reread, tmux, tmux_set, unended, version_shaped};
+use crate::data::agents::{claude_agents, proc_root};
+use crate::data::{GLOB_FIELD, Reread, TmuxError, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -22,33 +22,39 @@ const RETRY: [u64; 5] = [50, 50, 100, 200, 400];
 /// What display-message prints after each pane's capture in the one tmux call that reads them.
 const US: &str = "\x1f";
 
-/// list-panes' fields for the scan, tab-separated, the title last as it may hold anything: the
-/// pane, whether it is no cockpit popup ([`NOT_POPUP`]), its command, whether @cockpit_agents_glob
-/// names it, its view mark, its foreground mark,
-/// its job's id, name, state and session, @panestate, the poller slot `slot` and the pane's dir.
-/// The title ends in [`READ_END`], so a row tmux's format time limit cut is told from a whole one
-/// (#2700): tmux keeps no tab or newline in a title (`clean_name` in tmux.c). The popup test is a
-/// field, not a `-f` filter: tmux expands a filter apart from the row, so one its time limit cut
-/// drops the pane's row whole, and a one-pane listing comes back empty, as if no pane were there
-/// (cmd-list-panes.c, tmux 3.8).
+/// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
+/// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
+/// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
+/// `@cockpit_claude_pid`, and its title. A newline left in a row splits it, and [`pane_listing`]
+/// reads a split row as cut at each read (#2718), so the job's name and session and the dir turn a
+/// newline, a tab and a `\037` into a space, in one bracket class: tmux keeps an option's value as
+/// it was set. tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
+/// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
+/// time (`panestate::own_part`), the job's id scrubbed (`scrub` in tui/src/poll.rs) and its state a
+/// word (`Tick::apply`), @panestate a state word (`panestate::poll_call`), the slot a pid (`claim`
+/// in tui/src/poll.rs), and the claude's mark `<digits>:<digits>`: its one writer,
+/// tui/src/hook/session.rs:206, sets what `claude_of` (:43) gives, `agents::proc_mark`
+/// (tui/src/data/agents.rs:231), which `start_of` makes only from a pid of digits (:195) and a
+/// start time of digits (:205). `agents::mark_gone` (tui/src/data/agents.rs:218-220) already reads
+/// a mark that is not `pid:start` as no news.
 fn pane_fmt(slot: &str) -> String {
-    let glob = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
     let owner = format!("#{{{slot}}}");
     [
         "#{pane_id}",
-        NOT_POPUP,
+        // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
         "#{pane_current_command}",
-        glob,
+        GLOB_FIELD,
         "#{@cockpit_agentview}",
         "#{@cockpit_fg}",
         "#{@cockpit_job}",
-        "#{@cockpit_job_name}",
+        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_job_name}}",
         "#{@cockpit_job_state}",
-        "#{@cockpit_job_session}",
+        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_job_session}}",
         "#{@panestate}",
         &owner,
-        "#{@cockpit_cfg}",
-        &format!("#{{pane_title}}{READ_END}"),
+        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_cfg}}",
+        "#{@cockpit_claude_pid}",
+        "#{pane_title}",
     ]
     .join("\t")
 }
@@ -206,7 +212,7 @@ impl Tick {
 
     /// [`Tick::scan`], or what [`Tick::run`] returns when tmux gave no panes, after it says why on
     /// stderr. A list-panes with no answer in TMUX_WAIT (data.rs, #2372), or one tmux's format time
-    /// limit cut at each of [`reread`]'s reads (#2700), ends the tick only: the poller keeps its
+    /// limit cut at each of [`pane_listing`]'s reads (#2700), ends the tick only: the poller keeps its
     /// slot and wake and lists again at its next tick or poke. It writes E_LATE ([`Tick::err`])
     /// while the last good scan was serious, as for any read error (#2272). Any other failure
     /// ([`TmuxError::Failed`], [`TmuxError::Unreachable`]) or a listing of none ends the poller
@@ -238,28 +244,22 @@ impl Tick {
     }
 
     /// The panes of this dir, or why tmux gave none: its words, that it cut the listing at each
-    /// read, or that it listed none. A row whose end is not its [`READ_END`] was cut, and the whole
-    /// listing is read again ([`reread`], #2700). Only a listing whole in every row is acted on. A
+    /// read, or that it listed none, off [`pane_listing`], which reads a listing tmux cut again
+    /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude.
+    /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
+    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711).
     fn scan(&self) -> Result<Scan, Reread> {
-        let rows = reread(&["list-panes", "-a", "-F", &self.fmt], |out| {
-            out.lines()
-                .map(|l| {
-                    unended(l)
-                        .map(String::from)
-                        .ok_or_else(|| Parsed::Cut("tmux cut the poller's pane listing".into()))
-                })
-                .collect::<Result<Vec<String>, Parsed>>()
-        })?;
+        let rows = pane_listing(&self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
+        let root = proc_root();
         for l in &rows {
             let f: Vec<&str> = l.splitn(14, '\t').collect();
-            let [id, shown, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, title] = f[..] else {
+            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, mark, title] = f[..] else {
                 continue;
             };
-            if id.is_empty() || shown != "1" {
+            if id.is_empty() {
                 continue;
             }
             seen = true;
@@ -268,7 +268,7 @@ impl Tick {
                 continue;
             }
             s.mine = true;
-            let glob = glob == "1" || version_shaped(&cmd_base(cmd));
+            let agent = runs_agent(glob, cmd);
             let mut r = Row {
                 id: id.into(),
                 job: job.into(),
@@ -280,19 +280,25 @@ impl Tick {
                 marked: view == "1",
                 title: title.into(),
             };
-            if r.marked && !glob {
+            if r.marked && !agent {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_agentview"]);
                 r.marked = false;
             }
-            if !r.fg.is_empty() && !glob {
+            if !r.fg.is_empty() && !agent {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_fg"]);
                 r.fg.clear();
+            }
+            if !r.pstate.is_empty()
+                && let Some(c) = panestate::gone(&root, id, mark, glob, cmd)
+            {
+                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                r.pstate.clear();
             }
             if r.marked {
                 s.live.push(r.id.clone());
                 s.serious = true;
             }
-            let kept = glob && claude_cmd(cmd);
+            let kept = agent && claude_cmd(cmd);
             if kept {
                 s.cl.push(s.rows.len());
             }
@@ -521,7 +527,6 @@ fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{RETRY, job_seen, job_state, list_title, pane_fmt, sig_news};
-    use crate::data::{NOT_POPUP, READ_END};
 
     /// lib/job.sh's job_mark for `id`.
     fn mark(id: &str) -> String {
@@ -608,12 +613,13 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_reads_fourteen_fields_the_popup_test_second_the_title_last() {
+    fn the_scan_reads_fourteen_fields_the_claude_mark_and_the_title_last() {
+        // a tab inside a field is in its strip's class, followed by no #
         let f = pane_fmt("@cockpit_poll_pid_7");
-        assert_eq!(f.split('\t').count(), 14);
-        assert_eq!(f.split('\t').nth(1), Some(NOT_POPUP));
-        assert_eq!(f.split('\t').nth(11), Some("#{@cockpit_poll_pid_7}"));
-        assert!(f.ends_with(&format!("\t#{{pane_title}}{READ_END}")));
+        assert_eq!(f.split("\t#").count(), 14);
+        assert_eq!(f.split("\t#").nth(10), Some("{@cockpit_poll_pid_7}"));
+        assert_eq!(f.split("\t#").nth(12), Some("{@cockpit_claude_pid}"));
+        assert!(f.ends_with("\t#{pane_title}"));
     }
 
     /// The rescans' waits, which no row reads: a row sees only how many scans a tick made.

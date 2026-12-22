@@ -10,16 +10,26 @@ folders in your home, with nothing to set (#1814):
 
 - `~/.claude`, Claude Code's default, is `main`.
 - Each `~/.claude-<name>` folder is `<name>`: `~/.claude-2` is `2`. The name is letters, digits,
-  `-` and `_`, and not `main`. A folder is an account whether or not it is logged in: the
-  picker asks its claude and marks one that is not (#1846). A link to a folder listed already is
-  left out.
+  `-` and `_`, and not `main`. A link to a folder listed already is left out.
+- Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when its
+  name is one Add account gives, `~/.claude-2` to `~/.claude-999` with no leading zero, and it is
+  a folder, not a link (#2714). Use is a login in its `.claude.json` or a `projects` folder,
+  which a session on any login leaves. So a folder another tool made under that name, holding
+  only its own settings, is none. One used is an account whether or not it is still logged in:
+  the picker asks its claude and marks one that is not (#1846). The pool is read only when a
+  folder needs it.
 - `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude` or `~/.claude-…` it
   skipped and why: a bad name, one named `main`, not a folder, one it cannot resolve such as a
-  broken link, or the same folder as an account listed. When it cannot read your home folder it
-  lists none and says why. The board then names no account and logs why at each refresh.
+  broken link, the same folder as an account listed, or a folder never used, with the two ways
+  to let it in: log in once with `CLAUDE_CONFIG_DIR` set to the folder, or name it in
+  `@cockpit_pool`. When a folder needed the pool and tmux did not give it, `accounts start`,
+  `accounts switch` and `accounts token` say so with a name they do not find, and the board
+  logs it. When it cannot read your home folder it lists none and says why. The board then
+  names no account and logs why at each refresh.
 - They are listed `main` first, then all-digit names by number, then the rest.
 - `cockpit-tui accounts dirs` prints each account's name and folder, a tab apart, a line each,
-  for a script (#2062).
+  for a script (#2062). It reads no `@cockpit_pool`, as `install.sh --check` reads it and may
+  run with no tmux, so a folder only the pool lets in has no hooks row there.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
 With two accounts or more, the board names the account on each agent's tile, before its
@@ -106,7 +116,9 @@ with one account or none too.
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it, with your own Anthropic
 configuration folder, since a sign-in to a Console account without an API key is kept there as a
-profile (#2612). Once the login ends, by itself, by
+profile (#2612). If tmux refuses that window, the folder goes again. If tmux does not answer in
+2 s, the window may still open, so the folder stays, and Add account names it and says it is
+empty and safe to remove if no Add account window opens (#2695). Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
 profile from your environment, and Anthropic profiles read from the same empty
@@ -143,7 +155,9 @@ folder's path into the new folder's `.claude.json`, and nothing else of that fil
 writes only while the board sees no claude on the new folder. The board does not see one started
 outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
 started on it before its hooks were installed. The window waits for Enter, so you can read what it
-did.
+did. A folder you logged in by hand has no cockpit hooks until you run `install.sh --hooks` with
+`CLAUDE_CONFIG_DIR` set to it. A load of the plugin names the account of the first such folder,
+and `install.sh --check` names each folder (#2062).
 
 Before that, the window offers a setup-token for the new account, for a switch through the account
 mod ([An account's setup-token](#an-accounts-setup-token)). Enter skips it, the default, and says
@@ -164,7 +178,8 @@ it over the file and puts the file's mode back.
 
 Each start from the picker on an account other than `main` copies the same way, before claude
 starts, so a folder you trust under `main` later does not ask again under the others. While the
-board sees a claude on that account, or cannot tell, the start copies nothing. Nor does it when
+board sees a claude on that account, or cannot tell (as when tmux cut the pane listing at each of
+three reads), the start copies nothing. Nor does it when
 `~/.claude.json` or the account's `.claude.json` cannot be read or parsed, the account's is not a
 file, or the write fails. The popup shows why until you press a key. claude starts either way.
 `main`'s own files are never written. The new window enters its folder itself before claude starts.
@@ -277,6 +292,8 @@ the pane's label in place of its id:
   login account.
 - `✓ cockpit: <label> restarts under the next open account: <why>` after a restart.
 - `✕ cockpit: not switched: <reason>` for a refusal.
+- `✕ cockpit: tmux did not answer <word> in 2 s; it may still do it` when tmux did not answer the
+  switch's write, which may still move the pane (#2695).
 
 After a switch that went through, the board's log gets `switched %N (<label>): <lines>`, with each
 line the switch wrote on stderr.

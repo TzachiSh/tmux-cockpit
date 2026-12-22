@@ -211,16 +211,18 @@ set -g @cockpit_trace on
 
 A line holds ids, names, counts and times: never a prompt, a tool's input or response, or an
 error's text. The session and the prompt are written as 32 hex, every MCP tool as `mcp`, and a
-panic's place only when it is under the crate's `src/`. `tmux_calls` counts the read of
+panic's place only when it is under the crate's `src/`. `tmux_calls` counts each try of the read of
 `@cockpit_trace` and the switches with the plugins' pane reads, the one call for pane writes
 and states, each state sent alone in a call of its own after it (a changed ◆'s recount), a
 SessionEnd put-back's read and write, a poller start's slot read, and review-gate's drain, the one
 write a plugin makes itself (#2112). A plugin's own reads, as review-gate's label read for a line
-it says, are not counted. A call with no
+it says, are not counted, and neither is a state write sent again after a cut (#2719), as the
+line is written before the states are sent. A call with no
 state folder, or whose session id is no UUID, writes no line in any
 mode, and its fault is lost. So is the fault of a call whose `trace/` the store refuses, which
 the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin
-switches below at each call, with one tmux call, so a change counts from the next call. A hook outside tmux does not read the option and keeps the default. A value
+switches below at each call, with one tmux call, so a change counts from the next call. When
+tmux cuts that read's answer, the hook reads again, up to three tries, and each try is a tmux call. A hook outside tmux does not read the option and keeps the default. A value
 other than the three, or a server that does not answer the read, fails the call with exit 1: no plugin runs and
 nothing is written, and `hook_run` shows why on the hook's client while the server answers. A clock
 before 1970 fails the call the same way, with exit 1, since a line's time could not be written.
