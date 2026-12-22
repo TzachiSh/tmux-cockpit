@@ -16107,7 +16107,19 @@ is "#2636: an add that fails makes tree_diff fail, with no diff" "1|" \
 TSP4=$(tsp_repo sparse-index); printf 'n\n' > "$TSP4/in/n"
 is "#2412: tree_diff in a sparse-index repo with an untracked file in a collapsed folder lists the diff" \
    "0|1	1	in/a|1	0	in/n|1	0	out/u" "$(tdiff "$TSP4" --numstat > "$TSP4.out"; printf '%s|' "$?"; paste -sd'|' "$TSP4.out")"
-rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin" "$TSP4" "$TSP4.out"
+# The row above passes on a git with git's own fix (2.56 and later) whatever copy_git passes. A git
+# first on PATH logs each call's GIT_INDEX_FILE and arguments: every git on the index copy, in
+# tree_diff and approve, passes -c index.sparse=false, and no other git does (#2412).
+mkdir -p "$TSP4.bin"
+printf '#!/bin/sh\nprintf "%%s|%%s\\n" "${GIT_INDEX_FILE-}" "$*" >> %s\nexec %s "$@"\n' \
+    "$(tq "$TSP4.log")" "$(tq "$(command -v git)")" > "$TSP4.bin/git"; chmod +x "$TSP4.bin/git"
+PATH="$TSP4.bin:$PATH" tdiff "$TSP4" --numstat > /dev/null 2>&1
+PATH="$TSP4.bin:$PATH" tsp_approve "$TSP4" > /dev/null
+is "#2412: every git on the index copy passes -c index.sparse=false, and no other git does" \
+   "copy+flag|real" "$(awk -F'|' '{ k = ($1 == "" ? "real" : "copy") }
+       index(" " substr($0, length($1) + 2) " ", " -c index.sparse=false ") { k = k "+flag" }
+       { print k }' "$TSP4.log" | sort -u | paste -sd'|')"
+rm -rf "$TSP1" "$TSP2" "$TSP3" "$TSP3.out" "$TSP3.bin" "$TSP4" "$TSP4.out" "$TSP4.bin" "$TSP4.log"
 unset -f tsp_repo tsp_approve; unset TSP1 TSP2 TSP3 TSP4
 
 echo "== tree_diff: a file over 32 MB is kept away from git, and numstat still names it =="

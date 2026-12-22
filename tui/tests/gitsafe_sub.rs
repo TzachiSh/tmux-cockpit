@@ -718,7 +718,7 @@ fn a_sparse_index_repo_with_an_untracked_file_in_a_collapsed_folder_is_counted()
 fn the_count_leaves_a_sparse_index_sparse() {
     let r = sparse_index("sparse-keep");
     let before = std::fs::read(r.0.join(".git/index")).unwrap();
-    r.stat();
+    assert_eq!(r.stat(), Some((1, 1, 2, "+1 -1  ?2 new".into())));
     assert_eq!(
         std::fs::read(r.0.join(".git/index")).unwrap(),
         before,
@@ -726,6 +726,50 @@ fn the_count_leaves_a_sparse_index_sparse() {
     );
     std::fs::remove_dir_all(r.0.join("out")).unwrap();
     assert_eq!(r.git(&["ls-files", "--sparse"]), "in/a\nout/\ntop");
+}
+
+/// The count row above passes on a git with git's own fix (2.56 and later)
+/// whatever command() passes. Here a git first on PATH logs each call's
+/// GIT_INDEX_FILE and arguments: every git on the index copy passes
+/// `-c index.sparse=false`, and no other git does (#2412).
+#[test]
+fn only_the_gits_on_the_index_copy_write_it_full() {
+    let r = sparse_index("sparse-args");
+    let bin = Repo::plain("sparse-args-bin");
+    let tmp = Repo::plain("sparse-args-tmp");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path).map(|d| d.join("git")).find(|g| g.is_file());
+    let real = real.expect("a git on PATH");
+    let log = bin.0.join("log");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s|%s\\n' \"${{GIT_INDEX_FILE-}}\" \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        log.display(),
+        real.display()
+    );
+    let shim = bin.0.join("git");
+    std::fs::write(&shim, body).unwrap();
+    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let first = std::iter::once(bin.0.clone()).chain(std::env::split_paths(&path));
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["diffstat", &r.dir()])
+        .env("PATH", std::env::join_paths(first).unwrap())
+        .env("TMPDIR", &tmp.0)
+        .output()
+        .unwrap();
+    let log = std::fs::read_to_string(&log).unwrap_or_default();
+    let kinds: std::collections::BTreeSet<&str> = log
+        .lines()
+        .map(|l| {
+            let (index, args) = l.split_once('|').unwrap_or(("", l));
+            match (!index.is_empty(), format!(" {args} ").contains(" -c index.sparse=false ")) {
+                (true, true) => "copy+flag",
+                (true, false) => "copy",
+                (false, true) => "real+flag",
+                (false, false) => "real",
+            }
+        })
+        .collect();
+    assert_eq!((o.status.code(), kinds), (Some(0), ["copy+flag", "real"].into()), "{log}");
 }
 
 /// `cockpit-tui diffstat` on a one-commit repo with a change, under a git first

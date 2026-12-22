@@ -141,9 +141,9 @@ git() {
 # git() on an index copy, GIT_INDEX_FILE=<copy>, with the copy written whole. A copy git splits
 # (core.splitIndex in the repo's config, or an index split already) gets its shared part, a new
 # sharedindex.<sha>, written into the repo's git dir, not beside the copy (#2439). A sparse index
-# copy is written full (git-config(1), index.sparse), since git 2.53's add -N crashes collapsing an
-# intent-to-add entry in a sparse folder (#2412). The real index never gets these flags, so a
-# write leaves a user's split index split and a sparse index sparse. cockpit-tui's half of this
+# copy is written full (git-config(1), index.sparse), since add -N in git before 2.56 can crash
+# collapsing an intent-to-add entry in a sparse folder (#2412). The real index never gets these
+# flags, so a write leaves a user's split index split and a sparse index sparse. cockpit-tui's half of this
 # rule is command() in tui/src/data/gitsafe.rs (#2388).
 copy_git() {                   # <index copy> <git args...>
     local idx=$1
