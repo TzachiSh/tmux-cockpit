@@ -189,8 +189,8 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
 # --abi) at the load and in install.sh --check's cockpit-tui row (#2666), and the doctor's
 # layout-save row (layout every, #2255). accounts_unread (lib/claudedir.sh) words accounts dirs'
-# silence as a drive's, and pane_no_dir words workdir's own bound, WORKDIR_BOUND, with no rebuild
-# hint: a slow workdir is no sign of an old board (#2640).
+# silence as a drive's, through folder_silent, and pane_no_dir words workdir's own bound,
+# WORKDIR_BOUND, with no rebuild hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
@@ -199,7 +199,9 @@ tui_silent() {
 # folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
 # which bound ends with 124. REPLY is the line and FOLDER_FIX the cause: the board answered
 # --version first, so the drive is the cause, not the board (#2705). Each caller adds its own
-# next step after FOLDER_FIX. install.sh --check's reconcile row says it.
+# next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY the load's
+# saves-folder hint and its account folder hint (cockpit.tmux), accounts_unread's no-answer words
+# (lib/claudedir.sh) and tm's restore offer, which name no cause.
 folder_silent() {
     REPLY="no answer from $1 in $2 s"
     # shellcheck disable=SC2034  # read by install.sh
