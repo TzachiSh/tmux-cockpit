@@ -1,7 +1,8 @@
 //! What the info screen shows about one pane (#252): the facts, read once. The
 //! git root and the review base are ports of tmux-review's `git_root` and
-//! `review_base`, so the screen and `prefix r` name the same tree and base.
-use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, head, run_by, timed_out};
+//! `review_base`, so the screen and `prefix r` name the same tree and base, and say a git
+//! read that failed where tmux-review does (#2572).
+use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, git_entry_above, head, run_by, timed_out};
 use super::workdir::{Candidates, Source, choose};
 use crate::pick::clean;
 use std::path::PathBuf;
@@ -23,14 +24,16 @@ pub struct Base {
     pub mode: String,
 }
 
-/// The review base as HEAD allows it (#2277): none, git failed to read HEAD, git did not
-/// answer in time (#2367), or a base. A failed or timed-out read has no base to show.
+/// The review base as HEAD allows it (#2277): none, a git read of HEAD or the base that failed
+/// (#2572), git did not answer in time (#2367), or a base. A failed or timed-out read has no base
+/// to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum BaseRead {
     /// no repo, or no commit yet
     #[default]
     Absent,
-    /// git failed to read HEAD
+    /// a git read of HEAD or of the base ended in an exit that is no answer, a signal, or never
+    /// started (#2572)
     Failed,
     /// git did not answer HEAD or the base's reads within this wait, and was killed (#2367)
     TimedOut(Duration),
@@ -77,13 +80,46 @@ pub struct Facts {
     pub label: Option<crate::data::Label>,
 }
 
-/// tmux-review's `git_root`: the worktree's top, else the dir itself. `Err` when git does not
-/// answer within [`PROBE_WAIT`] (#2367), or the wait for it failed (#2459), never the dir then.
-pub fn git_root(dir: &str) -> Result<String, NotRun> {
-    let (_, out) = run_by(dir, &[], None, &["rev-parse", "--show-toplevel"], Instant::now() + PROBE_WAIT)?;
-    let out = String::from_utf8_lossy(&out);
-    let out = out.trim_end_matches('\n');
-    Ok(if out.is_empty() { dir.to_string() } else { out.to_string() })
+/// tmux-review's `git_root`'s three answers (#2572).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitRoot {
+    /// the worktree's top, or the dir itself where git printed nothing, as the shell's
+    /// `${root:-$dir}`
+    Root(String),
+    /// git's 128 with no `.git` on the walk up (gitsafe's `git_entry_above`): in no repo
+    NotRepo,
+    /// any other end: another exit, a signal, a git that never started, or a 128 with a `.git`
+    /// above, a repo git refuses or cannot read
+    CannotTell,
+}
+
+impl GitRoot {
+    /// The folder the root row shows for `dir`, the one asked about: the top, or for no repo
+    /// the dir itself, as the shell's `git_root` prints it. `Err` in the shell's words for
+    /// [`GitRoot::CannotTell`].
+    pub fn shown(self, dir: &str) -> Result<String, String> {
+        match self {
+            GitRoot::Root(r) => Ok(r),
+            GitRoot::NotRepo => Ok(dir.to_string()),
+            GitRoot::CannotTell => Err(format!("git could not read the repo at {dir}")),
+        }
+    }
+}
+
+/// tmux-review's `git_root` for `dir`, by its rule: exit 0 is the top, 128 with no `.git` on
+/// the walk up is no repo, and any other end cannot tell. `Err` when git does not answer within
+/// [`PROBE_WAIT`] (#2367), or the wait for it failed (#2459).
+pub fn git_root(dir: &str) -> Result<GitRoot, NotRun> {
+    let (code, out) = run_by(dir, &[], None, &["rev-parse", "--show-toplevel"], Instant::now() + PROBE_WAIT)?;
+    Ok(match code {
+        Some(0) => {
+            let out = String::from_utf8_lossy(&out);
+            let out = out.trim_end_matches('\n');
+            GitRoot::Root(if out.is_empty() { dir.to_string() } else { out.to_string() })
+        }
+        Some(128) if !git_entry_above(dir) => GitRoot::NotRepo,
+        _ => GitRoot::CannotTell,
+    })
 }
 
 /// POSIX `cksum`: CRC-32 over the bytes, then the length, complemented.
@@ -128,29 +164,51 @@ const REFS: &str = "--format=%(refname)%09%(objectname)%09%(upstream:short)%09%(
 /// The upstream, else origin/HEAD's target, else main, else master: the shell
 /// and this agree, so the screen names the base `prefix r` diffs against.
 ///
-/// Every git it runs ends by one deadline, [`SCAN_WAIT`] from its start (#2367). `Err` when
-/// one runs past it, killed with its group.
-pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Result<Base, NotRun> {
+/// Every git it runs ends by one deadline, [`SCAN_WAIT`] from its start (#2367):
+/// [`BaseRead::TimedOut`] when one runs past it, killed with its group. A read that ends in an
+/// exit that is no answer, a signal or a git that never started is [`BaseRead::Failed`], never
+/// empty output (#2572), as the shell's returns 1. merge-base's exit 1 is an answer: no merge
+/// base, so the branch base does not hold.
+pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> BaseRead {
+    match base_of(dir, mode, br, head) {
+        Ok(b) => BaseRead::Base(b),
+        Err(why) => why,
+    }
+}
+
+/// [`review_base`]'s reads: `Err` holds the [`BaseRead`] of the first that gave no answer.
+fn base_of(dir: &str, mode: &str, br: &str, head: &str) -> Result<Base, BaseRead> {
     let end = Instant::now() + SCAN_WAIT;
-    let git = |args: &[&str]| run_by(dir, &[], None, args, end).map(|(_, out)| String::from_utf8_lossy(&out).into_owned());
+    // stdout of a git whose exit is one of `answers`
+    let git = |args: &[&str], answers: &[i32]| match run_by(dir, &[], None, args, end) {
+        Ok((Some(c), out)) if answers.contains(&c) => Ok(String::from_utf8_lossy(&out).into_owned()),
+        Ok(_) => Err(BaseRead::Failed),
+        Err(NotRun::Late) => Err(BaseRead::TimedOut(SCAN_WAIT)),
+        Err(NotRun::WaitFailed(why)) => Err(BaseRead::WaitFailed(why)),
+    };
     let mode = if mode.is_empty() { "auto" } else { mode };
     let mut br = br.to_string();
     if br.is_empty() {
-        br = git(&["rev-parse", "--abbrev-ref", "HEAD"])?.trim_end_matches('\n').to_string();
+        br = git(&["rev-parse", "--abbrev-ref", "HEAD"], &[0])?
+            .trim_end_matches('\n')
+            .to_string();
     }
     let mut head = head.to_string();
     let rname = format!("refs/cockpit/reviewed/{}", if br.is_empty() { "HEAD" } else { &br });
     let bref = format!("refs/heads/{br}");
-    let rows = git(&[
-        "for-each-ref",
-        REFS,
-        "--",
-        &rname,
-        &bref,
-        "refs/remotes/origin/HEAD",
-        "refs/heads/main",
-        "refs/heads/master",
-    ])?;
+    let rows = git(
+        &[
+            "for-each-ref",
+            REFS,
+            "--",
+            &rname,
+            &bref,
+            "refs/remotes/origin/HEAD",
+            "refs/heads/main",
+            "refs/heads/master",
+        ],
+        &[0],
+    )?;
     let (mut ckpt, mut bups, mut btrack) = (String::new(), String::new(), String::new());
     let mut rest = Vec::new();
     for l in rows.lines() {
@@ -186,9 +244,9 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Result<Base, 
             default_of(ohead, mainsha, mastersha).unwrap_or_default()
         };
         if !up.is_empty() && (head.is_empty() || upsha != head) {
-            let mb = git(&["merge-base", &up, "HEAD"])?.trim_end_matches('\n').to_string();
+            let mb = git(&["merge-base", &up, "HEAD"], &[0, 1])?.trim_end_matches('\n').to_string();
             if head.is_empty() {
-                head = git(&["rev-parse", "HEAD"])?.trim_end_matches('\n').to_string();
+                head = git(&["rev-parse", "HEAD"], &[0])?.trim_end_matches('\n').to_string();
             }
             if !mb.is_empty() && mb != head {
                 return Ok(held(&mb, &format!("vs {up}"), "branch"));
@@ -356,35 +414,38 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     // #500: root, base and the review dir follow the work dir, as `prefix r` does
     // once it reads `cockpit-tui workdir` (#499). No dir at all: git_root("") would
     // describe the caller's repo, not this pane's.
+    let mut no_repo = false;
     let root = match x.work.as_str() {
         "" => String::new(),
-        w => match git_root(w) {
-            Ok(r) => r,
-            // #2367: no root, so no base and no review dir to read: the row says why
-            Err(NotRun::Late) => {
-                x.root = timed_out(PROBE_WAIT);
-                return Ok(x);
+        w => {
+            let got = git_root(w);
+            // #2660: a folder in no repo is its own root, with no base to read
+            no_repo = matches!(got, Ok(GitRoot::NotRepo));
+            let shown = match got {
+                Ok(r) => r.shown(w),
+                Err(NotRun::Late) => Err(timed_out(PROBE_WAIT)),
+                Err(NotRun::WaitFailed(why)) => Err(why),
+            };
+            match shown {
+                Ok(r) => r,
+                // #2367, #2572: no root, so no base and no review dir to read: the row says why
+                Err(why) => {
+                    x.root = clean(&why);
+                    return Ok(x);
+                }
             }
-            Err(NotRun::WaitFailed(why)) => {
-                x.root = why;
-                return Ok(x);
-            }
-        },
+        }
     };
     x.root = clean(&root);
     let sess = session_dir(&x.id, &root);
-    if !root.is_empty() {
+    if !root.is_empty() && !no_repo {
         x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT)) {
             Ok(Head::Commit(_)) => {
                 let chosen = sess
                     .as_ref()
                     .and_then(|s| std::fs::read_to_string(s.join("comments.md.base")).ok())
                     .unwrap_or_default();
-                match review_base(&root, chosen.trim_end_matches('\n'), "", "") {
-                    Ok(b) => BaseRead::Base(b),
-                    Err(NotRun::Late) => BaseRead::TimedOut(SCAN_WAIT),
-                    Err(NotRun::WaitFailed(why)) => BaseRead::WaitFailed(why),
-                }
+                review_base(&root, chosen.trim_end_matches('\n'), "", "")
             }
             Ok(Head::Unborn) => BaseRead::Absent,
             // an exit 128, no git, or an answer that is no sha: said, never a base
