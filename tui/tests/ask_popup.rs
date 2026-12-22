@@ -541,3 +541,21 @@ fn the_step_line_wraps_and_keeps_the_mark() {
     assert!(s.contains(&format!("{}check", th.g.active)), "the check's mark is cut:\n{s}");
     golden("ask-popup-steps-60", &s);
 }
+
+/// #2669: an ask whose question has no options (`"options": []` reads as an empty list) still
+/// draws its question, and ↑, ↓ and space change nothing and do not panic.
+#[test]
+fn a_question_with_no_options_draws_and_its_keys_change_nothing() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let mut p = Popup::open(Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one("Empty", "Nothing to pick?", vec![])],
+    });
+    for k in [KeyCode::Down, KeyCode::Up, KeyCode::Char(' '), KeyCode::Down] {
+        assert_eq!(p.key(&th, k, area), Step::Stay);
+    }
+    assert_eq!((p.cur[0], p.top[0], p.picks[0].len()), (0, 0, 0), "nothing moved or was picked");
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Nothing to pick?"), "the question is drawn:\n{s}");
+}
