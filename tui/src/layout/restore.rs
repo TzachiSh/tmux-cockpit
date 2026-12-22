@@ -208,7 +208,8 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 /// one its transcript names ([`crate::data::transcript::first_cwd`]), under its account (#2406),
 /// and `p` is marked so. No other fallback: a folder tmux could not enter ([`folder_fault`],
 /// #1796), or an account, a transcript, a flag to pass again ([`check_flags`]) or an ssh command
-/// that is not there, fails the pane.
+/// that is not there, fails the pane. When whether its conversation runs cannot be told, the plan
+/// is refused, and the line names the pane and its claude before the reason (#2718).
 fn pane_fate(
     w: &dyn super::World,
     p: &mut PanePlan,
@@ -229,7 +230,10 @@ fn pane_fate(
             return fail("no session id saved".into());
         };
         let first = || started.iter().find(|(s, _)| s == id).map(|(_, at)| at.clone());
-        running = w.running(id)?.or_else(first);
+        running = w
+            .running(id)
+            .map_err(|e| format!("{target}, claude {}: whether it runs cannot be told: {e}", &id[..8]))?
+            .or_else(first);
     }
     let folder = match (&running, &mut p.run) {
         (

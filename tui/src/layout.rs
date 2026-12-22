@@ -134,7 +134,7 @@ impl World for Os {
     }
 
     fn running(&self, id: &str) -> Result<Option<String>, String> {
-        crate::resume::running(id).map_err(String::from)
+        crate::resume::running(id)
     }
 
     fn server_up(&self) -> Result<bool, String> {
