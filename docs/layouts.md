@@ -333,8 +333,11 @@ on top.
   and nothing while the option is unset. The option can be set by hand, so the trigger and the
   outcome are escaped as tmux's words in a refusal are. It refuses a value that is not three
   tab-split fields with the time in digits, naming the value, and a tmux it cannot read: `no tmux
-  server running` when none runs. The doctor's `layout-save` row prints that line
-  (docs/install.md).
+  server running` when none runs. Its read of the option ends in `\037` and the server's pid,
+  so a read tmux's format time limit cut, which comes back empty or short, is read again, up to
+  three times, and never passes for no record (#2747). Cut at each read, it refuses with `tmux
+  cut the read of @cockpit_layout_last three times`. The doctor's `layout-save` row prints
+  that line (docs/install.md).
 
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked` and `after-split-window`, and cockpit-tui's
@@ -653,7 +656,13 @@ on top.
   and the newest save, writes and prunes, so of two saves at once the later reads the newer
   layout. The list holds a shared one. Each waits up to 2 s for another save
   (`store::hold`), then gives up and says so.
-- **What is kept.** The newest `@cockpit_layout_keep` saves, 50 when unset. Of the older ones,
+- **What is kept.** The newest `@cockpit_layout_keep` saves, 50 when unset. The count is read
+  in the one `display-message` of the server's start and the restore decision, ended by `\037`
+  and the server's pid: a cut there would read the count as unset. So a read tmux's format time
+  limit cut is read again, up to three times (#2747). Cut at each read, the save fails: it writes
+  and removes nothing, says `tmux cut the server read three times`, and records it as
+  `failed:`. An automatic save prints nothing, so the record is where that shows: `layout
+  last`, and the doctor's `layout-save` row, which warns on a `failed:` record. Of the older ones,
   a save keeps the newest in each clock hour for 24 h and the newest in each day for 7 days,
   and removes the rest. Ages count from the newest save in the folder. Hours and days
   are UTC's, so a day ends at midnight UTC, not at local midnight. The rules add up, as borg's
@@ -694,7 +703,8 @@ on top.
   or an empty one,
   no state folder, a folder that is no private one, a folder another layout command (a save,
   a list, a plan or a restore) held past the wait,
-  a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a clock before 1970,
+  a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a server read or a
+  read of `@cockpit_layout_last` tmux cut at each of three reads, a clock before 1970,
   a save name taken or an old save that cannot be removed, where the line says the new save
   landed; 2 usage. On a refusal's line, tmux's words, its
   answers for the server's start and for the restore decision, and the value of

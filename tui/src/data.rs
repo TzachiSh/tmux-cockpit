@@ -204,6 +204,14 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
 /// The most calls [`reread`] makes for one read (#2704).
 pub(crate) const READ_TRIES: u32 = 3;
 
+/// What a read says when tmux cut `what` at each of [`READ_TRIES`] reads: the one place its words
+/// and their count are (#2747).
+pub(crate) fn cut_words(what: &str) -> String {
+    format!("tmux cut the {what} three times")
+}
+
+const _: () = assert!(READ_TRIES == 3, "cut_words says three");
+
 /// How [`reread`]'s `parse` read one answer it could not take.
 pub(crate) enum Parsed {
     /// Cut by tmux's format time limit, so the read is made again: what to say if every try is.
@@ -231,9 +239,19 @@ pub(crate) enum Reread {
 /// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three. The
 /// value comes with how many calls were made (#2699).
 pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<(T, u32), Reread> {
+    reread_by(tmux_said, args, parse)
+}
+
+/// [`reread`], each call made by `call` in place of [`tmux_said`]: a layout command reads tmux
+/// through its world, which a test stands in for (#2747).
+pub(crate) fn reread_by<T>(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    args: &[&str],
+    parse: impl Fn(&str) -> Result<T, Parsed>,
+) -> Result<(T, u32), Reread> {
     let mut cut = String::new();
     for calls in 1..=READ_TRIES {
-        let out = tmux_said(args).map_err(Reread::Tmux)?;
+        let out = call(args).map_err(Reread::Tmux)?;
         match parse(&out) {
             Ok(v) => return Ok((v, calls)),
             Err(Parsed::Cut(why)) => cut = why,
@@ -2539,15 +2557,10 @@ pub struct LayoutPane {
     pub resume_dir: Option<String>,
 }
 
-/// What [`layout_panes`] says when tmux cut its listing at each of [`READ_TRIES`] reads.
-pub(crate) const LISTING_CUT: &str = "tmux cut the pane listing three times";
-
-const _: () = assert!(READ_TRIES == 3, "LISTING_CUT says three");
-
 /// Why [`layout_panes`] gave no panes.
 #[derive(Debug)]
 pub enum Unlisted {
-    /// tmux's format time limit cut the listing at each read: [`LISTING_CUT`]
+    /// tmux's format time limit cut the listing at each read: [`cut_words`]
     Cut,
     /// the read that failed, or an agent list that is empty
     Failed(String),
@@ -2556,7 +2569,7 @@ pub enum Unlisted {
 impl std::fmt::Display for Unlisted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unlisted::Cut => f.write_str(LISTING_CUT),
+            Unlisted::Cut => f.write_str(&cut_words("pane listing")),
             Unlisted::Failed(why) => f.write_str(why),
         }
     }
