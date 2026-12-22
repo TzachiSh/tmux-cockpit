@@ -39405,7 +39405,11 @@ esac
 if [ -e "$CQD/between" ]; then
     case "\$*" in *"@panestate running"*)
         n=\$((\$(cat "$CQD/between") + 1)); echo "\$n" > "$CQD/between"
-        [ "\$n" != 2 ] || "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate needs-input ;;
+        if [ "\$n" = 2 ]; then
+            "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate needs-input
+            # and with a second file, the clock is armed again for the call sent again
+            [ ! -e "$CQD/second" ] || "$CQD/cutarm" "\$(cat "$CQD/second")"
+        fi ;;
     esac
 fi
 exec "$TMUX_REAL" -L "$CQ" "\$@"
@@ -39639,19 +39643,38 @@ is "#2719: a PostToolUse's running over a keyed ▲: a cut on @panestate's own n
 # resend, as a newer hook's (the shim's between file), and the ▲ stays.
 cqreset done =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqH)
 CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
-cqfired=0 cqlost=0 cqlost1=""
+cqfired=0 cqlost=0 cqlost1="" cqfj=()
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
     cqreset done =/b "" ""; echo 0 > "$CQD/between"
     cqat "$j" cqH
     [ "$(cat "$CQD/between")" -ge 2 ] || continue
     cqfired=$((cqfired + 1))
+    cqfj+=("$j")
     st=$(cqt display -p -t "$CQP" '#{@panestate}')
     [ "$st" = needs-input ] || { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j [$st]"; }
 done
 rm -f "$CQD/between"
 is "#2719: a needs-input written between a cut state write and its resend stays" "sent again lost=0" \
     "$([ "$cqfired" -gt 0 ] && echo 'sent again' || echo "never sent again in $CQN calls") lost=$cqlost${cqlost1:+, first $cqlost1}"
+# #2719: the call sent again tests @panestate with no else body, so a test the clock cuts reads
+# empty and skips. Each J that sent again above is run again with the resend's own first clock
+# calls cut in turn, K: the needs-input written before it stays, where a guard, which runs its body
+# on a cut test, would write running over it.
+cqlost=0 cqlost1="" cqk=0
+for j in "${cqfj[@]}"; do
+    for k in 1 2 3 4 5 6; do
+        cqreset done =/b "" ""; echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"
+        cqat "$j" cqH
+        [ "$(cat "$CQD/between")" -ge 2 ] || continue
+        cqk=$((cqk + 1))
+        st=$(cqt display -p -t "$CQP" '#{@panestate}')
+        [ "$st" = needs-input ] || { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j K=$k [$st]"; }
+    done
+done
+rm -f "$CQD/between" "$CQD/second"
+is "#2719: a resend whose test the clock cuts writes nothing" "cut lost=0" \
+    "$([ "$cqk" -gt 0 ] && echo cut || echo 'never sent again') lost=$cqlost${cqlost1:+, first $cqlost1}"
 # #2719: a Stop's list runs account-auto after its guarded call (auto_part). A resend is that
 # call alone, so each J of the write runs account-auto once at most. @cockpit_state_cmd names a
 # stand-in that logs its first word, the J, for each run.
