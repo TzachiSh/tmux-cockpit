@@ -1315,7 +1315,8 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
     };
     Some(PanePlan {
         saved_index: u32::try_from(p["index"].as_u64()?).ok()?,
-        cwd: text(&p["cwd"]),
+        // #2689: "" names no folder, so it is none saved, as `null` is
+        cwd: text(&p["cwd"]).filter(|c| !c.is_empty()),
         role: text(&p["role"])?,
         run,
         fate: PaneFate::There { missing: None },
@@ -1687,6 +1688,8 @@ mod tests {
         let home_acct = format!("{r}/.claude");
         let rows: Vec<(Value, String)> = vec![
             (pane_json(0, None, "", Value::Null), "no folder saved (shell)".into()),
+            // #2689: an empty folder is none saved, not a folder that is gone
+            (pane_json(0, Some(""), "", Value::Null), "no folder saved (shell)".into()),
             (
                 pane_json(0, Some(&format!("{r}/gone")), "", Value::Null),
                 format!("folder gone: {r}/gone (shell)"),

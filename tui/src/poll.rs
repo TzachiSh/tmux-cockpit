@@ -199,8 +199,9 @@ const E_CLAUDE: &str = "no claude on PATH";
 const E_FAIL: &str = "claude agents failed";
 const E_JSON: &str = "claude agents gave unreadable json";
 const E_CAP: &str = "tmux could not read the claude panes' screens";
-/// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372): that tick ends, and the
-/// poller stays and lists again at its next tick or poke.
+/// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372), or came back cut by tmux's
+/// format time limit at each of its reads (#2700): that tick ends, and the poller stays and lists
+/// again at its next tick or poke.
 const E_LATE: &str = "tmux was slow to answer the poller";
 /// The read of a pane's ask before its write failed (#2112): that ask is not written, and the
 /// state is.
@@ -624,9 +625,10 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// key whose dir option names another dir writes [`KEY_CLASH`] and starts nothing (#194). An empty
 /// one is published with this dir, a trailing `;` kept (#1908). The start writes no pid: the
 /// claim does, and the release takes it back. A run-shell that does not run, as tmux refused it
-/// or COCKPIT_READONLY is set, is Err with why, tmux's words for a refusal. The dir option this
-/// start published then goes back, while the slot holds no pid: a poller that claimed it meanwhile
-/// keeps it (#2421).
+/// or COCKPIT_READONLY is set, is Err with why, tmux's words for a refusal, and one tmux does not
+/// answer is Err that says it may still run ([`WriteError`](crate::data::WriteError)). The dir
+/// option this start published then goes back, while the slot holds no pid: a poller that claimed
+/// it meanwhile keeps it (#2421).
 ///
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
@@ -665,7 +667,7 @@ fn start(dir: Option<&str>) -> Result<(), String> {
             let drop = format!("set-option -gu {}", dir_opt_of(&key));
             tmux_set(&["if-shell", "-F", &equals(&slot_of(&key), ""), &drop]);
         }
-        return Err(format!("cannot start a poller: its run-shell did not run: {e}"));
+        return Err(e.refused_as(|e| format!("cannot start a poller: its run-shell did not run: {e}")));
     }
     Ok(())
 }

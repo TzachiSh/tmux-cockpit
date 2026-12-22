@@ -463,9 +463,9 @@ fn way_in(home: &Path, name: &str, dir: &Path, pool: &mut dyn FnMut() -> Result<
         Ok(_) => String::new(),
         Err(e) => format!(", and @cockpit_pool cannot be read, {e}"),
     };
-    let set = crate::msg::sh_quote(&format!("CLAUDE_CONFIG_DIR={}", home.join(format!("{PREFIX}{name}")).display()));
+    let dir = crate::msg::sh_quote(&home.join(format!("{PREFIX}{name}")).display().to_string());
     Err(format!(
-        "never used, no login in its .claude.json and no projects folder{login}{pool}: log in once with {set} claude, or name {name} in @cockpit_pool"
+        "never used, no login in its .claude.json and no projects folder{login}{pool}: log in once with CLAUDE_CONFIG_DIR={dir} claude, or name {name} in @cockpit_pool"
     ))
 }
 
@@ -789,6 +789,11 @@ mod tests {
         login_in, made_mark, made_number, next_folder, no_profile_dir, reading, run_under,
     };
 
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../../tests/fake/exec.rs");
+    }
+
     /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
     /// in its folder.
     #[test]
@@ -1017,7 +1022,7 @@ mod tests {
     /// path here holds a quote, and the pool.
     fn ways_in(h: &Path, n: &str) -> String {
         let dir = h.join(format!(".claude-{n}")).display().to_string();
-        format!(": log in once with 'CLAUDE_CONFIG_DIR={dir}' claude, or name {n} in @cockpit_pool")
+        format!(": log in once with CLAUDE_CONFIG_DIR='{dir}' claude, or name {n} in @cockpit_pool")
     }
     /// #2714: why that folder is skipped, `more` said before the two ways in.
     fn never_used(h: &Path, n: &str, more: &str) -> String {
@@ -1181,9 +1186,36 @@ mod tests {
         claude_dir(&h.0, "x");
         let found = find(&h.0, &empty_pool).unwrap();
         let dir = h.0.join(".claude-x").display().to_string().replace('\'', r"'\''");
-        let set = format!(": log in once with 'CLAUDE_CONFIG_DIR={dir}' claude, or name x in @cockpit_pool");
+        let set = format!(": log in once with CLAUDE_CONFIG_DIR='{dir}' claude, or name x in @cockpit_pool");
         let why = why_skipped(&found, &h.0, "x").unwrap_or_default();
         assert!(why.ends_with(&set), "{why}");
+    }
+
+    /// #2714: the advice's login, run by a shell as it is printed, starts claude with the folder
+    /// as its CLAUDE_CONFIG_DIR, though the folder's path holds a space and a single quote. The
+    /// claude is a stub on PATH that prints that variable.
+    #[test]
+    fn the_advice_s_login_runs_claude_on_the_folder_as_printed() {
+        let h = home("run it's");
+        claude_dir(&h.0, "x");
+        let found = find(&h.0, &empty_pool).unwrap();
+        let why = why_skipped(&found, &h.0, "x").unwrap_or_default();
+        let login = why
+            .split_once(": log in once with ")
+            .and_then(|(_, rest)| rest.strip_suffix(", or name x in @cockpit_pool"))
+            .unwrap_or_else(|| panic!("no login in the reason: {why}"));
+        let bin = h.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        exec::write_exec(&bin.join("claude"), "#!/bin/sh\nprintf '%s' \"$CLAUDE_CONFIG_DIR\"\n");
+        let o = std::process::Command::new("/bin/sh")
+            .args(["-c", login])
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap();
+        let got = (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned());
+        let want = (Some(0), h.0.join(".claude-x").display().to_string());
+        assert_eq!(got, want, "{login}: {}", String::from_utf8_lossy(&o.stderr));
     }
 
     /// #2714: a HOME that ends in `/` still knows a folder Add account made, as Add account spells

@@ -537,7 +537,8 @@ fn acct_note_fails_on_a_pane_that_is_no_pane_id_and_keeps_nothing() {
 
 /// #1604: [`acct_rig`]'s home and row, its stub tmux also giving `@cockpit_switch` as
 /// [`set_mode`] writes it, and writing each `if-shell` it gets to the file `if-shell`, one argument
-/// a line, and fails it under `STUB_IFFAIL`. The env for `acct-note`.
+/// a line, and fails it under `STUB_IFFAIL`, or answers it past the 2 s tmux gets under
+/// `STUB_IFSLOW` (#2695). The env for `acct-note`.
 fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
     let env = acct_rig(f, "");
     set_mode(f, mode);
@@ -549,6 +550,7 @@ fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
            [ ! -f '{d}/switch' ] ||\n\
            printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          if-shell) printf '%s\\n' \"$@\" > '{d}/if-shell'\n\
+           [ -z \"$STUB_IFSLOW\" ] || sleep 3\n\
            [ -z \"$STUB_IFFAIL\" ] || {{ echo 'zz no pane' >&2; exit 1; }} ;;\n\
          esac\n"
     );
@@ -633,6 +635,27 @@ fn acct_note_at_the_edge_says_when_tmux_starts_nothing() {
     let (ran, kept, asked) = edge_note(&f, &env, &reading_at(now, 40), &full);
     assert_eq!((ran, kept), ((Some(1), String::new()), Some(format!("{full}\n"))));
     assert!(asked.is_some(), "tmux was asked");
+}
+
+/// #2695: the edge's `if-shell` that tmux refuses is said in the edge's words with tmux's, and one
+/// tmux does not answer in 2 s says that it may still start, not that tmux started none.
+#[test]
+fn acct_note_at_the_edge_says_a_start_tmux_does_not_answer_may_still_happen() {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let said = |stub: &'static str| {
+        let f = fixture(&format!("acct-edge-{stub}"));
+        let mut env = edge_rig(&f, Some("auto"));
+        env.push((stub, "1".into()));
+        keep_reading(&f, "2", &reading_at(now, 40));
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let note = format!("%5 {}", reading_at(now, 100));
+        let (code, out, err) = verb_said(&f.0.join("state"), "acct-note", &note, &env);
+        (code, out, err, f.0.join("if-shell").exists())
+    };
+    let refused = "cockpit-tui: hook: tmux started no account-auto-all for 2: zz no pane\n";
+    assert_eq!(said("STUB_IFFAIL"), (Some(1), String::new(), refused.to_string(), true));
+    let late = "cockpit-tui: hook: tmux did not answer if-shell in 2 s; it may still do it\n";
+    assert_eq!(said("STUB_IFSLOW"), (Some(1), String::new(), late.to_string(), true));
 }
 
 /// #1604: a `@cockpit_switch` the closing edge does not know fails the hook, exit 1, which
@@ -837,7 +860,7 @@ fn accounts_takes_a_pooled_folder_and_dirs_reads_no_pool() {
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
     let skipped = format!(
-        "cockpit-tui: accounts: skipped {0}: never used, no login in its .claude.json and no projects folder: log in once with 'CLAUDE_CONFIG_DIR={0}' claude, or name mem in @cockpit_pool\n",
+        "cockpit-tui: accounts: skipped {0}: never used, no login in its .claude.json and no projects folder: log in once with CLAUDE_CONFIG_DIR='{0}' claude, or name mem in @cockpit_pool\n",
         mem.display()
     );
     let (code, out, err) = accounts_out(&[], &env);
@@ -968,7 +991,7 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 /// names (`w/a b'c`, which is there, #1796), and `%7` with nothing, as tmux does for a pane that
 /// is gone; and the board's FIELDS read with `row` when that file is there. It gives the agent list
 /// as `|claude|` (#2056). Each new-window it gets goes to a file named for it, one argument a line,
-/// and fails under `STUB_FAIL`.
+/// fails under `STUB_FAIL`, and is answered past the 2 s tmux gets under `STUB_SLOW` (#2695).
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
     claude_dir(&f.0, "2");
@@ -985,7 +1008,8 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
          esac ;;\n\
-         new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
+         new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
+           [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
@@ -1057,6 +1081,19 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     said(&["start", "2", "%7"], &env, "%7 is not there");
     env.push(("STUB_FAIL", "1".into()));
     said(&["start", "2", "%5"], &env, "tmux opened no window for 2");
+}
+
+/// #2695: a window tmux does not answer in 2 s may still open: `accounts start` says so, not that
+/// tmux opened no window, so a second try from the picker is not made blind. The stand-in took the
+/// new-window first.
+#[test]
+fn accounts_start_says_a_window_tmux_does_not_answer_may_still_open() {
+    let f = fixture("acct-start-late");
+    let mut env = start_rig(&f);
+    env.push(("STUB_SLOW", "1".into()));
+    let late = "cockpit-tui: accounts: tmux did not answer new-window in 2 s; it may still do it\n".to_string();
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(1), late));
+    assert!(f.0.join("new-window").exists(), "tmux got the new-window");
 }
 
 #[test]
@@ -1968,14 +2005,16 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// `show-option` the agent list `|claude|`. A
 /// `display-message -l` goes to the file `message`, one argument a line. `list-panes` lists the
 /// file `rows`, or none, and fails under `STUB_NOLIST` (#1604). Each respawn-pane or new-window
-/// goes to a file named for it, one argument a line, and fails under `STUB_FAIL`. The row is pane
-/// %5's: claude, `done`, in that folder, on `main`, and the pool is `main 2 3`. The env, and the
-/// row's fields, to change one and [`put_row`] it. #2696: the stub tmux adds each call's verb to
-/// the file `calls`, and the claude is [`switch_claude`]: on `auth status` it adds the folder it
-/// was asked for, the last part of `CLAUDE_CONFIG_DIR` or `main` with none, to `auth.log`, and
-/// answers by the file `auth-<folder>`: `out` not logged in, `slow` nothing for 60 s,
-/// `garbled` an exit 1 with words that are no JSON, and logged in with no such file.
-/// A file `flip` takes the place of the row first ([`flip_at_check`]).
+/// goes to a file named for it, one argument a line, fails under `STUB_FAIL`, and is answered past
+/// the 2 s tmux gets under `STUB_SLOW` (#2695). The row is pane %5's: claude, `done`, in that
+/// folder, on `main`, and the pool is `main 2 3`. The env, and the row's fields, to change one and
+/// [`put_row`] it. #2696: the stub tmux adds each call's verb to the file `calls`, and the claude
+/// is [`switch_claude`]: on `auth status` it adds the folder it was asked for, the last part of
+/// `CLAUDE_CONFIG_DIR` or `main` with none, to `auth.log`, and answers by the file
+/// `auth-<folder>`: `out` not logged in, `slow` nothing for 60 s, `garbled` an exit 1 with words
+/// that are no JSON, and logged in with no such file.
+/// A file `flip` takes the place of the row first ([`flip_at_check`]), and a file `flip-pool`
+/// then becomes `poolfail`, under which each show-options fails (#2714).
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");
@@ -1992,6 +2031,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          esac ;;\n\
          show-options) n=$(($(cat '{d}/shows' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{d}/shows'\n\
            [ \"$n\" != \"${{STUB_POOLFAIL-0}}\" ] || {{ echo 'zz no pool' >&2; exit 1; }}\n\
+           [ ! -f '{d}/poolfail' ] || {{ echo 'zz no pool' >&2; exit 1; }}\n\
            printf '@cockpit_pool\\037%s\\0371\\n' \"$(cat '{d}/pool')\"\n\
            [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\0371\\n' \"$(cat '{d}/switch')\" ;;\n\
          show-option) case \"$*\" in\n\
@@ -1999,7 +2039,8 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          esac ;;\n\
          list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            cat '{d}/rows' 2>/dev/null || : ;;\n\
-         respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
+         respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
+           [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
@@ -2010,6 +2051,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          n=${{CLAUDE_CONFIG_DIR:-main}}; n=${{n##*/}}\n\
          echo \"$n\" >> '{d}/auth.log'\n\
          [ ! -f '{d}/flip' ] || mv '{d}/flip' '{d}/row'\n\
+         [ ! -f '{d}/flip-pool' ] || mv '{d}/flip-pool' '{d}/poolfail'\n\
          case $(cat '{d}/auth-'\"$n\" 2>/dev/null) in\n\
            out) echo '{{\"authMethod\":\"none\"}}'; exit 1 ;;\n\
            slow) exec sleep 60 ;;\n\
@@ -2124,6 +2166,20 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     assert!(respawn.exists(), "an error state moves");
 }
 
+/// #2695: a restart tmux does not answer in 2 s may still happen: the switch exits 4 and says so,
+/// not that tmux did not restart the pane. The stand-in took the respawn-pane first.
+#[test]
+fn accounts_switch_says_a_restart_tmux_does_not_answer_may_still_happen() {
+    let f = fixture("acct-switch-late");
+    let (mut env, _) = switch_rig(&f);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    keep_reading(&f, "2", &reading_at(now, 100));
+    env.push(("STUB_SLOW", "1".into()));
+    let late = "cockpit-tui: accounts: tmux did not answer respawn-pane in 2 s; it may still do it\n".to_string();
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(4), checked(&["3"]) + &late));
+    assert!(f.0.join("respawn-pane").exists(), "tmux got the respawn-pane");
+}
+
 /// #2696: how the switch says to log in to the one account it passed over as not logged in.
 const LOG_IN_ONE: &str = "start a claude under it from the accounts picker and run /login";
 
@@ -2233,6 +2289,43 @@ fn accounts_switch_leaves_a_pane_moved_to_another_account_during_the_login_check
     refused_after(&f, &env, &["2"], why);
 }
 
+/// #2714: a pane moved during the login check to an account only the pool lets in, while the
+/// pool cannot be read, reads as on no account, and the refusal says the pool could not be read.
+#[test]
+fn accounts_switch_leaves_a_pane_moved_to_a_pool_only_account_and_says_the_pool_could_not_be_read() {
+    let f = fixture("acct-switch-pool-moved");
+    let (env, row) = switch_rig(&f);
+    let work = claude_dir(&f.0, "work");
+    std::fs::write(f.0.join("pool"), "main 2 3 work\n").unwrap();
+    flip_at_check(&f, &row, Field::Cfg, &work.display().to_string());
+    std::fs::write(f.0.join("flip-pool"), "").unwrap();
+    let (code, out) = accounts_on(&["switch", "%5"], &env);
+    let said = format!(
+        "{}cockpit-tui: accounts: %5 is on no account, not main as when the switch read it: nothing changed (a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux gave no @cockpit_pool",
+        checked(&["2"])
+    );
+    assert!(code == Some(1) && out.starts_with(&said), "{code:?} {out}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #2714: a pane on an account only the pool lets in, when the list's read of @cockpit_pool
+/// fails, reads as on no account, and the refusal says the pool could not be read. The stub
+/// fails its first show-options, the list's.
+#[test]
+fn accounts_switch_on_a_pane_of_a_pool_only_account_says_the_pool_could_not_be_read() {
+    let f = fixture("acct-switch-pool-pane");
+    let (mut env, mut row) = switch_rig(&f);
+    let work = claude_dir(&f.0, "work");
+    std::fs::write(f.0.join("pool"), "main 2 3 work\n").unwrap();
+    row[Field::Cfg.i()] = work.display().to_string();
+    put_row(&f, &row);
+    env.push(("STUB_POOLFAIL", "1".into()));
+    let (code, out) = accounts_on(&["switch", "%5"], &env);
+    let said = "cockpit-tui: accounts: the board names no account for %5, so the switch cannot tell which one it leaves (a folder only @cockpit_pool names is left out, as the pool cannot be read: tmux gave no @cockpit_pool";
+    assert!(code == Some(1) && out.starts_with(said), "{code:?} {out}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
 /// #2696: two accounts passed over are named in pool order, with how to log in to each.
 #[test]
 fn accounts_switch_names_each_account_it_passed_over() {
@@ -2302,6 +2395,20 @@ fn accounts_auto_all_moves_the_idle_panes_on_the_account_and_logs_the_busy_one()
             && log[1].starts_with(moves),
         "{log:?}"
     );
+}
+
+/// #2695: auto mode's restart that tmux does not answer in 2 s may still happen: its line says
+/// so, and not that the pane stays.
+#[test]
+fn accounts_auto_says_a_restart_tmux_does_not_answer_may_still_happen() {
+    let f = fixture("acct-auto-late");
+    let (mut env, _) = auto_rig(&f, Some("auto"), true);
+    env.push(("STUB_SLOW", "1".into()));
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    let late = "accounts auto %5: tmux did not answer respawn-pane in 2 s; it may still do it";
+    assert!(log.iter().any(|l| l == late) && !log.iter().any(|l| l.contains("stays")), "{log:?}");
+    assert!(f.0.join("respawn-pane").exists(), "tmux got the respawn-pane");
 }
 
 /// #2696: auto mode's line names the account the switch passed over as not logged in, and how to
@@ -3445,6 +3552,20 @@ fn a_stray_record_is_not_read_again() {
     assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
 }
 
+/// #2699: a hook whose read tmux's format time limit cut once counts both reads in its trace
+/// line: its `tmux_calls` is the same hook's count on a whole read, plus the read taken again.
+#[test]
+fn a_hook_read_cut_once_is_counted_as_two_tmux_calls_in_its_trace_line() {
+    let (code, calls, line, _) = routed("count-whole", "on", "", WHOLE);
+    assert_eq!(code, Some(0), "{calls}");
+    let whole = line.expect("a trace line")["tmux_calls"].as_u64().expect("a count");
+    let (code, calls, line, _) = routed_cut("count-cut", "on", "", WHOLE, "1");
+    assert_eq!(code, Some(0), "{calls}");
+    assert_eq!(calls.matches("\u{1e}show-options ").count(), 2, "read twice: {calls}");
+    let counted = &line.expect("a trace line")["tmux_calls"];
+    assert_eq!(counted, &serde_json::json!(whole + 1), "the cut read is a call too: {calls}");
+}
+
 /// #2704: a read tmux does not answer within its wait (`data::TMUX_WAIT`, 2 s) is no cut: it is not
 /// taken again, so a stuck server costs one wait, not three. The verb exits 1 with the read's
 /// words, one read made.
@@ -3494,12 +3615,19 @@ const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
 /// the session plugin's pane read, which rides in that call under its key, with `read`. It gives
 /// the exit, the calls logged, the one trace line, read right after the hook, and stdout.
 fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
+    routed_cut(name, trace, switch, read, "")
+}
+
+/// [`routed`], and when `cut` is not empty, the stub's first read answers with the
+/// `@cockpit_trace` record cut at its end, as tmux's format time limit leaves it (#2704).
+fn routed_cut(name: &str, trace: &str, switch: &str, read: &str, cut: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
          case $1 in\n\
          show-options)\n\
+         if [ -n \"$STUB_CUT\" ] && [ ! -e '{d}/cut' ]; then : > '{d}/cut'; printf '@cockpit_trace\\037on\\037\\n'; exit 0; fi\n\
          printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
@@ -3517,6 +3645,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         ("STUB_SWITCH", switch),
         ("STUB_READ", read),
         ("STUB_PANE", "%5"),
+        ("STUB_CUT", cut),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);

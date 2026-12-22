@@ -143,11 +143,12 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// are what tmux's format time limit leaves, so the whole call is made again by [`reread`], up to
 /// [`READ_TRIES`] calls in all, each answer read whole on its own, never joined to the records of
 /// an earlier one (#2704); a third cut is the error. Nothing to read makes no call: tmux with no
-/// command at all is new-session.
-pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>), String> {
+/// command at all is new-session. With the values and the answers comes how many tmux calls were
+/// made, each try one (#2699).
+pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
-        return Ok((vec![], vec![]));
+        return Ok((vec![], vec![], 0));
     }
     let gave = |e: &str| format!("tmux gave no {}: {e}", names.join(", "));
     let mut argv: Vec<String> = vec![];
@@ -192,14 +193,16 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         })?;
         Ok((values, answers))
     };
-    reread(&argv, parse).map_err(|e| match e {
-        Reread::Tmux(e) => gave(&e.to_string()),
-        Reread::Cut(why) | Reread::Bad(why) => why,
-    })
+    reread(&argv, parse)
+        .map(|((values, answers), calls)| (values, answers, calls))
+        .map_err(|e| match e {
+            Reread::Tmux(e) => gave(&e.to_string()),
+            Reread::Cut(why) | Reread::Bad(why) => why,
+        })
 }
 
 /// The most calls [`reread`] makes for one read (#2704).
-pub(crate) const READ_TRIES: usize = 3;
+pub(crate) const READ_TRIES: u32 = 3;
 
 /// How [`reread`]'s `parse` read one answer it could not take.
 pub(crate) enum Parsed {
@@ -225,13 +228,14 @@ pub(crate) enum Reread {
 /// the hook gives up on leaves a pane's state as it was until a later hook, which after a turn's
 /// last tool never comes (#2704). At most [`READ_TRIES`] calls. Each answer is parsed whole on its
 /// own, never joined to an earlier one, so no value is put together from two moments. A failed
-/// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three.
-pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<T, Reread> {
+/// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three. The
+/// value comes with how many calls were made (#2699).
+pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<(T, u32), Reread> {
     let mut cut = String::new();
-    for _ in 0..READ_TRIES {
+    for calls in 1..=READ_TRIES {
         let out = tmux_said(args).map_err(Reread::Tmux)?;
         match parse(&out) {
-            Ok(v) => return Ok(v),
+            Ok(v) => return Ok((v, calls)),
             Err(Parsed::Cut(why)) => cut = why,
             Err(Parsed::Bad(why)) => return Err(Reread::Bad(why)),
         }
@@ -240,14 +244,14 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
-/// #2596): `\x1f` and the server's pid, a global format (`format_cb_pid` in tmux's format.c) that
-/// tmux fills for any target, a pane that is gone too, as display-message takes `-t` with
-/// CMD_FIND_CANFAIL. Once tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms,
-/// `format_check_time`) trips, the rest of the read is lost: the answer stops short, or what is left
-/// of it comes back empty (#707, #1450). Either way a read cut anywhere ends with no pid, where a
-/// gone pane leaves only the pane's own fields empty, so a cut read is read again ([`reread`]) and a
-/// gone pane's is not.
-const READ_END: &str = "\u{1f}#{pid}";
+/// #2596), and of each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
+/// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
+/// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
+/// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
+/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
+/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty, so a cut
+/// read is read again ([`reread`]) and a gone pane's is not.
+pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
 /// line's newline. None for a cut read.
@@ -257,7 +261,7 @@ fn read_whole(answer: &str) -> Option<String> {
 
 /// `text` without its [`READ_END`]: up to its last `\x1f`. None when what follows that `\x1f` is
 /// not a pid, all digits, as a cut read or record leaves it empty, or when there is no `\x1f`.
-fn unended(text: &str) -> Option<&str> {
+pub(crate) fn unended(text: &str) -> Option<&str> {
     let (body, pid) = text.rsplit_once('\u{1f}')?;
     (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(body)
 }
@@ -461,13 +465,58 @@ impl From<TmuxError> for String {
     }
 }
 
+/// #2695: why a tmux write ([`tmux_write_said`]) is not known to have landed. Its Display is the
+/// text callers show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteError {
+    /// tmux did not answer the call, whose command word this is, in [`TMUX_WAIT`]. A write the
+    /// server took before the kill still lands ([`tmux_ran`]), so it may still be made.
+    Late(String),
+    /// The write was not made: tmux's words for its refusal, why no tmux ran, or
+    /// `COCKPIT_READONLY is set`.
+    Refused(String),
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteError::Late(word) => write!(f, "{}; it may still do it", no_answer(Some(word))),
+            WriteError::Refused(said) => f.write_str(said),
+        }
+    }
+}
+
+impl WriteError {
+    /// This error with the caller's own `refused` words, given tmux's, when the write was not
+    /// made, and as it is when tmux did not answer, as the write may still land.
+    pub fn map_refused(self, refused: impl FnOnce(String) -> String) -> WriteError {
+        match self {
+            WriteError::Late(_) => self,
+            WriteError::Refused(said) => WriteError::Refused(refused(said)),
+        }
+    }
+
+    /// The line a caller says for a write that failed: [`map_refused`](Self::map_refused)'s
+    /// Display.
+    pub fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
+        self.map_refused(refused).to_string()
+    }
+}
+
+/// A caller whose own error is text takes [`WriteError`]'s Display.
+impl From<WriteError> for String {
+    fn from(e: WriteError) -> String {
+        e.to_string()
+    }
+}
+
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing. It runs
 /// under [`bounded`](crate::panel::capture::bounded) for up to [`TMUX_WAIT`]. Past that the
 /// client is killed with its group, tui.log gets the command's first word and no more of its
 /// argv, and the call fails, as for a server that is gone. A write tmux took before the kill
-/// still lands: the caller sees it as failed. Within the wait it hands back how tmux ended,
-/// whatever the exit: its status, its stdout and its stderr. The tile previews (board.rs,
-/// #2369) read the stdout of a failed exit too.
+/// still lands, so [`tmux_write_said`] says it may still be made ([`WriteError::Late`]).
+/// Within the wait it hands back how tmux ended, whatever the exit: its status, its stdout and
+/// its stderr. The tile previews (board.rs, #2369) read the stdout of a failed exit too.
 pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
     use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
     let no_tmux = || TmuxError::Unreachable;
@@ -509,13 +558,17 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
     tmux_write_said(args).ok()
 }
 
-/// [`tmux_write`] with tmux's own words when it fails ([`tmux_said`]), and
+/// [`tmux_write`] with why it failed: [`WriteError::Late`] when tmux did not answer in
+/// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
 /// `COCKPIT_READONLY is set` under that guard.
-pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, String> {
+pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, WriteError> {
     if readonly() {
-        return Err("COCKPIT_READONLY is set".into());
+        return Err(WriteError::Refused("COCKPIT_READONLY is set".into()));
     }
-    tmux_said(args).map_err(String::from)
+    tmux_said(args).map_err(|e| match e {
+        TmuxError::NoAnswer => WriteError::Late(call_word(args).to_string()),
+        e => WriteError::Refused(e.to_string()),
+    })
 }
 
 /// [`tmux_write`], its answer dropped.
@@ -1491,6 +1544,27 @@ pub(crate) fn version_shaped(s: &str) -> bool {
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
 
+/// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
+/// in `@cockpit_agents_glob`.
+pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
+
+/// Whether a pane runs an agent now, from its [`GLOB_FIELD`] as read and its command: the glob
+/// names it, or the command is version-shaped, as a live claude renames itself. The poller's
+/// scan and the gone test (`panestate::gone`, #2711) ask it, and [`no_agent`] is its twin
+/// inside the server.
+pub fn runs_agent(glob: &str, cmd: &str) -> bool {
+    glob == "1" || version_shaped(&cmd_base(cmd))
+}
+
+/// [`runs_agent`]'s test as a tmux format on the pane, which reads 1 whole only when the pane
+/// runs no agent: [`GLOB_FIELD`] reads 0, and the command's basename does not match the regex,
+/// which is [`version_shaped`]'s rule on [`cmd_base`]: any leading dashes, a digit, then only
+/// digits, dots and underscores, two or more of them dots or underscores (case cannot matter to
+/// digits). The two copies of that rule live side by side here (#2711).
+pub fn no_agent() -> String {
+    format!("#{{&&:#{{==:{GLOB_FIELD},0}},#{{==:#{{m/r:^-*[0-9]+[._][0-9]*[._][0-9._]*$,#{{b:pane_current_command}}}},0}}}}")
+}
+
 fn find_session(pid: &str, procs_t: &mut Option<Procs>) -> String {
     agents::resolve(&lineage(pid, procs_t))
 }
@@ -1984,7 +2058,8 @@ impl Field {
 
 const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter. On tmux
+/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and a field of the
+/// poller's listing, where a filter its time limit cut would drop the row whole (#2700). On tmux
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
@@ -2390,7 +2465,7 @@ pub struct LayoutPane {
     pub auto_name: bool,
     pub pane: u32,
     /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
-    /// carry whole
+    /// carry whole, and when it is empty: tmux could not read the folder, as for a dead pane (#2689)
     pub cwd: Option<String>,
     pub runs: Runs,
     /// #2169: the wrapper the pane's claude runs under, when tmux names the pane by another program
@@ -2485,8 +2560,9 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
             _ => return None,
         },
         pane: f[Field::PaneIndex.i()].parse().ok()?,
-        // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
-        cwd: (f[Field::PathOdd.i()] == "0").then(|| f[Field::Path.i()].to_string()),
+        // a mark that is not 0 says the folder lost a \n, \t or \037 to the read, and an empty
+        // one is a folder tmux could not read (#2689)
+        cwd: (f[Field::PathOdd.i()] == "0" && !f[Field::Path.i()].is_empty()).then(|| f[Field::Path.i()].to_string()),
         runs,
         wrapper,
         shell_env,
@@ -2862,6 +2938,7 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
         &name,
     ])
     .map(drop)
+    .map_err(String::from)
 }
 
 /// #519: the board's agent test for one pane (`row_pane`: @panestate, an agentish
@@ -3044,10 +3121,12 @@ pub(crate) fn claude_id(p: &Pane) -> String {
 /// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
 /// turn is not over ([`Pane::turn_over`]: it started working, or its background subagents run or
 /// cannot be read), it runs another claude, or it is on another account. An accounts list that
-/// cannot be read is its own reason.
+/// cannot be read is its own reason. A pane on another account carries the pool's note
+/// ([`accounts::Found::with_pool_note`], #2714), as one billed to an account only the pool lets
+/// in reads as on no account when the pool cannot be read.
 pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
-    let listed = accounts::read()?.accounts;
-    let Some((p, on, _)) = agent_at(pane, &listed).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
+    let found = accounts::read()?;
+    let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
         return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
     };
     let unread = subagents::take_unread();
@@ -3080,7 +3159,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
             }
             Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed"));
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed")));
             }
             Seen::Claude(_) | Seen::Account(_) => {}
         }
@@ -4184,6 +4263,26 @@ mod tests {
         assert!(version_shaped(&comm_norm("2.1.318\n")) && !version_shaped(&comm_norm("bash\n")));
     }
 
+    /// #2711: a pane runs an agent when the glob field read 1, or its command is version-shaped
+    /// after the leading dashes and the path go, whatever the glob read.
+    #[test]
+    fn a_pane_runs_an_agent_by_its_glob_field_or_a_version_shaped_command() {
+        for (glob, cmd, want) in [
+            ("1", "claude", true),
+            ("1", "bash", true),
+            ("0", "2.1.246", true),
+            ("0", "-/opt/c/2_1_246", true),
+            ("", "2.1.246", true),
+            ("0", "claude", false),
+            ("", "claude", false),
+            ("0", "2.1", false),
+            ("0", "v2.1.246", false),
+        ] {
+            assert_eq!(runs_agent(glob, cmd), want, "{glob:?} {cmd:?}");
+        }
+        assert!(no_agent().contains(GLOB_FIELD));
+    }
+
     /// #508: an `@cockpit_agents` entry matches the command in any case, both sides folded.
     #[test]
     fn glob_entries_match_in_any_case() {
@@ -4387,6 +4486,9 @@ mod tests {
         assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
         f[Field::CfgUnseen.i()] = "1";
         assert_eq!(cfg(&f), None, "marked unseen, @panestate set");
+        f[Field::Path.i()] = "";
+        assert_eq!(layout_pane(&f, &mut None).unwrap().cwd, None, "#2689: a folder tmux could not read");
+        f[Field::Path.i()] = "/w";
         f[Field::PathOdd.i()] = "1";
         assert_eq!(layout_pane(&f, &mut None).unwrap().cwd, None, "a folder the read spaced");
         // no /proc/999999999: no argv to read
@@ -4701,6 +4803,19 @@ mod tests {
         assert_eq!(got, Ok(Err(TmuxError::NoAnswer)), "after {took:?}");
         assert_eq!(TmuxError::NoAnswer.to_string(), "tmux did not answer in 2 s");
         assert!(took >= TMUX_WAIT, "it ended after {took:?}");
+    }
+
+    /// #2695: a write tmux did not answer says it may still land, in the caller's place too, and
+    /// one tmux refused keeps tmux's words, which the caller words its own line with.
+    #[test]
+    fn a_late_write_may_still_land_and_a_refused_one_keeps_tmuxs_words() {
+        let late = WriteError::Late("new-window".into());
+        let said = "tmux did not answer new-window in 2 s; it may still do it";
+        assert_eq!(late.to_string(), said);
+        assert_eq!(late.refused_as(|e| format!("own words: {e}")), said);
+        let refused = WriteError::Refused("no such window: @9".into());
+        assert_eq!(refused.to_string(), "no such window: @9");
+        assert_eq!(refused.refused_as(|e| format!("own words: {e}")), "own words: no such window: @9");
     }
 
     /// #2364: the call past its wait is killed with its group: the stand-in and the sleep it
