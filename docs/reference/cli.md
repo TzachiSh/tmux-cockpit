@@ -51,10 +51,10 @@ the plugin's scripts call.
 plugin loads a binary that meets `TUI_MIN`, it asks `hook --abi` (`hook_abi_ok`),
 within `TUI_BOUND`. On any other answer it shows `TUI_ABI_MSG`, "cockpit-tui is not on the plugin's
 hook ABI N: run make tui", and `install.sh --check` fails its cockpit-tui row with
-that message as the fix. A binary that gives no answer within the bound gets
-`cockpit-tui at <path> did not answer hook --abi within 2 s` instead, with `TUI_FIX`
-(#2666). Unpinned, tui-fetch keeps such a binary, so the fix is a
-build from the tree. On ABI 9, a hook verb may print one line of Claude Code's hook
+that message as the fix. Unpinned, tui-fetch keeps such a binary, so the fix is a
+build from the tree. A binary that gives no answer within the bound gets
+`cockpit-tui at <path> did not answer hook --abi within 2 s` instead, with the plugin's
+folder and `TUI_FIX` at the load (#2666). On ABI 9, a hook verb may print one line of Claude Code's hook
 JSON on stdout, which `hook_run` hands on for `sub-reconcile` alone.
 
 `tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin

@@ -169,7 +169,11 @@ cockpit-tui: layout: the save to restore, <name>, cannot be read: <why>` for a s
 in schema 1, which `tm -r` would refuse too. An answer with exit 0 that is not a save line, one
 line of `layout list`'s four tab-separated fields with none empty, is refused the same way, by
 `tmux-cockpit: cockpit-tui layout pinned's answer is not a save line: <answer>`, its control
-characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`.
+characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`. A `layout
+pinned` that gives no answer within its bound, `TUI_LOCK_BOUND` (4 s), shows `tmux-cockpit:
+cockpit-tui at <path> did not answer layout pinned within 4 s: the saves folder may be on a slow
+or stuck drive. Automatic saves wait until the restore is decided: a config reload with a client
+on a session, or tm -r` (#2666).
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so

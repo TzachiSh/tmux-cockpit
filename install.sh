@@ -502,7 +502,8 @@ set*\ @catppuccin_window_current_text\ *)
     # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
     # save leaves on the server. A failed save warns. A skipped one is ok, with its line: an
     # automatic save skips during a restore and before the restore is decided. On a server whose
-    # `layout pinned` was refused as it started, that lasts past the first client, until a
+    # `layout pinned` was refused as it started, or gave no answer within TUI_LOCK_BOUND (#2666),
+    # that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
     # board missing or older than TUI_MIN runs no verb: the row skips (#1899). One on another
     # hook ABI still answers `layout last`. The timed saves run in the default poller: with

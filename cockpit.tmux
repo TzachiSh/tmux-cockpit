@@ -440,7 +440,8 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620), within TUI_BOUND: a silence is
-# tui_silent's line, not TUI_ABI_MSG (#2666). tui_rc keeps the answer for what
+# tui_silent's TUI_WHY with the folder and TUI_FIX, as a silent --version's, not TUI_ABI_MSG
+# (#2666). tui_rc keeps the answer for what
 # the load runs on the board on its own, the bumps below (#1899). A refusal is tui_refusal's words,
 # with the version, and the folder the fix runs in (#1739, #2102). With no timeout on PATH (4) it
 # is tui_refusal's line, as its fix runs in no folder (#2154).
@@ -449,7 +450,7 @@ case $tui_rc in
     0) hook_abi_ok
        case $? in
            0) ;;
-           3) tui_silent "$TUI_BOUND" "hook --abi"; lhint "tmux-cockpit: $REPLY" ;;
+           3) tui_silent "$TUI_BOUND" "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
        esac ;;
@@ -617,9 +618,12 @@ fi
 # `layout pinned` counts the server's own saves too (#1891), and the newest may be one of them.
 # An answer that is not a save line is refused by pinned_fields' words, as a refused one is by
 # the binary's (#1827). The read has TUI_LOCK_BOUND, as a stuck drive under the state folder would
-# hold the load: it takes the saves folder's lock, so a held lock is the binary's own line, and no
-# answer in time is tui_silent's line. Either way the restore stays undecided, as for a refused
-# one (#2666). With no timeout on PATH it is tui_refusal's line, and nothing is read.
+# hold the load: it takes the saves folder's lock, so a held lock is the binary's own line. No
+# answer in time is tui_silent's TUI_WHY with an ending of its own, not TUI_FIX: this board just
+# answered --version and hook --abi, so a rebuild changes nothing. The ending names what may be
+# slow and what decides the restore, which stays undecided either way, as for a refused one
+# (#2666): a reload with a client on a session (the lh_clients test at cockpit.tmux:694 sets
+# @cockpit_restore_decided), or tm -r (scripts/tm:200-202, decided() after a restore that ran). With no timeout on PATH it is tui_refusal's line, and nothing is read.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$(bound "$TUI_LOCK_BOUND" "$COCKPIT_TUI_BIN" layout pinned 2>&1)
@@ -633,7 +637,10 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
-        124) tui_silent "$TUI_LOCK_BOUND" "layout pinned"; lhint "tmux-cockpit: $REPLY" ;;
+        124) tui_silent "$TUI_LOCK_BOUND" "layout pinned"
+             lh_why="the saves folder may be on a slow or stuck drive"
+             lh_end="Automatic saves wait until the restore is decided: a config reload with a client on a session, or tm -r"
+             lhint "tmux-cockpit: $TUI_WHY: $lh_why. $lh_end" ;;
         125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
