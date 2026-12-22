@@ -295,10 +295,14 @@ pub fn sub(
         super::apply::apply(root, &r.ops);
         wake = r.wake.then(|| root.join("wake"));
     }
+    // a state write that may not have landed (#2719) is said after the put back and the start
     let sent = cx.pane.map_or(Ok(()), |pane| {
-        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now)))
-            .and_then(|()| back.as_deref().map_or(Ok(()), |d| put_back(pane, d)))
-            .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
+        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now))).and_then(|report| {
+            back.as_deref()
+                .map_or(Ok(()), |d| put_back(pane, d))
+                .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
+                .and_then(|()| report.map_or(Ok(()), Err))
+        })
     });
     let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
     let printed = match r.out.as_slice() {

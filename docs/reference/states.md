@@ -1212,7 +1212,11 @@ not healed: such a mark, or a mark cut whole, which prints an empty line, cannot
 set landed. The hook sends nothing again, and the verb's error is `tmux cut the state write of %N
 and its report, so it may not have landed`, a false alarm when only the mark was cut. A cut on
 `@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
-the new ▲ (#2719). The poller's writes print no mark, as it writes again on each good read. The
+the new ▲ (#2719). When the set's name and the unset of the ask's key or text are both cut in
+one call, the old text still stands, the call sent again refuses, and the ▲ stays with no word:
+two cuts in one call, accepted. A write the mark reports as maybe not landed ends nothing: the
+hook still sends its other state calls, the put back and the poller start, then fails. The
+poller's writes print no mark, as it writes again on each good read. The
 writes that unset `@panestate` (off, a session's end, idle, interrupted, input-ended and gone)
 carry no `-q`, so a cut there fails the whole call, and the verb says so.
 It reads these fields of the hook payload and writes them with `set-option -p`, which does not

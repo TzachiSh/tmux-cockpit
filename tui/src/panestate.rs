@@ -1028,7 +1028,7 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
 /// when it refuses the call or gives no answer, by [`send_with`]: a request's ([`request()`]). The
 /// hook's dispatcher sends the pane-state plugin's state with the pane writes before it (#2112).
 pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
-    send_with(pane, &[], vec![r], now, None)
+    send_with(pane, &[], vec![r], now, None)?.map_or(Ok(()), Err)
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
@@ -1039,7 +1039,9 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// the event is said once and gets no state. Nothing to send makes no call. When the first call
 /// fails, its words are the error, and no state sent alone is sent. Each state that sets
 /// `@panestate` ([`sets`]) carries a mark, its place in the call, which [`settle`] reads (#2719).
-pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<(), String> {
+/// A write the marks say may not have landed ends nothing: the states sent alone still go, and the
+/// first such [`Report`] comes back once they are sent.
+pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<Report, String> {
     let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(alone);
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
@@ -1063,21 +1065,23 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
         }
         argv.extend(call);
     }
+    let mut report: Report = None;
     if !argv.is_empty() {
         let said = sent(&argv)?;
         for (at, r) in marked.iter().enumerate() {
-            settle(pane, r, now, own, &said, at)?;
+            if let Some(why) = settle(pane, r, now, own, &said, at)? {
+                report.get_or_insert(why);
+            }
         }
     }
-    lone.into_iter().try_for_each(|r| {
+    for r in lone {
         let mark = sets(&r).map(|_| 0);
         let said = sent(&request_call(pane, r.clone(), now, mark))?;
-        if mark.is_some() {
-            settle(pane, &r, now, own, &said, 0)
-        } else {
-            Ok(())
+        if let Some(why) = settle(pane, &r, now, own, &said, 0)? {
+            report = report.or(Some(why));
         }
-    })
+    }
+    Ok(report)
 }
 
 /// `own` when the state `r` is the hook's own pane's call ([`owns`], or a relay's), as
@@ -1103,10 +1107,18 @@ fn sets(r: &Req) -> Option<&'static str> {
 /// The `at`th mark in `said`, tmux's answer to a state write ([`mark_clause`]): the state it
 /// shows and whether the mark is whole, its last field the server's pid. A mark the format time
 /// limit cut whole prints an empty line, and no other command of a state call prints one on a clean
-/// run (set-option, if-shell, `run-shell -b`, and `run-shell -C` of the boards' `wait-for -S`
-/// list print nothing), so with no such mark an empty line is a cut mark that shows no state. None
-/// when the call printed neither, as a guard that refused prints nothing. In a call with two marks,
-/// one refused and one cut whole, the refused one reads as cut too.
+/// run, so with no such mark an empty line is a cut mark that shows no state. Each of these was
+/// checked to print nothing:
+/// - the plugins' pane writes, set-option and if-shell
+/// - session.rs's `run-shell -C` of `@cockpit_layout_bump`, a set-option and a
+///   `run-shell -b -d 1` (cockpit.tmux's `ls_bump`)
+/// - the own part, the ask's and the text's writes, the counts' clears and the tail's sums,
+///   set-option and if-shell
+/// - auto mode's `run-shell -b`
+/// - the tail's `run-shell -C` of the boards' `wait-for -S` list
+///
+/// None when the call printed neither, as a guard that refused prints nothing. In a call with two
+/// marks, one refused and one cut whole, the refused one reads as cut too.
 fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
     let head = format!("{MARK}{at}:");
     let Some(rest) = said.lines().find_map(|l| l.strip_prefix(head.as_str())) else {
@@ -1129,28 +1141,28 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
 /// into a guard's format.
-fn settle(pane: &str, r: &Req, now: Option<u64>, own: Option<(&Own, u64)>, said: &str, at: usize) -> Result<(), String> {
-    let Some(want) = sets(r) else { return Ok(()) };
+fn settle(pane: &str, r: &Req, now: Option<u64>, own: Option<(&Own, u64)>, said: &str, at: usize) -> Result<Report, String> {
+    let Some(want) = sets(r) else { return Ok(None) };
     let tries = crate::data::READ_TRIES;
     let mut seen = mark_of(said, at);
     for n in 1..=tries {
         let shown = match seen {
-            None => return Ok(()),
-            Some((s, true)) if s == want => return Ok(()),
+            None => return Ok(None),
+            Some((s, true)) if s == want => return Ok(None),
             Some((s, false)) if s.is_empty() => {
-                return Err(format!(
+                return Ok(Some(format!(
                     "tmux cut the state write of {pane} and its report, so it may not have landed"
-                ));
+                )));
             }
             Some((s, _)) => s,
         };
         if !["", "running", "needs-input", "done", "error"].contains(&shown.as_str()) {
-            return Err(format!(
+            return Ok(Some(format!(
                 "the state write of {pane} found @panestate holding {shown:?}, which no state write leaves"
-            ));
+            )));
         }
         if n == tries {
-            return Err(format!("tmux cut the state write of {pane} {tries} times"));
+            return Ok(Some(format!("tmux cut the state write of {pane} {tries} times")));
         }
         crate::data::log(&format!("tmux cut the state write {pane}, try {n} of {tries}"));
         let mark = Some(Mark {
@@ -1164,8 +1176,14 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, own: Option<(&Own, u64)>, said:
         };
         seen = mark_of(&sent(&call)?, 0);
     }
-    Ok(())
+    Ok(None)
 }
+
+/// What [`settle`] says of a state write that tmux took (#2719): none when it landed or was
+/// refused, else why it may not have. Unlike a call tmux refused or did not answer, it ends no list:
+/// [`send_with`] sends the calls after it and gives the first such word back at the end, and the
+/// hook runs its put-back and poller start before it says it.
+pub type Report = Option<String>;
 
 /// Whether the state `r` goes as a tmux call of its own after the dispatch's first ([`send_with`]):
 /// [`Req::Recount`], and [`Req::Running`], a Stop's after its done when the review-gate plugin
