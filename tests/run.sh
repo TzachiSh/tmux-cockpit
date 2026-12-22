@@ -27897,13 +27897,14 @@ echo "== accounts switch restarts a pane's claude under the next open account (#
 # session, and without the login variable tmux's environment holds. The stub then waits, so the
 # pane stays to be counted. The done pane holds a session id, which the switch unsets in the call
 # that restarts the pane (#1604). The stub's first act, as the new claude's first hook would, sets
-# @panestate, and that write lands after the unsets and stays.
+# @panestate, and that write lands after the unsets and stays. Asked `auth status` before a restart
+# (#2696), the stub says logged in.
 if need_tmux "accounts switch"; then :; else
 ASW="cockpit-asw-$$"; SOCKS="$SOCKS $ASW"
 aswd=$(cd -P "$(mktmpd)" && pwd); aswh="$aswd/h"; aswf="$aswd/a b'c #d"
 mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
-printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
+printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_API_KEY-none}' \
     '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @panestate running' \
     'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$ASWOUT.pcd"' \
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
@@ -28008,7 +28009,8 @@ unset -f asw_wins
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
 is "a pane whose claude has not loaded the account mod restarts, and stderr says why (#1817)" \
-    "cockpit-tui: accounts: $aswp restarts under 3, not through the account mod: its claude has not loaded the account mod" \
+    "cockpit: checking the login of 3 (up to 10 s)
+cockpit-tui: accounts: $aswp restarts under 3, not through the account mod: its claude has not loaded the account mod" \
     "$(asw_run "$aswp")"
 until_file "$aswd/out" '?*'
 is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
@@ -28097,7 +28099,10 @@ amstok="$amsd/cfg/tmux-cockpit/tokens/2"
 mkdir -p "$amsd/bin"
 ln -s "$(command -v python3)" "$amsd/bin/claude"
 AMSPANE="exec -a claude $(tq "$amsd/bin/claude") -c 'import time; time.sleep(14400)'"
-printf '%s\n' '#!/bin/sh' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
+printf '%s\n' '#!/bin/sh' 'if [ "$*" = "auth status" ]; then' \
+    '    printf "%s\n" "${CLAUDE_CONFIG_DIR-main}" >> "$AMSAUTH"' \
+    '    [ ! -f "$AMSAUTH.out" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
+    '    exit 0' 'fi' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
     'exec tail --pid="$AMSPID" -f "$SUITE_IDLE"' > "$amsd/zzclaude"
 chmod +x "$amsd/zzclaude"
 SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$AMS" -f /dev/null -- -d -s t \
@@ -28125,7 +28130,7 @@ ams_done loaded
     set-environment -g AMSOUT "$amsd/out" \; set-environment -g AMSPID "$$" >/dev/null 2>&1
 ams_run() {
     HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" \
-        COCKPIT_CLAUDE="$amsd/zzclaude" TMUX="$SOCKDIR/$AMS,0,0" \
+        COCKPIT_CLAUDE="$amsd/zzclaude" AMSAUTH="$amsd/auth" TMUX="$SOCKDIR/$AMS,0,0" \
         "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
 }
 ams_pid() { "$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{pane_pid}' 2>/dev/null; }
@@ -28134,6 +28139,9 @@ ams_bill() {
         '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_mod}|#{@cockpit_bill_said}' 2>/dev/null
 }
 amspid=$(ams_pid)
+# #2696: the stub claude says every folder is not logged in, which only a restart asks: the mod's
+# way bills on the account's setup-token, not the folder's login, so it asks nothing.
+: > "$amsd/auth.out"
 amso=$(ams_run "$amsp")
 is "accounts switch on a pane with the account mod keeps its claude's process (#1817)" \
     "$amspid" "$(ams_pid)"
@@ -28145,6 +28153,9 @@ amso=$(ams_run "$amsp")
 is "a switch onto the pane's own login account clears the bill and restarts nothing (#1817)" \
     "$amspid|||$amsm||cockpit-tui: accounts: $amsp is billed to its login account main again" \
     "$(ams_pid)|$(ams_bill)|$amso"
+is "a switch through the account mod asks no folder's login, though claude would say it is out (#2696)" \
+    "" "$(cat "$amsd/auth" 2>/dev/null)"
+rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
     set -p -t "$amsp" @cockpit_bill_said 'refused 2 it was answered 401' >/dev/null 2>&1
@@ -28152,7 +28163,8 @@ ams_done loaded
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 is "a pane whose mod refused the token restarts under the next open account, and stderr names the refusal (#1817)" \
-    "cockpit-tui: accounts: $amsp restarts under main, not through the account mod: the account mod refused 2's token: it was answered 401" \
+    "cockpit: checking the login of main (up to 10 s)
+cockpit-tui: accounts: $amsp restarts under main, not through the account mod: the account mod refused 2's token: it was answered 401" \
     "$(ams_run "$amsp")"
 is "the restart forgets the bill, its file, the mod's mark and what the mod said (#1817)" \
     "|||" "$(ams_bill)"
@@ -28164,7 +28176,8 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 mv "$amstok" "$amstok.off"
 ams_done loaded
 is "a pane whose next account has no token file restarts, and stderr names the file (#1817)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: the file is missing or not reachable;|||" \
+    "cockpit: checking the login of 2 (up to 10 s)
+cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: the file is missing or not reachable;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 mv "$amstok.off" "$amstok"
 # A token file accounts kept refuses restarts the same way, in the mod's words (#2334).
@@ -28174,7 +28187,8 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 chmod 644 "$amstok"
 ams_done loaded
 is "a pane whose next account's token file is not mode 600 restarts, and stderr says why in the mod's words (#2334)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: file mode 644, not 600;|||" \
+    "cockpit: checking the login of 2 (up to 10 s)
+cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: file mode 644, not 600;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 chmod 600 "$amstok"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" >/dev/null 2>&1
@@ -28183,7 +28197,8 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 : > "$amstok"
 ams_done loaded
 is "a pane whose next account's token file is empty restarts, and stderr says so (#2334)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: the file is empty;|||" \
+    "cockpit: checking the login of 2 (up to 10 s)
+cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2's setup-token file at $amstok is refused: the file is empty;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 printf 'sk-ant-oat01-fake\n' > "$amstok"
 # The rows after it start with no bill, whatever this switch wrote.
@@ -28232,7 +28247,8 @@ is "a session's end forgets the bill, its file, the mod's mark and what the mod 
     "2|$amsd/cfg/t|$amsm|on 2;|||" "$amso;$(ams_bill)"
 "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
 is "a new claude in the pane after that end restarts on a switch, as it has not loaded the account mod (#1817)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
+    "cockpit: checking the login of 2 (up to 10 s)
+cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
 # #2290: agent-state session at the claude's SessionStart, with the claude's CLAUDE_PID, as Claude
 # Code runs its hook, names it in @cockpit_claude_pid. account-mod loaded names the claude by the
@@ -28267,7 +28283,8 @@ ams_start
 is "a new claude after a crash drops the bill, its file, the mod's mark and what the mod said at its SessionStart (#2290)" \
     "|||" "$(ams_bill)"
 is "a new claude after a crash restarts on a switch, as its SessionStart dropped the mark of the claude before it (#2290)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
+    "cockpit: checking the login of 2 (up to 10 s)
+cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
     "$(ams_run "$amsp")"
 # #2646: a claude whose mod wrote its loaded mark before its SessionStart hook ran. The mark
 # names the claude the mod runs in, by its CLAUDE_PID, and that claude's SessionStart, which drops
@@ -28298,7 +28315,8 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
     >/dev/null
 ams_done held
 is "a pane whose account mod the built-in guard holds off restarts, and stderr names the guard (#2331)" \
-    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: Claude Code's built-in guard keeps the account mod off this pane's model requests;|||" \
+    "cockpit: checking the login of 2 (up to 10 s)
+cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: Claude Code's built-in guard keeps the account mod off this pane's model requests;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 # #2290: the session hook's one read takes @cockpit_claude_pid with each \x1f in it a space, so a
 # value set by hand that holds one leaves the read's other fields where they are: a prompt of the
@@ -28313,6 +28331,34 @@ printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prom
 is "a claude pid holding a unit separator leaves the session hook's read whole, so a prompt of the pane's session keeps its start folder (#2290)" \
     "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d|$amsd/keep" \
     "$("$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{@cockpit_session}|#{@cockpit_resume_dir}' 2>/dev/null)"
+# #2696: the passed-over words on the two ways that restart nothing. A fresh claude in the pane,
+# done, its mod loaded: 2 has no token file, so it would take the restart, and claude says its
+# folder is not logged in, so it is passed over, and 3, whose token file is kept, is billed
+# through the mod. Then, billed to 2, with the pool 3 main 2 and no token file for 3, the switch
+# passes over 3 and goes back to the pane's login account, main.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
+    set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
+    set -pqu -t "$amsp" @cockpit_bill_said \; set -pqu -t "$amsp" @cockpit_claude_pid >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+ams_done loaded
+amstok3="$amsd/cfg/tmux-cockpit/tokens/3"
+(umask 077; printf 'sk-ant-oat01-fake\n' > "$amstok3")
+mv "$amstok" "$amstok.off"
+: > "$amsd/auth.out"
+amspass="not logged in: start a claude under it from the accounts picker and run /login"
+is "a bill through the account mod names the account it passed over as not logged in (#2696)" \
+    "cockpit: checking the login of 2 (up to 10 s)
+cockpit-tui: accounts: $amsp is billed to 3 through the account mod; passed over 2, $amspass" \
+    "$(ams_run "$amsp")"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 \; \
+    set -p -t "$amsp" @cockpit_bill_said 'on 2' \; set -g @cockpit_pool "3 main 2" >/dev/null 2>&1
+mv "$amstok3" "$amstok3.off"
+is "a return to the login account names the account it passed over as not logged in (#2696)" \
+    "cockpit: checking the login of 3 (up to 10 s)
+cockpit-tui: accounts: $amsp is billed to its login account main again; passed over 3, $amspass" \
+    "$(ams_run "$amsp")"
+rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
 rm -rf "$amsd"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
@@ -33742,7 +33788,8 @@ echo "== cockpit-board: switch %N runs accounts switch on the pane, its answer t
 # must not show: a restart and why not through the account mod, or with SW_MOD set a bill
 # through the mod (#1817). The board comes back on the pane with the answer as its note: ✓ and
 # how it moved, ✕ and the switch's reason on a refusal, the pane named by its label (#1407),
-# which the board keeps until a key.
+# which the board keeps until a key. The stub's switch says on stdout that it checks a login, and
+# the board's own stdout is kept in a file (#2696).
 if need_tmux "the board's switch verb"; then :; else
 SWB="cockpit-swb-$$"; SOCKS="$SOCKS $SWB"; SWD=$(mktmpd)
 mkdir -p "$SWD/state"
@@ -33753,6 +33800,7 @@ cat > "$SWD/bin" <<SWBIN
 [ "\$1" != label ] || { printf 'lbl%s\n' "\${2#%}"; exit 0; }
 if [ "\$1 \${2:-}" = "accounts switch" ]; then
     printf '%s\n' "\$*" > "$SWD/sargv"
+    echo 'cockpit: checking the login of 2 (up to 10 s)'
     echo 'cockpit-tui: accounts: claude runs on account 3 in %9, so no trust was copied' >&2
     if [ -n "\${SW_MOD:-}" ]; then
         echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod" >&2; exit 0
@@ -33779,7 +33827,7 @@ sw_run() {                    # one trip with switch $SWP: the board's second ar
     local cmd
     cmd="env SW_PANE=$SWP ${SW_ENV:-} COCKPIT_TUI_BIN=$(tq "$SWD/bin")"
     cmd+=" XDG_STATE_HOME=$(tq "$SWD/state") COCKPIT_LOG=$(tq "$SWD/tui.log")"
-    cmd+=" $(tq "$DIR/scripts/cockpit-board") -p $SWP; echo x > $(tq "$SWD/done")"
+    cmd+=" $(tq "$DIR/scripts/cockpit-board") -p $SWP > $(tq "$SWD/out"); echo x > $(tq "$SWD/done")"
     "$TMUX_REAL" -L "$SWB" new-window -d -c "$SWD" -t t: "$cmd"
     until_file "$SWD/done" 'x'
     sed -n '2,$p' "$SWD/bargv"
@@ -33807,6 +33855,10 @@ case $swo in
 esac
 is "switch %N runs accounts switch on the pane the board named (#1725)" \
     "accounts switch $SWP" "$(cat "$SWD/sargv" 2>/dev/null)"
+# #2696: what the switch prints on stdout, as its line before a login check, reaches the board's
+# popup while it runs, and is not its note.
+is "the switch's checking line reaches the board's popup, not its note (#2696)" \
+    1 "$(command grep -cxF 'cockpit: checking the login of 2 (up to 10 s)' "$SWD/out" 2>/dev/null)"
 swno="✕ cockpit: not switched: lbl${SWP#%} is running a turn: switch it once it is done"
 swo=$(SW_ENV=SW_NO=1 sw_run)
 case $swo in
