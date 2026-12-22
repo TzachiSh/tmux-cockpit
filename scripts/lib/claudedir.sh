@@ -129,6 +129,9 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # under sub-reconcile took its concession, rewake cap and queued review, and its script is
 # --concede alone, no hook (#2112); mine still names it, so --uninstall --hooks takes it out. The
 # wake, sub-taskstop and review-gate entries keep their event, so the walk keeps each hook's event.
+# short_end($e) is SessionEnd's sub-end with no timeout or one under the example's 15 s, which
+# Claude Code's 1.5 s SessionEnd budget can cancel before its write (#2711): retired too, so
+# --hooks puts the example's line in its place, and olds says which of the two it is.
 # each_hook is each hook of hooks_at with its event, {e, h}: olds and ch_n's count walk with it.
 # one_value is the file's one JSON value. jq runs a filter once for each value its inputs hold, so
 # a settings.json of two would be read as its first. Under -n jq reads nothing itself, and inputs
@@ -145,19 +148,25 @@ def runs($re): (.command // "") | test($re);
 def ours($tail): runs("^" + root + $tail);
 def mine: ours("/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$")
     or runs("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$");
+def short_end($e): $e == "SessionEnd" and ours("/scripts/agent-state sub-end$")
+    and (.timeout // 0) < 15;
 def retired($e): ($e == "TeammateIdle" and ours("/scripts/agent-state wake$"))
     or ours("/scripts/agent-state running$")
     or ours("/scripts/agent-state done$")
     or ours("/scripts/agent-state off$")
     or ($e == "PostToolUse" and ours("/scripts/agent-state sub-taskstop$"))
-    or ($e == "Stop" and ours("/scripts/review-gate$"));
+    or ($e == "Stop" and ours("/scripts/review-gate$"))
+    or short_end($e);
 def hooks_at(f): objects | .hooks | objects | f | arrays | .[] | objects | .hooks | arrays | .[]
     | objects;
 def each_hook: . as $s | objects | .hooks | objects | keys[] as $e | $s | hooks_at(.[$e]) | {e: $e, h: .};
 def unroot: gsub(root; "\u0000");
 def cmds($e): [hooks_at(.[$e]) | .command | strings | unroot];
 def olds: [each_hook as {e: $e, h: $h} | $h | select([retired($e)?] == [true])
-    | $e + " " + (.command | sub(".*/scripts/"; ""))] | unique;
+    | $e + " " + (.command | sub(".*/scripts/"; ""))
+      + if short_end($e)
+        then if .timeout == null then " with no timeout" else " with a timeout under 15 s" end
+        else "" end] | unique;
 def example_ok: .hooks | type == "object"
     and all(.[]; type == "array" and all(.[]; (.hooks | type == "array")
         and all(.hooks[]; .command | type == "string")))
