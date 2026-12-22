@@ -26,9 +26,9 @@ const US: &str = "\x1f";
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
 /// state and session, @panestate, the poller slot `slot`, the pane's dir and its title. A newline
 /// left in a row splits it, and [`pane_listing`] reads a split row as cut at each read (#2718), so
-/// the command, the job's name and session and the dir turn a newline, a tab and a `\037` into a
-/// space: tmux keeps an option's value as it was set, and 3.6 printed an argv0 raw. tmux 3.8
-/// cleans a title (`clean_name` in tmux.c). The rest hold none: the view mark is 1
+/// the job's name and session and the dir turn a newline, a tab and a `\037` into a space, in one
+/// bracket class: tmux keeps an option's value as it was set. tmux 3.8 cleans a command and a title
+/// (`clean_name` in tmux.c). The rest hold none: the view mark is 1
 /// (`panestate::view_part`), the foreground mark a time (`panestate::own_part`), the job's id
 /// scrubbed (`scrub` in tui/src/poll.rs) and its state a word (`Tick::apply`), @panestate a
 /// state word (`panestate::poll_call`) and the slot a pid (`claim` in tui/src/poll.rs).
@@ -37,17 +37,18 @@ fn pane_fmt(slot: &str) -> String {
     let owner = format!("#{{{slot}}}");
     [
         "#{pane_id}",
-        "#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{pane_current_command}}}}",
+        // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
+        "#{pane_current_command}",
         glob,
         "#{@cockpit_agentview}",
         "#{@cockpit_fg}",
         "#{@cockpit_job}",
-        "#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_name}}}}",
+        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_job_name}}",
         "#{@cockpit_job_state}",
-        "#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_session}}}}",
+        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_job_session}}",
         "#{@panestate}",
         &owner,
-        "#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
+        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_cfg}}",
         "#{pane_title}",
     ]
     .join("\t")
@@ -600,7 +601,7 @@ mod tests {
 
     #[test]
     fn the_scan_reads_thirteen_fields_the_title_last() {
-        // a tab inside a field is its strip's, followed by no #
+        // a tab inside a field is in its strip's class, followed by no #
         let f = pane_fmt("@cockpit_poll_pid_7");
         assert_eq!(f.split("\t#").count(), 13);
         assert_eq!(f.split("\t#").nth(10), Some("{@cockpit_poll_pid_7}"));

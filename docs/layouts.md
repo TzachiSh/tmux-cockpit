@@ -634,11 +634,10 @@ on top.
   claude with no `@panestate` would be saved as a shell. The empty list's refusal names the
   fix, loading the plugin in the tmux config. A row that does not parse is left out, and the
   line says how many panes were. Every field that can hold a newline, a tab or a `\037` turns
-  it into a space: a pane option keeps the value it was set to, and tmux 3.6 printed a command
-  whose argv0 holds one raw. A row split at a newline would read as cut at each read for as long
-  as its pane lives (#2718). A row without its end, `\037` and the server's pid, was cut by
-  tmux's 100 ms format time limit, and
-  the listing is read again, up to three times (`data::pane_listing`, #2718). A save whose
+  it into a space, as a pane option keeps the value it was set to. A row split at a newline
+  would read as cut at each read for as long as its pane lives (#2718). A row without its end,
+  `\037` and the server's pid, was cut by tmux's 100 ms format time limit, and the listing is
+  read again, up to three times (`data::pane_listing`, #2718). A save whose
   listing was cut at each read writes no save. It says `tmux cut the pane listing three times;
   no save written` and records it as `cut:`. An automatic save writes that line to the log
   instead, as it prints nothing.

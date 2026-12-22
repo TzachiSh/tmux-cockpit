@@ -39795,10 +39795,11 @@ fi
 
 echo "== cockpit-tui poll (#2718): a pane option with a newline leaves the poller's listing whole =="
 # tmux keeps a pane option's value as it was set, a newline too: no set-option cleans one (3.8
-# and master), so the poller's listing turns one into a space. A row split in two at it would read
-# as cut at each read, and every tick would end before its writes while the pane lives. Two panes
-# that run no agent: the good one with a view mark, which the tick takes off, and the odd one
-# with a job name holding a newline. One poll --once, with the timed layout save off.
+# and master), so the poller's listing turns one into a space in each option whose writer may
+# leave one. A row split in two at it would read as cut at each read, and every tick would end
+# before its writes while the pane lives. Two panes that run no agent: the good one with a view
+# mark, which the tick takes off, and the odd one with a newline in one option at a time. One
+# poll --once each, with the timed layout save off.
 if need_tmux "poll odd option"; then :; else
 PO="cockpit-podd-$$"; SOCKS="$SOCKS $PO"; POD=$(mktmpd); mkdir -p "$POD/bin" "$POD/w" "$POD/h"
 pot() { "$TMUX_REAL" -L "$PO" "$@" 2>/dev/null; }
@@ -39806,8 +39807,6 @@ pot -f /dev/null new-session -d -s t -x 80 -y 24 -c "$POD/w" 'exec sleep 300'
 POG=$(pot display -p -t t: '#{pane_id}')
 POO=$(pot split-window -d -P -F '#{pane_id}' -t t: -c "$POD/w" 'exec sleep 300')
 pot set -g @cockpit_layout_interval off
-pot set -p -t "$POG" @cockpit_agentview 1
-pot set -p -t "$POO" @cockpit_job_name "$(printf 'a\nb')"
 cat > "$POD/bin/tmux" <<POSHIM
 #!/bin/sh
 case " \$* " in
@@ -39816,13 +39815,23 @@ esac
 exec "$TMUX_REAL" -L "$PO" "\$@"
 POSHIM
 chmod +x "$POD/bin/tmux"
-env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PO,0,0" \
-    HOME="$POD/h" XDG_STATE_HOME="$POD/state" PATH="$POD/bin:$PATH" \
-    timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>"$POD/err"
-is "#2718: a pane whose job name holds a newline leaves the poller's listing whole, and the good pane's view mark goes" \
-   "1||" "$(grep -c . "$POD/lp" 2>/dev/null)|$(pot show -gqv @cockpit_poll_err)|$(pot show -pqv -t "$POG" @cockpit_agentview)"
+po_once() {                   # <option>: "<listings>|<@cockpit_poll_err>|<good pane's view mark>"
+    rm -f "$POD/lp"; pot set -gu @cockpit_poll_err
+    pot set -p -t "$POG" @cockpit_agentview 1
+    pot set -p -t "$POO" "$1" "$(printf 'a\nb')"
+    env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PO,0,0" \
+        HOME="$POD/h" XDG_STATE_HOME="$POD/state" PATH="$POD/bin:$PATH" \
+        timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>"$POD/err"
+    pot set -pu -t "$POO" "$1"
+    printf '%s|%s|%s' "$(grep -c . "$POD/lp" 2>/dev/null)" "$(pot show -gqv @cockpit_poll_err)" \
+        "$(pot show -pqv -t "$POG" @cockpit_agentview)"
+}
+for poo in @cockpit_job_session @cockpit_job_name @cockpit_cfg; do
+    is "#2718: a pane whose $poo holds a newline leaves the poller's listing whole, and the good pane's view mark goes" \
+       "1||" "$(po_once "$poo")"
+done
 pot kill-server
-unset -f pot; unset POG POO
+unset -f pot po_once; unset POG POO poo
 fi
 
 echo "== tmux-open-path (#366, #1872): plain_name drops each control, bidi and separator character, keeps the rest =="

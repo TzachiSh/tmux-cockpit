@@ -183,7 +183,7 @@ doctor's `layout-save` row warns. A plan or a restore is refused with `the live 
 the pane listing three times`. Cockpit's popups are told apart by a field of the row, not by a
 `-f` filter: tmux expands a filter apart from the row, and a cut filter drops the pane's row
 whole. A newline in a field would split its row, which reads as cut, so each field that can hold
-one, a pane option or a command, turns it into a space.
+one, a pane option, turns it into a space.
 
 ## Full screen
 
