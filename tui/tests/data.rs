@@ -61,19 +61,21 @@ impl Rig {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let d = dir.display().to_string();
-        // capture-pane with no fixture is the dead-pane case: exit 1, no stdout.
+        // capture-pane with no fixture is the dead-pane case: exit 1, no stdout. list-panes gives
+        // the rows as each listing asks for them (#2718).
         fake::stub_tmux(
             &dir.join("bin/tmux"),
             &format!(
-                "case \"$1\" in\n\
-                 list-panes) cat {d}/rows ;;\n\
+                "{listed}case \"$1\" in\n\
+                 list-panes) listed \"$@\" < {d}/rows ;;\n\
                  show-option) case \"$*\" in *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail_5h ] || exit 1; \
                  cat {d}/warn_5h 2>/dev/null || : ;; \
                  *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail_7d ] || exit 1; \
                  cat {d}/warn_7d 2>/dev/null || : ;; \
                  *) printf '|claude|codex|aider|cursor|opencode|gemini|crush|' ;; esac ;;\n\
                  capture-pane) [ -f {d}/cap ] || exit 1; cat {d}/cap ;;\n\
-                 esac\n"
+                 esac\n",
+                listed = fake::LISTED
             ),
         );
         write_exec(&dir.join("bin/ps"), &format!("#!/bin/sh\ncat {d}/ps\n"));
