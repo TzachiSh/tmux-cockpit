@@ -4050,7 +4050,7 @@ u_shim "$RCB/n/tmux" "$SHIM/tmux" "[ \"\$1\" = if-shell ] && sleep 3
 PATH="$RCB/n:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
     st request running "$PANE"; rcrc=$?
 is "#2112: a request tmux gives no answer to is said, and agent-state exits 0" \
-    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: tmux did not answer in 2 s" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: tmux did not answer if-shell in 2 s; it may still do it" \
     "$rcrc|$(cat "$RCB/said5")"
 # #2112: a board older than the plugin that meets TUI_MIN answers state running %N with state's old
 # usage line, exit 2. agent-state says make tui's fix through hook_fault, and exits 0. A stand-in
@@ -28099,10 +28099,12 @@ until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_cu
 amspid=$(ams_pid)
 # A switch moves nothing, and says why, when tmux does not answer the read of the mod's marks or
 # answers it with no separator, and when tmux does not take the bill or its drop. A shim in front
-# of tmux, as COCKPIT_TMUX, refuses those calls alone.
+# of tmux, as COCKPIT_TMUX, refuses those calls alone, or under late runs the bill's call and then
+# holds its answer 3 s, past the 2 s the board waits (#2695).
 printf '%s\n' '#!/bin/sh' 'case "${AMSFAIL-}:$*" in' \
     '    marks:*@cockpit_bill_mod*) exit 1 ;;' '    nous:*@cockpit_bill_mod*) echo loaded; exit 0 ;;' \
-    '    bill:*set-option*@cockpit_bill*) exit 1 ;;' 'esac' "exec '$TMUX_REAL' \"\$@\"" \
+    '    bill:*set-option*@cockpit_bill*) exit 1 ;;' \
+    "    late:*set-option*@cockpit_bill*) '$TMUX_REAL' \"\$@\"; sleep 3; exit 0 ;;" 'esac' "exec '$TMUX_REAL' \"\$@\"" \
     > "$amsd/zztmux"
 chmod +x "$amsd/zztmux"
 ams_fail() { AMSFAIL=$1 COCKPIT_TMUX="$amsd/zztmux" ams_run "$amsp"; }
@@ -28118,6 +28120,17 @@ amso="$amso;$(ams_fail bill);$(ams_bill)"
 is "a switch whose bill or its drop tmux does not take moves nothing, and says so (#1817)" \
     "cockpit-tui: accounts: tmux did not bill $amsp to 2;||$amsm|;cockpit-tui: accounts: tmux did not bill $amsp to main;2|$amsd/cfg/t|$amsm|on 2" \
     "$amso"
+# #2695: a bill or a drop that tmux makes but does not answer in 2 s says that it may still land,
+# not that tmux did not bill the pane, and the bill, then its drop, is there.
+"$TMUX_REAL" -L "$AMS" set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
+    set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+ams_done loaded
+amslate="cockpit-tui: accounts: tmux did not answer set-option in 2 s; it may still do it"
+amso="$(ams_fail late);$(ams_bill)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+amso="$amso;$(ams_fail late);$(ams_bill)"
+is "a switch whose bill or its drop tmux does not answer says it may still land, and it lands (#2695)" \
+    "$amslate;2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm|;$amslate;||$amsm|" "$amso"
 # <reason>: agent-state sub-end at the pane's SessionEnd for that reason, as its claude's hook runs it
 ams_end() {
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' \
@@ -40640,10 +40653,10 @@ esac
 : > "$TWD/said"
 twr=$(twi PATH="$TWD/n:$PATH")
 case "$twr|$(cat "$TWD/said")" in
-    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux refused the call: tmux did not answer in 2 s")
+    "rc=0|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-idle exited 1: cockpit-tui: hook: tmux refused the call: tmux did not answer if-shell in 2 s; it may still do it")
         ok "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" ;;
     *) bad "#2112: a state call tmux gives no answer to is said, and agent-state exits 0" \
-           "rc=0|display-message ... tmux refused the call: tmux did not answer in 2 s" "$twr|$(cat "$TWD/said")" ;;
+           "rc=0|display-message ... tmux refused the call: tmux did not answer if-shell in 2 s; it may still do it" "$twr|$(cat "$TWD/said")" ;;
 esac
 unset twk twr
 tmux set -pu -t "$PANE" @panestate >/dev/null 2>&1
@@ -42957,6 +42970,25 @@ is "#2421: ...and one whose slot a poller took before tmux refused stays" \
    "1|needs-input|$PF/r4|4242" "$(pf_rs "$PF/claim" "$PF/r4" PF_SLOT="@cockpit_poll_pid_$PFK4" PF_PID=4242)"
 "$TMUX_REAL" -L "$PFS" set -gu "@cockpit_poll_dir_$PFK3" \; set -gu "@cockpit_poll_dir_$PFK4" \; \
     set -gu "@cockpit_poll_pid_$PFK4"
+# #2695: a run-shell tmux does not answer in 2 s may still start the poller: a sweep's start says
+# so, not that its run-shell did not run. This tmux logs each call, and holds a run-shell's answer
+# 3 s, past the 2 s the board waits, running none.
+mkdir -p "$PF/late"
+cat > "$PF/late/tmux" <<PFLEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$PFLOG"
+[ "\$1 \$2" = "-u run-shell" ] && { sleep 3; exit 0; }
+exec "$TMUX_REAL" "\$@"
+PFLEOF
+chmod +x "$PF/late/tmux"
+"$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
+: > "$PFLOG"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PFS,0,0" PATH="$PF/late:$PATH" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>"$PF/late.err"
+is "#2695: a sweep whose run-shell tmux does not answer says it may still run, not that it did not" "1|1|0" \
+   "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
+       'cockpit-tui poll: tmux did not answer run-shell in 2 s; it may still do it' "$PF/late.err")|$(
+       grep -c 'did not run' "$PF/late.err")"
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid

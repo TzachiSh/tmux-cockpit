@@ -469,7 +469,7 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
         return Err(format!("no window opened for {name}: {why}"));
     }
     let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
-    launch(name, dir, set.is_some(), &args, &stderr_note).ok_or_else(|| format!("tmux opened no window for {name}"))
+    launch(name, dir, set.is_some(), &args, &stderr_note).map_err(|_| format!("tmux opened no window for {name}"))
 }
 
 /// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
@@ -594,7 +594,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
                 pane,
                 bill[2],
             ];
-            crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
+            crate::data::tmux_write_said(&args).map_err(|e| e.refused_as(|_| format!("tmux did not bill {pane} to {next}")))?;
             return Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod"),
                 to: next,
@@ -608,7 +608,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
                 .flat_map(|&o| [";", "set-option", "-pqu", "-t", pane, o])
                 .skip(1)
                 .collect();
-            crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
+            crate::data::tmux_write_said(&args).map_err(|e| e.refused_as(|_| format!("tmux did not bill {pane} to {next}")))?;
             return Ok(Moved {
                 said: format!("{pane} is billed to its login account {next} again"),
                 to: next,
@@ -627,7 +627,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str), managed: &Path) -> Result<Mo
     }
     let mut args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path(), &none)?;
     args.extend(crate::data::forget_claude(pane));
-    launch(&next, dir, set.is_some(), &args, note).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))?;
+    launch(&next, dir, set.is_some(), &args, note).map_err(|e| e.refused_as(|_| format!("tmux did not restart {pane} under {next}")))?;
     Ok(Moved {
         said: format!("{pane} restarts under {next}, not through the account mod: {why}"),
         to: next,
@@ -848,14 +848,14 @@ fn folder_refused(dir: &str) -> Option<String> {
 /// ([`start_args`], [`switch_args`]). An account other than main, `copy`, first takes main's new
 /// trust values ([`trust_from_main`], #1816), and main is never written. The start goes on
 /// whatever that did, and only why it copied none is said, through `note`: on stderr for a start
-/// or a switch by hand ([`stderr_note`]), in the log for auto mode (#1604). `None` when tmux
-/// refuses `args`.
-fn launch(name: &str, dir: &std::path::Path, copy: bool, args: &[String], note: &dyn Fn(&str)) -> Option<()> {
+/// or a switch by hand ([`stderr_note`]), in the log for auto mode (#1604). `Err` when tmux
+/// refuses `args` or does not answer ([`tmux_write_said`](crate::data::tmux_write_said)).
+fn launch(name: &str, dir: &std::path::Path, copy: bool, args: &[String], note: &dyn Fn(&str)) -> Result<(), crate::data::WriteError> {
     if copy && let Err(e) = trust_from_main(name, dir).copy {
         note(&e);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    crate::data::tmux_write(&args).map(drop)
+    crate::data::tmux_write_said(&args).map(drop)
 }
 
 /// #1604: a note an `accounts` verb run by hand says on stderr, as [`accounts_main`] says its

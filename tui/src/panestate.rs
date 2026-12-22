@@ -290,7 +290,9 @@ pub fn recount_call(pane: &str) -> Vec<String> {
 
 /// [`recount_call`] sent, with tmux's words when it refuses it or does not answer.
 pub fn recount(pane: &str) -> Result<(), String> {
-    tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
+    tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>())
+        .map(|_| ())
+        .map_err(String::from)
 }
 
 /// A request with a pane argument (#2112): `cockpit-tui state <verb> %N`, which cockpit-event
@@ -1069,7 +1071,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     clauses.push(fleet_sums(last));
     for b in batches(&clauses) {
         if let Err(e) = tmux_write_said(&["if-shell", "-F", "1", &b[" ; ".len()..]]) {
-            refused.push(e);
+            refused.push(e.to_string());
         }
     }
     if refused.is_empty() {

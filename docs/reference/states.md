@@ -1141,8 +1141,9 @@ closes, and nothing otherwise. Its limits are in docs/accounts.md, "Auto mode".
 
 `acct-note` reads `@cockpit_switch` only at a closing edge, after the reading is kept. A value
 other than unset, `key` or `auto`, a read of it that tmux does not answer
-(`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
-(`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
+(`tmux gave no @cockpit_switch: <why>`), an `if-shell` that tmux refuses
+(`tmux started no account-auto-all for <name>: <why>`), or one it does not answer in 2 s
+(`tmux did not answer if-shell in 2 s; it may still do it`), ends the hook with exit 1 and that reason,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
 reading is kept (#2358), and a clock before 1970, with
 `the clock is before 1970, so the hook writes nothing`, the dispatched verbs' line, before the

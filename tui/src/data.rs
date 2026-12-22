@@ -410,13 +410,53 @@ impl From<TmuxError> for String {
     }
 }
 
+/// #2695: why a tmux write ([`tmux_write_said`]) is not known to have landed. Its Display is the
+/// text callers show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteError {
+    /// tmux did not answer the call, whose command word this is, in [`TMUX_WAIT`]. A write the
+    /// server took before the kill still lands ([`tmux_ran`]), so it may still be made.
+    Late(String),
+    /// The write was not made: tmux's words for its refusal, why no tmux ran, or
+    /// `COCKPIT_READONLY is set`.
+    Refused(String),
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteError::Late(word) => write!(f, "{}; it may still do it", no_answer(Some(word))),
+            WriteError::Refused(said) => f.write_str(said),
+        }
+    }
+}
+
+impl WriteError {
+    /// The line a caller says for a write that failed: this Display when tmux did not answer, as
+    /// the write may still land, and the caller's own `refused` words, given tmux's, when it was
+    /// not made.
+    pub fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
+        match self {
+            WriteError::Late(_) => self.to_string(),
+            WriteError::Refused(said) => refused(said),
+        }
+    }
+}
+
+/// A caller whose own error is text takes [`WriteError`]'s Display.
+impl From<WriteError> for String {
+    fn from(e: WriteError) -> String {
+        e.to_string()
+    }
+}
+
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing. It runs
 /// under [`bounded`](crate::panel::capture::bounded) for up to [`TMUX_WAIT`]. Past that the
 /// client is killed with its group, tui.log gets the command's first word and no more of its
 /// argv, and the call fails, as for a server that is gone. A write tmux took before the kill
-/// still lands: the caller sees it as failed. Within the wait it hands back how tmux ended,
-/// whatever the exit: its status, its stdout and its stderr. The tile previews (board.rs,
-/// #2369) read the stdout of a failed exit too.
+/// still lands, so [`tmux_write_said`] says it may still be made ([`WriteError::Late`]).
+/// Within the wait it hands back how tmux ended, whatever the exit: its status, its stdout and
+/// its stderr. The tile previews (board.rs, #2369) read the stdout of a failed exit too.
 pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
     use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
     let no_tmux = || TmuxError::Unreachable;
@@ -458,13 +498,17 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
     tmux_write_said(args).ok()
 }
 
-/// [`tmux_write`] with tmux's own words when it fails ([`tmux_said`]), and
+/// [`tmux_write`] with why it failed: [`WriteError::Late`] when tmux did not answer in
+/// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
 /// `COCKPIT_READONLY is set` under that guard.
-pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, String> {
+pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, WriteError> {
     if readonly() {
-        return Err("COCKPIT_READONLY is set".into());
+        return Err(WriteError::Refused("COCKPIT_READONLY is set".into()));
     }
-    tmux_said(args).map_err(String::from)
+    tmux_said(args).map_err(|e| match e {
+        TmuxError::NoAnswer => WriteError::Late(call_word(args).to_string()),
+        e => WriteError::Refused(e.to_string()),
+    })
 }
 
 /// [`tmux_write`], its answer dropped.
@@ -2811,6 +2855,7 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
         &name,
     ])
     .map(drop)
+    .map_err(String::from)
 }
 
 /// #519: the board's agent test for one pane (`row_pane`: @panestate, an agentish
@@ -4578,6 +4623,19 @@ mod tests {
         assert_eq!(got, Ok(Err(TmuxError::NoAnswer)), "after {took:?}");
         assert_eq!(TmuxError::NoAnswer.to_string(), "tmux did not answer in 2 s");
         assert!(took >= TMUX_WAIT, "it ended after {took:?}");
+    }
+
+    /// #2695: a write tmux did not answer says it may still land, in the caller's place too, and
+    /// one tmux refused keeps tmux's words, which the caller words its own line with.
+    #[test]
+    fn a_late_write_may_still_land_and_a_refused_one_keeps_tmuxs_words() {
+        let late = WriteError::Late("new-window".into());
+        let said = "tmux did not answer new-window in 2 s; it may still do it";
+        assert_eq!(late.to_string(), said);
+        assert_eq!(late.refused_as(|e| format!("own words: {e}")), said);
+        let refused = WriteError::Refused("no such window: @9".into());
+        assert_eq!(refused.to_string(), "no such window: @9");
+        assert_eq!(refused.refused_as(|e| format!("own words: {e}")), "own words: no such window: @9");
     }
 
     /// #2364: the call past its wait is killed with its group: the stand-in and the sleep it
