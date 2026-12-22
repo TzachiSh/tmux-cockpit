@@ -1015,7 +1015,7 @@ mod tests {
     /// with only its `settings.json`.
     #[test]
     fn a_folder_add_account_names_is_one_whatever_it_holds() {
-        let h = home("made");
+        let h = home("made-any");
         claude_dir(&h.0, "5");
         folder_with(&h.0, "7", &[("settings.json", "{}")]);
         let found = find(&h.0, &empty_pool).unwrap();
