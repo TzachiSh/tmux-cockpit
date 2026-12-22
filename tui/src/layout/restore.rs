@@ -975,34 +975,36 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
     w.write(&args).map_err(|said| format!("tmux: {said}"))
 }
 
-/// What a pane the restore makes runs: the resume of its conversation under its account, as
-/// `accounts start` runs claude (`""` is Claude Code's default), with Anthropic profiles read from
-/// the empty folder under the state folder (#2612), with the flags to pass again,
-/// or its ssh argv, each word quoted. Either enters the folder the pane starts in itself
-/// ([`crate::resume::in_folder`], #1796), with no message: the report says why a pane failed.
-/// Nothing for a shell, or one standing in for a conversation that runs already. `Err` for a
-/// claude program `env` cannot run, and for flags that cannot be passed, never a command without
-/// them.
+/// What a pane the restore makes runs: the resume of its conversation under its account
+/// ([`crate::resume::resume_line`]), or its ssh argv, each word quoted. Either enters the folder
+/// the pane starts in itself ([`crate::resume::in_folder`], #1796), with no message: the report says
+/// why a pane failed. Nothing for a shell, or one standing in for a conversation that runs already.
+/// `Err` as [`crate::resume::resume_line`] refuses, never a command without the flags.
 fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, String> {
     let PaneFate::Restore { folder, .. } = &p.fate else {
         return Ok(None);
     };
-    let words = match &p.run {
+    match &p.run {
         Run::Claude {
             id: Some(id),
             config: Some(config),
             flags,
             ..
-        } => {
-            let none = crate::data::accounts::no_profile(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
-            let run = crate::resume::run_as(config, &w.claude(), &none)?;
-            crate::resume::command(id, &run, flags.as_ref().map_err(String::clone)?)
+        } => crate::resume::resume_line(
+            id,
+            config,
+            flags,
+            folder,
+            &w.claude(),
+            w.var("XDG_STATE_HOME").as_deref(),
+            w.var("HOME").as_deref(),
+        ),
+        Run::Ssh(Some(argv)) => {
+            let words = argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ");
+            Ok(Some(crate::resume::in_folder(folder, "", &words)))
         }
-        Run::Ssh(Some(argv)) => Some(argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ")),
-        _ => None,
-    };
-    let Some(words) = words else { return Ok(None) };
-    Ok(Some(crate::resume::in_folder(folder, "", &words)))
+        _ => Ok(None),
+    }
 }
 
 /// A window layout's size: `<csum>,<w>x<h>,...` (tmux 3.8 and before), or the `"w"` and `"h"` of

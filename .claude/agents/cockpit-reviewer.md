@@ -29,7 +29,8 @@ say the name was missing.
 - `python3 -I <linter> --body`, reading the comment on stdin from a quoted
   heredoc, with `<linter>` the prose linter's path the caller gives, as
   "Posting" says.
-- `gh pr comment <N> --body-file -` once, as "Posting" says.
+- `gh pr comment <N> --body-file -` once, as "Posting" and
+  `.claude/rules/gh-posting.md` say.
 
 Never run tmux, claude, cargo, make, the test suite or any repo script. A
 check that needs a run goes under "Could not check".
@@ -93,6 +94,10 @@ show `HEAD is now at ... Merge H into M` and a totals line. Compare each
 total with the same job's total on master's latest run. Skipped jobs have
 no log; ignore them. Read the tmux-master job's own conclusion, since it
 runs with continue-on-error. A run on an older master is not a pass.
+The mod-tests legs have no suite totals. A pinned leg must pass, and the
+"Ran N tests across M files" line in its log must have N at least master's.
+The newest legs run with continue-on-error like tmux-master: read their
+conclusion and name the version their log prints, but do not require them.
 
 Then look for plain bugs in the changed lines: wrong logic, a path
 unquoted in a command string, a missed error path, a race, a test that
@@ -152,9 +157,9 @@ reviewer's.
 
 1. Lint the comment you will post in step 4, the same text, on stdin:
 
-       python3 -I <linter> --body <<'EOF'
+       python3 -I <linter> --body <<'GH_BODY_<random>'
        <the comment>
-       EOF
+       GH_BODY_<random>
 
    Reword each line it names until it prints `prose ok`. Change only how
    a line is worded. The verdict, the sha, each finding's severity, mark,
@@ -174,16 +179,16 @@ reviewer's.
        gh pr view <N> --json comments --jq '.comments[].body' | grep -F 'cockpit-review pr=<N> sha=<H> by=<name> '
 
    If it prints a line, do not post again; give that comment's URL.
-4. Otherwise post the text step 1 linted, with a quoted heredoc so nothing
-   in it expands:
+4. Otherwise post the text step 1 linted, as `.claude/rules/gh-posting.md`
+   says:
 
-       gh pr comment <N> --body-file - <<'EOF'
+       gh pr comment <N> --body-file - <<'GH_BODY_<random>'
        <name>, reviewer for #<N>
 
        VERDICT: ...
 
        <!-- cockpit-review pr=<N> sha=<H> by=<name> -->
-       EOF
+       GH_BODY_<random>
 
 5. Find your comment by its marker and end your reply with its URL:
 
