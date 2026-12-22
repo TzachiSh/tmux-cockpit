@@ -39474,6 +39474,9 @@ if [ -e "$CQD/between" ]; then
     case "\$*" in *"@panestate running"*)
         n=\$((\$(cat "$CQD/between") + 1)); echo "\$n" > "$CQD/between"
         if [ "\$n" = 2 ]; then
+            # with an ask file, a newer hook's ask: its key and text, then its needs-input
+            [ ! -e "$CQD/ask" ] || "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate_ask a1/Bash \; \
+                set -p -t "$CQP" @panestate_msg 'second ask'
             "$TMUX_REAL" -L "$CQ" set -p -t "$CQP" @panestate needs-input
             # and with a second file, the clock is armed again for the call sent again
             [ ! -e "$CQD/second" ] || "$CQD/cutarm" "\$(cat "$CQD/second")"
@@ -39743,6 +39746,28 @@ done
 rm -f "$CQD/between" "$CQD/second"
 is "#2719: a resend whose test the clock cuts writes nothing" "cut lost=0" \
     "$([ "$cqk" -gt 0 ] && echo cut || echo 'never sent again') lost=$cqlost${cqlost1:+, first $cqlost1}"
+# #2719: over a keyed ▲, the first call's body unsets the ask's key and text, so the resend also
+# needs them unset. Each J of the write that sends the state again finds a newer ask written just
+# before the resend, the same key a1/Bash with its text, its needs-input refused as already there
+# (the shim's ask file), and that ▲, its key and its text stay.
+cqreset needs-input =/b ask a1/Bash; : > "$CQD/inv"; CQN=$(cqcount cqH)
+CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
+cqfired=0 cqlost=0 cqlost1=""
+: > "$CQD/ask"
+for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
+    [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
+    cqreset needs-input =/b ask a1/Bash; echo 0 > "$CQD/between"
+    cqat "$j" cqH
+    [ "$(cat "$CQD/between")" -ge 2 ] || continue
+    cqfired=$((cqfired + 1))
+    st=$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}|#{@panestate_msg}')
+    [ "$st" = "needs-input|a1/Bash|second ask" ] ||
+        { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j [$st]"; }
+done
+rm -f "$CQD/between" "$CQD/ask"
+is "#2719: a newer ask written between a cut state write and its resend stays, its key and text too" \
+    "sent again lost=0" \
+    "$([ "$cqfired" -gt 0 ] && echo 'sent again' || echo "never sent again in $CQN calls") lost=$cqlost${cqlost1:+, first $cqlost1}"
 # #2719: a Stop's list runs account-auto after its guarded call (auto_part). A resend is that
 # call alone, so each J of the write runs account-auto once at most. @cockpit_state_cmd names a
 # stand-in that logs its first word, the J, for each run.
