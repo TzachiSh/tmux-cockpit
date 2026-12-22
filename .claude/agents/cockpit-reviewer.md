@@ -176,8 +176,7 @@ reviewer's.
 
    If it prints a line, do not post again; give that comment's URL.
 4. Otherwise post the text step 1 linted, as `.claude/rules/gh-posting.md`
-   says, with a fresh delimiter of your own in each of steps 1 and 4.
-   Anyone can read the made-up suffixes below, so pick your own:
+   says:
 
        gh pr comment <N> --body-file - <<'GH_BODY_k2Mx7rQe'
        <name>, reviewer for #<N>
