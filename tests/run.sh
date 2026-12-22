@@ -40875,33 +40875,39 @@ CRP=$("$TMUX_REAL" -L "$CRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
 "$TMUX_REAL" -L "$CRS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 rc_host "$CRS" "$CRO" 200x24 s s || bad "two real clients attach to the #2630 review server" \
     "2 clients" "$(rc_count "$CRS") clients"
-CR1=${RC_CLIENTS[1]:-}
-# A prefix a 200-column status line holds whole.
+CR0=${RC_CLIENTS[0]:-}; CR1=${RC_CLIENTS[1]:-}
+# The row reads tmux's message log, not a screen: a status-line message is logged as
+# "<client> message: <text>" (tmux 3.8 status.c:361-362), and text a popup or pane draws, such as
+# the loop's stderr in the board's popup, is not. The log is the server's and keeps earlier lines,
+# newest first in show-messages (cmd-show-messages.c:96), so the row counts its lines before the
+# key and reads only the ones logged after. message-limit is raised so no line drops meanwhile.
 cr_want="cockpit: no uncommitted changes in"
-# <N>: one capture of client N's screen
-cr_cap() { "$TMUX_REAL" -L "$CRO" capture-pane -p -t "rc:$1" 2>/dev/null; }
-cr_either() { { cr_cap 0; cr_cap 1; } | grep -qF -- 'cockpit: ' && echo 1; }
+"$TMUX_REAL" -L "$CRS" set -g message-limit 100000 >/dev/null 2>&1
+cr_log() { "$TMUX_REAL" -L "$CRS" show-messages 2>/dev/null; }
+cr_new() { local l n; l=$(cr_log); n=$(printf '%s\n' "$l" | grep -c ''); printf '%s\n' "$l" | head -n "$((n - cr_n0))"; }
+cr_said() { cr_new | grep -qE -- " message: cockpit: " && echo 1; }
+cr_n0=$(cr_log | grep -c '')
 rc_keys "$CRO" 0 C-b w
 until_file "$CRD/ran" x
 rc_keys "$CRO" 1 z
 until_out "$CR1" "$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}'
 : > "$CRD/go"
-# Once a cockpit line shows on either client, one capture of each, and the count is read from
-# those two, the ones the got prints.
-until_out 1 cr_either
-cr_s0=$(cr_cap 0); cr_s1=$(cr_cap 1)
-cr0=0; case $cr_s0 in *"$cr_want"*) cr0=1 ;; esac
-cr1=0; case $cr_s1 in *"$cr_want"*) cr1=1 ;; esac
-# On red the got carries both screens and the client tmux names as the most recent.
+# Once a cockpit message is logged for any client, the new lines are read once, and each client's
+# count comes from that read, which the got prints.
+until_out 1 cr_said
+cr_l=$(cr_new)
+cr0=$(printf '%s\n' "$cr_l" | grep -cF -- "$CR0 message: $cr_want")
+cr1=$(printf '%s\n' "$cr_l" | grep -cF -- "$CR1 message: $cr_want")
+# On red the got carries the new log lines and the client tmux names as the most recent.
 if [ "$cr0$cr1" = 10 ]; then cr_got="C0:1 C1:0"; else
     cr_got="C0:$cr0 C1:$cr1|recent: $("$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}' \
-        2>/dev/null)|C0: $(printf '%s' "$cr_s0" | tr '\n' ';')|C1: $(printf '%s' "$cr_s1" | tr '\n' ';')"
+        2>/dev/null)|log: $(printf '%s' "$cr_l" | tr '\n' ';')"
 fi
 is "#2630: the review's loop says its line on the client that pressed, not the most recent one" \
     "C0:1 C1:0" "$cr_got"
 "$TMUX_REAL" -L "$CRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$CRS" kill-server >/dev/null 2>&1
-rm -rf "$CRD"; unset -f cr_cap cr_either; unset CRS CRO CRD CRP CR1 cr_want cr0 cr1 cr_got cr_s0 cr_s1
+rm -rf "$CRD"; unset -f cr_log cr_new cr_said; unset CRS CRO CRD CRP CR0 CR1 cr_want cr0 cr1 cr_got cr_l cr_n0
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
