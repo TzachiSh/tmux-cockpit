@@ -708,7 +708,7 @@ fn accounts_lists_the_config_folders_each_with_its_folder() {
     let f = fixture("acct-find");
     let env = acct_rig(&f, "");
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
-    for n in ["3", "10", "b", "a.b", "main"] {
+    for n in ["3", "10", "b/projects", "a.b", "main"] {
         claude_dir(&f.0, n);
     }
     std::os::unix::fs::symlink(f.0.join(".claude-2"), f.0.join(".claude-l")).unwrap();
@@ -798,7 +798,7 @@ fn accounts_dirs_prints_each_account_and_its_folder_a_tab_apart() {
     let f = fixture("acct-dirs");
     let env = acct_rig(&f, "");
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
-    for n in ["3", "10", "b", "a.b", "main"] {
+    for n in ["3", "10", "b/projects", "a.b", "main"] {
         claude_dir(&f.0, n);
     }
     std::os::unix::fs::symlink(f.0.join(".claude-2"), f.0.join(".claude-l")).unwrap();
@@ -814,6 +814,39 @@ fn accounts_dirs_prints_each_account_and_its_folder_a_tab_apart() {
     .map(|(n, d)| format!("{n}\t{}\n", real(d)))
     .collect();
     assert_eq!(accounts_out(&["dirs"], &env), (Some(0), want, String::new()));
+}
+
+/// #2714: `accounts` lists a folder never used when tmux's `@cockpit_pool` names it, and skips
+/// one another tool made, with only its `settings.json`, saying why and how to let it in.
+/// `accounts dirs`, which install.sh --check reads with no tmux, reads no pool, so it lists
+/// neither.
+#[test]
+fn accounts_takes_a_pooled_folder_and_dirs_reads_no_pool() {
+    let f = fixture("acct-pool");
+    let env: Vec<(&str, String)> = acct_rig(&f, "")
+        .into_iter()
+        .chain([("XDG_STATE_HOME", f.0.join("state").display().to_string())])
+        .collect();
+    claude_dir(&f.0, "work");
+    let mem = claude_dir(&f.0, "mem");
+    std::fs::write(mem.join("settings.json"), "{}").unwrap();
+    let d = f.0.display();
+    let body = format!(
+        "case \"$1\" in\nshow-options) printf '@cockpit_pool\\037main work\\0371\\n' ;;\ndisplay-message) cat '{d}/row' ;;\nesac\n"
+    );
+    fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
+    let skipped = format!(
+        "cockpit-tui: accounts: skipped {}: never used, no login in its .claude.json and no projects folder: start claude there once, or name it in @cockpit_pool\n",
+        mem.display()
+    );
+    let (code, out, err) = accounts_out(&[], &env);
+    let names: Vec<&str> = out.lines().filter_map(|l| l.split_whitespace().next()).collect();
+    assert_eq!((code, names, err), (Some(0), vec!["2", "work"], skipped));
+    assert_eq!(
+        accounts_out(&["dirs"], &env),
+        (Some(0), format!("2\t{}\n", real(".claude-2")), String::new())
+    );
 }
 
 /// #2062: a folder that holds a newline is one a line cannot carry, so `accounts dirs` exits 1

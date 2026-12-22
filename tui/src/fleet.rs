@@ -327,11 +327,12 @@ fn accounts_list() -> Result<(), String> {
 /// that holds a newline, which a line cannot carry, is Err with nothing printed, not the accounts
 /// before it either, as a list cut short would leave a folder out without a word. A stdout that
 /// takes no write is Err, `cannot print`, so a script never takes a cut list for a whole one. The
-/// skipped are `accounts`' to name.
+/// skipped are `accounts`' to name. It reads no `@cockpit_pool`, as install.sh --check may run
+/// with no tmux, so a never-used folder only the pool names is none here (#2714).
 fn accounts_dirs() -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
-    let found = crate::data::accounts::read()?;
+    let found = crate::data::accounts::read_with(&|| Ok(String::new()))?;
     let mut out = vec![];
     for (name, dir) in &found.accounts {
         let d = dir.as_os_str().as_bytes();
@@ -1373,7 +1374,7 @@ struct OtherLogin {
 /// Err when the list cannot be read.
 fn same_login(home: &std::path::Path, name: &str, login: &crate::data::accounts::Login) -> Result<Vec<OtherLogin>, String> {
     use crate::data::accounts;
-    let found = accounts::find(home)?;
+    let found = accounts::find(home, &accounts::tmux_pool)?;
     Ok(found
         .accounts
         .into_iter()
