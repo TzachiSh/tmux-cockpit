@@ -10485,6 +10485,13 @@ lh_load "$LHD/stopdone"
 is "a Claude dir that holds the retired Stop done line alone is named with it (#2112)" \
    "tmux-cockpit: $(lh_set stopdone) holds a retired cockpit hook: Stop agent-state done. $lh_run" \
    "$(lh_hint)"
+# #2711: a sub-end with no timeout keeps SessionEnd's 1.5 s budget, so the load names it.
+jq '.hooks.SessionEnd[0].hooks[0] |= del(.timeout)' "$DIR/examples/claude-hooks.json" > "$LHD/endnt.json"
+lh_home endnt "$LHD/endnt.json"
+lh_load "$LHD/endnt"
+is "a Claude dir whose SessionEnd sub-end has no timeout is named with it (#2711)" \
+   "tmux-cockpit: $(lh_set endnt) holds a retired cockpit hook: SessionEnd agent-state sub-end with no timeout. $lh_run" \
+   "$(lh_hint)"
 # A settings.json that is no object holds no hook, as --check's hooks row reads it (#2031), and
 # the read of retired lines walks it by the same rule (#2112).
 printf '[]\n' > "$LHD/arr.json"
@@ -14733,6 +14740,34 @@ case "$(cat "$HKG/.claude/settings.json")" in
              "$(cat "$HKG/.claude/settings.json")" ;;
 esac
 rm -rf "$HKG"
+# #2711: SessionEnd's sub-end with no timeout keeps Claude Code's 1.5 s budget, which a slow tmux
+# outlasts. --check names it, and --hooks puts the example's line, with its timeout, in its place:
+# one sub-end, not two, and so for a timeout under 15 s. A longer timeout of the user's stays, and
+# --hooks adds no second line.
+HKE=$(mktmpd); mkdir -p "$HKE/.claude"
+jq '.hooks.SessionEnd[0].hooks[0] |= del(.timeout)' "$DIR/examples/claude-hooks.json" > "$HKE/.claude/settings.json"
+is "#2711: install.sh --check names a SessionEnd sub-end with no timeout" "1" \
+   "$(HOME="$HKE" "$DIR/install.sh" --check 2>&1 | grep -c 'retired: SessionEnd agent-state sub-end with no timeout')"
+HOME="$HKE" "$DIR/install.sh" --hooks >/dev/null 2>&1
+is "#2711: install.sh --hooks gives a sub-end with no timeout the example's, as one line" "1 15" \
+   "$(jq -r '[.hooks.SessionEnd[].hooks[] | select(.command | test("/scripts/agent-state sub-end$"))]
+             | "\(length) \(map(.timeout) | join(","))"' "$HKE/.claude/settings.json")"
+# A timeout under the example's is named as one, and --hooks gives the line the example's, as one.
+jq '.hooks.SessionEnd[0].hooks[0].timeout = 14' "$DIR/examples/claude-hooks.json" > "$HKE/.claude/settings.json"
+is "#2711: install.sh --check names a SessionEnd sub-end whose timeout is under 15 s" "1" \
+   "$(HOME="$HKE" "$DIR/install.sh" --check 2>&1 | grep -c 'retired: SessionEnd agent-state sub-end with a timeout under 15 s')"
+HOME="$HKE" "$DIR/install.sh" --hooks >/dev/null 2>&1
+is "#2711: install.sh --hooks gives a sub-end whose timeout is under 15 s the example's, as one line" "1 15" \
+   "$(jq -r '[.hooks.SessionEnd[].hooks[] | select(.command | test("/scripts/agent-state sub-end$"))]
+             | "\(length) \(map(.timeout) | join(","))"' "$HKE/.claude/settings.json")"
+jq '.hooks.SessionEnd[0].hooks[0].timeout = 30' "$DIR/examples/claude-hooks.json" > "$HKE/.claude/settings.json"
+before=$(cat "$HKE/.claude/settings.json")
+hk_e=$(HOME="$HKE" "$DIR/install.sh" --check 2>&1 | grep -c 'sub-end')
+HOME="$HKE" "$DIR/install.sh" --hooks >/dev/null 2>&1
+is "#2711: a sub-end whose timeout is longer than the example's is not named, and --hooks keeps it as it is" \
+   "0|$before" "$hk_e|$(cat "$HKE/.claude/settings.json")"
+rm -rf "$HKE"
+unset hk_e
 # review-gate's PreToolUse entry went with --pretool (#1369): an older install's entry
 # is no longer cockpit's, so an upgrade leaves it, and --hooks --remove leaves it too.
 HKP=$(mktmpd); mkdir -p "$HKP/.claude"
