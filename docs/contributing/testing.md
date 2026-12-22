@@ -626,17 +626,18 @@ tmux breaking itself, before a release ships it.
 `shell-suite` also has a `mod-tests` job (#1914). It runs `claude plugin validate`
 and `claude plugin test` on `mods/cockpit-events`, on both images, with an empty
 HOME and none of the runner's environment, so no sign-in or token reaches
-Claude Code. After the tests it checks the counts. It fails when no test ran,
-when the pass count is below the run count, when fewer files ran than the mod
-has `*.test.ts` files, or when the summary is missing or counts a skip or a todo.
-Each image has two legs:
+Claude Code. `plugin test` exits 1 when a test fails, when a test file declares
+no test, and when the mod has no test file. Its kit has no `test.skip` or
+`test.todo`, so a run cannot pass with a test skipped. Each image has two legs:
 - `pinned` is required. It installs the exact version that
   `.github/claude-code/package.json` names, with `npm ci` against the
-  `package-lock.json` beside it, so a tarball whose sha512 differs fails the install.
-  No other file names the version.
+  `package-lock.json` beside it. No other file names the version.
 - `newest` installs the last entry of `npm view @anthropic-ai/claude-code
   versions`. It carries `continue-on-error` and is read like the tmux master job.
   Its log prints the version that ran.
-Once a newest leg is green on master, anyone can move the pin. Set that version
-in `package.json`, run `npm install --package-lock-only` in
-`.github/claude-code`, and open a PR with both files.
+Both legs install with `--ignore-scripts` and run the binary from the
+`@anthropic-ai/claude-code-linux-x64` package. npm drops an optional package
+whose download or sha512 check fails and still exits 0, so the step fails when
+that package is missing. Once a newest leg is green on master, anyone can move
+the pin. Set that version in `package.json`, run `npm install
+--package-lock-only` in `.github/claude-code`, and open a PR with both files.

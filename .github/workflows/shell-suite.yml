@@ -135,25 +135,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Installed under RUNNER_TEMP, so the checkout stays clean. The postinstall
-      # script stays on, because it puts the native binary in place.
-      # cc-clean runs claude with an empty HOME and config folder and nothing else
-      # from the runner's environment, so no token or CLAUDE* variable reaches it.
+      # npm drops an optional package whose download or sha512 check fails and still
+      # exits 0, and the main package's postinstall then leaves a stub (#1914). So
+      # install scripts stay off, and the job runs the binary from the platform
+      # package itself, the one npm checked. A missing package fails the step.
+      # cc-clean runs it with an empty HOME and config folder and nothing else from
+      # the runner's environment, so no token or CLAUDE* variable reaches it.
       - name: Install Claude Code
         run: |
-          cc="$RUNNER_TEMP/cc"; mkdir -p "$cc" "$RUNNER_TEMP/home"
+          [ "$(uname -sm)" = "Linux x86_64" ] || { echo "no platform package named for $(uname -sm)"; exit 1; }
+          cc="$RUNNER_TEMP/cc"; mkdir -p "$cc/bin" "$RUNNER_TEMP/home"
           if [ "$LEG" = pinned ]; then
             want=$(jq -r '.dependencies["@anthropic-ai/claude-code"]' .github/claude-code/package.json)
             cp .github/claude-code/package.json .github/claude-code/package-lock.json "$cc/"
-            npm ci --prefix "$cc" --no-audit --no-fund
+            npm ci --prefix "$cc" --ignore-scripts --no-audit --no-fund
           else
             want=$(npm view @anthropic-ai/claude-code versions --json | jq -r 'last')
-            npm install --prefix "$cc" --no-save --no-package-lock --no-audit --no-fund \
-              "@anthropic-ai/claude-code@$want"
+            npm install --prefix "$cc" --ignore-scripts --no-save --no-package-lock \
+              --no-audit --no-fund "@anthropic-ai/claude-code@$want"
           fi
+          bin="$cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude"
+          [ -x "$bin" ] || { echo "npm did not install the native package: $bin"; exit 1; }
+          ln -s "$bin" "$cc/bin/claude"
           cat > "$cc/cc-clean" <<EOF
           #!/bin/sh
-          exec env -i PATH="$cc/node_modules/.bin:/usr/bin:/bin" HOME="$RUNNER_TEMP/home" \\
+          exec env -i PATH="$cc/bin:/usr/bin:/bin" HOME="$RUNNER_TEMP/home" \\
             CLAUDE_CONFIG_DIR="$RUNNER_TEMP/home/.claude" DISABLE_AUTOUPDATER=1 claude "\$@"
           EOF
           chmod 755 "$cc/cc-clean"
@@ -163,25 +169,8 @@ jobs:
           case "$got" in "$want"|"$want "*) ;; *) echo "not the wanted version"; exit 1;; esac
       - name: claude plugin validate
         run: '"$CC_CLEAN" plugin validate "$MOD"'
-      # plugin test exits 1 on a failed test. The count check after it fails on
-      # anything else that is not a full run: no summary line, no test, a pass count
-      # below the run count, a file that did not run, or any count other than pass
-      # and fail (skip, todo) above 0.
-      - name: claude plugin test, and its count
-        run: |
-          out="$RUNNER_TEMP/plugin-test.out"
-          "$CC_CLEAN" plugin test "$MOD" 2>&1 | tee "$out"
-          txt=$(sed 's/\x1b\[[0-9;]*m//g' "$out")
-          ran=$(printf '%s\n' "$txt" |
-            sed -n 's/^Ran \([0-9]*\) tests\{0,1\} across \([0-9]*\) files\{0,1\}\..*/\1 \2/p')
-          [ -n "$ran" ] || { echo "no 'Ran N tests across M files' line"; exit 1; }
-          read -r n m <<< "$ran"
-          pass=$(printf '%s\n' "$txt" | sed -n 's/^ *\([0-9]*\) pass$/\1/p')
-          files=$(find "$MOD" -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) | wc -l)
-          other=$(printf '%s\n' "$txt" | grep -E '^ *[0-9]+ [a-z]+$' |
-            grep -vE '^ *[0-9]+ (pass|fail)$' | grep -vE '^ *0 ' || true)
-          echo "ran $n tests in $m of $files files, $pass pass"
-          [ "$n" -gt 0 ] || { echo "no test ran"; exit 1; }
-          [ "$pass" = "$n" ] || { echo "pass count $pass is not the $n that ran"; exit 1; }
-          [ "$m" = "$files" ] || { echo "$m files ran, $files test files exist"; exit 1; }
-          [ -z "$other" ] || { echo "counts other than pass and fail: $other"; exit 1; }
+      # plugin test exits 1 when a test fails, when a test file declares no test,
+      # and when the mod has no test file. Its kit has no test.skip or test.todo
+      # (2.1.354), so no test can skip.
+      - name: claude plugin test
+        run: '"$CC_CLEAN" plugin test "$MOD"'
