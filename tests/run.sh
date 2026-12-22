@@ -1548,7 +1548,8 @@ SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
 # the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
 # and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
-# the poke tmux's [11] hooks run on a new window (#2255), and the sweeps' state verb (#2112).
+# the load's `accounts dirs`, with no account (#2062), the poke tmux's [11] hooks run on a new
+# window (#2255), and the sweeps' state verb (#2112).
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
@@ -1556,6 +1557,7 @@ cat > "$SPD/cockpit-tui" <<STUB
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
 [ "\$1" = layout ] && exit 0
+[ "\$1" = accounts ] && exit 0
 [ "\$1" = poke ] && exit 0
 [ "\$1" = state ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
@@ -8279,6 +8281,14 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded failure is a warn layout-save row, with the line and how to see why" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: tmux has no pane to save +tm --save shows why$')"
+    # #2718: a save tmux's time limit cut at each pane listing warns, and says the timer tries
+    # again: no "tm --save shows why", as the line says why.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last \
+        $'1700000000\ttimer\tcut: tmux cut the pane listing three times; no save written'
+    dcout=$(dc "$DCP")
+    is "a recorded cut is a warn layout-save row, saying the timer tries again within a minute" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(timer\): cut: tmux cut the pane listing three times; no save written +tmux was too slow to list the panes; the timer tries again within a minute$')"
     # A reason keeps a newline escaped, so it is one line (#1849). tmux and the row print its
     # backslash as it is.
     "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last \
@@ -10315,8 +10325,12 @@ echo "== a load names the Claude Code hooks cockpit lacks, after every other hin
 # A load reads the settings.json of Claude Code's config dir against examples/claude-hooks.json
 # (claude_hooks_read in scripts/lib/claudedir.sh) and puts what is not wired in the load hint, the
 # last of the load's hints: a binary hint or the restore offer holds the one slot (#1740). With no
-# Claude dir there is no hint. Each row loads the plugin once, on a fresh server whose HOME is a
-# folder of its own.
+# Claude dir there is no hint. When that dir gives none, the account folders the board lists are
+# read the same way (#2062): the stub board's accounts dirs prints $HOME/dirs, and fails with
+# $HOME/acc-fail on its stderr while that file is there. With $HOME/acc-slow it sleeps past the
+# list's bound. A board older than accounts dirs is not here: a load holds any board off the hook
+# ABI with its own hint, and every board on it has the verb, so that case is install.sh --check's
+# alone. Each row loads the plugin once, on a fresh server whose HOME is a folder of its own.
 if need_tmux "the hooks load hint"; then :
 elif ! ( . "$DIR/scripts/lib/vnum.sh"
          v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
@@ -10333,6 +10347,11 @@ LH="cockpit-lh-$$"; SOCKS="$SOCKS $LH"; LHD=$(mktmpd); LHP=$(cd -P "$DIR" && pwd
     [ "$2" = pinned ] || exit 9
     [ ! -e "${0%/*}/pin" ] || printf '%s\t%s\t%s\t%s\n' 1795951160000-manual.json manual 2h \
         '2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)' ;;
+  accounts)
+    [ "$2" = dirs ] || exit 9
+    [ ! -e "$HOME/acc-slow" ] || exec sleep 3
+    [ ! -e "$HOME/acc-fail" ] || { cat "$HOME/acc-fail" >&2; exit 3; }
+    [ ! -e "$HOME/dirs" ] || cat "$HOME/dirs" ;;
 esac
 exit 0
 STUB
@@ -10347,6 +10366,11 @@ lh_home() {                   # <name> [settings.json to copy]: $LHD/<name>, a H
     [ $# -lt 2 ] || cp "$2" "$LHD/$1/.claude/settings.json"
 }
 lh_set() { printf '%s/%s/.claude/settings.json' "$LHD" "$1"; }
+lh_acct() {                   # <HOME name> <account> [settings.json to copy]: an account folder
+    mkdir -p "$LHD/$1/.claude-$2"
+    [ $# -lt 3 ] || cp "$3" "$LHD/$1/.claude-$2/settings.json"
+    printf '%s\t%s\n' "$2" "$LHD/$1/.claude-$2" >> "$LHD/$1/dirs"
+}
 lh_load() {                   # <HOME> [<board>]: one load of the plugin on a fresh server
     HOME=$1 COCKPIT_TUI_BIN=${2:-$LHD/ct} COCKPIT_NO_AUTOSTART=1 PATH=${LH_PATH:-$PATH} \
         CLAUDE_CONFIG_DIR=${LH_CFG:-} \
@@ -10459,6 +10483,112 @@ mkdir -p "$LHD/cfg"
 LH_CFG="$LHD/cfg" lh_load "$LHD/wired"
 is "a server's CLAUDE_CONFIG_DIR is the Claude dir its load reads (#1740)" \
    "tmux-cockpit: $LHD/cfg/settings.json has no cockpit hooks. $lh_run" "$(lh_hint)"
+# #2062: with the config dir wired, the account folders the board lists are read, and the first
+# whose hooks are missing, retired or unreadable is named by its account, with how many more and
+# install.sh --check, which names each folder and its fix: the hint fits about 100 columns.
+lh_home a0 "$DIR/examples/claude-hooks.json"
+lh_acct a0 2 "$DIR/examples/claude-hooks.json"
+lh_load "$LHD/a0"
+loaded_on "$LH" "a load whose config dir and account folder are wired gives no hint (#2062)" &&
+    is "a load whose config dir and account folder are wired gives no hint (#2062)" "" "$(lh_hint)"
+lh_home a1 "$DIR/examples/claude-hooks.json"
+lh_acct a1 2 "$LHD/empty.json"
+lh_load "$LHD/a1"
+is "a load names an account with no cockpit hook, and install.sh --check for its fix (#2062)" \
+   "tmux-cockpit: account 2 needs cockpit's hooks: $LHP/install.sh --check|1" \
+   "$(lh_hint)|$(lh_hook)"
+lh_home a2 "$DIR/examples/claude-hooks.json"
+lh_acct a2 2 "$LHD/lack.json"
+lh_acct a2 3 "$LHD/empty.json"
+lh_load "$LHD/a2"
+lh_a2=$(lh_hint)
+lh_home a3 "$DIR/examples/claude-hooks.json"
+lh_acct a3 2 "$DIR/examples/claude-hooks.json"
+lh_acct a3 3 "$LHD/old.json"
+lh_acct a3 4 "$LHD/bad.json"
+lh_acct a3 5 "$LHD/empty.json"
+lh_load "$LHD/a3"
+is "a load names the first account that needs hooks and counts the rest (#2062)" \
+   "tmux-cockpit: account 2 needs cockpit's hooks (and 1 more): $LHP/install.sh --check;tmux-cockpit: account 3 needs cockpit's hooks (and 2 more): $LHP/install.sh --check" \
+   "$lh_a2;$(lh_hint)"
+# An account whose settings.json is no JSON is named as one whose hooks cannot be read.
+lh_home a12 "$DIR/examples/claude-hooks.json"
+lh_acct a12 2 "$LHD/bad.json"
+lh_load "$LHD/a12"
+is "a load names an account whose hooks it cannot read as such (#2062)" \
+   "tmux-cockpit: account 2's hooks can't be read: $LHP/install.sh --check" "$(lh_hint)"
+lh_home a4 "$LHD/lack.json"
+lh_acct a4 2 "$LHD/empty.json"
+lh_load "$LHD/a4"
+is "a config dir that lacks a hook keeps its own hint before an account folder's (#2062)" \
+   "tmux-cockpit: $(lh_set a4) lacks cockpit's hooks for: Stop. $lh_run" "$(lh_hint)"
+lh_home a5 "$DIR/examples/claude-hooks.json"
+lh_acct a5 2 "$LHD/empty.json"
+printf 'cockpit-tui: accounts: no account: HOME is not an absolute path\n' > "$LHD/a5/acc-fail"
+lh_load "$LHD/a5"
+lh_a5=$(lh_hint)
+: > "$LHD/a5/acc-fail"
+lh_load "$LHD/a5"
+is "a list of accounts the board cannot give is the hint, in its words or with its exit (#2062)" \
+   "tmux-cockpit: cockpit-tui: accounts: no account: HOME is not an absolute path, so the account folders' hooks were not read. $lh_chk;tmux-cockpit: cockpit-tui accounts dirs exited 3, so the account folders' hooks were not read. $lh_chk" \
+   "$lh_a5;$(lh_hint)"
+rm "$LHD/a5/acc-fail"
+# A list with no answer within TUI_BOUND is the hint that names the account folders' drive, never
+# an empty list read as all wired and never a rebuild.
+lh_home a7 "$DIR/examples/claude-hooks.json"
+lh_acct a7 2 "$LHD/empty.json"
+: > "$LHD/a7/acc-slow"
+lh_load "$LHD/a7"
+is "a list with no answer within its bound is the hint that the account folders did not answer (#2062)" \
+   "tmux-cockpit: account folders not read: no answer from them in 2 s: once their drive answers, install.sh --check reads them" \
+   "$(lh_hint)"
+# A home with an account folder and no ~/.claude, and no CLAUDE_CONFIG_DIR: the account folder is
+# read all the same, as install.sh --check reads it, and the hint names it. The config dir itself
+# says nothing.
+mkdir -p "$LHD/a8"
+lh_acct a8 work "$LHD/empty.json"
+lh_load "$LHD/a8"
+is "a load with account folders and no Claude dir names the account that needs hooks (#2062)" \
+   "tmux-cockpit: account work needs cockpit's hooks: $LHP/install.sh --check" "$(lh_hint)"
+# The same with no jq: the list needs none, so the hint is the jq one, not silence.
+LH_PATH="$SHIM:$LHD/nojq" lh_load "$LHD/a8"
+is "with no jq, account folders and no Claude dir give the jq hint (#2062)" \
+   "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq" "$(lh_hint)"
+# With no jq, no Claude dir and an empty list there is nothing to read, so there is no jq hint.
+LH_PATH="$SHIM:$LHD/nojq" lh_load "$LHD/noclaude"
+loaded_on "$LH" "with no jq, no Claude dir and no account, a load gives no hint (#2062)" &&
+    is "with no jq, no Claude dir and no account, a load gives no hint (#2062)" "" "$(lh_hint)"
+# A settings.json whose open blocks, as a stuck drive's can, has the list's bound, and the hint names
+# the account whose folder gave no answer. A writer opens the FIFO after 5 s, so a read with no
+# bound ends too, and names the folder as one it cannot read.
+lh_home a9 "$DIR/examples/claude-hooks.json"
+lh_acct a9 2
+mkfifo "$LHD/a9/.claude-2/settings.json"
+( sleep 5; exec 3<>"$LHD/a9/.claude-2/settings.json" ) &
+lh_w=$!
+lh_load "$LHD/a9"
+is "an account folder whose read gives no answer within the bound is named in the hint (#2062)" \
+   "tmux-cockpit: no answer from account 2's folder in 2 s: once its drive answers, install.sh --check reads it" \
+   "$(lh_hint)"
+wait "$lh_w"
+# The plugin in HOME, as tpm puts it there: the hint's command names its folder from ~.
+lh_t=$(cd -P "$LHD" && pwd)/a11
+lh_home a11 "$DIR/examples/claude-hooks.json"
+lh_acct a11 2 "$LHD/empty.json"
+mkdir -p "$lh_t/p"
+cp "$DIR/cockpit.tmux" "$lh_t/p/"
+for lh_f in scripts examples bin; do ln -s "$DIR/$lh_f" "$lh_t/p/$lh_f"; done
+LH_PLUGIN="$lh_t/p" lh_load "$lh_t"
+is "a plugin in HOME is named from ~ in the account hint's command (#2062)" \
+   "tmux-cockpit: account 2 needs cockpit's hooks: ~/p/install.sh --check" "$(lh_hint)"
+lh_load "$LHD/a1" "$LHD/none/cockpit-tui"
+case $(lh_hint) in
+    "tmux-cockpit: no cockpit-tui runs at $LHD/none/cockpit-tui: "*)
+        ok "a missing cockpit-tui keeps its hint before an account folder's (#2062)" ;;
+    *) bad "a missing cockpit-tui keeps its hint before an account folder's (#2062)" \
+           "the missing line" "$(lh_hint)" ;;
+esac
+unset lh_a2 lh_a5
 : > "$LHD/pin"
 lh_load "$LHD/empty"
 case $(lh_hint) in
@@ -10515,8 +10645,8 @@ loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes o
        "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git" \
        "$(lh_hint)"
 "$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
-unset -f lh_home lh_set lh_load lh_hint lh_hook
-unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
+unset -f lh_home lh_set lh_acct lh_load lh_hint lh_hook
+unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt lh_t lh_w
 fi
 
 echo "== a failed filter-config read starts no git that could run a filter (#2538) =="
@@ -31936,8 +32066,10 @@ done
 # poller: it keeps its slot and lists again at its next tick. Its stall is said, as E_LATE, only
 # when the last good scan was serious, here the marked agent view. This tmux marks each tick's
 # list-panes in lp, and takes the first line of plan off for each: a "slow" one is marked in slow
-# and held past the wait. The poller runs on AVE3's PATH, which has no head or sed, so this tmux
-# uses only sh builtins and sleep. Each poller ticks every second.
+# and held past the wait. While saylate exists, it holds each display-message -l 1 s before tmux
+# runs it, so a message lands well after the option written before it (#2385). The poller runs on
+# AVE3's PATH, which has no head or sed, so this tmux uses only sh builtins and sleep. Each poller
+# ticks every second.
 AVSL=$(mktmpd)
 printf '#!/bin/sh
 case " $* " in *" list-panes -a "*)
@@ -31946,10 +32078,11 @@ case " $* " in *" list-panes -a "*)
 "; done; } < %s
     [ -z "$w" ] || printf "%%s" "$rest" > %s
     [ "$w" != slow ] || { echo x >> %s; exec sleep 10; } ;;
+*" display-message -l "*) [ ! -e %s ] || sleep 1 ;;
 esac
 exec %s "$@"
 ' "$(tq "$AVSL/lp")" "$(tq "$AVSL/plan")" "$(tq "$AVSL/plan")" "$(tq "$AVSL/slow")" \
-    "$(tq "$TMUX_REAL")" > "$AVSL/tmux"
+    "$(tq "$AVSL/saylate")" "$(tq "$TMUX_REAL")" > "$AVSL/tmux"
 chmod +x "$AVSL/tmux"
 AVL="tmux was slow to answer the poller"
 av_late() {                   # av_late [plan line...]: a poller on that tmux; sets AVCP AVCPS
@@ -31980,13 +32113,18 @@ is "#2372: a tick whose list-panes runs past TMUX_WAIT keeps the poller and its 
    "yes|own|live" "$AVUC"
 is "#2372: ...and with no good scan yet, so no pane seen waiting, it writes and says nothing" \
    "|0" "$AVH"
+# err writes the option, then says the message in a second tmux call: the count is waited for
+# (#2385), and read again once the good tick has taken the option back, to prove once.
 AVS0=$(av_said "$AVL")
+: > "$AVSL/saylate"
 av_late
 av_wait '[ "$(wc -l < "$AVHF/claude.log")" -ge 1 ]'
 echo slow > "$AVSL/plan"
 av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVL" ]' && AVR=yes || AVR=no
-AVR="$AVR|$(($(av_said "$AVL") - AVS0))"
-av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ]' && AVR="$AVR|yes" || AVR="$AVR|no"
+av_wait '[ $(($(av_said "$AVL") - AVS0)) -ge 1 ]'
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ]' && AVRB=yes || AVRB=no
+AVR="$AVR|$(($(av_said "$AVL") - AVS0))|$AVRB"
+rm -f "$AVSL/saylate"
 is "#2372: ...after a scan with a marked pane, it says E_LATE once and the next good tick takes it back" \
    "yes|1|yes" "$AVR"
 # #2372: TERM lands while the second stall is held; the tick ends whole, writes E_LATE again, and
@@ -32103,7 +32241,7 @@ unset -f av_ival
 unset AVIV AVI
 av_tm set-option -gu @cockpit_bg_poll
 unset -f av_late av_lives av_lend av_marks
-unset AVSL AVL AVS0 AVH AVRC
+unset AVSL AVL AVS0 AVH AVRC AVRB
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
 unset -f av_nopoll
 unset AVHF AVEH AVEP avnt AVR AVUC
@@ -40083,6 +40221,47 @@ pct kill-server
 unset -f pct
 fi
 
+echo "== cockpit-tui poll (#2718): a pane option with a newline leaves the poller's listing whole =="
+# tmux keeps a pane option's value as it was set, a newline too: no set-option cleans one (3.8
+# and master), so the poller's listing turns one into a space in each option whose writer may
+# leave one. A row split in two at it would read as cut at each read, and every tick would end
+# before its writes while the pane lives. Two panes that run no agent: the good one with a view
+# mark, which the tick takes off, and the odd one with a newline in one option at a time. One
+# poll --once each, with the timed layout save off.
+if need_tmux "poll odd option"; then :; else
+PO="cockpit-podd-$$"; SOCKS="$SOCKS $PO"; POD=$(mktmpd); mkdir -p "$POD/bin" "$POD/w" "$POD/h"
+pot() { "$TMUX_REAL" -L "$PO" "$@" 2>/dev/null; }
+pot -f /dev/null new-session -d -s t -x 80 -y 24 -c "$POD/w" 'exec sleep 300'
+POG=$(pot display -p -t t: '#{pane_id}')
+POO=$(pot split-window -d -P -F '#{pane_id}' -t t: -c "$POD/w" 'exec sleep 300')
+pot set -g @cockpit_layout_interval off
+cat > "$POD/bin/tmux" <<POSHIM
+#!/bin/sh
+case " \$* " in
+    *" list-panes "*"@cockpit_poll_pid"*) echo x >> "$POD/lp" ;;
+esac
+exec "$TMUX_REAL" -L "$PO" "\$@"
+POSHIM
+chmod +x "$POD/bin/tmux"
+po_once() {                   # <option>: "<listings>|<@cockpit_poll_err>|<good pane's view mark>"
+    rm -f "$POD/lp"; pot set -gu @cockpit_poll_err
+    pot set -p -t "$POG" @cockpit_agentview 1
+    pot set -p -t "$POO" "$1" "$(printf 'a\nb')"
+    env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$PO,0,0" \
+        HOME="$POD/h" XDG_STATE_HOME="$POD/state" PATH="$POD/bin:$PATH" \
+        timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>"$POD/err"
+    pot set -pu -t "$POO" "$1"
+    printf '%s|%s|%s' "$(grep -c . "$POD/lp" 2>/dev/null)" "$(pot show -gqv @cockpit_poll_err)" \
+        "$(pot show -pqv -t "$POG" @cockpit_agentview)"
+}
+for poo in @cockpit_job_session @cockpit_job_name @cockpit_cfg; do
+    is "#2718: a pane whose $poo holds a newline leaves the poller's listing whole, and the good pane's view mark goes" \
+       "1||" "$(po_once "$poo")"
+done
+pot kill-server
+unset -f pot po_once; unset POG POO poo
+fi
+
 echo "== tmux-open-path (#366, #1872): plain_name drops each control, bidi and separator character, keeps the rest =="
 # One table, one row per character: removing any one from the helper fails its row.
 PNO=$(mktmpf)
@@ -41918,10 +42097,10 @@ chmod +x "$SLA/board-old"
 is "--check: a board too old for accounts dirs is a warn hooks/accounts row whose fix is make tui (#2062)" \
     "warn account folders not read cockpit-tui is older than the plugin: run make tui" \
     "$(slarow hooks/accounts COCKPIT_TUI_BIN="$SLA/board-old")"
-# #2062: the list has TUI_BOUND seconds, as the doctor's other board calls (#2666). A board that
-# answers it with nothing until after the bound is a warn hooks/accounts row in tui_silent's words,
-# and no account row, never an empty list read as no accounts. Its sleep ends on its own, so a
-# call with no bound still returns.
+# #2062: the list has TUI_BOUND seconds, as --version, hook --abi and layout every (#2666). A list
+# with nothing until after the bound is a warn hooks/accounts row in accounts_unread's words, which
+# name the account folders' drive and no rebuild, and no account row, never an empty list read as
+# no accounts. Its sleep ends on its own, so a call with no bound still returns.
 cat > "$SLA/board-slow" <<EOF
 #!/bin/sh
 [ "\$1 \$2" = "accounts dirs" ] && exec sleep 3
@@ -41931,7 +42110,7 @@ chmod +x "$SLA/board-slow"
 slaslow=$(slarun COCKPIT_TUI_BIN="$SLA/board-slow" |
     awk '$4 ~ /^hooks\// { s = $2 " " $4; for (i = 5; i <= NF; i++) s = s " " $i; print s }')
 is "--check: a board silent on accounts dirs past its bound is a warn hooks/accounts row and no account row (#2062)" \
-    "warn hooks/accounts account folders not read cockpit-tui at $SLA/board-slow did not answer accounts dirs within 2 s: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)" \
+    "warn hooks/accounts account folders not read no answer from them in 2 s: once their drive answers, install.sh --check reads them" \
     "$slaslow"
 # An empty list is one empty line to claude_accounts' loop: a home with no ~/.claude*, the hooks
 # row's folder named by CLAUDE_CONFIG_DIR. No row but the hooks row's own.

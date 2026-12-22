@@ -153,7 +153,9 @@ folder's path into the new folder's `.claude.json`, and nothing else of that fil
 writes only while the board sees no claude on the new folder. The board does not see one started
 outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
 started on it before its hooks were installed. The window waits for Enter, so you can read what it
-did.
+did. A folder you logged in by hand has no cockpit hooks until you run `install.sh --hooks` with
+`CLAUDE_CONFIG_DIR` set to it. A load of the plugin names the account of the first such folder,
+and `install.sh --check` names each folder (#2062).
 
 Before that, the window offers a setup-token for the new account, for a switch through the account
 mod ([An account's setup-token](#an-accounts-setup-token)). Enter skips it, the default, and says
