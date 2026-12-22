@@ -127,11 +127,15 @@ Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 cla
 ```
 
 `↵` or `y` restores it as `tm -r` does. Any other answer goes on to the name prompt. Without
-`cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
-binary's line and offers nothing. An answer that is not a save line offers nothing too, and `tm`
-says why (below). A `cockpit-tui` older than `TUI_MIN` gets no offer and no line (#1899). The
-offer is a passive path, as the first-start line below is, and the owner ruled on #1785 that an
-old `cockpit-tui` shows no line there: the plugin's load shows its stale hint to the first
+`cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the binary's
+line and offers nothing. An answer that is not a save line offers nothing too, and `tm` says why
+(below). `layout pinned` has 4 s here, `TUI_LOCK_BOUND`, as at the plugin's load: on a slow or stuck
+drive under the state folder `tm` says `cockpit: no answer from the saves folder in 4 s, so no
+restore is offered. Once it answers: tm -r`, offers nothing and goes on to the name prompt. The
+server it then starts stays undecided, and its load asks again (#2688). `tm -r` has no bound: it
+waits on a drive that is still stuck. A `cockpit-tui` older than `TUI_MIN` gets no offer and no line
+(#1899). The offer is a passive path, as the first-start line below is, and the owner ruled on #1785
+that an old `cockpit-tui` shows no line there: the plugin's load shows its stale hint to the first
 client, and `tm -r` refuses with the stale line.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
@@ -157,7 +161,8 @@ has restored or its offer was declined, and the client it attaches is then not s
 On the paths `tm` does not see, the line's one-shot sets it once the first client has been
 shown the line. A load sets it at once when `layout pinned` names no save, or
 when a client is on a session already (the plugin added to, or reloaded into, a
-running server). A `cockpit-tui` that cannot say (missing, stale, or refusing it) leaves the
+running server). A `cockpit-tui` that cannot say (missing, stale, refusing it, or silent past
+its bound) leaves the
 decision to a later load: a reload decides at once, since a client is
 on a session then, and otherwise it is the next server's start. The automatic saves wait for
 the decision: until it is made, each one writes no save and records `skipped: the restore is
@@ -168,7 +173,10 @@ cockpit-tui: layout: the save to restore, <name>, cannot be read: <why>` for a s
 in schema 1, which `tm -r` would refuse too. An answer with exit 0 that is not a save line, one
 line of `layout list`'s four tab-separated fields with none empty, is refused the same way, by
 `tmux-cockpit: cockpit-tui layout pinned's answer is not a save line: <answer>`, its control
-characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`.
+characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`. A `layout
+pinned` that gives no answer within its bound, `TUI_LOCK_BOUND` (4 s), shows `tmux-cockpit: no
+answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload
+skips it` ([Installing](install.md) says more, #2666).
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
