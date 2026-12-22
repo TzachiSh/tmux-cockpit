@@ -911,7 +911,7 @@ fn stale_counts_from_the_last_good_read_and_a_hang_counts_too() {
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
     let failed = || {
-        Some(ReadFail {
+        Some(ReadFail::Call {
             word: "list-panes".into(),
             err: TmuxError::NoAnswer,
         })
@@ -961,7 +961,7 @@ fn card_text(screen: &str) -> String {
 fn the_lost_card_names_the_tmux_call_that_failed() {
     let th = Theme::fixed();
     let (ps, pvs) = (fixture(), previews());
-    let fail = |err| ReadFail {
+    let fail = |err| ReadFail::Call {
         word: "list-panes".into(),
         err,
     };

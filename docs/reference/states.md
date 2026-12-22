@@ -365,7 +365,10 @@ failed capture for that read, and the worker is free for the next one. After
 30 s or three consecutive failures this card covers the grid. `^L` asks again.
 It names the tmux call the newest read failed on: `tmux did not answer
 list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
-<tmux's words>` when tmux refused it or could not be reached. While a read hangs
+<tmux's words>` when tmux refused it or could not be reached, and `tmux cut the pane listing
+three times` when tmux's format time limit cut each of the read's three listings (#2718). A failed
+read leaves the board as it was: the last tiles, the folds, a confirm with its rows held, and an
+open question popup. While a read hangs
 and none has failed since the last good one, it says `tmux is not answering`:
 
 ```

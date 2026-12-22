@@ -3317,7 +3317,7 @@ fn a_fetch_reads_the_accounts_once_for_all_its_panes() {
         &[("COCKPIT_LOG", log.display().to_string()), ("HOME", "rel".into())],
     );
     r.rows(&[hooked("%1", "done", "s1"), hooked("%2", "done", "s2")]);
-    assert_eq!(list_panes().map(|ps| ps.len()), Some(2));
+    assert_eq!(list_panes().map(|ps| ps.len()), Ok(2));
     let said = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(said.matches(" no account: HOME is not an absolute path\n").count(), 1, "{said:?}");
 }
