@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "The Claude Code version CI runs the cockpit-events mod's tests on (#1914). Only this file names it. To move it, change the version here and run `npm install --package-lock-only` in this folder.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.354"
+  }
+}
