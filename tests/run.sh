@@ -40884,8 +40884,10 @@ CR0=${RC_CLIENTS[0]:-}; CR1=${RC_CLIENTS[1]:-}
 cr_want="cockpit: no uncommitted changes in"
 "$TMUX_REAL" -L "$CRS" set -g message-limit 100000 >/dev/null 2>&1
 cr_log() { "$TMUX_REAL" -L "$CRS" show-messages 2>/dev/null; }
-cr_new() { local l n; l=$(cr_log); n=$(printf '%s\n' "$l" | grep -c ''); printf '%s\n' "$l" | head -n "$((n - cr_n0))"; }
-cr_said() { cr_new | grep -qE -- " message: cockpit: " && echo 1; }
+# Each reads the log it was handed from a here-string, not a pipe: a writer upstream of a head or
+# grep -q that exits early gets EPIPE, and its "write error: Broken pipe" is a stray line.
+cr_new() { local l n; l=$(cr_log); n=$(grep -c '' <<< "$l"); head -n "$((n - cr_n0))" <<< "$l"; }
+cr_said() { grep -qE -- " message: cockpit: " <<< "$(cr_new)" && echo 1; }
 cr_n0=$(cr_log | grep -c '')
 rc_keys "$CRO" 0 C-b w
 until_file "$CRD/ran" x
