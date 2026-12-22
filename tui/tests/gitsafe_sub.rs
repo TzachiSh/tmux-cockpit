@@ -1,6 +1,8 @@
 //! The board's diff count (`tree_stat`, `cockpit-tui diffstat`) against a repo
 //! whose gitlinks carry their own config (#428), and the real index it must
 //! never rewrite. Each test makes its own temp repos.
+mod fake;
+
 use cockpit_tui::data::gitsafe::{Stat, copy_index, sweep_stale, tree_stat, tree_stat_with};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
@@ -746,9 +748,9 @@ fn only_the_gits_on_the_index_copy_write_it_full() {
         log.display(),
         real.display()
     );
-    let shim = bin.0.join("git");
-    std::fs::write(&shim, body).unwrap();
-    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // fake::write_exec: a script this process wrote itself and then runs can fail ETXTBSY
+    // while a parallel test forks (#1764).
+    fake::write_exec(&bin.0.join("git"), &body);
     let first = std::iter::once(bin.0.clone()).chain(std::env::split_paths(&path));
     let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["diffstat", &r.dir()])
