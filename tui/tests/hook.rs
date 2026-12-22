@@ -3326,6 +3326,20 @@ fn a_stray_record_is_not_read_again() {
     assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
 }
 
+/// #2699: a hook whose read tmux's format time limit cut once counts both reads in its trace
+/// line: its `tmux_calls` is the same hook's count on a whole read, plus the read taken again.
+#[test]
+fn a_hook_read_cut_once_is_counted_as_two_tmux_calls_in_its_trace_line() {
+    let (code, calls, line, _) = routed("count-whole", "on", "", WHOLE);
+    assert_eq!(code, Some(0), "{calls}");
+    let whole = line.expect("a trace line")["tmux_calls"].as_u64().expect("a count");
+    let (code, calls, line, _) = routed_cut("count-cut", "on", "", WHOLE, "1");
+    assert_eq!(code, Some(0), "{calls}");
+    assert_eq!(calls.matches("\u{1e}show-options ").count(), 2, "read twice: {calls}");
+    let counted = &line.expect("a trace line")["tmux_calls"];
+    assert_eq!(counted, &serde_json::json!(whole + 1), "the cut read is a call too: {calls}");
+}
+
 /// #2704: a read tmux does not answer within its wait (`data::TMUX_WAIT`, 2 s) is no cut: it is not
 /// taken again, so a stuck server costs one wait, not three. The verb exits 1 with the read's
 /// words, one read made.
@@ -3375,12 +3389,19 @@ const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
 /// the session plugin's pane read, which rides in that call under its key, with `read`. It gives
 /// the exit, the calls logged, the one trace line, read right after the hook, and stdout.
 fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
+    routed_cut(name, trace, switch, read, "")
+}
+
+/// [`routed`], and when `cut` is not empty, the stub's first read answers with the
+/// `@cockpit_trace` record cut at its end, as tmux's format time limit leaves it (#2704).
+fn routed_cut(name: &str, trace: &str, switch: &str, read: &str, cut: &str) -> (Option<i32>, String, Option<serde_json::Value>, String) {
     let f = fixture(name);
     let d = f.0.display();
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
          case $1 in\n\
          show-options)\n\
+         if [ -n \"$STUB_CUT\" ] && [ ! -e '{d}/cut' ]; then : > '{d}/cut'; printf '@cockpit_trace\\037on\\037\\n'; exit 0; fi\n\
          printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
@@ -3398,6 +3419,7 @@ fn routed(name: &str, trace: &str, switch: &str, read: &str) -> (Option<i32>, St
         ("STUB_SWITCH", switch),
         ("STUB_READ", read),
         ("STUB_PANE", "%5"),
+        ("STUB_CUT", cut),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);

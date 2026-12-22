@@ -10700,6 +10700,35 @@ is "#2512: a claude typed with another TERM gets no note, as tmux sets TERM in e
 "$TMUX_REAL" -L "$WCS" kill-server >/dev/null 2>&1
 fi
 
+echo "== layout save: a pane whose folder tmux cannot read is saved with no folder (#2689) =="
+# tmux reads a pane's folder from its process, so a dead pane (remain-on-exit) has none and
+# #{pane_current_path} prints nothing. The save holds null for it, as for a folder the read
+# spaced, and never "", which a restore took for a folder that is gone. Window 0 runs a sleep,
+# window 1 is the dead pane.
+if need_tmux "layout save of a pane with no folder"; then :; else
+NCD=$(mktmpd); NCS="cockpit-nc-$$"; SOCKS="$SOCKS $NCS"
+mkdir -p "$NCD/w" "$NCD/h" "$NCD/state"
+fresh_server -L "$NCS" -f /dev/null -- -d -s s -c "$NCD/w" 'exec sleep 300'
+"$TMUX_REAL" -L "$NCS" set -g remain-on-exit on >/dev/null 2>&1
+ncp=$("$TMUX_REAL" -L "$NCS" new-window -P -F '#{pane_id}' -t s: -c "$NCD/w" 'exit 0' 2>/dev/null)
+until_out 1 "$TMUX_REAL" -L "$NCS" display-message -p -t "$ncp" '#{pane_dead}'
+nc_dead=$("$TMUX_REAL" -L "$NCS" display-message -p -t "$ncp" '#{pane_dead}' 2>/dev/null)
+"$TMUX_REAL" -L "$NCS" set-option -g @cockpit_restore_decided 1 \; \
+    set-option -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+nc_out=$(env -u TMUX -u TMUX_PANE HOME="$NCD/h" XDG_STATE_HOME="$NCD/state" \
+    COCKPIT_TMUX="$TMUX_REAL -L $NCS" "$COCKPIT_TUI_BIN" layout save 2>&1)
+nc_f=$(ls "$NCD/state/tmux-cockpit/layouts/"*.json 2>/dev/null | tail -1)
+# window <n>'s first pane's cwd, as JSON
+nc_cwd() {
+    python3 -I -c 'import json, sys
+w = json.load(open(sys.argv[1]))["sessions"][0]["windows"][int(sys.argv[2])]
+print(json.dumps(w["panes"][0]["cwd"]))' "$nc_f" "$1" 2>&1
+}
+is "#2689: a dead pane, whose folder tmux cannot read, is saved with cwd null" \
+   "1|saved|null" "$nc_dead|${nc_out%% *}|$(nc_cwd 1)"
+"$TMUX_REAL" -L "$NCS" kill-server >/dev/null 2>&1
+fi
+
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
 # with a new session id (agent-state session and sub-reconcile's Stop, #1624, #2112) or a launch of
