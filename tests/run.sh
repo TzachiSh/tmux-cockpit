@@ -39035,9 +39035,9 @@ case "$(OKARG='' okrun 0 "$OKT/no-such-tui")" in
     *) ok "no cockpit-tui: no popup opens to say so" ;;
 esac
 is "no pane argument is a usage error (exit 2)" "2" \
-   "$(env -i PATH="$OKT" bash "$DIR/scripts/tmux-open-path" </dev/null >/dev/null 2>&1; echo $?)"
+   "$(env -i PATH="$OKT" bash "$DIR/scripts/tmux-open-path" c1 </dev/null >/dev/null 2>&1; echo $?)"
 is "--pick with no pane is a usage error too" "2" \
-   "$(env -i PATH="$OKT" bash "$DIR/scripts/tmux-open-path" --pick </dev/null >/dev/null 2>&1; \
+   "$(env -i PATH="$OKT" bash "$DIR/scripts/tmux-open-path" --pick c1 </dev/null >/dev/null 2>&1; \
        echo $?)"
 # #2630: an empty client, as '#{client_name}' with no client gives, opens and says nothing
 : > "$OKL"
@@ -40643,8 +40643,14 @@ echo "== tmux-open-path: a key's and a click's popups open on the client that pr
 if need_tmux "open-path popups on the pressing client"; then :; else
 OCS="cockpit-oc2630-$$"; OCO="cockpit-oc2630o-$$"; SOCKS="$SOCKS $OCS"; OCD=$(mktmpd)
 mkdir "$OCD/bin" "$OCD/w"; : > "$OCD/w/a.txt"; : > "$OCD/w/b.txt"; : > "$OCD/calls"
-{ printf '#!/bin/sh\n{ printf "%%s" "$1"; for a in "$@"; do printf " [%%s]" "$a"; done; echo; } >> %s\n' \
-      "$(tq "$OCD/calls")"
+# Each call's line is built whole, then written by one printf: the load's sweep and tmux-where
+# go through the shim too, and a line written an argument at a time could take another call's
+# line inside it (reviewer-2742). With OC_HOLD set, a display-popup call waits after its line
+# is built until that file is gone, for the held-call row below.
+{ printf '#!/bin/sh\nl=$1; for a in "$@"; do l="$l [$a]"; done\n'
+  printf '[ -z "${OC_HOLD:-}" ] || [ "$1" != display-popup ] ||\n'
+  printf '    { : > "$OC_HOLD.at"; while [ -e "$OC_HOLD" ]; do sleep 0.05; done; }\n'
+  printf 'printf "%%s\\n" "$l" >> %s\n' "$(tq "$OCD/calls")"
   printf '[ "$1" != display-popup ] || exit 0\n'
   printf 'exec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$OCS")"
 } > "$OCD/bin/tmux"
@@ -40665,6 +40671,20 @@ oc_popups() {
     grep -F -- "display-popup [display-popup] [-c] [$OC0] [-t] [$2] " "$OCD/calls" |
         grep -cF -- "'$1' '$OC0' '$2']"
 }
+# The held call: a display-popup held after its line is built while another call writes its
+# own. Both lines come out whole, the held one after the other. Lines the load's sweep writes
+# meanwhile are not read.
+: > "$OCD/calls"; : > "$OCD/hold"; rm -f "$OCD/hold.at"
+OC_HOLD="$OCD/hold" "$OCD/bin/tmux" display-popup -c X -t %0 'a b' >/dev/null 2>&1 &
+oc_hp=$!
+until_out yes sh -c '[ -e "$1" ] && echo yes' sh "$OCD/hold.at"
+"$OCD/bin/tmux" display-message -p 'x y' >/dev/null 2>&1
+rm -f "$OCD/hold"; wait "$oc_hp"
+is "#2630: a shim call held partway leaves the other call's line whole, and its own after it" \
+    "display-message [display-message] [-p] [x y]|display-popup [display-popup] [-c] [X] [-t] [%0] [a b]" \
+    "$(command grep -xF -e 'display-message [display-message] [-p] [x y]' \
+        -e 'display-popup [display-popup] [-c] [X] [-t] [%0] [a b]' "$OCD/calls" | tr '\n' '|' |
+        sed 's/|$//')"
 # The click row runs first. A failed run-shell -b leaves its exit in view mode on its pane, so an
 # o that fails (mutant m1) would put that line where the click reads the names. A click that
 # fails leaves the same on P, but o comes in through the cockpit key table and reads no screen.
@@ -40686,11 +40706,13 @@ is "#2630: a Ctrl+right-click on C0 opens the path picker on C0, and its re-entr
 "$TMUX_REAL" -L "$OCS" switch-client -c "$OC0" -T cockpit >/dev/null 2>&1
 rc_keys "$OCO" 0 o
 until_out 1 oc_popups --browse "$OCP"
-is "#2630: o on C0 opens the files popup on C0, and its re-entry carries C0" "1" \
-    "$(oc_popups --browse "$OCP")"
+oc_got=$(oc_popups --browse "$OCP")
+[ "$oc_got" = 1 ] || oc_got="$oc_got|calls: $(tr '\n' ';' < "$OCD/calls")|C0: $(
+    "$TMUX_REAL" -L "$OCO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')"
+is "#2630: o on C0 opens the files popup on C0, and its re-entry carries C0" "1" "$oc_got"
 "$TMUX_REAL" -L "$OCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OCS" kill-server >/dev/null 2>&1
-unset -f oc_popups; unset oc_got
+unset -f oc_popups; unset oc_got oc_hp
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
