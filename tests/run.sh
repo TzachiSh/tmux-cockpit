@@ -43983,10 +43983,12 @@ gs_clauses() {                # <file> -> each agent-glob clause's value on the 
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
 for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump scripts/cockpit-agents \
-            examples/full.tmux.conf tui/src/data/sessions.rs tui/src/poll/tick.rs; do
+            examples/full.tmux.conf tui/src/data/sessions.rs tui/src/data.rs; do
     gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" 2>/dev/null | wc -l)
-    is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
-       "$(for _ in $(seq 1 "$gs_n"); do printf '1 1 1 1 '; done)" "$(gs_clauses "$gs_f")"
+    # A file with no clause left fails here, as the site moved and the list did not.
+    is "$gs_f: has an agent-glob clause, and every one ($gs_n) says agent on all four" \
+       "$(for _ in $(seq 1 "$gs_n"); do printf '1 1 1 1 '; done)" \
+       "$([ "$gs_n" -gt 0 ] || printf 'no clause '; gs_clauses "$gs_f")"
 done
 # No site reads the raw name: a site added with it fails here.
 # The whole repo but tests and docs (a site in a Rust string is one too: the sessions
@@ -44024,7 +44026,7 @@ gs set -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
-    for f in tui/src/poll/tick.rs scripts/lib/statusbar.conf \
+    for f in tui/src/data.rs scripts/lib/statusbar.conf \
              scripts/lib/review-deliver.sh \
              scripts/tmux-jump scripts/cockpit-agents examples/full.tmux.conf \
              tui/src/data/sessions.rs; do

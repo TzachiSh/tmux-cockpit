@@ -59,8 +59,8 @@ fn tick(name: &str, answers: &[&str], procs: &[(&str, &str)]) -> (usize, bool, b
     std::fs::write(s.join("last"), answers.last().copied().unwrap_or_default()).unwrap();
     // The poller asks `claude agents --json --all` for a pane that runs an agent: this rig's own
     // claude answers with no agents, so no developer's claude starts (#972).
-    fake::write_exec(&s.join("bin/claude"), "#!/bin/sh\nprintf '[]'\n");
     let path = fake::rig_path(&s.join("bin"));
+    fake::write_exec(&s.join("bin/claude"), "#!/bin/sh\nprintf '[]'\n");
     for (pid, stat) in procs {
         std::fs::create_dir_all(s.join("proc").join(pid)).unwrap();
         std::fs::write(s.join("proc").join(pid).join("stat"), stat).unwrap();
