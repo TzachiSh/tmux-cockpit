@@ -532,10 +532,16 @@ pub(crate) fn pool(raw: &str, listed: &[(String, PathBuf)]) -> Result<Vec<String
 /// in its order, that is not `current` and that its reading, as `said` gives it, keeps open. An
 /// account with no reading, or whose every window has reset since, is open. A reading that cannot
 /// be read, or that is no reading, stops the pick with why: the switch cannot tell whether that
-/// account is open. With none open, each other account and how long it stays closed.
-pub(crate) fn next_open(pool: &[String], current: &str, said: impl Fn(&str) -> Said) -> Result<String, String> {
+/// account is open. #2696: an account in `passed`, which the switch passed over as not logged in,
+/// is not picked. With none open, each other account and how long it stays closed, or that it is
+/// not logged in.
+pub(crate) fn next_open(pool: &[String], current: &str, passed: &[String], said: impl Fn(&str) -> Said) -> Result<String, String> {
     let mut closed = Vec::new();
     for n in pool.iter().filter(|n| *n != current) {
+        if passed.contains(n) {
+            closed.push(format!("{n} not logged in"));
+            continue;
+        }
         match said(n) {
             s @ (Said::Unreadable(_) | Said::NotReading(_)) => {
                 let why = s.words().unwrap_or_default();
@@ -1295,7 +1301,7 @@ mod tests {
             Some((_, r)) => Ok(Some(r.to_string())),
             None => Ok(None),
         };
-        super::next_open(&pool, current, |n| super::said(kept(n), T, crate::data::Lines::NONE))
+        super::next_open(&pool, current, &[], |n| super::said(kept(n), T, crate::data::Lines::NONE))
     }
 
     /// #1725: fill-first. The switch takes the first account in pool order that is open and is
@@ -1326,7 +1332,23 @@ mod tests {
             Err(r#"account 2: not a reading: "junk", so the switch cannot tell whether it is open"#.into())
         );
         assert_eq!(pick("3", &[("2", "unreadable")]), Ok("main".into()), "2 is never read");
-        let alone = super::next_open(&["main".to_string()], "main", |_| super::Said::Nothing);
+        let alone = super::next_open(&["main".to_string()], "main", &[], |_| super::Said::Nothing);
         assert_eq!(alone, Err("@cockpit_pool names no account but main".into()));
+    }
+
+    /// #2696: an account the switch passed over as not logged in is not picked, though its reading
+    /// keeps it open, and with none open it is named among the closed ones, in pool order.
+    #[test]
+    fn the_switch_passes_over_an_account_it_was_told_is_not_logged_in() {
+        let pool = ["main", "2", "3"].map(String::from);
+        let full = format!("{}_100_{}_-_-", T - 60, T + 3600);
+        let said = |n: &str| super::said(Ok((n == "3").then(|| full.clone())), T, crate::data::Lines::NONE);
+        let out = |p: &[&str]| p.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::next_open(&pool, "main", &out(&[]), said), Ok("2".into()));
+        assert_eq!(super::next_open(&pool, "3", &out(&["main"]), said), Ok("2".into()));
+        assert_eq!(
+            super::next_open(&pool, "main", &out(&["2"]), said),
+            Err("no other account in @cockpit_pool is open: 2 not logged in, 3 closed 1h01m".into())
+        );
     }
 }

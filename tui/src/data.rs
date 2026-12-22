@@ -244,14 +244,14 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
-/// #2596): `\x1f` and the server's pid, a global format (`format_cb_pid` in tmux's format.c) that
-/// tmux fills for any target, a pane that is gone too, as display-message takes `-t` with
-/// CMD_FIND_CANFAIL. Once tmux's format time limit (FORMAT_TIME_LIMIT, 100 ms,
-/// `format_check_time`) trips, the rest of the read is lost: the answer stops short, or what is left
-/// of it comes back empty (#707, #1450). Either way a read cut anywhere ends with no pid, where a
-/// gone pane leaves only the pane's own fields empty, so a cut read is read again ([`reread`]) and a
-/// gone pane's is not.
-const READ_END: &str = "\u{1f}#{pid}";
+/// #2596), and of each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
+/// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
+/// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
+/// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
+/// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
+/// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty, so a cut
+/// read is read again ([`reread`]) and a gone pane's is not.
+pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// A pane read's answer from [`split_reads`] without its [`READ_END`] ([`unended`]), and the
 /// line's newline. None for a cut read.
@@ -261,7 +261,7 @@ fn read_whole(answer: &str) -> Option<String> {
 
 /// `text` without its [`READ_END`]: up to its last `\x1f`. None when what follows that `\x1f` is
 /// not a pid, all digits, as a cut read or record leaves it empty, or when there is no `\x1f`.
-fn unended(text: &str) -> Option<&str> {
+pub(crate) fn unended(text: &str) -> Option<&str> {
     let (body, pid) = text.rsplit_once('\u{1f}')?;
     (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(body)
 }
@@ -1988,7 +1988,8 @@ impl Field {
 
 const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter. On tmux
+/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and a field of the
+/// poller's listing, where a filter its time limit cut would drop the row whole (#2700). On tmux
 /// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
@@ -3019,6 +3020,77 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
     fill_subs(&mut p, &f, &transcript::roots(listed));
     Some((p, account_of(&f, listed), login_of(&f, listed)))
+}
+
+/// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
+/// right before the switch writes: the switch can wait on claude in between (its login check), and
+/// a prompt sent then, or another run's restart, must not be cut by its write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// Its claude's turn was over ([`Pane::turn_over`]).
+    Idle,
+    /// Its claude, as [`claude_id`] names it.
+    Claude(String),
+    /// The account [`account_of`] named for it.
+    Account(String),
+}
+
+/// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
+/// `<pid>/<session>`. A restart (`respawn-pane -k`) gives the pane a new process and unsets the
+/// session, and the new claude's hooks write another. Not the claude's own pid and start time
+/// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
+/// claude cannot be found there would have no name to compare.
+pub(crate) fn claude_id(p: &Pane) -> String {
+    format!("{}/{}", p.pid, p.sess)
+}
+
+/// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
+/// ([`agent_at`]), in `seen`'s order. Else why, the first that differs, in words that end
+/// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
+/// turn is not over ([`Pane::turn_over`]: it started working, or its background subagents run or
+/// cannot be read), it runs another claude, or it is on another account. An accounts list that
+/// cannot be read is its own reason.
+pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
+    let listed = accounts::read()?.accounts;
+    let Some((p, on, _)) = agent_at(pane, &listed).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
+        return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
+    };
+    let unread = subagents::take_unread();
+    for s in seen {
+        match s {
+            Seen::Idle => {
+                if let Some(why) = &unread {
+                    return Err(format!(
+                        "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
+                    ));
+                }
+                if !p.turn_over() {
+                    let now = if p.subs_running() > 0 {
+                        "background subagents running"
+                    } else {
+                        match p.state.as_str() {
+                            "" => "no state from its hooks",
+                            s => s,
+                        }
+                    };
+                    return Err(format!(
+                        "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
+                    ));
+                }
+            }
+            Seen::Claude(id) if claude_id(&p) != *id => {
+                return Err(format!(
+                    "{pane} runs another claude than when the switch read it, as it was restarted: nothing changed"
+                ));
+            }
+            Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
+                let now = on.as_deref().unwrap_or("no account");
+                return Err(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed"));
+            }
+            Seen::Claude(_) | Seen::Account(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
