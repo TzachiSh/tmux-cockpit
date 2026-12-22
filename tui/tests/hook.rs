@@ -3744,7 +3744,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
         starts("show-options "),
         starts("set-option -p -t %5 @cockpit_dir_before "),
     );
-    assert_eq!((shape, &line["tmux_calls"]), ((2, 1, 1), &serde_json::json!(2)), "{calls}");
+    assert_eq!((shape, &line["tmux_calls"]), ((3, 1, 1), &serde_json::json!(2)), "{calls}");
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.contains(&format!(" ; {running}")), "running after the writes: {calls}");
 }
@@ -3762,7 +3762,7 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
         "{calls}"
     );
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
-    assert!(calls.ends_with(&format!("\u{1e}{running}\n")), "{calls}");
+    assert!(calls.ends_with(&format!("\u{1e}{running}\n\u{1e}{}\n", heal_list())), "{calls}");
     let line = line.expect("a trace line for the drop");
     let want = serde_json::json!({"name": "session", "effects": [], "dropped": ["pane"], "switch": "observe"});
     assert_eq!(session_entry(&line), want);
@@ -4091,6 +4091,14 @@ fn stated_out(
     (code, out, err, calls, line, subs, writes)
 }
 
+/// #2711: the heal's pane list, which a hook at a turn's edge whose poke woke no poller logs last.
+fn heal_list() -> String {
+    let glob = cockpit_tui::data::GLOB_FIELD;
+    format!(
+        "list-panes -a -f #{{&&:#{{@panestate}},#{{@cockpit_claude_pid}}}} -F #{{pane_id}} {glob} #{{pane_pid}} #{{@cockpit_claude_pid}} #{{pane_current_command}}"
+    )
+}
+
 /// The pane-state plugin's entry in `line`, its time left out.
 fn pane_state_entry(line: &serde_json::Value) -> serde_json::Value {
     let plugins = line["plugins"].as_array().expect("a plugin list");
@@ -4170,7 +4178,7 @@ fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let prompt = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     let lines: Vec<&str> = calls.lines().collect();
-    assert_eq!(lines, ["show-options", prompt.as_str()], "{calls}");
+    assert_eq!(lines, ["show-options", prompt.as_str(), heal_list().as_str()], "{calls}");
     // the pane's own part first (#2112), then the held count's unset ahead of the guard
     assert!(prompt.starts_with("if-shell -F -t %5 #{@cockpit_agentview} "), "{prompt}");
     assert!(
@@ -4290,8 +4298,8 @@ fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets()
         assert_eq!((code, err.as_str()), (Some(0), ""), "{source}");
         let off = own_state(&calls, cockpit_tui::panestate::Req::Off(None));
         let lines: Vec<&str> = calls.lines().collect();
-        assert_eq!(lines.len(), 2, "{source}: {calls}");
-        assert_eq!(lines[0], "show-options", "{source}: {calls}");
+        assert_eq!(lines.len(), 3, "{source}: {calls}");
+        assert_eq!((lines[0], lines[2]), ("show-options", heal_list().as_str()), "{source}: {calls}");
         assert!(
             lines[1].contains(&format!("@cockpit_session {ROUTED} ; ")) && lines[1].ends_with(&off),
             "{source}: {calls}"
@@ -4616,7 +4624,11 @@ fn a_stop_through_sub_reconcile_writes_done_or_its_counts_in_one_call() {
     let (code, err, calls, line, _, _) = stated("stop-done", "sub-reconcile", &stop(""), Some("%5"), "on", "", "", false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let lines: Vec<&str> = calls.lines().collect();
-    assert_eq!((lines.len(), lines[0]), (2, "show-options"), "{calls}");
+    assert_eq!(
+        (lines.len(), lines[0], lines[2]),
+        (3, "show-options", heal_list().as_str()),
+        "{calls}"
+    );
     let done = own_state(&calls, Req::Stopped);
     assert!(lines[1].ends_with(&done), "{calls}");
     let auto =
@@ -4627,7 +4639,11 @@ fn a_stop_through_sub_reconcile_writes_done_or_its_counts_in_one_call() {
     let (code, err, calls, _, _, _) = stated("stop-held", "sub-reconcile", &shell, Some("%5"), "", "", "", false);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let lines: Vec<&str> = calls.lines().collect();
-    assert_eq!((lines.len(), lines[0]), (2, "show-options"), "{calls}");
+    assert_eq!(
+        (lines.len(), lines[0], lines[2]),
+        (3, "show-options", heal_list().as_str()),
+        "{calls}"
+    );
     assert!(
         lines[1].ends_with(&request_call("%5", Req::Held(0, 1), None, None).join(" ")),
         "{calls}"
@@ -4682,12 +4698,20 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     let recount = recount_call("%5").join(" ");
     let one = |calls: &str| -> String {
         let lines: Vec<&str> = calls.lines().collect();
-        assert_eq!((lines.len(), lines[0]), (2, "show-options"), "{calls}");
+        assert_eq!(
+            (lines.len(), lines[0], lines[2]),
+            (3, "show-options", heal_list().as_str()),
+            "{calls}"
+        );
         lines[1].to_string()
     };
     let two = |calls: &str| -> (String, String) {
         let lines: Vec<&str> = calls.lines().collect();
-        assert_eq!((lines.len(), lines[0]), (3, "show-options"), "{calls}");
+        assert_eq!(
+            (lines.len(), lines[0], lines[3]),
+            (4, "show-options", heal_list().as_str()),
+            "{calls}"
+        );
         (lines[1].to_string(), lines[2].to_string())
     };
     let (code, err, calls, ran, line) = reviewed_with("rg-dirty", "", "\u{1f}\u{1f}", Some("exit 0"), "on", false);
@@ -4758,7 +4782,11 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
         "{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"additionalContext\":\"look at x\"}}\n"
     );
     let lines: Vec<&str> = calls.lines().collect();
-    assert_eq!((lines.len(), lines[0]), (4, "show-options"), "{calls}");
+    assert_eq!(
+        (lines.len(), lines[0], lines[4]),
+        (5, "show-options", heal_list().as_str()),
+        "{calls}"
+    );
     assert!(lines[1].starts_with(DRAIN), "{calls}");
     let n: u64 = calls
         .split_once("@cockpit_fg ")
@@ -4843,7 +4871,8 @@ fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
     ];
     let (code, out, err, calls, ..) = stated_out("rq-lost-same", "sub-reconcile", &p, Some("%5"), "", "", "", false, &env, |_| ());
     assert_eq!((code, out.as_str(), err), (Some(1), "", lost("cockpit-review-5")));
-    assert_eq!(calls.lines().last(), Some(own_state(&calls, Req::Stopped).as_str()), "{calls}");
+    let tail: Vec<&str> = calls.lines().rev().take(2).collect();
+    assert_eq!(tail, [heal_list().as_str(), own_state(&calls, Req::Stopped).as_str()], "{calls}");
 }
 
 /// #2112: a drain tmux does not answer is said, with nothing written: no mark, no delta, and the
@@ -4854,7 +4883,8 @@ fn a_drain_tmux_cannot_reach_is_said_and_writes_nothing() {
     let (code, out, err, calls, ran) = drained("rq-hang", "", "cockpit-review-5", &[("STUB_QUEUED", "hang")], |_| ());
     let why = "cockpit-tui: hook: the review queued for %5 (tmux has no such pane or did not answer) cannot be handed over: tmux did not answer in 2 s\n";
     assert_eq!((code, out.as_str(), err.as_str(), ran), (Some(1), "", why, false));
-    assert_eq!(calls.lines().last(), Some(own_state(&calls, Req::Stopped).as_str()), "{calls}");
+    let tail: Vec<&str> = calls.lines().rev().take(2).collect();
+    assert_eq!(tail, [heal_list().as_str(), own_state(&calls, Req::Stopped).as_str()], "{calls}");
     assert!(!calls.contains("@cockpit_review "), "{calls}");
 }
 
@@ -5033,7 +5063,11 @@ fn a_faulted_walk_runs_no_arm_for_another_sub_verb() {
 #[test]
 fn a_tmux_review_that_cannot_tell_writes_its_reason_and_says_a_new_one() {
     use cockpit_tui::panestate::Req;
-    let last = |calls: &str| calls.lines().last().unwrap_or_default().to_string();
+    // the line before the heal's pane list, which comes last
+    let last = |calls: &str| {
+        assert_eq!(calls.lines().last(), Some(heal_list().as_str()), "{calls}");
+        calls.lines().rev().nth(1).unwrap_or_default().to_string()
+    };
     let said = |why: &str| format!("cockpit-tui: hook: the ◆ of %5 (tmux has no such pane or did not answer) cannot be updated: {why}\n");
     let (code, err, calls, _) = reviewed("rg-why", "", "pending\u{1f}\u{1f}", Some("exit 2"));
     assert_eq!((code, err), (Some(1), said("the diff cannot be read")));
@@ -5044,7 +5078,7 @@ fn a_tmux_review_that_cannot_tell_writes_its_reason_and_says_a_new_one() {
     );
     let same = "pending\u{1f}the diff cannot be read\u{1f}";
     let (code, err, calls, _) = reviewed("rg-same-why", "", same, Some("exit 2"));
-    assert_eq!((code, err.as_str(), calls.lines().count()), (Some(0), "", 2));
+    assert_eq!((code, err.as_str(), calls.lines().count()), (Some(0), "", 3));
     assert_eq!(last(&calls), own_state(&calls, Req::Stopped));
     let (code, err, _, _) = reviewed("rg-slow", "", "pending\u{1f}\u{1f}", Some("sleep 10"));
     assert_eq!((code, err), (Some(1), said("tmux-review gave no answer in 4 s")));

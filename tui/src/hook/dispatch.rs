@@ -195,8 +195,11 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// clock before 1970 is the verb's error before any read ([`super::now`]), and nothing is written.
 /// When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the root's
 /// `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error too, after the
-/// state's. Last, what a plugin granted the pane's options and not observed says is the verb's
-/// error, once the writes are made (#2112). Before that, the one line such a plugin planned for
+/// state's. At a turn's edge, a prompt, a Stop or a new session's off, a poke that woke no poller,
+/// none reading or a poke that failed, is followed by the heal of the panes whose claude is gone
+/// ([`crate::panestate::heal`], #2711), whose refused list or call is the verb's error too. With
+/// no poke, no state folder or no wake kept, there is no heal. Last, what a plugin granted the
+/// pane's options and not observed says is the verb's error, once the writes are made (#2112). Before that, the one line such a plugin planned for
 /// stdout is written to `out`, once the writes, the states and the poke are done, whatever they
 /// returned. A write that fails, or lines from two plugins, is the verb's error, and then nothing
 /// is printed. `start` is
@@ -208,6 +211,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// call of the pane writes and the states, each state sent alone, a put back's read and write, the
 /// start's read of its slot, which it is written before, and the calls a plugin made itself
 /// ([`Run::calls`]), review-gate's drain. The calls of a start that runs a poller are not counted,
+/// nor the heal's, made after the line,
 /// and neither are a plugin's own reads, as review-gate's label for a line it says
 /// ([`crate::data::label_of`]): a display-message, and the first time in a process the agent
 /// list's show-option. The line is written before the states are sent, so a state write sent
@@ -274,6 +278,11 @@ pub fn sub(
             .iter()
             .any(|s| matches!(s, crate::panestate::Req::Relayed { view: true, .. }))
         && !crate::poll::no_autostart();
+    // a turn's edge, about two a turn, and not the tool calls between (#2711)
+    let edge = r.state.iter().any(|s| {
+        use crate::panestate::Req;
+        matches!(s, Req::Prompt | Req::Stopped | Req::Held(..) | Req::Off(_))
+    });
     let mut wake = None;
     if let Some(root) = &root {
         // the states sent each in a call of its own, after the first (crate::panestate::send_with)
@@ -305,7 +314,13 @@ pub fn sub(
                 .and_then(|()| report.map_or(Ok(()), Err))
         })
     });
-    let poked = wake.map_or(Ok(()), |dir| crate::push::poke(&dir));
+    let poked = wake.map(|dir| crate::push::poke(&dir));
+    // a woken poller's tick heals its dir's panes; with none woken, or a poke that failed, the hook heals them
+    let refused = match &poked {
+        Some(p) if edge && !matches!(p, Ok(n) if *n > 0) => crate::panestate::heal(),
+        _ => Vec::new(),
+    };
+    let healed = if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) };
     let printed = match r.out.as_slice() {
         [] => Ok(()),
         [(_, line)] => writeln!(out, "{line}")
@@ -317,7 +332,7 @@ pub fn sub(
         )),
     };
     let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
-    sent.and(poked).and(printed).and(said)
+    sent.and(poked.map_or(Ok(()), |p| p.map(|_| ()))).and(healed).and(printed).and(said)
 }
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
