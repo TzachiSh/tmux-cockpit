@@ -1489,7 +1489,8 @@ SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
 # the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
 # and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
-# the poke tmux's [11] hooks run on a new window (#2255), and the sweeps' state verb (#2112).
+# the load's `accounts dirs`, with no account (#2062), the poke tmux's [11] hooks run on a new
+# window (#2255), and the sweeps' state verb (#2112).
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
@@ -1497,6 +1498,7 @@ cat > "$SPD/cockpit-tui" <<STUB
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
 [ "\$1" = layout ] && exit 0
+[ "\$1" = accounts ] && exit 0
 [ "\$1" = poke ] && exit 0
 [ "\$1" = state ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
