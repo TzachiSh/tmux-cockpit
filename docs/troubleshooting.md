@@ -129,11 +129,10 @@ line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So th
 unbind unsets `@cockpit_job` last. A `show-options -q` of a cut name prints nothing, as for an
 unset option, so cockpit-tui reads the global options it needs with one `show-options -g` that
 names none, and checks the end of every line (#2608). A hook's read that comes back cut is made
-again, up to three reads in all, and only a third cut fails the hook (#2704). These stay as they
-are:
-- The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
-  `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
-  event. The rest of the list still runs.
+again, up to three reads in all, and only a third cut fails the hook (#2704). A state write that
+sets `@panestate` is checked by the mark it prints right after the set, and one a cut left
+unwritten is sent again, up to three calls in all (#2719). The unsets of `@panestate` carry no
+`-q`, so a cut there fails the call and the hook says so. These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
   the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
   `scripts/agent-context`: a cut name drops that put's retest, so a session's or the

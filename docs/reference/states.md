@@ -1194,6 +1194,17 @@ record, which would read as unset (#2608). Each record ends in the pid too, and 
 it, an empty one too, is cut and read again the same way. A third cut is the verb's error `tmux cut
 the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). A read
 that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
+A state write that sets `@panestate` (running, needs-input, error or done) prints a mark right after
+the set, `cockpit-mark:<n>:` with `@panestate` as it stands and the server's pid, `:` apart, `<n>`
+its place among the call's marks. The hook reads tmux's answer, so the mark never reaches Claude
+Code or the board. A cut on `@panestate`'s own name ends only that set, so the mark shows the old
+state. The hook then sends that state's guarded call again on its own, without the pane writes or
+the auto-mode run after it, and its guard also needs `@panestate` to hold the state the mark
+showed, so a newer hook's write in between stays. A mark with no pid at its end was cut and is sent
+again the same way. A guard that refuses prints no mark, and that write is done. Only a third cut
+is the verb's error `tmux cut the state write of %N 3 times` (#2719). The writes that unset
+`@panestate` (off, a session's end, idle, interrupted, input-ended and gone) carry no `-q`, so a
+cut there fails the whole call, and the verb says so.
 It reads these fields of the hook payload and writes them with `set-option -p`, which does not
 expand formats:
 

@@ -101,7 +101,7 @@ fn own_state(calls: &str, r: cockpit_tui::panestate::Req) -> String {
         .split_once("@cockpit_fg ")
         .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
         .unwrap_or_else(|| panic!("the call writes no @cockpit_fg second: {calls}"));
-    cockpit_tui::panestate::own_call("%5", r, n, &cockpit_tui::panestate::Own::default()).join(" ")
+    cockpit_tui::panestate::own_call("%5", r, n, &cockpit_tui::panestate::Own::default(), Some(0)).join(" ")
 }
 
 /// [`verb_on`], with its stderr too.
@@ -3603,7 +3603,7 @@ fn pane_state_entry(line: &serde_json::Value) -> serde_json::Value {
 fn a_teammate_idle_through_sub_idle_writes_the_wake_in_one_call() {
     let (code, err, calls, line, row) = idled("idle-wake", true, "on", "", false);
     assert_eq!((code, err.as_str(), row), (Some(0), "", true));
-    let wake = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Wake, None).join(" ");
+    let wake = cockpit_tui::panestate::request_call("%5", cockpit_tui::panestate::Req::Wake, None, Some(0)).join(" ");
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", wake.as_str()], "{calls}");
     let line = line.expect("a trace line");
@@ -3715,7 +3715,7 @@ fn ended(name: &str, reason: &str, said: &str) -> (Option<i32>, String, String, 
 /// env scrub off, as [`stated`]'s hook runs: no second rides in it, as `@cockpit_fg` goes.
 fn ended_call(end: cockpit_tui::panestate::End) -> String {
     use cockpit_tui::panestate::{Own, Req, own_call};
-    own_call("%5", Req::Ended(end, None), 0, &Own::default()).join(" ")
+    own_call("%5", Req::Ended(end, None), 0, &Own::default(), None).join(" ")
 }
 
 /// #2112, #323, #1817: a SessionEnd through `sub-end` in a tmux pane writes Ended in the one call
@@ -3968,7 +3968,7 @@ fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller(
             .and_then(|(_, r)| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
             .unwrap_or_else(|| panic!("no stamp: {calls}"))
     };
-    let call = |msg, view, n| own_call("%5", Req::Relayed { msg, view }, n, &Own::default()).join(" ");
+    let call = |msg, view, n| own_call("%5", Req::Relayed { msg, view }, n, &Own::default(), Some(0)).join(" ");
     let start = |l: &str| l.starts_with("run-shell -b ") && l.contains("/zz/board") && l.contains("unset CLAUDE_CONFIG_DIR");
     let (code, err, calls) = relayed("relay-ask", &ask, "%5\u{1f}0\u{1f}", false, "/zz/board");
     assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
@@ -4121,7 +4121,10 @@ fn a_stop_through_sub_reconcile_writes_done_or_its_counts_in_one_call() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!((lines.len(), lines[0]), (2, "show-options"), "{calls}");
-    assert!(lines[1].ends_with(&request_call("%5", Req::Held(0, 1), None).join(" ")), "{calls}");
+    assert!(
+        lines[1].ends_with(&request_call("%5", Req::Held(0, 1), None, None).join(" ")),
+        "{calls}"
+    );
     assert!(!calls.contains("@cockpit_fg") && !calls.contains("@panestate "), "{calls}");
 }
 
@@ -4204,7 +4207,7 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     let shell = r#"{"id":"b1","type":"shell","status":"running"}"#;
     let (code, _, calls, ran) = reviewed("rg-held", shell, "pending\u{1f}x\u{1f}", Some("exit 1"));
     assert_eq!((code, ran), (Some(0), false));
-    assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None).join(" "));
+    assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None, None).join(" "));
 }
 
 /// #2112: a Stop of [`ROUTED`] through `sub-reconcile` in pane %5 with a dirty tree, `extra` after
@@ -4254,7 +4257,7 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
         .split_once("@cockpit_fg ")
         .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
         .expect("the call writes @cockpit_fg's second");
-    let running = request_call("%5", Req::Running, Some(n)).join(" ");
+    let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!((lines[2], lines[3]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
     assert!(!calls.contains("set-option -p -t %5 @cockpit_review "), "no mark written: {calls}");
 }
