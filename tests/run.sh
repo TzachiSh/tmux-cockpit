@@ -39322,11 +39322,18 @@ elif [ "$cqr" != 0 ]; then
 else
 CQP=$(cqt display -p -t t: '#{pane_id}')
 # Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
-# each newline in them a blank (the joined read's option records hold one).
+# each newline in them a blank (the joined read's option records hold one). While an every file
+# names a J (cqevery), it arms the clock at that J again before each of the hook's reads, so a
+# read the hook takes again after a cut (#2704) is cut at the same J. An every file of more lines
+# gives each read the next one, and its last line to each read after that.
 cat > "$CQD/bin/tmux" <<CQSHIM
 #!/bin/sh
 printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$(printf '%s' "\$*" | tr '\n' ' ')" \
     >> "$CQD/inv"
+case "\$1 \$2" in
+    "-u show-options") [ ! -e "$CQD/every" ] || { "$CQD/cutarm" "\$(head -n 1 "$CQD/every")"
+        [ "\$(wc -l < "$CQD/every")" -lt 2 ] || sed -i 1d "$CQD/every"; } ;;
+esac
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
 chmod +x "$CQD/bin/tmux"
@@ -39387,6 +39394,8 @@ cqreset() {
 }
 # <J> <run>: the run with the clock armed at J, then disarmed (see the block above).
 cqat() { local j=$1; shift; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0; }
+# <J> <run>: cqat with every read of the run cut at J, the one the hook takes again too (#2704).
+cqevery() { printf '%s\n' "$1" > "$CQD/every"; cqat "$@"; rm -f "$CQD/every"; }
 cqcount() {                   # <run>: the clock calls it makes
     : > "$CQD/log"; cqat 1000000 "$@"
     cqt show-options -gqv @cq_none >/dev/null       # its first call reads the disarm
@@ -39442,7 +39451,9 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
     for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
-        cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"; cqat "$j" "$run"
+        cqreset "$s0" "$rec" "$m0" "" "$t0"; : > "$CQD/inv"
+        # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
+        if [ "$j" -lt "${CQW:-$((CQN + 1))}" ]; then cqevery "$j" "$run"; else cqat "$j" "$run"; fi
         g=$(cqt display -p -t "$CQP" "$CQF")
         IFS='|' read -r st win msg since ask <<<"$g"
         tl=1
@@ -39550,7 +39561,7 @@ cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
 for cqj in $(cqjs "$CQN"); do
-    cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqat "$cqj" cqE
+    cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqevery "$cqj" cqE
     cqg=$(cqt display -p -t "$CQP" '#{@panestate}|#{@cockpit_win_state}')
     cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
     if [ "$cqg" = "running|running" ] && ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then :
@@ -39565,6 +39576,60 @@ is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: eac
     "bad=none, an option cut said" \
     "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
 unset cqon cqsaid cqj cqg cqw
+# #2704: a read that tmux's format time limit cuts is taken again (data::reread), and its whole
+# answer runs the hook. One cut at any J of an idle Notification's read, the clock armed once and
+# not again for the read taken again, lands the idle and says nothing. The walks above arm each
+# read at the same J (cqevery), so there a cut read still writes nothing and says so.
+cqreset running =/b ask ""; : > "$CQD/inv"; CQN=$(cqcount cqF)
+CQW=$(awk -v w="set-option -pu -t $CQP @panestate" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+cqrr=0 cqr1=""
+for cqj in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
+    [ "$cqj" -lt "${CQW:-$((CQN + 1))}" ] || continue
+    cqreset running =/b ask ""; : > "$CQD/inv"; cqat "$cqj" cqF
+    cqg=$(cqt display -p -t "$CQP" "$CQF")
+    if [ "$cqg" != "|idle|||" ] || grep -q 'tmux-cockpit: ' "$CQD/inv"; then
+        cqrr=$((cqrr + 1))
+        [ -n "$cqr1" ] || cqr1="J=$cqj [$cqg] [$(sed -n 's/.*tmux-cockpit: //p' "$CQD/inv" |
+            sed "s/$CQP/%P/g")]"
+    fi
+done
+is "#2704: one clock cut at any J of an idle Notification's read is read again: the idle lands, unsaid" \
+    "bad=0" "bad=$cqrr${cqr1:+, first $cqr1 of $CQN calls}"
+# The case #2704 was filed for: an approved tool's PostToolUse whose read the clock cuts, then the
+# turn's Stop and the idle Notification. Read again, the tool's end lands running, and the turn
+# ends done. And a Stop that held a background shell, then a cut Stop with none, ends done with no
+# count left, where the idle refuses a pane a count holds. No UserPromptSubmit comes between the
+# two Stops: the wake between them is an in-process teammate's idle message to its lead. Each cut
+# is at J=2 of the hook's read.
+printf '%s\n' '{"hook_event_name":"PreToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"}}' \
+    > "$CQD/pre.json"
+printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"}}' \
+    > "$CQD/post.json"
+printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","status":"running"}]}' \
+    > "$CQD/hold.json"
+cqtool() { cqhook "$1" "$CQP" "$CQD/$2.json" "" "$SOCKDIR/$CQ,0,0"; }
+cqbg() { cqt display -p -t "$CQP" "$CQF|#{@cockpit_bg}"; }
+cqt set -g @cockpit_plugin_review-gate off
+cqreset running =/b "" ""; cqtool pre-tool pre; cqtool needs-input ask
+: > "$CQD/inv"; cqat 2 cqtool post-tool post; cqrd=$(grep -c ' show-options -g -F ' "$CQD/inv")
+cqtool sub-reconcile stop; cqtool notify idle
+is "#2704: an approved tool's PostToolUse cut by the clock is read again: its Stop and idle end it done" \
+    "done|done||||, 2 reads" "$(cqbg), $cqrd reads"
+cqreset running =/b "" ""; cqtool sub-reconcile hold
+: > "$CQD/inv"; cqat 2 cqtool sub-reconcile stop; cqrd=$(grep -c ' show-options -g -F ' "$CQD/inv")
+cqtool notify idle
+is "#2704: a Stop cut by the clock after one that held a shell is read again: it ends done, no count" \
+    "done|done||||, 2 reads" "$(cqbg), $cqrd reads"
+# A subagent's approved tool: its ask is keyed by the subagent's id, and its PostToolUse read is cut
+# twice, then read whole. The third read clears the subagent's ask, which nothing else clears
+# before the next prompt.
+cqreset running =/b "" ""; cqtool pre-tool pre; cqtool needs-input ask
+printf '2\n2\n0\n' > "$CQD/every"; : > "$CQD/inv"; cqat 2 cqtool post-tool post; rm -f "$CQD/every"
+cqrd=$(grep -c ' show-options -g -F ' "$CQD/inv")
+is "#2704: a subagent's approved tool whose PostToolUse read is cut twice is read again: its ask clears" \
+    "running|, 3 reads" "$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}'), $cqrd reads"
+cqt set -gu @cockpit_plugin_review-gate
+unset -f cqtool cqbg; unset cqrr cqr1 cqrd cqj cqg
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
