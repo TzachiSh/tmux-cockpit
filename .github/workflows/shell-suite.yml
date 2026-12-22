@@ -115,7 +115,7 @@ jobs:
     # no sign-in, network or model (docs/mod.md, "Testing it"). The pinned leg is
     # required. The pin is named only in .github/claude-code/package.json, and npm ci
     # checks each package against the sha512 in the lockfile next to it. The newest leg
-    # runs the native package's last published version with only the registry's own
+    # runs the native package's version npm tags latest, with only the registry's own
     # integrity check, and it does not hold the workflow, the same as
     # shell-suite-tmux-master.
     strategy:
