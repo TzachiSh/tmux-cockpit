@@ -101,12 +101,12 @@ client alone. A hook that Claude Code's timeout killed writes none either
 (#2711). Nor does a cut on `@panestate`'s own name, below: tmux takes the call,
 and nothing reads the state back (#2719).
 
-A hook on a clean read touches no file for the log. A line is written when it
-has one, and on a drive that does not answer that write waits with it: a hook
-whose read was cut, or that failed, then hangs until Claude Code's hook timeout
-ends it (#2711). No such hook has written under the state folder before its
-line, and the binary cannot write the line after the client's message, which
-`hook_run` shows once the binary has ended.
+A hook on a clean read touches no file for the log. A hook that fails, or
+whose read tmux cut, writes its line, so while the state folder's drive is
+stuck that hook waits for the drive, up to Claude Code's own hook timeout
+(#2711). No such hook has written under the state folder before its line, and
+the binary cannot write the line after the client's message, which `hook_run`
+shows once the binary has ended.
 
 ## A busy tmux server
 
