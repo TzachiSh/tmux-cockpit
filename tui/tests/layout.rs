@@ -41,6 +41,8 @@ impl Rig {
         });
         if ok {
             r.list_agents();
+            // every row's save reads alpha's pane
+            r.folders("=alpha");
         }
         ok.then_some(r)
     }
@@ -77,23 +79,28 @@ impl Rig {
     /// `pane_current_path` from the /proc cwd of the process that holds the pane's terminal, and reads
     /// it empty until the pane's process has taken that terminal, which can come after the command
     /// that made the pane has returned. Polled `tries` times, 20 ms apart; `Err` names the panes
-    /// whose folder it still cannot read.
+    /// whose folder it still cannot read, or says that tmux listed none: [`Rig::tmux`] drops a
+    /// failed listing's error, so an empty one is no answer.
     fn folders_within(&self, target: &str, tries: usize) -> Result<(), String> {
         let f = "#{window_index}.#{pane_index}#{?pane_current_path,,-}";
-        let mut left: Vec<String> = Vec::new();
+        let mut out = String::new();
         for _ in 0..tries {
-            let out = self.tmux(&["list-panes", "-s", "-t", target, "-F", f]);
-            left = out.lines().filter_map(|l| l.strip_suffix('-')).map(String::from).collect();
-            if left.is_empty() {
+            out = self.tmux(&["list-panes", "-s", "-t", target, "-F", f]);
+            if !out.is_empty() && !out.lines().any(|l| l.ends_with('-')) {
                 return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let why = format!(
-            "panes {} of {target} have no folder after {} ms: tmux cannot read their process's cwd yet (#2076)",
-            left.join(" "),
-            tries * 20
-        );
+        let ms = tries * 20;
+        let left: Vec<&str> = out.lines().filter_map(|l| l.strip_suffix('-')).collect();
+        let why = if out.is_empty() {
+            format!("tmux listed no pane of {target} in {ms} ms (#2076)")
+        } else {
+            format!(
+                "panes {} of {target} have no folder after {ms} ms: tmux cannot read their process's cwd yet (#2076)",
+                left.join(" ")
+            )
+        };
         Err(why)
     }
 
@@ -174,6 +181,7 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     fake::settle(&r.sock, &ended, "sleep", &["claude", "300"]);
     let (_, ssh_argv) = r.pane(&["new-session", "-s", "beta"], "ssh", "s", &["-p", "2222", "u@h"]);
 
+    r.folders("=alpha");
     let out = r.layout(&["save"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let said = text(&out.stdout);
@@ -385,6 +393,7 @@ fn plan_previews_a_save_against_the_live_server() {
     };
     let a = r.dir.join("a").display().to_string();
     r.tmux(&["new-window", "-d", "-t", "alpha:1", "-c", &a, "sleep 300"]);
+    r.folders("=alpha");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
     r.tmux(&["kill-window", "-t", "alpha:1"]);
@@ -819,7 +828,8 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
 /// reads it empty until it may read that cwd. A pane is held so: its bash runs from a copy it may
 /// only execute, which the kernel marks not dumpable, so no other process of the user reads its
 /// cwd. The wait runs out naming that pane, the second window's and not the active one, and ends
-/// once the pane runs a program it can read, where its folder reads.
+/// once the pane runs a program it can read, where its folder reads. A session tmux lists no pane
+/// of is no answer either: the wait runs out saying so.
 #[test]
 fn a_folder_tmux_cannot_read_yet_is_waited_for() {
     use std::os::unix::ffi::OsStrExt;
@@ -832,7 +842,6 @@ fn a_folder_tmux_cannot_read_yet_is_waited_for() {
         eprintln!("SKIP: no tmux to start a private server");
         return;
     };
-    r.folders("=alpha");
     let held = r.dir.join("held");
     fake::copy_exec(Path::new("/bin/bash"), &held);
     std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o111)).unwrap();
@@ -857,6 +866,11 @@ fn a_folder_tmux_cannot_read_yet_is_waited_for() {
         r.tmux(&["list-panes", "-s", "-t", "=alpha", "-F", f]),
         format!("0.0 {a_s}\n1.0 {a_s}")
     );
+    // tmux lists no pane of a session that is not there, and that is no answer either
+    assert_eq!(
+        r.folders_within("=none", 2),
+        Err("tmux listed no pane of =none in 40 ms (#2076)".to_string())
+    );
 }
 
 /// #1908: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
@@ -875,6 +889,7 @@ fn a_pane_name_that_ends_in_a_semicolon_comes_back() {
     r.tmux(&["set-option", "-p", "-t", "=n:0.0", "@cockpit_role", r"api\;"]);
     let role = |r: &Rig| r.tmux(&["display-message", "-p", "-t", "=n:0.0", "#{@cockpit_role}"]);
     assert_eq!(role(&r), "api;", "the server the save reads");
+    r.folders("=n");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
