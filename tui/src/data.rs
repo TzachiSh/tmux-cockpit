@@ -255,9 +255,10 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane: the
 /// one listing of all panes for a layout save, the poller, the check of which pane runs a session
-/// (`resume::panes`) and the sweep's list of config dirs (#2718). [`NOT_POPUP`] is the row's first
-/// field and [`READ_END`] its end, and both are taken off. A row without its end was
-/// cut by tmux's format time limit, and the whole listing is read again ([`reread`]). The popup
+/// (`resume::panes`), the sweep's list of config dirs, goto's and msg's list ([`pane_dirs`]) and
+/// the accounts' ([`agents_on`]) (#2718). [`NOT_POPUP`] is the row's first field and
+/// [`READ_END`] its end, and both are taken off. A row without its end was cut by tmux's format
+/// time limit, and the whole listing is read again ([`reread`]). The popup
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
 /// limit cut drops the pane's row whole, and a one-pane listing comes back empty, as if no pane
 /// were there (cmd-list-panes.c, tmux 3.8). No line is no pane, and an empty line is a row cut
@@ -2547,7 +2548,9 @@ const _: () = assert!(READ_TRIES == 3, "LISTING_CUT says three");
 
 /// Why [`pane_listing`] gave no rows, in words: [`LISTING_CUT`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
-/// and msg's list of the panes ([`pane_dirs`]) and the accounts' ([`agents_on`]) pass it on.
+/// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the sweep's list of
+/// config dirs (`poll::ensure_dirs`) and `resume::panes` pass it on. The one copy of this mapping:
+/// a caller with a rule of its own for one arm takes that arm first and hands the rest here.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
         Reread::Cut(_) => LISTING_CUT.to_string(),
