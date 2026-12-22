@@ -115,8 +115,9 @@ jobs:
     # no sign-in, network or model (docs/mod.md, "Testing it"). The pinned leg is
     # required. The pin is named only in .github/claude-code/package.json, and npm ci
     # checks each package against the sha512 in the lockfile next to it. The newest leg
-    # runs the last published version with only the registry's own integrity check, and
-    # it does not hold the workflow, the same as shell-suite-tmux-master.
+    # runs the native package's last published version with only the registry's own
+    # integrity check, and it does not hold the workflow, the same as
+    # shell-suite-tmux-master.
     strategy:
       fail-fast: false
       matrix:
@@ -152,7 +153,11 @@ jobs:
             cp .github/claude-code/package.json .github/claude-code/package-lock.json "$cc/"
             npm ci --prefix "$cc" --ignore-scripts --no-audit --no-fund
           else
-            want=$(npm view @anthropic-ai/claude-code versions --json | jq -r 'last')
+            # The job runs the native package, which npm can list some minutes after the
+            # main one (#2738), so the newest version is the native package's last.
+            want=$(npm view @anthropic-ai/claude-code-linux-x64 versions --json | jq -r 'last')
+            npm view @anthropic-ai/claude-code versions --json | jq -e --arg v "$want" 'index($v)' >/dev/null ||
+              { echo "@anthropic-ai/claude-code does not list $want, the native package's last"; exit 1; }
             npm install --prefix "$cc" --ignore-scripts --no-save --no-package-lock \
               --no-audit --no-fund "@anthropic-ai/claude-code@$want"
           fi
