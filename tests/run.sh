@@ -2153,7 +2153,8 @@ echo "== cockpit-tui msg send between the sessions of a private server (#1575) =
 # check through @cockpit_session, the receiver check over who's list, a read of a sent message from
 # the receiver's pane and from the sender's, the fetch command a send prints, cockpit-msg's read,
 # run by a shell from the receiver's pane (#1583, #1751), a send the board itself refuses (#1751),
-# and who's list over list-panes.
+# list's unread messages and its refusal of a popup's session (#2670), and who's list over
+# list-panes.
 if need_tmux "cockpit-tui msg"; then :; else
 MS=$(cd "$(mktmpd)" && pwd -P); MSS="cockpit-ms-$$"; SOCKS="$SOCKS $MSS"
 fresh_server -L "$MSS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$MS" 'exec sleep 300'
@@ -2209,6 +2210,20 @@ is "msg read of a message read once already prints the body again" "$msbody" \
 is "msg read from another session's pane finds no message" \
     "1|cockpit-tui: msg: no message $msid1 for session $MSHA|." \
     "$(ms "$MSA" read --session "$MSHA" "$msid1")|$(cat "$MS/o"; printf .)"
+# list (#2670): msid2 is B's one unread message, as the rows above read msid1. The fourth field of
+# its line is the fetch command, which prints the body when a shell runs it from B's pane, and the
+# read it runs marks the message, so a list after it prints nothing.
+msl=$(ms "$MSB" list --session "$MSHB"); mslfetch=$(cut -f4 "$MS/o")
+is "msg list in B's pane prints its one unread message with the fetch line a send prints" \
+    "$(printf '0||%s\t%s\thello from A\t%s read --session %s %s\n.' "$msid2" "$MSHA" \
+        "$(tq "$MSSELF")" "$MSHB" "$msid2")" \
+    "$msl|$(cat "$MS/o"; printf .)"
+msrun=$(cd "$MS" && env XDG_STATE_HOME="$MS/state" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" \
+    timeout 20 sh -c "$mslfetch" </dev/null 2>&1 >"$MS/o"); msrc=$?
+mslbody=$(cat "$MS/o"; printf .); msl=$(ms "$MSB" list --session "$MSHB")
+is "msg list's fetch line prints the body in B's pane, and a list after it prints nothing" \
+    "0||line one"$'\n\t'"line two"$'\n.'"|0||." \
+    "$msrc|$msrun|$mslbody|$msl|$(cat "$MS/o"; printf .)"
 is "msg send refuses a --session that is not its pane's" \
     "1|cockpit-tui: msg: --session is not the session of pane $MSA" \
     "$(ms "$MSA" send --session "$MSHB" "$MSHA" sum body)"
@@ -2255,6 +2270,11 @@ mscs=none; [ -e "$MS/state/tmux-cockpit/msg/$MSHC" ] && mscs=stored
 is "msg send refuses a session only a cockpit popup publishes, and stores nothing for it" \
     "1|cockpit-tui: msg: no pane of this tmux server publishes the session given as <to>|none" \
     "$msc|$mscs"
+# C's own list: caller() reads C off its pane, and the list of panes leaves the popup out, so list
+# refuses C as send refuses it as <to> (#2670).
+is "msg list from a cockpit popup's pane is refused, as no pane of the list publishes it" \
+    "1|cockpit-tui: msg: no pane of this tmux server publishes the session given as --session|." \
+    "$(ms "$MSC" list --session "$MSHC")|$(cat "$MS/o"; printf .)"
 # who: B's folder is declared in a repo on who-branch, and A's is the block's folder, in no repo
 # under the ceiling. N publishes no session, U no lower-case one, and C only from a cockpit popup,
 # so none of them is listed.
@@ -2345,6 +2365,10 @@ is "cockpit-msg run through a link to the plugin's folder names its resolved pat
 cm_read='[msg][read][--session][s][m]'
 is "cockpit-msg runs the board's msg read with its arguments as given" \
     "0|board out|board err|$cm_read" "$(cm 99.0.0 0 read --session s m)"
+# A list names the fetch command of each message too, so it gets the launcher's path (#2670).
+cm_list="[msg][list][--launcher][$CMSELF][--session][s]"
+is "cockpit-msg runs the board's msg list with its own path as --launcher, then its arguments" \
+    "0|board out|board err|$cm_list" "$(cm 99.0.0 0 list --session s)"
 cm_who='board out|board err|[msg][who]'
 is "cockpit-msg passes the board's stdout, stderr and exit code through" \
     "0|$cm_who 1|$cm_who 2|$cm_who" \
@@ -2383,12 +2407,14 @@ cm_ssno="cockpit-msg: $cm_ssno server answered"
 is "under the env scrub with no tmux server, cockpit-msg's send and read say so and run no msg" \
     "1||$cm_ssno|| 1||$cm_ssno||" \
     "$(cms 1 "$CM/nbin" send --session s t u v) $(cms 1 "$CM/nbin" read --session s m)"
+is "under the env scrub cockpit-msg's list takes the tmux server's state folder" \
+    "0|board out|board err|$cm_list|/srv/x" "$(cms 1 "$CM/tbin" list --session s)"
 is "under the env scrub cockpit-msg's who asks tmux nothing and keeps the caller's folder" \
     "0|board out|board err|[msg][who]|/own" "$(cms 1 "$CM/nbin" who)"
 is "with the scrub off cockpit-msg's send and read keep the caller's own state folder" \
     "0|board out|board err|$cm_send|/own 0|board out|board err|$cm_read|/own" \
     "$(cms 0 "$CM/tbin" send --session s t u v) $(cms 0 "$CM/tbin" read --session s m)"
-unset -f cm cms; unset CM CMSELF cm_stale cm_who cm_send cm_read cm_ssno cm_fix
+unset -f cm cms; unset CM CMSELF cm_stale cm_who cm_send cm_read cm_list cm_ssno cm_fix
 
 echo "== the shipped config against a real agent pane =="
 tp="$PANE"; [ "$HAVE_TMUX" = 1 ] || tp=""
