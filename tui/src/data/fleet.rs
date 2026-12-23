@@ -388,6 +388,31 @@ fn reftable<E>(run: impl Fn(&[&str]) -> Result<(Option<i32>, Vec<u8>), E>) -> Re
     })
 }
 
+/// The status bar's branch label for a pane whose folder is `dir` (#2467), the shape
+/// tmux-where's git_label gave: the branch, or `@` and a detached HEAD's 7, cut to 24
+/// characters, or in a linked worktree that cut to 20, a space, `⑂` and the worktree's name, the
+/// git dir's last part, cut to 14. The repo is the one `dir` walks up to with no fork
+/// ([`super::activein::repo_at`]), and its HEAD is [`head_at`]'s within `end`. None outside a
+/// repo, and for a HEAD that cannot be read or names an empty branch, or git past `end`.
+pub fn bar_label(dir: &str, end: Instant) -> Option<String> {
+    let (_, gd) = super::activein::repo_at(dir)?;
+    let gd = gd.to_str()?;
+    let h = head_at(gd, end).ok()??;
+    let at = match h.at {
+        At::Branch(b) => b,
+        At::Detached(s) => format!("@{s}"),
+    };
+    if at.is_empty() {
+        return None;
+    }
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    Some(if h.linked {
+        format!("{} ⑂{}", cut(&at, 20), cut(base(gd), 14))
+    } else {
+        cut(&at, 24)
+    })
+}
+
 /// The row's `loc` (#312): `repo⑂branch`, plus ` · wt name` in a linked
 /// worktree, where repo is the main checkout's (or a bare repo's) name, from the
 /// absolute `common`; a detached HEAD is `@` and its short sha. What HEAD names and

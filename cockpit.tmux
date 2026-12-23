@@ -119,7 +119,7 @@ fi
 # prompt, which catches a `git switch` typed in place.
 for h in window-pane-changed session-window-changed client-session-changed \
          after-new-window after-split-window pane-shell-prompt pane-command-finished; do
-    tmux set-hook -g "${h}[9]" 'run-shell -b "exec #{@cockpit_where_cmd} branch --set #{pane_id}"'
+    tmux set-hook -g "${h}[9]" 'run-shell -b "#{@cockpit_tui_cmd} bar-branch #{pane_id} >/dev/null 2>&1 || :"'
 done
 # Moving, killing or closing changes the summaries without a state transition, so
 # these hooks recount every window and session (agent-state sweep). Debounced (#258):
@@ -154,7 +154,7 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
 {
     "$DIR/scripts/agent-state" sweep
     tmux list-panes -a -F '#{pane_id}' 2>/dev/null | while IFS= read -r p; do
-        "$DIR/scripts/tmux-where" branch --set "$p"
+        "$COCKPIT_TUI_BIN" bar-branch "$p"
     done
 } >/dev/null 2>&1 &
 # Stock overflow markers, rewritten: "< " and " >" on desktop; touch has ‹ › instead.
