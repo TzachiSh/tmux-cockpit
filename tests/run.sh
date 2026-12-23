@@ -4740,12 +4740,14 @@ if [ -n "\$lb" ] && [ -e "$DQD/every" ]; then
 fi
 # While a walk file names a J, the clock is armed only inside each staging load, the if-shell that
 # runs either arm and each check read, with J less the calls they made before it. Each adds its
-# calls to wcl. The file goes once the cut fired: a call count of J means the J-th call was cut.
+# calls and its kind (load-buffer, if-shell or check) to wcl. The file goes once the cut fired: a
+# call count of J means the J-th call was cut.
 if [ -e "$DQD/walk" ] &&
     { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
     w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
     "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
-    "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' '); echo "\$c" >> "$DQD/wcl"
+    "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' ')
+    k=\$1; [ -z "\$lb" ] || k=check; echo "\$c \$k" >> "$DQD/wcl"
     if [ "\$c" -lt "\$w" ]; then echo \$((w - c)) > "$DQD/walk"; else rm -f "$DQD/walk"; fi
     exit \$rc
 fi
@@ -4840,6 +4842,10 @@ for dqs in done running; do
     dqreset "$dqs" "c$dqs"; dqwalk 1000000 "c$dqs"; dqn=$DQW; dqjudge "c$dqs"
     [ "$dqn" -gt 0 ] ||
         bad "a delivery into a $dqs pane makes clock calls in its loads, arms and check" "above 0" "$dqn"
+    dqw=pasted; [ "$dqs" = done ] || dqw=queued
+    is "#2774: the uncut walk of a delivery into a $dqs agent pane counts clock calls in its load, its if-shell and its check, in that order, and says $dqw" \
+        "load-buffer if-shell check|$dqw|" \
+        "$(awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl")|$DQK|$DQV"
     dqm=0 dq1=""
     for j in $(seq 1 $((dqn + 1))); do
         dqreset "$dqs" "$dqs$j"; dqwalk "$j" "$dqs$j"; dqjudge "$dqs$j"
