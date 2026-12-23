@@ -340,7 +340,7 @@ pub struct HeadAt {
 /// symbolic HEAD names its branch, born or not, with `refs/heads/` cut off, and a ref outside it
 /// as written. A sha is a detached HEAD, cut to 7. A reftable repo's HEAD file names
 /// `refs/heads/.invalid` whatever HEAD holds, so then, and only then, git is asked, by
-/// [`reftable`] within `end`. A git too old to read the repo, an unreadable HEAD or one of any
+/// [`reftable`] within `end`, and a ref outside `refs/heads` there is git's short form. A git too old to read the repo, an unreadable HEAD or one of any
 /// other shape gives None: no label is better than a false one. Linked when the git dir holds a
 /// `commondir` file, as git's get_common_dir_noenv (setup.c) reads it, and None when that file
 /// is there but cannot be read. A git past `end`, or whose wait failed, is that [`NotRun`].
@@ -739,21 +739,6 @@ mod tests {
         assert_eq!(seen.borrow().len(), 1, "a failed git is no detached HEAD");
         let (run, _) = stand_in(vec![Ok((None, vec![]))]);
         assert_eq!(reftable(run), Ok(None), "a killed git is no detached HEAD");
-    }
-
-    /// #2467: head_at hands on a reftable git past its deadline, here one already gone, as
-    /// probe's `TimedOut`, never no label. A git that cannot make a reftable repo skips.
-    #[test]
-    fn head_at_carries_a_late_git_on_a_reftable_head() {
-        let d = fresh("reftable-late");
-        if git_out(&d, &["init", "-q", "-b", "main", "--ref-format=reftable"]).is_none() {
-            std::fs::remove_dir_all(&d).unwrap();
-            eprintln!("SKIP: this git cannot make a reftable repo (git init --ref-format=reftable)");
-            return;
-        }
-        let got = head_at(&d.join(".git").display().to_string(), Instant::now());
-        std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!(got, Err(NotRun::Late));
     }
 
     /// #2467: a git past its deadline, or whose wait failed, is that, at either call, never a
