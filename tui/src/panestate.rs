@@ -1196,7 +1196,7 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Repor
                     "tmux cut the state write of {pane} and its report, so it may not have landed"
                 ));
             }
-            Some((s, _)) => s,
+            Some((s, _, _)) => s,
         };
         if !["", "running", "needs-input", "done", "error"].contains(&shown.as_str()) {
             return Some(format!(
