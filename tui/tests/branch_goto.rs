@@ -90,6 +90,7 @@ impl Rig {
             fake::set_var(&held, "HOME", s.to_string());
             fake::set_var(&held, "CLAUDE_CONFIG_DIR", format!("{s}/.claude"));
             fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{s}/proc"));
+            fake::set_var(&held, "COCKPIT_LOG", format!("{s}/tui.log"));
             fake::remove_var(&held, "COCKPIT_READONLY");
             // #2718: the listing's count, no cut and no failed list until a test asks
             fake::set_var(&held, "STUB_CUTN", format!("{s}/cutn"));
@@ -167,6 +168,7 @@ fn the_pane_scan_skips_cockpits_popups() {
 /// #2718: goto's list of the panes is read through the one pane listing, so a listing tmux's format
 /// time limit cut is read again, and the pane working in the tree is still the one selected.
 /// Before, the cut row was left out, and goto opened a second window in a tree a pane works in.
+/// The cut writes one line in the log, with the listing's label (#2699).
 #[test]
 fn a_listing_cut_once_is_read_again_and_the_pane_in_the_tree_is_selected() {
     let r = Rig::new("cutonce");
@@ -174,6 +176,13 @@ fn a_listing_cut_once_is_read_again_and_the_pane_in_the_tree_is_selected() {
     r.cuts("1");
     assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!((r.writes(), r.listings()), (sel("%2"), 2));
+    let logged = std::fs::read_to_string(r.t.join("tui.log")).unwrap_or_default();
+    let cuts: Vec<&str> = logged
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
+        .filter(|t| t.starts_with("tmux cut "))
+        .collect();
+    assert_eq!(cuts, ["tmux cut pane dirs -, try 1 of 3"], "{logged}");
 }
 
 /// #2718: a listing tmux cut at each of its three reads leaves goto no list of the panes: it

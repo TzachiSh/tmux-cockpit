@@ -113,14 +113,23 @@ fn ours(p: &Path, branch: Option<&str>, common: &Path) -> bool {
     branch.is_none_or(|b| heads(&e.join("HEAD"), b))
 }
 
-/// True when the HEAD file `head` names `refs/heads/<b>`: as a `ref:` line, or as a
-/// symlink to that ref, which `core.preferSymlinkRefs` writes.
+/// True when the HEAD file `head` names `refs/heads/<b>`, as [`head_line`] reads it.
 fn heads(head: &Path, b: &str) -> bool {
-    let want = format!("refs/heads/{b}");
-    match std::fs::read_link(head) {
-        Ok(t) => t.as_os_str() == want.as_str(),
-        Err(_) => first_line(head).is_some_and(|h| h.strip_prefix("ref: ") == Some(want.as_str())),
+    head_line(head).is_some_and(|h| h.strip_prefix("ref: refs/heads/") == Some(b))
+}
+
+/// What a HEAD file says, the one reading of it (#2467). A symlink into `refs/`, which
+/// `core.preferSymlinkRefs` writes, is `ref: <target>`, whether that ref is loose, packed
+/// or not yet born, as git's files backend reads it. Else the file's first line, through
+/// any other link. None when neither reads.
+pub(crate) fn head_line(head: &Path) -> Option<String> {
+    if let Ok(t) = std::fs::read_link(head) {
+        let t = t.to_string_lossy();
+        if t.starts_with("refs/") {
+            return Some(format!("ref: {t}"));
+        }
     }
+    first_line(head)
 }
 
 /// True when some `<common>/worktrees/*/gitdir` names `<p>/.git`, as git decides that
@@ -187,15 +196,17 @@ fn same(a: &Path, b: &Path) -> bool {
     matches!((id(a), id(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-/// The first line of a regular file, read no further than 4 KiB.
+/// The first line of a regular file, read no further than 4 KiB, its CR cut and any byte
+/// that is not UTF-8 read as U+FFFD, as a branch name may hold one.
 fn first_line(f: &Path) -> Option<String> {
     use std::io::Read;
     if !f.is_file() {
         return None;
     }
-    let mut s = String::new();
-    std::fs::File::open(f).ok()?.take(4096).read_to_string(&mut s).ok()?;
-    let l = s.lines().next()?;
+    let mut b = Vec::new();
+    std::fs::File::open(f).ok()?.take(4096).read_to_end(&mut b).ok()?;
+    let s = String::from_utf8_lossy(&b);
+    let l = s.split('\n').next()?.trim_end_matches('\r');
     (!l.is_empty()).then(|| l.to_string())
 }
 

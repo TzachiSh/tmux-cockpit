@@ -21,11 +21,15 @@ pub enum Dir {
     /// [`super::review::key`], and tmux-review's sessions. `cockpit-tui concede` writes the
     /// concession (#52, #2112). Nothing sweeps it.
     Review,
+    /// `msg/`: cockpit-msg's inboxes (crate::msg), where the session plugin links the inbox of a
+    /// /clear's new session to the old one's, `<new hex>.prev` holding the old id (#2676).
+    /// Nothing sweeps it.
+    Msg,
 }
 
 impl Dir {
     /// Each folder, in the order the board looks for one the store refuses (#1921).
-    pub const ALL: [Dir; 5] = [Dir::Subs, Dir::Writes, Dir::Accounts, Dir::Trace, Dir::Review];
+    pub const ALL: [Dir; 6] = [Dir::Subs, Dir::Writes, Dir::Accounts, Dir::Trace, Dir::Review, Dir::Msg];
 
     /// The folder's name in `tmux-cockpit/`.
     pub fn name(self) -> &'static str {
@@ -35,6 +39,7 @@ impl Dir {
             Dir::Accounts => crate::data::accounts::DIR,
             Dir::Trace => super::trace::DIR,
             Dir::Review => "review",
+            Dir::Msg => "msg",
         }
     }
 
@@ -44,14 +49,14 @@ impl Dir {
     pub fn cap(self) -> Option<u64> {
         match self {
             Dir::Trace => Some(crate::data::LOG_CAP),
-            Dir::Subs | Dir::Writes | Dir::Accounts | Dir::Review => None,
+            Dir::Subs | Dir::Writes | Dir::Accounts | Dir::Review | Dir::Msg => None,
         }
     }
 
     /// Whether `sub-end`'s sweep takes a file of this name. In `subs/` only the hook's own,
     /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` every one: a list is named
     /// by its session id alone. In `trace/` a session's file and the one its cap moved,
-    /// `*.jsonl` and `*.jsonl.1` (#2119). In `accounts/` and `review/` none.
+    /// `*.jsonl` and `*.jsonl.1` (#2119). In `accounts/`, `review/` and `msg/` none.
     pub fn swept(self, name: &[u8]) -> bool {
         match self {
             Dir::Subs => {
@@ -61,13 +66,13 @@ impl Dir {
             }
             Dir::Writes => true,
             Dir::Trace => name.ends_with(b".jsonl") || name.ends_with(b".jsonl.1"),
-            Dir::Accounts | Dir::Review => false,
+            Dir::Accounts | Dir::Review | Dir::Msg => false,
         }
     }
 }
 
 /// One write in one of the hook's folders. A name is a plain session id, with a suffix in
-/// `subs/` and `trace/`, so it names a file in that folder and nothing else.
+/// `subs/`, `trace/` and `msg/`, so it names a file in that folder and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     /// `line`, its newline included, appended to `name` in one write.
@@ -78,13 +83,18 @@ pub enum Op {
     Remove { dir: Dir, names: Vec<String> },
     /// The files [`Dir::swept`] takes, last written before `before`, a unix second, removed.
     Sweep { dir: Dir, before: u64 },
+    /// `name` made with `text` when nothing is there, whole or not at all: a file, or a link, at
+    /// the name stays as it is (#2676).
+    Create { dir: Dir, name: String, text: String },
 }
 
 impl Op {
     /// The folder the write is in, which a plugin's grant names ([`super::plugin::Scope`]).
     pub fn dir(&self) -> Dir {
         match self {
-            Op::Append { dir, .. } | Op::Replace { dir, .. } | Op::Remove { dir, .. } | Op::Sweep { dir, .. } => *dir,
+            Op::Append { dir, .. } | Op::Replace { dir, .. } | Op::Remove { dir, .. } | Op::Sweep { dir, .. } | Op::Create { dir, .. } => {
+                *dir
+            }
         }
     }
 }

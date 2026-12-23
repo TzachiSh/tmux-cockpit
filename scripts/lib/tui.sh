@@ -148,9 +148,12 @@ pinned_fields() {
 # TUI_MIN (0.6.0 to 0.8.3 on ABI 9), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
-# otherwise.
+# otherwise. The verb runs with COCKPIT_LOG set to the log lib/hook.sh's hook_log names, so its
+# faults and cut reads go there (#2699). For this call alone: with no log named COCKPIT_LOG stays
+# as it was.
 hook_run() {
     local rc said err msg sig
+    if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
         sub-reconcile) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
         *) said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) ;;
@@ -283,12 +286,13 @@ tui_stale() {
 # board older than the plugin, one with no panes, else the verb's own words, such as an empty agent
 # list or a listing tmux cut at each read, from the verb's stderr. Either way it returns 1 and the
 # caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
-# with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms
-# cleanup_traps with tui_panes_rm before it takes the file, as tmux-branch and tmux-open-path do,
-# so a signal in between leaves nothing (#2209): that sets the caller's EXIT, HUP, INT and TERM
-# traps.
+# with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms no
+# trap: each caller arms cleanup_traps before the call, with a function that runs tui_panes_rm,
+# so a signal during the call leaves nothing (#2209). tmux-jump, writes_elsewhere and
+# agent-state's account-mod held arm it with tui_panes_rm, and the board with board_rm.
 # Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
-# its client.
+# its client, writes_elsewhere and account-mod held on their stderr, the board's kill in its log
+# and its resume in its note.
 tui_panes_err=''
 # tui_panes' one remover: the file tui_panes_err names, from tui_panes and from the EXIT trap.
 tui_panes_rm() { [ -z "$tui_panes_err" ] || rm -f -- "$tui_panes_err"; tui_panes_err=''; }
@@ -298,7 +302,6 @@ tui_panes() {
         tui_refusal "$TUI_RC" "$TUI_VER"
         return 1
     fi
-    cleanup_traps tui_panes_rm
     if ! own_tmpfile tui_panes_err; then
         # shellcheck disable=SC2154  # set by own_tmpfile, which the caller loads
         REPLY="no temp file for cockpit-tui panes' errors (own_tmpfile: $own_tmpfile_why)"
@@ -312,7 +315,7 @@ tui_panes() {
         return 1
     fi
     tui_panes_rm
-    # shellcheck disable=SC2034  # read by tmux-jump
+    # shellcheck disable=SC2034  # read by tmux-jump, writes_elsewhere, account-mod held and the board's kill and resume
     PANE_ROWS=$out
 }
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC

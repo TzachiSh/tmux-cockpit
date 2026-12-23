@@ -49,9 +49,6 @@ LIBDIR=${d%/*}/lib
 . "$LIBDIR/fmt.sh" || exit 3
 # shellcheck source=lib/workdir.sh
 . "$LIBDIR/workdir.sh" || exit 3
-# version_cmd, which lib/writes.sh's writes_elsewhere calls to tell a live session (#1658).
-# shellcheck source=lib/cmdname.sh
-. "$LIBDIR/cmdname.sh" || exit 3
 # How a message or the prompt names a pane (#1407): label_ask, cockpit-tui's label.
 # shellcheck source=lib/label.sh
 . "$LIBDIR/label.sh" || exit 3
@@ -86,7 +83,7 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         1 when not, or when every changed file is only another
                                         live session's (lib/writes.sh), 2 when it cannot
                                         tell (no work dir, a repo git refuses, or the diff
-                                        cannot be read),
+                                        or the pane list cannot be read),
                                         3 when it cannot load: bash older than 4, or a library,
                                         4 when there is no state folder (lib/xdg.sh), or under
                                         Claude Code's env scrub no tmux server answered
