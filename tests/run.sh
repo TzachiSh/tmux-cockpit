@@ -1806,13 +1806,14 @@ sp0=$("$TMUX_REAL" -L "$SP" display-message -p -t t:0 '#{pane_id}')
 sp1=$("$TMUX_REAL" -L "$SP" display-message -p -t t:1 '#{pane_id}')
 rc_host "$SP" "$SPO" 120x32 t || bad "a real client attaches to the #494 server" "1 client" \
     "$(rc_count "$SP") clients"
-# <window> <key> <log line it must add>: press it there, wait for the popup to close
+# <window> <key> <log line it must add>: press it there, wait for the popup to close. The board's
+# title is waited out too: its popup takes every key, and #2765's prefix s comes after w.
 spkey() {
     "$TMUX_REAL" -L "$SP" select-window -t "t:$1" >/dev/null 2>&1
     rc_keys "$SPO" 0 C-b "$2"
     until_file "$SPD/log" "*$3"
     until_out 'closed' sh \
-        -c "\"$TMUX_REAL\" -L $SPO capture-pane -p -t rc:0 | grep -q -e ' info ' -e ' panel ' || echo closed"
+        -c "\"$TMUX_REAL\" -L $SPO capture-pane -p -t rc:0 | grep -q -e ' info ' -e ' panel ' -e ' board ' || echo closed"
 }
 spkey 0 i "info $sp0"
 spkey 1 f "panel $sp1"
@@ -1822,6 +1823,31 @@ is "i and f each open on the pane they were pressed in, one after the other" \
    "info $sp0|panel $sp1|info $sp0" "$(head -3 "$SPD/log" | tr '\n' '|' | sed 's/|$//')"
 is "and the board key (w) passes the client it was pressed in" "board -c ${RC_CLIENTS[0]:-}" \
     "$(sed -n 4p "$SPD/log")"
+# #2765: prefix s with @cockpit_popup_height 5% asks a popup 1 line tall. tm says so on the
+# client and exits 0, so no pane goes to view mode, "returned 1", which takes the user's keys
+# until q (#493). The saves row and the accounts y run the same tm --popup. The line is waited
+# for in the server's messages, less the " command: " lines (tmux logs each display-message
+# twice), then the modes are read for 3 s, then the line is counted.
+sp_said() {
+    "$TMUX_REAL" -L "$SP" show-messages 2>/dev/null | grep -v ' command: ' |
+        grep -cF 'cockpit: tmux opens no popup under 3 cells'
+}
+sp_modes() {                  # the modes of every pane, and how many show "returned"
+    local p
+    printf '%s|%s' \
+        "$("$TMUX_REAL" -L "$SP" list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)" \
+        "$(for p in $("$TMUX_REAL" -L "$SP" list-panes -a -F '#{pane_id}'); do
+               "$TMUX_REAL" -L "$SP" capture-pane -p -M -t "$p"
+           done | grep -c returned)"
+}
+"$TMUX_REAL" -L "$SP" set-option -g @cockpit_popup_height 5% >/dev/null 2>&1
+rc_keys "$SPO" 0 C-b s
+until_out '[1-9]*' sp_said >/dev/null
+for _ in $(seq 1 30); do [ "$(sp_modes)" = "0|0" ] || break; sleep 0.1; done
+spm=$(sp_modes)
+is "#2765: prefix s on a popup under 3 cells says why once and puts no pane in view mode" "1|0|0" \
+   "$(sp_said)|$spm"
+unset -f sp_said sp_modes; unset spm
 "$TMUX_REAL" -L "$SPO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SP" kill-server >/dev/null 2>&1
 fi
@@ -34891,7 +34917,16 @@ if [ "\$1 \${2:-}" = "resume command" ]; then
     $(tq "$COCKPIT_TUI_BIN") resume command "\$@" > "$RSD/rcline" || exit
     exec cat "$RSD/rcline"
 fi
-[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
+# panes: the resume finds the pane it made by the real verb (#2746). RS_PANES=refuse refuses
+# every listing; RS_PANES=marked refuses once a pane holds a resume's mark, so after the split.
+if [ "\$1" = panes ]; then
+    case \${RS_PANES:-} in
+        refuse) echo "cockpit-tui: panes: a stand-in refusal" >&2; exit 1 ;;
+        marked) ! tmux list-panes -a -F '#{@cockpit_made}' | grep -q . \
+            || { echo "cockpit-tui: panes: a stand-in refusal" >&2; exit 1; } ;;
+    esac
+fi
+case "\$1" in resume|panes) exec $(tq "$COCKPIT_TUI_BIN") "\$@" ;; esac
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
 [ ! -e "$RSD/once" ] || exit 0
@@ -34901,8 +34936,8 @@ cat "$RSD/line" > "\$COCKPIT_ACTION"
 RSBIN
 chmod +x "$RSD/bin"
 SID=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
-RSPWN="$RSD/pwned" "$TMUX_REAL" -L "$RS" -f /dev/null new-session -d -s t -x 120 -y 40 \
-    'exec sleep 3600' >/dev/null 2>&1
+# cut_server: the clock is inert until a row arms it, as #2746's cut split does
+RSPWN="$RSD/pwned" cut_server "$RSD" "$RS" -d -s t -x 120 -y 40 'exec sleep 3600'; rscut=$?
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
 # The agent list cockpit.tmux sets: o's running check, `cockpit-tui resume running`, refuses
 # without one (#2066).
@@ -34949,6 +34984,125 @@ is "claude --resume <id> runs in the folder its session started in" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 is "in a new pane beside it, the agent's pane kept" "2 $R" \
    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -x -- "$R")"
+# #2746: the board marks the pane it made with @cockpit_made, and takes the mark off once read
+is "#2746: no pane of the resume keeps @cockpit_made once the board found its pane" "2 []" \
+    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '[#{@cockpit_made}]' | sort -u | tr -d '\n')"
+# #2746: the split's clock cut at each of its calls in turn (cut_server). Before, the board read the
+# new pane from split-window -P -F, and tmux's format time limit cut that answer while the pane was
+# made: the board said not resumed while claude ran, and a second resume ran it twice. stubc's tmux
+# arms the clock at J for the split alone and counts its calls in rscl; J walks every one of them.
+# The new pane's remain-on-exit is read too: a cut on its set's name drops it, so it is set twice.
+if [ "$rscut" = 2 ]; then skip_ "#2746: the board's resume with a cut split ($CUT_WHY)"
+elif [ "$rscut" != 0 ]; then
+    bad "#2746: the resume block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+mkdir -p "$RSD/stubc"; cp "$RSD/stub/claude" "$RSD/stubc/claude"
+cat > "$RSD/stubc/tmux" <<RSCUT
+#!/bin/sh
+case " \$* " in
+    *" split-window "*)
+        : > $(tq "$RSD/log")
+        [ ! -e $(tq "$RSD/j") ] || $(tq "$RSD/cutarm") "\$(cat $(tq "$RSD/j"))"
+        $(tq "$TMUX_REAL") "\$@"; rc=\$?
+        $(tq "$RSD/cutarm") 0; wc -l < $(tq "$RSD/log") | tr -d ' ' > $(tq "$RSD/rscl")
+        exit \$rc ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+RSCUT
+chmod +x "$RSD/stubc/tmux"
+rs_cut() {                    # <J>: one resume, its split cut at J: "<boards>|<panes>|<remain>"
+    local r; r=$(rs_agent "$SID"); printf '%s\n' "$1" > "$RSD/j"
+    RS_STUB="$RSD/stubc" rs_run "resume $r" "$SID" >/dev/null; rm -f "$RSD/j"
+    local n v=''; n=$("$TMUX_REAL" -L "$RS" list-panes -t "$r" -F '#{pane_id}' | grep -vx -- "$r")
+    [ -z "$n" ] || v=$("$TMUX_REAL" -L "$RS" show-options -pv -t "$n" remain-on-exit 2>/dev/null)
+    printf '%s|%s|%s' "$(grep -c '^board' "$RSD/bargv")" "$(rs_panes "$r")" "$v"
+    "$TMUX_REAL" -L "$RS" kill-window -t "$r" 2>/dev/null
+}
+rs_cut 1000000 >/dev/null; RSCN=$(cat "$RSD/rscl" 2>/dev/null)
+rsb=0 rs1=""
+for rsj in $(seq 1 "${RSCN:-0}"); do
+    rsg=$(rs_cut "$rsj")
+    [ "$rsg" = "1|2|failed-key" ] || { rsb=$((rsb + 1))
+        [ -n "$rs1" ] || rs1="J=$rsj [$rsg] $(sed -n '3p' "$RSD/bargv")"; }
+done
+rsg="bad=$rsb${rs1:+, first $rs1}"
+[ "${RSCN:-0}" -gt 0 ] || rsg="no clock call counted in the split"
+is "#2746: a resume whose split the clock cuts at any J resumes: one trip, one pane made" \
+    "bad=0" "$rsg"
+unset -f rs_cut; unset RSCN rsb rs1 rsj rsg
+fi
+# #2746: the board takes the pane that holds its mark, read whatever the split's exit, and one
+# pane is one id however many sessions list it. A session grouped onto t lists each pane twice.
+rs_marks() { "$TMUX_REAL" -L "$RS" list-panes -t "$1" -F '#{@cockpit_made}' | grep -c .; }
+"$TMUX_REAL" -L "$RS" new-session -d -t t -s rsgroup
+R=$(rs_agent "$SID")
+rs_run "resume $R" "$SID" >/dev/null
+is "#2746: with a grouped session one resume makes one pane, takes it and unsets its mark" \
+    "1|2|0" "$(grep -c '^board' "$RSD/bargv")|$(rs_panes "$R")|$(rs_marks "$R")"
+"$TMUX_REAL" -L "$RS" kill-session -t rsgroup; "$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# A user's after-split-window hook that fails makes split-window exit 1 while the pane runs.
+"$TMUX_REAL" -L "$RS" set-hook -g after-split-window 'run-shell "exit 1"'
+R=$(rs_agent "$SID")
+rs_note=$(rs_run "resume $R" "$SID")
+"$TMUX_REAL" -L "$RS" set-hook -gu after-split-window
+is "#2746: a failing after-split-window hook of the user's still resumes: one trip, one pane" \
+    "1|2|" "$(grep -c '^board' "$RSD/bargv")|$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# A board that cannot list the panes is asked before the split, so it splits nothing.
+rs_ref="cockpit-tui panes id,made exited 1: cockpit-tui: panes: a stand-in refusal"
+R=$(rs_agent "$SID")
+rs_note=$(RS_ENV=RS_PANES=refuse rs_run "resume $R" "$SID")
+is "#2746: a panes listing that refuses before the split splits nothing and says why" \
+    "1|✕ cockpit: not resumed: $rs_ref" \
+    "$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# stubn's tmux refuses the split; stubz's waits after the split until its claude, which exits 0
+# at once, has closed the pane, so the listing finds no mark.
+mkdir -p "$RSD/stubn" "$RSD/stubz"
+printf '#!/bin/sh\ncase " $* " in *" split-window "*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$RSD/stubn/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$RSD/stubz/claude"
+cat > "$RSD/stubz/tmux" <<RSZ
+#!/bin/sh
+$(tq "$TMUX_REAL") "\$@"; rc=\$?
+case " \$* " in
+    *" split-window "*)
+        n=0
+        while [ \$n -lt 100 ] &&
+            $(tq "$TMUX_REAL") list-panes -a -F '#{@cockpit_made}' | grep -q .; do
+            sleep 0.1; n=\$((n + 1))
+        done ;;
+esac
+exit \$rc
+RSZ
+chmod +x "$RSD/stubn/tmux" "$RSD/stubz/claude" "$RSD/stubz/tmux"
+R=$(rs_agent "$SID")
+rs_note=$(RS_STUB="$RSD/stubn" rs_run "resume $R" "$SID")
+is "#2746: a split tmux refuses leaves no mark and says tmux would not split" \
+    "1|✕ cockpit: not resumed: tmux would not split lbl${R#%}" "$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+R=$(rs_agent "$SID")
+rs_note=$(RS_STUB="$RSD/stubz" rs_run "resume $R" "$SID")
+is "#2746: a split that worked whose pane closed before the listing says so" \
+    "1|✕ cockpit: the resume of ${SID:0:8} closed its pane at once" "$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# A listing that fails after the split: the pane runs, and its mark stays.
+R=$(rs_agent "$SID")
+rs_note=$(RS_ENV=RS_PANES=marked rs_run "resume $R" "$SID")
+is "#2746: a listing that fails after the split cannot tell, and the pane keeps its mark" \
+    "2|1|✕ cockpit: cannot tell whether the resume of ${SID:0:8} started: $rs_ref" \
+    "$(rs_panes "$R")|$(rs_marks "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# #2746: a resume lists the panes through tui_panes twice, before the split and after it. In a
+# TMPDIR of its own, nothing is left once the board has ended: neither tui_panes' file nor the
+# board's dir. Before, tui_panes armed cleanup_traps of its own, which replaced board_rm's trap.
+mkdir "$RSD/rstmp"
+R=$(rs_agent "$SID")
+RS_ENV="TMPDIR=$(tq "$RSD/rstmp")" rs_run "resume $R" "$SID" >/dev/null
+is "#2746: a resume leaves nothing in TMPDIR once the board ends: tui_panes' file, board's dir" \
+    "2|0" "$(rs_panes "$R")|$(ls -A "$RSD/rstmp" | wc -l | tr -d ' ')"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+unset -f rs_marks; unset rs_note rs_ref
 # #2567: with no -c the board knows no client, so resume splits nothing, runs no
 # claude, and comes back with need_client's note.
 R=$(rs_agent "$SID")
@@ -36740,6 +36894,18 @@ else
         "loaded" "none"
 fi
 unset tploc
+# #2765: a key runs tm --popup by run-shell -b, which shows a job that exits non-zero in the
+# pressed pane's view mode (#493). So a refusal tm says on the binding's client exits 0; run by
+# hand with no client, its line goes to stderr alone and it exits 1. A mode tm does not know is
+# the refusal here.
+tprc() {                      # <client> -> tm --popup's exit with that client and a bad mode
+    env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER=x \
+        "$DIR/scripts/tm" --popup "$1" '$3' 200 50 %7 --bad >/dev/null 2>&1
+    echo "$?"
+}
+is "#2765: a refused tm --popup exits 0 with a client to say it on, and 1 with none" "0|1" \
+   "$(tprc /dev/pts/9)|$(tprc '')"
+unset -f tprc
 
 echo "== tm --accounts: it takes no argument, and a board older than the picker is refused (#1724) =="
 # tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
@@ -42053,6 +42219,33 @@ oc_got=$(oc_popups --browse "$OCP")
 [ "$oc_got" = 1 ] || oc_got="$oc_got|calls: $(tr '\n' ';' < "$OCD/calls")|C0: $(
     "$TMUX_REAL" -L "$OCO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')"
 is "#2630: o on C0 opens the files popup on C0, and its re-entry carries C0" "1" "$oc_got"
+# #2765: o on a dead pane, which tmux gives no folder: tmux-open-path says so on C0 and exits 0,
+# so its job leaves no "returned 1" in view mode (#493). The stand-in board answers 1 to every
+# verb but --version, so the hooks the new window runs (agent-state's sweep, the layout save)
+# put their own "returned 1" lines on the dead pane before o is pressed: the row counts only the
+# lines that name tmux-open-path, read joined (-J), as tmux wraps a long one. The line is waited
+# for and counted as prefix s's row in #494's block does.
+"$TMUX_REAL" -L "$OCS" set-option -g remain-on-exit on >/dev/null 2>&1
+"$TMUX_REAL" -L "$OCS" new-window -t s: -c "$OCD/w" 'exit 0' >/dev/null 2>&1
+until_out 1 "$TMUX_REAL" -L "$OCS" display-message -p -c "$OC0" '#{pane_dead}'
+oc_said() {
+    "$TMUX_REAL" -L "$OCS" show-messages 2>/dev/null | grep -v ' command: ' |
+        grep -cF 'cockpit: the pane has no folder'
+}
+oc_ret() {                    # the "returned" lines that name tmux-open-path, on every pane
+    local p
+    for p in $("$TMUX_REAL" -L "$OCS" list-panes -a -F '#{pane_id}'); do
+        "$TMUX_REAL" -L "$OCS" capture-pane -p -J -M -t "$p"
+    done | grep -c 'tmux-open-path.*returned'
+}
+"$TMUX_REAL" -L "$OCS" switch-client -c "$OC0" -T cockpit >/dev/null 2>&1
+rc_keys "$OCO" 0 o
+until_out '[1-9]*' oc_said >/dev/null
+for _ in $(seq 1 30); do [ "$(oc_ret)" = 0 ] || break; sleep 0.1; done
+ocm=$(oc_ret)
+is "#2765: o on a dead pane says it has no folder once, and its job leaves no returned line" "1|0" \
+   "$(oc_said)|$ocm"
+unset -f oc_said oc_ret; unset ocm
 "$TMUX_REAL" -L "$OCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OCS" kill-server >/dev/null 2>&1
 unset -f oc_popups; unset oc_got oc_hp
@@ -44570,8 +44763,9 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
-# resume (#1691): the running check and the command are the real binary's
-[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
+# resume (#1691) and panes (#2746): the running check, the command and the listing that finds
+# the pane a resume made are the real binary's
+case "\$1" in resume|panes) exec $(tq "$COCKPIT_TUI_BIN") "\$@" ;; esac
 # the rest is the board's, for one row: AC_ROW is that row's folder
 [ "\${5:-}" = "" ] || cat "\$5" >> "\$AC_ROW/note"
 [ ! -e "\$AC_ROW/once" ] || exit 0
@@ -44583,11 +44777,12 @@ chmod +x "$ACD/bin"
 # One o on snooze from a board window of its own, each row's files in its own folder. A claude
 # of the row's own comes first on the window's PATH (#978): were the refusal to fail,
 # cockpit-board's resume would run `claude --resume`, and it must reach this, which logs its
-# argv, never one a developer's PATH holds. The window says which claude it would run, so a row
-# sees the stub is the one reached. Its HOME's .claude is the default account a resume runs under.
+# argv and stays up, so the board finds the pane it made, never one a developer's PATH holds.
+# The window says which claude it would run, so a row sees the stub is the one reached. Its
+# HOME's .claude is the default account a resume runs under.
 ac_o() {                      # ac_o <folder>: one o on snooze; note, which, done and stub/ran there
     mkdir -p "$1/stub" "$1/home/.claude"
-    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/ran"\nexit 0\n' > "$1/stub/claude"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/ran"\nexec sleep 300\n' > "$1/stub/claude"
     chmod +x "$1/stub/claude"
     ac new-window -d -t t: -c "$1" "PATH=$(tq "$1/stub"):\$PATH; export PATH; \
 command -v claude > $(tq "$1/which"); env AC_ROW=$(tq "$1") COCKPIT_TUI_BIN=$(tq "$ACD/bin") \

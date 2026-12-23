@@ -212,7 +212,11 @@ gauge cells (#2479). `accounts switch` (`Go::Mod` and `Go::Clear` in `tui/src/fl
 each set of a pane's bill twice with `-q` through `twice_q` in `tui/src/data.rs`: one call takes
 at most one cut, so one copy lands, and every set in that call goes through it, as a plain set
 after a doubled one could still be cut and drop the rest. `-q` hides a pane that is gone as well,
-so the switch reads the bill back and says what tmux holds (#2774). These stay as they are:
+so the switch reads the bill back and says what tmux holds (#2774). The board's resume
+(`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
+with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
+call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
+then says the resume closed its pane at once. These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`, the
   cells clause (`ct` and `cs`) in `scripts/agent-context`: a cut name drops that put's retest,
   so a session's or the fleet's sum waits for the next event. A window's set sits in an `if`
