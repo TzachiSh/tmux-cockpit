@@ -130,8 +130,8 @@ async function tell($, pane, option, words, how = {}) {
         return true
       }
       // #2797: this claude is a nested one, a claude -p that a turn's Bash runs: agent-state wrote
-      // nothing on the pane it inherited, which the cockpit's log says. The pane is kept in
-      // nested, and the mod runs no more marks and says nothing of its own for it.
+      // nothing on the pane it inherited. The pane is kept in nested, and the mod runs no more
+      // marks and says nothing of its own for it.
       if (r.exitCode === NESTED) {
         nested.add(pane)
         return null
@@ -243,7 +243,7 @@ async function loaded($, pane) {
   if (started === undefined) return
   loading.delete(pane)
   await started
-  if (nested.has(pane) || told.get(`${pane} mod`) === 'loaded') return
+  if (told.get(`${pane} mod`) === 'loaded') return
   await tell($, pane, 'mod', ['loaded'], { then: `So ${pane} restarts on its next switch.` })
 }
 

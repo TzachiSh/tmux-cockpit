@@ -30299,6 +30299,14 @@ ammo="$ammo;$(AMM_BIN="$ammd/unread" amm_run "$amma" on 2)"
 is "#2797: account-mod writes nothing where the launch gate says nested or fails, and says which" \
     "agent-state account-mod: a nested claude marks nothing on the pane it inherited, so refused was not written|rc=3;agent-state account-mod: cockpit-tui hook launch exited 1: cockpit-tui: hook: cannot read the parent of process 9, so on was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
+# #2797: a board below TUI_MIN is refused before the launch gate is asked, even when its gate
+# would let the word through, as one whose accounts claude names a claude would write loaded.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
+    '[ "$1" != hook ] || exit 0' 'echo 9:9' > "$ammd/low"
+chmod +x "$ammd/low"
+is "#2797: account-mod on a board below TUI_MIN writes nothing, its gate unasked, and exits 2 with the fix" \
+    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$(AMM_PID="$ammpid" AMM_BIN="$ammd/low" amm_run "$amma" loaded) $(amm_opts)"
 # #2797: a board whose hook knows no launch, as an older board's, and one on another hook ABI,
 # which refuses every hook verb with 3, write no word and exit 2 with the fix.
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \

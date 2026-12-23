@@ -261,9 +261,9 @@ account-auto|account-auto-all)
 # cannot run: a lib that did not load, or a listing the board refuses or fails, an older board's
 # among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
 # the mod refused that token and why.
-# Before any word writes, cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's
-# Bash runs inherits TMUX_PANE and loads the mod too: its words write nothing, say so on stderr
-# and exit 3. A missing board or one tui_state refuses, an answer tui_stale reads as an older
+# Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
+# then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
+# TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing board or one tui_state refuses, an answer tui_stale reads as an older
 # board's, a board on another hook ABI (its exit 3, said with the fix as hook_run says it), and any
 # other exit of the gate, a walk that could not read a process among them, write nothing, say so
 # and exit 2.
@@ -290,11 +290,16 @@ account-mod)
     # too, so its marks would land on the pane. Every word first asks cockpit-tui's launch gate
     # (hook launch, data::acts, #1992), as agent-context does before it writes. A nested claude's
     # answer (4) writes nothing, says so and exits 3, so the mod does not take the word as
-    # written. A gate that fails is said through tui_failed, which checks the board as #1899
-    # asks: a missing or refused board gets its fix there.
+    # written. The board is checked first, as #1899 asks, and a gate that fails is said through
+    # tui_failed.
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" ||
         { printf 'agent-state account-mod: lib/tui.sh did not load, so %s was not written\n' "$3" >&2; exit 2; }
+    if ! tui_state; then
+        stale_fix
+        printf 'agent-state account-mod: %s, so %s was not written\n' "$REPLY" "$3" >&2
+        exit 2
+    fi
     am_g=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" launch 2>&1 < /dev/null)
     am_rc=$?
     case $am_rc in
@@ -302,7 +307,7 @@ account-mod)
         4) printf 'agent-state account-mod: a nested claude marks nothing on the pane it inherited, so %s was not written\n' "$3" >&2
            exit 3 ;;
         # A board on another hook ABI refuses every hook verb with 3: its fix, as hook_run says it.
-        *) if [ "$am_rc" = 3 ] && tui_state; then
+        *) if [ "$am_rc" = 3 ]; then
                REPLY="cockpit-tui hook launch exited 3; $TUI_ABI_MSG"
            else
                tui_failed "$am_rc" "hook launch" "$am_g"
