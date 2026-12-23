@@ -521,7 +521,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the ask popup](#the-ask-popup). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
-| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. There it leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. There it leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -558,8 +558,10 @@ Each entry is in the footer on an agent it is offered on (never a header), in
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
 `o` → `resume` has no confirm and the session id as `.expect`. `m` → `switch`
-has no confirm and no `.expect`: `cockpit-tui accounts switch` reads the pane
-again at the key. An entry with no `confirm` exits at once.
+has no confirm and the account the tile showed as `.expect`, which
+`cockpit-board` passes as `accounts switch --seen` (#2695). A pane the board
+names no account for is refused with `✕ nothing done: <sess:idx> has no account
+to check, switch not sent`. An entry with no `confirm` exits at once.
 
 **The confirm.** An entry with a `confirm` opens one frame, the focus frame,
 over the foot of the list or the tiles: the action and the target in its title,

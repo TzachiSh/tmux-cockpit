@@ -640,7 +640,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
-        124) lhint "tmux-cockpit: no answer from the saves folder in $TUI_LOCK_BOUND s: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
+        124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
+             lhint "tmux-cockpit: $REPLY: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
         125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
@@ -702,7 +703,8 @@ lh_accounts() {
         claude_cfg=${ca_dirs[$k]}
         claude_hooks_read "$DIR"
         if [ "$ch_rc" = 124 ]; then
-            lhint "tmux-cockpit: no answer from account ${ca_names[$k]}'s folder in $TUI_BOUND s: once its drive answers, install.sh --check reads it"
+            folder_silent "account ${ca_names[$k]}'s folder" "$TUI_BOUND"
+            lhint "tmux-cockpit: $REPLY: once its drive answers, install.sh --check reads it"
             return
         fi
         lh_hooks_said || continue
