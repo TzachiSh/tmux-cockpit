@@ -29815,7 +29815,7 @@ esac
 # says why.
 cat > "$aswd/flip-tmux" <<ASWEOF
 #!/bin/sh
-[ "\$1" != if-shell ] || $(tq "$TMUX_REAL") -L $(tq "$ASW") set -p -t $(tq "$aswp") "\$ASW_FO" "\$ASW_FV"
+[ "\$1 \$2" != "-u if-shell" ] || $(tq "$TMUX_REAL") -L $(tq "$ASW") set -p -t $(tq "$aswp") "\$ASW_FO" "\$ASW_FV"
 exec $(tq "$TMUX_REAL") "\$@"
 ASWEOF
 chmod +x "$aswd/flip-tmux"
