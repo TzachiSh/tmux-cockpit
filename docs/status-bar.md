@@ -220,7 +220,7 @@ on a terminal that coalesces fine (Ghostty, kitty, iTerm2), uncomment the two
 
 `scripts/tmux-where`: `pane_current_path` is tmux's **local** view, so a pane
 sitting in ssh reports this machine's path and git branch. This prints the ssh
-destination instead, and blanks the branch. It exits early on
+destination instead, and the bar's format blanks the branch. It exits early on
 `#{pane_current_command}` so the common case costs nothing.
 
 It also names a linked **git worktree**, since a branch alone is ambiguous when
