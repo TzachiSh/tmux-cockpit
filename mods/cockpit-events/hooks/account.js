@@ -62,6 +62,8 @@ const fetched = new Set()
 // pane -> the loaded write that pane's first engine request of its session started (engine)
 const loading = new Map()
 const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
+// The panes agent-state answered as a nested claude's (#2797): no more marks, and nothing said.
+const nested = new Set()
 
 // pathOf: a URL's path, '' for no URL.
 function pathOf(url) {
@@ -94,11 +96,13 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // one. Exit 4 is held's write that agent-state could not check (#2774), so its line says the mark
 // could not be checked, and a held run that rejects says it may not have been written, as a run
 // still going at RUN_MS may have written it. Exit 3 is a nested claude's, which writes nothing on
-// the pane it inherited (#2797): kept as told and said nowhere, as the cockpit's log says it.
-// Every other failure says it was not written. True when this call wrote the word.
+// the pane it inherited (#2797): the pane goes in nested, and this call and every later one for
+// it run nothing, say nothing and give null. Every other failure says it was not written. True
+// when this call wrote the word.
 async function tell($, pane, option, words, how = {}) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
+  if (nested.has(pane)) return null
   if (told.get(at) === word) return false
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
   const key = `${pane} ${words[0]}`
@@ -126,12 +130,11 @@ async function tell($, pane, option, words, how = {}) {
         return true
       }
       // #2797: this claude is a nested one, a claude -p that a turn's Bash runs: agent-state wrote
-      // nothing on the pane it inherited, which the cockpit's log says. The word is kept as told,
-      // so it is not run again, and the call says nothing and wrote nothing: held then reads the
-      // pane's bill again and finds it there, and loaded is not tried again.
+      // nothing on the pane it inherited, which the cockpit's log says. The pane is kept in
+      // nested, and the mod runs no more marks and says nothing of its own for it.
       if (r.exitCode === NESTED) {
-        told.set(at, word)
-        return false
+        nested.add(pane)
+        return null
       }
       if (r.exitCode === 4) done = 'could not be checked'
       why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
@@ -205,7 +208,7 @@ export async function accountTurn($, e) {
     if (fetched.has(pane) || e.reason !== 'answer') return
     const { name } = await billOf($, pane)
     const wrote = await tell($, pane, 'mod', ['held'])
-    if (name === '') return
+    if (wrote === null || name === '') return
     if (!wrote) {
       let now
       try {
@@ -231,8 +234,8 @@ export async function accountTurn($, e) {
 
 // loaded: at a main turn's end, the loaded write the session's first engine request started
 // (engine), awaited, and tried once more when it did not write the mark: here alone, never in a
-// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0,
-// or 3 under a nested claude, which writes nothing and is not tried again (#2797). A retry that
+// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0;
+// a pane agent-state answered as a nested claude's is not tried again (#2797). A retry that
 // fails too is said once per pane, with the restart that a pane with no loaded mark gets at its
 // next switch (fleet::switch_way). Once a session: the write is forgotten after its turn end.
 async function loaded($, pane) {
@@ -240,7 +243,7 @@ async function loaded($, pane) {
   if (started === undefined) return
   loading.delete(pane)
   await started
-  if (told.get(`${pane} mod`) === 'loaded') return
+  if (nested.has(pane) || told.get(`${pane} mod`) === 'loaded') return
   await tell($, pane, 'mod', ['loaded'], { then: `So ${pane} restarts on its next switch.` })
 }
 

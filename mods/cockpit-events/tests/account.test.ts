@@ -296,11 +296,14 @@ test('a held mark that drops a bill says so on the transcript, once', async ($, 
   expect(w.logs).toEqual([{ text, to: 'transcript' }])
 })
 
-// #2797: under a nested claude agent-state writes no mark and exits 3. The mod says nothing of it,
-// and its held, which wrote nothing, says no bill dropped while the pane's bill stays named.
-test("a nested claude's held, which agent-state does not write, says nothing and runs once", async ($, on) => {
-  const w = world($, on, { state: 'nested', bills: ['2', '2', '2'] })
+// #2797: under a nested claude agent-state writes no mark and exits 3. The mod says nothing for
+// that pane and runs no more marks there: its held reads no bill again, so the failed second read
+// here is never made, and the next turn end runs nothing.
+test("a nested claude's held says nothing, reads no bill again, and runs once", async ($, on) => {
+  const w = world($, on, { state: 'nested', bills: ['2', null, '2'] })
   await w.turn()
+  expect(w.logs).toEqual([])
+  w.w.bills!.shift()
   await w.turn()
   expect(w.told).toEqual([w.mark('held')])
   expect(w.logs).toEqual([])

@@ -264,8 +264,9 @@ account-auto|account-auto-all)
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate (#2797). A claude -p that a turn's Bash runs inherits TMUX_PANE
 # and loads the mod too: its words write nothing, which the gate logs, say so on stderr and exit 3. A board tui_state
-# refuses, an answer tui_stale reads as an older board's, and any other exit of the gate, a walk
-# that could not read a process among them, write nothing, say so and exit 2.
+# refuses, an answer tui_stale reads as an older board's, a board on another hook ABI (its exit
+# 3, said with the fix as hook_run says it), and any other exit of the gate, a walk that could not
+# read a process among them, write nothing, say so and exit 2.
 # A word it does not know, a pane that is no pane id, an account name with a character accounts
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
 account-mod)
@@ -309,11 +310,11 @@ account-mod)
         0) ;;
         4) printf 'agent-state account-mod: a nested claude marks nothing on the pane it inherited, so %s was not written\n' "$3" >&2
            exit 3 ;;
-        *) if tui_stale "$am_rc" /dev/stdin <<< "$am_g"; then
-               stale_fix
+        # A board on another hook ABI refuses every hook verb with 3: its fix, as hook_run says it.
+        *) if [ "$am_rc" = 3 ] && tui_state; then
+               REPLY="cockpit-tui hook launch exited 3; $TUI_ABI_MSG"
            else
-               err_line "$am_g"
-               REPLY="cockpit-tui hook launch exited $am_rc${REPLY:+: $REPLY}"
+               tui_failed "$am_rc" "hook launch" "$am_g"
            fi
            printf 'agent-state account-mod: %s, so %s was not written\n' "$REPLY" "$3" >&2
            exit 2 ;;
