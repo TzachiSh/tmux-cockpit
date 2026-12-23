@@ -84,7 +84,7 @@ fn mark(multi: bool, picked: bool) -> &'static str {
 
 /// The rows a focused option's preview may take (#2665): half of the `rows` under the step line,
 /// at least 2 and at most 12, so a long one costs few key presses and the cursor's neighbours
-/// stay in view. The whole preview is in the pane's own dialog, where the answer is given.
+/// stay in view.
 fn cap(rows: usize) -> usize {
     (rows / 2).clamp(2, 12)
 }
@@ -208,11 +208,13 @@ impl Popup {
             } else {
                 let next = if up { c - 1 } else { c + 1 };
                 if next < b.options.len() {
+                    self.top[s] = t;
                     self.cur[s] = next;
                     // the option as it draws with the cursor on it: only then does its preview
-                    // show, and the one left behind folds (#2665)
+                    // show, and the one left behind folds, which can leave t past the last top
+                    // the lines allow, so the move starts from the top that lay draws (#2665)
                     let moved = self.lay(th, area);
-                    shown(t, &moved.options[next], moved.rows)
+                    shown(moved.top, &moved.options[next], moved.rows)
                 } else {
                     t
                 }
@@ -291,8 +293,7 @@ impl Popup {
             if i == self.cur[s]
                 && let Some(p) = &q.options[i].preview
             {
-                // at the description's column, as chrome::question pads it
-                let pad = format!("{}{} {} ", th.g.active, i + 1, mark(q.multi, false)).width();
+                let pad = chrome::lead(th, true, i + 1, &format!("{} ", rows[i].mark)).width();
                 o.extend(preview(th, p, pad, w, cap(room)));
             }
             at.push(lines.len()..lines.len() + o.len());

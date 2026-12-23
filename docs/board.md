@@ -767,11 +767,10 @@ The top line lists each question's header, then `check`. The one on screen is ma
 option's description wrapped in full under its label. The option under the cursor also shows
 the preview its agent gave it, if any, under its description after a `│` gutter (`|` in
 ascii): at most half the popup's rows, from 2 to 12, each line cut to the width by `…`, then
-`… N more lines` for the rest. A tab in it shows as one space. The answer is given in the pane,
-whose own dialog shows the whole preview. Each option has a mark: `[ ]` on a
-multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is picked
-when it opens. The picks stay in the popup only and fill the check step, which lists every
-question by its digit with its picks, or `— not answered`.
+`… N more lines` for the rest. A tab in it shows as one space. Each option has a mark: `[ ]`
+on a multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is
+picked when it opens. The picks stay in the popup only and fill the check step, which lists
+every question by its digit with its picks, or `— not answered`.
 
 | key | does |
 |-----|------|
