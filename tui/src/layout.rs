@@ -1980,7 +1980,8 @@ mod tests {
         assert_eq!((go(&w, &["last"]), w.displays.get()), (Ok(line.into()), 2));
     }
 
-    /// #2747: a read of the record tmux cut at each of three reads is refused by the cut.
+    /// #2747: a read of the record tmux cut at each of three reads is refused by the cut. Each cut
+    /// writes its line in the log, with the read's label (#2699).
     #[test]
     fn a_read_of_the_record_cut_three_times_is_refused() {
         let t = Tmp::new("lastcut3");
@@ -1992,6 +1993,12 @@ mod tests {
         ]);
         let why = "tmux cut the read of @cockpit_layout_last three times";
         assert_eq!((go(&w, &["last"]), w.displays.get()), (Err(Fail::Refused(why.into())), 3));
+        let want = [
+            "tmux cut last read -, try 1 of 3",
+            "tmux cut last read -, try 2 of 3",
+            "tmux cut last read -, gave up after 3",
+        ];
+        assert_eq!(child_log("last"), want);
     }
 
     /// #1859: a record set by hand stays on one line with no control character: its trigger and
