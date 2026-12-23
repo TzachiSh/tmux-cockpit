@@ -141,9 +141,10 @@ done
 # cells (@cockpit_ctx_all, the tab budget). No shell: the state call's cells format, in the
 # shape of put in tui/src/panestate.rs (#713): tmux 3.7+ cuts a format past 100 ms to "", so the
 # test reads 1 only for an equal compare read whole, anything else writes, and the write is tested
-# once more.
+# once more. The set carries -q: a cut on its name then ends only that set, and the retest still
+# runs (#2479).
 ct='#{?#{e|==:#{E:@cockpit_fmt_cells},#{@cockpit_ctx_all}},1,0}'
-cs='set-option -F @cockpit_ctx_all "#{E:@cockpit_fmt_cells}"'
+cs='set-option -qF @cockpit_ctx_all "#{E:@cockpit_fmt_cells}"'
 tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {} { $cs } }"
 # Panes and windows that predate the hooks (a reload), in the background: run-shell
 # waits on this script's output, so the job must not hold it open. The sweep also
