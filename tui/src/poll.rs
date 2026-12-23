@@ -579,7 +579,7 @@ pub fn ensure() {
 /// the pass too, so it starts nothing and takes nothing back, and a poller that runs goes on. The
 /// dir is raw: its one writer records no dir with a control character (`panestate::Own::from_env`).
 fn ensure_dirs() {
-    let listed = match pane_listing("#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
+    let listed = match pane_listing("poll dirs", "#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
         Ok(l) => l,
         Err(why) => {
             said(format_args!("cannot list the panes' config dirs: {why}"));
