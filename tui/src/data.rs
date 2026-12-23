@@ -332,7 +332,7 @@ pub(crate) fn rows_by(
 
 /// Each row of `out`, a listing whose rows end in [`READ_END`], without its end ([`unended`]):
 /// the one place that tells a listing's row whole. A row without its end is `cut()`.
-fn ended_rows<'a>(out: &'a str, cut: impl Fn() -> Parsed) -> Result<Vec<&'a str>, Parsed> {
+fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> {
     out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
 }
 
