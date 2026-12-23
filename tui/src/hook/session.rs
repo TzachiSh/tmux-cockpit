@@ -175,7 +175,9 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// of them fails the call, as it did before #2774: it drops the path writes after it and the state
 /// write, the dispatcher skips the state's check and the hook fails, which tui.log says. When
 /// @cockpit_cwd is lost, the next prompt writes @cockpit_dir and @cockpit_cwd again, as the folder
-/// no longer matches it, and the next hook with a transcript writes that again. @cockpit_resume_dir
+/// no longer matches it, and the next hook with a transcript writes that again. A cut on
+/// @cockpit_folder alone leaves @cockpit_cwd matching, so the name waits for the next move to
+/// another folder or new id. @cockpit_resume_dir
 /// and the bump, which only a new id or a launch writes, stay lost, so @cockpit_dir_before stands
 /// after them, where a cut on it cannot take them too, and before @cockpit_dir. The bump's
 /// run-shell is single: a second copy would bump twice, and a cut on it loses only its own bump,

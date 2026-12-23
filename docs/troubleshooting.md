@@ -123,8 +123,11 @@ reads. The lines:
 - After a SessionStart, `hook session %5: failed` can be a cut on one of the
   session plugin's folder writes (#2774). The session id, the claude and the
   drop of the old bill go first in the hook's write, each twice, so they landed.
-  The folder writes go once, after them, and the next prompt writes the folder
-  again.
+  The folder writes go once, after them. When the folder or `@cockpit_cwd` was
+  lost, the next prompt writes both again. The start folder a resume uses
+  (`@cockpit_resume_dir`) is written again only by the next new session or
+  launch, and the folder's name (`@cockpit_folder`), when only it was cut, by
+  the next move to another folder or new session.
 
 Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is
