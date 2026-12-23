@@ -1006,11 +1006,12 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
 /// tmux. It answers `%5`'s window, `@3` or `STUB_WIN` when set (#2537), and folder, the one `cwd`
-/// names (`w/a b'c`, which is there, #1796), and `%7` with nothing, as tmux does for a pane that
-/// is gone; and the board's FIELDS read with `row` when that file is there, else with `shell-row`,
-/// %5's row as a shell's, whole, as tmux prints it (#2467). It gives the agent list as `|claude|`
-/// (#2056). Each new-window it gets goes to a file named for it, one argument a line,
-/// fails under `STUB_FAIL`, and is answered past the 2 s tmux gets under `STUB_SLOW` (#2695).
+/// names (`w/a b'c`, which is there, #1796), and `%7` with nothing, as tmux does for a pane that is
+/// gone; and the board's FIELDS read with `row` when that file is there, else with `shell-row`,
+/// %5's row as a shell's, whole, as tmux prints it, and fails that read under `STUB_ROWFAIL`
+/// (#2467). It gives the agent list as `|claude|` (#2056). Each new-window it gets goes to a file
+/// named for it, one argument a line, fails under `STUB_FAIL`, and is answered past the 2 s tmux
+/// gets under `STUB_SLOW` (#2695).
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
     claude_dir(&f.0, "2");
@@ -1025,7 +1026,7 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
            *'-t %7 '*) printf '\\n' ;;\n\
            *' #{{window_id}}'*'#{{@cockpit_dir}}'*) printf '%s\\037%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" \"$(cat '{d}/dir' 2>/dev/null)\" ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
-           *) cat '{d}/row' 2>/dev/null || cat '{d}/shell-row' ;;\n\
+           *) [ -z \"$STUB_ROWFAIL\" ] || exit 1; cat '{d}/row' 2>/dev/null || cat '{d}/shell-row' ;;\n\
          esac ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
@@ -1129,6 +1130,18 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     said(&["start", "2", "%7"], &env, "%7 is not there");
     env.push(("STUB_FAIL", "1".into()));
     said(&["start", "2", "%5"], &env, "tmux opened no window for 2");
+}
+
+/// #2467: a read of the pane tmux does not answer leaves its folder unknown, as `workdir` says with
+/// its exit 3: `accounts start` opens no window and says why, exit 1.
+#[test]
+fn accounts_start_opens_no_window_when_tmux_does_not_answer_the_pane_read() {
+    let f = fixture("acct-start-rowfail");
+    let mut env = start_rig(&f);
+    env.push(("STUB_ROWFAIL", "1".into()));
+    let line = "cockpit-tui: accounts: no window opened for 2: tmux did not answer the read of the pane\n";
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(1), line.to_string()));
+    assert!(!f.0.join("new-window").exists(), "no window opens");
 }
 
 /// #2695: a window tmux does not answer in 2 s may still open: `accounts start` says so, not that
