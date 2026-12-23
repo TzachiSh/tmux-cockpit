@@ -4453,7 +4453,10 @@ fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     // the pane's own part first (#2112), then the held count's unset ahead of the guard
     assert!(prompt.starts_with("if-shell -F -t %5 #{@cockpit_agentview} "), "{prompt}");
     assert!(
-        prompt.contains(" ; if-shell -F -t %5 #{@cockpit_bg} set-option -pu -t %5 @cockpit_bg ; if-shell -F -t %5 "),
+        prompt.contains(concat!(
+            " ; if-shell -F -t %5 #{?#{==:#{@cockpit_bg},},1,0}  set-option -pqu -t %5 @cockpit_bg ;",
+            " if -F -t %5 '#{?#{==:#{@cockpit_bg},},1,0}' {} { set-option -pqu -t %5 @cockpit_bg } ; if-shell -F -t %5 "
+        )),
         "{prompt}"
     );
     let line = line.expect("a trace line");
