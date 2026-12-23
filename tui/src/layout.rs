@@ -1409,6 +1409,9 @@ mod tests {
         /// the listings of every pane, counted from 0 in the order they are read, that tmux's
         /// format time limit cuts: each comes back as one empty row, with no end mark (#2746)
         pub(super) cut_lists: RefCell<Vec<usize>>,
+        /// the listings of every pane, counted as [`Fake::cut_lists`] are, that tmux refuses, as
+        /// it refuses one of a session it does not have
+        pub(super) refused_lists: RefCell<Vec<usize>>,
         /// how many listings of every pane were read
         lists: std::cell::Cell<usize>,
         /// a write whose words start so makes a pane the listings never find, as one that closed
@@ -1478,6 +1481,7 @@ mod tests {
                 windows: RefCell::new(Vec::new()),
                 twin_on: RefCell::new(Vec::new()),
                 cut_lists: RefCell::new(Vec::new()),
+                refused_lists: RefCell::new(Vec::new()),
                 lists: std::cell::Cell::new(0),
                 vanish_on: RefCell::new(Vec::new()),
                 foreign_on: RefCell::new(Vec::new()),
@@ -1509,6 +1513,22 @@ mod tests {
         fn tick(&self, secs: u64) {
             let t = *self.now.borrow() + Duration::from_secs(secs);
             *self.now.borrow_mut() = t;
+        }
+
+        /// The sessions the server has: the live panes', then each one a `new-session` made that
+        /// still has a window, as tmux closes a session with its last window.
+        fn sessions(&self) -> Vec<String> {
+            let windows = self.windows.borrow();
+            let made = self.sessions_made.borrow();
+            let live = self.panes.borrow().clone().unwrap_or_default();
+            let kept = made.iter().filter(|s| windows.iter().any(|w| &w.session == *s)).cloned();
+            let mut names: Vec<String> = Vec::new();
+            for s in live.into_iter().map(|p| p.session).chain(kept) {
+                if !names.contains(&s) {
+                    names.push(s);
+                }
+            }
+            names
         }
     }
 
@@ -1571,17 +1591,7 @@ mod tests {
                 if let Some(said) = &*self.sessions_unread.borrow() {
                     return Err(TmuxError::Failed(said.clone()));
                 }
-                let mut names: Vec<String> = Vec::new();
-                let live = self.panes.borrow().clone().unwrap_or_default();
-                for s in live
-                    .into_iter()
-                    .map(|p| p.session)
-                    .chain(self.sessions_made.borrow().iter().cloned())
-                {
-                    if !names.contains(&s) {
-                        names.push(s);
-                    }
-                }
+                let names = self.sessions();
                 let cut = self.sessions_cut.get();
                 self.sessions_cut.set(cut.saturating_sub(1));
                 let row = |(i, n): (usize, &String)| match (cut, fmt) {
@@ -1603,6 +1613,9 @@ mod tests {
                 assert_eq!(args, ["list-panes", "-s", "-t", args[3], "-F", fields.as_str()], "ended: {fmt:?}");
                 let k = self.lists.get();
                 self.lists.set(k + 1);
+                if self.refused_lists.borrow().contains(&k) || !self.sessions().iter().any(|s| s == session) {
+                    return Err(TmuxError::Failed(format!("the fake lists no session {session}")));
+                }
                 if self.cut_lists.borrow().contains(&k) {
                     return Ok("\n".into());
                 }

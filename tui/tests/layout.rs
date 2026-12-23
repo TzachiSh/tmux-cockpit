@@ -1690,10 +1690,26 @@ fn a_dash_alone_among_a_flags_values_fails_the_pane_and_tools_takes_several_word
 
 /// On a real tmux a closed pane answers `display-message` with an empty line and exit 0, not an
 /// error. A Claude that ends at once fails its pane alone, with no 30 s wait, and its window,
-/// closed with that first pane, comes back from the next one.
+/// closed with that first pane, comes back from the next one. Its session may close before the
+/// listing after its new-session or after it: the next row makes the first sure.
 #[test]
 fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
-    let Some(mut r) = Rig::start("ended") else {
+    claude_ends_at_once("ended", false);
+}
+
+/// #2746: a session closed with its first pane before the listing after its new-session, which
+/// tmux then refuses: a stand-in tmux returns from that new-session only once the session is
+/// gone. The pane fails as one that ended, and the next pane makes the window again.
+#[test]
+fn a_claude_whose_session_closed_before_its_listing_fails_alone_on_a_real_tmux() {
+    claude_ends_at_once("endedgone", true);
+}
+
+/// The restore of a save of session `w` whose first pane runs a Claude that ends at once,
+/// through a stand-in tmux that holds the first new-session until its session is gone when
+/// `gone`.
+fn claude_ends_at_once(name: &str, gone: bool) {
+    let Some(mut r) = Rig::start(name) else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
     };
@@ -1726,10 +1742,30 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
         c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
     r.list_agents();
+    let (d, s) = (r.dir.display(), &r.sock);
+    let stub = r.dir.join("gone-tmux");
+    fake::stub_tmux(
+        &stub,
+        &format!(
+            "if [ \"$1\" = new-session ] && [ ! -e '{d}/held' ]; then\n\
+             : > '{d}/held'\n\
+             tmux -L '{s}' \"$@\" || exit\n\
+             i=0\n\
+             while [ \"$i\" -lt 200 ] && tmux -L '{s}' has-session -t =w 2>/dev/null; do sleep 0.05; i=$((i + 1)); done\n\
+             exit 0\n\
+             fi\n\
+             exec tmux -L '{s}' \"$@\"\n"
+        ),
+    );
+    let tmux = if gone {
+        stub.display().to_string()
+    } else {
+        format!("tmux -L {}", r.sock)
+    };
     let started = std::time::Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "restore", "latest"])
-        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("COCKPIT_TMUX", tmux)
         .env("XDG_STATE_HOME", r.dir.join("state"))
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
         .env_remove("TMUX")
@@ -1752,9 +1788,8 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
 }
 
 /// #2746, #1957: on a real tmux whose server `exit-empty off` keeps up with no session, tmux
-/// refuses `list-panes -a` with "no current target". The restore reads that as no pane, so the
-/// listing before its first make finds none: every saved pane is made, from new-session, and none
-/// fails.
+/// refuses `list-panes -a` with "no current target". The restore makes its first pane with
+/// new-session, which needs no listing before it: every saved pane is made, and none fails.
 #[test]
 fn a_restore_on_a_server_with_no_session_makes_every_pane_on_a_real_tmux() {
     let Some(mut r) = Rig::start("nosession") else {

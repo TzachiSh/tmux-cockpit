@@ -264,11 +264,11 @@ pub(crate) fn reread_by<T>(
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
 /// #2596), of each of a layout command's lone reads (`layout::ended_read`, #2747): the save's server
 /// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
-/// of a listing read through [`rows_by`] (the restore's sessions to pass on, #2746), and of each
-/// row of the pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
+/// of a listing read through [`rows_by`] (the restore's sessions, #2746), and of each row of the
+/// pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
 /// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
-/// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too,
-/// as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
+/// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too, as
+/// display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
 /// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
 /// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty, so a cut
@@ -314,7 +314,7 @@ pub(crate) fn pane_listing_by(
 }
 
 /// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`
-/// ([`reread_by`]), without its end: `restore::pass_on`'s listing of sessions, read through its
+/// ([`reread_by`]), without its end: `restore::sessions`, the listing of sessions read through its
 /// world (#2746). A row without its end was cut by tmux's format time limit, and the whole listing
 /// is read again; a third cut is [`Reread::Cut`] with [`cut_words`] of `what`.
 pub(crate) fn rows_by(
