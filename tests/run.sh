@@ -110,6 +110,8 @@ suite_clean() {
         "$TMUX_REAL" -L "$SUITE_SOCK" kill-server >/dev/null 2>&1
         rm -f "$TMUX_TMPDIR/tmux-$(id -u)/$SUITE_SOCK"
     fi
+    # cleanup's wait, once the prelude defined it and the servers are gone (#2443)
+    ! declare -F clean_wait > /dev/null || clean_wait
     rm -rf -- "$STATE" "$SHIM" ${SUITE_NB:+"$SUITE_NB"}
     [ -z "$SUITE_TT" ] || suite_tt_end
 }
@@ -544,121 +546,159 @@ PANE=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null | head -1)
 # a command substitution runs in a subshell -- a variable appended there is gone
 # the moment it returns, so the first version of this registered nothing at all.
 TMPS=$(mktemp)
-mktmpd() { local d; d=$(mktemp -d) || return 1; printf '%s\n' "$d" >> "$TMPS"; printf '%s' "$d"; }
-# A block that ran servers for a folder of its own ends them and removes the folder with
-# end_block, never with kill-server and rm -rf alone (#2443). A server's job can outlive the
-# server and write under HOME or the state folder once its tmux calls fail, and an rm -rf that
-# runs meanwhile says "Directory not empty", a stray line to par.sh. What holds the folder is
-# found three ways, each read from /proc for this user's processes only:
-# - a snapshot of the server's processes taken before kill-server, as each child left behind
-#   goes to init once its server dies, where no walk from the server finds it;
-# - after the kill, each process whose environment or command line names the folder: a job that
-#   left the server's tree before the snapshot (cockpit.tmux puts its load sweep in the
-#   background and its sh exits) or started after it still holds HOME or a state folder there;
-# - and each process whose working folder is in the folder.
-#
-# proc_start <pid>: the clock tick the process began at, field 22 of /proc/<pid>/stat, read
-# after the name's closing ")" since the name may hold blanks. A pid the kernel hands on to
-# another process does not keep it. It fails when no such process runs.
-proc_start() {
-    local st a
-    { read -r st < "/proc/$1/stat"; } 2>/dev/null || return 1
-    read -ra a <<< "${st##*) }"
-    printf '%s' "${a[19]-}"
+# STATE too, the suite's HOME and runtime folder, so cleanup's wait may take it (#2443).
+printf '%s\n' "$STATE" >> "$TMPS"
+# A folder goes in twice when its cd -P form differs, for the blocks that keep that form: a
+# second rm -rf of it is a no-op.
+mktmpd() {
+    local d p
+    d=$(mktemp -d) || return 1
+    p=$(cd -P "$d" && pwd) || return 1
+    printf '%s\n' "$d" >> "$TMPS"
+    [ "$p" = "$d" ] || printf '%s\n' "$p" >> "$TMPS"
+    printf '%s' "$d"
 }
-# tree_of <pid>...: "<pid> <start>" for each of those processes and every one under them.
+# A block that ran servers for a folder of its own ends them and removes the folder with
+# end_block (#2443). A job a server started can outlive the server and write under HOME or the
+# state folder once its tmux calls fail, and an rm -rf that runs meanwhile says "Directory not
+# empty", a stray line to par.sh. Nothing here sends a signal: what still holds the folder when
+# the wait ends is named in a bad row, and the run goes on.
+#
+# A folder is only ever one mktmpd made, an exact line of $TMPS. An empty value, the checkout
+# that a failed $(cd -P "$(mktmpd)" && pwd) leaves, or any other path is refused before any
+# process is read or any file removed.
+tmps_has() {                  # <folder> -> 0 when it is a line of $TMPS
+    [ -n "$1" ] && grep -qxF -- "$1" "$TMPS"
+}
+# What holds a folder is found two ways, read from /proc:
+# - a snapshot of each server's processes, taken before kill-server: a child left behind goes
+#   to init once its server dies, where no walk down from the server finds it;
+# - after the kill, each process whose HOME, XDG_STATE_HOME or COCKPIT_LOG is the folder or
+#   under it: a job that left the server's tree before the snapshot, as cockpit.tmux's load
+#   sweep does when its sh exits, carries the server's environment.
+# The run itself and each process under it are left out, as the suite exports HOME=$STATE/home
+# to every command it runs.
+#
+# tree_of <pid>...: "<pid> <start>" for those processes and every one under them, zombies left
+# out.
 tree_of() {
     local f st a p q
-    local -A up=() at=()
+    local -A up=() at=() seen=()
     for f in /proc/[0-9]*/stat; do
         { read -r st < "$f"; } 2>/dev/null || continue
         p=${f#/proc/}; p=${p%/stat}
         read -ra a <<< "${st##*) }"
+        [ "${a[0]-}" != Z ] || continue
         up[$p]=${a[1]-}; at[$p]=${a[19]-}
     done
     local -a todo=("$@")
-    local -A seen=()
     while [ ${#todo[@]} -gt 0 ]; do
         q=${todo[0]}; todo=("${todo[@]:1}")
+        case $q in '' | *[!0-9]*) continue ;; esac
         [ -n "${at[$q]-}" ] && [ -z "${seen[$q]-}" ] || continue
         seen[$q]=1
         printf '%s %s\n' "$q" "${at[$q]}"
         for p in "${!up[@]}"; do [ "${up[$p]}" != "$q" ] || todo+=("$p"); done
     done
 }
-# held_by <folder>...: "<pid> <start>" for each process whose environment or command line names
-# one of the folders, or whose working folder is in one. grep runs under env -i, its patterns on
-# a pipe, so its own environment and command line name nothing. A zombie has neither, and no
-# working folder, so it holds nothing.
+# held_by <folder>...: "<pid> <start> home" for each process whose HOME, XDG_STATE_HOME or
+# COCKPIT_LOG is one of the folders or under one, the run's own left out. Nothing at all unless
+# every folder passes tmps_has, so no pattern is ever built from an empty or a foreign path.
+# grep runs under env -i, so its own environment names no folder.
 held_by() {
-    local f p s
-    {
-        env -i grep -lzsF -f <(printf '%s\n' "$@") /proc/[0-9]*/environ /proc/[0-9]*/cmdline
-        find /proc -mindepth 2 -maxdepth 2 -ignore_readdir_race -path '/proc/[0-9]*/cwd' \
-            -user "$UID" -printf '%h\t%l\n' 2>/dev/null |
-            awk -F'\t' 'NR == FNR { d[$0]; next }
-                { for (k in d) if ($2 == k || index($2, k "/") == 1) { print $1 "/cwd"; next } }' \
-                <(printf '%s\n' "$@") -
-    } | while IFS= read -r f; do
+    local f p s kv v d hit
+    [ $# -gt 0 ] || return 0
+    for d; do tmps_has "$d" || return 0; done
+    local -A own=()
+    while read -r p _; do own[$p]=1; done < <(tree_of "$$")
+    while IFS= read -r f; do
         p=${f#/proc/}; p=${p%%/*}
-        s=$(proc_start "$p") && printf '%s %s\n' "$p" "$s"
-    done | sort -u
+        [ -z "${own[$p]-}" ] || continue
+        hit=
+        {
+            while IFS= read -r -d '' kv; do
+                case $kv in HOME=* | XDG_STATE_HOME=* | COCKPIT_LOG=*) ;; *) continue ;; esac
+                v=${kv#*=}
+                for d; do [ "$v" != "$d" ] && [ "${v#"$d"/}" = "$v" ] || hit=1; done
+            done
+        } 2>/dev/null < "$f"
+        [ -n "$hit" ] || continue
+        s=$(pid_start "$p")
+        [ -z "$s" ] || printf '%s %s home\n' "$p" "$s"
+    done < <(env -i grep -lzsF -f <(for d; do
+                 printf 'HOME=%s\nXDG_STATE_HOME=%s\nCOCKPIT_LOG=%s\n' "$d" "$d" "$d"
+             done) /proc/[0-9]*/environ)
 }
-# held_wait <tenths> <snapshot> <folder>...: waits up to that long until no process of the
-# snapshot's "<pid> <start>" lines still runs at its start tick and held_by finds nothing, and
-# prints what is left then, one "<pid> <start> <command line>" line each.
+# held_wait <seconds> <snapshot> <folder>...: waits, by the clock, until no process of the
+# snapshot's "<pid> <start>" lines still runs at its start tick and held_by finds nothing, or
+# that long, and prints what is left then, one "<pid> <start> <how> <command line>" line each,
+# how being snap, home or both.
 held_wait() {
-    local n=$1 snap=$2 i left p s c
+    local end=$((SECONDS + $1)) snap=$2 left p s how c st
     shift 2
-    for ((i = 0; i < n; i++)); do
+    while :; do
         left=$({
             while read -r p s _; do
-                [ -n "$p" ] && [ "$(proc_start "$p")" = "$s" ] && printf '%s %s\n' "$p" "$s"
+                [ -n "$p" ] && [ "$(pid_start "$p")" = "$s" ] || continue
+                { read -r st < "/proc/$p/stat"; } 2>/dev/null || continue
+                st=${st##*) }
+                [ "${st%% *}" = Z ] || printf '%s %s snap\n' "$p" "$s"
             done <<< "$snap"
             held_by "$@"
-        } | sort -u)
+        } | awk '{ k = $1 " " $2; h[k] = (k in h) ? h[k] "," $3 : $3 }
+                 END { for (k in h) print k, h[k] }' | sort -n)
         [ -n "$left" ] || return 0
+        [ "$SECONDS" -lt "$end" ] || break
         sleep 0.1
     done
-    while read -r p s; do
-        c=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
-        printf '%s %s %s\n' "$p" "$s" "$c"
+    while read -r p s how; do
+        c=$(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline")
+        printf '%s %s %s %s\n' "$p" "$s" "$how" "$c"
     done <<< "$left"
 }
-# term_held: a TERM to each "<pid> <start> ..." line on stdin whose pid still began at that
-# tick, the check AGENTS.md asks before a signal: a pid whose process ended may be another's.
-term_held() {
-    local p s _
-    while read -r p s _; do
-        [ -n "$s" ] && [ "$(proc_start "$p")" = "$s" ] && kill -TERM "$p" 2>/dev/null
+# srv_pid -L|-S <socket>: the server's pid. tmux 3.7+ may cut '#{pid}' to an empty line, so a
+# cut answer is read again, up to three times: 1 with no server, 2 when it stays cut.
+srv_pid() {
+    local i p
+    for i in 1 2 3; do
+        p=$("$TMUX_REAL" "$1" "$2" display -p '#{pid}' 2>/dev/null) || return 1
+        case $p in '' | *[!0-9]*) ;; *) printf '%s' "$p"; return 0 ;; esac
     done
-    return 0
+    printf '%s' "$p"
+    return 2
 }
-# end_block <folder> [-L|-S <socket>]...: the snapshot of each server, then each server ended,
-# then POLLS tenths for what holds the folder to leave, and only then the folder removed, once.
-# One still there is a bad row naming its command line, a writer the removal would race, and
-# only after that row it gets a TERM and 2 s more; one that outlives that is a second bad row.
-# A removal that fails is a bad row naming what is left.
+END_WAIT=10                   # seconds end_block and cleanup wait for what holds a folder
+# end_block <folder> [-L|-S <socket>]...: a folder tmps_has refuses is a bad row, and nothing
+# is ended, waited on or removed. Else the snapshot of each server, each server ended, then
+# END_WAIT for what holds the folder to leave, and only then the folder removed, once. One still
+# there is a bad row naming it, and nothing is signalled. A removal that fails is a bad row
+# naming what is left.
 end_block() {
-    local d=$1 left snap='' roots=() a=() p
+    local d=$1 left snap='' roots=() a=() p rc
+    if ! tmps_has "$d"; then
+        bad "end_block: [$d] is a folder the run's mktmpd made (#2443)" "a line of \$TMPS" \
+            "none: nothing ended, waited on or removed"
+        return 1
+    fi
     shift
     a=("$@")
     while [ $# -ge 2 ]; do
-        p=$("$TMUX_REAL" "$1" "$2" display -p '#{pid}' 2>/dev/null) && roots+=("$p")
+        p=$(srv_pid "$1" "$2"); rc=$?
+        if [ "$rc" = 0 ]; then
+            roots+=("$p")
+        elif [ "$rc" = 2 ]; then
+            bad "end_block: the server on $1 $2 gives its pid (#2443)" "digits" "[$p]"
+        fi
         shift 2
     done
     [ ${#roots[@]} -eq 0 ] || snap=$(tree_of "${roots[@]}")
     set -- "${a[@]}"
     while [ $# -ge 2 ]; do "$TMUX_REAL" "$1" "$2" kill-server >/dev/null 2>&1; shift 2; done
-    left=$(held_wait "$POLLS" "$snap" "$d")
-    if [ -n "$left" ]; then
-        bad "end_block: what holds $d leaves within $((POLLS / 10)) s of its servers (#2443)" \
-            "nothing" "$left"
-        term_held <<< "$left"
-        left=$(held_wait 20 "$left" "$d")
-        [ -z "$left" ] || bad "end_block: what holds $d leaves at a TERM (#2443)" "nothing" "$left"
-    fi
-    rm -rf "$d" || bad "end_block: $d is removed (#2443)" "no folder" "$(find "$d" | head -5)"
+    left=$(held_wait "$END_WAIT" "$snap" "$d")
+    [ -z "$left" ] ||
+        bad "end_block: what holds $d leaves within $END_WAIT s of its servers (#2443)" \
+            "nothing; nothing is signalled" "$left"
+    rm -rf "$d" || bad "end_block: $d is removed (#2443)" "no folder" "$(find "$d" 2>&1 | head -5)"
 }
 # A glibc UTF-8 locale in which bash's regex [0-9] matches ² and ١: en_US.UTF-8, built once
 # under $STATE with localedef (C.UTF-8, on every image, does not widen it). Prints the LOCPATH
@@ -1222,26 +1262,23 @@ cpu_under() {                 # <label> <budget-seconds> <cmd...>  stdout -> $CP
 tdiff() {                     # <dir> [git diff args...]
     bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; shift; tree_diff "$@"' _ "$DIR/scripts/lib" "$@"
 }
+# clean_wait: at the run's exit, end_block's wait on every folder of $TMPS at once, $STATE
+# among them (#2443). suite_clean calls it once every server is gone, before its rm of $STATE.
+# A row written now would count nowhere, so each process still there is a line on stderr,
+# which par.sh reads as a stray line in the shard's log. Nothing is signalled.
+clean_wait() {
+    local tl=() t left
+    while read -r t; do [ -z "$t" ] || tl+=("$t"); done < "$TMPS"
+    [ ${#tl[@]} -gt 0 ] || return 0
+    left=$(held_wait "$END_WAIT" "" "${tl[@]}")
+    [ -z "$left" ] ||
+        printf 'run.sh: still running under a folder of the run at its exit (#2443): %s\n' \
+            "${left//$'\n'/ | }" >&2
+}
 cleanup() {
     trap '' HUP INT TERM          # nothing ends the cleanup once it runs (#1107)
     kill_socks
     suite_clean
-    # A job a block's server started may still write in that block's folder (#2443): end_block's
-    # wait, on every folder at once. A row written now would count nowhere, so each process left
-    # is a line on stderr, which par.sh reads as a stray line in the shard's log, and only then
-    # gets a TERM.
-    local tl=() t left
-    while read -r t; do [ -z "$t" ] || tl+=("$t"); done < "$TMPS"
-    if [ ${#tl[@]} -gt 0 ]; then
-        left=$(held_wait "$POLLS" "" "${tl[@]}")
-        if [ -n "$left" ]; then
-            printf 'run.sh: still running under a folder of the run at its exit (#2443): %s\n' \
-                "${left//$'\n'/ | }" >&2
-            term_held <<< "$left"
-            left=$(held_wait 20 "$left" "${tl[@]}")
-            [ -z "$left" ] || printf 'run.sh: and after a TERM: %s\n' "${left//$'\n'/ | }" >&2
-        fi
-    fi
     while read -r t; do
         [ -n "$t" ] || continue
         chmod -R u+w "$t" 2>/dev/null      # the read-only-dir test leaves one at 555
@@ -8421,7 +8458,9 @@ case "$scr" in
     *"$D2S main"*) ok "a normal cwd still renders its path and branch" ;;
     *) bad "a normal cwd still renders its path and branch" "$D2S main on the status line" "$scr" ;;
 esac
-end_block "$D2" -L "$OUTER2" -L "$INNER2"
+tmux -L "$OUTER2" kill-server >/dev/null 2>&1
+tmux -L "$INNER2" kill-server >/dev/null 2>&1
+rm -rf "$D2"
 fi
 
 echo "== ...and neither can a NEWLINE or TAB, which #{q:} alone does not escape =="
@@ -17285,9 +17324,8 @@ case $pc_o in
     *) bad "#2630: when tmux cannot list the clients --request says so and opens nothing" \
            "1|tmux-review: tmux could not list the clients of ...'s session|" "$pc_o" ;;
 esac
-"$TMUX_REAL" -L "$PCO" kill-server >/dev/null 2>&1
-"$TMUX_REAL" -L "$PCS" kill-server >/dev/null 2>&1
-rm -rf "$PCD"; unset -f pc_best pc_key pc_req pc_names
+end_block "$PCD" -L "$PCO" -L "$PCS"
+unset -f pc_best pc_key pc_req pc_names
 unset PCS PCO PCD PCP PCU PC0 PC1 PC2 pc_secs pc_o pc_first
 fi
 
@@ -21168,8 +21206,8 @@ case "$(cat "$sessdir/delivered.md" 2>/dev/null)" in
             "fix this in delivered.md" "$(cat "$sessdir/delivered.md" 2>/dev/null)" ;;
 esac
 
-"$TMUX_REAL" -L "$FD" kill-server >/dev/null 2>&1
-rm -rf "$FD_DIRTY" "$FDTMPDIR"
+end_block "$FD_DIRTY" -L "$FD"
+rm -rf "$FDTMPDIR"
 fi
 
 echo "== tmux-review: a delivery into a busy pane is queued — the store is archived, the pane's buffer holds the review, nothing is pasted =="
@@ -21312,8 +21350,8 @@ case "$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RK_AGENT")" in
     *) ok "and nothing was pasted into the needs-input pane" ;;
 esac
 
-"$TMUX_REAL" -L "$RK" kill-server >/dev/null 2>&1
-rm -rf "$RK_DIRTY" "$RKTMPDIR"
+end_block "$RK_DIRTY" -L "$RK"
+rm -rf "$RKTMPDIR"
 fi
 
 echo "== prefix r opens the board, prefix R reloads; off unbinds each =="
@@ -21403,7 +21441,7 @@ echo "== prefix R sources every config file tmux loaded, not just the first =="
 # one of them -- exactly the shape a default install has.
 if need_tmux "cockpit_reload_key multi-config"; then :; else
 RC="cockpit-rc-$$"; RCO="cockpit-rco-$$"; SOCKS="$SOCKS $RC $RCO"
-RCHOME=$(mktemp -d)
+RCHOME=$(mktmpd)
 mkdir -p "$RCHOME/.config/tmux"
 printf 'set -g @reload_marker_home v1\n' > "$RCHOME/.tmux.conf"
 printf 'set -g @reload_marker_xdg v1\n' > "$RCHOME/.config/tmux/tmux.conf"
@@ -30853,93 +30891,130 @@ unset -f ykc; unset ykl ykp
 fi
 
 echo "== end_block waits for what a block's servers started before it removes the folder (#2443) =="
-# Three stand-in writers, each held open at teardown and found one way only. Each waits for its
-# server to go, then 0.5 s, then makes its folder again and writes late in it, and last a done
-# file outside the folder. Each reads its folder from a where file outside it, so no command
-# line names it.
+# Two stand-in writers, each held open at teardown and found one way only. Each waits for its
+# server to go and for a go file the row makes, then makes its folder again and writes late in
+# it, and last a done file outside it.
 # - home: HOME is the folder's h, and the writer a background subshell of a run-shell -b whose
-#   sh exits, as cockpit.tmux's load sweep is: no child of the server once that sh is gone, found
-#   by its environment.
-# - cwd: the same subshell under the suite's HOME, which cds into the folder: found by its
-#   working folder.
-# - kid: the run-shell -b's own sh, which ignores the TERM tmux sends its jobs as it exits
-#   (job.c's job_kill_all): a child of the server until then, found by the snapshot.
-# After kill-server and rm -rf, the old teardown, the folder is back once the writer is done,
-# every time; after end_block it is not. term_held sends no TERM to a pid whose process began
-# at another tick than the one read.
+#   sh exits, as cockpit.tmux's load sweep is: no child of the server once that sh is gone,
+#   found by its environment.
+# - kid: the run-shell -b's own sh, under the suite's HOME, which ignores the TERM tmux sends its
+#   jobs as it exits (job.c's job_kill_all): a child of the server until then, found by the
+#   snapshot.
+# After kill-server and rm -rf, the old teardown, the folder is back once the writer is done;
+# after end_block it is not. A holder past the wait is a bad row naming it, sent no signal, and
+# so is a folder rm cannot remove. end_block and held_by refuse any folder mktmpd did not make.
+# The run's exit waits too, shown on a copy of the prelude and one fixture block under par.sh.
+# Every end_block call here takes a folder of this block's own mktmpd, an empty value or a
+# decoy inside ZEBD, so a leg whose guard is cut reaches no other path.
 if need_tmux "end_block"; then :; else
-EBS="cockpit-eb-$$"; SOCKS="$SOCKS $EBS"; EBD=$(cd -P "$(mktmpd)" && pwd)
-eb_tree() { tree_of "$("$TMUX_REAL" -L "$EBS" display -p '#{pid}' 2>/dev/null)" | wc -l; }
-eb_late() {                   # <name> home|cwd|kid: a server and its writer for $EBD/<name>
-    local d="$EBD/$1" w body cmd
-    mkdir -p "$d/h"; printf '%s\n' "$d" > "$EBD/where-$1"
-    w=$(tq "$EBD/where-$1")
-    body="d=\$(cat $w); echo up > \"\$d/up\"; while $(tq "$TMUX_REAL") -L $EBS has-session \
-2>/dev/null; do sleep 0.1; done; sleep 0.5; mkdir -p \"\$d/h\" && : > \"\$d/h/late\"; \
-echo done > $(tq "$EBD/done-$1")"
-    case $2 in
-        home) cmd="( $body ) >/dev/null 2>&1 &" ;;
-        cwd) cmd="( cd \"\$(cat $w)\" && { $body; } ) >/dev/null 2>&1 &" ;;
-        kid) cmd="trap '' TERM HUP; $body" ;;
+ZEBS="cockpit-zeb-$$"; SOCKS="$SOCKS $ZEBS"; ZEBD=$(mktmpd)
+zeb_tree() { tree_of "$("$TMUX_REAL" -L "$ZEBS" display -p '#{pid}' 2>/dev/null)" | wc -l; }
+zeb_late() {                  # <folder> <name> home|kid: a server and its writer for the folder
+    local d=$1 n=$2 body cmd
+    printf '%s\n' "$d" > "$ZEBD/where-$n"
+    body="d=\$(cat $(tq "$ZEBD/where-$n")); echo up > $(tq "$ZEBD/up-$n"); \
+while $(tq "$TMUX_REAL") -L $ZEBS has-session 2>/dev/null || [ ! -e $(tq "$ZEBD/go-$n") ]; \
+do sleep 0.1; done; mkdir -p \"\$d/h\" && : > \"\$d/h/late\"; echo done > $(tq "$ZEBD/done-$n")"
+    case $3 in
+        home) cmd="( $body ) >/dev/null 2>&1 &"
+              HOME="$d/h" fresh_server -L "$ZEBS" -f /dev/null -- -d -s t 'exec sleep 300' ;;
+        kid) cmd="trap '' TERM HUP; $body"
+             fresh_server -L "$ZEBS" -f /dev/null -- -d -s t 'exec sleep 300' ;;
     esac
-    if [ "$2" = home ]; then
-        HOME="$d/h" fresh_server -L "$EBS" -f /dev/null -- -d -s t 'exec sleep 300'
-    else
-        fresh_server -L "$EBS" -f /dev/null -- -d -s t 'exec sleep 300'
-    fi
-    "$TMUX_REAL" -L "$EBS" run-shell -b "$cmd"
-    until_file "$d/up" up
-    # home's and cwd's writer once it has left the server's tree, which then holds the server
-    # and its pane alone, so only the writer's own way finds it
-    [ "$2" = kid ] || until_out 2 eb_tree
+    "$TMUX_REAL" -L "$ZEBS" run-shell -b "$cmd"
+    until_file "$ZEBD/up-$n" up
+    # home's writer once it has left the server's tree, which then holds the server and its
+    # pane alone, so only the environment finds it
+    [ "$3" = kid ] || until_out 2 zeb_tree
 }
-eb_late a home
-"$TMUX_REAL" -L "$EBS" kill-server >/dev/null 2>&1
-rm -rf "$EBD/a"
-until_file "$EBD/done-a" done
+zeba=$(mktmpd)
+zeb_late "$zeba" a home
+"$TMUX_REAL" -L "$ZEBS" kill-server >/dev/null 2>&1
+rm -rf "$zeba"
+: > "$ZEBD/go-a"
+until_file "$ZEBD/done-a" done
 is "after kill-server and rm -rf, the folder is back with the writer's file once it is done" \
-   "late" "$(ls "$EBD/a/h" 2>&1)"
-end_block "$EBD/a"
-for ebm in b:home:"a writer found by its environment" c:cwd:"a writer found by its working folder" \
-        k:kid:"a writer found in the server's snapshot"; do
-    eb_late "${ebm%%:*}" "$(printf '%s' "$ebm" | cut -d: -f2)"
-    end_block "$EBD/${ebm%%:*}" -L "$EBS"
-    until_file "$EBD/done-${ebm%%:*}" done
-    is "after end_block, no folder, and none comes back: ${ebm##*:}" "gone|done" \
-       "$([ -e "$EBD/${ebm%%:*}" ] && echo there || echo gone)|$(cat "$EBD/done-${ebm%%:*}" 2>&1)"
+   "late" "$(ls "$zeba/h" 2>&1)"
+end_block "$zeba"
+for zebm in b:home:"a writer found by its environment" k:kid:"a writer found in the server's snapshot"; do
+    zebn=${zebm%%:*}
+    zebf=$(mktmpd)
+    zeb_late "$zebf" "$zebn" "$(printf '%s' "$zebm" | cut -d: -f2)"
+    : > "$ZEBD/go-$zebn"
+    end_block "$zebf" -L "$ZEBS"
+    until_file "$ZEBD/done-$zebn" done
+    is "after end_block, no folder, and none comes back: ${zebm##*:}" "gone|done" \
+       "$([ -e "$zebf" ] && echo there || echo gone)|$(cat "$ZEBD/done-$zebn" 2>&1)"
 done
-# The run's own exit: cleanup waits the same way on every folder of the run before it removes
-# them. A copy of the prelude and one fixture block, run by par.sh, leaves a writer whose working
-# folder is one of its folders, and which makes the folder again 1 s later, as above.
-EBR="$EBD/run"; mkdir -p "$EBR/tests" "$EBD/out"
-cp "$DIR/tests/par.sh" "$EBR/tests/par.sh"
-awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$EBR/tests/run.sh"
-ebq='"'
+# A holder still there when the wait ends, here past a wait of 1 s: an orphan whose HOME is the
+# folder. end_block's bad row goes into a string and counts nowhere. The row ends the holder it
+# started itself, by its pid and the start tick read at once.
+zebh=$(mktmpd)
+( HOME="$zebh" sleep 30 & printf '%s' "$!" > "$ZEBD/hold" )
+zebp=$(cat "$ZEBD/hold"); zebs=$(pid_start "$zebp")
+zebo=$(END_WAIT=1 end_block "$zebh" 2>&1)
+is "a holder past the wait is a bad row naming it, and nothing signals it" "row|S" \
+   "$(case $zebo in *"end_block: what holds $zebh leaves within 1 s"*"$zebp $zebs home"*) echo row ;;
+          *) echo none ;; esac)|$({ read -r zebt < "/proc/$zebp/stat"; } 2>&1; zebt=${zebt##*) }
+          printf '%s' "${zebt%% *}")"
+[ "$(pid_start "$zebp")" != "$zebs" ] || kill "$zebp"
+# A folder rm cannot remove: a 555 folder in it that holds a file.
+zebr=$(mktmpd); mkdir -p "$zebr/ro"; : > "$zebr/ro/f"; chmod 555 "$zebr/ro"
+zebo=$(end_block "$zebr" 2>&1)
+is "a folder rm cannot remove is a bad row naming what is left" "row" \
+   "$(case $zebo in *"end_block: $zebr is removed"*"$zebr/ro/f"*) echo row ;; *) echo none ;; esac)"
+chmod 755 "$zebr/ro"
+end_block "$zebr"
+# The guard: an empty value, a folder mktmpd did not make, and the working folder, which stands
+# in for the checkout, are each refused before anything is read, ended or removed. held_by
+# gives nothing for an empty or a foreign folder, though a process holds the foreign one.
+mkdir -p "$ZEBD/decoy" "$ZEBD/cwd"
+zebo=$(end_block "" 2>&1)
+is "end_block refuses an empty folder" "row" \
+   "$(case $zebo in *"end_block: [] is a folder the run's mktmpd made"*) echo row ;; *) echo none ;; esac)"
+zebo=$(end_block "$ZEBD/decoy" 2>&1)
+is "end_block refuses a folder mktmpd did not make, and leaves it" "row|there" \
+   "$(case $zebo in *"end_block: [$ZEBD/decoy] is a folder the run's mktmpd made"*) echo row ;;
+          *) echo none ;; esac)|$([ -d "$ZEBD/decoy" ] && echo there || echo gone)"
+zebo=$(cd "$ZEBD/cwd" && end_block "$PWD" 2>&1)
+is "end_block refuses its working folder, the checkout's stand-in, and leaves it" "row|there" \
+   "$(case $zebo in *"end_block: [$ZEBD/cwd] is a folder the run's mktmpd made"*) echo row ;;
+          *) echo none ;; esac)|$([ -d "$ZEBD/cwd" ] && echo there || echo gone)"
+( HOME="$ZEBD/decoy" sleep 30 & printf '%s' "$!" > "$ZEBD/hold" )
+zebp=$(cat "$ZEBD/hold"); zebs=$(pid_start "$zebp")
+is "held_by gives nothing for an empty folder or one mktmpd did not make" "|" \
+   "$(held_by "")|$(held_by "$ZEBD/decoy")"
+[ "$(pid_start "$zebp")" != "$zebs" ] || kill "$zebp"
+# The run's exit: a writer under one of the run's folders and one under its HOME, both orphans
+# that write 1 s later, are waited for before the folder and $STATE go, and a sleep the shard
+# itself started, which outlives the wait, is not waited for.
+ZEBR=$(mktmpd); mkdir -p "$ZEBR/tests" "$ZEBD/out"
+cp "$DIR/tests/par.sh" "$ZEBR/tests/par.sh"
+awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$ZEBR/tests/run.sh"
+zebq='"'
 {
-    printf 'echo %s== fake: a writer left in a folder of the run ==%s\n' "$ebq" "$ebq"
-    printf 'F=$(mktmpd); printf %%s "$F" > "$EB_OUT/where"\n'
-    printf '( cd "$F" && sleep 1; mkdir -p "$F/x" && : > "$F/x/late"; echo done > "$EB_OUT/done" )'
-    printf ' >/dev/null 2>&1 &\n'
+    printf 'echo %s== fake: writers left at the exit ==%s\n' "$zebq" "$zebq"
+    printf 'F=$(mktmpd); printf %%s "$F" > "$ZEB_OUT/where"; printf %%s "$STATE" > "$ZEB_OUT/state"\n'
+    printf '( HOME="$F/h" sh -c %s ' "'"
+    printf 'sleep 1; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-f"%s _ "$ZEB_OUT" & )\n' "'"
+    printf '( sh -c %s' "'"
+    printf 'sleep 1; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-s"%s _ "$ZEB_OUT" & )\n' "'"
+    printf 'sleep 12 >/dev/null 2>&1 &\n'
     printf 'is "fake" 1 1\n'
-} >> "$EBR/tests/run.sh"
-ebo=$(env -u PAR_BLOCKS EB_OUT="$EBD/out" J=1 "$EBR/tests/par.sh" 2>&1)
-until_file "$EBD/out/done" done
-is "the run's exit waits for what still works in its folders, then removes them" "gone|0" \
-   "$([ -e "$(cat "$EBD/out/where" 2>&1)" ] && echo there || echo gone)|$(printf '%s\n' "$ebo" |
-       grep -c 'stray line')"
-( trap 'echo termed > "$EBD/termed"; exit 0' TERM; while :; do sleep 0.1; done ) &
-ebp=$!
-term_held <<< "$ebp 1"
-sleep 0.3
-is "term_held sends no TERM to a pid whose process began at another tick" "alive" \
-   "$([ -e "$EBD/termed" ] && echo termed || echo alive)"
-term_held <<< "$ebp $(proc_start "$ebp")"
-until_file "$EBD/termed" termed
-is "and one to a pid whose process began at the tick read" "termed" "$(cat "$EBD/termed" 2>&1)"
-wait "$ebp" 2>/dev/null
-unset -f eb_late eb_tree
-end_block "$EBD"
-unset EBS EBD EBR ebq ebo ebp ebm
+} >> "$ZEBR/tests/run.sh"
+zebo=$(env -u PAR_BLOCKS ZEB_OUT="$ZEBD/out" J=1 "$ZEBR/tests/par.sh" 2>&1)
+until_file "$ZEBD/out/done-f" done
+until_file "$ZEBD/out/done-s" done
+is "the run's exit waits for a writer under one of its folders before it removes the folder" \
+   "gone" "$([ -e "$(cat "$ZEBD/out/where" 2>&1)" ] && echo there || echo gone)"
+is "and for one under its own HOME before it removes \$STATE" \
+   "gone" "$([ -e "$(cat "$ZEBD/out/state" 2>&1)" ] && echo there || echo gone)"
+is "and not for a process of the run itself, so it says no process is left" "0" \
+   "$(printf '%s\n' "$zebo" | grep -c 'still running under a folder of the run')"
+unset -f zeb_late zeb_tree
+end_block "$ZEBR"
+end_block "$ZEBD"
+unset ZEBS ZEBD ZEBR zeba zebf zebh zebm zebn zebo zebp zebq zebr zebs zebt
 fi
 
 echo "== prefix e reads the state the config starts in (#99) =="
@@ -38408,13 +38483,11 @@ loaded_on "$KPS" "#2627: the agents key opens each client's popup on its own cli
        "1 1" "$(grep -cxF -- "display-popup -c $KPA -t $KPPA $kpt" "$KPD/calls") $(grep -cxF -- \
 "display-popup -c $KPB -t $KPPB $kpt" "$KPD/calls")"
 }
-"$TMUX_REAL" -L "$KPO" kill-server >/dev/null 2>&1
-"$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
+end_block "$KPD" -L "$KPO" -L "$KPS"
 wait "$KPPIDC" 2>/dev/null
 unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_said kp_small kp_cockpit kp_modes kp_calm \
     kp_plain kp_msgs
 unset kpm kpn
-end_block "$KPD"
 fi
 
 echo "== tmux-branch (#228): the binary goes to another worktree itself =="
@@ -46084,7 +46157,8 @@ else
         skip_ "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112): no C.UTF-8 locale"
     done
 fi
-end_block "$PE" -L "$PES"
+"$TMUX_REAL" -L "$PES" kill-server
+end_block "$PE"
 fi
 
 echo "== poller: with no config dir anywhere, a sweep reads no pane's dir (#194) =="
@@ -46416,7 +46490,8 @@ PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
    "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; $PFLC; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
 unset -f pf_fail pf99 pf_relay pf_said pf_rs; unset PFB PFP PFKE PFREL PFABI PFD pfrc PFRS PFK2 PFK3 PFK4 PFLC
-end_block "$PF" -L "$PFS"
+"$TMUX_REAL" -L "$PFS" kill-server
+end_block "$PF"
 fi
 
 # --- #1762 a plugin under a folder whose name holds = ------------------------------------
