@@ -700,9 +700,12 @@ the mark: the kind covers "a submit took the draft, a clear, a stash" (API
 types, `PromptChangeOrigin`), and the prompt the person sends writes the box
 as it stands at `prompt.submit` (origin `composer`) once the hooks beneath it
 ran, the `UserPromptSubmit` settings hooks among them, so text typed while
-they ran still reads `1`. A prompt a hook dropped writes nothing. An unload of
-the plugin (`session.end`, reason `unload`) unsets the mark, and its end waits
-for that write.
+they ran still reads `1`. A prompt a hook dropped writes nothing. A box read,
+at the start or after a submit, writes nothing when an edit, a change but a
+clear, or an unload came while it ran, as that one marked a newer box. A clear
+marks nothing, so a read it came during still writes the box it read. An
+unload of the plugin (`session.end`, reason `unload`) unsets the mark, and its
+end waits for that write.
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
@@ -735,10 +738,11 @@ mode leaves: nobody can tell whether someone types there.
   `prompt.submit`, `session.load` and `session.end`, and keeps its queue
   in a module variable. The start hook also awaits `account.js`'s start, which
   forgets the pane's engine requests and marks nothing, and `account.js` adds
-  the account mod's `http.fetch` hook. Last it awaits `draft.js`'s start,
-  which writes the draft mark for the box as it stands, and `draft.js` adds
-  the draft mark's hooks on `prompt.edit`, `prompt.change`, `prompt.submit`
-  and `session.end` (see Draft mark). `send.js` adds the send tool's hook on
+  the account mod's `http.fetch` hook. Second, before the send tool, the start
+  hook starts `draft.js`'s start, which writes the draft mark for the box as it
+  stands, and waits for none of it. `draft.js` adds the draft mark's hooks on
+  `prompt.edit`, `prompt.change`, `prompt.submit` and `session.end` (see
+  Draft mark). `send.js` adds the send tool's hook on
   `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live

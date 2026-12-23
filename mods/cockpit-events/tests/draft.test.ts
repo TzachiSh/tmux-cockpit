@@ -169,6 +169,52 @@ test("an edit while the session start's box read runs is not written over by tha
   expect(w.marks()).toEqual(['1'])
 })
 
+test("a history change while the submit's box read runs is not written over by that read", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['prompt.change'](w.$, { text: 'up', cursor: 2, origin: { kind: 'history' } }, async (e: unknown) => e)
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test("a clear while the submit's box read runs marks nothing, and the read still writes the 0", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['prompt.change'](w.$, { text: '', cursor: 0, origin: { kind: 'clear' } }, async (e: unknown) => e)
+  expect(w.marks()).toEqual(['0', '1'])
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test("an unload while the submit's box read runs leaves the unset last", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '-'])
+})
+
 test('a nested claude, whose write agent-state answers 3, writes no more marks', async () => {
   const w = world(n => (n === 2 ? { ...OK, exitCode: 3 } : OK))
   await draftStart(w.$)

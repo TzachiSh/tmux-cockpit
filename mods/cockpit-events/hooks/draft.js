@@ -33,8 +33,9 @@ let typed
 let queue = Promise.resolve()
 // This claude is a nested one: agent-state answered 3, and no more draft mark is written.
 let nested = false
-// How many edits and changes the hooks have marked: a box read that one came during is older
-// than that edit's own mark, and writes nothing.
+// How many edits, changes but a clear, and unloads the hooks have marked: a box read that one
+// came during is older than that mark, and writes nothing. A clear marks nothing, so a read
+// that it came during still writes the box it read.
 let edits = 0
 
 // mark: the mark for a box that holds text (has) or not, queued when it differs from the last one
@@ -82,8 +83,8 @@ export async function draftStart($) {
   await markRead($)
 }
 
-// markRead: the box as $.prompt.read() gives it, marked unless an edit or a change came while the
-// read ran: that edit marked a newer box, which a mark of this read would write over.
+// markRead: the box as $.prompt.read() gives it, marked unless an edit, a change but a clear, or
+// an unload came while the read ran: that one marked a newer box, which this read would write over.
 async function markRead($) {
   const seen = edits
   const has = (await $.prompt.read()).text !== ''
@@ -94,9 +95,9 @@ async function markRead($) {
 // resolves to. prompt.change carries what no edit did, and a clear keeps the mark (above).
 // prompt.submit is the person's own, typed at this terminal (origin composer): once the hooks
 // beneath it ran, it writes the box as it stands then (markRead); a prompt a hook dropped writes
-// nothing. The
-// unload's write waits, inside the end's bound, as the process may go on without this plugin.
-// None but the unload waits for its write.
+// nothing. The unload counts as a mark, so a read still running writes no 0 after its "-", and
+// its write waits, inside the end's bound, as the process may go on without this plugin. None
+// but the unload waits for its write.
 export function draft(on) {
   on('prompt.edit', async ($, e, next) => {
     const box = await next(e)
@@ -105,8 +106,10 @@ export function draft(on) {
     return box
   })
   on('prompt.change', ($, e, next) => {
-    edits += 1
-    if (e.origin.kind !== 'clear') void mark($, e.text !== '')
+    if (e.origin.kind !== 'clear') {
+      edits += 1
+      void mark($, e.text !== '')
+    }
     return next(e)
   })
   on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
@@ -116,6 +119,7 @@ export function draft(on) {
   })
   on('session.end', { reason: 'unload' }, async ($, e, next) => {
     typed = undefined
+    edits += 1
     queue = queue.then(() => write($, '-'))
     await queue
     return next(e)
