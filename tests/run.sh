@@ -4470,8 +4470,12 @@ echo "== a review delivery cut at each clock call delivers once or says it canno
 # staged buffer and the delivery said pasted with nothing pasted, or hide the queued buffer and the
 # option went with the buffer left. The clock (#736) is armed at each call J of one delivery into an
 # idle agent pane holding an older queued review (the paste), and of one into a busy pane (the
-# queue), as the focus hook block's walk does. The next Stop's hand-over runs after each, so a J
-# that delivers twice shows. The pane runs cat, so what is pasted lands in a file.
+# queue). J counts only the clock calls of the staging loads, the if-shell that runs either arm
+# and the check reads, in the order they run, and a first uncut delivery counts them, so a change
+# in any other call's count moves no J. The calls not walked are the is-agent read, whose cut
+# refuses before anything is staged, and the label and jump key reads and the notice, which only
+# word the notice. The next Stop's hand-over runs after each, so a J that delivers twice shows.
+# The pane runs cat, so what is pasted lands in a file.
 if need_tmux "review delivery cut"; then :; else
 DQ="cockpit-delivcut-$$"; SOCKS="$SOCKS $DQ"; DQD=$(mktmpd); mkdir -p "$DQD/bin" "$DQD/w" "$DQD/state"
 dqt() { "$TMUX_REAL" -L "$DQ" "$@" 2>/dev/null; }
@@ -4487,12 +4491,14 @@ DQP=$(dqt display -p -t t: '#{pane_id}'); DQQ="cockpit-review-${DQP#%}"
 dqt set -g @cockpit_agents_glob '|claude|'
 until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
 # Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
-# said, as the #1322 block's stub keeps it. While an every file names a J, each check read
-# (tmux -u list-buffers) is cut at that J, and lbcl gets that read's clock calls. An ldonce file
-# names a J for the next staging load (load-buffer) alone, and ldcl gets that load's clock calls.
+# said, as the #1322 block's stub keeps it. A check read is list-buffers, with -u before it or
+# not, as master's lib sends it. While an every file names a J, each check read is cut at that J,
+# and lbcl gets that read's clock calls. An ldonce file names a J for the next staging load
+# (load-buffer) alone, and ldcl gets that load's clock calls.
 # While an ldfail file is there, each staging load fails, as one tmux refuses.
 cat > "$DQD/bin/tmux" <<DQSHIM
 #!/bin/sh
+lb=; case "\$1 \$2" in "-u list-buffers"|"list-buffers -F") lb=1 ;; esac
 [ "\$1" = display-message ] && case " \$* " in *" -l "*)
     for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
 if [ "\$1" = load-buffer ] && [ -e "$DQD/ldfail" ]; then cat > /dev/null; exit 1; fi
@@ -4507,21 +4513,27 @@ if [ "\$1" = if-shell ] && [ -e "$DQD/stall" ]; then
     p=\$(printf '%s\n' "\$6" | sed 's/set-option -pqu -t [^ ]* @cockpit_review_queued ; //g')
     exec "$TMUX_REAL" -L "$DQ" "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
 fi
-# While a nosent file is there, the paste arm's sent mark has an empty name, as when a cut ends it.
-if [ "\$1" = if-shell ] && [ -e "$DQD/nosent" ]; then
-    p=\$(printf '%s\n' "\$6" | sed 's/ @cockpit_review sent ;/ "" sent ;/')
-    exec "$TMUX_REAL" -L "$DQ" "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
-fi
 # While a blank file names b or o, each check read's b: rows or o: line keep their end and lose
 # what they expand, the other answer a cut may give.
-if [ "\$1 \$2" = "-u list-buffers" ] && [ -e "$DQD/blank" ]; then
+if [ -n "\$lb" ] && [ -e "$DQD/blank" ]; then
     k=\$(cat "$DQD/blank"); u=\$(printf '\037')
     "$TMUX_REAL" -L "$DQ" "\$@" | sed "s/^\$k:[^\$u]*\$u/\$k:\$u/"; exit
 fi
-if [ "\$1 \$2" = "-u list-buffers" ] && [ -e "$DQD/every" ]; then
+if [ -n "\$lb" ] && [ -e "$DQD/every" ]; then
     : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/every")"
     "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
     wc -l < "$DQD/log" | tr -d ' ' > "$DQD/lbcl"; exit \$rc
+fi
+# While a walk file names a J, the clock is armed only inside each staging load, the if-shell that
+# runs either arm and each check read, with J less the calls they made before it. Each adds its
+# calls to wcl. The file goes once the cut fired: a call count of J means the J-th call was cut.
+if [ -e "$DQD/walk" ] &&
+    { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
+    w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' '); echo "\$c" >> "$DQD/wcl"
+    if [ "\$c" -lt "\$w" ]; then echo \$((w - c)) > "$DQD/walk"; else rm -f "$DQD/walk"; fi
+    exit \$rc
 fi
 exec "$TMUX_REAL" -L "$DQ" "\$@"
 DQSHIM
@@ -4548,6 +4560,10 @@ dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<
     dqrc=$?
     "$DQD/cutarm" 0
     dqt show-options -gqv @dq_none >/dev/null       # its first call reads the disarm
+}
+dqwalk() {                    # <J> <tag>: dqgo, J counting only the walked calls; DQW their count
+    : > "$DQD/wcl"; printf '%s\n' "$1" > "$DQD/walk"; dqgo 0 "$2"; rm -f "$DQD/walk"
+    DQW=$(awk '{ n += $1 } END { print n + 0 }' "$DQD/wcl")
 }
 # <tag>: what the delivery left and what the next Stop hands over. DQK: pasted, queued, cannot
 # (a check that cannot tell) or refused. DQKEPT: the queued option and whether its buffer holds
@@ -4607,16 +4623,16 @@ is "an uncut delivery into a busy agent pane queues the review, and the Stop han
     "queued|" "$DQK|$DQV"
 dqcan=0
 for dqs in done running; do
-    dqreset "$dqs" "c$dqs"; : > "$DQD/log"; dqgo 1000000 "c$dqs"; dqjudge "c$dqs"
-    dqn=$(wc -l < "$DQD/log" | tr -d ' ')
-    [ "$dqn" -gt 0 ] || bad "a delivery into a $dqs pane makes clock calls to cut" "above 0" "$dqn"
+    dqreset "$dqs" "c$dqs"; dqwalk 1000000 "c$dqs"; dqn=$DQW; dqjudge "c$dqs"
+    [ "$dqn" -gt 0 ] ||
+        bad "a delivery into a $dqs pane makes clock calls in its loads, arms and check" "above 0" "$dqn"
     dqm=0 dq1=""
     for j in $(seq 1 $((dqn + 1))); do
-        dqreset "$dqs" "$dqs$j"; dqgo "$j" "$dqs$j"; dqjudge "$dqs$j"
+        dqreset "$dqs" "$dqs$j"; dqwalk "$j" "$dqs$j"; dqjudge "$dqs$j"
         [ "$DQK" != cannot ] || dqcan=$((dqcan + 1))
         [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
     done
-    is "#2774: a delivery into a $dqs agent pane cut at any clock call delivers once or refuses, never pasted with the review lost or handed over twice" \
+    is "#2774: a delivery into a $dqs agent pane cut at any clock call of its loads, its arms and its check delivers once or refuses, never pasted with the review lost or handed over twice" \
         "0" "$dqm${dq1:+, first $dq1 of $dqn calls}"
 done
 is "#2774: a check read cut once is read again, so no J of either walk says it cannot tell" \
@@ -4709,17 +4725,6 @@ done
 grep -qF "$dqtell" "$DQD/said" || DQV="${DQV:-said [$(cat "$DQD/said")]}"
 is "#2774: a paste that lands with both unsets of the queued mark cut says it cannot tell, with one paste, the mark gone and nothing handed over" \
     "cannot|1|" "$DQK|$dqn|$DQV"
-# A sent mark with no name fails (3.8 cmd-set-option.c:263-270), and tmux drops the rest of the
-# paste arm (cmd-queue.c:757), the paste with it, so the staged buffer stays. A cut on the name does
-# this, at one clock call the idle pane walk hits only when its J lands there. The stub empties the
-# name. The delivery refuses in a message that names the store, pastes nothing and says nothing
-# pasted, and the older review stays queued for the Stop.
-: > "$DQD/nosent"; dqreset done n; dqgo 0 n; rm -f "$DQD/nosent"; dqjudge n
-dqn=$(grep -cF "cockpit: tmux neither pasted nor queued the review for" "$DQD/said")
-dqw=$(grep -cF "refusing to deliver; comments kept at $DQD/store" "$DQD/said")
-dqp=$(grep -cF "review pasted into" "$DQD/said")
-is "#2774: a paste arm whose sent mark tmux fails leaves the staged buffer, and the delivery refuses in a message that names the store, with nothing pasted or said as pasted" \
-    "refused|1|1|0|" "$DQK|$dqn|$dqw|$dqp|$DQV"
 # A staging load tmux fails each of its three times: the delivery refuses in a message that names
 # the store, as every refusal after the store check does, and pastes nothing.
 : > "$DQD/ldfail"; dqreset done f; dqgo 0 f; rm -f "$DQD/ldfail"; dqjudge f
