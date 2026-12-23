@@ -4829,12 +4829,8 @@ dqjudge() {
     DQKEPT="$opt|$(dqt show-buffer -b "$DQQ" | grep -cxF "DQ-$t-Z")"
     env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$DQ,0,0" \
         TMUX_PANE="$DQP" PATH="$DQD/bin:$PATH" XDG_STATE_HOME="$DQD/state" timeout 30 \
-        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2> "$DQD/serr"
+        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2>/dev/null
     src=$?
-    # DQLATE: 1 when the Stop says tmux did not answer in 2 s (data::no_answer's words, as cqstep
-    # reads them, #2755), on its stderr or in its fault's message, which the stub adds to said
-    if grep -qE 'tmux did not answer( [^ ]+)? in 2 s' "$DQD/serr" "$DQD/said"; then DQLATE=1
-    else DQLATE=""; fi
     out=$(cat "$DQD/out")
     new=0 old=0
     case $out in *"DQ-$t-Z"*) new=1 ;; esac
@@ -4855,21 +4851,6 @@ dqjudge() {
     else DQV=""; fi
     case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
 }
-# <@panestate> <J>: one J of the walk, dqreset, dqwalk and dqjudge, made again from the reset while
-# the Stop says tmux did not answer in 2 s, up to three runs in all, as cqstep makes a cut run again
-# (#2755): the hook gives up at 2 s and tmux may still run the call, so the review may have gone to
-# no one. Each run has a tag of its own, so a paste of an earlier run is not counted as its own. At
-# the third, DQV holds the row's words. Not cqstep itself: it is defined in the cut-name block,
-# after this one, and reads that block's inv, and a J here is a delivery and the Stop after it.
-dqstep() {
-    local n=0 t
-    while [ $((n += 1)) -le 3 ]; do
-        t=$1$2; [ "$n" = 1 ] || t=$1$2r$n
-        dqreset "$1" "$t"; dqwalk "$2" "$t"; dqjudge "$t"
-        [ -n "$DQLATE" ] || return 0
-    done
-    DQV="the walk's run at J=$2: the Stop's tmux did not answer in 2 s, 3 runs"
-}
 # What a delivery that cannot tell says, as where to look first
 dqtell='may already be in the pane or queued for it: look there before sending it again'
 dqreset done u; dqgo 0 u; dqjudge u
@@ -4889,7 +4870,7 @@ for dqs in done running; do
         "$(awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl")|$DQK|$DQV"
     dqm=0 dq1=""
     for j in $(seq 1 $((dqn + 1))); do
-        dqstep "$dqs" "$j"
+        dqreset "$dqs" "$dqs$j"; dqwalk "$j" "$dqs$j"; dqjudge "$dqs$j"
         [ "$DQK" != cannot ] || dqcan=$((dqcan + 1))
         [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
     done
