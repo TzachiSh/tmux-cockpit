@@ -181,7 +181,7 @@ fn panes_says_when_it_cannot_print() {
 }
 
 /// #2718: on a real tmux each name reads its own field: the state with its newline, tab and
-/// `\x1f` each as a space (the class of `data::clean_option`), so the value splits no row or
+/// `\x1f` each as a space (the class of `data::clean_option!`), so the value splits no row or
 /// field, and state and review only on the pane that runs an agent by the glob, so a mark left on
 /// a shell is not read.
 #[test]
