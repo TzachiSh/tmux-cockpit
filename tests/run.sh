@@ -42639,22 +42639,21 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 # each reset puts cheap ones in their place, which that stamp keeps. The window's one reads a
 # lone agent pane as the stock one does.
 if need_tmux "agent-state cut name"; then :; else
-CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
 # CQSTAND, when set, names a tmux stand-in that cqt runs in its place (#2489's rows below)
 cqt() { "${CQSTAND:-$TMUX_REAL}" -L "$CQ" "$@" 2>/dev/null; }
-cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600'; cqr=$?
-if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
-elif [ "$cqr" != 0 ]; then
-    bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
-        "$CUT_WHY"
-else
-CQP=$(cqt display -p -t t: '#{pane_id}')
-# Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
-# each newline in them a blank (the joined read's option records hold one). While an every file
-# names a J (cqevery), it arms the clock at that J again before each of the hook's reads, so a
-# read the hook takes again after a cut (#2704) is cut at the same J. An every file of more lines
-# gives each read the next one, and its last line to each read after that.
-cat > "$CQD/bin/tmux" <<CQSHIM
+# <-L name>: the cut server of a block of cut walks, this one and the review-gate one below it, and
+# its shim. It sets CQ, CQD and CQP, and returns as cut_server does, before the rest when that is
+# not 0.
+cqserver() {
+    CQ=$1; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
+    cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600' || return
+    CQP=$(cqt display -p -t t: '#{pane_id}')
+    # Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
+    # each newline in them a blank (the joined read's option records hold one). While an every file
+    # names a J (cqevery), it arms the clock at that J again before each of the hook's reads, so a
+    # read the hook takes again after a cut (#2704) is cut at the same J. An every file of more lines
+    # gives each read the next one, and its last line to each read after that.
+    cat > "$CQD/bin/tmux" <<CQSHIM
 #!/bin/sh
 printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$(printf '%s' "\$*" | tr '\n' ' ')" \
     >> "$CQD/inv"
@@ -42687,17 +42686,24 @@ if [ -e "$CQD/late" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(head -n 1 "$CQD/late")
 fi
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
-chmod +x "$CQD/bin/tmux"
-cqt set -g @cockpit_agents_glob '|claude|'
-until_out claude cqt display -p -t "$CQP" '#{pane_current_command}' >/dev/null
+    chmod +x "$CQD/bin/tmux"
+    cqt set -g @cockpit_agents_glob '|claude|'
+    until_out claude cqt display -p -t "$CQP" '#{pane_current_command}' >/dev/null
+    # A Stop with nothing in flight: sub-reconcile's hook writes done (#2112). No session id, so the
+    # session plugin plans no write, and each run makes the same calls.
+    printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}' \
+        > "$CQD/stop.json"
+}
+cqserver "cockpit-cutq-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
 printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end.json"
 # A failed tool: error's hook writes running with the pane's own part (#2112).
 printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}' \
     > "$CQD/fail.json"
-# A Stop with nothing in flight: sub-reconcile's hook writes done (#2112). No session id, so the
-# session plugin plans no write, and each run makes the same calls.
-printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}' \
-    > "$CQD/stop.json"
 cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
 printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
 # A Notification's idle and its permission prompt: notify's hook writes idle or needs-input with
@@ -43060,7 +43066,7 @@ is "#2774: a Stop's done cut at any clock call of its write leaves @cockpit_subs
 # one copy lands. Each J of the call that sets @cockpit_folder is cut in turn, through cqstep from
 # cqdirreset (#2755), as in the walks above. cqJ's stderr goes to the end of inv, after its tmux
 # calls, so cqstep reads its words.
-mkdir -p "$CQD/wd" "$CQD/rv"
+mkdir -p "$CQD/wd"
 cqJ() {
     env -u TMUX TMUX="$SOCKDIR/$CQ,0,0" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" dir "$CQD/wd" "$CQP" \
         >/dev/null 2>>"$CQD/inv"
@@ -43081,105 +43087,6 @@ is "#2774: workdir --set cut at any clock call of its write leaves the folder an
     "$([ "$cqdn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdm${cqd1:+, first $cqd1 of the $cqdn Js of $CQN}"
 unset -f cqI cqJ cq2774 cqdirreset cqwalk_count cqsum27
 cqt set -gu @cockpit_plugin_review-gate
-# #2774: review-gate's ◆ (plan in tui/src/hook/plugins/review_gate.rs), which the dispatcher puts
-# first in a Stop's one call, ahead of done. A cut name failed master's plain set or unset of
-# @cockpit_review and ended the call there, so done was never written and the pane read running
-# while the agent waited. Through twice_q each goes twice with -q, and one copy lands. With the
-# plugin on and no review queued, the Stop runs tmux-review --delta on the pane's folder: a folder
-# with no repo says 1 and the plugin takes the ◆ off, a repo with a change says 0 and it sets the
-# ◆. The walk cuts the Js cqjs picks in the call that writes @cockpit_review: every J of its first
-# and last 40 clock calls, which hold the ◆'s two sets at its head, and every 10th J between, as
-# a walk over each J of done's write after them took about 400 hook runs a walk. Each wants done
-# and the new ◆.
-(
-  cd "$CQD/rv" || exit
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
-  git init -q -b main .; printf 'a\n' > f; git add -A; git commit -q -m init; printf 'a\nb\n' > f
-) >/dev/null 2>&1
-cqrvreset() {                 # <folder> <◆>: running, no review queued, the pane's folder, the ◆
-    local a=(set -pu -t "$CQP" @cockpit_review_queued \; delete-buffer -b "cockpit-review-${CQP#%}"
-        \; set -p -t "$CQP" @cockpit_dir "$1" \; set -p -t "$CQP" @cockpit_cwd "$1")
-    if [ -n "$2" ]; then a+=(\; set -p -t "$CQP" @cockpit_review "$2")
-    else a+=(\; set -pu -t "$CQP" @cockpit_review); fi
-    cqreset running =/b "" ""; cqt "${a[@]}"
-}
-# <folder> <◆ before> <◆ after>: the walk. CQRVM counts the Js that leave the state or the ◆
-# wrong, or whose check read never came whole, and CQRVN the Js walked. Each J goes through cqstep
-# from cqrvreset (#2755), as in the walks above, and keeps the first bad J's words.
-cqrvwalk() {
-    local j g
-    CQRVM=0 CQRV1="" CQRVN=0
-    cqrvreset "$1" "$2"; : > "$CQD/inv"; CQN=$(cqcount cqE)
-    for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN" | grep -Fxf <(cqjs "$CQN")); do
-        CQRVN=$((CQRVN + 1))
-        g=$(cqstep -r cqrvreset cqat "$j" cqE "$1" "$2") ||
-            { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1=$g; break; }
-        g=$(cqread '#{@panestate}|#{@cockpit_review}') || { CQRVM=$((CQRVM + 1)); CQRV1="J=$j: $g"; break; }
-        [ "$g" = "done|$3" ] || { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1="J=$j left [$g]"; }
-    done
-}
-cqsumrv() {
-    printf '%s bad=%s%s' "$([ "$CQRVN" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
-        "$CQRVM" "${CQRV1:+, first $CQRV1 of the $CQRVN Js of $CQN}"
-}
-is "#2774: an uncut Stop in a folder with no repo takes the ◆ off and writes done" "done|" \
-    "$(cqrvreset "$CQD/w" pending; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
-cqrvwalk "$CQD/w" pending ""
-is "#2774: a Stop's ◆ unset cut at any clock call of its call still writes done and takes the ◆ off" \
-    "Js bad=0" "$(cqsumrv)"
-is "#2774: an uncut Stop in a repo with a change sets the ◆ and writes done" "done|pending" \
-    "$(cqrvreset "$CQD/rv" ""; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
-cqrvwalk "$CQD/rv" "" pending
-is "#2774: a Stop's ◆ set cut at any clock call of its call still writes done and sets the ◆" \
-    "Js bad=0" "$(cqsumrv)"
-# #2774: review-gate's drain (drain in tui/src/hook/plugins/review_gate.rs), the Stop's one call
-# that hands a queued review over. A cut in its first test, the compare with the pane's own buffer
-# name, read empty, tmux ran the else arm, and its bare test of the option printed the option and
-# unset it: the hook said the review was lost with its buffer still there. The else arm now acts
-# only on a compare read whole that says the option holds another value, so a cut leaves both for
-# the next Stop. cqreset queues the review, its buffer holding x, and the pane's folder is one with
-# no repo. Each J of the drain's call is cut in turn, through cqstep from cqdrreset (#2755), and
-# each wants x handed over as the Stop's additionalContext, or the option and the buffer both kept,
-# and no lost review said.
-CQDRB="cockpit-review-${CQP#%}"
-cqK() {
-    env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
-        TMUX="$SOCKDIR/$CQ,0,0" TMUX_PANE="$CQP" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" \
-        sub-reconcile < "$CQD/stop.json" > "$CQD/dout" 2>/dev/null
-}
-# [J]: one Stop from cqdrreset, cut at J through cqstep, or uncut. Prints cqstep's words for its
-# third run, or handed, kept, or what the pane holds or the check read's words, then lost=1 when
-# the hook said the review was lost, and its words.
-cqdrreset() {
-    cqreset running =/b "" ""
-    cqt set -p -t "$CQP" @cockpit_dir "$CQD/w" \; set -p -t "$CQP" @cockpit_cwd "$CQD/w"
-}
-cqdr() {
-    local g b said
-    if [ -n "${1:-}" ]; then
-        g=$(cqstep -r cqdrreset cqat "$1" cqK) || { printf '%s' "$g"; return 0; }
-    else cqdrreset; : > "$CQD/inv"; cqK; fi
-    said=$(grep -F 'the review queued for ' "$CQD/inv" | sed 's/^[0-9]* //' | head -c 300 | tr '\n' '|')
-    if grep -qF '"additionalContext":"x"' "$CQD/dout"; then g=handed
-    elif g=$(cqread '#{@cockpit_review_queued}'); then
-        b=$(cqt show-buffer -b "$CQDRB")
-        if [ "$g|$b" = "$CQDRB|x" ]; then g=kept; else g="left [$g|$b]"; fi
-    fi
-    printf '%s lost=%s said=[%s]' "$g" "$(case $said in *'is lost'*) echo 1 ;; *) echo 0 ;; esac)" "$said"
-}
-is "#2774: an uncut Stop hands the queued review over and says nothing lost" "handed lost=0 said=[]" "$(cqdr)"
-cqdrreset; : > "$CQD/inv"; CQN=$(cqcount cqK)
-cqdrm=0 cqdr1="" cqdrn=0
-for j in $(cqcalljs 'if-shell -F -t [^ ]* #[{]==:#[{]@cockpit_review_queued[}]' "$CQN"); do
-    cqdrn=$((cqdrn + 1))
-    CQDRS="J=$j $(cqdr "$j")"
-    case $CQDRS in "J=$j handed lost=0 "* | "J=$j kept lost=0 "*) ;;
-        *) cqdrm=$((cqdrm + 1)); [ -n "$cqdr1" ] || cqdr1=$CQDRS ;; esac
-done
-is "#2774: a Stop's drain cut at any clock call of its call hands the review over or keeps it, never says it lost" \
-    "Js bad=0" "$([ "$cqdrn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdrm${cqdr1:+, first $cqdr1 of the $cqdrn Js of $CQN}"
-unset CQDRB CQDRS; unset -f cqK cqdrreset cqdr
-unset -f cqcalljs cqrvreset cqrvwalk cqsumrv
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
@@ -43473,6 +43380,122 @@ is "#2112: a Stop's hook of a pane that is gone writes nothing" "7|needs-input|"
 unset -f cqgone
 fi
 cqt kill-server
+fi
+
+echo "== review-gate (#2774): a cut option name in the ◆'s set or the drain's test still ends the Stop right =="
+# The #1450 block's walks of review-gate's ◆ and drain, on a cut server of their own, so that
+# par.sh runs them on a shard of their own beside that block, the longest of the suite. cqserver
+# and the walk helpers (cqreset, cqstep, cqjs, cqcalljs, cqread) are that block's: par.sh puts
+# every top-level function in each shard.
+if need_tmux "review-gate cut name"; then :; else
+cqserver "cockpit-cutrv-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "review-gate cut name ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the review-gate block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+mkdir -p "$CQD/rv"
+# #2774: review-gate's ◆ (plan in tui/src/hook/plugins/review_gate.rs), which the dispatcher puts
+# first in a Stop's one call, ahead of done. A cut name failed master's plain set or unset of
+# @cockpit_review and ended the call there, so done was never written and the pane read running
+# while the agent waited. Through twice_q each goes twice with -q, and one copy lands. With the
+# plugin on and no review queued, the Stop runs tmux-review --delta on the pane's folder: a folder
+# with no repo says 1 and the plugin takes the ◆ off, a repo with a change says 0 and it sets the
+# ◆. The walk cuts the Js cqjs picks in the call that writes @cockpit_review: every J of its first
+# and last 40 clock calls, which hold the ◆'s two sets at its head, and every 10th J between, as
+# a walk over each J of done's write after them took about 400 hook runs a walk. Each wants done
+# and the new ◆.
+(
+  cd "$CQD/rv" || exit
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main .; printf 'a\n' > f; git add -A; git commit -q -m init; printf 'a\nb\n' > f
+) >/dev/null 2>&1
+cqrvreset() {                 # <folder> <◆>: running, no review queued, the pane's folder, the ◆
+    local a=(set -pu -t "$CQP" @cockpit_review_queued \; delete-buffer -b "cockpit-review-${CQP#%}"
+        \; set -p -t "$CQP" @cockpit_dir "$1" \; set -p -t "$CQP" @cockpit_cwd "$1")
+    if [ -n "$2" ]; then a+=(\; set -p -t "$CQP" @cockpit_review "$2")
+    else a+=(\; set -pu -t "$CQP" @cockpit_review); fi
+    cqreset running =/b "" ""; cqt "${a[@]}"
+}
+# <folder> <◆ before> <◆ after>: the walk. CQRVM counts the Js that leave the state or the ◆
+# wrong, or whose check read never came whole, and CQRVN the Js walked. Each J goes through cqstep
+# from cqrvreset (#2755), as in the #1450 block's walks, and keeps the first bad J's words.
+cqrvwalk() {
+    local j g
+    CQRVM=0 CQRV1="" CQRVN=0
+    cqrvreset "$1" "$2"; : > "$CQD/inv"; CQN=$(cqcount cqE)
+    for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN" | grep -Fxf <(cqjs "$CQN")); do
+        CQRVN=$((CQRVN + 1))
+        g=$(cqstep -r cqrvreset cqat "$j" cqE "$1" "$2") ||
+            { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1=$g; break; }
+        g=$(cqread '#{@panestate}|#{@cockpit_review}') || { CQRVM=$((CQRVM + 1)); CQRV1="J=$j: $g"; break; }
+        [ "$g" = "done|$3" ] || { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1="J=$j left [$g]"; }
+    done
+}
+cqsumrv() {
+    printf '%s bad=%s%s' "$([ "$CQRVN" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
+        "$CQRVM" "${CQRV1:+, first $CQRV1 of the $CQRVN Js of $CQN}"
+}
+is "#2774: an uncut Stop in a folder with no repo takes the ◆ off and writes done" "done|" \
+    "$(cqrvreset "$CQD/w" pending; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
+cqrvwalk "$CQD/w" pending ""
+is "#2774: a Stop's ◆ unset cut at any clock call of its call still writes done and takes the ◆ off" \
+    "Js bad=0" "$(cqsumrv)"
+is "#2774: an uncut Stop in a repo with a change sets the ◆ and writes done" "done|pending" \
+    "$(cqrvreset "$CQD/rv" ""; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
+cqrvwalk "$CQD/rv" "" pending
+is "#2774: a Stop's ◆ set cut at any clock call of its call still writes done and sets the ◆" \
+    "Js bad=0" "$(cqsumrv)"
+# #2774: review-gate's drain (drain in tui/src/hook/plugins/review_gate.rs), the Stop's one call
+# that hands a queued review over. A cut in its first test, the compare with the pane's own buffer
+# name, read empty, tmux ran the else arm, and its bare test of the option printed the option and
+# unset it: the hook said the review was lost with its buffer still there. The else arm now acts
+# only on a compare read whole that says the option holds another value, so a cut leaves both for
+# the next Stop. cqreset queues the review, its buffer holding x, and the pane's folder is one with
+# no repo. Each J of the drain's call is cut in turn, through cqstep from cqdrreset (#2755), and
+# each wants x handed over as the Stop's additionalContext, or the option and the buffer both kept,
+# and no lost review said.
+CQDRB="cockpit-review-${CQP#%}"
+cqK() {
+    env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
+        TMUX="$SOCKDIR/$CQ,0,0" TMUX_PANE="$CQP" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" \
+        sub-reconcile < "$CQD/stop.json" > "$CQD/dout" 2>/dev/null
+}
+# [J]: one Stop from cqdrreset, cut at J through cqstep, or uncut. Prints cqstep's words for its
+# third run, or handed, kept, or what the pane holds or the check read's words, then lost=1 when
+# the hook said the review was lost, and its words.
+cqdrreset() {
+    cqreset running =/b "" ""
+    cqt set -p -t "$CQP" @cockpit_dir "$CQD/w" \; set -p -t "$CQP" @cockpit_cwd "$CQD/w"
+}
+cqdr() {
+    local g b said
+    if [ -n "${1:-}" ]; then
+        g=$(cqstep -r cqdrreset cqat "$1" cqK) || { printf '%s' "$g"; return 0; }
+    else cqdrreset; : > "$CQD/inv"; cqK; fi
+    said=$(grep -F 'the review queued for ' "$CQD/inv" | sed 's/^[0-9]* //' | head -c 300 | tr '\n' '|')
+    if grep -qF '"additionalContext":"x"' "$CQD/dout"; then g=handed
+    elif g=$(cqread '#{@cockpit_review_queued}'); then
+        b=$(cqt show-buffer -b "$CQDRB")
+        if [ "$g|$b" = "$CQDRB|x" ]; then g=kept; else g="left [$g|$b]"; fi
+    fi
+    printf '%s lost=%s said=[%s]' "$g" "$(case $said in *'is lost'*) echo 1 ;; *) echo 0 ;; esac)" "$said"
+}
+is "#2774: an uncut Stop hands the queued review over and says nothing lost" "handed lost=0 said=[]" "$(cqdr)"
+cqdrreset; : > "$CQD/inv"; CQN=$(cqcount cqK)
+cqdrm=0 cqdr1="" cqdrn=0
+for j in $(cqcalljs 'if-shell -F -t [^ ]* #[{]==:#[{]@cockpit_review_queued[}]' "$CQN"); do
+    cqdrn=$((cqdrn + 1))
+    CQDRS="J=$j $(cqdr "$j")"
+    case $CQDRS in "J=$j handed lost=0 "* | "J=$j kept lost=0 "*) ;;
+        *) cqdrm=$((cqdrm + 1)); [ -n "$cqdr1" ] || cqdr1=$CQDRS ;; esac
+done
+is "#2774: a Stop's drain cut at any clock call of its call hands the review over or keeps it, never says it lost" \
+    "Js bad=0" "$([ "$cqdrn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdrm${cqdr1:+, first $cqdr1 of the $cqdrn Js of $CQN}"
+unset CQDRB CQDRS; unset -f cqK cqdrreset cqdr
+unset -f cqcalljs cqrvreset cqrvwalk cqsumrv
+fi
+end_block "$CQD" -L "$CQ"
 fi
 
 echo "== cockpit-tui poll (#2700): a pane listing tmux's clock cuts ends the tick, not the poller =="
