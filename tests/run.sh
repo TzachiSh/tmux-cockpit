@@ -44503,6 +44503,7 @@ printf '#!/bin/sh\nexit 0\n' > "$CRD/bin/revdiff"
   printf '        while [ ! -e %s ]; do sleep 0.1; done\n' "$(tq "$CRD/go")"
   printf '        printf "review %%s\\n" "$CR_PANE" > "$COCKPIT_ACTION" ;;\n'
   printf '    nested-repos) ;;\n'
+  printf '    workdir) exec %s "$@" ;;\n' "$(tq "$COCKPIT_TUI_BIN")"
   printf '    *) exit 1 ;;\nesac\n'; } > "$CRD/tui"
 chmod +x "$CRD/tui" "$CRD/bin/revdiff"
 "$TMUX_REAL" -L "$CRS" -f /dev/null new-session -d -s s -x 200 -y 24 -c "$CRD/r" \
