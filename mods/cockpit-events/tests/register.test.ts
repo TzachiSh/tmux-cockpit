@@ -410,3 +410,57 @@ test('a main turn start ends the 1 of a prompt sent over the turn, and a subagen
     await settled(3)
     expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1', '%9 draft 0'])
   })
+
+// #2806: the wait starts once the turn end's hooks beneath it ran, as the Stop hooks may still run
+// while they do: a main turn's end whose next(e) is still open has asked for no wait.
+test("a main turn's end asks for its wait only once the hooks beneath it ran", async () => {
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register((event: string, ...rest: unknown[]) => {
+    if (['session.start', 'prompt.submit', 'turn.complete'].includes(event)) {
+      hooks[event] = rest[rest.length - 1] as Hook
+    }
+    return { catch: () => undefined }
+  })
+  const store: Record<string, unknown> = {}
+  const waits: number[] = []
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? '%9' : undefined) },
+    session: { id: async () => SID },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: '', cursor: 0 }) },
+    clock: {
+      after: (ms: number) => {
+        waits.push(ms)
+        return { cancel: () => {} }
+      },
+    },
+    ui: { log: () => {} },
+    process: {
+      hookEnv: async () => ({ CLAUDE_PID: '42' }),
+      run: async (argv: readonly string[]) => ({
+        ...OK,
+        stdout: argv[0] === 'tmux' ? '\x1f\n' : '',
+      }),
+    },
+  }
+  await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+  const sent = { text: 'go', turnId: 't-run', origin: { kind: 'composer' } }
+  await hooks['prompt.submit']!(mod, sent, async (e: { text: string }) => ({ text: e.text }))
+  let ran = () => {}
+  const beneath = new Promise<void>(r => (ran = r))
+  const done = hooks['turn.complete']!(mod, end('aborted', { turnId: 't-run' }), async () => {
+    await beneath
+    return { text: '' }
+  })
+  for (let i = 0; i < 1000; i++) await Promise.resolve()
+  expect(waits).toEqual([])
+  ran()
+  await done
+  expect(waits).toEqual([10000])
+})
