@@ -31011,9 +31011,8 @@ fi
 echo "== end_block waits for what a block's servers started before it removes the folder (#2443) =="
 # Two stand-in writers, each held open at teardown and found one way only. Each waits for its
 # server to go and for a go file the row makes, 30 s at most (then it exits with no write), then
-# 2 s more, so the wait is
-# needed even when the go file comes first, then makes its folder again and writes late in it,
-# and last a done file outside it.
+# 2 s more, so the wait is needed even when the go file comes first. Then it makes its folder
+# again, writes late in it, and last a done file outside it.
 # - home: HOME is the folder's h, and the writer a background subshell of a run-shell -b whose
 #   sh exits, as cockpit.tmux's load sweep is: no child of the server once that sh is gone,
 #   found by its environment.
@@ -31119,9 +31118,10 @@ zebf=$(mktmpd)
 zebo=$(TMUX_REAL="$ZEBD/cutall" end_block "$zebf" -L zeb-none 2>&1)
 is "a #{pid} cut on every read is end_block's bad row" "row" \
    "$(case $zebo in *"end_block: the server on -L zeb-none gives its pid"*) echo row ;; *) echo none ;; esac)"
-# A zombie: sleep 0's parent becomes sleep 5 by its exec, which never reaps it. tree_of leaves
-# the zombie out, and held_wait counts a snapshot's zombie as gone at once.
-( sleep 0 & exec sleep 5 ) &
+# A zombie: sleep 0.3's parent becomes sleep 30 by its exec, which never reaps it. tree_of leaves
+# the zombie out, and held_wait counts a snapshot's zombie as gone at once. Each row wants the
+# zombie found first.
+( sleep 0.3 & exec sleep 30 ) &
 zebp=$!; zebs=$(pid_start "$zebp")
 zebz=
 for _ in $(seq 1 "$POLLS"); do
@@ -31133,9 +31133,10 @@ for _ in $(seq 1 "$POLLS"); do
     [ -z "$zebz" ] || break
     sleep 0.1
 done
-is "tree_of leaves a zombie out of the tree" "1" "$(tree_of "$zebp" | wc -l)"
-is "held_wait counts a snapshot's zombie as gone at once" "" \
-   "$(held_wait 5 "$zebz $(pid_start "$zebz")" 2>&1)"
+is "tree_of leaves a zombie out of the tree" "zombie|1" \
+   "${zebz:+zombie}|$(tree_of "$zebp" | wc -l)"
+is "held_wait counts a snapshot's zombie as gone at once" "zombie|" \
+   "${zebz:+zombie}|$(held_wait 5 "$zebz $(pid_start "$zebz")" 2>&1)"
 pid_sig TERM "$zebp" "$zebs" >/dev/null
 wait "$zebp" 2>/dev/null
 # mktmpd's second line: under a TMPDIR that is a link, the folder's cd -P form is a line of $TMPS
