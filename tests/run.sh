@@ -41758,9 +41758,7 @@ is "and a cut in its read writes nothing, the same way" \
 # subagent and a shell in flight, writes @cockpit_subs 1 and @cockpit_bg 2 over 2 and none in a call
 # of the two counts alone, and the fleet's sums from 9 to the empty formats cqreset puts in. A Stop
 # with nothing in flight unsets @cockpit_subs ahead of done's guard, whose tail writes the fleet's
-# sums again. Each J of the call that sets or unsets @cockpit_subs is cut in turn. A put's own cut
-# name, bare on master, ends only its own if body and leaves that one sum stale (#810), so a J
-# counts as dropping the fleet's sums when all three keep the 9.
+# sums again. Each J of the call that sets or unsets @cockpit_subs is cut in turn.
 printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"a1","type":"subagent"},{"id":"b1","type":"shell"}]}' \
     > "$CQD/held.json"
 cqI() { cqhook sub-reconcile "$CQP" "$CQD/held.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
@@ -41779,11 +41777,11 @@ cq2774() {                    # <state>: cqreset, the fleet's sums at 9 and no @
 }
 CQ27F='#{@cockpit_subs}|#{@cockpit_bg}|#{@cockpit_fleet_nb}|#{@cockpit_fleet_ne}|#{@cockpit_fleet}'
 # <run> <state> <subs|bg> <fleet: 1 to check the sums>: the walk. CQ27M counts the Js that leave
-# a count wrong, or whose check read never came whole, CQ27D those that drop the fleet's sums, and
-# CQ27N the Js walked.
+# a count wrong, or whose check read never came whole, CQ27D those that leave any fleet sum at 9,
+# CQ27N the Js walked, and CQ27C is 1 when the walk checks the sums.
 cqwalk_count() {
     local run=$1 s0=$2 want=$3 fleet=$4 j g subs bg nb ne fl
-    CQ27M=0 CQ27D=0 CQ271="" CQ27N=0
+    CQ27M=0 CQ27D=0 CQ271="" CQ27N=0 CQ27C=$fleet
     cq2774 "$s0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     for j in $(cqcalljs 'set-option -p[qu]* -t [^ ]* @cockpit_subs' "$CQN"); do
         CQ27N=$((CQ27N + 1))
@@ -41791,12 +41789,12 @@ cqwalk_count() {
         g=$(cqread "$CQ27F") || { CQ27M=$((CQ27M + 1)); CQ271="J=$j: $g"; break; }
         IFS='|' read -r subs bg nb ne fl <<<"$g"
         [ "$subs|$bg" = "$want" ] || { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271="J=$j left [$g]"; }
-        [ "$fleet" != 1 ] || [ "$nb|$ne|$fl" != "9|9|9" ] || CQ27D=$((CQ27D + 1))
+        [ "$fleet" != 1 ] || case "|$nb|$ne|$fl|" in *"|9|"*) CQ27D=$((CQ27D + 1)) ;; esac
     done
 }
 cqsum27() {
-    printf '%s bad=%s dropped=%s%s' "$([ "$CQ27N" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
-        "$CQ27M" "$CQ27D" "${CQ271:+, first $CQ271 of the $CQ27N Js of $CQN}"
+    printf '%s bad=%s%s%s' "$([ "$CQ27N" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
+        "$CQ27M" "$([ "$CQ27C" != 1 ] || echo " dropped=$CQ27D")" "${CQ271:+, first $CQ271 of the $CQ27N Js of $CQN}"
 }
 is "#2774: an uncut held Stop writes both counts and the fleet's sums" "1|2|||" \
     "$(cq2774 running; cqI; cqread "$CQ27F")"
@@ -41805,7 +41803,7 @@ is "#2774: a held Stop cut at any clock call of its counts' call leaves both cou
     "Js bad=0 dropped=0" "$(cqsum27)"
 cqwalk_count cqE running "|" 0
 is "#2774: a Stop's done cut at any clock call of its write leaves @cockpit_subs unset" \
-    "Js bad=0 dropped=0" "$(cqsum27)"
+    "Js bad=0" "$(cqsum27)"
 # #2774: set_workdir in tui/src/data.rs, the write of workdir --set, which agent-state dir runs. A
 # cut name failed master's bare set of @cockpit_dir or @cockpit_folder and dropped the folder's set
 # after it, so the pane kept the old folder's name. Through twice_q each set goes twice with -q, so

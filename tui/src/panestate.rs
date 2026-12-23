@@ -1101,7 +1101,7 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a
 /// state that sets `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with
 /// no mark (off, interrupted, input-ended, idle, a held Stop) writes nothing and usually says
-/// nothing. Its plain -pu ([`off_unset`], [`count`]) carries no -q, and with a client on another
+/// nothing. Its plain -pu ([`off_unset`]) carries no -q, and with a client on another
 /// pane tmux can still say "no such pane" there. Nothing to send
 /// makes no call. When the first call fails, its words are the error, and no state sent alone is
 /// sent. Each state that sets
@@ -1549,8 +1549,10 @@ mod tests {
     }
 
     /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook
-    /// sends for its own pane stays under 12000 bytes, so the pane writes before it keep room
-    /// under the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`).
+    /// sends for its own pane stays under 12200 bytes. A Stop's is the largest, 12113 bytes with
+    /// each Stop count's retest (#2774) and each sum's -q (#810). The pane writes before it keep
+    /// 4164 bytes under the 16364 argv bytes tmux 3.8's client takes: `MAX_IMSGSIZE`, 16384, less
+    /// the 16-byte imsg header and the 4-byte msg_command, each word counted with its NUL.
     #[test]
     fn a_marked_state_call_leaves_room_under_tmux_s_limit() {
         let size = |c: &[String]| c.iter().map(|w| w.len() + 1).sum::<usize>();
@@ -1569,11 +1571,11 @@ mod tests {
                 own_call("%3", r.clone(), 7, &own, None),
             );
             assert!(size(&with) - size(&without) < 100, "{r:?}: {} over {}", size(&with), size(&without));
-            assert!(size(&with) < 12_000, "{r:?}: {} bytes", size(&with));
+            assert!(size(&with) < 12_200, "{r:?}: {} bytes", size(&with));
         }
         for r in [Req::Running, Req::Wake, Req::Done, Req::Error, Req::NeedsInput] {
             let c = request_call("%3", r.clone(), Some(7), Some(0));
-            assert!(size(&c) < 12_000, "{r:?}: {} bytes", size(&c));
+            assert!(size(&c) < 12_200, "{r:?}: {} bytes", size(&c));
         }
     }
 
@@ -2027,12 +2029,12 @@ mod tests {
             "{ set-option -pq -t %3 @cockpit_fg 7 }"
         );
         assert_eq!(
-            (rest.len(), &rest[..13]),
-            (14, &run[..13]),
+            (rest.len(), &rest[..14]),
+            (15, &run[..14]),
             "the held count's unset, then the guard"
         );
-        assert!(rest[13].contains(&format!("@panestate_ask{fg} ; ")), "{rest:?}");
-        assert_eq!(rest[13].replace(fg, ""), run[13]);
+        assert!(rest[14].contains(&format!("@panestate_ask{fg} ; ")), "{rest:?}");
+        assert_eq!(rest[14].replace(fg, ""), run[14]);
         let joined = own.join(" ");
         for w in [
             "set-option -pqu -t %3 @cockpit_cfg ;",
