@@ -1243,6 +1243,56 @@ fn a_fleet_read_that_drops_no_row_logs_no_count() {
     assert_eq!(list_counts(&log), Vec::<String>::new(), "no row dropped: no count line");
 }
 
+/// #2718: the Rig's tmux cuts each row of its first `n` listings, as tmux's format time limit does
+/// ([`fake::LISTED`]), for as long as the guard lives.
+fn cut_listings<'a>(r: &'a Rig, n: &str) -> Env<'a> {
+    let cutn = r.dir.join("cutn").display().to_string();
+    Env::set(fake::Held::Lent(r.held()), &[("STUB_CUTS", n.to_string()), ("STUB_CUTN", cutn)])
+}
+
+/// #2718: the board's read takes its rows through the one pane listing, so a listing tmux's format
+/// time limit cut once is read again, and the pane is on the board. Before, the cut row was left
+/// out: the pane's tile went, and a confirm on it closed as gone.
+#[test]
+fn a_fleet_listing_cut_once_is_read_again_and_keeps_the_pane() {
+    let r = Rig::new("fleetcut1");
+    let _cut = cut_listings(&r, "1");
+    r.ps("400 1 claude\n");
+    r.rows(&[row("%1", "claude", "running", "-", "400")]);
+    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO)
+        .ok()
+        .map(|f| ids(&f.panes).join(" "));
+    assert_eq!(got.as_deref(), Some("%1"));
+}
+
+/// #2718: a fleet listing cut at each of its three reads is no read: the board keeps its last
+/// tiles, as for a read tmux failed, and its card names why in the listing's words. Before, the
+/// read came back whole with the pane left out.
+#[test]
+fn a_fleet_listing_cut_at_each_read_is_a_failed_read_that_says_why() {
+    let r = Rig::new("fleetcut3");
+    let _cut = cut_listings(&r, "99");
+    r.ps("400 1 claude\n");
+    r.rows(&[row("%1", "claude", "running", "-", "400")]);
+    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO)
+        .err()
+        .map(|e| e.to_string());
+    assert_eq!(got.as_deref(), Some("tmux cut the pane listing three times"));
+}
+
+/// #2718: the sessions popup's read takes its rows through the one pane listing, so a listing cut
+/// once is read again and the session is in it. Before, the cut row was left out, and its session
+/// was missing from the popup.
+#[test]
+fn a_sessions_listing_cut_once_is_read_again_and_keeps_the_session() {
+    let r = Rig::new("sesscut1");
+    let _cut = cut_listings(&r, "1");
+    let rec = ["$1", "1", "100", "0", "1", "%1", "1", "running", "", "", "win", "s"].join("\u{1f}");
+    r.rows_as_is(&[rec]);
+    let names: Vec<String> = cockpit_tui::data::sessions::fetch().into_iter().flatten().map(|s| s.name).collect();
+    assert_eq!(names, ["s"]);
+}
+
 /// #2544: the work dir read drops a row whose pane id (`%1x`) breaks its rule, as it did, and
 /// now logs one line that counts it. A row one field short of FIELDS (`%3x`, #1374) is dropped
 /// uncounted, whatever its ids.
@@ -3267,7 +3317,7 @@ fn a_fetch_reads_the_accounts_once_for_all_its_panes() {
         &[("COCKPIT_LOG", log.display().to_string()), ("HOME", "rel".into())],
     );
     r.rows(&[hooked("%1", "done", "s1"), hooked("%2", "done", "s2")]);
-    assert_eq!(list_panes().map(|ps| ps.len()), Some(2));
+    assert_eq!(list_panes().map(|ps| ps.len()), Ok(2));
     let said = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(said.matches(" no account: HOME is not an absolute path\n").count(), 1, "{said:?}");
 }

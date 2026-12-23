@@ -911,7 +911,7 @@ fn stale_counts_from_the_last_good_read_and_a_hang_counts_too() {
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
     let failed = || {
-        Some(ReadFail {
+        Some(ReadFail::Call {
             word: "list-panes".into(),
             err: TmuxError::NoAnswer,
         })
@@ -961,7 +961,7 @@ fn card_text(screen: &str) -> String {
 fn the_lost_card_names_the_tmux_call_that_failed() {
     let th = Theme::fixed();
     let (ps, pvs) = (fixture(), previews());
-    let fail = |err| ReadFail {
+    let fail = |err| ReadFail::Call {
         word: "list-panes".into(),
         err,
     };
@@ -988,6 +988,22 @@ fn the_lost_card_names_the_tmux_call_that_failed() {
         }
         assert!(!out.contains("tmux is not answering"), "{out}");
     }
+}
+
+/// #2718: after listings tmux cut at each read, the lost card names the cut, and says nothing of
+/// a server that may have exited: tmux answered every call.
+#[test]
+fn the_lost_card_names_a_cut_listing_and_no_gone_server() {
+    let th = Theme::fixed();
+    let (ps, pvs) = (fixture(), previews());
+    let rf = ReadFail::Listing("tmux cut the pane listing three times".into());
+    let mut v = view(&ps, &pvs, &th, 1, 0);
+    (v.stale, v.lost, v.cause) = (Some(34), true, Some(&rf));
+    let out = draw(100, 30, |f| board::render(f, f.area(), &v));
+    for s in ["tmux cut the pane listing three times", "last good read 34s ago.", "^L retry"] {
+        assert!(out.contains(s), "{s}:\n{out}");
+    }
+    assert!(!out.contains("may have exited"), "{out}");
 }
 
 /// With no read ever, the card claims no age and no tiles, and nothing peeks
@@ -2390,23 +2406,31 @@ fn the_footer_and_the_help_list_the_extras() {
 
 /// #1725: the switch is offered, and on the footer, only on a claude whose turn is over, done or
 /// error, the rule `accounts switch` moves a pane by. It exits at once with `switch %N`, with no
-/// confirm and nothing for the wrapper to check: the switch reads the pane again at the key.
-/// Anywhere else it is not listed, and the key leaves its note.
+/// confirm, and with the account the tile showed for the wrapper to pass as `--seen` (#2695). A
+/// pane the board names no account for is refused with a note. Anywhere else it is not listed, and
+/// the key leaves its note.
 #[test]
 fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let e = EXTRAS.iter().find(|e| e.verb == "switch").unwrap();
     let g = Glyphs::unicode();
     let listed = |p: &Pane| board::hints_on(&g, false, Focus::Agent(false), p).contains(&(e.key.to_string(), e.label.to_string()));
     for state in ["done", "error"] {
-        let p = pane("%5", "api:0", "server", state);
+        let mut p = pane("%5", "api:0", "server", state);
+        p.account = Some("2".into());
         assert!((e.offered)(&p) && listed(&p), "{state}");
         assert!(board::Confirm::open(e, &p).is_none(), "{state}: no confirm");
+        assert_eq!(board::refused(e, &p), None, "{state}");
         let want = board::Exit {
             line: "switch %5".into(),
-            expect: None,
+            expect: Some("2".into()),
         };
         assert_eq!(board::at_once(e, &p), want, "{state}");
     }
+    let none = pane("%5", "api:0", "server", "done");
+    assert_eq!(
+        board::refused(e, &none).as_deref(),
+        Some("✕ nothing done: api:0 has no account to check, switch not sent")
+    );
     for state in ["running", "needs-input", ""] {
         let p = pane("%5", "api:0", "server", state);
         assert!(!(e.offered)(&p) && !listed(&p), "{state:?}");
@@ -2530,6 +2554,7 @@ fn y_writes_the_verb_and_the_expected_name() {
         verb: "zap",
         confirm: None,
         expect: None,
+        checks: "",
         offered: |_| true,
         not_here: "",
     };
