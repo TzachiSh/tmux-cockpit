@@ -27594,7 +27594,8 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     until_out shut akshut
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
-    # #2017: tui_log makes the log's folder. A state folder with no tmux-cockpit/ before the key
+    # #2017: cockpit-tui's log writer makes the log's folder (data::log, #2699), as tui_log only
+    # spells the path. A state folder with no tmux-cockpit/ before the key
     # has the picker's line in tmux-cockpit/tui.log after it.
     mkdir -p "$akd/bare"
     akbare=present; [ -e "$akd/bare/tmux-cockpit" ] || akbare=absent

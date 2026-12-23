@@ -78,11 +78,14 @@ lead's pane keeps its last state, `done` or idle, until its first tool call.
 No other turn that starts with no hook is known.
 
 **A pane's state looks stale.**
-A hook that fails, and each hook read that tmux cut, leaves one line in
-cockpit-tui's log: `tui.log` in the state folder's `tmux-cockpit/`
+A hook that fails, and each labelled read below that tmux cut, leaves one line
+in cockpit-tui's log: `tui.log` in the state folder's `tmux-cockpit/`
 (`$XDG_STATE_HOME`, else `~/.local/state`), or `COCKPIT_LOG` when it is set,
-by `tui_log` in `scripts/lib/xdg.sh` (#2699). Each line starts with the time in
-microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The lines:
+by `tui_log` in `scripts/lib/xdg.sh` (#2699). Under Claude Code's env scrub a
+hook names it only once `scrub_state` took the tmux server's folder
+(`hook_log` in `scripts/lib/hook.sh`): agent-context's hooks take none and log
+nothing. Each line starts with the time in microseconds since 1970, which
+`date -d @$((<stamp> / 1000000))` reads. The lines:
 - `tmux cut hook read %5, try 1 of 3`, and `try 2 of 3`: tmux's 100 ms format
   limit cut the hook's read, and the hook read it again
   ([A busy tmux server](#a-busy-tmux-server)).
@@ -95,21 +98,31 @@ microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The line
   (the board's, `--rows`' and `--json`'s), `sessions listing` (the sessions
   picker's), `restore read %5` (a restore's read of one pane), `server read` (a
   save's read of the server's start and kept count) and `last read` (`layout
-  last`'s read of the last save's record).
-- `hook session %5: failed, <kind>`: the verb failed. The kind is `cut`,
-  `no answer` (tmux did not answer within 2 s) or `refused` (tmux's answer held
-  a record no cut prints). Any other fault gives `hook session %5: failed`
-  alone. `-` stands for no pane.
-  The reason itself is shown on the tmux client and never written in the log,
-  as it can name a folder.
+  last`'s read of the last save's record). Other reads leave no line when cut:
+  the heal's list of gone panes and the folder read at a session's end among
+  them.
+- `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`, then `tmux cut the
+  state write %5 three times`: the state write's mark came back cut, and the
+  hook sent the write again (#2719).
+- `tmux did not answer <command> in 2 s, killed`: a tmux call ran past its
+  wait and was killed. Its command word and no more.
+- `hook session %5: failed, <kind>`: the verb failed. The kind is `cut` or
+  `refused` (tmux's answer held a record no cut prints) for the hook's read,
+  and `no answer` when that read got no answer within 2 s. Any other fault
+  gives `hook session %5: failed` alone, a state write that got no answer or
+  was cut on its last call among them. `-` stands for no pane. The reason
+  itself is shown on the tmux client and never written in the log, as it can
+  name a folder.
 
 Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is
 missing, older than the plugin or on another hook ABI is said on the tmux
 client alone. A hook that Claude Code's timeout killed writes none either
-(#2711), and neither does one that found no tmux server, as it had no work. A
-state write that a cut leaves unknown after three calls, each checked by its
-mark ([A busy tmux server](#a-busy-tmux-server), below), fails the verb, which
+(#2711), and neither does a session or sub verb that found no tmux server, as
+it had no work. acct-note's read of the account options keeps no kind, so it
+still writes `failed` there. A state write that a cut leaves unknown after
+three calls, each checked by its mark
+([A busy tmux server](#a-busy-tmux-server), below), fails the verb, which
 writes its `failed` line (#2719).
 
 A hook on a clean read touches no file for the log. A hook that fails, or
