@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Right-hand status: the pane's path and branch, or its ssh host instead.
 #   tmux-where path   <pane_pid> <pane_id>            -- cockpit.tmux's #() job, ssh panes only
-#   tmux-where branch <pane_pid> <path> -              -- cockpit.tmux's #() job, non-ssh panes
 #   tmux-where path   <pane_pid> <path> <command>      -- direct call: tests, manual use
-#   tmux-where branch <pane_pid> <path> <command>
 #   tmux-where branch --set <pane_id>                  -- the hooks' push into @cockpit_branch: the
-#                                                         branch of the pane's work folder (#2247)
+#                                                         branch of the pane's work folder (#2247),
+#                                                         the branch's one way in (#2467)
 set -u
 
 mode="${1:-path}"
@@ -47,8 +46,8 @@ lib_dir() {
     lib=${lib%/*}
 }
 
-# " main", or " main ⑂feat-x" in a linked worktree. Reads .git without forking,
-# since this runs per pane on every redraw; it ignores safe.directory on purpose.
+# " main", or " main ⑂feat-x" in a linked worktree. Reads .git without forking, since the
+# hooks run it on every focus change and prompt; it ignores safe.directory on purpose.
 git_label() {
     local d=$path gd head br wt lib
 
@@ -154,11 +153,17 @@ if [ "$mode" = branch ] && [ "$pid" = --set ]; then
     else tmux set-option -pu -t "$arg3" @cockpit_branch 2>/dev/null; fi
     exit 0
 fi
+# The bar reads the branch from @cockpit_branch alone, so --set is its one way in, and the
+# bar's format blanks an ssh pane's branch (#2467).
+if [ "$mode" = branch ]; then
+    printf '%s%s\n' "usage: tmux-where path <pane_pid> <pane_id> | path <pane_pid> <path> <command>" \
+        " | branch --set <pane_id>" >&2
+    exit 2
+fi
 
 if [ -n "$cmd" ] && [ "$cmd" != ssh ]; then
     case "$mode" in
         path)   tildify "$path"; printf ' %s' "$shown" ;;
-        branch) git_label ;;
     esac
     exit 0
 fi
@@ -237,17 +242,15 @@ ssh_target() {
 if ssh_cmd; then
     case "$mode" in
         path)   printf ' 󰢹 '; ssh_target ;;
-        branch) printf '' ;;                # local branch is meaningless here
     esac
     exit 0
 fi
 
 # No /proc or the pid exited, but tmux says ssh: never fall back to
-# this machine's path and branch.
+# this machine's path.
 if [ "$cmd" = ssh ]; then
     case "$mode" in
         path)   printf ' 󰢹 ssh' ;;
-        branch) printf '' ;;
     esac
     exit 0
 fi
@@ -256,6 +259,5 @@ case "$mode" in
     path)
         tildify "$path"; printf ' %s' "$shown"
         ;;
-    branch) git_label ;;
 esac
 exit 0
