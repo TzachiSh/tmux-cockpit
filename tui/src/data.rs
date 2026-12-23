@@ -2125,10 +2125,10 @@ impl Field {
 
 const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and the first
-/// field of [`pane_listing`]'s rows, where a filter its time limit cut would drop the row whole
-/// (#2700, #2718). On tmux
-/// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
+/// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
+/// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
+/// cut would drop the row whole (#2700, #2718), and the popup test of `panestate`'s agent sum. On
+/// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
 /// tmux 3.8 prints 0 or 1, never empty. The scripts take the panes through `cockpit-tui panes`
@@ -2203,10 +2203,10 @@ pub struct Fleet {
 
 /// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
 /// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
-/// [`ReadFail::Call`] that names it, its word off the call's own argv (#2378), and a listing tmux
-/// cut at each read gives [`ReadFail::Listing`], as a row cut short would leave its pane out.
-/// `wait` is how long it waits for the git scans it starts ([`fill_git_at`]): the board passes
-/// none, as its next read takes what lands.
+/// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
+/// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
+/// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
+/// takes what lands.
 pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
     let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {

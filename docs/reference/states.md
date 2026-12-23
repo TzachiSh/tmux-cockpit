@@ -366,9 +366,10 @@ failed capture for that read, and the worker is free for the next one. After
 It names the tmux call the newest read failed on: `tmux did not answer
 list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
 <tmux's words>` when tmux refused it or could not be reached, and `tmux cut the pane listing
-three times` when tmux's format time limit cut each of the read's three listings (#2718). A failed
-read leaves the board as it was: the last tiles, the folds, a confirm with its rows held, and an
-open question popup. While a read hangs
+three times` when tmux's format time limit cut each of the read's three listings (#2718). After a
+cut listing the age line ends at the age, `last good read 34s ago.`, as tmux answered every
+read. A failed read leaves the board as it was: the last tiles, the folds, a confirm with its
+rows held, and an open question popup. While a read hangs
 and none has failed since the last good one, it says `tmux is not answering`:
 
 ```
