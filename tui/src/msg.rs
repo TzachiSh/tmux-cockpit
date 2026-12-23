@@ -22,8 +22,9 @@ const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id
 const DIRECT: &str = "send runs only through scripts/cockpit-msg, which names itself in the fetch line: run cockpit-msg send";
 /// The summary line's bytes, its newline not counted.
 const SUMMARY_MAX: usize = 200;
-/// What a send reads of the summary file: a line at the most, its newline, and one byte more
-/// to tell a longer file. SUMMARY_MAX + 2, written out so it stays a constant.
+/// What a send reads of the summary file, and list of a stored summary: a line at the most, its
+/// newline, and one byte more to tell a longer file. SUMMARY_MAX + 2, written out so it stays a
+/// constant.
 const SUMMARY_READ: u64 = 202;
 /// The calling pane's id and session in one display-message: a pane that is not there
 /// answers with no id, or with another one.
@@ -45,8 +46,8 @@ trait World {
     fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
-    /// Whether `path` is a file, or why it cannot be looked at: the launcher a send's fetch line
-    /// names (#1751).
+    /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
+    /// send and of a list name (#1751, #2670).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
 }
 
@@ -284,15 +285,16 @@ fn is_id(s: &str) -> bool {
     (16..=64).contains(&s.len()) && crate::panel::changes::is_hex(s)
 }
 
-/// The panes of [`World::panes`], the list who prints and send checks, or the refusal with why
-/// there is none: tmux's words for a failed call, or that it cut the listing at each read (#2718).
+/// The panes of [`World::panes`], the list who prints and send and list check, or the refusal
+/// with why there is none: tmux's words for a failed call, or that it cut the listing at each
+/// read (#2718).
 fn listed_panes(w: &dyn World) -> Result<Vec<PaneDir>, String> {
     w.panes().map_err(|why| format!("cannot list the panes of this tmux server: {why}"))
 }
 
 /// The sessions that can receive (#1668): each pane of `panes` that publishes a session, with
-/// that session's id, in the list's order. who prints each, and send takes a `<to>` only when it
-/// is one of them.
+/// that session's id, in the list's order. who prints each, send takes a `<to>` only when it is
+/// one of them, and list a `--session` likewise.
 fn receivers(panes: &[PaneDir]) -> impl Iterator<Item = (String, &PaneDir)> {
     panes.iter().filter_map(|p| sid_hex(&p.session).map(|s| (s, p)))
 }

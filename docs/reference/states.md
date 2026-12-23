@@ -1425,6 +1425,8 @@ it until a read prints its body: a session can find one both in a notice and in 
 `msg_id` tells them apart. With no inbox the list is empty, and no folder is made. `msg/`, the
 inbox, `refs/` and `read/` are held to the folder rule as for a read. The list is written once
 every line is known, and a write that fails exits 1 with `cannot print the list`, as for who.
+A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` with its usage and
+exit 2, until a release that carries list moves `TUI_MIN` (#2670).
 
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
 session, `<id>`, its branch and its work folder split by tabs, in the order tmux lists the panes.
@@ -1456,7 +1458,7 @@ Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <r
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control, bidi, line separator and paragraph
 separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
-there. With no list of the panes, who and send say why:
+there. With no list of the panes, who, send and list say why:
 `cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
 `tmux cut the pane listing three times` (#2718). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
 names the `msg_id` of the message it stored. A read writes its marker only after the body is

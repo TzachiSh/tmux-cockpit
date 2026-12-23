@@ -17,7 +17,9 @@
 # send and list hand the board this script's resolved path as --launcher, and the board names it in
 # each fetch line, so the receiver's read comes through here too (#2670). An argument, not a
 # variable: a variable would reach every child of the board, and one left in a caller's environment
-# would pass a send run as the board itself. Every board that meets TUI_MIN takes --launcher (#1898).
+# would pass a send run as the board itself. Every board that meets TUI_MIN takes send's --launcher
+# (#1898). list is newer: a board that meets TUI_MIN but has no msg list answers it with its usage
+# and exit 2, until a release with list moves TUI_MIN (#2670).
 # The output and the exit are the board's.
 set -u
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -40,4 +42,5 @@ esac
 self=$(cd -P -- "${d%/*}" && pwd) || exit 1
 verb=$1
 shift
+# a board older than msg list answers a list with its usage and exit 2 (#2670)
 exec "$COCKPIT_TUI_BIN" msg "$verb" --launcher "$self/${d##*/}" "$@"
