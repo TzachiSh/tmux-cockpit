@@ -253,9 +253,10 @@ account-auto|account-auto-all)
 # the mod hands it from $.process.hookEnv() (#2646), as cockpit-tui's accounts claude prints it.
 # accounts switch takes the mod's way only while the pane runs that claude. With no CLAUDE_PID, or
 # one that names no process, it writes no loaded mark: it says why and exits 1, and the switch
-# restarts the pane, whose mark names no claude. An answer of accounts claude that tui_stale reads as a board older
-# than the plugin, and any other exit of it, write no mark, say so and exit 2. held
-# also unsets the pane's bill, its file and what the mod said, as no request goes out on that bill.
+# restarts the pane, whose mark names no claude. An answer of accounts claude that tui_stale reads
+# as a board older than the plugin, and any other exit of it, write no mark, say so and exit 2.
+# held also unsets the pane's bill, its file and what the mod said, as no request goes out on that
+# bill.
 # It writes first, each of the four sets twice with -q, then checks the write through tui_panes
 # (#2774): 0 when the pane holds held and none of the bill, 1 when tmux lists no such pane or the
 # pane's options did not take the write, naming those options and no value, and 4 when the check

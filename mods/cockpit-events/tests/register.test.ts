@@ -295,6 +295,8 @@ test('register() starts the draft mark at the session start and hooks the edits'
   const drafts = () => runs.filter(a => a[1] === 'account-mod' && a[3] === 'draft').map(a => a.slice(2).join(' '))
   expect(hooks['session.start']).toBeDefined()
   await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+  // the start waits for none of the draft write, which settles through promises alone
+  for (let i = 0; i < 1000 && drafts().length < 1; i++) await Promise.resolve()
   expect(drafts()).toEqual(['%9 draft 1'])
   expect(hooks['prompt.edit']).toBeDefined()
   await hooks['prompt.edit']!(mod, { text: 'half' }, async () => ({ text: '', cursor: 0 }))

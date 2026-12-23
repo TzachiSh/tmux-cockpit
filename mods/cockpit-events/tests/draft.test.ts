@@ -23,11 +23,18 @@ type Init = { env?: Record<string, string>; timeoutMs?: number }
 function world(answer: (n: number) => unknown = () => OK, pane: string | undefined = '%3', box = '') {
   const runs: { argv: readonly string[]; init: Init }[] = []
   const env = { CLAUDE_PID: '42' }
-  const state = { box }
+  // `read`, when set, holds each box read until it settles
+  const state: { box: string; read?: Promise<void> } = { box }
   const $ = {
     plugin: { root: '/mod' },
     env: { get: async (name: string) => (name === 'TMUX_PANE' ? pane : undefined) },
-    prompt: { read: async () => ({ text: state.box, cursor: state.box.length }) },
+    prompt: {
+      read: async () => {
+        const text = state.box
+        await state.read
+        return { text, cursor: text.length }
+      },
+    },
     process: {
       hookEnv: async () => env,
       run: async (argv: readonly string[], init: Init) => {
@@ -132,6 +139,36 @@ test("text typed while the submit's hooks run keeps the 1 the submit would have 
   expect(w.marks()).toEqual(['0', '1'])
 })
 
+// The ruling on the read and the mark: an edit that comes while a box read runs marks a newer box,
+// and the read, which saw the box before it, writes nothing over it.
+test("an edit while the submit's box read runs is not written over by that read", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test("an edit while the session start's box read runs is not written over by that read", async () => {
+  const w = world()
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  const started = draftStart(w.$)
+  await settle()
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
+  done()
+  await started
+  await settle()
+  expect(w.marks()).toEqual(['1'])
+})
+
 test('a nested claude, whose write agent-state answers 3, writes no more marks', async () => {
   const w = world(n => (n === 2 ? { ...OK, exitCode: 3 } : OK))
   await draftStart(w.$)
@@ -155,6 +192,7 @@ test('a write the verb refuses is tried once more at once, and not again', async
   const w = world(n => (n === 2 ? { ...OK, exitCode: 1 } : OK))
   await draftStart(w.$)
   await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1'])
   await mark(w.$, true)
   expect(w.marks()).toEqual(['0', '1', '1'])
 })
@@ -167,7 +205,9 @@ test('a write that fails twice, refused or rejected, is written again at the nex
   })
   await draftStart(w.$)
   await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1'])
   await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1', '1'])
   await mark(w.$, true)
   expect(w.marks()).toEqual(['0', '1', '1', '1'])
 })
