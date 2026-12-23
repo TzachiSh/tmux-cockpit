@@ -73,7 +73,7 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
     let sh = format!(
         "{2}case \"$1\" in\nlist-panes) listed \"$@\" < '{0}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{0}/display' ;; *) cat '{0}/rows' ;; esac ;;\n\
-         show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) [ ! -e '{0}/unread' ] || exit 1; echo '|claude|' ;; esac ;;\nesac\n",
+         show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) [ ! -e '{0}/unread' ] || exit 1; [ ! -e '{0}/unread1' ] || {{ rm '{0}/unread1'; exit 1; }}; echo '|claude|' ;; esac ;;\nesac\n",
         d.display(),
         tr.display(),
         fake::LISTED
@@ -391,6 +391,21 @@ fn with_the_agent_list_unread_an_unmarked_panes_folder_is_not_known() {
     set(&g, &t, &env);
     let x = gather("%1").unwrap();
     assert_eq!((x.agent, x.work), (true, opt), "a marked pane keeps its folder");
+}
+
+/// #2467: gather reads the row and checks the agent list in one pass, so when only the first read
+/// of the list goes unanswered, the check takes that no answer and the unmarked pane's folder is
+/// not known. A check of its own would ask again and get the list.
+#[test]
+fn one_unanswered_read_of_the_agent_list_holds_for_gathers_folder() {
+    let g = fake::env_lock();
+    let t = Tmp::new("unread-once");
+    let env = rig(&t, &t.sub("cwd"), "", "");
+    shell(&t);
+    std::fs::write(t.0.join("unread1"), "").unwrap();
+    set(&g, &t, &env);
+    let why = format!("{}, so the folder of %1 is not known", cockpit_tui::data::AGENTS_UNREAD);
+    assert_eq!(gather("%1").map(|x| x.work), Err(why));
 }
 
 /// #460: gather reads `@cockpit_job_name` and `@cockpit_job`, the name cleaned
