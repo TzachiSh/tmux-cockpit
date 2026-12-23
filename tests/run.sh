@@ -1685,7 +1685,7 @@ loaded_on "$SOCK4" "reloading rewrites the overflow markers once" &&
           | grep -o '#{?#{E:@cockpit_is_touch},,< }' | wc -l)"
 loaded_on "$SOCK4" "reloading does not stack the branch hook" &&
     is "reloading does not stack the branch hook" "1" \
-       "$(tmux -L "$SOCK4" show-hooks -gw window-pane-changed | grep -c 'branch --set')"
+       "$(tmux -L "$SOCK4" show-hooks -gw window-pane-changed | grep -c 'bar-branch')"
 # An agent with no session name shows its folder's name (#2116). pane_title defaults to the
 # host name, and aider, codex, gemini and crush generally leave it so: it never shows.
 s4d=$(mktmpd); mkdir "$s4d/zzbuildfolder"
@@ -6122,11 +6122,6 @@ is "local path is ~-shortened" " ~"      "$("$DIR/scripts/tmux-where" path 1 "$H
 # or there may be no /proc at all. Fail closed instead.
 is "an ssh pane whose walk fails says ssh, not a local path" " 󰢹 ssh" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x ssh 2>&1 | plain)"
-# #2467: the branch has one way in, --set: the bar's format blanks it for an ssh pane, and the
-# direct "branch <pid> <path>" form is gone. It says the usage on stderr and exits 2.
-is "#2467: tmux-where branch with no --set says the usage and exits 2" \
-   "usage: tmux-where path <pane_pid> <pane_id> | path <pane_pid> <path> <command> | branch --set <pane_id>|2" \
-   "$(tw_e=$("$DIR/scripts/tmux-where" branch 999999 "$DIR" claude 2>&1 >/dev/null); echo "$tw_e|$?")"
 # The ordinary case is untouched: a non-ssh command never reaches the walk.
 is "a normal pane still shows its path" " /tmp/x" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x bash 2>&1 | plain)"
@@ -6181,18 +6176,21 @@ unset -f hb_path
 rm -rf "$HBD"
 fi
 
-echo "== tmux-where branch --set: the pushed branch, compare-then-set =="
-# The bar reads @cockpit_branch, a pane option the hooks push, so a redraw runs no
-# shell. Every set-option redraws, so an unchanged branch must write nothing.
-if need_tmux "tmux-where --set"; then :; else
+echo "== cockpit-tui bar-branch: the pushed branch, compare-then-set =="
+# The bar reads @cockpit_branch, a pane option the hooks push through cockpit-tui bar-branch
+# (#2467), so a redraw runs no shell. Every set-option redraws, so an unchanged branch must write
+# nothing. The board's folder read takes the agent list, which cockpit.tmux sets, so this server
+# gets one.
+if need_tmux "cockpit-tui bar-branch"; then :; else
 WS="cockpit-wset-$$"; SOCKS="$SOCKS $WS"; WSD=$(mktmpd)
 mkdir -p "$WSD/repo/.git" "$WSD/plain"
 printf 'ref: refs/heads/feat/x\n' > "$WSD/repo/.git/HEAD"
 "$TMUX_REAL" -L "$WS" -f /dev/null new-session -d -s s -c "$WSD/repo" >/dev/null 2>&1
 "$TMUX_REAL" -L "$WS" split-window -t s: -c "$WSD/plain" >/dev/null 2>&1
+"$TMUX_REAL" -L "$WS" set-option -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 WSR=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.0 '#{pane_id}')
 WSP=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.1 '#{pane_id}')
-wset() { TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set "$1" >/dev/null 2>&1; }
+wset() { TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch "$1" >/dev/null 2>&1; }
 wsb() { "$TMUX_REAL" -L "$WS" show-option -pqv -t "$1" @cockpit_branch; }
 wset "$WSR"; wset "$WSP"
 is "a repo pane gets its branch" "feat/x" "$(wsb "$WSR")"
@@ -6207,9 +6205,11 @@ printf 'ref: refs/heads/main\n' > "$WSD/repo/.git/HEAD"
 wset "$WSR"
 is "a switched branch lands" "main" "$(wsb "$WSR")"
 # #452: a worktree made by hand leaves the process in the main checkout, so the
-# branch comes from @cockpit_dir when it names a directory; a space in it is quoted.
+# branch comes from @cockpit_dir when it names a directory; a space in it is quoted. Its git dir
+# has the commondir git writes for every linked worktree, by which the board knows one (#2467).
 mkdir -p "$WSD/repo/.git/worktrees/wt1" "$WSD/wt dir"
 printf 'ref: refs/heads/fix/wt\n' > "$WSD/repo/.git/worktrees/wt1/HEAD"
+printf '../..\n' > "$WSD/repo/.git/worktrees/wt1/commondir"
 printf 'gitdir: %s\n' "$WSD/repo/.git/worktrees/wt1" > "$WSD/wt dir/.git"
 "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_dir "$WSD/wt dir" >/dev/null 2>&1
 wset "$WSR"
@@ -6217,16 +6217,16 @@ is "@cockpit_dir's worktree branch, not the cwd's" "fix/wt ⑂wt1" "$(wsb "$WSR"
 "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_dir "$WSD/gone" >/dev/null 2>&1
 wset "$WSR"
 is "a dangling @cockpit_dir falls back to the cwd" "main" "$(wsb "$WSR")"
-# A relative @cockpit_dir passes -d against the hook's own cwd, and git_label's walk
-# up never ends on a path with no slash: every hook fire left a spinning bash.
-# `timeout` is only the hang guard; the row asserts the exit and the fallback.
+# A relative @cockpit_dir is no folder (data::workdir::holds wants an absolute one), so the cwd
+# stands, and a walk up from a relative path, which once never ended, is never made. timeout is
+# only the hang guard; the row asserts the exit and the fallback.
 if command -v timeout >/dev/null 2>&1; then
     mkdir -p "$WSD/sub"
     for rel in . sub; do
         "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_dir "$rel" >/dev/null 2>&1
         rc=0
         (cd "$WSD" &&
-            TMUX="$SOCKDIR/$WS,0,0" timeout 5 "$DIR/scripts/tmux-where" branch --set "$WSR" \
+            TMUX="$SOCKDIR/$WS,0,0" timeout 5 "$COCKPIT_TUI_BIN" bar-branch "$WSR" \
             >/dev/null 2>&1) || rc=$?
         is "a relative @cockpit_dir ($rel) returns and falls back to the cwd" "0 main" \
             "$rc $(wsb "$WSR")"
@@ -6235,8 +6235,8 @@ else
     skip_ "a relative @cockpit_dir returns (no timeout)"
 fi
 # #1908: a branch that ends in ;. tmux reads an argument that ends in ; as the end of its
-# command, so @cockpit_branch lost the ;, never read back the same, and each --set wrote it
-# again. A tmux on PATH logs the second --set's writes.
+# command, so @cockpit_branch lost the ;, never read back the same, and each push wrote it
+# again. A tmux on PATH logs the second push's writes.
 "$TMUX_REAL" -L "$WS" set-option -pu -t "$WSR" @cockpit_dir >/dev/null 2>&1
 printf 'ref: refs/heads/fix;\n' > "$WSD/repo/.git/HEAD"
 wset "$WSR"
@@ -6248,83 +6248,83 @@ exec "$SHIM/tmux" "\$@"
 WSEOF
 chmod +x "$WSD/bin/tmux"
 PATH="$WSD/bin:$PATH" wset "$WSR"
-is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
+is "#1908: a branch that ends in ; is stored whole, and a second bar-branch writes nothing" \
    "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
-# #2530: the pane goes through lib/pane.sh's is_pane. A value it refuses, %1x too, is said on
-# stderr, exit 0, and no pane's branch moves. With no lib/pane.sh to load, lib/fmt.sh's load_fault
-# says so on the client, as a tmux on PATH logs, and stderr stays empty. The repo pane's HEAD
-# moves first, so a --set that went on would write it.
+# #2467: a value board::is_pane_id refuses, %1x too: exit 2 and the usage on stderr, and no pane's
+# branch moves. The repo pane's HEAD moves first, so a push that went on would write it.
 printf 'ref: refs/heads/np\n' > "$WSD/repo/.git/HEAD"
 wsn_e="$WSD/wsn.err"
-TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set %1x >/dev/null 2> "$wsn_e"
+TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch %1x >/dev/null 2> "$wsn_e"
 wsnrc=$?
-is "#2530: tmux-where branch --set %1x says so on stderr, exits 0 and sets no branch" \
-    "0|tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged|fix;" \
-    "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
-wsn_d="$WSD/nopane"; mkdir "$wsn_d"; cp -R "$DIR/scripts" "$wsn_d/"; rm "$wsn_d/scripts/lib/pane.sh"
-wsn_l="$WSD/wsn.shown"; : > "$wsn_l"; mkdir "$WSD/dm"
-cat > "$WSD/dm/tmux" <<WSDEOF
+is "#2467: bar-branch %1x exits 2 with its usage and sets no branch" \
+    "2|cockpit-tui: bar-branch needs one pane id like %3|fix;" "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
+# A pane gone before the push: exit 0, nothing said, and no set-option, as the hook log shows.
+wsg=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo" 'exec sleep 300')
+"$TMUX_REAL" -L "$WS" kill-pane -t "$wsg" >/dev/null 2>&1
+: > "$WSLOG"
+TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch "$wsg" >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2467: bar-branch on a pane that is gone exits 0, says nothing and writes nothing" \
+    "0||0" "$wsnrc|$(cat "$wsn_e")|$(grep -c . "$WSLOG")"
+# A read tmux fails, and a write it refuses, through a tmux the board runs (COCKPIT_TMUX): each
+# writes nothing, logs one line under COCKPIT_LOG and exits 0, as the hooks drop stderr.
+cat > "$WSD/ftmux" <<WSFEOF
 #!/bin/sh
-[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$wsn_l")
+case "\$WSF:\$2" in
+    read:display-message) exit 1 ;;
+    write:set-option) echo "refused here" >&2; exit 1 ;;
+esac
 exec $(tq "$SHIM/tmux") "\$@"
-WSDEOF
-chmod +x "$WSD/dm/tmux"
-PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_d/scripts/tmux-where" branch --set "$WSR" \
-    >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2530: tmux-where branch --set without lib/pane.sh says so on the client and sets no branch" \
-    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so @cockpit_branch is unchanged|fix;" \
-    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# Without lib/fmt.sh as well there is no load_fault to say it with: nothing on stderr or the
-# client, exit 0, and the branch stays.
-wsn_n="$WSD/nolibs"; mkdir "$wsn_n"; cp -R "$DIR/scripts" "$wsn_n/"
-rm "$wsn_n/scripts/lib/pane.sh" "$wsn_n/scripts/lib/fmt.sh"
-: > "$wsn_l"
-PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch --set "$WSR" \
-    >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
-    "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# #2247: the folder is lib/workdir.sh's pane_workdir. A board tui_state refuses gives no pane a
-# folder (its status 3), so the branch is cleared and nothing is said: the load hint names the
-# refusal. The branch is set first, apart from the repo's.
-"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
-: > "$wsn_l"
-PATH="$WSD/dm:$PATH" COCKPIT_TUI_BIN="$WSD/none" TMUX="$SOCKDIR/$WS,0,0" \
-    "$DIR/scripts/tmux-where" branch --set "$WSR" >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2247: with a refused board branch --set clears the branch, says nothing and exits 0" \
-    "0|||" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# Without lib/workdir.sh it says so on the client, as without lib/pane.sh, and the branch stays.
-wsn_w="$WSD/noworkdir"; mkdir "$wsn_w"; cp -R "$DIR/scripts" "$wsn_w/"
-rm "$wsn_w/scripts/lib/workdir.sh"
-"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
-: > "$wsn_l"
-PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_w/scripts/tmux-where" branch --set "$WSR" \
-    >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2247: tmux-where branch --set without lib/workdir.sh says so on the client and sets no branch" \
-    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/workdir.sh, so @cockpit_branch is unchanged|stale" \
-    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# #2640: a cockpit-tui workdir past its bound (124) or failing (2) gives no folder: the branch is
-# cleared as for a refused board, and nothing is said. The branch is set first before each.
-for wsn_b in 124 2; do
-    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\nexit %s\n' \
-        "$wsn_b" > "$WSD/x$wsn_b"
-    chmod +x "$WSD/x$wsn_b"
-done
+WSFEOF
+chmod +x "$WSD/ftmux"
 wsn_o=
-for wsn_b in 124 2; do
-    "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
-    : > "$wsn_l"
-    PATH="$WSD/dm:$PATH" COCKPIT_TUI_BIN="$WSD/x$wsn_b" TMUX="$SOCKDIR/$WS,0,0" \
-        "$DIR/scripts/tmux-where" branch --set "$WSR" >/dev/null 2> "$wsn_e"
-    wsnrc=$?
-    wsn_o="$wsn_o$wsn_b:$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR");"
+for wsf in read write; do
+    : > "$WSD/f.log"
+    TMUX="$SOCKDIR/$WS,0,0" WSF=$wsf COCKPIT_TMUX="$WSD/ftmux" COCKPIT_LOG="$WSD/f.log" \
+        "$COCKPIT_TUI_BIN" bar-branch "$WSR" >/dev/null 2>&1
+    wsn_o="$wsn_o$wsf:$?:$(grep -c 'cockpit-tui bar-branch' "$WSD/f.log"):$(wsb "$WSR");"
 done
-is "#2640: a board past its bound or failing clears the branch, says nothing and exits 0" \
-    "124:0|||;2:0|||;" "$wsn_o"
-unset wsn_e wsn_d wsn_l wsn_n wsn_w wsnrc wsn_o wsn_b
+is "#2467: a read tmux fails, and a write it refuses, write nothing, log one line each, exit 0" \
+    "read:0:1:fix;;write:0:1:fix;;" "$wsn_o"
+# A pane that cds from a repo to a folder in no repo loses its label.
+wsc=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo" 'exec sh')
+wset "$wsc"; wsn_o=$(wsb "$wsc")
+"$TMUX_REAL" -L "$WS" send-keys -t "$wsc" -l "cd ../plain" \; send-keys -t "$wsc" Enter
+for _ in $(seq 1 "$POLLS"); do
+    [ "$("$TMUX_REAL" -L "$WS" display -p -t "$wsc" '#{pane_current_path}')" = "$WSD/plain" ] && break
+    sleep 0.1
+done
+wset "$wsc"
+is "#2467: a pane that cds from a repo to a folder in no repo loses its label" "np|" \
+    "$wsn_o|$(wsb "$wsc")"
+# A pane whose folder was removed: inside a repo, the walk up still meets that repo, and its label
+# stays; a removed repo top leaves no repo, and the label goes, as tmux-where's walk did.
+mkdir -p "$WSD/repo/rm-sub" "$WSD/gr/.git"; printf 'ref: refs/heads/g1\n' > "$WSD/gr/.git/HEAD"
+wsr3=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo/rm-sub" 'exec sleep 300')
+wsr4=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/gr" 'exec sleep 300')
+wset "$wsr3"; wset "$wsr4"; wsn_o="$(wsb "$wsr3") $(wsb "$wsr4")"
+rmdir "$WSD/repo/rm-sub"; rm -rf "$WSD/gr"
+wset "$wsr3"; wset "$wsr4"
+is "#2467: a removed folder in a repo keeps the repo's label, a removed repo top loses it" \
+    "np g1|np " "$wsn_o|$(wsb "$wsr3") $(wsb "$wsr4")"
+# A repo whose folder's name is not UTF-8: the board reads the name lossily, so no such folder is
+# there and no repo is found: no label, and an old one is cleared, never kept.
+wsu="$WSD/u$(printf '\377')"; mkdir -p "$wsu/.git"; printf 'ref: refs/heads/u8\n' > "$wsu/.git/HEAD"
+wsr5=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$wsu" 'exec sleep 300')
+"$TMUX_REAL" -L "$WS" set-option -p -t "$wsr5" @cockpit_branch stale >/dev/null 2>&1
+wset "$wsr5"
+is "#2467: a repo whose folder name is not UTF-8 gives no label, and clears an old one" "" \
+    "$(wsb "$wsr5")"
+# A board that meets TUI_MIN and the hook ABI but was built before bar-branch: the hooks drop the
+# verb's output, so the load says TUI_BUILD_MSG once.
+printf '#!/bin/sh\ncase $1 in bar-branch) echo "cockpit-tui: unknown screen bar-branch" >&2; exit 2 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$WSD/oldb"
+chmod +x "$WSD/oldb"
+reload_on "$WS" "COCKPIT_TUI_BIN='$WSD/oldb' '$DIR/cockpit.tmux'"
+wsn_h="#2467: a board with no bar-branch is said at the load: run make tui"
+loaded_on "$WS" "$wsn_h" && is "$wsn_h" "tmux-cockpit: cockpit-tui is older than the plugin: run make tui" \
+    "$("$TMUX_REAL" -L "$WS" show-option -gqv @cockpit_load_hint)"
+unset wsn_e wsnrc wsn_o wsf wsg wsc wsr3 wsr4 wsr5 wsu wsn_h
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -8400,19 +8400,20 @@ tmux -L "$OUTER3" kill-server >/dev/null 2>&1
 tmux -L "$INNER3" kill-server >/dev/null 2>&1
 fi
 
-echo "== tmux-where: detached HEAD and odd repos =="
-# The rules of the branch label that only the direct "tmux-where branch <pid> <path>" form had
-# rows for, read through branch --set, the bar's one way in (#2467): a pane whose @cockpit_dir
-# names each repo, its label read back from @cockpit_branch, its stderr beside it.
-if need_tmux "tmux-where odd repos"; then :; else
+echo "== cockpit-tui bar-branch: detached HEAD and odd repos =="
+# The rules of the branch label, read through cockpit-tui bar-branch, the bar's one way in
+# (#2467): a pane whose @cockpit_dir names each repo, its label read back from @cockpit_branch,
+# its stderr beside it.
+if need_tmux "cockpit-tui bar-branch odd repos"; then :; else
 OR="cockpit-or-$$"; SOCKS="$SOCKS $OR"; ORD=$(mktmpd); mkdir -p "$ORD/start"
 "$TMUX_REAL" -L "$OR" -f /dev/null new-session -d -s s -c "$ORD/start" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OR" set-option -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 ORP=$("$TMUX_REAL" -L "$OR" display-message -p -t s: '#{pane_id}')
-or_set() {                    # <dir> [NAME=value...]: branch --set with @cockpit_dir <dir>: "stderr|label"
+or_set() {                    # <dir> [NAME=value...]: bar-branch with @cockpit_dir <dir>: "stderr|label"
     local d=$1 e
     shift
     "$TMUX_REAL" -L "$OR" set-option -p -t "$ORP" @cockpit_dir "$d" >/dev/null 2>&1
-    e=$(env "$@" TMUX="$SOCKDIR/$OR,0,0" "$DIR/scripts/tmux-where" branch --set "$ORP" 2>&1 >/dev/null)
+    e=$(env "$@" TMUX="$SOCKDIR/$OR,0,0" "$COCKPIT_TUI_BIN" bar-branch "$ORP" 2>&1 >/dev/null)
     printf '%s|%s' "$e" "$("$TMUX_REAL" -L "$OR" show-option -pqv -t "$ORP" @cockpit_branch)"
 }
 DH=$(mktmpd)
@@ -8426,19 +8427,19 @@ DH=$(mktmpd)
 git -C "$DH" checkout -q --detach "$(git -C "$DH" rev-parse HEAD)" 2>/dev/null
 # --abbrev-ref prints the literal word "HEAD" when detached, which reads as a branch of that
 # name; the label has to be the hash instead.
-is "a detached HEAD gives branch --set its short hash, not the word HEAD" \
+is "a detached HEAD gives bar-branch its short hash, not the word HEAD" \
    "|@$(git -C "$DH" rev-parse --short HEAD)" "$(or_set "$DH")"
-# A redirect's error goes to stderr unless 2>/dev/null comes before it.
+# An unreadable .git file stops the walk, as git's does, so the repo around it is not named.
 mkdir -p "$DH/locked"; echo "gitdir: x" > "$DH/locked/.git"; chmod 000 "$DH/locked/.git"
-is "an unreadable .git file gives branch --set no branch and says nothing" "|" "$(or_set "$DH/locked")"
+is "an unreadable .git file gives bar-branch no branch and says nothing" "|" "$(or_set "$DH/locked")"
 chmod 600 "$DH/locked/.git"
 rm -rf "$DH"
 # #522: a dotfiles setup can export GIT_DIR into tmux's environment, which the hooks inherit.
-# The label reads the pane's own .git, but a detached HEAD's hash comes from git. Probed with
-# plain git over git-env.sh's 12 names, three move what it prints: GIT_DIR names another HEAD;
+# The label reads the pane's own .git, a detached HEAD's sha too, with no git (#2467). Probed with
+# plain git over git-env.sh's 12 names, three move what git prints: GIT_DIR names another HEAD;
 # GIT_COMMON_DIR brings that repo's config (core.abbrev) and object store, which set the width;
 # GIT_OBJECT_DIRECTORY brings the store alone. So the other repo has core.abbrev 12 and 20000 more
-# objects (width 8 at default).
+# objects (width 8 at default), and none of the three moves the label.
 WGE=$(mktmpd)
 (
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -8457,7 +8458,7 @@ for wge_var in GIT_DIR GIT_COMMON_DIR GIT_OBJECT_DIRECTORY; do
         *) wge_val=$WGE/other/.git ;; esac
     "$TMUX_REAL" -L "$OR" set-option -pu -t "$ORP" @cockpit_branch >/dev/null 2>&1
     wge_got=$(or_set "$WGE/pane" "$wge_var=$wge_val")
-    is "#522: $wge_var inherited: branch --set's detached hash is the pane's, the other repo untouched" \
+    is "#522: $wge_var inherited: bar-branch's detached hash is the pane's, the other repo untouched" \
        "|@$(git -C "$WGE/pane" rev-parse --short HEAD) $wge_was 0" \
        "$wge_got $(git -C "$WGE/other" rev-parse HEAD) $(cksum < "$WGE/other/.git/index") \
 $(git -C "$WGE/other" --no-optional-locks status --porcelain | grep -c .)"
@@ -8467,17 +8468,17 @@ rm -rf "$WGE"; unset wge_var wge_val wge_was wge_got
 # return into the status line. git rev-parse never did.
 CR=$(mktmpd); git init -q "$CR" >/dev/null 2>&1
 printf 'ref: refs/heads/main\r\n' > "$CR/.git/HEAD"
-is "a CRLF .git/HEAD gives branch --set no carriage return" "|main" "$(or_set "$CR")"
+is "a CRLF .git/HEAD gives bar-branch no carriage return" "|main" "$(or_set "$CR")"
 rm -rf "$CR"
 # The label cuts a branch at 24 characters, not bytes: printf '%.24s' cut a non-ASCII name
 # mid-codepoint, and invalid UTF-8 reached the status bar.
 U8=$(mktmpd); git init -q "$U8" >/dev/null 2>&1
 git -C "$U8" -c user.email=t@e -c user.name=t commit -q --allow-empty -m i >/dev/null 2>&1
 if git -C "$U8" checkout -q -b "feature/日本語のブランチ名ですとても長いです" 2>/dev/null; then
-    is "a long unicode branch reaches branch --set cut at 24 characters" \
+    is "a long unicode branch reaches bar-branch cut at 24 characters" \
        "|feature/日本語のブランチ名ですとても長い" "$(or_set "$U8")"
 else
-    skip_ "a long unicode branch reaches branch --set cut at 24 characters"
+    skip_ "a long unicode branch reaches bar-branch cut at 24 characters"
 fi
 rm -rf "$U8"
 unset -f or_set
@@ -8491,7 +8492,7 @@ echo "== a script reached through a relative link or a chain of links finds its 
 # cannot line up by chance. repo is a link to the checkout: the targets stay relative.
 RLK=$(mktmpd); ln -s "$DIR" "$RLK/repo"
 mkdir -p "$RLK/a/b/bin" "$RLK/c/bin" "$RLK/u/v/w/x" "$RLK/o"
-for rlk_s in tmux-open-path tm tmux-where; do
+for rlk_s in tmux-open-path tm; do
     ln -s "../../../repo/scripts/$rlk_s" "$RLK/a/b/bin/$rlk_s"
 done
 ln -s ../../a/b/bin/tmux-open-path "$RLK/c/bin/tmux-open-path"    # a link to a link
@@ -8514,9 +8515,6 @@ is "a relative link: tm's lookup, cut by its own case, loads its lib before -h" 
   git init -q -b main "$RLK/g" && : > "$RLK/g/a" && git -C "$RLK/g" add a &&
       git -C "$RLK/g" commit -q -m g
 ) >/dev/null 2>&1
-is "a relative link: tmux-where's lookup loads its lib (pane.sh's refusal of %1x)" \
-    "tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged" \
-    "$(cd "$RLK/u/v/w/x" && "$RLK/a/b/bin/tmux-where" branch --set %1x 2>&1 >/dev/null)"
 # agent-state and tmux-review hand on sibling scripts, which sit beside the real file. A copy of
 # each beside stub siblings shows the folder they were looked for in. tmux is a stub here. Its
 # popup leaves 21, approved, in the review's rc, whatever the popup's command says (#1441).
@@ -8563,13 +8561,10 @@ is "a relative link: tmux-review's approve runs the agent-state beside the real 
 # A script run by a bare name from its own folder, with no link (#1287): BASH_SOURCE holds
 # no folder, so a ${d%/*} cut left the name itself. A copy beside a link to lib/.
 mkdir -p "$RLK/z/scripts"; ln -s "$DIR/scripts/lib" "$RLK/z/scripts/lib"
-cp "$DIR/scripts/tmux-open-path" "$DIR/scripts/tmux-where" "$RLK/z/scripts/"
+cp "$DIR/scripts/tmux-open-path" "$RLK/z/scripts/"
 is "a bare name, no link: a lookup at the top of the script loads its lib" "$RLK/o/README.md::" \
     "$(cd "$RLK/z/scripts" &&
         bash tmux-open-path --dry-run "$RLK/o" 'see README.md ok' 2>/dev/null)"
-is "a bare name, no link: tmux-where's lookup loads its lib (pane.sh's refusal of %1x)" \
-    "tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged" \
-    "$(cd "$RLK/z/scripts" && bash tmux-where branch --set %1x 2>&1 >/dev/null)"
 # cockpit-board, cockpit-panel and tui-fetch take the plugin root as the parent of their own
 # folder (#1290), and cockpit-info finds lib/ beside its real file (#2107). Through a link that
 # was the link's folder, and their first lib failed to load (exit 1). An unknown option is
@@ -8671,11 +8666,10 @@ scripts/tmux-move:1
 scripts/tmux-open-path:2
 scripts/tmux-rename:1
 scripts/tmux-review:1
-scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 25 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -24616,7 +24610,7 @@ for gv in $gvs; do
     case $gv in GIT_*|BASH_ENV|ENV) ;; *) gc_e+=("$gv=canary") ;; esac
 done
 nest_run "^the suite sees none of git's names|$(:
-        )^tmux-where: detached HEAD and odd repos|^tmux-branch: local and remote branches|$(:
+        )^cockpit-tui bar-branch: detached HEAD and odd repos|^tmux-branch: local and remote branches|$(:
         )^tree_diff: staged, unstaged and untracked changes are one diff" \
     TMUX_TMPDIR="$GC/s" "${gc_e[@]}"
 is "the blocks that use git, run under the canaries: exit 0, no row failed" "0 0" \
@@ -31189,7 +31183,7 @@ mkdir -p "$BQD/repo/.git"; printf 'ref: refs/heads/feat/jwt-rotation\n' > "$BQD/
 "$TMUX_REAL" -L "$BQ" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 "$TMUX_REAL" -L "$BQ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 BQP=$("$TMUX_REAL" -L "$BQ" list-panes -t s: -F '#{pane_id}')
-TMUX="$SOCKDIR/$BQ,0,0" "$DIR/scripts/tmux-where" branch --set "$BQP" >/dev/null 2>&1
+TMUX="$SOCKDIR/$BQ,0,0" "$COCKPIT_TUI_BIN" bar-branch "$BQP" >/dev/null 2>&1
 read -r bqc bqf bqpid bqps <<<"$(cw_open "$BQ" s)"
 if [ -z "${bqc:-}" ]; then skip_ "the border budget (no control client)"; else
 # cw_close's check needs the start cw_open read at the fork: an empty one signals nothing
@@ -31239,7 +31233,7 @@ mkdir -p "$FMD/repo/.git"; printf 'ref: refs/heads/main\n' > "$FMD/repo/.git/HEA
 "$TMUX_REAL" -L "$FM" -f /dev/null new-session -d -s t -x 200 -y 40 -c "$FMD/repo" \
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$FM" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-TMUX="$SOCKDIR/$FM,0,0" "$DIR/scripts/tmux-where" branch --set \
+TMUX="$SOCKDIR/$FM,0,0" "$COCKPIT_TUI_BIN" bar-branch \
     "$("$TMUX_REAL" -L "$FM" display-message -p -t t: '#{pane_id}')" >/dev/null 2>&1
 "$TMUX_REAL" -L "$FMO" -f /dev/null new-session -d -s o -x 200 -y 40 \
     "TERM=xterm-256color exec $TMUX_REAL -L $FM attach -t t" >/dev/null 2>&1
@@ -48413,16 +48407,15 @@ ai_tx 30 Bash "$(printf '{"command":"git -C %s log -1"}' "$AIB")"
 is "a fresh git -C names its tree" "$AIB"$'\t'active-in "$(ai_src)"
 ai_tx 30 Edit "$(printf '{"file_path":"%s/src/x.rs","old_string":"a"}' "$AIC")"
 is "a fresh Edit of a file names the tree that holds it" "$AIC"$'\t'active-in "$(ai_src)"
-# #2247: tmux-where branch --set takes the pane's folder from pane_workdir, so the bar's branch
-# is the tree a fresh tool call reached, the one the board's row names, not the launch tree's
-# @cockpit_dir. Each tree gets a branch of its own, and the call is the first cd's.
+# #2247: bar-branch takes the pane's folder from workdir's rule, so the bar's branch is the
+# tree a fresh tool call reached, the one the board's row names, not the launch tree's
+# @cockpit_dir (#2467). Each tree gets a branch of its own, and the call is the first cd's.
 printf 'ref: refs/heads/launch-b\n' > "$AIL/.git/HEAD"
 printf 'ref: refs/heads/tree-a\n' > "$AIA/.git/HEAD"
 "$TMUX_REAL" -L "$AIS" set -pu -t "$AIP" @cockpit_branch >/dev/null 2>&1
 ai_tx 30 Bash "$AICD"
-COCKPIT_TUI_BIN="$AI/bin/cockpit-tui" ai_env "$DIR/scripts/tmux-where" branch --set "$AIP" \
-    >/dev/null
-is "#2247: branch --set names the branch of the tree a fresh tool call reached, the board's" \
+ai_env "$COCKPIT_TUI_BIN" bar-branch "$AIP" >/dev/null
+is "#2247: bar-branch names the branch of the tree a fresh tool call reached, the board's" \
    "tree-a" "$("$TMUX_REAL" -L "$AIS" show -pqv -t "$AIP" @cockpit_branch)"
 "$TMUX_REAL" -L "$AIS" kill-server >/dev/null 2>&1
 unset -f ai_ts ai_tx ai_env ai_src
