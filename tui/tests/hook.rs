@@ -3847,7 +3847,20 @@ fn routed_with(
     cut: &str,
     mark: &str,
 ) -> (Option<i32>, String, Option<serde_json::Value>, String) {
+    routed_logged(name, trace, switch, read, cut, mark).0
+}
+
+/// [`routed_with`], with the lines the hook wrote to its log, `COCKPIT_LOG` ([`logged`], #2699).
+fn routed_logged(
+    name: &str,
+    trace: &str,
+    switch: &str,
+    read: &str,
+    cut: &str,
+    mark: &str,
+) -> ((Option<i32>, String, Option<serde_json::Value>, String), Vec<String>) {
     let f = fixture(name);
+    let log = f.0.join("tui.log");
     let d = f.0.display();
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
@@ -3877,6 +3890,7 @@ fn routed_with(
         ("STUB_PANE", "%5"),
         ("STUB_CUT", cut),
         ("STUB_MARK", mark),
+        ("COCKPIT_LOG", log.to_str().unwrap()),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
@@ -3887,7 +3901,7 @@ fn routed_with(
         assert_eq!(t.lines().count(), 1, "{t}");
         serde_json::from_str(&t).expect("a JSON line")
     });
-    (code, calls, line, out)
+    ((code, calls, line, out), logged(&log))
 }
 
 /// The calls in a stub's `calls` log whose text holds a mark (#2719). A resend's text holds three
@@ -3898,10 +3912,19 @@ fn marked(calls: &str) -> usize {
 
 /// #2719: a state write whose mark tmux cuts on every call is sent again, three calls in all, and
 /// then fails the verb: it is never sent a fourth time, though the stub's fifth would be whole.
+/// cockpit-tui's log holds each cut, in the read's words with the label `state write`, and the
+/// verb's line (#2699).
 #[test]
 fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
-    let (code, calls, _, _) = routed_with("mark-cut-always", "", "", WHOLE, "", "1");
+    let ((code, calls, _, _), log) = routed_logged("mark-cut-always", "", "", WHOLE, "", "1");
     assert_eq!((code, marked(&calls)), (Some(1), 3), "{calls}");
+    let want = [
+        "tmux cut state write %5, try 1 of 3",
+        "tmux cut state write %5, try 2 of 3",
+        "tmux cut the state write %5 three times",
+        "hook session %5: failed",
+    ];
+    assert_eq!(log, want, "{calls}");
 }
 
 /// #2719: a mark cut whole, an empty line, cannot tell whether the set landed: the verb fails

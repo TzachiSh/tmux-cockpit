@@ -345,8 +345,9 @@ pub(crate) fn reread_by<T>(
 
 /// The log's line for the `n`th cut answer of `label`'s read on `pane`, `-` for none (#2699):
 /// `tmux cut <label> <pane>, try <n> of 3`, and on the last [`cut_words`] of the label and the pane,
-/// `tmux cut the <label> <pane> three times`. Fixed words, so it holds nothing tmux printed.
-fn cut_line(label: &str, pane: Option<&str>, n: u32) {
+/// `tmux cut the <label> <pane> three times`. Fixed words, so it holds nothing tmux printed. The
+/// one writer of these lines: [`reread_by`] and the state write's check (`panestate::settle`).
+pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
     let p = pane.unwrap_or("-");
     if n < READ_TRIES {
         log(&format!("tmux cut {label} {p}, try {n} of {READ_TRIES}"));
