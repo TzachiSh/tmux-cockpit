@@ -624,10 +624,11 @@ fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>,
 /// report's words for a read that failed or was cut three times.
 fn sessions(w: &dyn super::World) -> Result<Vec<(String, String)>, String> {
     let fields = "#{session_id}\u{1f}#{session_name}";
-    let said = crate::data::rows_by(|a| w.tmux(a), &["list-sessions"], fields, "session listing").map_err(|e| match e {
-        Reread::Tmux(e) => format!("tmux did not list its sessions: {}", escaped(&e.to_string())),
-        Reread::Cut(why) | Reread::Bad(why) => why,
-    })?;
+    let said =
+        crate::data::rows_by(|a| w.tmux(a), &["list-sessions"], fields, "session listing", "session listing").map_err(|e| match e {
+            Reread::Tmux(e) => format!("tmux did not list its sessions: {}", escaped(&e.to_string())),
+            Reread::Cut(why) | Reread::Bad(why) => why,
+        })?;
     Ok(said
         .iter()
         .filter_map(|l| l.split_once('\u{1f}'))
@@ -1182,7 +1183,8 @@ fn late_line(e: WriteError, find: Find) -> String {
 }
 
 /// Each pane of `session` but cockpit's popups, for [`make`]: [`crate::data::pane_listing_by`]
-/// of `list-panes -s`, through the world, read again while tmux cuts it; a row in no known shape
+/// of `list-panes -s`, through the world, read again while tmux cuts it, each cut a line in the
+/// log labelled `restore panes` (#2699); a row in no known shape
 /// is [`Reread::Bad`]. `-s` lists each pane of the session once, where `-a` lists a
 /// window of a session group once per session of the group, and leaves out the windows of every
 /// other session. The target ends in `:`, so a name that ends in `;` is not read as the end of
@@ -1190,7 +1192,7 @@ fn late_line(e: WriteError, find: Find) -> String {
 fn listing(w: &dyn super::World, session: &str) -> Result<Vec<Listed>, Reread> {
     let fields = "#{window_id}\u{1f}#{window_index}\u{1f}#{pane_id}";
     let target = format!("={session}:");
-    let rows = crate::data::pane_listing_by(|a| w.tmux(a), &["-s", "-t", target.as_str()], fields, '\u{1f}')?;
+    let rows = crate::data::pane_listing_by(|a| w.tmux(a), "restore panes", &["-s", "-t", target.as_str()], fields, '\u{1f}')?;
     let row = |row: &String| {
         let mut f = row.splitn(3, '\u{1f}');
         Some(Listed {
@@ -1588,7 +1590,7 @@ fn add(held: &mut BTreeMap<u32, Holder>, w: &SavedWindow, new_session: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Fake, ID, Tmp, go, private, shell};
+    use super::super::tests::{Fake, ID, Tmp, child_log, go, private, shell};
     use super::super::{Fail, SCHEMA, World};
     use super::*;
     use crate::data::Runs;
@@ -2311,6 +2313,43 @@ mod tests {
         let want = "the session to attach to was not passed on: tmux cut the session listing three times\n";
         assert!(report.ends_with(want), "{report}");
         assert!(!std::path::Path::new(&act).exists());
+        let want = [
+            "tmux cut session listing -, try 1 of 3",
+            "tmux cut session listing -, try 2 of 3",
+            "tmux cut the session listing - three times",
+        ];
+        assert_eq!(child_log("layout::restore::tests::restore_log_child", "sessions"), want);
+    }
+
+    /// #2699: the child half of the rows that cut a restore's listings, through [`child_log`]. With
+    /// `LAYOUT_LOG_CHILD` `sessions`, a restore whose listing of sessions tmux cut at each of its
+    /// three reads; with `panes`, one whose listing of panes after new-session tmux cut so; else
+    /// it returns. COCKPIT_LOG is process-wide, so the restore logs in a process of its own.
+    #[test]
+    fn restore_log_child() {
+        let Ok(which) = std::env::var("LAYOUT_LOG_CHILD") else { return };
+        let (_t, w, r) = rig("restorelog", &[]);
+        let a = format!("{r}/a");
+        match which.as_str() {
+            "sessions" => {
+                *w.action.borrow_mut() = Some(format!("{r}/act"));
+                *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+                put(&w, json!([session_json("s", &a)]));
+                w.sessions_cut.set(3);
+            }
+            "panes" => {
+                w.cut_lists.borrow_mut().extend([0, 1, 2]);
+                put(
+                    &w,
+                    one_window(vec![
+                        pane_json(0, Some(&a), "", Value::Null),
+                        pane_json(1, Some(&a), "", Value::Null),
+                    ]),
+                );
+            }
+            _ => return,
+        }
+        restore(&w, "latest").unwrap();
     }
 
     /// The first session of the save may be one that was there already.
@@ -3084,7 +3123,8 @@ mod tests {
     }
 
     /// #2746: when the listing after new-session is cut at each read, the window is made but not
-    /// found: its first pane stays, no further pane can be split into it, and each says why.
+    /// found: its first pane stays, no further pane can be split into it, and each says why. Each cut
+    /// writes its line in the log, labelled `restore panes` (#2699).
     #[test]
     fn a_window_its_listing_cannot_find_fails_the_panes_it_cannot_split() {
         let (_t, w, r) = rig("noids", &[]);
@@ -3109,6 +3149,12 @@ mod tests {
             )
         );
         assert_eq!(code, 3);
+        let want = [
+            "tmux cut restore panes -, try 1 of 3",
+            "tmux cut restore panes -, try 2 of 3",
+            "tmux cut the restore panes - three times",
+        ];
+        assert_eq!(child_log("layout::restore::tests::restore_log_child", "panes"), want);
     }
 
     /// #2746: a split after which the listing finds two new panes in its window, as when another

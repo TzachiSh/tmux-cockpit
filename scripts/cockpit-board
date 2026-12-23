@@ -44,10 +44,10 @@ done
 . "$DIR/scripts/lib/xdg.sh" || exit 1
 # shellcheck source=lib/claudeenv.sh
 . "$DIR/scripts/lib/claudeenv.sh" || exit 1
-# The log, by lib/xdg.sh's tui_log, which makes its folder (#2004, #2017). With none the board
-# refuses below, once it can say so.
+# The log, by lib/xdg.sh's tui_log, and its folder made by log_dir, as this script appends to it
+# (#2004, #2017, #2699). With none the board refuses below, once it can say so.
 LOG=''
-! tui_log || LOG=$REPLY
+! tui_log || { LOG=$REPLY; log_dir "$LOG"; }
 BIN=$COCKPIT_TUI_BIN
 # The outcome line goes to the client the key was pressed in, or to stderr with none (say_to).
 say() { say_to "$CLIENT" "$1"; }

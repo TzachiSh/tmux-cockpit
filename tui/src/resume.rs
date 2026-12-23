@@ -73,7 +73,7 @@ pub(crate) fn live() -> Result<Vec<String>, String> {
 /// again. A failed call says tmux is not reachable, resume's own rule: "run it again" is no fix for
 /// a server that is gone, and the board's `o` and `cockpit-tui resume` name a gone server so.
 fn panes() -> Result<String, String> {
-    let rows = data::pane_listing(PANES, SEP).map_err(|e| match e {
+    let rows = data::pane_listing("resume check", PANES, SEP).map_err(|e| match e {
         data::Reread::Tmux(_) => data::UNREACHABLE.to_string(),
         e @ data::Reread::Cut(_) => format!("{}: run it again", data::listing_why(e)),
         e => data::listing_why(e),
