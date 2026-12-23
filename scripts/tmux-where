@@ -47,13 +47,14 @@ lib_dir() {
 }
 
 # " main", or " main ⑂feat-x" in a linked worktree. Reads .git without forking, since the
-# hooks run it on every focus change and prompt; it ignores safe.directory on purpose.
+# hooks run it on every focus change and prompt; it ignores safe.directory on purpose. Its path
+# is --set's pane_workdir, absolute or empty (lib/workdir.sh's workdir_ok, or tmux's
+# pane_current_path), so the walk up ends at /.
 git_label() {
     local d=$path gd head br wt lib
 
     while [ -n "$d" ] && [ "$d" != / ]; do
         [ -e "$d/.git" ] && break
-        [ "${d%/*}" != "$d" ] || break   # no slash left (a relative path): the top (#488)
         d=${d%/*}
     done
     [ -n "$d" ] && [ "$d" != / ] && [ -e "$d/.git" ] || return 0
