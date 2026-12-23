@@ -43,15 +43,18 @@ const DESCRIBED = new RegExp(
     esc(
       'Sends a message to another Claude Code session of this tmux server and wakes it with ' +
         'one line: who sent it, the summary, and the shell command that prints the body. To ' +
-        'list the sessions that can receive, with the branch and folder of each, run the ' +
-        'program ',
+        'list the sessions that can receive, run the program ',
     ) +
     '`[^`]*/\\.\\./\\.\\./scripts/cockpit-msg`' +
     esc(
-      ' with the one argument `who`. Give `to` as a session id as that list prints it. Write ' +
-        'the summary, one line, and the body to two files first. The board refuses a summary ' +
-        "it cannot take, and the tool's error names why. A session woken 3 times since its " +
-        'person last typed, or one that keeps no wake count, is not sent to.',
+      ' with the one argument `who`. Each line it prints is a session id, its branch, ' +
+        'its folder and its label, split by tabs, and an older board leaves the label out. ' +
+        'The label is the name cockpit gives the pane in its messages. It only helps you find ' +
+        'a session, and two panes can share one, so it is no address. Give `to` as the ' +
+        'session id that opens a line. Write the summary, one line, and the body to two files ' +
+        "first. The board refuses a summary it cannot take, and the tool's error names why. A " +
+        'session woken 3 times since its person last typed, or one that keeps no wake count, is ' +
+        'not sent to.',
     ) +
     '$',
 )

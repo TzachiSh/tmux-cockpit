@@ -2309,9 +2309,14 @@ is "msg list from a cockpit popup's pane is refused, as no pane of the list publ
 git init -q "$MS/repo" && git -C "$MS/repo" symbolic-ref HEAD refs/heads/who-branch
 "$TMUX_REAL" -L "$MSS" set -p -t "$MSB" @cockpit_dir "$MS/repo"
 msls=$(GIT_DIR="$MS/repo/.git" GIT_CEILING_DIRECTORIES=${MS%/*} ms "$MSA" who)
-is "msg who lists each session a pane publishes with its branch and work folder" \
-    "$(printf '0||%s\t(no repo)\t%s\n%s\twho-branch\t%s\n.' "$MSHA" "$MS" "$MSHB" "$MS/repo")" \
+# each label is the one cockpit-tui label prints for the pane, the name its messages give it (#2683)
+mslabel() { env TMUX="$MSSOCK,0,0" timeout 20 "$COCKPIT_TUI_BIN" label "$1" </dev/null 2>&1; }
+msla=$(mslabel "$MSA"); mslb=$(mslabel "$MSB")
+is "msg who lists each session a pane publishes with its branch, work folder and label (#2683)" \
+    "$(printf '0||%s\t(no repo)\t%s\t%s\n%s\twho-branch\t%s\t%s\n.' "$MSHA" "$MS" "$msla" "$MSHB" "$MS/repo" "$mslb")" \
     "$msls|$(cat "$MS/o"; printf .)"
+is "the labels msg who prints name A's and B's window, t:0 and t:1 (#2683)" "2" \
+    "$(printf '%s\n%s\n' "$msla" "$mslb" | grep -cE '^t:[01] · ')"
 mswho=$(cd "$MS" && env -u TMUX TMUX_PANE="$MSA" timeout 20 "$COCKPIT_TUI_BIN" msg who \
     </dev/null 2>&1 >"$MS/o"); msrc=$?
 is "msg who with no TMUX is refused and lists nothing" \
