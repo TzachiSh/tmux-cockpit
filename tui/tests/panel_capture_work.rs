@@ -82,7 +82,7 @@ fn the_capture_carries_the_resolvers_folder() {
         ("a shell pane's @cockpit_dir", &shell_dir, r.at("hand"), Source::Declared),
     ];
     for (name, id, want, source) in rows {
-        let c = capture(id).unwrap_or_else(|| panic!("{name}: no capture"));
+        let c = capture(id).unwrap_or_else(|why| panic!("{name}: no capture: {why}"));
         let got = (c.work.dir.as_str(), c.work.source, c.work.cwd.as_str(), c.path.as_str());
         assert_eq!(got, (want.as_str(), source, r.at("pane").as_str(), r.at("pane").as_str()), "{name}");
     }

@@ -1355,12 +1355,12 @@ impl App {
         let changes = self.changes_part(&flow);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            // a pane tmux cannot read is not sent as it was at open (#1376), named with no
-            // id (#1407)
-            let built = if live && !cap.refresh(&pane) {
-                Err("tmux cannot read the pane: it may be gone, so nothing was sent".to_string())
-            } else {
-                Ok(build_refs(&flow, &cap, &turns, left, &refs, changes.as_ref()))
+            // a pane tmux cannot read, or whose folder is not known (#2467), is not sent as it
+            // was at open (#1376), named with no id (#1407)
+            let read = if live { cap.refresh(&pane) } else { Ok(()) };
+            let built = match read {
+                Err(why) => Err(format!("{why}, so nothing was sent")),
+                Ok(()) => Ok(build_refs(&flow, &cap, &turns, left, &refs, changes.as_ref())),
             };
             drop(tx.send(built))
         });

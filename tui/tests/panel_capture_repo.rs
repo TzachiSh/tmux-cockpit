@@ -109,7 +109,7 @@ fn the_repo_block_is_the_work_folders() {
         ("an agent's non-local command", r.pane("sleep 300", true), None),
     ];
     for (name, id, want) in rows {
-        let c = capture_within(&id, Duration::from_secs(10)).unwrap_or_else(|| panic!("{name}: no capture"));
+        let c = capture_within(&id, Duration::from_secs(10)).unwrap_or_else(|why| panic!("{name}: no capture: {why}"));
         let block = c.repo.get();
         let got = line(block, "root: ").zip(line(block, "branch: "));
         assert_eq!(got, want, "{name} (cmd {}):\n{block}", c.cmd);

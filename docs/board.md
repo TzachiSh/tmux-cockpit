@@ -869,7 +869,16 @@ other pane: the board still draws that path, and a script gets the folder every
 shell reader names. That rule never reads `@cockpit_cwd`, a claude's hook cwd that
 is stale once that claude is gone. Its last answer, the cwd, is not checked, as
 tmux may give a pane a folder since removed. The panel's capture, the info screen
-and the window `accounts start` opens take the same rule (`pane_work`). Lossy
+and the window `accounts start` opens take the same rule (`pane_work`), and so do
+the branch popup's goto and `msg who` for each pane. While tmux does not answer the
+read of the agent list, a pane with no `@panestate` that the test takes for no
+agent's may run one the list would name, so the panel's capture, the info screen and
+`accounts` say why instead of a folder: the info screen and `info` show the error,
+the panel neither opens nor sends, `accounts start` opens no window and `accounts
+switch` restarts nothing (#2467). So do they when tmux does not answer the read of
+the pane itself. A pane with `@panestate` is an agent's without the list, and keeps
+its folder. Goto and `msg who` read every pane in one list and still give such a
+pane the plain folder (#2683). Lossy
 UTF-8, as above. Exit 0 with the line. Exit 4 and nothing on stdout when the pane
 is not there, an exit no board before #2467 gives, and exit 3, a line on stderr and
 nothing on stdout when tmux does not answer the read, or the read of the agent list,
