@@ -2,21 +2,25 @@
 //! `sub-reconcile`, which keeps the pane's session id, its folder and its transcript as pane
 //! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are
 //! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
-//! alone, as review-gate's Stop did (#1624). It names one pane read,
+//! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
+//! new session's inbox to the old one's (#2676). It names one pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
 //! gone, is its fault, so the trace line names it and nothing is written (#2112, S2 plan section
 //! 7). No older value stands in for it. A read that tmux cut never gets here: the dispatcher's one
 //! read fails on it (#2414).
 use crate::hook::event::{Body, Event, HookEvent};
+use crate::hook::plan::{Dir, Op};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
 
 const PANE: &[Cap] = &[Cap::State(Scope::PaneOpts)];
+/// A SessionStart's: the pane's options, and `msg/` for a /clear's link (#2676).
+const START: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::Files(Dir::Msg))];
 
 #[rustfmt::skip]
 static GRANTS: &[Grant] = &[
-    Grant { event: Event::SessionStart, matcher: None, caps: PANE },
+    Grant { event: Event::SessionStart, matcher: None, caps: START },
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: PANE },
     Grant { event: Event::CwdChanged, matcher: None, caps: PANE },
     Grant { event: Event::Stop, matcher: None, caps: PANE },
@@ -51,11 +55,30 @@ impl Plugin for Session {
         }
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());
         let full = !matches!(ev.body, Body::Stop(_));
+        let linked = match &ev.body {
+            Body::SessionStart(e) if e.source == Some("clear") => link(&seen, &had),
+            _ => None,
+        };
         Ok(Effects {
+            files: linked.into_iter().collect(),
             tmux: session::calls(pane, &seen, &had, full, &folder),
             ..Effects::default()
         })
     }
+}
+
+/// #2676: a /clear gives the pane a new session id, and cockpit-msg keys an inbox by the id, so the
+/// old session's unread mail would drop out of sight. The link `msg/<new hex>.prev` holds the old
+/// id, the pane's @cockpit_session before this write, and list and read follow it
+/// ([`crate::msg`]). None when the pane held no session id, or the new one.
+fn link(seen: &session::Seen, had: &session::Had) -> Option<Op> {
+    let new = crate::msg::sid_hex(seen.sid.as_deref()?)?;
+    crate::msg::sid_hex(&had.cur).filter(|old| *old != new)?;
+    Some(Op::Create {
+        dir: Dir::Msg,
+        name: format!("{new}.prev"),
+        text: format!("{}\n", had.cur),
+    })
 }
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ pub fn apply(root: &Path, ops: &[Op]) {
                     sweep(&d, *dir, *before);
                 }
             }
+            Op::Create { dir, name, text } => create(&root.join(dir.name()), name, text),
         }
     }
 }
@@ -95,6 +96,16 @@ fn replace(dir: &Path, name: &str, text: &str) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     r
+}
+
+/// `text` as the new file `name`, by the store's one create ([`crate::store::create_file`]):
+/// link(2) makes it only where nothing is, a link included, so a reader sees the whole text or no
+/// file, and a name there already stays as it is (#2676).
+fn create(dir: &Path, name: &str, text: &str) {
+    if made(dir) {
+        let tmp = dir.join(format!(".{name}.{}.new", std::process::id()));
+        let _ = crate::store::create_file(dir, &tmp, &dir.join(name), text.as_bytes());
+    }
 }
 
 /// The files of `d`, the folder of `dir`, that [`Dir::swept`] takes, last written before

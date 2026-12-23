@@ -1188,7 +1188,9 @@ verbs' plugins, so `@cockpit_trace` and `@cockpit_plugin_<name>` (for `session`)
 (docs/reference/options.md, "Hook trace" and "Plugin switches"). Its grant is the pane's options
 on these three events, and on
 `Stop`, which `agent-state sub-reconcile` hands it: a `Stop` saves `session_id` alone, by the same
-rules, and no folder or transcript (#2112). It
+rules, and no folder or transcript (#2112). On `SessionStart` it may write `msg/` too, where a
+`/clear` links the new session's inbox to the old one's (see
+[Messages between sessions](#messages-between-sessions), #2676). It
 writes on the pane only when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches
 no server (#2069). With no state folder it still writes on the pane, and the hook writes no file
 and no trace line. Its one read of the pane's options carries the pane's own id, and it writes only
@@ -1431,6 +1433,20 @@ it until a read prints its body: a session can find one both in a notice and in 
 `msg_id` tells them apart. With no inbox the list is empty, and no folder is made. `msg/`, the
 inbox, `refs/` and `read/` are held to the folder rule as for a read. The list is written once
 every line is known, and a write that fails exits 1 with `cannot print the list`, as for who.
+
+A `/clear` gives the pane's claude a new session with a new id, so the old session's unread
+messages stay in the old id's inbox (#2676). The hook's SessionStart for a clear links the two:
+`msg/<new id>.prev` holds the old id as the pane's `@cockpit_session` held it, and a newline. A
+link already there stays. List and read follow the links from the session's own inbox to each
+older one. List shows the unread messages of each with its own, and read finds a message in the
+inbox that holds it and leaves its marker there. An envelope in an older inbox must have that
+inbox's session as its `to`. The walk stops at an inbox with no link, at an id it has seen
+already, at a session a pane of who's list publishes, which owns its inbox again, as after
+`claude --resume`, and after 16 links. A link that is a symbolic link, is not a regular file,
+cannot be read, or holds anything but one session id in the form the hooks save is a refusal
+that names it. A read of a message that is not in the session's own inbox needs who's list of
+panes to know which older inboxes are its own. When tmux fails that list or cuts it, the read
+says so and reads no older inbox.
 A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` with its usage and
 exit 2, until a release that carries list moves `TUI_MIN` (#2670).
 
@@ -1505,6 +1521,8 @@ variable themselves, and no CI test runs a real session.
   `contracts/agent-message.schema.json` version 2 requires: ids and refs only.
 - `msg/<to>/read/<msg_id>` is the empty marker of a message `<to>` has read. Each message has
   its own, since messages are read by id in any order.
+- `msg/<new>.prev` is a `/clear`'s link from the new session's inbox to the old one's: the old
+  session id and a newline (#2676).
 
 The store's own folders, `refs/`, `msg/`, `msg/<to>/` and `msg/<to>/read/`, are made 0700. One
 already there must be a folder of this user, not a symbolic link, with no group or other bits, or

@@ -34,6 +34,12 @@ const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
 const DETACHED: &str = "(no branch)";
 const NO_REPO: &str = "(no repo)";
 const NO_FOLDER: &str = "(no folder)";
+/// The most links [`chain`] follows, so a loop of links or a long chain cannot hold up a list or
+/// a read (#2676). A pane's /clears past it leave their oldest folders out of the walk.
+const LINKS_MAX: usize = 16;
+/// What [`chain`] reads of a link: a session id, its newline, and one byte more to tell a longer
+/// file.
+const LINK_READ: u64 = 38;
 
 /// What a command reads from outside. [`main`] hands it the real ones, a test its own.
 trait World {
@@ -543,25 +549,90 @@ fn read_stored(path: &Path, cap: u64) -> Result<Vec<u8>, Bad> {
 }
 
 /// The body of message `id` to `me` on `out`, every time, then its read marker once it is
-/// printed.
+/// printed, in the folder that holds it ([`holder`]).
 fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), String> {
     if !is_id(id) {
         return Err("the msg_id given is not 16 to 64 lowercase hex".into());
     }
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let (msg, refs) = (root.join("msg"), root.join("refs"));
-    let inbox = msg.join(me);
     let uid = euid();
-    for dir in [&msg, &inbox, &refs] {
+    for dir in [&msg, &refs] {
         if !present_dir(dir, uid)? {
             return Err(format!("no message {id} for session {me}"));
         }
     }
-    envelope_in(&inbox, id, me)?;
+    let held = holder(w, &msg, me, id)?;
+    let inbox = msg.join(&held);
+    envelope_in(&inbox, id, &held)?;
     let body = stored_ref(&refs, id, "body", "md", u64::MAX)?;
     let said = out.write_all(&body).and_then(|()| out.flush());
     said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
     mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+}
+
+/// The session whose folder in `msg` holds message `id` to `me` (#2676): `me`'s own, else the
+/// first older one of [`chain`] that holds it. Only a whole pane list tells which older folders
+/// are still `me`'s, so with none the message must be in `me`'s own, and the refusal says why no
+/// other folder was read.
+fn holder(w: &dyn World, msg: &Path, me: &str, id: &str) -> Result<String, String> {
+    let holds = |s: &str| -> Result<bool, String> {
+        let inbox = msg.join(s);
+        if !present_dir(&inbox, euid())? {
+            return Ok(false);
+        }
+        match std::fs::symlink_metadata(inbox.join(format!("{id}.json"))) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("cannot read message {id}: {e}")),
+        }
+    };
+    if holds(me)? {
+        return Ok(me.to_string());
+    }
+    let unlisted = |why: String| {
+        format!("no message {id} in the folder of session {me}, and the folders of its sessions before a /clear went unread: {why}")
+    };
+    let live: Vec<String> = receivers(&listed_panes(w).map_err(unlisted)?).map(|(s, _)| s).collect();
+    for held in chain(msg, me, &live)?.into_iter().skip(1) {
+        if holds(&held)? {
+            return Ok(held);
+        }
+    }
+    Err(format!("no message {id} for session {me}"))
+}
+
+/// The folders in `msg` whose mail is `me`'s, by their session ids, `me`'s own first (#2676).
+/// Each /clear in a pane links its new session's folder to the old one's, `<new>.prev` holding
+/// the old id and a newline (the hook's session plugin), the id in the one form [`sid_hex`]
+/// takes. The walk ends at a folder with no link, at an id it has seen, at one a pane of `live`
+/// publishes, whose folder is that session's own again (a `claude --resume`), or after
+/// [`LINKS_MAX`] links. A link that cannot be read, or holds anything else, is a refusal that
+/// names it.
+fn chain(msg: &Path, me: &str, live: &[String]) -> Result<Vec<String>, String> {
+    let mut ids = vec![me.to_string()];
+    while ids.len() <= LINKS_MAX {
+        let link = msg.join(format!("{}.prev", ids[ids.len() - 1]));
+        let text = match read_stored(&link, LINK_READ) {
+            Ok(text) => text,
+            Err(Bad::Missing) => break,
+            Err(Bad::Link) => {
+                return Err(format!(
+                    "{} is a symbolic link; a link to an older session is read only as a file",
+                    shown(&link)
+                ));
+            }
+            Err(Bad::NotFile) => return Err(format!("{} is not a regular file", shown(&link))),
+            Err(Bad::Io(e)) => return Err(format!("cannot read {}: {e}", shown(&link))),
+        };
+        let old = std::str::from_utf8(&text).ok().and_then(|t| t.strip_suffix('\n')).and_then(sid_hex);
+        let old = old.ok_or_else(|| format!("{} holds no session id", shown(&link)))?;
+        if ids.contains(&old) || live.contains(&old) {
+            break;
+        }
+        ids.push(old);
+    }
+    Ok(ids)
 }
 
 /// The envelope of message `id` in `me`'s `inbox`, a regular file of at most [`FILE_MAX`] bytes
@@ -597,38 +668,27 @@ fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<
 /// list leaves out, a cockpit popup, passes [`caller`] and is refused here. A name in the inbox
 /// that is no `<msg_id>.json` is no envelope, as put's temp files and read/ are not, and is left
 /// out. Each envelope listed is held as read holds it ([`envelope_in`]), and its summary to
-/// [`summary_line`]: one that fails is a refusal that names it, never a skip. A list marks
-/// nothing and makes no folder: with no inbox it is empty. It is written once every line is known,
-/// so a refusal prints none of it.
+/// [`summary_line`]: one that fails is a refusal that names it, never a skip. The older folders
+/// [`chain`] links to `me`'s are listed with it, each held to its own session (#2676). A list
+/// marks nothing and makes no folder: with no inbox it is empty. It is written once every line is
+/// known, so a refusal prints none of it.
 fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<(), String> {
-    if !receivers(&listed_panes(w)?).any(|(s, _)| s == me) {
+    let live: Vec<String> = receivers(&listed_panes(w)?).map(|(s, _)| s).collect();
+    if !live.iter().any(|s| s == me) {
         return Err("no pane of this tmux server publishes the session given as --session".into());
     }
     let word = launcher_word(w, launcher)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let (msg, refs) = (root.join("msg"), root.join("refs"));
-    let inbox = msg.join(me);
     let uid = euid();
-    for dir in [&msg, &inbox] {
-        if !present_dir(dir, uid)? {
-            return Ok(());
-        }
+    if !present_dir(&msg, uid)? {
+        return Ok(());
     }
     // held to the folder rule here; a refs/ that is not there leaves each summary missing
     present_dir(&refs, uid)?;
-    let marks = inbox.join("read");
-    let marked = present_dir(&marks, uid)?;
-    let cannot = |e: io::Error| format!("cannot read {}: {e}", shown(&inbox));
     let mut rows = Vec::new();
-    for entry in std::fs::read_dir(&inbox).map_err(cannot)? {
-        let name = entry.map_err(cannot)?.file_name();
-        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")).filter(|n| is_id(n)) else {
-            continue;
-        };
-        let seen = marked && marks.join(id).try_exists().map_err(cannot)?;
-        if !seen {
-            rows.push(list_line(&inbox, &refs, id, me, &word)?);
-        }
+    for held in chain(&msg, me, &live)? {
+        unread(&msg.join(&held), &refs, &held, me, &word, &mut rows)?;
     }
     rows.sort();
     let lines: String = rows.into_iter().map(|(_, _, line)| line).collect();
@@ -636,11 +696,35 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
     said.map_err(|e| format!("cannot print the list: {e}"))
 }
 
-/// Message `id`'s line of [`list`], after its timestamp and msg_id, which it sorts by. The sender
-/// is cleaned as who cleans a field ([`who_line`]); the msg_id, the summary and the fetch line
-/// passed their checks.
-fn list_line(inbox: &Path, refs: &Path, id: &str, me: &str, launcher: &str) -> Result<(String, String, String), String> {
-    let v: Value = serde_json::from_slice(&envelope_in(inbox, id, me)?).unwrap_or_default();
+/// The [`list_line`] of each message in `inbox`, the folder of the session `held`, that no read
+/// has marked, added to `rows`. A folder that is not there holds none.
+fn unread(inbox: &Path, refs: &Path, held: &str, me: &str, launcher: &str, rows: &mut Vec<(String, String, String)>) -> Result<(), String> {
+    let uid = euid();
+    if !present_dir(inbox, uid)? {
+        return Ok(());
+    }
+    let marks = inbox.join("read");
+    let marked = present_dir(&marks, uid)?;
+    let cannot = |e: io::Error| format!("cannot read {}: {e}", shown(inbox));
+    for entry in std::fs::read_dir(inbox).map_err(cannot)? {
+        let name = entry.map_err(cannot)?.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")).filter(|n| is_id(n)) else {
+            continue;
+        };
+        let seen = marked && marks.join(id).try_exists().map_err(cannot)?;
+        if !seen {
+            rows.push(list_line(inbox, refs, id, held, me, launcher)?);
+        }
+    }
+    Ok(())
+}
+
+/// Message `id`'s line of [`list`], after its timestamp and msg_id, which it sorts by. Its
+/// envelope is held to `held`, the session whose folder keeps it, and its fetch line is `me`'s.
+/// The sender is cleaned as who cleans a field ([`who_line`]); the msg_id, the summary and the
+/// fetch line passed their checks.
+fn list_line(inbox: &Path, refs: &Path, id: &str, held: &str, me: &str, launcher: &str) -> Result<(String, String, String), String> {
+    let v: Value = serde_json::from_slice(&envelope_in(inbox, id, held)?).unwrap_or_default();
     let (Some(ts), Some(from)) = (v["timestamp"].as_str(), v["from"].as_str()) else {
         return Err(format!("message {id} names no sender or no time"));
     };
