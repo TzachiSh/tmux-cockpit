@@ -104,7 +104,7 @@ Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is
 missing, older than the plugin or on another hook ABI is said on the tmux
 client alone. A hook that Claude Code's timeout killed writes none either
-(#2711). Nor does a cut on `@panestate`'s own name, below: tmux takes the call,
+(#2711), and neither does one that found no tmux server, as it had no work. Nor does a cut on `@panestate`'s own name, below: tmux takes the call,
 and nothing reads the state back (#2719).
 
 A hook on a clean read touches no file for the log. A hook that fails, or

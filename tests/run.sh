@@ -23671,7 +23671,10 @@ rc=0|" "$SSRC|$(ss_all)"
 # #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace and each plugin's switch with
 # one tmux call of its own, after scrub_state's under the scrub. With @cockpit_trace on, each
 # call's line is in the folder the scrub picks. A server that does not answer that read gets no
-# write, the scrub off too (ruling 7).
+# write, the scrub off too (ruling 7), and no line in tui.log either: tmux says no server runs
+# on none-bin's socket, whose folder is there, "no server running on" (data::no_server), and the
+# hook that found no server logs nothing (#2699). no_server's other wording, for a socket whose
+# folder is gone, is data.rs's unit row's.
 SSU=aaaaaaaa-1111-4222-8333-444444444444
 SSUSUB='{"session_id":"'"$SSU"'","agent_id":"a1"}'
 ss_new

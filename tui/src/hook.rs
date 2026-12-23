@@ -36,7 +36,7 @@
 //! reads both with one tmux call. `acct-note`'s writes come from [`plan::note`], and its edge also
 //! reads the file of the pane's account, after tmux names that account. The session plugin writes
 //! tmux options, not files, by the rules [`session`] holds.
-use crate::data::{Fault, Launch, acts, options_and_reads};
+use crate::data::{Fault, Kind, Launch, acts, options_and_reads};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -276,15 +276,19 @@ fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
 /// ([`crate::data::log`], #2699): `hook <verb> <pane>: failed, <kind>`, the pane TMUX_PANE when
 /// [`env::pane`] takes it and `-` when it does not, and the fault's [`crate::data::Kind`] word,
 /// or `hook <verb> <pane>: failed` for a kind with no word. The line holds none of the why's
-/// words, which can name a pane or a folder.
+/// words, which can name a pane or a folder. A fault of [`Kind::NoServer`] writes no line: the
+/// hook had no work to do and nobody to tell, and with the scrub off it would make the state
+/// folder only to hold that line (#2119).
 fn ends(verb: &str, done: Result<(), Fault>) -> Exit {
     match done {
         Ok(()) => Exit::Done,
         Err(f) => {
             crate::out::err_line(format_args!("cockpit-tui: hook: {}", f.why));
-            let pane = env::pane(std::env::var_os("TMUX_PANE").as_deref()).ok().flatten();
-            let kind = f.kind.word().map(|w| format!(", {w}")).unwrap_or_default();
-            crate::data::log(&format!("hook {verb} {}: failed{kind}", pane.as_deref().unwrap_or("-")));
+            if f.kind != Kind::NoServer {
+                let pane = env::pane(std::env::var_os("TMUX_PANE").as_deref()).ok().flatten();
+                let kind = f.kind.word().map(|w| format!(", {w}")).unwrap_or_default();
+                crate::data::log(&format!("hook {verb} {}: failed{kind}", pane.as_deref().unwrap_or("-")));
+            }
             Exit::Failed
         }
     }

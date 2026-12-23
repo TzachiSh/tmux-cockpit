@@ -147,7 +147,8 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// made, each try one (#2699). `label` names the read in the log's line for each cut answer
 /// ([`reread`]), with `pane`. A fault comes with its [`Kind`]: [`Kind::Cut`] for a third cut,
 /// [`Kind::Refused`] for a record no cut prints, [`Kind::NoAnswer`] for a tmux killed past
-/// [`TMUX_WAIT`], and [`Kind::Failed`] for any other.
+/// [`TMUX_WAIT`], [`Kind::NoServer`] for a tmux whose words say no server runs, by [`no_server`],
+/// and [`Kind::Failed`] for any other.
 pub(crate) fn options_and_reads(
     label: &str,
     names: &[&str],
@@ -208,6 +209,10 @@ pub(crate) fn options_and_reads(
                 kind: Kind::NoAnswer,
                 why: gave(&e.to_string()),
             },
+            Reread::Tmux(TmuxError::Failed(said)) if no_server(&said) => Fault {
+                kind: Kind::NoServer,
+                why: gave(&said),
+            },
             Reread::Tmux(e) => Fault::from(gave(&e.to_string())),
             Reread::Cut(why) => Fault { kind: Kind::Cut, why },
             Reread::Bad(why) => Fault { kind: Kind::Refused, why },
@@ -236,6 +241,9 @@ pub(crate) enum Kind {
     NoAnswer,
     /// An answer held a record no cut prints ([`Reread::Bad`]).
     Refused,
+    /// No tmux server runs on the socket. tmux's words are the only sign, read by [`no_server`]
+    /// as layout's start read does: its client exits 1 for this and for a command that fails.
+    NoServer,
     /// Any other fault.
     Failed,
 }
@@ -248,7 +256,7 @@ impl Kind {
             Kind::Cut => Some("cut"),
             Kind::NoAnswer => Some("no answer"),
             Kind::Refused => Some("refused"),
-            Kind::Failed => None,
+            Kind::Failed | Kind::NoServer => None,
         }
     }
 }
