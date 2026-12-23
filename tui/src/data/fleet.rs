@@ -5,7 +5,8 @@
 //! `COCKPIT_FLEET_PARALLEL=8`). The board runs [`locate_then_count`] instead,
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
-use super::gitsafe::{Head, NoStat, NotRun, PROBE_WAIT, Stat, head, is_sha, run_by, tree_stat};
+use super::branches::head_line;
+use super::gitsafe::{BRANCH, Head, NoStat, NotRun, OnBranch, PROBE_WAIT, Stat, branch_said, head, is_sha, run_by, tree_stat};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -224,33 +225,42 @@ where
 /// [`Located::Unresolved`] when the git dir or the common dir does not resolve
 /// ([`real`]), as the repo and the worktree are not known then (#2094), when
 /// rev-parse answered but [`parse`] refused the answer's shape: the fields are
-/// not known then either (#2328), and when [`head_at`] cannot read HEAD. [`Located::NoRepo`] for a relative path, or
-/// outside a repo, where rev-parse prints nothing. [`Located::TimedOut`] past
-/// [`PROBE_WAIT`] (#2367), [`Located::WaitFailed`] when the wait for it failed (#2459).
+/// not known then either (#2328), and when [`head_at`] cannot read HEAD.
+/// [`Located::NoRepo`] for a relative path, or outside a repo, where rev-parse
+/// prints nothing. [`Located::TimedOut`] when rev-parse and [`head_at`]'s git run
+/// past [`PROBE_WAIT`] (#2367), [`Located::WaitFailed`] when the wait for either
+/// failed (#2459).
 pub(crate) fn probe(p: &str) -> Located {
+    match located(p, Instant::now() + PROBE_WAIT) {
+        Ok(at) => at,
+        Err(NotRun::Late) => Located::TimedOut,
+        Err(NotRun::WaitFailed(_)) => Located::WaitFailed,
+    }
+}
+
+/// [`probe`]'s reading, its gits within `end`, and why one gave no answer.
+fn located(p: &str, end: Instant) -> Result<Located, NotRun> {
     // #452: a relative path, or none, would describe the board's own tree
     if !Path::new(p).is_absolute() {
-        return Located::NoRepo;
+        return Ok(Located::NoRepo);
     }
     let args = ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
-    let out = match run_by(p, &[], None, &args, Instant::now() + PROBE_WAIT) {
-        Ok((_, out)) => out,
-        Err(NotRun::Late) => return Located::TimedOut,
-        Err(NotRun::WaitFailed(_)) => return Located::WaitFailed,
-    };
+    let (_, out) = run_by(p, &[], None, &args, end)?;
     let out = String::from_utf8_lossy(&out);
     let Some([root, gd, common]) = parse(&out) else {
-        return if out.is_empty() { Located::NoRepo } else { Located::Unresolved };
+        return Ok(if out.is_empty() { Located::NoRepo } else { Located::Unresolved });
     };
-    let placed = real(p, &gd).zip(real(p, &common));
-    match placed.and_then(|(git_dir, common)| Some((head_at(&git_dir)?, common))) {
-        Some((at, common)) => Located::Repo {
+    let Some((git_dir, common)) = real(p, &gd).zip(real(p, &common)) else {
+        return Ok(Located::Unresolved);
+    };
+    Ok(match head_at(&git_dir, end)? {
+        Some(at) => Located::Repo {
             loc: loc_of(&root, &common, &at),
             root,
             gitdir: gd,
         },
         None => Located::Unresolved,
-    }
+    })
 }
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
@@ -326,42 +336,55 @@ pub struct HeadAt {
     pub linked: bool,
 }
 
-/// The one reading of a git dir's HEAD and commondir (#2467). A symbolic HEAD names its branch,
-/// born or not, with `refs/heads/` cut off, and a ref outside it as written. A sha is a detached
-/// HEAD, cut to 7. A reftable repo's HEAD file names `refs/heads/.invalid` whatever HEAD holds,
-/// so then, and only then, git is asked: symbolic-ref, else [`head`]'s rev-parse for a detached
-/// head. A git too old to read the repo, an unreadable HEAD or one of any other shape gives None:
-/// no label is better than a false one. Linked when the git dir holds a `commondir` file, as git's
-/// get_common_dir_noenv (setup.c) reads it, and None when that file is there but cannot be read.
-pub fn head_at(gitdir: &str) -> Option<HeadAt> {
+/// The one reading of a git dir's HEAD and commondir (#2467), HEAD as [`head_line`] reads it. A
+/// symbolic HEAD names its branch, born or not, with `refs/heads/` cut off, and a ref outside it
+/// as written. A sha is a detached HEAD, cut to 7. A reftable repo's HEAD file names
+/// `refs/heads/.invalid` whatever HEAD holds, so then, and only then, git is asked, by
+/// [`reftable`] within `end`. A git too old to read the repo, an unreadable HEAD or one of any
+/// other shape gives None: no label is better than a false one. Linked when the git dir holds a
+/// `commondir` file, as git's get_common_dir_noenv (setup.c) reads it, and None when that file
+/// is there but cannot be read. A git past `end`, or whose wait failed, is that [`NotRun`].
+pub fn head_at(gitdir: &str, end: Instant) -> Result<Option<HeadAt>, NotRun> {
     let g = Path::new(gitdir);
-    let file = std::fs::read_to_string(g.join("HEAD")).ok()?;
-    let line = file.trim_end_matches(['\n', '\r']);
+    let Some(line) = head_line(&g.join("HEAD")) else { return Ok(None) };
     let at = match line.strip_prefix("ref: ") {
-        Some("refs/heads/.invalid") => reftable(gitdir)?,
+        Some("refs/heads/.invalid") => {
+            // --git-dir, so git takes the dir as named and safe.bareRepository=explicit
+            // refuses no linked worktree of a bare repo
+            let named = [format!("--git-dir={gitdir}")];
+            match reftable(|a: &[&str]| run_by(gitdir, &named, None, a, end))? {
+                Some(at) => at,
+                None => return Ok(None),
+            }
+        }
         Some(r) => At::Branch(r.strip_prefix("refs/heads/").unwrap_or(r).to_string()),
-        None if is_sha(line) => At::Detached(line[..7].to_string()),
-        None => return None,
+        None if is_sha(&line) => At::Detached(line[..7].to_string()),
+        None => return Ok(None),
     };
     let linked = match std::fs::read(g.join("commondir")) {
         Ok(_) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => return None,
+        Err(_) => return Ok(None),
     };
-    Some(HeadAt { at, linked })
+    Ok(Some(HeadAt { at, linked }))
 }
 
-/// A reftable repo's HEAD, from git run in its git dir (#2467): the branch symbolic-ref names,
-/// else the commit [`head`] reads, cut to 7. None when git cannot read it.
-fn reftable(gitdir: &str) -> Option<At> {
-    let run = |args: &[&str]| run_by(gitdir, &[], None, args, Instant::now() + PROBE_WAIT);
-    if let Ok((Some(0), out)) = run(&["symbolic-ref", "--short", "-q", "HEAD"]) {
-        return Some(At::Branch(String::from_utf8_lossy(&out).trim_end().to_string()));
-    }
-    match head(run) {
-        Ok(Head::Commit(sha)) => Some(At::Detached(sha[..7].to_string())),
+/// A reftable repo's HEAD, from git as `run` runs it (#2467): the branch gitsafe's
+/// [`branch_said`] reads from [`BRANCH`], and on its detached HEAD (exit 1 alone) the commit
+/// [`head`] reads, cut to 7. None for any other answer. Why git gave none comes back as it is.
+fn reftable<E>(run: impl Fn(&[&str]) -> Result<(Option<i32>, Vec<u8>), E>) -> Result<Option<At>, E> {
+    let said = match run(&BRANCH[..])? {
+        (Some(0), out) => Ok(String::from_utf8_lossy(&out).into_owned()),
+        (code, _) => Err((code, String::new())),
+    };
+    Ok(match branch_said(said) {
+        Ok(OnBranch::Named(b)) => Some(At::Branch(b)),
+        Ok(OnBranch::Detached) => match head(&run)? {
+            Head::Commit(sha) => Some(At::Detached(sha[..7].to_string())),
+            _ => None,
+        },
         _ => None,
-    }
+    })
 }
 
 /// The row's `loc` (#312): `repo⑂branch`, plus ` · wt name` in a linked
@@ -569,7 +592,7 @@ mod tests {
     /// [`head_at`] of one fixture, its folder removed after.
     fn read_at(name: &str, sub: &str, head: &str, common: Option<&str>) -> Option<HeadAt> {
         let (d, g) = gitdir(name, sub, head, common);
-        let got = head_at(&g);
+        let got = head_at(&g, soon()).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         got
     }
@@ -641,6 +664,110 @@ mod tests {
         assert_eq!(got, Some(on("refs/remotes/o/x", false)));
     }
 
+    /// A deadline no fixture without git comes near.
+    fn soon() -> Instant {
+        Instant::now() + PROBE_WAIT
+    }
+
+    /// [`head_at`] of a git dir whose HEAD is a symlink to `refs/heads/main`, as
+    /// core.preferSymlinkRefs writes it, with that ref loose when `loose`, under `sub`.
+    fn linked_head(tag: &str, sub: &str, common: Option<&str>, loose: bool) -> Option<HeadAt> {
+        let (d, g) = gitdir(tag, sub, "", common);
+        let g = Path::new(&g);
+        std::fs::remove_file(g.join("HEAD")).unwrap();
+        std::os::unix::fs::symlink("refs/heads/main", g.join("HEAD")).unwrap();
+        if loose {
+            std::fs::create_dir_all(g.join("refs/heads")).unwrap();
+            std::fs::write(g.join("refs/heads/main"), format!("{SHA}\n")).unwrap();
+        }
+        let got = head_at(&g.display().to_string(), soon()).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        got
+    }
+
+    /// #2467: a HEAD symlink names its branch, never the commit it points at, with the ref loose
+    /// or not there (packed or unborn), and in a linked worktree too.
+    #[test]
+    fn head_at_reads_a_symlink_head_as_its_branch() {
+        assert_eq!(linked_head("symloose", ".git", None, true), Some(on("main", false)));
+        assert_eq!(linked_head("symdangling", ".git", None, false), Some(on("main", false)));
+        let got = linked_head("symlinked", "m/.git/worktrees/w1", Some("../.."), false);
+        assert_eq!(got, Some(on("main", true)));
+    }
+
+    /// #2467: a branch name that is not UTF-8 still reads, its odd byte as U+FFFD.
+    #[test]
+    fn head_at_reads_a_branch_that_is_not_utf8() {
+        let (d, g) = gitdir("notutf8", ".git", "", None);
+        std::fs::write(Path::new(&g).join("HEAD"), b"ref: refs/heads/caf\xe9\n").unwrap();
+        let got = head_at(&g, soon()).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got, Some(on("caf\u{fffd}", false)));
+    }
+
+    /// One answer of a stand-in git: its exit and stdout, or why it has none.
+    type Ran = Result<(Option<i32>, Vec<u8>), NotRun>;
+
+    /// The calls a stand-in git saw.
+    type Seen = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+    /// A stand-in for git in [`reftable`]: each call's args joined by spaces are pushed on
+    /// `seen`, and the answers are given in turn.
+    fn stand_in(answers: Vec<Ran>) -> (impl Fn(&[&str]) -> Ran, Seen) {
+        let seen = Seen::default();
+        let answers = std::cell::RefCell::new(answers.into_iter());
+        let log = seen.clone();
+        let run = move |a: &[&str]| {
+            log.borrow_mut().push(a.join(" "));
+            answers.borrow_mut().next().expect("no more answers")
+        };
+        (run, seen)
+    }
+
+    /// #2467: a reftable HEAD reads gitsafe's BRANCH answer: exit 0 is the branch, exit 1 alone
+    /// is detached and asks for the commit, any other exit gives no label and asks nothing more.
+    #[test]
+    fn reftable_reads_only_exit_1_as_detached() {
+        let (run, seen) = stand_in(vec![Ok((Some(0), b"main\n".to_vec()))]);
+        assert_eq!(reftable(run), Ok(Some(At::Branch("main".into()))));
+        assert_eq!(seen.borrow().as_slice(), ["symbolic-ref --quiet --short HEAD"]);
+        let (run, seen) = stand_in(vec![Ok((Some(1), vec![])), Ok((Some(0), format!("{SHA}\n").into_bytes()))]);
+        assert_eq!(reftable(run), Ok(Some(At::Detached("1b94824".into()))));
+        assert_eq!(seen.borrow().len(), 2);
+        let (run, seen) = stand_in(vec![Ok((Some(128), vec![]))]);
+        assert_eq!(reftable(run), Ok(None));
+        assert_eq!(seen.borrow().len(), 1, "a failed git is no detached HEAD");
+        let (run, _) = stand_in(vec![Ok((None, vec![]))]);
+        assert_eq!(reftable(run), Ok(None), "a killed git is no detached HEAD");
+    }
+
+    /// #2467: head_at hands on a reftable git past its deadline, here one already gone, as
+    /// probe's `TimedOut`, never no label. A git that cannot make a reftable repo skips.
+    #[test]
+    fn head_at_carries_a_late_git_on_a_reftable_head() {
+        let d = fresh("reftable-late");
+        if git_out(&d, &["init", "-q", "-b", "main", "--ref-format=reftable"]).is_none() {
+            std::fs::remove_dir_all(&d).unwrap();
+            eprintln!("SKIP: this git cannot make a reftable repo (git init --ref-format=reftable)");
+            return;
+        }
+        let got = head_at(&d.join(".git").display().to_string(), Instant::now());
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got, Err(NotRun::Late));
+    }
+
+    /// #2467: a git past its deadline, or whose wait failed, is that, at either call, never a
+    /// detached HEAD or no label.
+    #[test]
+    fn reftable_carries_a_late_or_unwaited_git() {
+        let (run, _) = stand_in(vec![Err(NotRun::Late)]);
+        assert_eq!(reftable(run), Err(NotRun::Late));
+        let (run, _) = stand_in(vec![Err(NotRun::WaitFailed("w".into()))]);
+        assert_eq!(reftable(run), Err(NotRun::WaitFailed("w".into())));
+        let (run, _) = stand_in(vec![Ok((Some(1), vec![])), Err(NotRun::Late)]);
+        assert_eq!(reftable(run), Err(NotRun::Late));
+    }
+
     /// [`head_at`] of a linked worktree's git dir whose file `name` is mode 000, or None where
     /// that file still reads (root), with a message.
     fn unreadable(tag: &str, name: &str) -> Option<Option<HeadAt>> {
@@ -649,7 +776,7 @@ mod tests {
         let f = Path::new(&g).join(name);
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
         let readable = std::fs::read(&f).is_ok();
-        let got = head_at(&g);
+        let got = head_at(&g, soon()).unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         if readable {
