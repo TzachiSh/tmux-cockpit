@@ -1950,18 +1950,22 @@ echo "== prefix i, f and w open on the pane they were pressed in (#494) =="
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP"; SPD=$(mktmpd)
 # The board passes no client to the binary, so for it the stub logs its caller's -c. It answers
-# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620).
-# The rows read the log by line, so it logs only info, panel and board, and every other verb exits
-# 0 unlogged: the load's `layout pinned` with no save and its `accounts dirs` with no account
-# (#2062), the poke tmux's [11] hooks run on a new window (#2255), the sweeps' state verb (#2112),
-# and bar-branch, which the load and its window and pane hooks run in the background (#2467).
+# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
+# and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
+# the load's `accounts dirs`, with no account (#2062), the poke tmux's [11] hooks run on a new
+# window (#2255), the sweeps' state verb (#2112), and bar-branch, which the load runs and then
+# runs again in the background for each pane, and its window and pane hooks run (#2467).
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
-case \$1 in info|panel|board) ;; *) exit 0 ;; esac
+[ "\$1" = layout ] && exit 0
+[ "\$1" = accounts ] && exit 0
+[ "\$1" = poke ] && exit 0
+[ "\$1" = state ] && exit 0
+[ "\$1" = bar-branch ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-c [^ ]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -4595,7 +4599,7 @@ wqt() { "$TMUX_REAL" -L "$WQ" "$@" 2>/dev/null; }
 # wq_quiet <name>: a cut block's wait after its load. The load's background sweep writes every
 # @cockpit_fmt_* and then @cockpit_fmt_v, its stamp, last in the same list (defs in
 # tui/src/panestate.rs): once the stamp is there, a format the block sets stays. The job (the sweep
-# and tmux-where) also makes clock calls of its own: wait until 0.2 s pass with none, so a walk
+# and bar-branch) also makes clock calls of its own: wait until 0.2 s pass with none, so a walk
 # counts only its own event. <name> names the block in its bad rows.
 wq_quiet() {
     local q=0
