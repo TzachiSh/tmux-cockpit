@@ -351,7 +351,8 @@ fn start_poller(config: &crate::panestate::Config) -> Result<(), String> {
 /// A SessionEnd's folder put back (#323, #2118), after the call that dropped the session's: `dir`,
 /// the record's, taken by the writers' folder rule ([`crate::data::workdir::settable`]), through
 /// [`crate::data::set_workdir`], its read and its write. A folder the rule refuses, or a read or a
-/// write that fails, is the verb's error, and the folder stays unset.
+/// write tmux refuses, is the verb's error, and the folder stays unset. A write tmux did not answer
+/// is the verb's error too, said as the pane's folder's, as it may still land (#2695).
 fn put_back(pane: &str, dir: &str) -> Result<(), String> {
     let not = "so the folder set before the session is not back";
     if !crate::data::workdir::settable(dir) {
@@ -359,7 +360,10 @@ fn put_back(pane: &str, dir: &str) -> Result<(), String> {
             "{dir:?} is not an absolute path to a folder, or holds a control character, {not}"
         ));
     }
-    crate::data::set_workdir(pane, dir).map_err(|e| e.refused_as(|e| format!("{e}, {not}")))
+    crate::data::set_workdir(pane, dir).map_err(|e| match e {
+        crate::data::WriteError::Late(_) => format!("the pane's folder: {e}"),
+        e => format!("{e}, {not}"),
+    })
 }
 
 /// What the one read gives ([`settings`]): the trace's mode, each plugin's switch, in plugin

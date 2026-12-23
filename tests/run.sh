@@ -28415,16 +28415,18 @@ is "with the board's tmux writes refused the token is kept, and the window says 
     delete-buffer -b zzexact >/dev/null 2>&1
 # #2695: a clear that tmux makes but does not answer in 2 s may have cleared the screen: the window
 # says so, not that the screen could not be cleared. A shim as the board's COCKPIT_TMUX runs the
-# clear, then holds its answer 3 s, past the 2 s the board waits. It holds a delete-buffer's the same
-# way, so the buffer that is exactly the token goes, and the window says that delete may still land.
-# The board puts -u before each call (data::tmux_argv), so neither pattern is anchored at the start.
+# clear, then holds its answer 3 s, past the 2 s the board waits. It holds the first delete-buffer's
+# the same way, of two buffers that are exactly the token: that one may still go, and the window
+# says so, and the board goes on to the other, which goes. The board puts -u before each call
+# (data::tmux_argv), so neither pattern is anchored at the start.
 printf '%s\n' '#!/bin/sh' 'case "$*" in' \
-    "    *'send-keys -R'* | *'delete-buffer '*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" 'esac' \
-    "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzclear"
+    "    *'send-keys -R'*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" \
+    "    *'delete-buffer '*) [ -e '$alsd/held' ] || { : > '$alsd/held'; '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0; } ;;" \
+    'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzclear"
 chmod +x "$alsd/zzclear"
-rm -rf "$alsh/.claude-2" "$alsd/xdg"
-"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzclear" \; set-buffer -b zzexact "$alstv" \
-    >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg" "$alsd/held"
+"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzclear" \; set-buffer -b zzexact "$alstv" \; \
+    set-buffer -b zzexact2 "$alstv" >/dev/null 2>&1
 als_add
 als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
@@ -28439,15 +28441,43 @@ case $(als_text) in
 esac
 is "a clear tmux does not answer is said as one that may still land, not as one that could not (#2695)" \
     "said" "$alstc"
+alstc=$(als_text)
+case $alstc in
+    *"could not be checked for the token"*) alstr=refused ;;
+    *"tmux did not answer delete-buffer in 2 s; it may still do it"*) alstr=said ;;
+    *) alstr=unsaid ;;
+esac
+case $alstc in *"removed 1 tmux buffers that held the token"*) alstr="$alstr|removed" ;; esac
+is "a buffer delete tmux does not answer is said as one that may still land, and the other buffer still goes (#2695)" \
+    "said|removed|" "$alstr|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x -e zzexact -e zzexact2)"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX >/dev/null 2>&1
+"$TMUX_REAL" -L "$ALS" delete-buffer -b zzexact \; delete-buffer -b zzexact2 >/dev/null 2>&1
+rm -f "$alsd/held"
+# A buffer tmux cannot read stops the check, and the window says the buffers could not be checked,
+# with tmux's words: the buffers not read may still hold the token (#2695). A shim as the board's
+# COCKPIT_TMUX fails the read of zzbad with words of its own.
+printf '%s\n' '#!/bin/sh' 'case "$*" in' \
+    "    *'show-buffer -b zzbad') echo 'zz no read' >&2; exit 1 ;;" \
+    'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzread"
+chmod +x "$alsd/zzread"
+rm -rf "$alsh/.claude-2" "$alsd/xdg"
+"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzread" \; set-buffer -b zzbad "$alstv" \
+    >/dev/null 2>&1
+als_add
+als_offer
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+als_paste
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
 case $(als_text) in
-    *"could not be checked for the token"*) alstc=refused ;;
-    *"tmux did not answer delete-buffer in 2 s; it may still do it"*) alstc=said ;;
+    *"the tmux buffers could not be checked for the token: zz no read"*) alstc=said ;;
     *) alstc=unsaid ;;
 esac
-is "a buffer delete tmux does not answer is said as one that may still land, and the buffer goes (#2695)" \
-    "said|" "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zzexact)"
-"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX >/dev/null 2>&1
-"$TMUX_REAL" -L "$ALS" delete-buffer -b zzexact >/dev/null 2>&1
+is "a buffer tmux cannot read stops the check, and the window says the buffers could not be checked (#2695)" \
+    "said" "$alstc"
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX \; delete-buffer -b zzbad \
+    >/dev/null 2>&1
 # A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
 # name, which -t would take as that session's active pane: the add's own window, as tmux makes a
 # new window the current one. The clear is refused and said, and the window keeps the lines it
@@ -38252,7 +38282,7 @@ feed "$(printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"othe
     env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" \
         PATH="$SCF/late:$SCF:$PATH" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" "$DIR/scripts/agent-state" sub-end
 is "#2695: a put-back tmux does not answer is said as one that may still land, and the folder is back" \
-    "$sc_say tmux did not answer set-option in 2 s; it may still do it|$SCD/w" \
+    "$sc_say the pane's folder: tmux did not answer set-option in 2 s; it may still do it|$SCD/w" \
     "$(cat "$SCF/shown")|$(sc_dir)"
 # A board older than the plugin, or one on an older hook ABI, puts no dir back at SessionEnd: the
 # sub verb's hook asks the launch gate itself, so hook_run says why under sub-end's name, and the
