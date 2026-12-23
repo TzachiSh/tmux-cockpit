@@ -331,8 +331,8 @@ pub struct HeadAt {
 /// HEAD, cut to 7. A reftable repo's HEAD file names `refs/heads/.invalid` whatever HEAD holds,
 /// so then, and only then, git is asked: symbolic-ref, else [`head`]'s rev-parse for a detached
 /// head. A git too old to read the repo, an unreadable HEAD or one of any other shape gives None:
-/// no label is better than a false one. Linked when `commondir` names a folder, read as git does:
-/// its line with a trailing LF and CR cut, relative to the git dir unless absolute.
+/// no label is better than a false one. Linked when the git dir holds a `commondir` file, as git's
+/// get_common_dir_noenv (setup.c) reads it, and None when that file is there but cannot be read.
 pub fn head_at(gitdir: &str) -> Option<HeadAt> {
     let g = Path::new(gitdir);
     let file = std::fs::read_to_string(g.join("HEAD")).ok()?;
@@ -343,10 +343,11 @@ pub fn head_at(gitdir: &str) -> Option<HeadAt> {
         None if is_sha(line) => At::Detached(line[..7].to_string()),
         None => return None,
     };
-    let linked = std::fs::read_to_string(g.join("commondir")).is_ok_and(|c| {
-        let c = c.trim_end_matches(['\n', '\r']);
-        !c.is_empty() && g.join(c).is_dir()
-    });
+    let linked = match std::fs::read(g.join("commondir")) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return None,
+    };
     Some(HeadAt { at, linked })
 }
 
@@ -355,8 +356,7 @@ pub fn head_at(gitdir: &str) -> Option<HeadAt> {
 fn reftable(gitdir: &str) -> Option<At> {
     let run = |args: &[&str]| run_by(gitdir, &[], None, args, Instant::now() + PROBE_WAIT);
     if let Ok((Some(0), out)) = run(&["symbolic-ref", "--short", "-q", "HEAD"]) {
-        let b = String::from_utf8_lossy(&out).trim_end().to_string();
-        return (!b.is_empty()).then_some(At::Branch(b));
+        return Some(At::Branch(String::from_utf8_lossy(&out).trim_end().to_string()));
     }
     match head(run) {
         Ok(Head::Commit(sha)) => Some(At::Detached(sha[..7].to_string())),
@@ -641,32 +641,34 @@ mod tests {
         assert_eq!(got, Some(on("refs/remotes/o/x", false)));
     }
 
-    /// #2467: a HEAD that cannot be read gives no label. Skipped where it still reads (root).
-    #[test]
-    fn head_at_gives_no_label_for_an_unreadable_head() {
+    /// [`head_at`] of a linked worktree's git dir whose file `name` is mode 000, or None where
+    /// that file still reads (root), with a message.
+    fn unreadable(tag: &str, name: &str) -> Option<Option<HeadAt>> {
         use std::os::unix::fs::PermissionsExt;
-        let (d, g) = gitdir("unreadable", ".git", "ref: refs/heads/main\n", None);
-        let head = Path::new(&g).join("HEAD");
-        std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let readable = std::fs::read(&head).is_ok();
+        let (d, g) = gitdir(tag, "m/.git/worktrees/w1", "ref: refs/heads/main\n", Some("../.."));
+        let f = Path::new(&g).join(name);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read(&f).is_ok();
         let got = head_at(&g);
-        std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         if readable {
-            eprintln!("SKIP: a mode 000 HEAD still reads here");
-            return;
+            eprintln!("SKIP: a mode 000 {name} still reads here");
         }
-        assert_eq!(got, None);
+        (!readable).then_some(got)
     }
 
-    /// #2467: a commondir naming no folder is no linked worktree.
+    /// #2467: a HEAD that cannot be read gives no label.
     #[test]
-    fn head_at_reads_a_commondir_naming_no_folder_as_no_worktree() {
-        let (d, g) = gitdir("nocommon", ".git", "ref: refs/heads/main\n", None);
-        std::fs::write(Path::new(&g).join("commondir"), "../gone\n").unwrap();
-        let got = head_at(&g);
-        std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!(got, Some(on("main", false)));
+    fn head_at_gives_no_label_for_an_unreadable_head() {
+        assert!(matches!(unreadable("unreadable", "HEAD"), None | Some(None)));
+    }
+
+    /// #2467: a commondir that is there but cannot be read gives no label, as git dies on it,
+    /// never a main checkout's.
+    #[test]
+    fn head_at_gives_no_label_for_an_unreadable_commondir() {
+        assert!(matches!(unreadable("unreadcommon", "commondir"), None | Some(None)));
     }
 
     /// #2328: in a repo whose folder is named "a\nb", rev-parse's fields shift,
@@ -810,6 +812,7 @@ mod tests {
         }
         let top = d.display().to_string();
         let file = std::fs::read_to_string(d.join(".git/HEAD")).unwrap_or_default();
+        let unborn = branch(&probe(&top).facts("").0).to_string();
         let made = git_out(&d, &["commit", "-q", "--allow-empty", "-m", "i"]).is_some();
         let sha = git_out(&d, &["rev-parse", "HEAD"]).unwrap_or_default();
         let on = branch(&probe(&top).facts("").0).to_string();
@@ -817,6 +820,7 @@ mod tests {
         let off = branch(&probe(&top).facts("").0).to_string();
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!((file.trim_end(), made, detached), ("ref: refs/heads/.invalid", true, true));
-        assert_eq!((on.as_str(), off), ("main", format!("@{}", sha.get(..7).unwrap_or("none"))));
+        let want = format!("@{}", sha.get(..7).unwrap_or("none"));
+        assert_eq!((unborn.as_str(), on.as_str(), off), ("main", "main", want));
     }
 }
