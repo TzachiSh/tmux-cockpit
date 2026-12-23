@@ -250,7 +250,7 @@ impl Tick {
     /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
     /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711).
     fn scan(&self) -> Result<Scan, Reread> {
-        let rows = pane_listing(&self.fmt, '\t')?;
+        let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
         let root = proc_root();
