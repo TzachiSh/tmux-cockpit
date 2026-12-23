@@ -3,7 +3,7 @@
 //! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
-use crate::data::{LISTING_CUT, LayoutPane, Unlisted};
+use crate::data::{LayoutPane, Unlisted, cut_words};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -124,7 +124,7 @@ fn missing(save: &str) -> String {
 fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, String> {
     let (name, v) = read_named(dir, save)?;
     let (live, left_out) = w.panes().map_err(|e| match e {
-        Unlisted::Cut => format!("the live read: {LISTING_CUT}"),
+        Unlisted::Cut => format!("the live read: {}", cut_words("pane listing")),
         Unlisted::Failed(why) => why,
     })?;
     if left_out > 0 {
