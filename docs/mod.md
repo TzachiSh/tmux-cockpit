@@ -25,6 +25,7 @@ hooks keep every other state change.
 | `turn.complete` on the main loop, reason `aborted` (Esc or Ctrl-C) | `turn.end`, outcome `aborted` |
 | `turn.complete` on the main loop, reason `error` (an API error) | `turn.end`, outcome `error` |
 | `turn.complete` on the main loop, reason `answer` | `input.ended` |
+| `turn.start` on the main loop | `turn.start`, which lifts `done` to `running`: a prompt queued during a turn runs its `UserPromptSubmit` at Enter, so the next turn it starts after `Stop` gets no settings hook (#2799) |
 | anything else: a refusal, a subagent's turn, any other event | nothing |
 
 Settings `Stop` does not fire on an interrupted turn, so before the mod the
@@ -729,7 +730,8 @@ mode leaves: nobody can tell whether someone types there.
 
 ## How it runs
 
-- `register.js` hooks `turn.complete`, and keeps no state between those events.
+- `register.js` hooks `turn.start` and `turn.complete`, and keeps no state
+  between those events.
   At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook
@@ -747,7 +749,7 @@ mode leaves: nobody can tell whether someone types there.
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
   output.
-- The pane is read with `$.env.get("TMUX_PANE")` at each `turn.complete`, since
+- The pane is read with `$.env.get("TMUX_PANE")` at each of those events, since
   no `session.start` follows `/clear`. With no pane (Claude Code outside tmux)
   the mod runs nothing.
 - The line goes on stdin to `scripts/cockpit-event`, found at
