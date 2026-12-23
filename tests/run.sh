@@ -3283,11 +3283,11 @@ lq_tl() { printf '%s|%s' "$(cd "$LQD/pw" 2>/dev/null && find . -type f)" \
     "$(tail -n 1 "$LQD/pw/tmux-cockpit/tui.log" 2>&1 | sed 's/^[0-9]* //')"; }
 lqp $'%1\001x'; lqrc=$?
 is "a TMUX_PANE holding a control character is said on the client in one line, the control a space" \
-    "0|1|$LQH %1 x is no pane id, so it wrote nothing|./tmux-cockpit/tui.log|hook sub-start -: failed, failed" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|./tmux-cockpit/tui.log|hook sub-start -: failed" \
     "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(lq_tl)"
 lqp $'%1\nx'; lqrc=$?
 is "a TMUX_PANE holding a newline is said on the client in one whole line, the newline a space" \
-    "0|1|$LQH %1 x is no pane id, so it wrote nothing|./tmux-cockpit/tui.log|hook sub-start -: failed, failed" \
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|./tmux-cockpit/tui.log|hook sub-start -: failed" \
     "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(lq_tl)"
 # #2699: a verb that fails writes one line in cockpit-tui's log, the tui.log lib/xdg.sh's tui_log
 # names in the state folder, which hook_run hands the board: the verb, the pane and the kind, here
@@ -23703,7 +23703,8 @@ is "the scrub off and no server for the trace read: exit 0, nothing said, no log
     "rc=0|" "$SSRC|$(ss_all)"
 # #2119: subagent-log's switch, @cockpit_plugin_subagent-log, rides that one read. off runs no
 # plugin, observe drops its row and the default trace names the drop, and a value that names no
-# switch fails the hook, which agent-state still ends with 0.
+# switch fails the hook, which agent-state still ends with 0. The client shows that fault, and
+# tui.log keeps its one line, the hook's, as its record (#2699).
 "$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log off
 ss_new
 feed "$SSUSUB"$'\n' \
@@ -23723,8 +23724,9 @@ ss_new
 SSRC=$(feed "$SSUSUB"$'\n' \
     ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start 2>&1
     echo "rc=$?")
-is "a switch set to no switch's name: agent-state exits 0 and writes nothing (#2119)" \
-    "rc=0|" "$SSRC|$(ss_all)"
+is "a switch set to no switch's name: agent-state exits 0 and writes only the hook's line in tui.log (#2119, #2699)" \
+    "rc=0|own/tmux-cockpit/tui.log |hook sub-start $SSP: failed" \
+    "$SSRC|$(ss_all)|$(sed 's/^[0-9]* //' "$SSD/own/tmux-cockpit/tui.log" 2>&1)"
 "$TMUX_REAL" -L "$SS" set-option -gu @cockpit_plugin_subagent-log
 ss_new
 feed "$(printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}' \

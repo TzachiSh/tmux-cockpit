@@ -274,16 +274,17 @@ fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
 
 /// How `verb`'s work ends: done, or failed with why on stderr and one line in the log
 /// ([`crate::data::log`], #2699): `hook <verb> <pane>: failed, <kind>`, the pane TMUX_PANE when
-/// [`env::pane`] takes it and `-` when it does not, and the fault's [`crate::data::Kind`] word. The
-/// line holds none of the why's words, which can name a pane or a folder.
+/// [`env::pane`] takes it and `-` when it does not, and the fault's [`crate::data::Kind`] word,
+/// or `hook <verb> <pane>: failed` for a kind with no word. The line holds none of the why's
+/// words, which can name a pane or a folder.
 fn ends(verb: &str, done: Result<(), Fault>) -> Exit {
     match done {
         Ok(()) => Exit::Done,
         Err(f) => {
             crate::out::err_line(format_args!("cockpit-tui: hook: {}", f.why));
             let pane = env::pane(std::env::var_os("TMUX_PANE").as_deref()).ok().flatten();
-            let kind = f.kind.word();
-            crate::data::log(&format!("hook {verb} {}: failed, {kind}", pane.as_deref().unwrap_or("-")));
+            let kind = f.kind.word().map(|w| format!(", {w}")).unwrap_or_default();
+            crate::data::log(&format!("hook {verb} {}: failed{kind}", pane.as_deref().unwrap_or("-")));
             Exit::Failed
         }
     }

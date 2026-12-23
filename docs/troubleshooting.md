@@ -94,12 +94,13 @@ microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The line
   msg's list), `account panes` (the panes of one account), and
   `restore read %5` (a restore's read of one pane).
 - `hook session %5: failed, <kind>`: the verb failed. The kind is `cut`,
-  `no answer` (tmux did not answer within 2 s), `refused` (tmux's answer held a
-  record no cut prints) or `failed` (any other fault). `-` stands for no pane.
+  `no answer` (tmux did not answer within 2 s) or `refused` (tmux's answer held
+  a record no cut prints). Any other fault gives `hook session %5: failed`
+  alone. `-` stands for no pane.
   The reason itself is shown on the tmux client and never written in the log,
   as it can name a folder.
 
-Grep the log for `tmux cut` and `failed,` near the time the state stopped
+Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is
 missing, older than the plugin or on another hook ABI is said on the tmux
 client alone. A hook that Claude Code's timeout killed writes none either

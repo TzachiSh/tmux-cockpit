@@ -226,8 +226,8 @@ pub(crate) enum Parsed {
 }
 
 /// How a hook's fault came about, as the hook's line in the log names it (#2699): one fixed word
-/// each ([`Kind::word`]), so the line holds none of the fault's own words, which can name a pane or
-/// a folder.
+/// each but [`Kind::Failed`] ([`Kind::word`]), so the line holds none of the fault's own words,
+/// which can name a pane or a folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// Every try's answer was cut ([`Reread::Cut`]).
@@ -241,13 +241,14 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// The kind's word in the log's line.
-    pub(crate) fn word(self) -> &'static str {
+    /// The kind's word in the log's line after `failed`, none for [`Kind::Failed`], which the
+    /// line's `failed` already says.
+    pub(crate) fn word(self) -> Option<&'static str> {
         match self {
-            Kind::Cut => "cut",
-            Kind::NoAnswer => "no answer",
-            Kind::Refused => "refused",
-            Kind::Failed => "failed",
+            Kind::Cut => Some("cut"),
+            Kind::NoAnswer => Some("no answer"),
+            Kind::Refused => Some("refused"),
+            Kind::Failed => None,
         }
     }
 }
