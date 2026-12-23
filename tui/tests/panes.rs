@@ -200,7 +200,7 @@ fn panes_says_when_it_cannot_print() {
 }
 
 /// #2718: on a real tmux each name reads its own field: the state and the session with each
-/// newline, tab and `\x1f` as a space (the class of `data::clean_option`), so the value splits
+/// newline, tab and `\x1f` as a space (the class of `data::clean_option!`), so the value splits
 /// no row or field, state and review only on the pane that runs an agent by the glob, so a mark
 /// left on a shell is not read, and agent 1 there and 0 on the shell. made, the board's resume
 /// token (#2746), is read on every pane, cleaned the same way.
