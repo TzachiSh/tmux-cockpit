@@ -249,9 +249,14 @@ while :; do
             elif fault=$(folder_fault "$dir"); then
                 printf "✕ cockpit: not resumed: %s's start folder %s\n" \
                     "$(label_ask "$target")" "$fault" > "$note"
-            # The checks above hold whatever the client is. This one goes last, before the split.
+            # The checks above hold whatever the client is. This one and the listing's below
+            # go right before the split.
             elif ! need_client resume; then
                 :
+            # #2746: the resume finds its pane in cockpit-tui panes id,made, so a board that cannot
+            # list it splits nothing.
+            elif ! tui_panes id,made; then
+                printf '✕ cockpit: not resumed: %s\n' "$REPLY" > "$note"
             # cockpit-tui reads the target's account itself, with its session id, and a refusal is
             # exit 1 with one line on stderr (#1746), which goes in the note. Any other failure,
             # usage from an older binary included, is left to the log.
@@ -284,18 +289,56 @@ while :; do
                 # empty after a signal, so the line names the signal, a number on Linux.
                 keep="cockpit: the resume of ${want:0:8} ended with"
                 keep+=" #{?pane_dead_signal,signal #{pane_dead_signal},status #{pane_dead_status}}."
-                new=$(tmux split-window -P -F '#{pane_id}' -t "$target" -c "$(fesc "$dir")" \
+                # #2746: the split prints nothing. tmux's format time limit could cut a -P -F answer
+                # while the pane was made, and the board said not resumed while claude ran. The
+                # set-options after the split mark the new pane with @cockpit_made, a token of the
+                # board's pid and a count of its splits, and the pane is the one that holds it in
+                # cockpit-tui panes. The listing is read whatever the split's exit: tmux exits
+                # non-zero for a failed after-split-window hook of the user's while the pane runs. A
+                # grouped or linked window lists its pane once per session, the same id each time.
+                # Each set stands twice on purpose: set-option expands its option name as a format,
+                # and a cut there gives an empty name, so that set lands nothing (cmd-set-option.c,
+                # format_check_time). Without -q its error would also end the rest of the sequence;
+                # -q hides only a cut or unknown name and a pane that is gone, so the sequence goes
+                # on. One call jumps the clock once, so one cut takes one command's name and its
+                # copy lands. Do not merge the copies or drop the -q.
+                made_n=$((${made_n:-0} + 1))
+                tok="b$$n$made_n"
+                tmux split-window -t "$target" -c "$(fesc "$dir")" \
                     -m "$keep A key closes this pane." "$run" \; \
-                    set-option -p remain-on-exit failed-key 2>/dev/null)
-                if is_pane "$new"; then
-                    log "resumed session $want in $new beside $target"
-                    tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
-                    tmux select-window -t "$new" 2>/dev/null
-                    tmux select-pane -t "$new" 2>/dev/null
-                    exit 0
+                    set-option -pq remain-on-exit failed-key \; \
+                    set-option -pq remain-on-exit failed-key \; \
+                    set-option -pq @cockpit_made "$tok" \; \
+                    set-option -pq @cockpit_made "$tok" 2>/dev/null
+                split=$?
+                new=''
+                if ! tui_panes id,made; then
+                    log "resume of $want: the split exited $split, and the listing failed: $REPLY"
+                    printf '✕ cockpit: cannot tell whether the resume of %s started: %s\n' \
+                        "${want:0:8}" "$REPLY" > "$note"
+                else
+                    # A grouped window lists its pane once per session, all under one id. Two ids
+                    # with the token need a reused pid, the same count and a leftover mark: the last.
+                    while IFS=$'\x1f' read -r id made; do
+                        [ "$made" != "$tok" ] || new=$id
+                    done <<< "$PANE_ROWS"
+                    if [ -n "$new" ]; then
+                        tmux set-option -p -u -t "$new" @cockpit_made 2>/dev/null
+                        log "resumed session $want in $new beside $target"
+                        tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
+                        tmux select-window -t "$new" 2>/dev/null
+                        tmux select-pane -t "$new" 2>/dev/null
+                        exit 0
+                    fi
+                    log "resume of $want: no pane holds the mark $tok, and the split exited $split"
+                    if [ "$split" != 0 ]; then
+                        printf '✕ cockpit: not resumed: tmux would not split %s\n' \
+                            "$(label_ask "$target")" > "$note"
+                    else
+                        printf '✕ cockpit: the resume of %s closed its pane at once\n' \
+                            "${want:0:8}" > "$note"
+                    fi
                 fi
-                printf '✕ cockpit: not resumed: tmux would not split %s\n' \
-                    "$(label_ask "$target")" > "$note"
             fi
             ;;
         # #1725: the board's `m`. `cockpit-tui accounts switch` moves the pane's claude to the
