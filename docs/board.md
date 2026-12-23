@@ -617,13 +617,15 @@ space, and control, bidi, line separator and paragraph separator characters are
 dropped, #1887). A note that fails those rules is logged and not shown.
 
 A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`,
-`accounts/`, `trace/` (#2119) and `review/` (#2112) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
+`accounts/`, `trace/` (#2119), `review/` (#2112) and `msg/` (#2676) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
 `trace/` that is a link, another user's or open to others gets no hook write, and nothing reads it:
 not the board, `cockpit-tui accounts` or the doctor (#1921, #1946).
 `writes/` holds that rule for the hook's write since #1936 moved its writer into the hook, and
 scripts/lib/writes.sh still reads it as it finds it. A `review/` that is a link, another user's or
 open to others gets no concession: `cockpit-tui concede` says why and records nothing (#2112).
-The board puts the first of the five that the store refuses on its footer as `✕ hooks:` and the
+A `msg/` that is a link, another user's or open to others gets no /clear link, and cockpit-msg
+refuses to use it (#2676).
+The board puts the first of the six that the store refuses on its footer as `✕ hooks:` and the
 store's line, with what to do, once per run and never over another note (`hook::refused_dir`):
 
 ```
@@ -833,42 +835,57 @@ keys.
 `{"dir":"<path>","source":"<source>"}`: the work dir by the board's rule (`dir` in
 [data::Pane](contributing/tui-code.md#datapane)) and its source as `workdir --source` prints
 it (#1355), for scripts. The screen's root, base and review dir follow that work dir (#500),
-as `prefix r` does since it asks `workdir` for its tree (#470). For an agent's pane, the screen and
-`info --json` name the folder and source `workdir --source` prints, off the board's own
-row and candidates, never a `claude agents` lookup (#1355). `workdir` exits 1 where
-that folder is not on disk, and the screen still shows it. For a pane the board does
-not count, `workdir` exits 1 and the screen reads the folder as goto does:
-`@cockpit_dir`, else `@cockpit_cwd`, else its cwd. The `doing`, `said` and `asked`
-rows may still ask `claude agents` for the transcript.
+as `prefix r` does since it asks `workdir` for its tree (#470). For every pane, the
+screen and `info --json` name the folder and source `workdir --source` prints, by
+the one rule (`pane_work`, #2467): an agent's off the board's own row and
+candidates, never a
+`claude agents` lookup (#1355), and a pane the board does not count, or an agent's
+whose folder is not on disk, its `@cockpit_dir` when that is a folder, else its cwd.
+The `doing`, `said` and `asked` rows may still ask `claude agents` for the transcript.
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
 line, exit 1 and nothing on stdout when the pane is not there, and exit 2 for a
 missing or malformed pane id.
 
-**`cockpit-tui workdir %N`** (#500) prints the board's `dir` for that pane, the
-path alone on one line, for tmux-review and goto. `workdir --source %N` (#1343)
-prints `dir`, a tab and the source that named it: `declared`, `active-in`,
-`session` or `pane-cwd`. A transcript's cwd may hold a tab, so split at the last
-one. It reads the pane with one `display-message` of the board's own format and
-runs the fetch's per-row code (`row_pane`, `work_candidates`, `workdir::choose`),
-so its agent test and its order are the board's. Unlike the fetch it never runs
-`claude agents`: a pane with no `@cockpit_session` and no bound job's
-`@cockpit_job_session` (#448) has no transcript to read, so its dir is
-`@cockpit_dir`, else `@cockpit_cwd`, else its launch dir. The panel's capture
-carries the same answer as `Capture.work`, and `pane-cwd` with the pane's cwd where
-`workdir` would exit 1. Lossy UTF-8, as above. Exit 0 with the
-line. Exit 1 and nothing on stdout when the pane is not there, is not an
-agent's, or its dir is not on disk (#507): a removed launch dir, or a name that is
-not UTF-8, which the lossy decode turns into a path that does not exist. The board
-still draws that path. A script gets no dir to cd into. Exit 2 for a missing or
+**`cockpit-tui workdir %N`** (#500) prints the folder a pane works in, the
+path alone and a newline, for tmux-review and every shell reader (goto reads
+`pane_dirs`, its own list): the board's
+`dir` for an agent's pane, and for any other pane its `@cockpit_dir` when that is
+a folder, else its cwd (#2467). `workdir --source %N` (#1343) prints `dir`, a tab
+and the source that named it: `declared`, `active-in`, `session` or
+`pane-cwd`. A transcript's cwd may hold a tab, so split at the last one. It reads
+the pane with one `display-message` of the board's own format, which holds its id,
+`@cockpit_dir` and cwd, and the cwd once more at its end with only a `\x1f` made a
+space, so a tab or a newline in a folder's name stays (#1189). A failed or short
+read is exit 3, never a pane taken for no agent's. It runs the fetch's per-row code
+(`row_pane`, `work_candidates`, `workdir::choose`), so its agent test and its order
+are the board's. Unlike the fetch it never runs `claude agents`: a pane with no
+`@cockpit_session` and no bound job's `@cockpit_job_session` (#448) has no
+transcript to read, so its dir is `@cockpit_dir`, else `@cockpit_cwd`, else its
+launch dir. An agent's dir that is
+not on disk (#507), a removed launch dir or a name that is not UTF-8, which the
+lossy decode turns into a path that does not exist, gives way to the rule of any
+other pane: the board still draws that path, and a script gets the folder every
+shell reader names. That rule never reads `@cockpit_cwd`, a claude's hook cwd that
+is stale once that claude is gone. Its last answer, the cwd, is not checked, as
+tmux may give a pane a folder since removed. The panel's capture, the info screen
+and the window `accounts start` opens take the same rule (`pane_work`). Lossy
+UTF-8, as above. Exit 0 with the line. Exit 4 and nothing on stdout when the pane
+is not there, an exit no board before #2467 gives, and exit 3, a line on stderr and
+nothing on stdout when tmux does not answer the read, or the read of the agent list,
+without which an agent's pane would pass for no agent's. Exit 2 for a missing or
 malformed pane id, with the usage on stderr only. Every shell reader of a pane's
-folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane, a
-holding `@cockpit_dir` or not, since a fresh `active-in` tree outranks a
-hook-written one (#462), and its test of an agent pane is the only one (#2168);
-on its exit 1 it takes `@cockpit_dir`, else the pane's cwd. A call past its 3 s
-bound gives status 4 and no folder, and any other non-zero exit status 5 and no
-folder, and `pane_no_dir` says `cockpit-tui workdir took over 3 s for the pane
-%N` or `cockpit-tui workdir failed for the pane %N` (#2640). A board
+folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane and takes
+its answer, with no rule of its own (#2168, #2467): exit 4 is status 1, a gone pane,
+and exit 3 status 2. A call past its 3 s bound gives status 4 and no folder, and
+`pane_no_dir` says
+`cockpit-tui workdir took over 3 s for the pane %N` (#2640). Any other exit, exit 1
+included, and an answer that is neither empty nor starts with `/`, give status 5
+and no folder: a board that does not answer as the plugin needs, as an older one
+answers exit 1 for a pane it does not count. `pane_no_dir` says `cockpit-tui
+workdir did not answer as the plugin needs for the pane %N: cockpit-tui is older
+than the plugin: run make tui`, stale_fix's fix (#1987), never that the pane is
+gone. A board
 `tui_state` refuses is not asked: for every pane `pane_workdir` then gives
 status 3 and no folder (#2146).
 

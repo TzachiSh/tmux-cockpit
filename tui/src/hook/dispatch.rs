@@ -283,7 +283,7 @@ pub fn sub(
         use crate::panestate::Req;
         matches!(s, Req::Prompt | Req::Stopped | Req::Held(..) | Req::Off(_))
     });
-    let mut wake = None;
+    let (mut wake, mut unmade) = (None, Vec::new());
     if let Some(root) = &root {
         // the states sent each in a call of its own, after the first (crate::panestate::send_with)
         let lone = cx.pane.map_or(0, |_| r.state.iter().filter(|s| alone(s)).count());
@@ -302,7 +302,7 @@ pub fn sub(
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
-        super::apply::apply(root, &r.ops);
+        unmade = super::apply::apply(root, &r.ops);
         wake = r.wake.then(|| root.join("wake"));
     }
     // a state write that may not have landed (#2719) is said after the put back and the start
@@ -332,7 +332,10 @@ pub fn sub(
         )),
     };
     let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
-    sent.and(poked.map_or(Ok(()), |p| p.map(|_| ())))
+    // a /clear's link no later event makes (#2676), said after the pane writes that save the new id
+    let made = if unmade.is_empty() { Ok(()) } else { Err(unmade.join("; ")) };
+    sent.and(made)
+        .and(poked.map_or(Ok(()), |p| p.map(|_| ())))
         .and(healed)
         .and(printed)
         .and(said)
