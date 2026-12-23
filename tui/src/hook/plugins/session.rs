@@ -113,13 +113,15 @@ mod tests {
         };
         let fx = Session.on(&ev, &cx).expect("a whole read");
         let got: Vec<String> = fx.tmux.iter().map(|c| c.join(" ")).collect();
+        // #2774: each set twice with -q (session::calls)
+        let twice = |c: &str| format!("{c} ; {c}");
         assert_eq!(
             got,
             [
-                "set-option -pu -t %1 @cockpit_transcript",
-                "set-option -pu -t %1 @cockpit_resume_dir",
-                format!("set-option -p -t %1 @cockpit_session {ID}").as_str(),
-                "run-shell -C #{@cockpit_layout_bump}",
+                twice("set-option -pqu -t %1 @cockpit_transcript"),
+                twice("set-option -pqu -t %1 @cockpit_resume_dir"),
+                twice(&format!("set-option -pq -t %1 @cockpit_session {ID}")),
+                "run-shell -C #{@cockpit_layout_bump}".to_string(),
             ]
         );
     }
@@ -156,13 +158,15 @@ mod tests {
         let got = last("1:1", Some(me.as_str()));
         assert_eq!(
             got.last(),
-            Some(&format!("set-option -p -t %1 @cockpit_claude_pid {mark}")),
+            Some(&format!(
+                "set-option -pq -t %1 @cockpit_claude_pid {mark} ; set-option -pq -t %1 @cockpit_claude_pid {mark}"
+            )),
             "{got:?}"
         );
         let got = last("1:1", None);
         assert_eq!(
             got.last().map(String::as_str),
-            Some("set-option -pu -t %1 @cockpit_claude_pid"),
+            Some("set-option -pqu -t %1 @cockpit_claude_pid ; set-option -pqu -t %1 @cockpit_claude_pid"),
             "{got:?}"
         );
         assert!(last(&mark, Some(me.as_str())).is_empty(), "the same claude");

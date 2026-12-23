@@ -40,8 +40,14 @@ const LINKS_MAX: usize = 16;
 /// What [`chain`] reads of a link: a session id, its newline, and one byte more to tell a longer
 /// file.
 const LINK_READ: u64 = 38;
+/// Who's stderr line when a pane's label field is empty, in [`crate::data::AGENTS_UNREAD`]'s words
+/// (#2683).
+fn unlabeled_line() -> String {
+    format!("cockpit-tui: msg: who leaves a label empty: {}", crate::data::AGENTS_UNREAD)
+}
 
-/// What a command reads from outside. [`main`] hands it the real ones, a test its own.
+/// What a command reads from outside, and the line it says on stderr without ending. [`main`]
+/// hands it the real ones, a test its own.
 trait World {
     fn var(&self, name: &str) -> Option<String>;
     fn tmux(&self, args: &[&str]) -> Option<String>;
@@ -55,6 +61,8 @@ trait World {
     /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
     /// send and of a list name (#1751, #2670).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
+    /// A line on stderr that ends nothing: who's word on the labels it could not read (#2683).
+    fn note(&self, line: &str);
 }
 
 struct Os;
@@ -88,6 +96,10 @@ impl World for Os {
 
     fn is_file(&self, path: &Path) -> io::Result<bool> {
         std::fs::metadata(path).map(|m| m.is_file())
+    }
+
+    fn note(&self, line: &str) {
+        crate::out::err_line(line);
     }
 }
 
@@ -197,14 +209,16 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
 
 /// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one
 /// list of the panes, in its order. The list is written once every line is known, so a refusal
-/// before that write prints none of it.
+/// before that write prints none of it. A pane whose label is unread, as tmux did not answer the
+/// read of the agent list, has an empty label field, and once the list is out one [`unlabeled_line`]
+/// line on stderr says why, however many such panes (#2683).
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
     let panes = listed_panes(w)?;
     if !panes.iter().any(|p| p.id == pane) {
         return Err(format!("pane {pane} is not a pane of this tmux server"));
     }
-    let mut list = String::new();
+    let (mut list, mut unlabeled) = (String::new(), false);
     for (sid, p) in receivers(&panes) {
         // git -C runs only in a folder: an empty one would read the cwd's repo
         let branch = if crate::data::workdir::holds(&p.dir) {
@@ -212,10 +226,17 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
         } else {
             NO_FOLDER.to_string()
         };
-        list.push_str(&who_line(&sid, &branch, &p.dir));
+        // `cockpit-tui label`'s spelling, its dot always `·`
+        let label = p.label.as_ref().map(|l| l.spelled("·"));
+        unlabeled |= label.is_none();
+        list.push_str(&who_line(&sid, &branch, &p.dir, label.as_deref().unwrap_or("")));
     }
     let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the list: {e}"))
+    said.map_err(|e| format!("cannot print the list: {e}"))?;
+    if unlabeled {
+        w.note(&unlabeled_line());
+    }
+    Ok(())
 }
 
 /// The branch `dir` is on, as gitsafe's [`branch_said`] reads git's answer to [`BRANCH`]: a
@@ -233,12 +254,16 @@ fn branch_of(dir: &str, said: Said) -> Result<String, String> {
     }
 }
 
-/// One line of who, `<session>\t<branch>\t<folder>`. [`crate::pick::clean`] makes a tab in a
-/// field a space and drops a newline and any other character [`crate::pick::breaks_line`] names,
-/// so no field can start another field or another line.
-fn who_line(sid: &str, branch: &str, dir: &str) -> String {
+/// One line of who, `<session>\t<branch>\t<folder>\t<label>`. The session is the address, and the
+/// label, how a message names the pane, only helps a reader find it: two panes can share one. The
+/// label comes last, so a board older than it prints the same first three fields.
+/// [`crate::pick::clean`] makes a tab in a field a space and drops a newline and any other
+/// character [`crate::pick::breaks_line`] names, so no field can start another field or another
+/// line. The label keeps its first [`crate::data::LABEL_MAX`] characters.
+fn who_line(sid: &str, branch: &str, dir: &str, label: &str) -> String {
     let clean = crate::pick::clean;
-    format!("{}\t{}\t{}\n", clean(sid), clean(branch), clean(dir))
+    let label: String = clean(label).chars().take(crate::data::LABEL_MAX).collect();
+    format!("{}\t{}\t{}\t{label}\n", clean(sid), clean(branch), clean(dir))
 }
 
 /// The calling session (epic #1573, D9): the session the pane `$TMUX_PANE` publishes, which
@@ -775,6 +800,7 @@ fn mark(dir: &Path, id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Label;
     use std::cell::RefCell;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::process::{Command, Stdio};
@@ -845,6 +871,8 @@ mod tests {
         calls: RefCell<Vec<String>>,
         /// is_file's answer for the launcher, `Err` holding the error's words (#1583, #1751)
         launcher_file: Result<bool, &'static str>,
+        /// each note, in order (#2683)
+        notes: RefCell<Vec<String>>,
     }
 
     impl World for Fake {
@@ -882,6 +910,10 @@ mod tests {
         fn is_file(&self, _: &Path) -> io::Result<bool> {
             self.launcher_file.map_err(io::Error::other)
         }
+
+        fn note(&self, line: &str) {
+            self.notes.borrow_mut().push(line.into());
+        }
     }
 
     /// A run from pane %1, which publishes A, on a server whose list holds %1 publishing A and %2
@@ -900,6 +932,7 @@ mod tests {
             now: UNIX_EPOCH + Duration::from_secs(NOW),
             calls: RefCell::default(),
             launcher_file: Ok(true),
+            notes: RefCell::default(),
         }
     }
 
@@ -2331,13 +2364,20 @@ mod tests {
         assert_eq!(read_as(&cleared(&t, UD), HD, ID), (why(), String::new()));
     }
 
-    /// A pane of pane_dirs' list that publishes `session` and works in `dir`.
+    /// A pane of pane_dirs' list that publishes `session` and works in `dir`, labeled
+    /// `t:<n> · claude` for `%<n>`.
     fn listed(id: &str, session: &str, dir: &str) -> PaneDir {
+        let label = Label {
+            wher: format!("t:{}", &id[1..]),
+            role: String::new(),
+            title: "claude".into(),
+        };
         PaneDir {
             id: id.into(),
             agent: false,
             dir: dir.into(),
             session: session.into(),
+            label: Some(label),
         }
     }
 
@@ -2372,10 +2412,47 @@ mod tests {
         let t = Tmp::new("who");
         let w = who_world(&t);
         let (a, b, c) = (folder(&t, "a"), folder(&t, "b"), folder(&t, "c"));
-        let list = format!("{HA}\tmain\t{a}\n{HB}\t(no branch)\t{b}\n{HA}\t(no repo)\t{c}\n");
+        let list = format!("{HA}\tmain\t{a}\tt:1 · claude\n{HB}\t(no branch)\t{b}\tt:2 · claude\n{HA}\t(no repo)\t{c}\tt:5 · claude\n");
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         let git = |d: &str| format!("git {d} symbolic-ref --quiet --short HEAD");
         assert_eq!(*w.calls.borrow(), ["panes".to_string(), git(&a), git(&b), git(&c)]);
+        assert!(w.notes.borrow().is_empty(), "every label was read");
+    }
+
+    /// #2683: two panes with one label are two lines that differ only in the session, the address.
+    #[test]
+    fn who_names_each_pane_and_two_panes_with_one_label_differ_only_in_the_session() {
+        let t = Tmp::new("wholabel");
+        let mut w = world(&t);
+        let a = folder(&t, "a");
+        let mut b = listed("%2", UB, &a);
+        b.label = listed("%1", UA, &a).label;
+        w.panes = Ok(vec![listed("%1", UA, &a), b]);
+        w.git = vec![(a.clone(), Ok("main\n".into()))];
+        let list = format!("{HA}\tmain\t{a}\tt:1 · claude\n{HB}\tmain\t{a}\tt:1 · claude\n");
+        assert_eq!(go(&w, &["who"]), (Ok(()), list));
+    }
+
+    /// #2683: a pane whose label is unread has an empty label field, and who says why once, after
+    /// the list, however many panes have none.
+    #[test]
+    fn who_leaves_an_unread_label_empty_and_says_why_once() {
+        let t = Tmp::new("whounread");
+        let mut w = world(&t);
+        let a = folder(&t, "a");
+        let unread = |id: &str, s: &str| PaneDir {
+            label: None,
+            ..listed(id, s, &a)
+        };
+        w.panes = Ok(vec![unread("%1", UA), listed("%3", UA, &a), unread("%2", UB)]);
+        w.git = vec![(a.clone(), Ok("main\n".into()))];
+        let list = format!("{HA}\tmain\t{a}\t\n{HA}\tmain\t{a}\tt:3 · claude\n{HB}\tmain\t{a}\t\n");
+        assert_eq!(go(&w, &["who"]), (Ok(()), list));
+        assert_eq!(*w.notes.borrow(), [unlabeled_line()]);
+        assert_eq!(
+            unlabeled_line(),
+            "cockpit-tui: msg: who leaves a label empty: tmux did not answer the read of the agent list, @cockpit_agents_glob"
+        );
     }
 
     #[test]
@@ -2388,7 +2465,11 @@ mod tests {
         let dirs = [String::new(), "src".into(), gone, t.join("file").display().to_string()];
         let ids = ["%1", "%2", "%3", "%4"];
         w.panes = Ok(ids.iter().zip(&dirs).map(|(id, d)| listed(id, UA, d)).collect());
-        let list: String = dirs.iter().map(|d| format!("{HA}\t(no folder)\t{d}\n")).collect();
+        let list: String = ids
+            .iter()
+            .zip(&dirs)
+            .map(|(id, d)| format!("{HA}\t(no folder)\t{d}\tt:{} · claude\n", &id[1..]))
+            .collect();
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         assert_eq!(*w.calls.borrow(), ["panes"]);
     }
@@ -2476,9 +2557,25 @@ mod tests {
         assert_eq!(branch_of("/a\nb", bad), Err("cannot read the branch of /ab: fatal: [31mbad".into()));
     }
 
+    /// #2683: the session, the branch, the folder and the label, last, each cleaned so none can
+    /// start another field or line.
     #[test]
-    fn who_line_is_three_fields_on_tabs_each_cleaned() {
-        assert_eq!(who_line(HA, "main", "/w"), format!("{HA}\tmain\t/w\n"));
-        assert_eq!(who_line("s\tx", "b\u{1b}[1m\u{202e}r", "/a\tb\nc"), "s x\tb[1mr\t/a bc\n");
+    fn who_line_is_four_fields_on_tabs_each_cleaned() {
+        assert_eq!(
+            who_line(HA, "main", "/w", "t:1 · claude"),
+            format!("{HA}\tmain\t/w\tt:1 · claude\n")
+        );
+        let odd = who_line("s\tx", "b\u{1b}[1m\u{202e}r", "/a\tb\nc", "l\ta\nb\u{1b}[1m\u{202e}l");
+        assert_eq!(odd, "s x\tb[1mr\t/a bc\tl ab[1ml\n");
+    }
+
+    /// #2683: a label longer than LABEL_MAX characters keeps its first LABEL_MAX, counted in
+    /// characters, not bytes.
+    #[test]
+    fn who_line_keeps_the_first_label_max_characters_of_a_label() {
+        let long = "é".repeat(crate::data::LABEL_MAX + 5);
+        let cut = "é".repeat(crate::data::LABEL_MAX);
+        assert_eq!(who_line(HA, "main", "/w", &long), format!("{HA}\tmain\t/w\t{cut}\n"));
+        assert_eq!(crate::data::LABEL_MAX, 60);
     }
 }

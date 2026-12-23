@@ -25,18 +25,21 @@ fn a_config_dir_that_is_not_utf8_is_one_the_own_part_cannot_record() {
 
 /// #2112, #1330, #1403: a PermissionRequest's call on its own pane is its ask's writes, each set
 /// with -q and ended by tmux's `;`, then the pane's own part, then needs-input's call, the
-/// poller's, with `@cockpit_fg` refreshed inside the guard after the stamp. The key is the caller's
-/// id, empty on the main thread, a slash and the tool. A refused id unsets the key and still writes
-/// the text, and an ask with no tool unsets the key alone.
+/// poller's, with `@cockpit_fg` refreshed inside the guard after the stamp, only when the job marks
+/// read empty (#810). The key is the caller's id, empty on the main thread, a slash and the tool. A
+/// refused id unsets the key and still writes the text, and an ask with no tool unsets the key
+/// alone.
 #[test]
 fn a_permission_requests_call_is_its_ask_the_own_part_and_needs_inputs_call() {
     use cockpit_tui::panestate::Ask;
     let n = 1_700_000_000;
     let own = Own::default();
     let since = format!(" ; set-option -pq -t %1 @panestate_since {n}");
+    let jobs = "#{@cockpit_job}#{@cockpit_job_name}#{@cockpit_job_state}#{@cockpit_job_session}";
+    let fg = format!("if -F -t %1 '#{{?#{{==:{jobs},}},1,0}}' {{ set-option -pq -t %1 @cockpit_fg {n} }}");
     let needs: Vec<String> = poll_call("%1", State::NeedsInput, Some(n))
         .into_iter()
-        .map(|w| w.replace(&since, &format!("{since} ; set-option -pq -t %1 @cockpit_fg {n}")))
+        .map(|w| w.replace(&since, &format!("{since} ; {fg}")))
         .collect();
     assert_ne!(needs, poll_call("%1", State::NeedsInput, Some(n)), "the fg refresh rides the guard");
     let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
