@@ -97,15 +97,15 @@ reads. The lines:
   plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
-  which tmux-jump reads), `sessions listing` (the sessions picker's),
-  `restore read %5` (a restore's read of one pane), `bill read %5` (accounts
-  switch's read back of the bill it wrote, #2774), `server read` (a
-  save's read of the server's start and kept count), `last read` (`layout
-  last`'s read of the last save's record), `session listing` (a restore's list
-  of sessions), `restore panes` (a restore's list of the panes of the session
-  it writes to) and `buffer listing` (the login window's check of tmux's paste
-  buffers, #2785). A read not named here leaves no line when cut, as the heal's
-  list of gone panes and the folder read at a session's end do.
+  which tmux-jump and agent-state's account-mod held read), `sessions listing`
+  (the sessions picker's), `restore read %5` (a restore's read of one pane),
+  `bill read %5` (accounts switch's read back of the bill it wrote, #2774),
+  `server read` (a save's read of the server's start and kept count), `last
+  read` (`layout last`'s read of the last save's record), `session listing` (a
+  restore's list of sessions), `restore panes` (a restore's list of the panes of
+  the session it writes to) and `buffer listing` (the login window's check of
+  tmux's paste buffers, #2785). A read not named here leaves no line when cut,
+  as the heal's list of gone panes and the folder read at a session's end do.
 - `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
   mark came back cut, and the hook sent the write again (#2719). `tmux cut the
   state write %5 three times`: the third call's was cut too, and the hook sends
@@ -189,10 +189,11 @@ are, since the next event puts each one right:
   the bump's value writes an empty value or 0, or leaves the number as it was. That event's sweep
   still walks (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts
   on from there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5
-  at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
-  option name, or in the `run-shell` command's own expansion, can lose that event's sweep instead,
-  and the counts wait for the next event. The per window test of a sweep (`window_format()` in
-  `tui/src/panestate.rs`) can drop one window from the newest walk, until the next event.
+  at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut in the
+  `run-shell` command's own expansion can lose that event's sweep instead, and the counts wait
+  for the next event. A cut on the bump's option name does not (the next entry). The per window
+  test of a sweep (`window_format()` in `tui/src/panestate.rs`) can drop one window from the
+  newest walk, until the next event.
 
 **A busy or paused tmux server drops a read or a set.**
 The same cut can land on an option's name. tmux expands every `set-option` and
@@ -221,13 +222,27 @@ so the switch reads the bill back and says what tmux holds (#2774). The board's 
 (`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
 with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
 call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
-then says the resume closed its pane at once. `scripts/agent-context` carries `-q` on each set of
+then says the resume closed its pane at once. The load hint's one-shot in `cockpit.tmux` sets
+`@cockpit_restore_decided` twice with `-q` the same way: one plain set failed on a cut, dropped
+the rest of the hook and left the restore undecided, so every automatic save skipped until the
+next session change (#2774). A cut in the one-shot's `if-shell -F` test shows no line, but
+both sets land and the one-shot goes, so the user is not told of the save, which the saves
+picker still lists. `scripts/agent-context` carries `-q` on each set of
 `@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
 set, so a cut name ends only that set and the retest writes (#747). `put` in
 `tui/src/panestate.rs` carries `-q` on every set and unset of a window's, a session's and the
 fleet's sums, so a cut name ends only that set and its retest writes the sum. The `-q` also hides
 a pane gone before the call: the state's mark, which holds plain keys only, prints that pane's id
-empty, and the hook says `tmux has no pane %N` (#810). These stay as they are:
+empty, and the hook says `tmux has no pane %N` (#810). The sweep hooks' bump of
+`@cockpit_sweep_seq` and the layout bumps' of `@cockpit_layout_seq` (`ls_bump`) in
+`cockpit.tmux` carry `-q`: a cut name leaves the seq as it was, and the sweep or the delayed
+save after it still runs, as its test reads that seq as its own (#2774). An older sweep or save
+that holds the same seq runs too, which walks or saves once more. An older save keeps its own
+trigger, so after a cut exit bump the layout that lost a pane can be saved as an event save,
+which `layout pinned` may offer after a crash. Before the `-q` the cut dropped the exit save,
+with the same result. A cut in the hook's `run-shell -C '#{@cockpit_layout_bump}'`, in the
+bump's delayed `run-shell`, or in its `if -F` a second later loses that save, as a cut in the
+sweep's `run-shell` loses its sweep. These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
@@ -255,8 +270,9 @@ empty, and the hook says `tmux has no pane %N` (#810). These stay as they are:
   the next load.
 - In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
-  `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or shows
-  the hint once more.
+  `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves
+  the load hint's one-shot armed, which shows a hint with no save to offer once more at the next
+  session change.
 - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
