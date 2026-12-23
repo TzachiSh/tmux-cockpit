@@ -282,13 +282,14 @@ that hits its limit ends, is between turns. So, for the switch by hand and the b
 claude whose hooks set no state yet, as from its start until its first prompt, while no task
 holds its turn (`@cockpit_bg`) and `@cockpit_fresh` names the claude in the pane (#2671). The
 hooks set that mark when a `SessionStart` starts a new claude process, and drop it at every write
-of `running` and at a `/clear`, `/resume` or `/branch` in the same process. So a claude whose
-last turn was cut with Esc stays, though the mod or the idle notification has cleared its state:
-Esc fires no `Stop`, so `@cockpit_bg` cannot say that a background task the turn started is
-over. A claude cleared with `/clear` stays too, as `/clear` keeps the background tasks of its
-process. Each stays until a turn ends with `done` or `error`. A session cut with Esc and then
-resumed in a new claude process moves, as the tasks of the process that was cut ended with it.
-A claude that started before the mark existed moves once it has had a turn. Auto mode moves only on `done` or
+of `running`. So a claude whose last turn was cut with Esc stays, though the mod or the idle
+notification has cleared its state: Esc fires no `Stop`, so `@cockpit_bg` cannot say that a
+background task the turn started is over. A claude cleared with `/clear` after a turn stays
+too, as `/clear` keeps the background tasks of its process. Each stays until a turn ends with
+`done` or `error`. A `/clear` or `/resume` before any turn leaves the mark, as that process has
+run nothing. A session cut with Esc and then resumed in a new claude process moves, as the tasks
+of the process that was cut ended with it. A claude that started before the mark existed, or
+whose `SessionStart` has not run yet, has no mark and stays. Auto mode moves only on `done` or
 `error`. Otherwise it moves nothing and says why, and what to do next. The
 reasons include no pool, the pane's account left out of it, no other account open or logged in,
 a login check with no answer, a reading it cannot read, a pane that is busy, still runs

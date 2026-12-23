@@ -2666,6 +2666,7 @@ fn forgot(pane: &str) -> String {
         "@cockpit_review_err",
         "@cockpit_title",
         "@cockpit_claude_pid",
+        "@cockpit_fresh",
         "@cockpit_bill",
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
@@ -2935,7 +2936,7 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
         // #2671: no state, and no @cockpit_fresh, as for a claude that started before the mark
         (
             "-",
-            "%5 has had a prompt since it started and no finished turn since, so a background task may still run: send it a prompt, then switch it once that turn is done",
+            "cockpit cannot tell that %5 has had no prompt since it started, so a background task may still run: send it a prompt, then switch it once that turn is done",
         ),
     ] {
         row[Field::State.i()] = state.into();
@@ -3005,7 +3006,7 @@ fn accounts_switch_by_hand_leaves_a_fresh_claude_it_cannot_tell_is_idle() {
             "",
             "",
             "4242",
-            "%5 has had a prompt since it started and no finished turn since, so a background task may still run: send it a prompt, then switch it once that turn is done",
+            "cockpit cannot tell that %5 has had no prompt since it started, so a background task may still run: send it a prompt, then switch it once that turn is done",
         ),
         (
             "",

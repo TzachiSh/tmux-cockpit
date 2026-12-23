@@ -626,7 +626,8 @@ pub fn bg_clear(pane: &str) -> Vec<String> {
 /// #2671: the pane option that names a claude, as `<pid>:<start>`, whose SessionStart started it as
 /// a new process ([`crate::hook::session::calls`], the one write of it) and that has started no
 /// turn since: every write of running drops it, in that write's own guarded body ([`call_with`],
-/// the one unset). [`crate::data::Pane::busy`] lets a person switch a claude with no state from its
+/// the one unset), and a restart forgets it with the claude's other options
+/// ([`crate::data::forget_claude`]). [`crate::data::Pane::busy`] lets a person switch a claude with no state from its
 /// hooks only while it names the claude in the pane.
 pub const FRESH: &str = "@cockpit_fresh";
 

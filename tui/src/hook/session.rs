@@ -27,9 +27,6 @@ pub struct Seen {
     /// `cwd` is the folder claude was started in, where `claude --resume` found the session.
     /// `compact` runs in a claude that started before it, whose folder may have moved since.
     pub launch: bool,
-    /// #2671: the payload is a SessionStart with `source` `compact`, which runs inside a session,
-    /// and leaves [`crate::panestate::FRESH`] as it is.
-    pub compact: bool,
     /// #2290: on a SessionStart, the claude process the hook runs under ([`claude_of`]), which
     /// [`calls`] writes as `@cockpit_claude_pid`, or `Some(None)` for none, which unsets it. `None`
     /// for any other event, which leaves the option as it is.
@@ -53,16 +50,10 @@ pub fn claude_of(pid: Option<&str>, root: &Path) -> Option<String> {
 /// event's body sees nothing.
 pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
     let sid = ev.head.session_id.filter(|s| crate::board::is_session_id(s)).map(str::to_string);
-    let (cwd, new_cwd, tp, launch, compact) = match &ev.body {
-        Body::SessionStart(e) => (
-            e.cwd,
-            None,
-            e.transcript_path,
-            matches!(e.source, Some("startup" | "resume")),
-            e.source == Some("compact"),
-        ),
-        Body::UserPromptSubmit(e) => (e.cwd, None, e.transcript_path, false, false),
-        Body::CwdChanged(e) => (e.cwd, e.new_cwd, e.transcript_path, false, false),
+    let (cwd, new_cwd, tp, launch) = match &ev.body {
+        Body::SessionStart(e) => (e.cwd, None, e.transcript_path, matches!(e.source, Some("startup" | "resume"))),
+        Body::UserPromptSubmit(e) => (e.cwd, None, e.transcript_path, false),
+        Body::CwdChanged(e) => (e.cwd, e.new_cwd, e.transcript_path, false),
         Body::Stop(_) => return Seen { sid, ..Seen::default() },
         _ => return Seen::default(),
     };
@@ -80,7 +71,6 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         dir,
         tp,
         launch,
-        compact,
         claude: None,
     }
 }
@@ -167,10 +157,11 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   compact in the same process names the same one and writes neither, so the bill holds.
 /// - Last, [`crate::panestate::FRESH`] (#2671), the one write of it: set to the claude a launch
 ///   ([`Seen::launch`]) names when that is another process than the one @cockpit_claude_pid named,
-///   as a new process runs no task yet, and unset at a SessionStart of the same process but for a
-///   compact, as /clear, /resume and /branch keep the process's background tasks. A SessionStart
-///   of a new process that is no launch, or that names no claude, leaves it: a mark it holds names
-///   another claude then.
+///   as a new process runs no task yet. Any other SessionStart leaves it. One of the same process,
+///   as at /clear, /resume or /branch, finds it gone once a turn has run, as every write of running
+///   unsets it, and kept while none has, which is true then: the process has run no turn. A new
+///   process that is no launch, or a SessionStart that names no claude, leaves a mark that names
+///   another claude.
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
@@ -223,14 +214,11 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             None => unset("@cockpit_claude_pid"),
         });
     }
-    match seen.claude.as_ref() {
-        Some(Some(p)) if *p != had.pid => {
-            if seen.launch {
-                c.push(set(crate::panestate::FRESH, p.clone()));
-            }
-        }
-        Some(Some(_)) if !seen.compact => c.push(unset(crate::panestate::FRESH)),
-        _ => {}
+    if seen.launch
+        && let Some(Some(p)) = seen.claude.as_ref()
+        && *p != had.pid
+    {
+        c.push(set(crate::panestate::FRESH, p.clone()));
     }
     c
 }
@@ -348,7 +336,6 @@ mod tests {
             dir: Some("/w;".into()),
             tp: Some("/p/t.jsonl".into()),
             launch: false,
-            compact: false,
             claude: None,
         };
         let h = Had {
@@ -545,9 +532,8 @@ mod tests {
 
     /// #2290: a SessionStart of a claude process other than the one the pane's
     /// @cockpit_claude_pid names drops the account mod's bill, its file, its mark and what it said,
-    /// then writes its claude. One that names no claude drops the bill and unsets it. The same
-    /// process, as at a /clear, writes neither, only the fresh mark's unset, and any other event
-    /// leaves all three alone.
+    /// then writes its claude, last. One that names no claude drops the bill and unsets it. The
+    /// same process, as at a /clear, writes neither, and any other event leaves both alone.
     #[test]
     fn a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude() {
         let h = |pid: &str| Had {
@@ -580,22 +566,19 @@ mod tests {
         );
         let none = [drop, vec!["set-option -pu -t %1 @cockpit_claude_pid".into()]].concat();
         assert_eq!(argv(&calls("%1", &with(Some(None)), &h("4242:987654"), true, &name)), none);
-        assert_eq!(
-            argv(&calls("%1", &with(me), &h("4242:987654"), true, &name)),
-            ["set-option -pu -t %1 @cockpit_fresh"],
-            "the same claude"
-        );
+        assert!(calls("%1", &with(me), &h("4242:987654"), true, &name).is_empty(), "the same claude");
         assert!(calls("%1", &with(None), &h("4343:1"), true, &name).is_empty(), "no SessionStart");
     }
 
     /// #2671: the fresh mark, a claude that has started no turn since its process started: a launch
     /// (startup, or resume as `claude --resume` runs it) of a new process sets it to that claude,
-    /// whatever the claude before did, an Esc included. A SessionStart of the same process unsets it
-    /// for /clear, /resume and /branch (fork), whose background tasks run on, and leaves it for a
-    /// compact. A new process that is no launch, a SessionStart that names no claude, and any other
-    /// event leave it.
+    /// whatever the claude before did, an Esc included. A SessionStart of the same process (clear,
+    /// resume, fork, compact) writes none: after a turn, whose running unset the mark
+    /// (`panestate::tests::every_write_of_running_drops_the_fresh_mark_inside_its_guard`), the
+    /// claude stays refused, and before any turn it stays allowed. A new process that is no launch,
+    /// a SessionStart that names no claude, and any other event write none either.
     #[test]
-    fn the_fresh_mark_is_a_launched_claudes_and_its_own_session_starts_drop_it() {
+    fn the_fresh_mark_is_set_by_a_launch_of_a_new_claude_alone() {
         let h = |pid: &str| Had {
             pid: pid.into(),
             mark: String::new(),
@@ -609,7 +592,6 @@ mod tests {
             let s = Seen {
                 sid: Some(ID.into()),
                 launch: matches!(source, "startup" | "resume"),
-                compact: source == "compact",
                 claude,
                 ..Seen::default()
             };
@@ -619,15 +601,13 @@ mod tests {
                 .collect()
         };
         let set = vec![format!("set-option -p -t %1 @cockpit_fresh {me}")];
-        let unset = vec!["set-option -pu -t %1 @cockpit_fresh".to_string()];
         let none: Vec<String> = Vec::new();
         let new = || Some(Some(me.clone()));
         assert_eq!(fresh("startup", new(), ""), set, "a fresh start");
         assert_eq!(fresh("resume", new(), "4343:1"), set, "claude --resume after an Esc");
-        for source in ["clear", "resume", "fork"] {
-            assert_eq!(fresh(source, new(), &me), unset, "{source} in the same process");
+        for source in ["clear", "resume", "fork", "compact"] {
+            assert_eq!(fresh(source, new(), &me), none, "{source} in the same process");
         }
-        assert_eq!(fresh("compact", new(), &me), none, "a compact in the same process");
         assert_eq!(fresh("compact", new(), "4343:1"), none, "a new process that is no launch");
         assert_eq!(fresh("startup", Some(None), &me), none, "no claude named");
         assert_eq!(fresh("startup", None, &me), none, "no SessionStart");

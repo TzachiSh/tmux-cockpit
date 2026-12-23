@@ -988,9 +988,9 @@ pub enum Busy {
     BgHeld,
     /// `@cockpit_bg` is no count, as read
     BgBad(String),
-    /// no `@cockpit_fresh` names a claude: it has had a prompt since it started, or it started
-    /// before the hooks wrote the mark
-    Prompted,
+    /// no `@cockpit_fresh` names a claude: it has had a prompt since it started, it started before
+    /// the hooks wrote the mark, or its SessionStart has not run yet, so cockpit cannot tell
+    NoFresh,
     /// `@cockpit_fresh` names another claude: one still starting, or the one before a restart
     ClaudeOther,
     /// why the claude `@cockpit_fresh` names cannot be told
@@ -1008,7 +1008,7 @@ impl Busy {
             Busy::Job => "a background job's session".to_string(),
             Busy::BgHeld => "background tasks that hold its turn".to_string(),
             Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
-            Busy::Prompted => "a prompt since it started and no finished turn since".to_string(),
+            Busy::NoFresh => "no mark that it has had no prompt since it started".to_string(),
             Busy::ClaudeOther => "another claude than its hooks saw start".to_string(),
             Busy::ClaudeBad(why) => why.clone(),
         }
@@ -1241,8 +1241,9 @@ impl Pane {
     /// turns when the pane shows no job, `@cockpit_bg` is unset, and `@cockpit_fresh` names the
     /// claude that runs there: its SessionStart started that claude process, and no turn has started
     /// since (the hooks drop the mark at every write of running, [`crate::panestate::FRESH`]). So a
-    /// claude whose turn was cut with Esc, or that was cleared with /clear, stays: Esc fires no Stop,
-    /// and /clear keeps the process's background tasks, so `@cockpit_bg` cannot say they are over.
+    /// claude whose turn was cut with Esc, or that was cleared with /clear after a turn, stays: Esc
+    /// fires no Stop, and /clear keeps the process's background tasks, so `@cockpit_bg` cannot say
+    /// they are over.
     pub fn busy(&self, by: Asker) -> Option<Busy> {
         let hooks_said = !self.state_from_transcript;
         match self.state {
@@ -1261,7 +1262,7 @@ impl Pane {
                 }
                 match &self.claude {
                     Mark::Own => {}
-                    Mark::Unset => return Some(Busy::Prompted),
+                    Mark::Unset => return Some(Busy::NoFresh),
                     Mark::Other => return Some(Busy::ClaudeOther),
                     Mark::Bad(why) => return Some(Busy::ClaudeBad(why.clone())),
                 }
@@ -3292,7 +3293,7 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], and the claude process its SessionStart
-/// named (#2290). The folder the pane works in, `@cockpit_dir`,
+/// named (#2290) and its fresh mark (#2671). The folder the pane works in, `@cockpit_dir`,
 /// `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it outlives the
 /// claude, and the new one starts in it. Nor are the poller's job binding, which is not about the
 /// pane's own claude, and the names and baskets a person or the plugin set.
@@ -3336,6 +3337,7 @@ const HOOKS_RECORD: &[&str] = &[
     "@cockpit_review_err",
     "@cockpit_title",
     "@cockpit_claude_pid",
+    "@cockpit_fresh",
 ];
 
 /// `a` then `b`, as one array of `N` names, `N` their two lengths summed, for a `const`.
@@ -5368,7 +5370,7 @@ mod tests {
     #[test]
     fn a_claude_with_no_fresh_mark_of_its_own_is_busy() {
         for (mark, want) in [
-            (Mark::Unset, Busy::Prompted),
+            (Mark::Unset, Busy::NoFresh),
             (Mark::Other, Busy::ClaudeOther),
             (Mark::Bad("why".into()), Busy::ClaudeBad("why".into())),
         ] {
