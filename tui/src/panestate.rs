@@ -1142,9 +1142,9 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// call alone again ([`resend`]), never the pane writes, the own part or the rest of the list,
 /// under a test that also needs `@panestate` to hold what the mark showed, so a newer hook's
 /// write of a different state stays ([`resend`]). A set that did land and only lost its mark is
-/// refused by its own guard, which never passes over the state it sets. A cut mark that shows no state cannot tell whether the set landed: two cuts in one
-/// call, or a mark cut whole, which is the verb's error, a false alarm when only the mark was cut,
-/// and is not sent again. Up to
+/// refused by its own guard, which never passes over the state it sets. A cut mark that shows no
+/// state cannot tell whether the set landed: two cuts in one call, or a mark cut whole, which is
+/// the verb's error, a false alarm when only the mark was cut, and is not sent again. Up to
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
 /// into a guard's format. A resend tmux refuses or does not answer is the error too, and like the

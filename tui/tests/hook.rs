@@ -3869,18 +3869,18 @@ fn routed_with(
     cut: &str,
     mark: &str,
 ) -> (Option<i32>, String, Option<serde_json::Value>, String) {
-    routed_logged(name, trace, switch, read, cut, mark).0
+    routed_logged(name, trace, switch, read, cut, mark).said
+}
+
+/// What [`routed_logged`] gives: [`routed`]'s exit, calls, trace line and stdout, and the lines
+/// the hook wrote to its log.
+struct Routed {
+    said: (Option<i32>, String, Option<serde_json::Value>, String),
+    log: Vec<String>,
 }
 
 /// [`routed_with`], with the lines the hook wrote to its log, `COCKPIT_LOG` ([`logged`], #2699).
-fn routed_logged(
-    name: &str,
-    trace: &str,
-    switch: &str,
-    read: &str,
-    cut: &str,
-    mark: &str,
-) -> ((Option<i32>, String, Option<serde_json::Value>, String), Vec<String>) {
+fn routed_logged(name: &str, trace: &str, switch: &str, read: &str, cut: &str, mark: &str) -> Routed {
     let f = fixture(name);
     let log = f.0.join("tui.log");
     let d = f.0.display();
@@ -3923,7 +3923,10 @@ fn routed_logged(
         assert_eq!(t.lines().count(), 1, "{t}");
         serde_json::from_str(&t).expect("a JSON line")
     });
-    ((code, calls, line, out), logged(&log))
+    Routed {
+        said: (code, calls, line, out),
+        log: logged(&log),
+    }
 }
 
 /// The calls in a stub's `calls` log whose text holds a mark (#2719). A resend's text holds three
@@ -3938,7 +3941,10 @@ fn marked(calls: &str) -> usize {
 /// verb's line (#2699).
 #[test]
 fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
-    let ((code, calls, _, _), log) = routed_logged("mark-cut-always", "", "", WHOLE, "", "1");
+    let Routed {
+        said: (code, calls, _, _),
+        log,
+    } = routed_logged("mark-cut-always", "", "", WHOLE, "", "1");
     assert_eq!((code, marked(&calls)), (Some(1), 3), "{calls}");
     let want = [
         "tmux cut state write %5, try 1 of 3",
