@@ -1441,8 +1441,14 @@ link already there stays. List and read follow the links from the session's own 
 older one. List shows the unread messages of each with its own, and read finds a message in the
 inbox that holds it and leaves its marker there. An envelope in an older inbox must have that
 inbox's session as its `to`. The walk stops at an inbox with no link, at an id it has seen
-already, at a session a pane of who's list publishes, which owns its inbox again, as after
-`claude --resume`, and after 16 links. A link that is a symbolic link, is not a regular file,
+already, and at a session a pane of who's list publishes, which owns its inbox again, as after
+`claude --resume`. That list holds the panes of the one tmux server the command asks, while the
+store is one for every tmux server the user runs, so a session alive on another server counts as
+gone here. The walk also stops after 16 links, and a 17th link gets one line on stderr that names
+it, as the mail past it is left out. A session a pane of that server publishes shows in no other
+session's list. Two chains can reach one gone session, as when a session resumed in a second pane
+is cleared there too. Both new sessions then list its unread messages, and a read from either
+leaves the marker in that session's inbox, so the message leaves both lists. A link that is a symbolic link, is not a regular file,
 cannot be read, or holds anything but one session id in the form the hooks save is a refusal
 that names it. A read of a message that is not in the session's own inbox needs who's list of
 panes to know which older inboxes are its own. When tmux fails that list or cuts it, the read
