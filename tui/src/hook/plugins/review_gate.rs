@@ -660,6 +660,104 @@ mod tests {
         assert_eq!(asked.borrow().len(), before, "no call for an empty option or under a guard");
     }
 
+    /// The drain's take on %5 of the pane's buffer for the pid 42 (#2817): the option set to the
+    /// drain's own name twice with -q, the buffer renamed to it and shown, with no else arm.
+    const TAKE: [&str; 6] = [
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{==:#{@cockpit_review_queued},cockpit-review-5}",
+        "set-option -pq -t %5 @cockpit_review_queued cockpit-review-5-drain-42 ; set-option -pq -t %5 @cockpit_review_queued cockpit-review-5-drain-42 ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-42 ; show-buffer -b cockpit-review-5-drain-42",
+    ];
+
+    /// The drain's two unsets of the option on %5 for the pid 42 (#2817), each copy in an if-shell
+    /// that compares the option with the drain's own name.
+    const UNSETS: [&str; 13] = [
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{==:#{@cockpit_review_queued},cockpit-review-5-drain-42}",
+        "set-option -pqu -t %5 @cockpit_review_queued",
+        ";",
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{==:#{@cockpit_review_queued},cockpit-review-5-drain-42}",
+        "set-option -pqu -t %5 @cockpit_review_queued",
+    ];
+
+    /// The drain's one call on %5 for the pid 42 for a value of another shape (#2774, #2817).
+    const FOREIGN: [&str; 6] = [
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{?#{m/r:^cockpit-review-5(-drain-[0-9]+)?$,#{@cockpit_review_queued}},0,#{?#{@cockpit_review_queued},1,0}}",
+        "display-message -p -t %5 'cockpit-drain-42:#{@cockpit_review_queued}' ; set-option -pu -t %5 @cockpit_review_queued",
+    ];
+
+    /// #2817: the drain takes a copy, then releases it. The take sets the option to the drain's own
+    /// name, renames the buffer to it and shows it, and consumes nothing. The release deletes that
+    /// copy first, then unsets the option twice, each copy only while it names the copy: the delete
+    /// is the claim, and a failed delete drops the unsets.
+    #[test]
+    fn the_drain_takes_a_copy_then_releases_it_with_the_delete_first() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let ask = |a: &[&str]| -> Result<String, TmuxError> {
+            asked.borrow_mut().push(a.join("\u{1e}"));
+            Ok(if a[0] == "if-shell" { "look at x\n".into() } else { String::new() })
+        };
+        let (_, calls) = drain("%5", "cockpit-review-5", None, 42, &ask);
+        let release = [&["delete-buffer", "-b", "cockpit-review-5-drain-42", ";"][..], &UNSETS[..]].concat();
+        assert_eq!(asked.borrow().as_slice(), [TAKE.join("\u{1e}"), release.join("\u{1e}")]);
+        assert_eq!(calls, 2);
+    }
+
+    /// #2817: a drain's copy, the pane's name, -drain- and digits, is a source the take names, as a
+    /// take tmux ran late leaves the option naming it. A take that prints nothing makes no other
+    /// call. Any other shape gets the foreign call alone, with the value in no command.
+    #[test]
+    fn a_drains_copy_is_taken_and_any_other_shape_gets_the_foreign_call() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let ask = |a: &[&str]| -> Result<String, TmuxError> {
+            asked.borrow_mut().push(a.join("\u{1e}"));
+            Ok(String::new())
+        };
+        drain("%5", "cockpit-review-5-drain-7", None, 42, &ask);
+        let copy = TAKE.map(|a| {
+            a.replace("},cockpit-review-5}", "},cockpit-review-5-drain-7}")
+                .replace("-b cockpit-review-5 ", "-b cockpit-review-5-drain-7 ")
+        });
+        assert_eq!(asked.borrow().as_slice(), [copy.join("\u{1e}")]);
+        for v in [
+            "cockpit-review-5-drain-4a",
+            "cockpit-review-5-drain-",
+            "cockpit-review-50",
+            "x ; kill-server",
+        ] {
+            asked.borrow_mut().clear();
+            drain("%5", v, None, 42, &ask);
+            assert_eq!(asked.borrow().as_slice(), [FOREIGN.join("\u{1e}")], "{v}");
+        }
+    }
+
+    /// #2817: a take that fails, its buffer gone, sends the two unsets alone, as the take may have
+    /// set the option to the drain's name before its rename failed.
+    #[test]
+    fn a_failed_take_sends_the_unsets_alone() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let ask = |a: &[&str]| -> Result<String, TmuxError> {
+            asked.borrow_mut().push(a.join("\u{1e}"));
+            Err(TmuxError::Failed("no buffer cockpit-review-5".into()))
+        };
+        let (_, calls) = drain("%5", "cockpit-review-5", None, 42, &ask);
+        assert_eq!(asked.borrow().as_slice(), [TAKE.join("\u{1e}"), UNSETS.join("\u{1e}")]);
+        assert_eq!(calls, 2);
+    }
+
     /// #2112: an observed plugin and COCKPIT_READONLY each guard the drain, so it makes no call.
     #[test]
     fn an_observed_plugin_or_readonly_makes_no_drain_call() {

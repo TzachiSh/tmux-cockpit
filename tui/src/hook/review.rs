@@ -118,6 +118,22 @@ mod tests {
         assert_eq!(queued_named("%7", ""), None);
     }
 
+    /// #2817: a drain's copy of the pane's buffer, its name, -drain- and the drain's pid in digits,
+    /// is named too, as review-gate's take leaves the option naming it. Any other tail is not.
+    #[test]
+    fn a_drains_copy_of_the_queued_buffer_is_named_too() {
+        let named = |v: &str| queued_named("%7", v);
+        assert_eq!(named("cockpit-review-7-drain-42").as_deref(), Some("cockpit-review-7-drain-42"));
+        for v in [
+            "cockpit-review-7-drain-",
+            "cockpit-review-7-drain-4a",
+            "cockpit-review-70-drain-4",
+            "cockpit-review-7-drain-4 x",
+        ] {
+            assert_eq!(named(v), None, "{v}");
+        }
+    }
+
     /// #52: the line's first 400 characters land under the pane's key in a private review/.
     #[test]
     fn a_concession_is_written_under_the_key_cut_at_400_characters() {
