@@ -51,8 +51,9 @@ first quote, cleaned and capped as an ask's text is, and an empty one unsets the
 
 **The pane's own part.** The hook's state call for its own pane carries the pane's own part: the
 agent view's mark unset, `@cockpit_fg` set when unset (after the job marks' unsets, and only
-once they read empty) and refreshed with each state change, the config dir from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with
-`@cockpit_cfg_any`, the scrub's note in `@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
+once they read empty) and refreshed with each state change under the same test, the config dir
+from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with `@cockpit_cfg_any`, the scrub's note in
+`@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
 dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset and
 `@cockpit_poll_err` says `a config dir with a control character is not used: its pane is polled
 on the default dir`. A SessionEnd's own part unsets `@cockpit_fg` instead.
@@ -1203,9 +1204,11 @@ it, an empty one too, is cut and read again the same way. A third cut is the ver
 the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). A read
 that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
 A state write that sets `@panestate` (running, needs-input, error or done) prints a mark right after
-the set, `cockpit-mark:<n>:` with `@panestate` as it stands and the server's pid, `:` apart, `<n>`
-its place among the call's marks. The hook reads tmux's answer, so the mark never reaches Claude
-Code or the board. A cut on `@panestate`'s own name ends only that set, so the mark shows the old
+the set, `cockpit-mark:<n>:` with `@panestate` as it stands, the pane's id and the server's pid, `:`
+apart, `<n>` its place among the call's marks. A mark with the pid whole and no pane id is a pane
+gone before the call: the hook says `tmux has no pane %N` and sends nothing again (#810). The
+hook reads tmux's answer, so the mark never reaches Claude Code or the board. A cut on
+`@panestate`'s own name ends only that set, so the mark shows the old
 state. The hook then sends that state's guarded call again on its own, without the pane writes or
 the auto-mode run after it. Its test also needs `@panestate` to hold the state the mark showed, so
 a newer hook's write of a different state in between stays. It writes only on a test read whole as

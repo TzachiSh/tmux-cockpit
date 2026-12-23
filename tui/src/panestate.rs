@@ -220,7 +220,7 @@ pub fn off_unset(pane: &str) -> String {
 
 /// The clause that clears `@panestate_since` (#225) when it is set, for any state but NeedsInput.
 pub fn since_clear(pane: &str) -> String {
-    format!(" ; if -F -t {pane} '#{{?#{{@panestate_since}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate_since }}")
+    format!(" ; if -F -t {pane} '#{{?#{{@panestate_since}},0,1}}' {{}} {{ set-option -pqu -t {pane} @panestate_since }}")
 }
 
 /// The clause that drops the ask and its key (#1403).
@@ -286,14 +286,17 @@ struct Mark<'a> {
 /// The mark's clause, right after a guarded body's `@panestate` set and before anything else in
 /// it (#2719): `display-message -p` of [`MARK`], the call's place, `@panestate` as it now stands,
 /// the pane's id and the server's pid, `:` apart. A guard that refuses prints nothing. The mark
-/// holds plain keys only, which tmux 3.8 looks up with no time check (format.c:6589-6597): the
-/// format time limit is checked where format_expand1 starts (format.c:6717) and in each nested
-/// expansion. So the mark is either cut whole, an empty line, or printed whole, ending in the pid.
-/// display-message takes a pane that is gone (CMD_FIND_CANFAIL, cmd-display-message.c:46,
-/// cmd-find.c:1263) and prints it with every pane field empty and the pid there, so a whole mark
-/// with no pane id says the pane is gone, never a cut (#810). The mark must hold no nested
-/// expansion (`E:`, `#{?`, an inner `#{`): one could be cut while the pid still prints. None with
-/// no mark.
+/// holds plain keys only, which tmux 3.8 looks up with no time check (format.c:6589-6597), but the
+/// format time limit is checked where format_expand1 starts (format.c:6717), and format_expand1
+/// calls format_skip1 at each `#{` (format.c:6799, :4834), which checks it too. So a cut can land
+/// at any field: the mark prints empty, or cut after a field, as `cockpit-mark:0:`,
+/// `cockpit-mark:0:running:` or `cockpit-mark:0:running:%3:`, or whole, ending in the pid. The
+/// pid is last, so a mark that has its pid had each field before it read whole, and only such a
+/// mark is read for its state or its pane id. display-message takes a pane that is gone
+/// (CMD_FIND_CANFAIL, cmd-display-message.c:46, cmd-find.c:1263) and prints it with every pane
+/// field empty and the pid there, so a whole mark with no pane id says the pane is gone, never a
+/// cut (#810). The mark must hold no nested expansion (`E:`, `#{?`, an inner `#{`): one could be
+/// cut while the pid still prints. None with no mark.
 fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
     match mark {
         Some(m) => format!(
@@ -384,11 +387,11 @@ pub fn recount_call(pane: &str) -> Vec<String> {
 }
 
 /// [`recount_call`] sent, with why it failed: tmux refused it or did not answer, or its mark says
-/// the pane is gone ([`gone`]).
+/// the pane is gone ([`pane_gone`]).
 pub fn recount(pane: &str) -> Result<(), String> {
     let said = tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>())
         .map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))?;
-    if gone(&mark_of(&said, 0, pane)) {
+    if pane_gone(&mark_of(&said, 0, pane)) {
         return Err(crate::data::no_pane(pane));
     }
     Ok(())
@@ -723,9 +726,10 @@ impl Own {
 ///   when all four read empty, so the poller binds the pane to no background job of the same name.
 ///   Each carries -q: tmux expands an option name as a format, a cut reads it as "", and without -q
 ///   that set would fail, drop the rest of its body and exit the client 1, the state's mark unread
-///   (#810). A cut name, or a cut test, leaves `@cockpit_fg` unset, so the next hook does it all
-///   again. The agent view's unset carries -q too, and its own test retests it at the next hook.
-///   The scrub's note has a retest of its own too, but its write and take-back, the poller's own
+///   (#810). A cut name, or a cut test, leaves `@cockpit_fg` unset, and [`own_call`]'s refresh
+///   makes the same test ([`fg_set`]), so the next hook does it all again. The agent view's unset
+///   carries -q too, and its own test retests it at the next hook. The scrub's note has a retest
+///   of its own too, but its write and take-back, the poller's own
 ///   ([`crate::poll`]), carry no -q yet (#2774). The config dir's clauses and
 ///   `@cockpit_cfg_unseen` have no test of their own: each sets or unsets with -q at every hook;
 /// - the config dir recorded with tmux's `;` rule ([`semi_esc`]) and `@cockpit_cfg_any` set, or unset
@@ -734,14 +738,22 @@ impl Own {
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
 /// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, else unset.
 pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<String> {
-    let jobs = ["", "_name", "_state", "_session"].map(|o| format!("@cockpit_job{o}"));
-    let unset: String = jobs.iter().map(|j| format!("set-option -pqu -t {pane} {j} ; ")).collect();
-    let none: String = jobs.iter().map(|j| format!("#{{{j}}}")).collect();
-    let fg = [
-        "#{?#{@cockpit_fg},0,1}".to_string(),
-        format!("{unset}if -F -t {pane} '#{{?#{{==:{none},}},1,0}}' {{ set-option -pq -t {pane} @cockpit_fg {now} }}"),
-    ];
+    let unset: String = JOB_MARKS.iter().map(|j| format!("set-option -pqu -t {pane} {j} ; ")).collect();
+    let fg = ["#{?#{@cockpit_fg},0,1}".to_string(), format!("{unset}{}", fg_set(pane, now))];
     own_part_with(pane, config, scrub, &unview(pane), &fg)
+}
+
+/// The job marks the poller binds a pane with ([`crate::poll`]), which `@cockpit_fg` is set over
+/// only when they all read empty ([`fg_set`]).
+const JOB_MARKS: [&str; 4] = ["@cockpit_job", "@cockpit_job_name", "@cockpit_job_state", "@cockpit_job_session"];
+
+/// `@cockpit_fg` set to `now` with -q, only when the job marks ([`JOB_MARKS`]) all read empty, as
+/// the own part's set when it was unset and [`own_call`]'s refresh with a state change: a cut
+/// unset leaves a job mark, a cut test reads "", and either leaves `@cockpit_fg` as it was, so a
+/// pane whose job marks a cut kept never gets `@cockpit_fg` over them (#810).
+fn fg_set(pane: &str, now: u64) -> String {
+    let none: String = JOB_MARKS.iter().map(|j| format!("#{{{j}}}")).collect();
+    format!("if -F -t {pane} '#{{?#{{==:{none},}},1,0}}' {{ set-option -pq -t {pane} @cockpit_fg {now} }}")
 }
 
 /// The agent view's mark unset, when set: the own part's first clause.
@@ -837,9 +849,10 @@ fn owns(r: &Req) -> bool {
 /// The hook's state call for its own pane (#2112): a PermissionRequest's ask ([`ask_writes`]) or a
 /// Notification's text ([`msg_writes`]), then
 /// [`own_part`], then [`request_call`] for `r` with `@cockpit_fg` set to `now` inside the guard, as
-/// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
-/// already made the verb's error (crate::hook's now), so there is no second to stand
-/// in for it. A SessionEnd's [`Req::Ended`] is its own part with `@cockpit_fg` unset when set, then
+/// each state change refreshes it, only when the job marks read empty ([`fg_set`]). `now` is the
+/// dispatch's second, which a clock before 1970 has already made the verb's error (crate::hook's
+/// now), so there is no second to stand in for it. A SessionEnd's [`Req::Ended`] is its own part
+/// with `@cockpit_fg` unset when set, then
 /// its folder clauses ([`end_part`]), then off's call, with no refresh: the session is over. A
 /// relay's [`Req::Relayed`] is its text, then the view part when it marks ([`view_part`]), then
 /// needs-input's call for agent_needs_input, with no own part and no refresh, as the poller owns
@@ -866,7 +879,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         }
         return c;
     }
-    let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
+    let fg = format!(" ; {}", fg_set(pane, now));
     let ask = match &r {
         Req::Asked(a) => ask_writes(pane, a),
         Req::Notice(m) => msg_writes(pane, m),
@@ -1078,9 +1091,12 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
 /// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
 /// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
-/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there, so a pane gone since
-/// the event is said once and gets no state. Nothing to send makes no call. When the first call
-/// fails, its words are the error, and no state sent alone is sent. Each state that sets
+/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set of a state
+/// call carries -q, so tmux refuses none of them for a pane gone since the event: a state that sets
+/// `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with no mark (off,
+/// interrupted, input-ended, idle, a held Stop) writes nothing and says nothing. Nothing to send
+/// makes no call. When the first call fails, its words are the error, and no state sent alone is
+/// sent. Each state that sets
 /// `@panestate` ([`sets`]) carries a mark, its place in the call, which [`settle`] reads (#2719).
 /// A write the marks say may not have landed ends nothing: the states sent alone still go, and the
 /// first such [`Report`] comes back once they are sent.
@@ -1170,7 +1186,7 @@ fn mark_of(said: &str, at: usize, pane: &str) -> Option<(String, bool, bool)> {
 
 /// Whether a mark ([`mark_of`]) is whole with another pane id than its own: an empty one, as
 /// display-message prints for a pane that is gone ([`mark_clause`]).
-fn gone(mark: &Option<(String, bool, bool)>) -> bool {
+fn pane_gone(mark: &Option<(String, bool, bool)>) -> bool {
     matches!(mark, Some((_, true, false)))
 }
 
@@ -1188,12 +1204,12 @@ fn gone(mark: &Option<(String, bool, bool)>) -> bool {
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
 /// into a guard's format. A resend tmux refuses or does not answer is the error too, and like the
 /// others it ends no list ([`Report`]). A whole mark with no pane id, a recount's too, says the pane
-/// is gone ([`gone`]), and nothing is sent again (#810).
+/// is gone ([`pane_gone`]), and nothing is sent again (#810).
 fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Report {
     let tries = crate::data::READ_TRIES;
     let mut seen = mark_of(said, at, pane);
     for n in 1..=tries {
-        if gone(&seen) {
+        if pane_gone(&seen) {
             return Some(crate::data::no_pane(pane));
         }
         let want = sets(r)?;
@@ -1512,8 +1528,11 @@ mod tests {
         assert_eq!(m("cockpit-mark:0:::42\n"), Some((String::new(), true, false)));
         assert_eq!(m("cockpit-mark:0:running:\n"), Some(("running".into(), false, false)));
         assert_eq!(m("\n"), Some((String::new(), false, true)));
-        assert!(gone(&m("cockpit-mark:0:::42\n")) && gone(&m("cockpit-mark:0:running:%4:42\n")));
-        assert!(!gone(&m("cockpit-mark:0:running:\n")) && !gone(&m("cockpit-mark:0:running:%3:42\n")));
+        // cut after its pane id: the id but no pid, so not whole, and no gone pane either
+        assert_eq!(m("cockpit-mark:0:running:%3:\n"), Some(("running".into(), false, true)));
+        assert!(pane_gone(&m("cockpit-mark:0:::42\n")) && pane_gone(&m("cockpit-mark:0:running:%4:42\n")));
+        assert!(!pane_gone(&m("cockpit-mark:0:running:\n")) && !pane_gone(&m("cockpit-mark:0:running:%3:42\n")));
+        assert!(!pane_gone(&m("cockpit-mark:0:running:%3:\n")) && !pane_gone(&m("cockpit-mark:0:running:%4:\n")));
         // a gone pane is said at once, a recount's mark too, and nothing is sent again
         let no = Some("tmux has no pane %3".to_string());
         assert_eq!(settle("%3", &Req::Running, None, "cockpit-mark:0:::42\n", 0), no);
@@ -1603,7 +1622,7 @@ mod tests {
             assert!(!inner.contains("@cockpit_review "), "{st:?} keeps the review mark");
             assert_eq!(inner.contains("@panestate_since 1000"), st == State::NeedsInput, "{st:?}");
             assert_eq!(inner.contains("-pqu -t %3 @panestate_ask"), st != State::NeedsInput, "{st:?}");
-            assert_eq!(inner.contains("-pu -t %3 @panestate_since"), st != State::NeedsInput, "{st:?}");
+            assert_eq!(inner.contains("-pqu -t %3 @panestate_since"), st != State::NeedsInput, "{st:?}");
             // the body, before the tail: the tail reads @cockpit_subs for the fleet's sum (NS), so
             // only a set in the body would be a write of a count
             let body = &inner[..inner.len() - tail("%3").len() - 1];
@@ -1977,7 +1996,10 @@ mod tests {
         let c = own_call("%3", Req::Prompt, 7, &Own::default(), None);
         assert_eq!(c[..own.len()], own[..]);
         let (rest, run) = (&c[own.len()..], request_call("%3", Req::Prompt, Some(7), None));
-        let fg = " ; set-option -pq -t %3 @cockpit_fg 7";
+        let fg = concat!(
+            " ; if -F -t %3 '#{?#{==:#{@cockpit_job}#{@cockpit_job_name}#{@cockpit_job_state}#{@cockpit_job_session},},1,0}' ",
+            "{ set-option -pq -t %3 @cockpit_fg 7 }"
+        );
         assert_eq!(
             (rest.len(), &rest[..13]),
             (14, &run[..13]),

@@ -90,9 +90,10 @@ are, since the next event puts each one right:
 - `own_part()` in `tui/src/panestate.rs`, the unmark guards: a cut leaves the agent view
   mark, or `@cockpit_fg` unwritten, until the pane's next hook. `@cockpit_fg` is set last,
   only when the four job marks read empty after their unsets, and each of these sets carries
-  `-q`, so a cut test or a cut name (the next entry) leaves it unset and the next hook does them
-  all again. Without `-q` a cut name there would exit the call 1, so the hook would read the
-  state write as refused, its mark unread (#810). At SessionEnd it keeps
+  `-q`, so a cut test or a cut name (the next entry) leaves it unset. The refresh with each
+  state change makes the same test, so the next hook does them all again. Without `-q` a cut
+  name there would exit the call 1, so the hook would read the state write as refused, its mark
+  unread (#810). At SessionEnd it keeps
   `@cockpit_fg`, which the poller reads only as set or unset (`pane_fmt` in
   `tui/src/poll/tick.rs`). The poller drops it once the pane runs no agent (`Tick::scan`), and
   the next session's start writes a new one.

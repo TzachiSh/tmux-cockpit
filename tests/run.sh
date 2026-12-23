@@ -40847,12 +40847,14 @@ is "and a cut in its read writes nothing: a lost answer says so, and a cut pane 
 # tui/src/panestate.rs). A cut name failed master's bare set and dropped the retest after it, so
 # that sum kept its old value until the next event. With -q on every set and unset the cut name
 # ends only that set, and the retest writes. The failed tool's run above, with cheap formats of
-# its own and every value put writes at 9 first, which no format expands to, is cut at each
-# clock call J of its write and of each later call that holds put's sets, from CQW on (a J before
+# its own, every value put writes at 9 first, which no format expands to, and a stamp in
+# @panestate_since, which the write's since_clear unsets with -q (a cut name on a bare unset
+# there exits 1), is cut at each clock call J of its write and of each later call that holds
+# put's sets, from CQW on (a J before
 # it cuts a read, and the hook reads again (#2704) and writes). The read takes every value put
 # writes: the session's ▲ ✕ and cells, the fleet's ▲ ✕ and string, and the window's state and ◆.
-cq810() {                     # the run's start: cqreset, the cheap formats, each value at 9
-    cqreset needs-input = ask ""
+cq810() {                     # the run's start: cqreset with a stamp, cheap formats, values at 9
+    cqreset needs-input = ask "" 5
     cqt set -g @cockpit_fmt_snb 1 \; set -g @cockpit_fmt_sne 2 \; set -g @cockpit_fmt_cells 7 \
         \; set -g @cockpit_fmt_nb 3 \; set -g @cockpit_fmt_ne 4 \; set -g @cockpit_fmt_fleet f \
         \; set -g @cockpit_fmt_review r \; set -t t: @cockpit_sess_nb 9 \; set -t t: @cockpit_sess_ne 9 \
