@@ -149,13 +149,13 @@ pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back
 
 /// The first `rows` lines of `text`, each cut to `w` columns by
 /// [`crate::theme::Glyphs::trunc`] and drawn in `st`, never wrapped: a preview's columns are its
-/// meaning, as in code or a drawn layout. The picker's preview.
+/// meaning, as in code or a drawn layout. The picker's preview and the ask popup's.
 pub fn cut(th: &Theme, text: &str, w: usize, rows: usize, st: Style) -> Vec<Line<'static>> {
     text.lines().take(rows).map(|l| Line::styled(th.g.trunc(l, w), st)).collect()
 }
 
 /// The line that ends a body cut short: `… N more lines`, in the `meta` colour, its words
-/// saying the cut under `NO_COLOR` too. The panel's body.
+/// saying the cut under `NO_COLOR` too. The panel's body and the ask popup's preview.
 pub fn more(th: &Theme, n: usize) -> Line<'static> {
     let s = if n == 1 { "" } else { "s" };
     styled(format!("{} {n} more line{s}", th.g.ellipsis), Style::new().fg(th.meta))
