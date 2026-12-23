@@ -4698,6 +4698,286 @@ fi
 wqt kill-server
 fi
 
+echo "== a review delivery cut at each clock call delivers once or says it cannot tell, never pasted with the review lost (#2774) =="
+# deliver's paste arm unset a queued review's option with no -q, in the body of an if, then deleted
+# its buffer: a cut on the option's name (3.8 cmd-set-option.c:252) dropped the delete, so the next
+# Stop handed the older review over after the newer one was pasted. Its check read the buffers and
+# the option in one call, each row cut on its own (cmd-list-buffers.c), so a cut row could hide a
+# staged buffer and the delivery said pasted with nothing pasted, or hide the queued buffer and the
+# option went with the buffer left. The clock (#736) is armed at each call J of one delivery into an
+# idle agent pane holding an older queued review (the paste), and of one into a busy pane (the
+# queue). J counts only the clock calls of the staging loads, the if-shell that runs either arm
+# and the check reads, in the order they run, and a first uncut delivery counts them, so a change
+# in any other call's count moves no J. The calls not walked are the is-agent read, whose cut
+# refuses before anything is staged, and the label and jump key reads and the notice, which only
+# word the notice. The next Stop's hand-over runs after each, so a J that delivers twice shows.
+# The pane runs cat, so what is pasted lands in a file.
+if need_tmux "review delivery cut"; then :; else
+DQ="cockpit-delivcut-$$"; SOCKS="$SOCKS $DQ"; DQD=$(mktmpd); mkdir -p "$DQD/bin" "$DQD/w" "$DQD/state"
+dqt() { "$TMUX_REAL" -L "$DQ" "$@" 2>/dev/null; }
+: > "$DQD/got"
+cut_server "$DQD" "$DQ" -d -s t -x 120 -y 40 -c "$DQD/w" "exec -a claude cat >> $(tq "$DQD/got")"
+dqr=$?
+if [ "$dqr" = 2 ]; then skip_ "review delivery cut ($CUT_WHY)"
+elif [ "$dqr" != 0 ]; then
+    bad "the review delivery block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+DQP=$(dqt display -p -t t: '#{pane_id}'); DQQ="cockpit-review-${DQP#%}"
+dqt set -g @cockpit_agents_glob '|claude|'
+until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
+# Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
+# said, as the #1322 block's stub keeps it. A check read is list-buffers, with -u before it or
+# not, as master's lib sends it. While an every file names a J, each check read is cut at that J,
+# and lbcl gets that read's clock calls. An ldonce file names a J for the next staging load
+# (load-buffer) alone, and ldcl gets that load's clock calls.
+# While an ldfail file is there, each staging load fails, as one tmux refuses.
+cat > "$DQD/bin/tmux" <<DQSHIM
+#!/bin/sh
+lb=; case "\$1 \$2" in "-u list-buffers"|"list-buffers -F") lb=1 ;; esac
+[ "\$1" = display-message ] && case " \$* " in *" -l "*)
+    for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
+if [ "\$1" = load-buffer ] && [ -e "$DQD/ldfail" ]; then cat > /dev/null; exit 1; fi
+if [ "\$1" = load-buffer ] && [ -e "$DQD/ldonce" ]; then
+    : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/ldonce")"; rm -f "$DQD/ldonce"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    "$DQD/cutarm" 0; wc -l < "$DQD/log" | tr -d ' ' > "$DQD/ldcl"; exit \$rc
+fi
+# While a stall file is there, the paste arm runs with no unset of the queued review's option,
+# as when a cut ends each of its two copies.
+if [ "\$1" = if-shell ] && [ -e "$DQD/stall" ]; then
+    p=\$(printf '%s\n' "\$6" | sed 's/set-option -pqu -t [^ ]* @cockpit_review_queued ; //g')
+    exec "$TMUX_REAL" -L "$DQ" "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
+fi
+# While a blank file names b or o, each check read's b: rows or o: line keep their end and lose
+# what they expand, the other answer a cut may give.
+if [ -n "\$lb" ] && [ -e "$DQD/blank" ]; then
+    k=\$(cat "$DQD/blank"); u=\$(printf '\037')
+    "$TMUX_REAL" -L "$DQ" "\$@" | sed "s/^\$k:[^\$u]*\$u/\$k:\$u/"; exit
+fi
+if [ -n "\$lb" ] && [ -e "$DQD/every" ]; then
+    : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/every")"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    wc -l < "$DQD/log" | tr -d ' ' > "$DQD/lbcl"; exit \$rc
+fi
+# While a walk file names a J, the clock is armed only inside each staging load, the if-shell that
+# runs either arm and each check read, with J less the calls they made before it. Each adds its
+# calls and its kind (load-buffer, if-shell or check) to wcl. The file goes once the cut fired: a
+# call count of J means the J-th call was cut.
+if [ -e "$DQD/walk" ] &&
+    { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
+    w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' ')
+    k=\$1; [ -z "\$lb" ] || k=check; echo "\$c \$k" >> "$DQD/wcl"
+    if [ "\$c" -lt "\$w" ]; then echo \$((w - c)) > "$DQD/walk"; else rm -f "$DQD/walk"; fi
+    exit \$rc
+fi
+exec "$TMUX_REAL" -L "$DQ" "\$@"
+DQSHIM
+chmod +x "$DQD/bin/tmux"
+printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}' \
+    > "$DQD/stop.json"
+dqreset() {                   # <@panestate> <tag>: the pane with an older review queued, no mark
+    local b a=(set -p -t "$DQP" @panestate "$1" \; set -pu -t "$DQP" @cockpit_review
+        \; set-buffer -b "$DQQ" "DQOLD-$2-Z" \; set -p -t "$DQP" @cockpit_review_queued "$DQQ")
+    for b in $(dqt list-buffers -F '#{buffer_name}'); do
+        case $b in "$DQQ"-*) a+=(\; delete-buffer -b "$b") ;; esac
+    done
+    dqt "${a[@]}"
+}
+dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<tag>-Z, cut at J
+    local e=(-u TMUX_PANE TMUX="$SOCKDIR/$DQ,0,0")
+    # DQC set: run outside tmux, in a locale that is not UTF-8; the stub names the server
+    [ -z "${DQC:-}" ] || e=(-u TMUX_PANE -u TMUX LC_ALL=C)
+    printf '## src.go:1 (+)\n> foo\nDQ-%s-Z\nend\n' "$2" > "$DQD/store"
+    : > "$DQD/said"
+    "$DQD/cutarm" "$1"
+    env "${e[@]}" PATH="$DQD/bin:$PATH" timeout 30 \
+        "$DIR/scripts/tmux-review" --deliver "$DQP" "$DQD/store" </dev/null >/dev/null 2>&1
+    dqrc=$?
+    "$DQD/cutarm" 0
+    dqt show-options -gqv @dq_none >/dev/null       # its first call reads the disarm
+}
+dqwalk() {                    # <J> <tag>: dqgo, J counting only the walked calls; DQW their count
+    : > "$DQD/wcl"; printf '%s\n' "$1" > "$DQD/walk"; dqgo 0 "$2"; rm -f "$DQD/walk"
+    DQW=$(awk '{ n += $1 } END { print n + 0 }' "$DQD/wcl")
+}
+# <tag>: what the delivery left and what the next Stop hands over. DQK: pasted, queued, cannot
+# (a check that cannot tell) or refused. DQKEPT: the queued option and whether its buffer holds
+# this review. DQV: empty, or the first thing wrong. Exit 0 delivers once, by the paste or the
+# Stop; nothing delivers twice; the mark and the buffer go together; no staged buffer stays.
+dqjudge() {
+    local t=$1 said got=0 opt has staged out new old src i
+    said=$(cat "$DQD/said")
+    case $said in
+        *'cannot be checked'*) DQK=cannot ;;
+        *'refusing to deliver'*) DQK=refused ;;
+        *'review pasted into'*) DQK=pasted ;;
+        *'review queued for'*) DQK=queued ;;
+        *) DQK="none [$said]" ;;
+    esac
+    # A paste reaches cat through the pane's tty: waited for when one was said
+    for i in $(seq 1 20); do
+        got=$(grep -cxF "DQ-$t-Z" "$DQD/got")
+        [ "$DQK" = pasted ] && [ "$got" = 0 ] || break
+        sleep 0.1
+    done
+    opt=$(dqt show-options -pqv -t "$DQP" @cockpit_review_queued)
+    has=$(dqt list-buffers -F '#{buffer_name}' | grep -cxF "$DQQ")
+    staged=$(dqt list-buffers -F '#{buffer_name}' | grep -c "^$DQQ-")
+    DQKEPT="$opt|$(dqt show-buffer -b "$DQQ" | grep -cxF "DQ-$t-Z")"
+    env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$DQ,0,0" \
+        TMUX_PANE="$DQP" PATH="$DQD/bin:$PATH" XDG_STATE_HOME="$DQD/state" timeout 30 \
+        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2>/dev/null
+    src=$?
+    out=$(cat "$DQD/out")
+    new=0 old=0
+    case $out in *"DQ-$t-Z"*) new=1 ;; esac
+    case $out in *"DQOLD-$t-Z"*) old=1 ;; esac
+    if [ "$dqrc" = 124 ] || [ "$src" = 124 ]; then DQV="timed out (delivery $dqrc, Stop $src)"
+    elif [ "$DQK" = pasted ] && [ "$got" != 1 ]; then DQV="pasted said, $got pastes landed"
+    elif { [ "$DQK" = pasted ] || [ "$DQK" = queued ]; } && [ "$dqrc" != 0 ]; then
+        DQV="$DQK said, exit $dqrc"
+    elif { [ "$DQK" = cannot ] || [ "$DQK" = refused ]; } && [ "$dqrc" != 1 ]; then
+        DQV="$DQK said, exit $dqrc"
+    elif [ "$DQK" = refused ] && [ "$got" != 0 ]; then DQV="refused with the paste landed"
+    elif [ "$dqrc" = 0 ] && [ $((got + new)) != 1 ]; then DQV="exit 0, delivered $((got + new)) times"
+    elif [ $((got + new + old)) -gt 1 ]; then
+        DQV="handed over twice: $got pasted, $new new and $old older handed over"
+    elif [ -z "$opt" ] && [ "$has" != 0 ]; then DQV="the mark unset with the buffer left"
+    elif [ -n "$opt" ] && [ "$has" = 0 ]; then DQV="the mark [$opt] with no buffer"
+    elif [ "$staged" != 0 ]; then DQV="$staged staged buffers left"
+    else DQV=""; fi
+    case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
+}
+# What a delivery that cannot tell says, as where to look first
+dqtell='may already be in the pane or queued for it: look there before sending it again'
+dqreset done u; dqgo 0 u; dqjudge u
+is "an uncut delivery into an idle agent pane pastes the review once and drops the older one" \
+    "pasted|" "$DQK|$DQV"
+dqreset running v; dqgo 0 v; dqjudge v
+is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
+    "queued|" "$DQK|$DQV"
+dqcan=0
+for dqs in done running; do
+    dqreset "$dqs" "c$dqs"; dqwalk 1000000 "c$dqs"; dqn=$DQW; dqjudge "c$dqs"
+    [ "$dqn" -gt 0 ] ||
+        bad "a delivery into a $dqs pane makes clock calls in its loads, arms and check" "above 0" "$dqn"
+    dqw=pasted; [ "$dqs" = done ] || dqw=queued
+    is "#2774: the uncut walk of a delivery into a $dqs agent pane counts clock calls in its load, its if-shell and its check, in that order, and says $dqw" \
+        "load-buffer if-shell check|$dqw|" \
+        "$(awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl")|$DQK|$DQV"
+    dqm=0 dq1=""
+    for j in $(seq 1 $((dqn + 1))); do
+        dqreset "$dqs" "$dqs$j"; dqwalk "$j" "$dqs$j"; dqjudge "$dqs$j"
+        [ "$DQK" != cannot ] || dqcan=$((dqcan + 1))
+        [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+    done
+    is "#2774: a delivery into a $dqs agent pane cut at any clock call of its loads, its arms and its check delivers once or refuses, never pasted with the review lost or handed over twice" \
+        "0" "$dqm${dq1:+, first $dq1 of $dqn calls}"
+done
+is "#2774: a check read cut once is read again, so no J of either walk says it cannot tell" \
+    "0" "$dqcan"
+# Every check read cut at the same J: up to three reads, then the delivery says it cannot tell,
+# exits 1, and leaves the review it queued, its mark and its buffer, for the Stop to hand over once.
+printf '1000000\n' > "$DQD/every"; dqreset running e; dqgo 0 e; rm -f "$DQD/every"; dqjudge e
+dqk=$(cat "$DQD/lbcl" 2>/dev/null)
+case $dqk in ''|*[!0-9]*|0) bad "the check's read makes clock calls to cut" "above 0" "[$dqk]"
+    dqk=0 ;; esac
+dqm=0 dq1="" dqcan=0
+for j in $(seq 1 "$dqk"); do
+    printf '%s\n' "$j" > "$DQD/every"; dqreset running "e$j"; dqgo 0 "e$j"; rm -f "$DQD/every"
+    dqjudge "e$j"
+    case $DQK in
+        cannot) dqcan=$((dqcan + 1))
+            [ "$DQKEPT" = "$DQQ|1" ] || DQV="${DQV:-cannot tell, but kept [$DQKEPT]}" ;;
+        queued) ;;
+        *) DQV="${DQV:-$DQK said}" ;;
+    esac
+    [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+done
+is "#2774: a check cut at each of its three reads says it cannot tell and keeps the queued review's mark and buffer" \
+    "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
+        echo "no J cut each read")"
+# A cut may keep a row's end and drop what it expands: each b: row with no name, or the o: line
+# with no mark, at every check read of a delivery into a busy pane. No buffer has an empty name and
+# only an unset mark reads n, so each says it cannot tell and keeps the queued review.
+for dqb in b o; do
+    printf '%s\n' "$dqb" > "$DQD/blank"; dqreset running "x$dqb"; dqgo 0 "x$dqb"
+    rm -f "$DQD/blank"; dqjudge "x$dqb"
+    is "#2774: a check whose $dqb: answer keeps its end but loses what it expands at each read says it cannot tell and keeps the queued review" \
+        "cannot|$DQQ|1|" "$DQK|$DQKEPT|$DQV"
+done
+# A paste that landed, then every check read cut at the same J: up to three reads, then the
+# delivery says the review may already be in the pane, as it is, and nothing pastes it again, by the
+# delivery or by the next Stop. Each J that says it cannot tell wants one paste in the pane's file.
+printf '1000000\n' > "$DQD/every"; dqreset done p; dqgo 0 p; rm -f "$DQD/every"; dqjudge p
+dqk=$(cat "$DQD/lbcl" 2>/dev/null)
+case $dqk in ''|*[!0-9]*|0) bad "the check's read after a paste makes clock calls to cut" "above 0" \
+    "[$dqk]"; dqk=0 ;; esac
+dqm=0 dq1="" dqcan=0
+for j in $(seq 1 "$dqk"); do
+    printf '%s\n' "$j" > "$DQD/every"; dqreset done "p$j"; dqgo 0 "p$j"; rm -f "$DQD/every"
+    dqjudge "p$j"
+    case $DQK in
+        cannot) dqcan=$((dqcan + 1))
+            for i in $(seq 1 20); do
+                dqn=$(grep -cxF "DQ-p$j-Z" "$DQD/got"); [ "$dqn" = 0 ] || break; sleep 0.1
+            done
+            [ "$dqn" = 1 ] || DQV="${DQV:-cannot tell, $dqn pastes landed}"
+            grep -qF "$dqtell" "$DQD/said" ||
+                DQV="${DQV:-cannot tell, said [$(cat "$DQD/said")]}" ;;
+        pasted) ;;
+        *) DQV="${DQV:-$DQK said}" ;;
+    esac
+    [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+done
+is "#2774: a paste that landed, then a check cut at each of its three reads, says the review may already be in the pane, with one paste and nothing handed over at the next Stop" \
+    "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
+        echo "no J cut each read")"
+# The staging's load expands its path "-" as a format (tmux 3.8 cmd-load-buffer.c:108), and a cut
+# makes it "", so the load fails with no buffer set. The first load of a delivery into an idle pane
+# is cut at each of its clock calls: the load goes again, and the review is pasted once.
+printf '1000000\n' > "$DQD/ldonce"; dqreset done l; dqgo 0 l; rm -f "$DQD/ldonce"; dqjudge l
+dql=$(cat "$DQD/ldcl" 2>/dev/null)
+case $dql in ''|*[!0-9]*|0) bad "the staging's load makes clock calls to cut" "above 0" "[$dql]"
+    dql=0 ;; esac
+dqm=0 dq1=""
+for j in $(seq 1 "$dql"); do
+    printf '%s\n' "$j" > "$DQD/ldonce"; dqreset done "l$j"; dqgo 0 "l$j"; rm -f "$DQD/ldonce"
+    dqjudge "l$j"
+    [ "$DQK|$DQV" = "pasted|" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQK $DQV"; }
+done
+is "#2774: a staging load cut at each of its clock calls is loaded again, and the review is pasted once" \
+    "0" "$dqm${dq1:+, first $dq1 of $dql calls}"
+# Outside tmux, in a locale that is not UTF-8, tmux writes each control character of an answer as _
+# (server-client.c, utf8_sanitize), the \037 that ends each check row too, unless the read has -u.
+DQC=1; dqreset done c; dqgo 0 c; unset DQC; dqjudge c
+is "#2774: a delivery with no TMUX under LC_ALL=C reads its check whole and says pasted, exit 0" \
+    "pasted|0|" "$DQK|$dqrc|$DQV"
+# Two cuts end both unsets of the queued review's option in a paste that lands, and the delete after
+# them frees its buffer, so the mark stays with no buffer and no staged buffer is left. The stub
+# drops both unsets from the paste arm. The delivery unsets the mark and says it cannot tell, as the
+# paste may have landed, which it did, and the next Stop hands nothing over.
+: > "$DQD/stall"; dqreset done s; dqgo 0 s; rm -f "$DQD/stall"; dqjudge s
+for i in $(seq 1 20); do
+    dqn=$(grep -cxF "DQ-s-Z" "$DQD/got"); [ "$dqn" = 0 ] || break; sleep 0.1
+done
+grep -qF "$dqtell" "$DQD/said" || DQV="${DQV:-said [$(cat "$DQD/said")]}"
+is "#2774: a paste that lands with both unsets of the queued mark cut says it cannot tell, with one paste, the mark gone and nothing handed over" \
+    "cannot|1|" "$DQK|$dqn|$DQV"
+# A staging load tmux fails each of its three times: the delivery refuses in a message that names
+# the store, as every refusal after the store check does, and pastes nothing.
+: > "$DQD/ldfail"; dqreset done f; dqgo 0 f; rm -f "$DQD/ldfail"; dqjudge f
+dqn=$(grep -cF "cockpit: could not stage the review, refusing to deliver; comments kept at $DQD/store" \
+    "$DQD/said")
+is "#2774: a staging load tmux fails each time refuses in a message that names the store" \
+    "refused|1|" "$DQK|$dqn|$DQV"
+fi
+dqt kill-server
+fi
+
 echo "== the sweep hooks, the layout bump and the load hint's one-shot, cut at each clock call, still sweep, save and decide the restore (#2774) =="
 # The [9] hooks on a pane or window that goes away bump @cockpit_sweep_seq and then ask for a sweep
 # with it, and the layout bumps (ls_bump in cockpit.tmux) bump @cockpit_layout_seq and then arm the
@@ -20422,7 +20702,8 @@ echo "== review-store and --deliver write, move or remove no file mktemp did not
 # mktemp and says why, and the canary and the store stay as they were. The store rows load the
 # lib in a bash of their own, so own_tmpfile is there only if the lib loads tmpdir.sh. --deliver
 # reaches no server: TMUX is unset, and a stub tmux first on PATH says the pane is an agent's,
-# takes the paste, and keeps each message it is asked to show.
+# takes the paste, answers the check after it whole with no buffer and no queue mark, and keeps
+# each message it is asked to show.
 RW=$(mktmpd); mkdir -p "$RW/mb" "$RW/tb" "$RW/real"
 rw_mk=$(PATH=/usr/bin:/bin command -v mktemp)
 printf '#!/bin/sh\ncase $1 in -d) exec %s "$@" ;; esac\nprintf "%%s\\n" %s\n' \
@@ -20434,6 +20715,7 @@ cat > "$RW/tb/tmux" <<'RWTMUX'
     for a; do l=$a; done; printf '%s\n' "$l" >> "$RW_SAID" ;; esac
 case "$*" in
     load-buffer*) cat > /dev/null ;;
+    *list-buffers*) printf 'o:n\0371\n' ;;
     *@cockpit_agents_glob*) echo 1 ;;
 esac
 exit 0
@@ -20674,8 +20956,9 @@ is "an idle delivery drops the queued review: no option, no cockpit buffer" "|" 
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 # #2112: a queue arm that stops before its rename. A tmux on PATH deletes the staged buffers just
 # before --deliver's if-shell, so the busy pane's queue arm sets its option and then fails on
-# set-buffer -n. Nothing is queued: --deliver unsets the option it left, says why and exits 1,
-# so no Stop reads a lost review that was never queued.
+# set-buffer -n. Nothing is queued: --deliver unsets the option it left and exits 1, so no Stop
+# reads a lost review that was never queued. With no staged buffer left, the option alone reads as
+# a paste whose two unsets a cut ended (#2774), so it says it cannot tell.
 RDF=$(mktmpd)
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
@@ -20696,12 +20979,12 @@ for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
 done
-is "#2112: a queue arm that stops before its rename is refused: exit 1, no option left, no cockpit buffer" \
+is "#2112: a queue arm that stops before its rename says it cannot tell: exit 1, no option left, no cockpit buffer" \
     "RC=1||" "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 # #2112: a check tmux fails cannot tell what the arms did. A tmux on PATH fails the check's call,
-# after the busy pane's queue arm ran: --deliver refuses as one that cannot check, exit 1, and
-# leaves the queued review's option and buffer as they are.
+# after the busy pane's queue arm ran: --deliver says it cannot tell, exit 1, and leaves the queued
+# review's option and buffer as they are.
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
 case "\$*" in *list-buffers*) exit 1 ;; esac
@@ -20716,19 +20999,19 @@ for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
 done
-is "#2112: a check tmux fails is refused as one that cannot check, the queued option and buffer kept" \
+is "#2112: a check tmux fails says it cannot tell, the queued option and buffer kept" \
     "RC=1|cockpit-review-${AP#%}|cockpit-review-${AP#%}" \
     "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review_queued \; \
     delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
 # #2112: a check tmux fails after neither arm ran leaves nothing --deliver staged. A tmux on PATH
-# runs no arm (its if-shell does nothing) and fails the check's call: --deliver refuses and deletes
-# the buffers it staged, which are never a queued review. The delivery writes its exit status to a
-# file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
+# runs no arm (its if-shell does nothing) and fails the check's call: --deliver says it cannot tell
+# and deletes the buffers it staged, which are never a queued review. The delivery writes its exit
+# status to a file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
-case "\$1" in if-shell) exit 0 ;; list-buffers) exit 1 ;; esac
+case "\$1 \$2" in "if-shell "*) exit 0 ;; "-u list-buffers") exit 1 ;; esac
 exec $(printf '%q' "$SHIM/tmux") "\$@"
 RDFEOF
 chmod +x "$RDF/tmux"
@@ -20739,7 +21022,7 @@ for i in $(seq 1 "$POLLS"); do
     [ -s "$RDF/rc" ] && break
     sleep 0.1
 done
-is "#2112: a check tmux fails after no arm ran is refused, and the buffers --deliver staged go" \
+is "#2112: a check tmux fails after no arm ran says it cannot tell, and the buffers --deliver staged go" \
     "RC=1|" "$(cat "$RDF/rc" 2>/dev/null)|$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null |
         grep "^cockpit-review-${AP#%}-")"
 rm -rf -- "$RDF"; unset RDF rdf_n

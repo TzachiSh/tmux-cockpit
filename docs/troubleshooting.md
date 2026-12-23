@@ -246,7 +246,16 @@ trigger, so after a cut exit bump the layout that lost a pane can be saved as an
 which `layout pinned` may offer after a crash. Before the `-q` the cut dropped the exit save,
 with the same result. A cut in the hook's `run-shell -C '#{@cockpit_layout_bump}'`, in the
 bump's delayed `run-shell`, or in its `if -F` a second later loses that save, as a cut in the
-sweep's `run-shell` loses its sweep. These stay as they are:
+sweep's `run-shell` loses its sweep. `deliver` in
+`scripts/lib/review-deliver.sh` loads each staged buffer again when the load fails, up to three
+loads, as `load-buffer` expands its path `-` as a format and a cut path loads nothing. It unsets a
+queued review's option twice with `-q` before it deletes that buffer in a paste, and its check after
+the paste ends each row and its option line in the server's pid and reads again while one comes
+cut, up to three reads. A third cut ends as a check that cannot tell: the message says the review
+may already be in the pane or queued for it, to look there before sending it again, the store keeps
+the comments, a queued review stays in place, and the notice says "pasted" only after a whole read.
+A mark left with no buffer and no staged buffer, as after cuts on both unsets, cannot be told
+either (#2774). These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `own_part_with` in `tui/src/panestate.rs`, the relay's view part: the agent view's set and
@@ -260,10 +269,6 @@ sweep's `run-shell` loses its sweep. These stay as they are:
 - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
   again.
 - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
-- `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the `sent` mark's name, or
-  on the queued review's option name, delivers nothing and leaves the staged buffers, which
-  `--deliver` deletes. It returns 1 with no notice, and the store keeps the comments
-  (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
 - The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src` and
   `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
   menu still opens, and a pick moves that older window, or starts its new session in that older
