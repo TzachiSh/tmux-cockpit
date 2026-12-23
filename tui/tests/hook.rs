@@ -2847,6 +2847,28 @@ fn accounts_auto_refuses_a_switch_mode_it_does_not_know() {
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
+/// #2699: an `@cockpit_switch` record tmux's format time limit cut, its value ended by a newline
+/// with no pid after it, is cut at each of the option read's three tries: `accounts auto` exits 1,
+/// and the log holds each cut with the label `option read` and then the run's own line.
+#[test]
+fn accounts_auto_logs_each_cut_of_the_option_read() {
+    let f = fixture("acct-auto-cut");
+    let (env, _) = auto_rig(&f, Some("auto\nzz"), true);
+    let why = "tmux cut the option read of @cockpit_switch";
+    assert_eq!(
+        accounts_on(&["auto", "%5"], &env),
+        (Some(1), format!("cockpit-tui: accounts: {why}\n"))
+    );
+    let want = [
+        "tmux cut option read -, try 1 of 3".to_string(),
+        "tmux cut option read -, try 2 of 3".to_string(),
+        "tmux cut the option read - three times".to_string(),
+        format!("accounts auto %5: {why}"),
+    ];
+    assert_eq!(auto_log(&f), want);
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
 /// #1604: auto mode leaves a pane the board names no account for, as it cannot read that
 /// account's reading: one whose hooks saw no config dir, `?`, and one with no state and no session
 /// from its hooks. Nothing is logged, even after a turn that failed on `rate_limit`.

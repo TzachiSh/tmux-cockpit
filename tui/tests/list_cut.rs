@@ -18,6 +18,12 @@ fn run(tag: &str, args: &[&str], rows: &str, cuts: u32, fail: &str) -> ((Option<
     let s = t.display();
     std::fs::write(t.join("rows"), rows).unwrap();
     std::fs::write(t.join("fail"), fail).unwrap();
+    // #2699: `state sweep` walks a window, and the poll's start reads no pid, the poll not off and
+    // a dir recorded, so it goes on to its dirs' listing
+    let sweep = args.first() == Some(&"state");
+    if sweep {
+        std::fs::write(t.join("sweep"), "").unwrap();
+    }
     // not named tmux, as the test guard (data::refuses) refuses a plain `tmux` that would reach a
     // caller's server
     fake::stub_tmux(
@@ -26,6 +32,8 @@ fn run(tag: &str, args: &[&str], rows: &str, cuts: u32, fail: &str) -> ((Option<
             "{listed}case \"$1\" in\n\
              list-panes) [ ! -s '{s}/fail' ] || {{ cat '{s}/fail' >&2; exit 1; }}; listed \"$@\" < '{s}/rows' ;;\n\
              show-option) printf '|claude|codex|' ;;\n\
+             list-windows) [ ! -e '{s}/sweep' ] || printf '@1\\n' ;;\n\
+             display-message) [ ! -e '{s}/sweep' ] || printf '||1|\\n' ;;\n\
              esac\n",
             listed = fake::LISTED
         ),
@@ -44,6 +52,9 @@ fn run(tag: &str, args: &[&str], rows: &str, cuts: u32, fail: &str) -> ((Option<
             Ok(())
         })
     };
+    if sweep {
+        c.env_remove("COCKPIT_NO_AUTOSTART");
+    }
     let out = c
         .args(args)
         .env("PATH", format!("{s}/bin:{}", std::env::var("PATH").unwrap_or_default()))
@@ -106,6 +117,15 @@ fn sessions_with_the_listing_cut_at_each_read_exits_2_and_says_why() {
     let (said, log) = run("sessions", &["sessions"], &(rec + "\n"), 99, "");
     assert_eq!(said, (Some(2), String::new(), why.to_string()));
     assert_eq!(log, cut_lines("sessions listing"));
+}
+
+/// #2699: `state sweep` goes on to the poll's start, whose list of recorded dirs is the pane
+/// listing labelled `poll dirs`: cut at each read, it writes its three lines in the log.
+#[test]
+fn a_sweep_whose_dirs_listing_is_cut_at_each_read_logs_poll_dirs() {
+    let rec = fake::board_row_at(&[(Field::Id, "%1"), (Field::Cmd, "bash"), (Field::Win, "@1")]);
+    let (_, log) = run("sweep", &["state", "sweep"], &(rec + "\n"), 99, "");
+    assert_eq!(log, cut_lines("poll dirs"));
 }
 
 /// #2718: the sessions popup on a list-panes call that fails exits 2 with tmux's own words, as
