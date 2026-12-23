@@ -21,15 +21,19 @@
 // as no mod writes it after.
 //
 // A prompt the person sends while a turn runs (prompt.submit with a turnId) waits in Claude
-// Code's queue: it goes into the running turn, or starts a turn of its own once that one ends,
-// a moment after the turn's Stop wrote done (#2806). The mark counts such prompts and reads 1
-// while one is counted, whatever the box holds. A main turn's start takes one off. A main
-// turn's end with one counted waits SETTLE_MS for the turn it starts. With no main turn started
-// by then the count goes, as one that went into the turn starts no turn and no row of the mods
-// API tells it from a notification that went in (the API types, PromptAttachmentOrigin, name both
-// the engine's). Once that 0 is written, the Stop's auto run, which found the 1 and left the pane,
-// is asked for (letGo). A prompt sent with no turn running empties the count, as the queue goes
-// out by itself.
+// Code's queue: it goes into the running turn, or starts a turn of its own once that one ends, a
+// moment after the turn's Stop hooks ran (#2806). One sent with no turn running while a counted one
+// waits may queue behind it too. The mark counts such prompts by their text, held in memory alone,
+// never written, logged or kept, and reads 1 while one is counted, whatever the box holds, written
+// before the prompt goes down. A main turn's start whose text is a counted one's takes that one
+// off: a notification's or a peer's turn takes none. A main turn's end with one counted notes the
+// starts, and once its hooks beneath it ran waits SETTLE_MS for the turn the prompt starts. With no
+// main turn started by then, and no compaction of the main conversation running, the count goes:
+// one that went into the turn starts no turn, and no row of the mods API tells it from a
+// notification that went in (the API types, PromptAttachmentOrigin, name both the engine's). A
+// compaction holds the let-go, and its end starts the wait again, as a queued /compact starts no
+// model turn. Once that 0 is written, the Stop's auto run, which found the 1 and left the pane, is
+// asked for (letGo).
 
 // The cockpit's state verbs, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const STATE = '/../../scripts/agent-state'
@@ -37,17 +41,26 @@ const STATE = '/../../scripts/agent-state'
 const RUN_MS = 1500
 // agent-state account-mod's exit under a nested claude, which marks nothing (#2797).
 const NESTED = 3
-// How long a main turn's end waits for the turn a counted prompt starts: in Claude Code's logs a
-// queued prompt's turn started 0.04 to 2.82 s after the Stop before it (#2806).
+// How long a main turn's end waits, once its hooks beneath ran, for the turn a counted prompt
+// starts: in Claude Code's logs the queue went out after the Stop hooks, a queued prompt's turn
+// 0.04 to 2.82 s after them (#2806).
 const SETTLE_MS = 5000
+// What letGo says when it could not end its count or ask for the auto run, once on the transcript
+// and then in the debug log alone, as account.js says a mark it could not write.
+const NO_LET_GO = pane =>
+  `cockpit: auto mode was not asked to move ${pane} after its queued prompt went: ` +
+  "the draft mark's write or agent-state request auto failed"
 
 // What the pane's mark was last written as: true for 1, false for 0, undefined before a write or
 // after one that failed twice and was the last asked for, so the next edit writes again.
 let typed
-// The person's prompts sent while a turn ran and not yet started or let go (above).
-let waiting = 0
+// The texts of the person's prompts counted (above), oldest first.
+let waiting = []
 // The main turns started: a turn end's wait lets the count go only if none started during it.
 let starts = 0
+// Compactions of the main conversation running, and the starts a wait noted that one held.
+let compacting = 0
+let held = null
 // The writes, one at a time in the order the edits came, so a late 1 never lands after a 0.
 let queue = Promise.resolve()
 // This claude is a nested one: agent-state answered 3, and no more draft mark is written.
@@ -56,11 +69,14 @@ let nested = false
 // box read that one came during is older than that mark, and writes nothing. A clear marks
 // nothing, so a read that it came during still writes the box it read.
 let edits = 0
+// letGo's failure was said on the transcript, and goes to the debug log until one succeeds or the
+// session starts again.
+let failed = false
 
 // mark: the mark for a box that holds text (has) or not, 1 also while a prompt is counted, queued
 // when it differs from the last one written.
 export function mark($, has) {
-  const v = has || waiting > 0
+  const v = has || waiting.length > 0
   if (nested || typed === v) return queue
   typed = v
   queue = queue.then(() => write($, v ? '1' : '0'))
@@ -100,51 +116,97 @@ async function run($, v) {
 export async function draftStart($) {
   typed = undefined
   nested = false
-  waiting = 0
+  waiting = []
+  failed = false
   await markRead($)
 }
 
-// recount: the count set to n and the box read again for the mark, through markRead, so a read
+// recount: the count set to list and the box read again for the mark, through markRead, so a read
 // already running, which saw the count before, writes nothing. Resolves once that write ran.
-function recount($, n) {
-  if (n === waiting) return Promise.resolve()
-  waiting = n
+function recount($, list) {
+  const was = waiting.length
+  waiting = list
+  if (list.length === was) return Promise.resolve()
   edits += 1
   return markRead($)
 }
 
-// draftTurn: a main turn's start, from register.js's turn.start hook: one counted prompt fewer.
-export function draftTurn($) {
-  starts += 1
-  if (waiting > 0) void recount($, waiting - 1)
+// without: list with its first text equal to t taken out, or list itself when none is.
+function without(list, t) {
+  const i = list.indexOf(t)
+  return i < 0 ? list : [...list.slice(0, i), ...list.slice(i + 1)]
 }
 
-// draftDone: a main turn's end, from register.js's turn.complete hook: with a prompt counted, the
-// count goes once SETTLE_MS pass with no main turn started (above). A wait the host refuses
-// leaves the count to the next start, end or idle prompt.
-export function draftDone($) {
-  if (waiting === 0) return
-  const seen = starts
-  try {
-    $.clock.after(SETTLE_MS, () => {
-      if (starts === seen && waiting > 0) void letGo($)
-    })
-  } catch {}
+// draftTurn: a main turn's start, from register.js's turn.start hook, with the text it proceeds
+// with: the counted prompt of that text off (above).
+export function draftTurn($, text) {
+  starts += 1
+  const rest = without(waiting, text)
+  if (rest !== waiting) void recount($, rest)
+}
+
+// draftEnd: a main turn's end, from register.js's turn.complete hook before the hooks beneath it:
+// the starts so far while a prompt is counted, for draftWait, else null.
+export function draftEnd() {
+  return waiting.length > 0 ? starts : null
+}
+
+// draftWait: the same end once the hooks beneath it ran: the wait for the starts draftEnd noted.
+export function draftWait($, seen) {
+  if (seen !== null) wait($, seen)
+}
+
+// wait: SETTLE_MS, then the count let go if no main turn started since seen and a prompt is still
+// counted. A compaction of the main conversation running holds it (above).
+function wait($, seen) {
+  $.clock.after(SETTLE_MS, () => {
+    if (starts !== seen || waiting.length === 0) return
+    if (compacting > 0) {
+      held = seen
+      return
+    }
+    void letGo($)
+  })
 }
 
 // letGo: the count let go at a turn end's wait. The Stop's auto run found the mark at 1 and left
 // the pane, and nothing runs auto mode again until the next turn ends, so once the 0 is written,
 // and only if the mark is 0, it asks for that run: agent-state's request auto, the Stop's own
 // account-auto behind the pane's done or error in its one tmux call (tui/src/panestate.rs,
-// auto_part), from a run-shell of tmux's, outside this claude, which the restart ends.
+// auto_part), from a run-shell of tmux's, outside this claude, which the restart ends. The request
+// is tried once more at once when it fails, as a write is. A box read that rejects, or a request
+// that fails twice, is said (NO_LET_GO). A nested claude asks for nothing.
 async function letGo($) {
-  await recount($, 0)
-  if (nested || typed !== false) return
+  let pane
   try {
-    const pane = await $.env.get('TMUX_PANE')
-    if (!pane) return
-    await $.process.run([$.plugin.root + STATE, 'request', 'auto', pane], { timeoutMs: RUN_MS })
-  } catch {}
+    pane = await $.env.get('TMUX_PANE')
+    await recount($, [])
+  } catch {
+    return say($, pane)
+  }
+  if (!pane || nested || typed !== false) return
+  if ((await ask($, pane)) || (await ask($, pane))) {
+    failed = false
+    return
+  }
+  say($, pane)
+}
+
+// ask: one run of agent-state's request auto for pane, true when it exited 0.
+async function ask($, pane) {
+  try {
+    const argv = [$.plugin.root + STATE, 'request', 'auto', pane]
+    const r = await $.process.run(argv, { timeoutMs: RUN_MS })
+    return r.exitCode === 0
+  } catch {
+    return false
+  }
+}
+
+// say: NO_LET_GO for pane, on the transcript the first time, then in the debug log.
+function say($, pane) {
+  $.ui.log(NO_LET_GO(pane ?? 'the pane'), { to: failed ? 'debug' : 'transcript' })
+  failed = true
 }
 
 // markRead: the box as $.prompt.read() gives it, marked unless an edit, a change but a clear, or
@@ -159,10 +221,12 @@ async function markRead($) {
 // resolves to. prompt.change carries what no edit did, and a clear keeps the mark (above).
 // prompt.submit is the person's own, typed at this terminal (origin composer): once the hooks
 // beneath it ran, it writes the box as it stands then (markRead); a prompt a hook dropped writes
-// nothing. One sent with a turnId is counted before it goes down, as its turn may start before
-// next(e) resolves, and one sent with none empties the count (above). The unload counts as a
-// mark, so a read still running writes no 0 after its "-", and its write waits, inside the end's
-// bound, as the process may go on without this plugin. None but the unload waits for its write.
+// nothing. One sent with a turnId, or with a prompt counted, is counted and its 1 written before it
+// goes down, as its turn may start before next(e) resolves, and it is counted by the text that
+// entered, which its turn proceeds with. session.compact holds a let-go while the main
+// conversation compacts (wait). The unload counts as a mark, so a read still running writes no 0
+// after its "-", and its write waits, inside the end's bound, as the process may go on without
+// this plugin. None but the unload and the compaction wait.
 export function draft(on) {
   on('prompt.edit', async ($, e, next) => {
     const box = await next(e)
@@ -178,23 +242,41 @@ export function draft(on) {
     return next(e)
   })
   on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
-    const queued = e.turnId !== undefined
-    if (queued) waiting += 1
+    const counted = e.turnId !== undefined || waiting.length > 0
+    if (counted) {
+      waiting = [...waiting, e.text]
+      edits += 1
+      void mark($, false)
+    }
     const r = await next(e)
     if (r.drop !== undefined) {
-      if (queued) void recount($, Math.max(waiting - 1, 0))
+      if (counted) void recount($, without(waiting, e.text))
       return r
     }
-    if (queued || waiting > 0) {
-      if (!queued) waiting = 0
-      edits += 1
+    if (counted && r.text !== e.text) {
+      const i = waiting.indexOf(e.text)
+      if (i >= 0) waiting = [...waiting.slice(0, i), r.text, ...waiting.slice(i + 1)]
     }
     void markRead($)
     return r
   })
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    compacting += 1
+    try {
+      return await next(e)
+    } finally {
+      compacting -= 1
+      if (compacting === 0 && held !== null) {
+        const seen = held
+        held = null
+        wait($, seen)
+      }
+    }
+  })
   on('session.end', { reason: 'unload' }, async ($, e, next) => {
     typed = undefined
-    waiting = 0
+    waiting = []
     edits += 1
     queue = queue.then(() => write($, '-'))
     await queue

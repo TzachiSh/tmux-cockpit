@@ -8,7 +8,7 @@
 // the pane holds text of the person's that a restart would lose, typed or queued (draft.js,
 // #2673, #2806).
 import { account, accountStart, accountTurn } from './account.js'
-import { draft, draftDone, draftStart, draftTurn } from './draft.js'
+import { draft, draftEnd, draftStart, draftTurn, draftWait } from './draft.js'
 import { toEvent } from './map.js'
 import { send, sendTool } from './send.js'
 import { countAtStart, wakes } from './wakes.js'
@@ -23,20 +23,23 @@ const MSG = SCRIPTS + 'cockpit-msg'
 // call. The account
 // mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), which
 // says its own failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send
-// tool's tool.run hook is send.js's. A main turn's start and end also go to the draft mark's
-// count of queued prompts (draft.js, draftTurn and draftDone), before the line is pushed.
+// tool's tool.run hook is send.js's. A main turn's start, with its text, and end also go to the
+// draft mark's count of queued prompts (draft.js): draftTurn before the start's line is pushed,
+// draftEnd before the end's account mark, and draftWait once the end's hooks beneath it ran.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
+    const seen = e.agentId === undefined ? draftEnd() : null
     if (e.agentId === undefined) {
-      draftDone($)
       await accountTurn($, e)
       await push($, 'turn.complete', e).catch(() => {})
     }
-    return next(e)
+    const r = await next(e)
+    draftWait($, seen)
+    return r
   })
   // map.js gives a subagent's start no line, so the push needs no test of its own.
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) draftTurn($)
+    if (e.agentId === undefined) draftTurn($, e.text)
     await push($, 'turn.start', e).then(p => p.ran).catch(() => {})
     return next(e)
   })
