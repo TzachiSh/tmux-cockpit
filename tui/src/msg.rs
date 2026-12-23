@@ -61,7 +61,8 @@ trait World {
     /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
     /// send and of a list name (#1751, #2670).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
-    /// A line on stderr that ends nothing: who's word on the labels it could not read (#2683).
+    /// A line on stderr that ends nothing: who's word on the labels it could not read (#2683), and
+    /// the walk's on a link past its bound (#2676).
     fn note(&self, line: &str);
 }
 
@@ -619,7 +620,7 @@ fn holder(w: &dyn World, msg: &Path, me: &str, id: &str) -> Result<String, Strin
         format!("no message {id} in the folder of session {me}, and the folders of its sessions before a /clear went unread: {why}")
     };
     let live: Vec<String> = receivers(&listed_panes(w).map_err(unlisted)?).map(|(s, _)| s).collect();
-    for held in chain(msg, me, &live)?.into_iter().skip(1) {
+    for held in chain(w, msg, me, &live)?.into_iter().skip(1) {
         if holds(&held)? {
             return Ok(held);
         }
@@ -632,9 +633,9 @@ fn holder(w: &dyn World, msg: &Path, me: &str, id: &str) -> Result<String, Strin
 /// the old id and a newline (the hook's session plugin), the id in the one form [`sid_hex`]
 /// takes. The walk ends at a folder with no link, at an id it has seen, at one a pane of `live`
 /// publishes, whose folder is that session's own again (a `claude --resume`), or after
-/// [`LINKS_MAX`] links, where a link one further gets a line on stderr that names it, as its mail
-/// is left out. A link that cannot be read, or holds anything else, is a refusal that names it.
-fn chain(msg: &Path, me: &str, live: &[String]) -> Result<Vec<String>, String> {
+/// [`LINKS_MAX`] links, where a link one further gets a note on stderr ([`World::note`]) that names
+/// it, as its mail is left out. A link that cannot be read, or holds anything else, is a refusal that names it.
+fn chain(w: &dyn World, msg: &Path, me: &str, live: &[String]) -> Result<Vec<String>, String> {
     let mut ids = vec![me.to_string()];
     while ids.len() <= LINKS_MAX {
         let link = msg.join(format!("{}.prev", ids[ids.len() - 1]));
@@ -659,7 +660,7 @@ fn chain(msg: &Path, me: &str, live: &[String]) -> Result<Vec<String>, String> {
     }
     let past = msg.join(format!("{}.prev", ids[ids.len() - 1]));
     if ids.len() > LINKS_MAX && std::fs::symlink_metadata(&past).is_ok() {
-        crate::out::err_line(format!(
+        w.note(&format!(
             "cockpit-tui: msg: {LINKS_MAX} links to older sessions were followed, and {} names one more, whose mail is left out",
             shown(&past)
         ));
@@ -719,7 +720,7 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
     // held to the folder rule here; a refs/ that is not there leaves each summary missing
     present_dir(&refs, uid)?;
     let mut rows = Vec::new();
-    for held in chain(&msg, me, &live)? {
+    for held in chain(w, &msg, me, &live)? {
         unread(&msg.join(&held), &refs, &held, me, &word, &mut rows)?;
     }
     rows.sort();
@@ -2305,6 +2306,38 @@ mod tests {
         stored_to(&t, &hex_of(&old(16)), &at16);
         stored_to(&t, &hex_of(&old(17)), &at17);
         assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, &at16, "hi")), "16 links");
+    }
+
+    /// #2676: past 16 links the walk notes, once, the link it did not follow, as that session's
+    /// mail is left out. At 16 links with no 17th, and on a loop, it notes nothing.
+    #[test]
+    fn a_walk_past_16_links_notes_the_link_it_left() {
+        let t = Tmp::new("clearnote");
+        let old = |i: u32| format!("{i:08x}-0000-4000-8000-{i:012x}");
+        let mut new = UD.to_string();
+        for i in 1..=17 {
+            linked(&t, &hex_of(&new), &format!("{}\n", old(i)));
+            new = old(i);
+        }
+        let w = cleared(&t, UD);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        let past = t.root().join(format!("msg/{}.prev", hex_of(&old(16))));
+        let line = format!(
+            "cockpit-tui: msg: 16 links to older sessions were followed, and {} names one more, whose mail is left out",
+            past.display()
+        );
+        assert_eq!(*w.notes.borrow(), [line]);
+        std::fs::remove_file(&past).unwrap();
+        let w = cleared(&t, UD);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        assert!(w.notes.borrow().is_empty(), "16 links and no 17th: {:?}", w.notes.borrow());
+        let t = Tmp::new("clearnoteloop");
+        linked(&t, HD, &format!("{UB}\n"));
+        linked(&t, HB, &format!("{UE}\n"));
+        linked(&t, HE, &format!("{UB}\n"));
+        let w = cleared(&t, UD);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        assert!(w.notes.borrow().is_empty(), "a loop ends the walk first: {:?}", w.notes.borrow());
     }
 
     /// #2676: no link ends the chain, but a link that cannot be read is a refusal that names it.
