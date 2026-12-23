@@ -244,7 +244,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// can't be entered (#1796), when the account's settings set an `apiKeyHelper` or cannot be read for
 /// one (#2606), or when tmux refuses the window, and 2 for any other arguments.
 /// `accounts switch` and `accounts token` also exit 1 for each refusal they name, `accounts switch`
-/// 4 when tmux does not answer its write, which may still move the pane ([`switch_main`]), and
+/// 4 when tmux does not answer its write or the bill it wrote cannot be read back, either of which
+/// may still move the pane ([`switch_main`]), and
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
 /// `accounts login` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
@@ -284,9 +285,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
 }
 
 /// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
-/// says how, 4 when tmux did not answer its write, which may still move the pane, and 1 for the
-/// rest, each line on stderr as [`accounts_main`] says its error. `extra` is what the caller saw:
-/// `--seen`'s account, the one the board showed when `m` was pressed (#2695).
+/// says how, 4 when tmux did not answer its write or the bill it wrote could not be read back,
+/// either of which may still move the pane, and 1 for the rest, each line on stderr as
+/// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account, the one
+/// the board showed when `m` was pressed (#2695).
 fn switch_main(pane: &str, extra: &[crate::data::Seen], managed: &Path) -> i32 {
     match accounts_switch(pane, &stderr_note, managed, &mut Logins::new(), extra, &checking_line) {
         Ok(m) => {
@@ -673,13 +675,15 @@ fn accounts_switch(
             let file = accounts_token::path_for(&next)?;
             let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
             let to = next.as_str();
-            // #2774: the bill goes first and comes back last, so a server that ends partway leaves
-            // the old pair, no bill (the login account), or the new pair: never a bill with
-            // another account's token file
+            // #2774: the bill is unset first and set last. One stall of the server cuts one copy
+            // of one set, which twice_q's other copy makes good; two stalls can cut both copies of
+            // a set. The order helps when both copies of the last set are lost: the pane is left
+            // on its login account, not billed to the new account with the old one's file. Any
+            // other loss the read back below finds.
             let sets = [(bill[0], None), (bill[1], Some(file)), (bill[2], None), (bill[0], Some(to))];
             crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
-            bill_held(pane, [to, file, ""], &format!("billed to {next}"))?;
+            bill_held(pane, [to, file], &["", &format!("on {to}")], &next, &format!("billed to {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod{also}"),
                 to: next,
@@ -692,7 +696,7 @@ fn accounts_switch(
             let sets = bill.map(|o| (o, None));
             crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
-            bill_held(pane, ["", "", ""], &format!("billed to its login account {next}"))?;
+            bill_held(pane, ["", ""], &[""], &next, &format!("billed to its login account {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to its login account {next} again{also}"),
                 to: next,
@@ -717,11 +721,14 @@ fn accounts_switch(
 }
 
 /// #2774: pane `pane`'s bill, its file and what the mod said, read back after the switch wrote
-/// them in one read labelled `bill read` ([`crate::layout::pane_read`]): `Ok` when they are
-/// `want`, else why, naming what tmux holds. A pane that is gone, and a read cut three times or
-/// failed, are errors too: the write's `-q` ([`crate::data::twice_q`]) hides whether it landed.
-/// `is` names what the pane should be.
-fn bill_held(pane: &str, want: [&str; 3], is: &str) -> Result<(), Unswitched> {
+/// them in one read labelled `bill read` ([`crate::layout::pane_read`]): `Ok` when the bill and
+/// its file are `want` and what the mod said is one of `said`, as the mod may write `on <account>`
+/// between the write and the read. Else why, naming what tmux holds, and when its bill already
+/// names `next`, the account the switch went to, how to write it whole again, as a new switch
+/// would move on from that account. A pane that is gone is an error too: the write's `-q`
+/// ([`crate::data::twice_q`]) hides whether it landed. A read cut three times or failed is
+/// [`Unswitched::Unsure`]: the write may have landed. `is` names what the pane should be.
+fn bill_held(pane: &str, want: [&str; 2], said: &[&str], next: &str, is: &str) -> Result<(), Unswitched> {
     let fields = [
         crate::data::clean_option!("@cockpit_bill"),
         crate::data::clean_option!("@cockpit_bill_file"),
@@ -729,20 +736,26 @@ fn bill_held(pane: &str, want: [&str; 3], is: &str) -> Result<(), Unswitched> {
     ]
     .join("\u{1f}");
     match crate::layout::pane_read("bill read", pane, &fields) {
-        Ok(Some(held)) if held.split('\u{1f}').eq(want) => Ok(()),
         Ok(Some(held)) => {
-            let mut held = held.split('\u{1f}');
-            let mut next = || held.next().unwrap_or("");
-            Err(format!(
-                "{pane} is not {is}: tmux holds bill {:?}, file {:?}, said {:?}; switch again",
-                next(),
-                next(),
-                next()
-            )
-            .into())
+            let mut fields = held.split('\u{1f}');
+            let mut field = || fields.next().unwrap_or("");
+            let (bill, file, was) = (field(), field(), field());
+            if [bill, file] == want && said.contains(&was) {
+                return Ok(());
+            }
+            let help = if bill == want[0] {
+                format!(
+                    "its bill already names {next}, so a switch now would move on from it: switch on to another account and back to {next}, which writes the whole bill again"
+                )
+            } else {
+                "switch again".to_string()
+            };
+            Err(format!("{pane} is not {is}: tmux holds bill {bill:?}, file {file:?}, said {was:?}; {help}").into())
         }
         Ok(None) => Err(format!("{pane} is gone, so whether it is {is} could not be read").into()),
-        Err(why) => Err(format!("{pane} may be {is} or not: its bill could not be read back: {why}").into()),
+        Err(why) => Err(Unswitched::Unsure(format!(
+            "{pane} may be {is} or not: its bill could not be read back: {why}"
+        ))),
     }
 }
 
@@ -826,6 +839,9 @@ struct Moved {
 enum Unswitched {
     Write(crate::data::WriteError),
     Not(String),
+    /// #2774: the switch wrote the bill but could not read it back, so the pane may have moved, as
+    /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
+    Unsure(String),
 }
 
 impl From<String> for Unswitched {
@@ -838,25 +854,28 @@ impl std::fmt::Display for Unswitched {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unswitched::Write(e) => std::fmt::Display::fmt(e, f),
-            Unswitched::Not(why) => f.write_str(why),
+            Unswitched::Not(why) | Unswitched::Unsure(why) => f.write_str(why),
         }
     }
 }
 
 impl Unswitched {
-    /// `accounts switch`'s exit for it: 4 for a write tmux did not answer, 1 for the rest.
+    /// `accounts switch`'s exit for it: 4 for a write tmux did not answer and for a bill it could
+    /// not read back, each of which may still have moved the pane, 1 for the rest.
     fn exit(&self) -> i32 {
         match self {
-            Unswitched::Write(crate::data::WriteError::Late(_)) => 4,
+            Unswitched::Write(crate::data::WriteError::Late(_)) | Unswitched::Unsure(_) => 4,
             Unswitched::Write(crate::data::WriteError::Refused(_)) | Unswitched::Not(_) => 1,
         }
     }
 
     /// The line a caller says for it: [`WriteError::refused_as`](crate::data::WriteError::refused_as)
-    /// for a write, and `refused`'s words, given the reason, for the rest.
+    /// for a write, its words as they are for [`Unswitched::Unsure`], which may have moved the
+    /// pane, and `refused`'s words, given the reason, for the rest.
     fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
         match self {
             Unswitched::Write(e) => e.refused_as(refused),
+            Unswitched::Unsure(why) => why,
             Unswitched::Not(why) => refused(why),
         }
     }

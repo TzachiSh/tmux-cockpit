@@ -29478,9 +29478,12 @@ echo "== accounts switch, cut at each clock call of its bill write and read back
 # or the read back, and disarms it after: at every J of either, the switch bills the pane and says
 # so, and tmux holds that bill. The stand-in can also swallow the write (exit 0, nothing set), put
 # an old file back after it, or answer every read back cut: the switch then says what tmux holds,
-# or that it could not read it, and exits 1. Each cut answer of the read back writes its line in
-# the log, labelled bill read (#2699). The pane's claude, its token and its login are those of
-# the account mod block above.
+# or that it could not read it, exit 1, or 4 for a read back it could not read, which may still
+# have moved the pane: the board's note and auto mode's log say so as they say a late write. The
+# mod writing on 2 between the write and the read counts as billed, and a pane killed before the
+# write is said as gone. Each cut answer of the read back writes its line in the log, labelled
+# bill read (#2699). The pane's claude, its token and its login are those of the account mod block
+# above.
 if need_tmux "accounts switch cut"; then :; else
 ACX="cockpit-acx-$$"; SOCKS="$SOCKS $ACX"
 acxd=$(cd -P "$(mktmpd)" && pwd); acxh="$acxd/h"
@@ -29506,7 +29509,7 @@ acxpid=$("$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{pane_pid}' 2>/dev/null)
 "$TMUX_REAL" -L "$ACX" set -p -t "$acxp" @panestate done \; \
     set -p -t "$acxp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
     set -p -t "$acxp" @cockpit_bill_mod "loaded $acxpid:$(cut -d' ' -f22 "/proc/$acxpid/stat" 2>/dev/null)" \; \
-    set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+    set -g @cockpit_agents_glob '|claude|' \; new-window -d -t t: 'exec sleep 3600' >/dev/null 2>&1
 # The stand-in: ACX_MODE cut arms the clock at CUT_J for the first call matching CUT_ON alone.
 cat > "$acxd/tm" <<ACXEOF
 #!/bin/sh
@@ -29521,6 +29524,11 @@ case "\$ACX_MODE:\$*" in
         $(tq "$TMUX_REAL") "\$@"; rc=\$?
         $(tq "$TMUX_REAL") set -p -t $(tq "$acxp") @cockpit_bill_file /zz/old; exit "\$rc" ;;
     cutread:*'#{@cockpit_bill_file}'*) echo $(tq "$acxp"); exit 0 ;;
+    saidon:*'set-option -pq'*)
+        $(tq "$TMUX_REAL") "\$@"; rc=\$?
+        $(tq "$TMUX_REAL") set -p -t $(tq "$acxp") @cockpit_bill_said 'on 2'; exit "\$rc" ;;
+    killpane:*'set-option -pq'*)
+        $(tq "$TMUX_REAL") kill-pane -t $(tq "$acxp"); exec $(tq "$TMUX_REAL") "\$@" ;;
 esac
 exec $(tq "$TMUX_REAL") "\$@"
 ACXEOF
@@ -29592,12 +29600,61 @@ is "#2774: a bill write tmux swallows says what tmux holds and exits 1" \
     "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"\", file \"\", said \"\"; switch again|rc=1 ||;cockpit-tui: accounts: $acxp is not billed to its login account main: tmux holds bill \"2\", file \"$acxtok\", said \"on 2\"; switch again|rc=1 2|$acxtok|on 2" \
     "$acxo"
 acx_set "" "" "" "main 2 3"
-acxo="$(acx_run keepfile) $(acx_bill)"
+is "#2774: a read back that finds the old file under the new bill says how to write it whole again and exits 1" \
+    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"2\", file \"/zz/old\", said \"\"; its bill already names 2, so a switch now would move on from it: switch on to another account and back to 2, which writes the whole bill again|rc=1 2|/zz/old|" \
+    "$(acx_run keepfile) $(acx_bill)"
 acx_set "" "" "" "main 2 3"
-acxo="$acxo;$(acx_run cutread) $(acx_bill)"
-is "#2774: a read back that finds the old file, or that tmux cuts each time, is said and exits 1" \
-    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"2\", file \"/zz/old\", said \"\"; switch again|rc=1 2|/zz/old|;cockpit-tui: accounts: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of pane $acxp three times|rc=1 2|$acxtok|" \
-    "$acxo"
+is "#2774: a read back tmux cuts each time says the pane may have moved and exits 4" \
+    "cockpit-tui: accounts: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of pane $acxp three times|rc=4 2|$acxtok|" \
+    "$(acx_run cutread) $(acx_bill)"
+acx_set "" "" "" "main 2 3"
+is "#2774: a read back that finds what the mod said for the new account counts as billed" \
+    "$acxsaid|rc=0 2|$acxtok|on 2" "$(acx_run saidon) $(acx_bill)"
+# The board's switch key through cockpit-board, the real switch in it under the stand-in's cutread:
+# a stand-in board ($acxd/bw) hands accounts switch, label and --version to the real one, writes
+# the switch action at its first run and keeps each later run's argv and note file (#1725's rig).
+cat > "$acxd/bw" <<ACXBW
+#!/bin/sh
+case "\$1" in --version|label|accounts) exec $(tq "$COCKPIT_TUI_BIN") "\$@" ;; esac
+printf '%s\n' "\$*" >> $(tq "$acxd/bargv")
+[ "\${5:-}" = "" ] || cat "\$5" >> $(tq "$acxd/bargv")
+[ ! -e $(tq "$acxd/bonce") ] || exit 0
+: > $(tq "$acxd/bonce")
+printf 'switch %s\n' $(tq "$acxp") > "\$COCKPIT_ACTION"
+printf 'main\n' > "\$COCKPIT_ACTION.expect"
+ACXBW
+chmod +x "$acxd/bw"
+acx_set "" "" "" "main 2 3"
+rm -f "$acxd/bonce" "$acxd/bdone"; : > "$acxd/bargv"
+acxc="env ACX_MODE=cutread HOME=$(tq "$acxh") XDG_STATE_HOME=$(tq "$acxd/state")"
+acxc+=" XDG_CONFIG_HOME=$(tq "$acxd/cfg") COCKPIT_CLAUDE=$(tq "$acxd/zzclaude")"
+acxc+=" COCKPIT_TMUX=$(tq "$acxd/tm") COCKPIT_TUI_BIN=$(tq "$acxd/bw") COCKPIT_LOG=$(tq "$acxd/tui.log")"
+acxc+=" $(tq "$DIR/scripts/cockpit-board") > $(tq "$acxd/bout"); echo x > $(tq "$acxd/bdone")"
+"$TMUX_REAL" -L "$ACX" new-window -d -c "$acxd" -t t: "$acxc" >/dev/null 2>&1
+until_file "$acxd/bdone" 'x'
+acxn=$(sed -n '3,$p' "$acxd/bargv")
+is "#2774: the board's note for a read back tmux cuts each time gives the line and no \"not switched\"" \
+    "yes" "$(case $acxn in *'not switched'*) echo "[$acxn]" ;;
+    '✕ cockpit: '*'may be billed to 2 or not: its bill could not be read back'*) echo yes ;;
+    *) echo "[$acxn]" ;; esac)"
+# auto mode at a turn's end with main's kept reading closed, the same cutread
+acx_set "" "" "" "main 2 3"
+printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
+    > "$acxd/state/tmux-cockpit/accounts/main"
+"$TMUX_REAL" -L "$ACX" set -g @cockpit_switch auto >/dev/null 2>&1
+ACX_MODE=cutread HOME="$acxh" XDG_STATE_HOME="$acxd/state" XDG_CONFIG_HOME="$acxd/cfg" \
+    COCKPIT_CLAUDE="$acxd/zzclaude" COCKPIT_TMUX="$acxd/tm" COCKPIT_LOG="$acxd/tui.log" \
+    TMUX="$SOCKDIR/$ACX,0,0" "$COCKPIT_TUI_BIN" accounts auto "$acxp" >/dev/null 2>&1
+is "#2774: auto mode's log for a read back tmux cuts each time gives the line and no \"stays\"" \
+    "accounts auto $acxp: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of pane $acxp three times" \
+    "$(grep -F "accounts auto $acxp: " "$acxd/tui.log" | tail -n 1 | cut -d' ' -f2-)"
+"$TMUX_REAL" -L "$ACX" set -gu @cockpit_switch >/dev/null 2>&1
+rm -f "$acxd/state/tmux-cockpit/accounts/main"
+# last, as it ends the pane: a pane gone before the write, which -q hides, is said by the read back
+acx_set "" "" "" "main 2 3"
+is "#2774: a pane gone before the bill write is said as gone and exits 1" \
+    "cockpit-tui: accounts: $acxp is gone, so whether it is billed to 2 could not be read|rc=1" \
+    "$(acx_run killpane)"
 fi
 "$TMUX_REAL" -L "$ACX" kill-server >/dev/null 2>&1
 rm -rf "$acxd"

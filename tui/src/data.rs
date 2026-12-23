@@ -761,7 +761,6 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
     tmux_write_said(args).ok()
 }
 
-/// [`tmux_write`] with why it failed: [`WriteError::Late`] when tmux did not answer in
 /// #2774: one tmux call that sets each of `sets` on pane `pane`, an option and its value, or
 /// unsets it for `None`, each written twice with `-q`. tmux expands an option's name as a
 /// format, and its format time limit can cut that name to "", which fails the set; without `-q`
@@ -785,6 +784,7 @@ pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) ->
     args
 }
 
+/// [`tmux_write`] with why it failed: [`WriteError::Late`] when tmux did not answer in
 /// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
 /// `COCKPIT_READONLY is set` under that guard.
 pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, WriteError> {
