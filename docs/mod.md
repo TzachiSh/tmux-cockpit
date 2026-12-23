@@ -754,8 +754,9 @@ is written, and only when the mark reads `0`, the mod runs
 claude, which a restart ends, while the switch is set and the pane reads
 `done` or `error` in that same tmux call, as a turn may have started since. A
 request that fails is tried once more at once. A second failure, a box read
-that rejects, or a `0` write that fails twice is said through `$.ui.log`, on
-the transcript once a session and then in the debug log.
+that rejects, or a `0` write that fails twice is said through `$.ui.log`: on
+the transcript the first time, and again after a request that went through or
+a new session, else in the debug log.
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
