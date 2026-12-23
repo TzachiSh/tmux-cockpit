@@ -75,7 +75,8 @@ fi
 # trap removes it: a refusal ends the board as a failed mktemp does (#947), and says which
 # check refused.
 d=''
-board_rm() { rm -rf "$d"; }
+# tui_panes_rm too: the kill's pane listing takes a temp file of its own (#2718).
+board_rm() { rm -rf "$d"; tui_panes_rm; }
 cleanup_traps board_rm
 own_tmpdir d || {
     say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)"; exit 1; }
@@ -189,19 +190,15 @@ while :; do
                 # pane that had moved. A cut now kills nothing, and the note says so.
                 tmux if-shell -F -t "$target" "#{?#{==:#{window_id},$want},1,0}" \
                     "kill-pane -t $target" 2>/dev/null
-                # What is left is read through cockpit-tui's pane listing, which gives tmux's list
-                # whole or fails (#2718): a row tmux cut read as a pane gone, and the note said
-                # killed. A listing that fails cannot tell, and the log line has its words.
-                # A board older than the plugin has no listing and says so (tui_stale): the log
-                # line then has stale_fix's fix, else the listing's own words.
-                ids=$("$BIN" panes id 2>"$d/panes-why"); lrc=$?
-                if [ "$lrc" != 0 ]; then
+                # What is left is read through tui_panes, the one pane listing, which gives tmux's
+                # list whole or fails (#2718): a row tmux cut read as a pane gone, and the note
+                # said killed. A listing that fails cannot tell, and the log line has its REPLY
+                # whole.
+                if ! tui_panes id; then
                     printf '✕ cockpit: could not tell if %s closed: look for it on the board\n' "$lbl" \
                         > "$note"
-                    if tui_stale "$lrc" "$d/panes-why"; then stale_fix
-                    else REPLY=$(head -n 1 -- "$d/panes-why"); fi
                     log "could not tell if pane $target in window $want ($lbl) closed: $REPLY"
-                elif grep -qx -- "$target" <<< "$ids"; then
+                elif grep -qx -- "$target" <<< "$PANE_ROWS"; then
                     printf '✕ cockpit: not killed: %s left the window you confirmed or would not close\n' \
                         "$lbl" > "$note"
                 else
