@@ -330,7 +330,9 @@ on top.
   save's. It is written through `data::tmux_write_said`, the one write path, so under
   `COCKPIT_READONLY` it is not kept. When tmux does not take it, the save's line, refusal and
   exit code stay as they are, and a save by hand says on stderr in one line that the record
-  was not kept, with tmux's words, escaped as a refusal's are. `cockpit-tui layout last` prints
+  was not kept, with tmux's words, escaped as a refusal's are. When tmux does not answer it in
+  2 s, the line says that in place of "not kept", as tmux may still keep it (#2695).
+  `cockpit-tui layout last` prints
   the record as one line, `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it,
   and nothing while the option is unset. The option can be set by hand, so the trigger and the
   outcome are escaped as tmux's words in a refusal are. It refuses a value that is not three
@@ -985,7 +987,10 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `not rebalanced after pane <place>: tmux: …`
   (the splits go on), `role "<name>" not set on %N: tmux: …`, and a new session whose saved
-  layout gives no size is `made at tmux's default size`.
+  layout gives no size is `made at tmux's default size`. When tmux does not answer a step in
+  2 s, its note or its pane's line is `tmux did not answer <command> in 2 s; it may still do it`
+  in place of tmux's words, as tmux may still make it (#2695). The role note keeps its role and
+  pane before it: `role "<name>" on %N: tmux did not answer set ...`.
 - **One Claude or ssh at a time.** Before each pane that resumes a conversation, a line on
   stderr, `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until
   that pane's SessionStart hook marks it with its session (`@cockpit_session`, cockpit-tui's
