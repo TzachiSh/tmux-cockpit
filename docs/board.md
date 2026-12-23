@@ -617,13 +617,15 @@ space, and control, bidi, line separator and paragraph separator characters are
 dropped, #1887). A note that fails those rules is logged and not shown.
 
 A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`,
-`accounts/`, `trace/` (#2119) and `review/` (#2112) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
+`accounts/`, `trace/` (#2119), `review/` (#2112) and `msg/` (#2676) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
 `trace/` that is a link, another user's or open to others gets no hook write, and nothing reads it:
 not the board, `cockpit-tui accounts` or the doctor (#1921, #1946).
 `writes/` holds that rule for the hook's write since #1936 moved its writer into the hook, and
 scripts/lib/writes.sh still reads it as it finds it. A `review/` that is a link, another user's or
 open to others gets no concession: `cockpit-tui concede` says why and records nothing (#2112).
-The board puts the first of the five that the store refuses on its footer as `✕ hooks:` and the
+A `msg/` that is a link, another user's or open to others gets no /clear link, and cockpit-msg
+refuses to use it (#2676).
+The board puts the first of the six that the store refuses on its footer as `✕ hooks:` and the
 store's line, with what to do, once per run and never over another note (`hook::refused_dir`):
 
 ```

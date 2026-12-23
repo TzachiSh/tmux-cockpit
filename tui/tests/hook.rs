@@ -4176,7 +4176,7 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
     let f = fixture("refused-none");
     let root = f.0.join("tmux-cockpit");
     assert_eq!(hook::refused_dir(&root), None, "no folder");
-    for n in ["subs", "writes", "accounts", "trace", "review"] {
+    for n in ["subs", "writes", "accounts", "trace", "review", "msg"] {
         let d = root.join(n);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -4185,17 +4185,18 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
 }
 
 /// #1921: the first hook folder the store refuses, in the order subs/, writes/, accounts/, trace/
-/// (#2119) and review/ (#2112), as `store::present_dir` words its refusal.
+/// (#2119), review/ (#2112) and msg/ (#2676), as `store::present_dir` words its refusal.
 #[test]
 fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     use cockpit_tui::store::{euid, present_dir};
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("refused-first");
     let root = f.0.join("tmux-cockpit");
-    let [subs, writes, accounts, trace, review] = ["subs", "writes", "accounts", "trace", "review"].map(|n| root.join(n));
+    let [subs, writes, accounts, trace, review, msg] = ["subs", "writes", "accounts", "trace", "review", "msg"].map(|n| root.join(n));
     let mode = |d: &Path, m: u32| std::fs::set_permissions(d, std::fs::Permissions::from_mode(m)).unwrap();
-    // subs/, trace/ and review/ open to others, writes/ a file, accounts/ a link to a private folder
-    for d in [&subs, &trace, &review] {
+    // subs/, trace/, review/ and msg/ open to others, writes/ a file, accounts/ a link to a private
+    // folder
+    for d in [&subs, &trace, &review, &msg] {
         std::fs::create_dir_all(d).unwrap();
         mode(d, 0o755);
     }
@@ -4224,6 +4225,9 @@ fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     let (got, want) = said(&review);
     assert_eq!(got, want, "then review/");
     mode(&review, 0o700);
+    let (got, want) = said(&msg);
+    assert_eq!(got, want, "then msg/");
+    mode(&msg, 0o700);
     assert_eq!(hook::refused_dir(&root), None, "none refused");
 }
 
@@ -4582,6 +4586,39 @@ fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets()
             "{source}"
         );
     }
+}
+
+/// #2676: a /clear's SessionStart through `session` in pane %5, on a pane whose @cockpit_session
+/// holds an old id, plans the link of the new session's inbox to the old one's, and with
+/// `@cockpit_trace` `on` its line names msg and pane for the session plugin. A `msg/` the store
+/// refuses gets no link, and that is the verb's error, said after the pane writes that save the
+/// new id, as no later event makes the link.
+#[test]
+fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    let old = "bbbbbbbb-1111-4222-8333-444444444444";
+    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
+    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &[], |_| ());
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let line = line.expect("a trace line");
+    let plugins = line["plugins"].as_array().expect("a plugin list");
+    let session = plugins.iter().find(|e| e["name"] == "session").expect("the session plugin's entry");
+    assert_eq!(session["effects"], serde_json::json!(["msg", "pane"]), "{line}");
+    let mut why = String::new();
+    let refused = |d: &Path| {
+        let msg = d.join("state/tmux-cockpit/msg");
+        std::fs::create_dir_all(&msg).unwrap();
+        std::fs::set_permissions(&msg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        why = cockpit_tui::store::present_dir(&msg, cockpit_tui::store::euid()).unwrap_err();
+    };
+    let (code, _, err, calls, _, _, _) = stated_out("clear-unlinked", "session", &p, Some("%5"), "", "", &read, false, &[], refused);
+    let hex = ROUTED.replace('-', "");
+    assert_eq!(
+        (code, err),
+        (Some(1), format!("cockpit-tui: hook: cannot make msg/{hex}.prev: {why}\n"))
+    );
+    assert!(calls.contains(&format!("@cockpit_session {ROUTED} ")), "{calls}");
 }
 
 /// #2398: the session plugin's pane writes ride the state's call, and a call tmux refuses fails the

@@ -238,7 +238,7 @@ its time, switch, folders and fault. `--json` prints the lines as the file holds
 session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
 in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
 server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
-of this version (`schema_version` 4) is skipped and counted on stderr.
+of this version (`schema_version` 5) is skipped and counted on stderr.
 A session with no trace file prints nothing and
 says so on stderr. It writes nothing.
 
@@ -280,7 +280,8 @@ in its session's list (#1658, the same section).
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
   session's end it deletes nothing either: the session's log stays, and so do the logs and lists
   nobody wrote for 7 days, as that sweep is the plugin's. The trace's own sweep still runs.
-  `session` off saves no session id, folder or transcript on the pane. `pane-state` off leaves a
+  `session` off saves no session id, folder or transcript on the pane, and makes no /clear link in
+  `msg/` (#2676). `pane-state` off leaves a
   finished lead on done when a teammate idles, and a pane's state as it is at a prompt, a
   subagent's start or a tool call's start or end. `review-gate` off leaves the ◆ and its reason
   as they are at each `Stop`, keeps no rewake count, ends no turn and hands over no queued review,
