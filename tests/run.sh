@@ -29078,7 +29078,7 @@ ams_m() {                     # [VAR=value...]: one m press on the pane, through
     rm -f "$amsd/once"; : > "$amsd/notes"
     env HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" \
         COCKPIT_CLAUDE="$amsd/zzclaude" TMUX="$SOCKDIR/$AMS,0,0" COCKPIT_TUI_BIN="$amsd/brd" "$@" \
-        "$DIR/scripts/cockpit-board" -p "$amsp" < /dev/null > /dev/null 2>&1
+        "$DIR/scripts/cockpit-board" < /dev/null > /dev/null 2>&1
     paste -sd'|' "$amsd/notes"
 }
 "$TMUX_REAL" -L "$AMS" set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
@@ -36607,6 +36607,22 @@ case "$out" in *"not a git repository: $BRN"*) ok "a directory that is not a rep
     *) bad "a directory that is not a repo is refused" "not a git repository: $BRN" "$out" ;;
 esac
 is "and exits 1" "1" "$rc"
+# A repo git refuses by its owner (safe.directory), made so by git's own test switch: git's
+# words and its advice line, not "not a git repository" (#2748). A folder with no .git above
+# it keeps that line under the same switch. The rows bring their own git config: GitHub's
+# runner images write safe.directory = * to /etc/gitconfig, which trusts every repo, and so
+# would a user's global one. git-env.sh strips neither variable on the way to git.
+BRG=$(mktmpd)/gitconfig; : > "$BRG"
+out=$(env -u TMUX GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BRG" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 \
+      "$DIR/scripts/tmux-branch" "$BRR" </dev/null 2>&1)
+rc=$?
+is "#2748: a repo git refuses by its owner says git's reason and its advice, and exits 1" \
+   "1|cockpit: git refuses $BRR:|1|1" \
+   "$rc|${out%%$'\n'*}|$(grep -c 'dubious ownership' <<< "$out")|$(grep -c 'safe.directory' <<< "$out")"
+out=$(env -u TMUX GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BRG" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 \
+      "$DIR/scripts/tmux-branch" "$BRN" </dev/null 2>&1)
+is "#2748: a folder with no .git above it still says not a git repository" \
+   "cockpit: not a git repository: $BRN" "${out%%$'\n'*}"
 out=$(env -u TMUX "$DIR/scripts/tmux-branch" -c ssh "$BRR" </dev/null 2>&1); rc=$?
 case "$out" in *"inside ssh"*) ok "an ssh pane is refused" ;;
     *) bad "an ssh pane is refused" "this pane is inside ssh" "$out" ;;
@@ -41303,8 +41319,10 @@ OL0=${RC_CLIENTS[0]:-}; OL1=${RC_CLIENTS[1]:-}
 # reads only the ones logged after. message-limit is raised so no line drops meanwhile.
 "$TMUX_REAL" -L "$OLS" set -g message-limit 100000 >/dev/null 2>&1
 ol_log() { "$TMUX_REAL" -L "$OLS" show-messages 2>/dev/null; }
-ol_new() { local l n; l=$(ol_log); n=$(printf '%s\n' "$l" | grep -c ''); printf '%s\n' "$l" | head -n "$((n - ol_n0))"; }
-ol_said() { ol_new | grep -qE -- " message: cockpit: " && echo 1; }
+# Each reads the log it was handed from a here-string, not a pipe: a writer upstream of a head or
+# grep -q that exits early gets EPIPE, and its "write error: Broken pipe" is a stray line.
+ol_new() { local l n; l=$(ol_log); n=$(grep -c '' <<< "$l"); head -n "$((n - ol_n0))" <<< "$l"; }
+ol_said() { grep -qE -- " message: cockpit: " <<< "$(ol_new)" && echo 1; }
 # <key> <line> -> C0 and C1, each the count of its log lines with <line> since the key. On red the
 # got carries those log lines and the client tmux names as the most recent.
 ol_row() {
