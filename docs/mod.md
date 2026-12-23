@@ -517,23 +517,21 @@ agent-state takes no such name and writes nothing.
 
 Before any word writes, `account-mod` asks cockpit-tui's launch gate, the rule
 the hooks ask (`hook launch`, #1992, #2797). A claude -p that a turn's Bash
-runs inherits the pane's `TMUX_PANE` and loads the mod too, so without the
-gate its `loaded` would name itself on the pane and its `held` would drop
-the pane's bill. Under such a claude each word writes nothing, prints
-`agent-state account-mod: a nested claude marks nothing on the pane it
-inherited, so <word> was not written` and exits 3, and the gate puts
-`hook launch %N: a nested claude, so the caller writes nothing on the pane`
-in the cockpit's log. The mod in that claude then runs no more marks for the
-pane and says nothing of its own for it: its `loaded` is not tried again,
-and its `held` reads no bill again and says no bill dropped. Its requests
-still go on the account the pane is billed to, as the pane's own do, and a
-token it refuses is still refused to that claude. A gate that fails, as a
-walk that cannot read a process does, writes nothing: `account-mod` prints
-why and exits 2, with the fix for a board older than the plugin or on
-another hook ABI. A session that starts while the board is on another hook
-ABI gets no `loaded` mark, and `loaded` is tried only at its first engine
-request and once at that turn's end, so after `make tui` the pane still has
-none and restarts at its next switch.
+runs inherits the pane's `TMUX_PANE` and loads the mod too, so without the gate
+its `loaded` would name itself on the pane and its `held` would drop the pane's
+bill. Under such a claude each word writes nothing, prints `agent-state
+account-mod: a nested claude marks nothing on the pane it inherited, so <word>
+was not written` and exits 3. The mod in that claude then runs no more marks
+for the pane and says nothing of its own for it: its `loaded` is not tried
+again, and its `held` reads no bill again and says no bill dropped. Its
+requests still go on the account the pane is billed to, as the pane's own do,
+and a token it refuses is still refused to that claude. A gate that fails, as a
+walk that cannot read a process does, writes nothing: `account-mod` prints why
+and exits 2, with the fix for a board older than the plugin or on another hook
+ABI. A session that starts while the board is on another hook ABI gets no
+`loaded` mark, and `loaded` is tried only at its first engine request and once
+at that turn's end, so after `make tui` the pane still has none and restarts at
+its next switch.
 
 agent-state writes `loaded` as `loaded <pid>:<start>`: the claude process the
 mod runs in, and that process's start time (#2290, #2646). The mod names its claude
@@ -637,10 +635,10 @@ names the mark's first word and its option, never the account or the why:
   account-mod writes only its fixed usage line, its `loaded` lines for a
   `CLAUDE_PID` it cannot name a claude by (#2646), the line of any word for a
   board it cannot run or a launch gate that fails, with the fix where there is
-  one (#2797), or bash's own error when its source of `lib/pane.sh`,
-  `lib/tui.sh` or `lib/hook.sh` fails. Its exit 3, a nested claude's, is
-  said nowhere by the mod (above). `held`'s exits 1 and 4, its `lib/tmpdir.sh` line among
-  them, are in the paragraph on `held` above.
+  one (#2797), or bash's own error when its source of `lib/pane.sh` or
+  `lib/tui.sh` fails. Its exit 3, a nested claude's, is said nowhere by the
+  mod (above). `held`'s exits 1 and 4, its `lib/tmpdir.sh` line among them,
+  are in the paragraph on `held` above.
 - A `loaded` write whose `$.process.hookEnv()` rejects, which it does when it
   cannot make the plugin's data folder (API types): `... was not written on %N:
   Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this

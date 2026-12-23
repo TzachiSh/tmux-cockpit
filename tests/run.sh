@@ -39256,8 +39256,7 @@ case $1 in
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -a ;;
     -a) for w in loaded 'refused 3 it-was-answered-401' held; do
             # shellcheck disable=SC2086  # the word and its arguments, split
-            CLAUDE_PID=$$ XDG_STATE_HOME="$NS_MARK.st" env -u COCKPIT_LOG \
-                "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" $w 2>> "$NS_MARK.err"
+            CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" $w 2>> "$NS_MARK.err"
             printf '%s ' "$?" >> "$NS_MARK.rc"
         done
         echo ok > "$NS_MARK"; exit 0 ;;
@@ -39312,16 +39311,15 @@ is "a nested claude -p's request for another pane sets it running (#2112)" "runn
     "$(tmux show-option -pqv -t "$NSP1" @panestate)"
 # #2797: the account mod's marks. The pane's own claude writes loaded, naming itself, and on 2;
 # then a claude -p it runs, which inherited TMUX_PANE and loads the mod too, writes loaded for its
-# own pid, refused and held. Each of its words exits 3, says it marked nothing and leaves one line
-# in tui.log under its XDG_STATE_HOME, with no COCKPIT_LOG set, and the pane keeps its own
-# claude's loaded and on 2.
+# own pid, refused and held. Each of its words exits 3 and says it marked nothing, and the pane
+# keeps its own claude's loaded and on 2.
 NSP8=$(ns_pane "$NSD/m8" - am)
 until_file "$NSD/m8" ok
 ns_c8=$(tmux display -p -t "$NSP8" '#{pane_pid}')
 ns_b8=$(tmux display -p -t "$NSP8" '#{@cockpit_bill_mod}|#{@cockpit_bill_said}')
 is "a nested claude -p's account-mod words leave the marks of the pane's own claude (#2797)" \
-    "loaded $ns_c8|on 2|rc 3 3 3 |3|3|own" \
-    "${ns_b8%%:*}|${ns_b8#*|}|rc $(cat "$NSD/m8.rc")|$(grep -c 'a nested claude marks nothing' "$NSD/m8.err")|$(grep -c "hook launch $NSP8: a nested claude, so the caller writes nothing on the pane" "$NSD/m8.st/tmux-cockpit/tui.log")|own$(cat "$NSD/m8.own")"
+    "loaded $ns_c8|on 2|rc 3 3 3 |3|own" \
+    "${ns_b8%%:*}|${ns_b8#*|}|rc $(cat "$NSD/m8.rc")|$(grep -c 'a nested claude marks nothing' "$NSD/m8.err")|own$(cat "$NSD/m8.own")"
 for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
