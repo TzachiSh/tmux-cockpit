@@ -2182,8 +2182,8 @@ echo "== cockpit-tui msg send between the sessions of a private server (#1575) =
 # check through @cockpit_session, the receiver check over who's list, a read of a sent message from
 # the receiver's pane and from the sender's, the fetch command a send prints, cockpit-msg's read,
 # run by a shell from the receiver's pane (#1583, #1751), a send the board itself refuses (#1751),
-# list's unread messages and its refusal of a popup's session (#2670), and who's list over
-# list-panes.
+# list's unread messages and its refusal of a popup's session (#2670), who's list over
+# list-panes, and a /clear's link from the new session's folder to the old one's (#2676).
 if need_tmux "cockpit-tui msg"; then :; else
 MS=$(cd "$(mktmpd)" && pwd -P); MSS="cockpit-ms-$$"; SOCKS="$SOCKS $MSS"
 fresh_server -L "$MSS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$MS" 'exec sleep 300'
@@ -2253,6 +2253,31 @@ mslbody=$(cat "$MS/o"; printf .); msl=$(ms "$MSB" list --session "$MSHB")
 is "msg list's fetch line prints the body in B's pane, and a list after it prints nothing" \
     "0||line one"$'\n\t'"line two"$'\n.'"|0||." \
     "$msrc|$msrun|$mslbody|$msl|$(cat "$MS/o"; printf .)"
+# #2676: past 16 links to older sessions' folders list says on stderr which link it left, as that
+# session's mail is left out. B's chain here is 17 links long, its folders empty. With the 17th
+# link gone, and on a loop back to B, the walk ends before that bound and says nothing. The links
+# go after the row.
+msp=$MS/state/tmux-cockpit/msg msu=$MSHB msx=
+for msi in $(seq 1 17); do
+    msn=$(printf '%08x-0000-4000-8000-%012x' "$msi" "$msi")
+    printf '%s\n' "$msn" > "$msp/$msu.prev"
+    msu=${msn//-/}
+    [ "$msi" != 16 ] || msx=$msu
+done
+msl=$(ms "$MSB" list --session "$MSHB")
+msl="$msl|$(cat "$MS/o"; printf .)"
+rm -f -- "$msp/$msx.prev"
+msl="$msl|$(ms "$MSB" list --session "$MSHB")|$(cat "$MS/o"; printf .)"
+rm -f -- "$msp"/*.prev
+msn=00000001-0000-4000-8000-000000000001 msi=00000002-0000-4000-8000-000000000002
+printf '%s\n' "$msn" > "$msp/$MSHB.prev"
+printf '%s\n' "$msi" > "$msp/${msn//-/}.prev"
+printf '%s\n' 7a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9 > "$msp/${msi//-/}.prev"
+msl="$msl|$(ms "$MSB" list --session "$MSHB")|$(cat "$MS/o"; printf .)"
+is "msg list past 16 links says on stderr which link it left, and not at 16 links or on a loop" \
+    "0|cockpit-tui: msg: 16 links to older sessions were followed, and $msp/$msx.prev names one more, whose mail is left out|.|0||.|0||." \
+    "$msl"
+rm -f -- "$msp"/*.prev
 is "msg send refuses a --session that is not its pane's" \
     "1|cockpit-tui: msg: --session is not the session of pane $MSA" \
     "$(ms "$MSA" send --session "$MSHB" "$MSHA" sum body)"
@@ -2357,6 +2382,24 @@ smid=$(sed -n 1p "$MS/o"); smfetch=$(sed -n 3p "$MS/o")
 sm2=$(sm own "$MSB" sh -c "$smfetch")
 is "a message sent under the env scrub is read without it, both in the server's state folder" \
     "0||0||$smbody|er" "$sm1|$sm2|$(cat "$MS/o"; printf .)|$(smkept "$smid")"
+# #2676: B's /clear under the env scrub. Its SessionStart, run through agent-state session in B's
+# pane, saves the new session D on the pane and links D's folder to B's in the server's state
+# folder, the one send and list take under the scrub, so D's list shows B's unread message.
+smu=9b8c7d6e-5f40-4132-a4b5-c6d7e8f90a1b smh=9b8c7d6e5f404132a4b5c6d7e8f90a1b
+sm1=$(sm own "$MSA" "$DIR/scripts/cockpit-msg" send --session "$MSHA" "$MSHB" sum body)
+smid=$(sed -n 1p "$MS/o")
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear","cwd":"%s"}' \
+    "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
+    PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" "$DIR/scripts/agent-state" session \
+    >/dev/null 2>&1
+sm2=$(sm scrub "$MSB" "$DIR/scripts/cockpit-msg" list --session "$smh")
+smline=$(printf '%s\t%s\thello from A\t%s read --session %s %s' "$smid" "$MSHA" "$(tq "$MSSELF")" \
+    "$smh" "$smid")
+is "a /clear under the env scrub links the new session's folder to B's in the server's state folder" \
+    "0||$smu|7a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9|0||$smline"$'\n.|' \
+    "$sm1|$("$TMUX_REAL" -L "$MSS" show-options -pqv -t "$MSB" @cockpit_session)|$(
+        cat "$MS/srv/tmux-cockpit/msg/$smh.prev" 2>/dev/null)|$sm2|$(cat "$MS/o"; printf .)|$(
+        [ -e "$MS/home/.local/state/tmux-cockpit" ] && echo h)"
 "$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
 unset -f ms ms_pane msenvs sm smkept
 fi
@@ -39751,14 +39794,15 @@ is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the
     "::||$sc_say \"$SCD/rm\" $sc_no$sc_back" \
     "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")"
 # #2695: a put-back tmux does not answer in 2 s may still land: the client is told that, not that
-# the folder is not back, and the folder is back. $SCF/late/tmux runs the put-back's one call
+# the folder is not back, and the folder is back. $SCF/late/tmux runs the put-back's one call (each
+# set twice with -q, twice_q: 28 words with -u)
 # through $SCF/tmux, which logs the messages, then holds its answer 3 s, past the 2 s the board
 # waits. The board puts -u first on each tmux call (data::tmux_argv). The payload goes through
 # feed (#1861).
 mkdir "$SCF/late"
 cat > "$SCF/late/tmux" <<SCFLEOF
 #!/bin/sh
-if [ \$# = 14 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13}" = "-u set-option -p -t @cockpit_dir ; @cockpit_folder" ]; then
+if [ \$# = 28 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13} \${15} \${20} \${22} \${27}" = "-u set-option -pq -t @cockpit_dir ; @cockpit_dir ; @cockpit_folder ; @cockpit_folder" ]; then
     "$SCF/tmux" "\$@"; sleep 3; exit 0
 fi
 exec "$SCF/tmux" "\$@"
@@ -42124,6 +42168,81 @@ is "a Stop's done in the hook's write: a cut on @panestate's own name is written
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
+# #2774: count() in tui/src/panestate.rs, a Stop count's set or unset. A cut name failed master's
+# bare set, which dropped the formats' write and the fleet's sums after it, and a cut test skipped
+# the count, so both waited for the pane's next Stop. With -q, a test that writes when it is cut,
+# and a retest after the set, a cut name ends only that set and the retest writes. A held Stop, a
+# subagent and a shell in flight, writes @cockpit_subs 1 and @cockpit_bg 2 over 2 and none in a call
+# of the two counts alone, and the fleet's sums from 9 to the empty formats cqreset puts in. A Stop
+# with nothing in flight unsets @cockpit_subs ahead of done's guard, whose tail writes the fleet's
+# sums again. Each J of the call that sets or unsets @cockpit_subs is cut in turn.
+printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"a1","type":"subagent"},{"id":"b1","type":"shell"}]}' \
+    > "$CQD/held.json"
+cqI() { cqhook sub-reconcile "$CQP" "$CQD/held.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
+# <ERE> <n>: each J of every call in inv whose words match <ERE>, from its first clock call to the
+# next call's start, of a run of n clock calls
+cqcalljs() {
+    awk -v re="$1" -v n="$2" '{ c[NR] = $1; p[NR] = ($0 ~ re) }
+        END { c[NR + 1] = n
+            for (i = 1; i <= NR; i++) if (p[i]) for (j = c[i] + 1; j <= c[i + 1]; j++) print j }' \
+        "$CQD/inv"
+}
+cq2774() {                    # <state>: cqreset, the fleet's sums at 9 and no @cockpit_bg
+    cqreset "$1" =/b "" ""
+    cqt set -g @cockpit_fleet_nb 9 \; set -g @cockpit_fleet_ne 9 \; set -g @cockpit_fleet 9 \
+        \; set -pu -t "$CQP" @cockpit_bg
+}
+CQ27F='#{@cockpit_subs}|#{@cockpit_bg}|#{@cockpit_fleet_nb}|#{@cockpit_fleet_ne}|#{@cockpit_fleet}'
+# <run> <state> <subs|bg> <fleet: 1 to check the sums>: the walk. CQ27M counts the Js that leave
+# a count wrong, or whose check read never came whole, CQ27D those that leave any fleet sum at 9,
+# CQ27N the Js walked, and CQ27C is 1 when the walk checks the sums.
+cqwalk_count() {
+    local run=$1 s0=$2 want=$3 fleet=$4 j g subs bg nb ne fl
+    CQ27M=0 CQ27D=0 CQ271="" CQ27N=0 CQ27C=$fleet
+    cq2774 "$s0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
+    for j in $(cqcalljs 'set-option -p[qu]* -t [^ ]* @cockpit_subs' "$CQN"); do
+        CQ27N=$((CQ27N + 1))
+        cq2774 "$s0"; cqat "$j" "$run"
+        g=$(cqread "$CQ27F") || { CQ27M=$((CQ27M + 1)); CQ271="J=$j: $g"; break; }
+        IFS='|' read -r subs bg nb ne fl <<<"$g"
+        [ "$subs|$bg" = "$want" ] || { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271="J=$j left [$g]"; }
+        [ "$fleet" != 1 ] || case "|$nb|$ne|$fl|" in *"|9|"*) CQ27D=$((CQ27D + 1)) ;; esac
+    done
+}
+cqsum27() {
+    printf '%s bad=%s%s%s' "$([ "$CQ27N" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
+        "$CQ27M" "$([ "$CQ27C" != 1 ] || echo " dropped=$CQ27D")" "${CQ271:+, first $CQ271 of the $CQ27N Js of $CQN}"
+}
+is "#2774: an uncut held Stop writes both counts and the fleet's sums" "1|2|||" \
+    "$(cq2774 running; cqI; cqread "$CQ27F")"
+cqwalk_count cqI running "1|2" 1
+is "#2774: a held Stop cut at any clock call of its counts' call leaves both counts right and drops no fleet sums" \
+    "Js bad=0 dropped=0" "$(cqsum27)"
+cqwalk_count cqE running "|" 0
+is "#2774: a Stop's done cut at any clock call of its write leaves @cockpit_subs unset" \
+    "Js bad=0" "$(cqsum27)"
+# #2774: set_workdir in tui/src/data.rs, the write of workdir --set, which agent-state dir runs. A
+# cut name failed master's bare set of @cockpit_dir or @cockpit_folder and dropped the folder's set
+# after it, so the pane kept the old folder's name. Through twice_q each set goes twice with -q, so
+# one copy lands. Each J of the call that sets @cockpit_folder is cut in turn.
+mkdir -p "$CQD/wd"
+cqJ() {
+    env -u TMUX TMUX="$SOCKDIR/$CQ,0,0" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" dir "$CQD/wd" "$CQP" \
+        >/dev/null 2>&1
+}
+cqdirreset() { cqt set -p -t "$CQP" @cockpit_dir /a \; set -p -t "$CQP" @cockpit_folder a; }
+is "#2774: an uncut workdir --set writes the folder and its name" "$CQD/wd|wd" \
+    "$(cqdirreset; cqJ; cqread '#{@cockpit_dir}|#{@cockpit_folder}')"
+cqdirreset; : > "$CQD/inv"; CQN=$(cqcount cqJ)
+cqdm=0 cqd1="" cqdn=0
+for j in $(cqcalljs 'set-option -pq* -t [^ ]* @cockpit_folder' "$CQN"); do
+    cqdn=$((cqdn + 1)); cqdirreset; cqat "$j" cqJ
+    g=$(cqread '#{@cockpit_dir}|#{@cockpit_folder}') || { cqdm=$((cqdm + 1)); cqd1="J=$j: $g"; break; }
+    [ "$g" = "$CQD/wd|wd" ] || { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1="J=$j left [$g]"; }
+done
+is "#2774: workdir --set cut at any clock call of its write leaves the folder and its name right" "Js bad=0" \
+    "$([ "$cqdn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdm${cqd1:+, first $cqd1 of the $cqdn Js of $CQN}"
+unset -f cqI cqJ cq2774 cqdirreset cqcalljs cqwalk_count cqsum27
 cqt set -gu @cockpit_plugin_review-gate
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
