@@ -190,7 +190,11 @@ fn workdir_answers_every_pane_and_exits_1_only_for_no_pane() {
     let declared = row("%8", "bash", "-", "-", &launch, "108", &hand);
     std::fs::write(r.t.0.join("rows"), format!("{shell}\n{declared}\n")).unwrap();
     assert_eq!(r.run(&["workdir", "%6"]), (Some(0), format!("{launch}\n")), "a shell");
-    assert_eq!(r.run(&["workdir", "%8"]), (Some(0), format!("{hand}\n")), "a shell with @cockpit_dir");
+    assert_eq!(
+        r.run(&["workdir", "%8"]),
+        (Some(0), format!("{hand}\n")),
+        "a shell with @cockpit_dir"
+    );
     assert_eq!(r.run(&["workdir", "--source", "%6"]), (Some(0), format!("{launch}\tpane-cwd\n")));
     assert_eq!(r.run(&["workdir", "--source", "%8"]), (Some(0), format!("{hand}\tdeclared\n")));
     let _ = std::fs::remove_file(r.t.0.join("ps-calls"));
@@ -278,13 +282,15 @@ fn the_tests_leave_the_callers_cache_alone() {
     assert_eq!(fake::tests_leave_alone(&["XDG_CACHE_HOME"]), Vec::<String>::new());
 }
 
-/// #1374: a row one field short of FIELDS is not the board's format: workdir finds no pane.
+/// #1374: a row one field short of FIELDS is not the board's format, so it counts no agent:
+/// workdir answers the pane by the rule of any other pane, its cwd here, as pane_workdir took it
+/// on the exit 1 before (#2467).
 #[test]
-fn workdir_finds_no_pane_in_a_row_one_field_short() {
+fn workdir_counts_no_agent_in_a_row_one_field_short() {
     let r = Rig::new("short");
     let launch = r.dir("main");
     let whole = row("%5", "claude", "running", "-", &launch, "105", "");
     let short = whole.rsplit_once('\u{1f}').unwrap().0;
     std::fs::write(r.t.0.join("rows"), format!("{short}\n")).unwrap();
-    assert_eq!(r.run(&["workdir", "%5"]), (Some(1), String::new()));
+    assert_eq!(r.run(&["workdir", "%5"]), (Some(0), format!("{launch}\n")));
 }
