@@ -22827,7 +22827,9 @@ gt_run() {     # <copy> <conf> <signal to it alone at its run hold|-> [2nd, to i
     fi
     printf '\n' >&7; printf '\n' >&8
     wait "$gt_p" 2>/dev/null; rc=$?; exec 7>&- 8>&-
-    # the client ends once its server is gone, by itself or by the trap: waited for, not slept
+    # the server ends a moment after kill-server returns (#2319), and the client once its server
+    # is gone, by itself or by the trap: each waited for, not slept
+    [ -z "$sp" ] || until_out - gt_up "$sp" 'tmux: server' >/dev/null
     [ -z "$cp" ] || until_out - gt_up "$cp" script >/dev/null
     gt_out="${c:-$rc}|$(ls -A "$GT/t" | tr '\n' ,)|$(gt_up "$sp" 'tmux: server')"
     gt_out="$gt_out|$([ -e "$SOCKDIR/cockpit-gate-$gt_p" ] && echo up || echo -)"
@@ -22881,12 +22883,24 @@ else
     is "a HUP to its group in the exit trap of a run that ended 2 leaves nothing" \
        "2||-|-|-|up up" "$gt_out"
     gt_run gate-end.sh "$GT/none.conf" - TERM; is "nor a TERM" "2||-|-|-|up up" "$gt_out"
+    # kill-server returns before its server has ended (#2319). This tmux widens that gap to a
+    # second: its kill-server moves the socket aside, so the trap's rm leaves it, and returns.
+    # The socket is the suite's folder and the name, as gt_out's own test reads it: a stalled
+    # tmux could answer a question with nothing.
+    gt_tl=$(tq "$TMUX_REAL") gt_sd=$(tq "$SOCKDIR")
+    printf '%s\n' '#!/bin/sh' 'case "$*" in *kill-server*)' \
+        "    s=$gt_sd/\"\$2\"; mv \"\$s\" \"\$s.late\" || exit 1" \
+        "    (sleep 1; $gt_tl -S \"\$s.late\" kill-server; rm -f \"\$s.late\") >/dev/null 2>&1 &" \
+        '    exit 0 ;;' 'esac' "exec $gt_tl \"\$@\"" > "$GT/bin/tmux"
+    chmod +x "$GT/bin/tmux"; gt_run gate-end.sh "$GT/none.conf" -; rm -f "$GT/bin/tmux"
+    is "a server that ends a second after its kill-server returned is waited for" \
+       "2||-|-|-|up up" "$gt_out"
     gt_run gate-pid.sh "$GT/f.conf" TERM
     is "a CLIENT_PID now naming another process is not signalled" "143||-|-|-|up up" "$gt_out"
     is "no hold is left running" "" "$(until_out '' gt_alive; gt_alive)"
 fi
 for gt_s in $SOCKS; do case $gt_s in cockpit-gate-*) kill_sock "$gt_s" ;; esac; done
-unset -f gt_up gt_run gt_alive; unset GT gt_p gt_out gt_sk gt_s
+unset -f gt_up gt_run gt_alive; unset GT gt_p gt_out gt_sk gt_s gt_tl gt_sd
 
 echo "== tests/only.sh, tests/changed.sh: no HUP, INT or TERM cuts an exit trap short (#1171) =="
 # Both set an EXIT trap and nothing on HUP, INT or TERM, the shape par.sh had (#1127): bash then
