@@ -134,14 +134,30 @@ test('turn.complete answer emits exactly one input.ended, with no outcome', asyn
 // The mod cannot tell a refused ask from an approved one whose call failed, and does not try:
 // the core ends only an ask still waiting, and the approved call's own hook has answered it.
 test('an answer after an approved ask that failed and one after a refused ask emit one line',
-  async ($, on) => {
+  { timeoutMs: 2000 }, async ($, on) => {
     const w = world($, on)
     await askedTurn($, w, true)
     await askedTurn($, w, false)
     await $.turn.complete(end('error')) // the control, so a third line would show
-    await w.until(3)
-    expect(w.kinds()).toEqual(['input.ended', 'input.ended', 'turn.end'])
-    expect({ ...w.lines()[0], at: '' }).toEqual({ ...w.lines()[1], at: '' })
+    await w.until(5)
+    expect(w.kinds())
+      .toEqual(['turn.start', 'input.ended', 'turn.start', 'input.ended', 'turn.end'])
+    expect({ ...w.lines()[1], at: '' }).toEqual({ ...w.lines()[3], at: '' })
+  })
+
+// #2799: a prompt queued while a turn ran had its UserPromptSubmit at Enter, so the turn it
+// starts after Stop has no settings hook: the main loop's turn.start is its line. A subagent's
+// start is none. The 2000 ms bound fails a test that never gets its second line.
+test('a main turn.start emits turn.start, with no prompt text, and a subagent one nothing',
+  { timeoutMs: 2000 }, async ($, on) => {
+    const w = world($, on)
+    await $.turn.start({ text: SECRET, turnId: 't-q1', agentId: 'a1' })
+    await $.turn.start({ text: SECRET, turnId: 't-q2' })
+    await $.turn.complete(end('error', { turnId: 't-q2' })) // the control
+    await w.until(2)
+    expect(w.kinds()).toEqual(['turn.start', 'turn.end'])
+    expect(Object.keys(w.lines()[0]).sort()).toEqual(KEYS_ENDED)
+    for (const r of w.runs) expect(r.stdin).not.toContain(SECRET)
   })
 
 test('subagent turns emit nothing', async ($, on) => {
