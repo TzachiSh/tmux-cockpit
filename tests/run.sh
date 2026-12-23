@@ -29030,6 +29030,52 @@ for alsrq in list show; do
         >/dev/null 2>&1
 done
 unset alsrq alsrp alsrt
+# #2785: tmux expands #{buffer_name} once per buffer, and its 100 ms format time limit can cut
+# one to an empty line. On a private tmux 3.8 server with tests/cutclock.c preloaded, a
+# list-buffers -F '#{buffer_name}' cut at its second clock call printed an empty first line, then
+# the next name, with rc 0. A shim as the board's COCKPIT_TMUX prints that: the real list-buffers
+# with its first line blanked, on the first call (a cut once) or the first two (a cut twice). The
+# token's buffer is set last, so it is listed first. Cut once, the second listing finds it and it
+# goes. Cut twice, the window says a buffer could not be checked and how to look, and it stays.
+for alscn in 1 2; do
+    case $alscn in
+        1) alsct="a buffer name a cut lists empty once is listed again, and the token's buffer goes (#2785)"
+           alscw="said|" ;;
+        2) alsct="a buffer name a cut lists empty twice: the window says a buffer could not be checked and how to look (#2785)"
+           alscw="said|zztok" ;;
+    esac
+    printf '%s\n' '#!/bin/sh' 'case "$*" in' "    *'list-buffers '*)" \
+        "        n=\$(cat '$alsd/zzcutn' 2>/dev/null || echo 0)" \
+        "        if [ \"\$n\" -gt 0 ]; then" \
+        "            echo \$((n - 1)) > '$alsd/zzcutn'" \
+        "            o=\$('$TMUX_REAL' -L '$ALS' \"\$@\"); rc=\$?" \
+        "            printf '\\n'; printf '%s\\n' \"\$o\" | sed 1d; exit \$rc" \
+        '        fi ;;' 'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzcut"
+    chmod +x "$alsd/zzcut"
+    echo "$alscn" > "$alsd/zzcutn"
+    rm -rf "$alsh/.claude-2" "$alsd/xdg"
+    "$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzcut" \; set-buffer -b zzother "zz-other-value" \; \
+        set-buffer -b zztok "$alstv" >/dev/null 2>&1
+    als_add
+    als_offer
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+    als_paste
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+    until_cap "$ALS" t:1 '*Enter closes this window*'
+    case $alscn:$(als_text) in
+        1:*"could not be checked for the token"*) alstc=unsure ;;
+        1:*"removed 1 tmux buffers that held the token"*) alstc=said ;;
+        2:*"the tmux buffers could not be checked for the token: tmux gave a buffer no name twice, so tmux list-buffers shows what is left"*) alstc=said ;;
+        *) alstc=unsaid ;;
+    esac
+    is "$alsct" "$alscw" \
+        "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zztok)"
+    "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX \; delete-buffer -b zztok \; \
+        delete-buffer -b zzother >/dev/null 2>&1
+    rm -f "$alsd/zzcutn" "$alsd/zzcut"
+done
+unset alscn alsct alscw
 # A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
 # name, which -t would take as that session's active pane: the add's own window, as tmux makes a
 # new window the current one. The clear is refused and said, and the window keeps the lines it

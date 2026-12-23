@@ -1621,8 +1621,8 @@ fn clear_window() -> Result<(), String> {
 }
 
 /// What [`drop_token_buffers`] did: how many buffers it deleted, the first delete tmux did not
-/// answer, which may still land (#2695), and why it stopped before it checked every buffer, in
-/// tmux's words.
+/// answer, which may still land (#2695), and why it could not check every buffer, in tmux's words
+/// or, for a name tmux gave empty twice, in fixed ones (#2785).
 struct Dropped {
     gone: usize,
     late: Option<crate::data::WriteError>,
@@ -1635,6 +1635,12 @@ struct Dropped {
 /// not answer may still land, and the other buffers are still checked (#2695). A read that fails, or
 /// a delete tmux refuses, stops it, with tmux's words: the buffers not checked may still hold the
 /// token.
+///
+/// #2785: tmux expands `#{buffer_name}` once per buffer, and its 100 ms format time limit can cut
+/// one to an empty line (cmd-list-buffers.c, format.c's `format_expand1`), while tmux refuses an
+/// empty name for a buffer it keeps (paste.c). So an empty line is a cut: the names are listed once
+/// more. A line still empty in the second listing names a buffer this cannot read, so the other
+/// buffers are checked and `stopped` says one could not be, and how to look, with no value.
 fn drop_token_buffers(token: &str) -> Dropped {
     use crate::data::WriteError;
     let mut d = Dropped {
@@ -1642,13 +1648,17 @@ fn drop_token_buffers(token: &str) -> Dropped {
         late: None,
         stopped: None,
     };
-    let names = match crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]) {
+    let list = || crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]);
+    let names = match list().and_then(|n| if n.lines().any(str::is_empty) { list() } else { Ok(n) }) {
         Ok(names) => names,
         Err(e) => {
             d.stopped = Some(e.to_string());
             return d;
         }
     };
+    if names.lines().any(str::is_empty) {
+        d.stopped = Some("tmux gave a buffer no name twice, so tmux list-buffers shows what is left".into());
+    }
     for b in names.lines().filter(|b| !b.is_empty()) {
         let text = match crate::data::tmux_said(&["show-buffer", "-b", b]) {
             Ok(text) => text,
