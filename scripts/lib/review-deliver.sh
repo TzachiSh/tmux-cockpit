@@ -69,13 +69,17 @@ keep_hint() {
 
 # Whether the check's answer came whole: each row ends in \037 and a number, the server's pid,
 # and the last is the o: line. tmux cuts a row's rest to "", its end with it, and the shell's
-# $() drops a cut o: line that ends the answer, so a missing o: line is a cut one too.
+# $() drops a cut o: line that ends the answer, so a missing o: line is a cut one too. A cut
+# that kept the end but dropped what the row expands leaves a b: row with no name, which no
+# buffer has, or an o: line that is neither n (no mark) nor q and the mark's value.
 deliver_whole() {             # <answer>
-    local l last='' end
+    local l last='' end body
     while IFS= read -r l; do
         end=${l##*$'\037'}
         [ "$end" != "$l" ] || return 1
         case $end in ''|*[!0-9]*) return 1 ;; esac
+        body=${l%$'\037'*}
+        case $body in b:?*|o:n|o:q?*) ;; *) return 1 ;; esac
         last=$l
     done <<< "$1"
     case $last in o:*) return 0 ;; esac
@@ -235,10 +239,13 @@ deliver() {
     # rest of one to "" (#2774). So each ends in \037 and the server's pid, the shape of
     # cockpit-tui's READ_END, and an answer with a row or the o: line without that end is read
     # again, up to three reads in all. A third cut cannot be checked, as a failed read cannot.
+    # The mark is read as n or as q and its value: a bare name in #{?} is looked up, never expanded,
+    # so only an unset mark gives n, and a cut that drops the value cannot pass as no mark.
     local seen opt failed='' b why='' tries=0 us=$'\037'
+    local mark="o:#{?@cockpit_review_queued,q#{@cockpit_review_queued},n}$us#{pid}"
     while :; do
         if ! seen=$(tmux list-buffers -F "b:#{buffer_name}$us#{pid}" \; \
-            display-message -p -t "$pane" "o:#{@cockpit_review_queued}$us#{pid}" 2>/dev/null); then
+            display-message -p -t "$pane" "$mark" 2>/dev/null); then
             why='did not answer whether it pasted or queued'
             break
         fi
@@ -252,7 +259,7 @@ deliver() {
         return 1
     fi
     seen=$(printf '%s\n' "$seen" | sed "s/${us}[0-9]*\$//")
-    opt=$(printf '%s\n' "$seen" | sed -n 's/^o://p')
+    opt=$(printf '%s\n' "$seen" | sed -n 's/^o:q//p')
     # A staged buffer left over: tmux ran neither arm, or an arm stopped at a failing command.
     for b in "$bufname" ${qbuf:+"$qbuf"}; do
         printf '%s\n' "$seen" | grep -qxF "b:$b" || continue

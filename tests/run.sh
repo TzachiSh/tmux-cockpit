@@ -4484,6 +4484,12 @@ cat > "$DQD/bin/tmux" <<DQSHIM
 #!/bin/sh
 [ "\$1" = display-message ] && case " \$* " in *" -l "*)
     for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
+# While a blank file names b or o, each check read's b: rows or o: line keep their end and lose
+# what they expand, the other answer a cut may give.
+if [ "\$1" = list-buffers ] && [ -e "$DQD/blank" ]; then
+    k=\$(cat "$DQD/blank"); u=\$(printf '\037')
+    "$TMUX_REAL" -L "$DQ" "\$@" | sed "s/^\$k:[^\$u]*\$u/\$k:\$u/"; exit
+fi
 if [ "\$1" = list-buffers ] && [ -e "$DQD/every" ]; then
     : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/every")"
     "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
@@ -4603,6 +4609,15 @@ done
 is "#2774: a check cut at each of its three reads says it cannot tell and keeps the queued review's mark and buffer" \
     "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
         echo "no J cut each read")"
+# A cut may keep a row's end and drop what it expands: each b: row with no name, or the o: line
+# with no mark, at every check read of a delivery into a busy pane. No buffer has an empty name and
+# only an unset mark reads n, so each says it cannot tell and keeps the queued review.
+for dqb in b o; do
+    printf '%s\n' "$dqb" > "$DQD/blank"; dqreset running "x$dqb"; dqgo 0 "x$dqb"
+    rm -f "$DQD/blank"; dqjudge "x$dqb"
+    is "#2774: a check whose $dqb: answer keeps its end but loses what it expands at each read says it cannot tell and keeps the queued review" \
+        "cannot|$DQQ|1|" "$DQK|$DQKEPT|$DQV"
+done
 # A paste that landed, then every check read cut at the same J: up to three reads, then the
 # delivery says the review may already be in the pane, as it is, and nothing pastes it again, by the
 # delivery or by the next Stop. Each J that says it cannot tell wants one paste in the pane's file.
