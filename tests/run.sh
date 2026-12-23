@@ -11559,13 +11559,12 @@ as_u4=dddddddd-eeee-4fff-8aaa-bbbbbbbbbbbb
 as_save=$(ls "$ASD/state/tmux-cockpit/layouts" | grep '\.json$' | tail -1)
 as_out=$(PATH="$ASD/sh:$PATH" AS_HOLD=$as_save as_pane=$as_cp as_sess "$as_u4" SessionStart; echo "rc=$?")
 as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | head -1 | cut -f1)
-is "a new session id with a folder (agent-state session): the old folder dropped, the id saved, the new folder, each twice (#2774), then the bump" \
+is "a new session id with a folder (agent-state session): the old folder dropped and the id saved, each twice (#2774), the new folder once, then the bump" \
    "set-option -pqu -t $as_cp @cockpit_resume_dir
 set-option -pqu -t $as_cp @cockpit_resume_dir
 set-option -pq -t $as_cp @cockpit_session $as_u4
 set-option -pq -t $as_cp @cockpit_session $as_u4
-set-option -pq -t $as_cp @cockpit_resume_dir $ASD/w
-set-option -pq -t $as_cp @cockpit_resume_dir $ASD/w
+set-option -p -t $as_cp @cockpit_resume_dir $ASD/w
 run-shell -C #{@cockpit_layout_bump}" \
    "$(sed 's/ ; /\n/g' "$ASD/calls" | grep -E '^set-option .*@cockpit_(resume_dir|session)( |$)|^run-shell -C')"
 is "and the save of that bump, made before the hook's later writes, keeps it as the claude entry's dir" \
@@ -29789,13 +29788,13 @@ echo "== a SessionStart cut at each clock call of its write drops the old bill a
 # tmux call with the session id and the folder. tmux expands each set's option name as a format,
 # and its format time limit can cut that name to "" (cmd-set-option.c): a plain set then fails and
 # drops the rest of the call (cmd-queue.c), so the new claude kept the old bill and the old claude's
-# pid. Each set now goes twice with -q (session::calls through twice_q). A tmux on PATH arms the
-# clock (#736) at call J of the hook's write, the first call naming @cockpit_bill_said, and disarms
-# it after: at every J the bill is gone, the pane names the new claude, not the one before, and it
-# holds the session id and the folder. A cut on the bump's own command, or on the state write after
-# the sets, fails the call with exit 1 though the sets land: the hook then skips its state's check
-# (panestate::send_with returns at its sent) and fails, and tui.log says so at each such J. The bump's
-# run-shell runs once, not twice.
+# pid. The short writes, the id's, the bill's and the claude's, now go first, each twice with -q
+# (session::calls through twice_q), and the sets that hold a path after them, once and plain. A
+# tmux on PATH arms the clock (#736) at call J of the hook's write, the first call naming
+# @cockpit_bill_said, and disarms it after: at every J the bill is gone and the pane names the new
+# claude and the new id, not the ones before. A cut that fails the call, on a path set, the bump's
+# own command or the state write, has its line in tui.log. At a J whose cut lost the folder or
+# @cockpit_cwd, the next prompt writes both again. The bump's run-shell runs once, not twice.
 if need_tmux "SessionStart cut"; then :; else
 SSX="cockpit-ssx-$$"; SOCKS="$SOCKS $SSX"
 ssxd=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$ssxd/h" "$ssxd/w" "$ssxd/bin"
@@ -29839,39 +29838,49 @@ ssx_set() {
 }
 ssx_got() {
     "$TMUX_REAL" -L "$SSX" display -p -t "$ssxp" \
-        '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_mod}|#{@cockpit_bill_said}|#{@cockpit_claude_pid}|#{@cockpit_session}|#{@cockpit_dir}' 2>/dev/null
+        '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_mod}|#{@cockpit_bill_said}|#{@cockpit_claude_pid}|#{@cockpit_session}|#{@cockpit_dir}|#{@cockpit_cwd}' 2>/dev/null
 }
-# <mode> <J> <cwd>: one SessionStart through agent-state session under the PATH tmux
+# <mode> <J> <cwd> [event]: one SessionStart, or that event, through agent-state session under the
+# PATH tmux
 ssx_run() {
-    feed "$(printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}' \
-        "$ssxu" "$3")"$'\n' env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u COCKPIT_LOG \
+    feed "$(printf '{"session_id":"%s","cwd":"%s","hook_event_name":"%s","source":"startup"}' \
+        "$ssxu" "$3" "${4:-SessionStart}")"$'\n' env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u COCKPIT_LOG \
         SSX_MODE="$1" SSX_J="$2" CLAUDE_PID="$ssxpid" PATH="$ssxd/bin:$PATH" HOME="$ssxd/h" \
         XDG_STATE_HOME="$ssxd/state" TMUX="$SOCKDIR/$SSX,0,0" "$DIR/scripts/agent-state" session "$ssxp" \
         >/dev/null 2>&1
 }
 ssx_set; : > "$ssxd/log"
 ssx_run cut 1000000 "$ssxd/w"
-ssxn=$(wc -l < "$ssxd/log" | tr -d ' ') ssxbad=0 ssx1="" ssxfail=0 ssxquiet=""
+ssxn=$(wc -l < "$ssxd/log" | tr -d ' ') ssxbad=0 ssx1="" ssxfail=0 ssxquiet="" ssxlost=0 ssxunfixed=""
 for j in $(seq 1 $((ssxn + 1))); do
     ssx_set; rm -f "$ssxd/state/tmux-cockpit/tui.log"; ssx_run cut "$j" "$ssxd/w"; ssxg=$(ssx_got)
-    [ "$ssxg" = "||||$ssxnew|$ssxu|$ssxd/w" ] || { ssxbad=$((ssxbad + 1))
-        [ -n "$ssx1" ] || ssx1="J=$j gave [$ssxg]"; }
+    case $ssxg in "||||$ssxnew|$ssxu|"*) ;; *) ssxbad=$((ssxbad + 1))
+        [ -n "$ssx1" ] || ssx1="J=$j gave [$ssxg]" ;; esac
     # a call tmux failed (said on the client) has its line in tui.log
     if [ -s "$ssxd/said" ]; then
         ssxfail=$((ssxfail + 1))
         grep -q " hook session $ssxp: failed" "$ssxd/state/tmux-cockpit/tui.log" 2>/dev/null ||
             ssxquiet="$ssxquiet J=$j"
     fi
+    # a cut that lost the folder or @cockpit_cwd: the next prompt, with no cut, writes both again
+    if [ "${ssxg#"||||$ssxnew|$ssxu|"}" != "$ssxd/w|$ssxd/w" ]; then
+        ssxlost=$((ssxlost + 1))
+        ssx_run none 0 "$ssxd/w" UserPromptSubmit; ssxg=$(ssx_got)
+        case $ssxg in *"|$ssxd/w|$ssxd/w") ;; *) ssxunfixed="$ssxunfixed J=$j [$ssxg]" ;; esac
+    fi
 done
-is "#2774: a SessionStart cut at any clock call of its write drops the old bill and names its new claude, not the one before" \
+is "#2774: a SessionStart cut at any clock call of its write drops the old bill and names its new claude and id, not the ones before" \
     "0" "$ssxbad${ssx1:+ of $ssxn calls, first $ssx1}"
 [ "$ssxn" -gt 0 ] || bad "the SessionStart's write makes clock calls to cut" "above 0" "$ssxn"
 is "#2774: at each J whose cut fails the call, the bump's own option name among them, tui.log says the hook failed" \
     "" "$ssxquiet"
 [ "$ssxfail" -gt 0 ] || bad "a cut in the SessionStart's call fails it at some J, as on the bump's option name" "above 0" "$ssxfail"
+is "#2774: at each J whose cut lost the folder or @cockpit_cwd, the next prompt writes both again" \
+    "" "$ssxunfixed"
+[ "$ssxlost" -gt 0 ] || bad "a cut in the SessionStart's call loses the folder at some J" "above 0" "$ssxlost"
 ssx_set; ssx_run none 0 "$ssxd/w"
-is "#2774: the SessionStart's bump runs once, though each set goes twice" \
-    "x|||||$ssxnew|$ssxu|$ssxd/w" "$("$TMUX_REAL" -L "$SSX" show -gqv @ssx_bumps)|$(ssx_got)"
+is "#2774: the SessionStart's bump runs once, though the short writes go twice" \
+    "x|||||$ssxnew|$ssxu|$ssxd/w|$ssxd/w" "$("$TMUX_REAL" -L "$SSX" show -gqv @ssx_bumps)|$(ssx_got)"
 fi
 "$TMUX_REAL" -L "$SSX" kill-server >/dev/null 2>&1
 rm -rf "$ssxd"
