@@ -24014,6 +24014,7 @@ fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
         echo "$?|$(grep -c . "$FU/s6/served")"
         fetch_url 5 "$FU/asset" "$SI_URL/asset" '' 1 >/dev/null 2>"$FU/erre"
         echo "$?|$(grep -c . "$FU/s6/served")"
+        : > "$FU/s6/served"
         fetch_url 5 "$FU/asset" "$SI_URL/asset" 0 0 0 0 0 >/dev/null 2>"$FU/err6"
         echo "$?|$(grep -c . "$FU/s6/served")")
 standin_stop
