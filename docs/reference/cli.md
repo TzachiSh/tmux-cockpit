@@ -252,7 +252,8 @@ glyph \t id \t where \t title \t (msg if needs-input else doing) \t since \t loc
 
 Both exit 1, with `cockpit-tui: tmux is not reachable` on stderr, when the `list-panes` call
 fails, so a wrapper can tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit
-1 is "no tmux".
+1 is "no tmux". They exit 1 too, with `cockpit-tui: tmux cut the pane listing three times`,
+when tmux's format time limit cut the pane listing at each of three reads (#2718).
 
 ## The action file
 
@@ -328,8 +329,9 @@ be the one it was opened on, or it opens on Home with an error note. The command
 the captured one, so the wrapper's pane guard still compares against what the steps were written
 for. The binary still executes nothing: every paste and Enter is the wrapper's.
 
-The wrapper ends every action in one line, a `display-message` on the pane, or the
-`COCKPIT_PANEL_NOTE` file with a failure starting with `✕` when the board opened the panel:
+The wrapper ends every action in one line, a `display-message` on the client that pressed the
+key, or the `COCKPIT_PANEL_NOTE` file with a failure starting with `✕` when the board opened
+the panel:
 `cockpit: inserted N chars into <label>` for `paste`, `cockpit: sent to <label>` for `send`,
 `cockpit: could not load the paste buffer; nothing sent to <label>` or
 `cockpit: could not paste into <label>; nothing sent` when tmux refuses (tmux's error goes to

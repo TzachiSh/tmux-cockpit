@@ -594,9 +594,12 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
-    let Some(first) = sessions::fetch() else {
-        crate::out::err_line("cockpit-tui: sessions: tmux is not reachable");
-        return 2;
+    let first = match sessions::fetch() {
+        Ok(first) => first,
+        Err(why) => {
+            crate::out::err_line(format_args!("cockpit-tui: sessions: {why}"));
+            return 2;
+        }
     };
     let th = Theme::load();
     let mut v = View::new(first, &a, file.is_some(), sessions::now(), th.g);
@@ -609,7 +612,7 @@ pub fn main(args: &[String]) -> i32 {
     let (stop, parked) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         while let Err(mpsc::RecvTimeoutError::Timeout) = parked.recv_timeout(REFRESH) {
-            if let Some(s) = sessions::fetch()
+            if let Ok(s) = sessions::fetch()
                 && tx.send(s).is_err()
             {
                 return;

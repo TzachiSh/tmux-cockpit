@@ -911,7 +911,7 @@ fn stale_counts_from_the_last_good_read_and_a_hang_counts_too() {
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
     let failed = || {
-        Some(ReadFail {
+        Some(ReadFail::Call {
             word: "list-panes".into(),
             err: TmuxError::NoAnswer,
         })
@@ -961,7 +961,7 @@ fn card_text(screen: &str) -> String {
 fn the_lost_card_names_the_tmux_call_that_failed() {
     let th = Theme::fixed();
     let (ps, pvs) = (fixture(), previews());
-    let fail = |err| ReadFail {
+    let fail = |err| ReadFail::Call {
         word: "list-panes".into(),
         err,
     };
@@ -988,6 +988,22 @@ fn the_lost_card_names_the_tmux_call_that_failed() {
         }
         assert!(!out.contains("tmux is not answering"), "{out}");
     }
+}
+
+/// #2718: after listings tmux cut at each read, the lost card names the cut, and says nothing of
+/// a server that may have exited: tmux answered every call.
+#[test]
+fn the_lost_card_names_a_cut_listing_and_no_gone_server() {
+    let th = Theme::fixed();
+    let (ps, pvs) = (fixture(), previews());
+    let rf = ReadFail::Listing("tmux cut the pane listing three times".into());
+    let mut v = view(&ps, &pvs, &th, 1, 0);
+    (v.stale, v.lost, v.cause) = (Some(34), true, Some(&rf));
+    let out = draw(100, 30, |f| board::render(f, f.area(), &v));
+    for s in ["tmux cut the pane listing three times", "last good read 34s ago.", "^L retry"] {
+        assert!(out.contains(s), "{s}:\n{out}");
+    }
+    assert!(!out.contains("may have exited"), "{out}");
 }
 
 /// With no read ever, the card claims no age and no tiles, and nothing peeks

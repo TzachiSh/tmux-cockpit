@@ -105,7 +105,10 @@ impl Rig<'_> {
         std::fs::write(dir.join("rows"), row + "\n").unwrap();
         fake::stub_tmux(
             &dir.join("bin/tmux"),
-            &format!("case \"$1\" in list-panes) cat {d}/rows ;; show-option) printf '|claude|' ;; esac\n"),
+            &format!(
+                "{}case \"$1\" in list-panes) listed \"$@\" < {d}/rows ;; show-option) printf '|claude|' ;; esac\n",
+                fake::LISTED
+            ),
         );
         write_exec(&dir.join("bin/ps"), "#!/bin/sh\nexit 1\n");
         write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
@@ -1368,7 +1371,7 @@ fn quit_child() {
         return;
     }
     let board = Background::start();
-    list_panes();
+    let _ = list_panes();
     wait_in_flight();
     drop(board);
     std::process::exit(0);
@@ -1555,7 +1558,7 @@ fn hup_child() {
     }
     let _board = Background::start();
     let _push = cockpit_tui::push::Push::start();
-    list_panes();
+    let _ = list_panes();
     wait_in_flight();
     // SAFETY: raises the signal the board's handler is installed for.
     unsafe { libc::raise(libc::SIGHUP) };
@@ -1581,7 +1584,7 @@ fn spawned_hup_child() {
     let _board = Background::start();
     let _push = cockpit_tui::push::Push::start();
     set_stage_hook(Some(hang_up));
-    list_panes();
+    let _ = list_panes();
     std::thread::sleep(std::time::Duration::from_secs(5));
     std::process::exit(3);
 }
