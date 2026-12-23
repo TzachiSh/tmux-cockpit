@@ -405,7 +405,8 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
 /// `@cockpit_fg`, the config dir and the scrub's note), which the pane's hooks write. Only auto
-/// starts auto mode, the draft mark's at a turn end whose queued prompt started no turn (#2806). Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice,
+/// starts auto mode, the draft mark's at a turn end whose queued prompt started no turn (#2806).
+/// Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice,
 /// Idle and Relayed are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
 /// PostToolUse or PostToolUseFailure, PermissionRequest, StopFailure, Stop, SessionEnd and
 /// Notification (#2112), and Recount is the review-gate plugin's, for a Stop that changes the ◆.
@@ -992,10 +993,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane, mark)),
         Req::PostTool(c, t) => (keyed(&ask_test(c, Some(t))), running(pane, mark)),
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
-        Req::TurnStart => (
-            "#{?#{@panestate},#{m/r:^(done|error)$,#{@panestate}},1}".into(),
-            running(pane, mark),
-        ),
+        Req::TurnStart => (format!("#{{?#{{@panestate}},{TURN_OVER},1}}"), running(pane, mark)),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
         Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
@@ -1062,12 +1060,18 @@ fn auto_part(pane: &str, limit: bool, settled: bool) -> Vec<String> {
         if limit { " limit" } else { "" }
     );
     let on = if settled {
-        "#{&&:#{@cockpit_switch},#{&&:#{@cockpit_state_cmd},#{m/r:^(done|error)$,#{@panestate}}}}"
+        format!("#{{&&:#{{@cockpit_switch}},#{{&&:#{{@cockpit_state_cmd}},{TURN_OVER}}}}}")
     } else {
-        "#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}"
+        "#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}".to_string()
     };
-    [";", "if-shell", "-F", "-t", pane, on, run.as_str()].map(String::from).into()
+    [";", "if-shell", "-F", "-t", pane, on.as_str(), run.as_str()]
+        .map(String::from)
+        .into()
 }
+
+/// #2806: a pane whose turn is over, done or error, as a tmux format: turn-start's lift, auto's
+/// test ([`auto_part`]) and auto mode's restart ([`crate::data::when_no_draft`]) read it.
+pub(crate) const TURN_OVER: &str = "#{m/r:^(done|error)$,#{@panestate}}";
 
 /// The delete of `name`, the buffer a review queued for `pane` waits in, when the format `when`
 /// reads true: `1` after off's call unset its option (#2112), and ahead of gone's call its own

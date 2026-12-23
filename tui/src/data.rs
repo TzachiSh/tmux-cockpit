@@ -3497,8 +3497,7 @@ pub(crate) fn when_no_draft(pane: &str, args: &[String]) -> Vec<String> {
     };
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
-    let over = "#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}";
-    let test = format!("#{{?#{{&&:{mine},{over}}},1,0}}");
+    let test = format!("#{{?#{{&&:{mine},{}}},1,0}}", crate::panestate::TURN_OVER);
     let left = format!("display-message -p {LEFT}");
     ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
         .map(String::from)
@@ -5037,7 +5036,7 @@ mod tests {
             "-F",
             "-t",
             "%5",
-            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}},1,0}",
+            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
             "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
             "display-message -p cockpit-draft-left",
         ]

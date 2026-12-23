@@ -470,8 +470,9 @@ token-kept)
 # counts ahead of its guard, and off drops them with the marks. It writes no own part of the
 # pane's, and only auto starts auto mode: the Stop's account-auto, while the pane reads done or
 # error in that same tmux call. It exits 0 when done and 4 for a nested claude, which writes
-# nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through hook_fault, as
-# any other exit is, the board's own failures with stale_fix's line. No request runs at the load.
+# nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
+# hook_fault, as any other exit is, the board's own failures with stale_fix's line. No request
+# runs at the load.
 recount|sweep|request)
     lost="it wrote no sums"; [ "$1" != request ] || lost="it wrote no state"
     # shellcheck source=lib/tui.sh
