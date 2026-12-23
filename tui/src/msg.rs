@@ -607,8 +607,8 @@ fn holder(w: &dyn World, msg: &Path, me: &str, id: &str) -> Result<String, Strin
 /// the old id and a newline (the hook's session plugin), the id in the one form [`sid_hex`]
 /// takes. The walk ends at a folder with no link, at an id it has seen, at one a pane of `live`
 /// publishes, whose folder is that session's own again (a `claude --resume`), or after
-/// [`LINKS_MAX`] links. A link that cannot be read, or holds anything else, is a refusal that
-/// names it.
+/// [`LINKS_MAX`] links, where a link one further gets a line on stderr that names it, as its mail
+/// is left out. A link that cannot be read, or holds anything else, is a refusal that names it.
 fn chain(msg: &Path, me: &str, live: &[String]) -> Result<Vec<String>, String> {
     let mut ids = vec![me.to_string()];
     while ids.len() <= LINKS_MAX {
@@ -631,6 +631,13 @@ fn chain(msg: &Path, me: &str, live: &[String]) -> Result<Vec<String>, String> {
             break;
         }
         ids.push(old);
+    }
+    let past = msg.join(format!("{}.prev", ids[ids.len() - 1]));
+    if ids.len() > LINKS_MAX && std::fs::symlink_metadata(&past).is_ok() {
+        crate::out::err_line(format!(
+            "cockpit-tui: msg: {LINKS_MAX} links to older sessions were followed, and {} names one more, whose mail is left out",
+            shown(&past)
+        ));
     }
     Ok(ids)
 }

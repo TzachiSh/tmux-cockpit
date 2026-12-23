@@ -2214,6 +2214,21 @@ mslbody=$(cat "$MS/o"; printf .); msl=$(ms "$MSB" list --session "$MSHB")
 is "msg list's fetch line prints the body in B's pane, and a list after it prints nothing" \
     "0||line one"$'\n\t'"line two"$'\n.'"|0||." \
     "$msrc|$msrun|$mslbody|$msl|$(cat "$MS/o"; printf .)"
+# #2676: past 16 links to older sessions' folders list says on stderr which link it left, as that
+# session's mail is left out. B's chain here is 17 links long, its folders empty. The links go
+# after the row.
+msp=$MS/state/tmux-cockpit/msg msu=$MSHB msx=
+for msi in $(seq 1 17); do
+    msn=$(printf '%08x-0000-4000-8000-%012x' "$msi" "$msi")
+    printf '%s\n' "$msn" > "$msp/$msu.prev"
+    msu=${msn//-/}
+    [ "$msi" != 16 ] || msx=$msu
+done
+msl=$(ms "$MSB" list --session "$MSHB")
+is "msg list past 16 links says on stderr which link it left, and lists nothing" \
+    "0|cockpit-tui: msg: 16 links to older sessions were followed, and $msp/$msx.prev names one more, whose mail is left out|." \
+    "$msl|$(cat "$MS/o"; printf .)"
+rm -f -- "$msp"/*.prev
 is "msg send refuses a --session that is not its pane's" \
     "1|cockpit-tui: msg: --session is not the session of pane $MSA" \
     "$(ms "$MSA" send --session "$MSHB" "$MSHA" sum body)"
