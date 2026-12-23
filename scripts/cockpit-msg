@@ -19,7 +19,9 @@
 # variable: a variable would reach every child of the board, and one left in a caller's environment
 # would pass a send run as the board itself. Every board that meets TUI_MIN takes send's --launcher
 # (#1898). list is newer: a board that meets TUI_MIN but has no msg list answers it with its usage
-# and exit 2, until a release with list moves TUI_MIN (#2670).
+# and exit 2, until a release with list moves TUI_MIN (#2670). who's label, its fourth field, is newer
+# too: a board that meets TUI_MIN may print the first three alone until a release with #2683 moves
+# TUI_MIN.
 # The output and the exit are the board's.
 set -u
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
