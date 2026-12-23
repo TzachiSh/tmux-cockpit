@@ -30299,6 +30299,10 @@ ammo="$ammo;$(AMM_BIN="$ammd/unread" amm_run "$amma" on 2)"
 is "#2797: account-mod writes nothing where the launch gate says nested or fails, and says which" \
     "agent-state account-mod: a nested claude marks nothing on the pane it inherited, so refused was not written|rc=3;agent-state account-mod: cockpit-tui hook launch exited 1: cockpit-tui: hook: cannot read the parent of process 9, so on was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
+# A gate that fails or says nested lets nothing through, but a word that writes leaves the mark
+# on master or a mutant: unset it, so the next rows read only their own.
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
+    set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 # #2797: a board below TUI_MIN is refused before the launch gate is asked, even when its gate
 # would let the word through, as one whose accounts claude names a claude would write loaded.
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
@@ -30319,6 +30323,8 @@ ammo="$ammo;$(AMM_BIN="$ammd/abi" amm_run "$amma" on 2)"
 is "#2797: account-mod on a board whose hook has no launch, or on another hook ABI, writes nothing and says the fix" \
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so on was not written|rc=2;agent-state account-mod: cockpit-tui hook launch exited 3; cockpit-tui is not on the plugin's hook ABI 9: run make tui, so on was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
+    set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 unset -f ammg
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
