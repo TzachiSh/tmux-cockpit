@@ -238,7 +238,9 @@ enum Drain {
     Nothing,
     /// The review's text, taken out of tmux: it is handed over.
     Handed(String),
-    /// No option was left by the call: a paste took the review.
+    /// The call printed nothing: no option was left by it, as a paste that took the review
+    /// leaves, or a cut test ran the else arm, which then does nothing, and the option and the
+    /// buffer stay for the next Stop (#2774).
     Taken,
     /// The buffer of that name is gone: the review is lost, and the option is unset.
     Lost(String),
@@ -258,12 +260,13 @@ enum Drain {
 /// paste_rename), and the drain's show and delete touch only its own copy. The option's value never
 /// enters the command: tmux compares it with the pane's name ([`review::queued`]). Its answer: the
 /// text, trailing newlines trimmed as bash's `$(...)` trims them, is handed over. Nothing: no
-/// option by then, as a paste that took the review leaves. A failed exit: the pane's buffer is
-/// gone. The mark then another value: the option named another buffer, a hand-set value, and is
-/// unset. A call tmux did not answer or could not run is unchecked. The take arm unsets the option
-/// twice with -q (#2774): tmux expands its name as a format, and a plain unset on a cut name failed
-/// and dropped the rename and the show, so the drain said the review was lost with its option and
-/// buffer both still there. One -q alone would let the rename go on with the option still set.
+/// option by then, as a paste that took the review leaves, or a cut, which keeps the option and
+/// the buffer for the next Stop. A failed exit: the pane's buffer is gone. The mark then another
+/// value: the option named another buffer, a hand-set value, and is unset. A call tmux did not
+/// answer or could not run is unchecked. The take arm unsets the option twice with -q (#2774):
+/// tmux expands its name as a format, and a plain unset on a cut name failed and dropped the rename
+/// and the show, so the drain said the review was lost with its option and buffer both still there.
+/// One -q alone would let the rename go on with the option still set.
 /// The else arm acts only on a test that reads 1 only when whole and says the option holds another
 /// value (#2774): a cut test read empty, tmux ran the else arm, and its bare test of the option
 /// printed the mark and unset it, so the drain said the review was lost with its buffer still

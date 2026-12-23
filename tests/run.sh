@@ -4829,8 +4829,12 @@ dqjudge() {
     DQKEPT="$opt|$(dqt show-buffer -b "$DQQ" | grep -cxF "DQ-$t-Z")"
     env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$DQ,0,0" \
         TMUX_PANE="$DQP" PATH="$DQD/bin:$PATH" XDG_STATE_HOME="$DQD/state" timeout 30 \
-        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2>/dev/null
+        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2> "$DQD/serr"
     src=$?
+    # DQLATE: 1 when the Stop says tmux did not answer in 2 s (data::no_answer's words, as cqstep
+    # reads them, #2755), on its stderr or in its fault's message, which the stub adds to said
+    if grep -qE 'tmux did not answer( [^ ]+)? in 2 s' "$DQD/serr" "$DQD/said"; then DQLATE=1
+    else DQLATE=""; fi
     out=$(cat "$DQD/out")
     new=0 old=0
     case $out in *"DQ-$t-Z"*) new=1 ;; esac
@@ -4851,6 +4855,21 @@ dqjudge() {
     else DQV=""; fi
     case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
 }
+# <@panestate> <J>: one J of the walk, dqreset, dqwalk and dqjudge, made again from the reset while
+# the Stop says tmux did not answer in 2 s, up to three runs in all, as cqstep makes a cut run again
+# (#2755): the hook gives up at 2 s and tmux may still run the call, so the review may have gone to
+# no one. Each run has a tag of its own, so a paste of an earlier run is not counted as its own. At
+# the third, DQV holds the row's words. Not cqstep itself: it is defined in the cut-name block,
+# after this one, and reads that block's inv, and a J here is a delivery and the Stop after it.
+dqstep() {
+    local n=0 t
+    while [ $((n += 1)) -le 3 ]; do
+        t=$1$2; [ "$n" = 1 ] || t=$1$2r$n
+        dqreset "$1" "$t"; dqwalk "$2" "$t"; dqjudge "$t"
+        [ -n "$DQLATE" ] || return 0
+    done
+    DQV="the walk's run at J=$2: the Stop's tmux did not answer in 2 s, 3 runs"
+}
 # What a delivery that cannot tell says, as where to look first
 dqtell='may already be in the pane or queued for it: look there before sending it again'
 dqreset done u; dqgo 0 u; dqjudge u
@@ -4870,7 +4889,7 @@ for dqs in done running; do
         "$(awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl")|$DQK|$DQV"
     dqm=0 dq1=""
     for j in $(seq 1 $((dqn + 1))); do
-        dqreset "$dqs" "$dqs$j"; dqwalk "$j" "$dqs$j"; dqjudge "$dqs$j"
+        dqstep "$dqs" "$j"
         [ "$DQK" != cannot ] || dqcan=$((dqcan + 1))
         [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
     done
@@ -42811,15 +42830,15 @@ cqjs() {
     } | sort -nu
 }
 # [-r <reset>] <arm> <J> <run> <reset's args>: one run of a walk from the pane's reset, armed at J
-# by <arm> (cqevery or cqat). <reset> puts the pane back as the walk starts each run: cqreset
-# unless -r names the walk's own (cq810, cq2774, cqdirreset). A run whose hook says tmux did not
-# answer in 2 s, with or without the call's word (data::no_answer's words for data::TMUX_WAIT, the
-# bound the hook puts on each tmux call), met a stall of a busy machine and not the cut (#2755):
-# tests/cutclock.c moves only the server's clock, only forward, so tmux's 100 ms format limit ends a
-# format sooner and no answer comes later, while the hook times its 2 s by its own clock. A run that
-# is no hook, workdir --set's (cqJ), puts its own line in inv, cockpit-tui: workdir --set: and the
-# same words. Such a run is made again from the reset, up to three runs in all. With exit 1 it
-# prints the row's words for the third.
+# by <arm> (cqevery or cqat). <reset> puts the pane back as the walk starts each run: cqreset unless
+# -r names the walk's own (cq810, cq2774, cqdirreset, cqrvreset, cqdrreset). A run whose hook says
+# tmux did not answer in 2 s, with or without the call's word (data::no_answer's words for
+# data::TMUX_WAIT, the bound the hook puts on each tmux call), met a stall of a busy machine and not
+# the cut (#2755): tests/cutclock.c moves only the server's clock, only forward, so tmux's 100 ms
+# format limit ends a format sooner and no answer comes later, while the hook times its 2 s by its
+# own clock. A run that is no hook, workdir --set's (cqJ), puts its own line in inv, cockpit-tui:
+# workdir --set: and the same words. Such a run is made again from the reset, up to three runs in
+# all. With exit 1 it prints the row's words for the third.
 cqstep() {
     local reset=cqreset arm j run n=0
     [ "$1" != -r ] || { reset=$2; shift 2; }
@@ -43102,14 +43121,16 @@ cqrvreset() {                 # <folder> <◆>: running, no review queued, the p
     cqreset running =/b "" ""; cqt "${a[@]}"
 }
 # <folder> <◆ before> <◆ after>: the walk. CQRVM counts the Js that leave the state or the ◆
-# wrong, or whose check read never came whole, and CQRVN the Js walked.
+# wrong, or whose check read never came whole, and CQRVN the Js walked. Each J goes through cqstep
+# from cqrvreset (#2755), as in the walks above, and keeps the first bad J's words.
 cqrvwalk() {
     local j g
     CQRVM=0 CQRV1="" CQRVN=0
     cqrvreset "$1" "$2"; : > "$CQD/inv"; CQN=$(cqcount cqE)
     for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN"); do
         CQRVN=$((CQRVN + 1))
-        cqrvreset "$1" "$2"; cqat "$j" cqE
+        g=$(cqstep -r cqrvreset cqat "$j" cqE "$1" "$2") ||
+            { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1=$g; break; }
         g=$(cqread '#{@panestate}|#{@cockpit_review}') || { CQRVM=$((CQRVM + 1)); CQRV1="J=$j: $g"; break; }
         [ "$g" = "done|$3" ] || { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1="J=$j left [$g]"; }
     done
@@ -43134,24 +43155,27 @@ is "#2774: a Stop's ◆ set cut at any clock call of its call still writes done 
 # unset it: the hook said the review was lost with its buffer still there. The else arm now acts
 # only on a compare read whole that says the option holds another value, so a cut leaves both for
 # the next Stop. cqreset queues the review, its buffer holding x, and the pane's folder is one with
-# no repo. Each J of the drain's call is cut in turn, and each wants x handed over as the Stop's
-# additionalContext, or the option and the buffer both kept, and no lost review said.
+# no repo. Each J of the drain's call is cut in turn, through cqstep from cqdrreset (#2755), and
+# each wants x handed over as the Stop's additionalContext, or the option and the buffer both kept,
+# and no lost review said.
 CQDRB="cockpit-review-${CQP#%}"
 cqK() {
     env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
         TMUX="$SOCKDIR/$CQ,0,0" TMUX_PANE="$CQP" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" \
         sub-reconcile < "$CQD/stop.json" > "$CQD/dout" 2>/dev/null
 }
-# [J]: one Stop from cqdrreset, cut at J or uncut. Prints handed, kept, or what the pane holds or
-# the check read's words, then lost=1 when the hook said the review was lost, and its words.
+# [J]: one Stop from cqdrreset, cut at J through cqstep, or uncut. Prints cqstep's words for its
+# third run, or handed, kept, or what the pane holds or the check read's words, then lost=1 when
+# the hook said the review was lost, and its words.
 cqdrreset() {
     cqreset running =/b "" ""
     cqt set -p -t "$CQP" @cockpit_dir "$CQD/w" \; set -p -t "$CQP" @cockpit_cwd "$CQD/w"
 }
 cqdr() {
     local g b said
-    cqdrreset; : > "$CQD/inv"
-    if [ -n "${1:-}" ]; then cqat "$1" cqK; else cqK; fi
+    if [ -n "${1:-}" ]; then
+        g=$(cqstep -r cqdrreset cqat "$1" cqK) || { printf '%s' "$g"; return 0; }
+    else cqdrreset; : > "$CQD/inv"; cqK; fi
     said=$(grep -F 'the review queued for ' "$CQD/inv" | sed 's/^[0-9]* //' | head -c 300 | tr '\n' '|')
     if grep -qF '"additionalContext":"x"' "$CQD/dout"; then g=handed
     elif g=$(cqread '#{@cockpit_review_queued}'); then
