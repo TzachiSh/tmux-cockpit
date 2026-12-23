@@ -246,14 +246,27 @@ trigger, so after a cut exit bump the layout that lost a pane can be saved as an
 which `layout pinned` may offer after a crash. Before the `-q` the cut dropped the exit save,
 with the same result. A cut in the hook's `run-shell -C '#{@cockpit_layout_bump}'`, in the
 bump's delayed `run-shell`, or in its `if -F` a second later loses that save, as a cut in the
-sweep's `run-shell` loses its sweep. These stay as they are:
+sweep's `run-shell` loses its sweep. The `NO_COLOR` block in `cockpit.tmux` sets each theme slot
+twice with `-q`, as the load hint's one-shot sets its mark: a cut name drops one copy and the
+other lands, where a plain set left that slot and every later one in colour until the next load
+(#2774). The full screen key's two `#{W:...}` run-shells set each window's `pane-border-status`
+twice with `-q` too: a plain set on a cut name dropped the later windows' sets, whose borders
+stayed until two more presses. The hook's own part (`own_part_with` in `tui/src/panestate.rs`)
+carries `-q` on the relay's agent view mark, on the `@cockpit_fg` unset of a SessionEnd and of a
+relay, and on the scrub's note and its take-back (`err_write` and `ERR_UNSET` in
+`tui/src/poll.rs`). A cut name there failed the whole call with exit 1: the hook said tmux
+refused the call, which it had not, and skipped the states sent on their own. With `-q` a cut
+loses that one value, and the next event writes it: the next relay sets the mark or unsets its
+`@cockpit_fg` again, the poller's scan drops a SessionEnd's `@cockpit_fg` once the pane runs no
+agent (`Tick::scan` in `tui/src/poll/tick.rs`), and the next hook of a pane writes or takes back
+the scrub's note. These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
-- `own_part_with` in `tui/src/panestate.rs`, the relay's view part: the agent view's set and
-  the `@cockpit_fg` unset carry no `-q`. A cut name there ends only its own `if` body, so
-  the relay's needs-input still lands, but the client exits 1 and the hook says tmux refused
-  the call. A SessionEnd's `@cockpit_fg` unset is the same. Each has a test of its own, so the
-  next relay writes it again.
+- `end_part` in `tui/src/panestate.rs`, a SessionEnd with no folder record, which only a
+  session begun before #323 has: its `if-shell` body unsets `@cockpit_dir` and
+  `@cockpit_folder` with no `-q`. A cut name there keeps the ended claude's folder name until
+  the pane's next folder change or new session, and the client exits 1, so the hook says the
+  call failed.
 - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the
   slot's release and a job's bind: the next claim clears a dead pid, and the next tick compares
   the bind and sets it again.
@@ -268,8 +281,6 @@ sweep's `run-shell` loses its sweep. These stay as they are:
   `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
   menu still opens, and a pick moves that older window, or starts its new session in that older
   pane's folder. A fix would need a client in its test, and the cut is rare.
-- The `NO_COLOR` block in `cockpit.tmux`, at load: a cut leaves the later slots in colour until
-  the next load.
 - In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
   `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves

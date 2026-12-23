@@ -771,19 +771,23 @@ fn unview(pane: &str) -> [String; 2] {
 }
 
 /// `@cockpit_fg` unset, when set, so the pane may show a job next (#448): a SessionEnd's and the
-/// agent view's.
+/// agent view's. With -q (#2774): tmux expands the option name as a format, and a cut name failed
+/// a plain unset, so the client exited 1 and the hook read its whole call as refused, the states
+/// sent on their own skipped. A cut now keeps `@cockpit_fg` alone: the poller's scan drops it once
+/// the pane runs no agent after a SessionEnd (`Tick::scan`), and the next relay unsets it again.
 fn unfg(pane: &str) -> [String; 2] {
-    ["#{@cockpit_fg}".to_string(), format!("set-option -pu -t {pane} @cockpit_fg")]
+    ["#{@cockpit_fg}".to_string(), format!("set-option -pqu -t {pane} @cockpit_fg")]
 }
 
 /// The pane's view part (#174, #194, #1429, #1601), for a notification the agent view relays: the
 /// agent view's mark set when unset, and `@cockpit_fg` unset when set, as the view shows jobs now
 /// whatever session ran in the pane before. Then the config dir's clauses and the scrub's note,
-/// the own part's ([`own_part_with`]). Each clause ends with tmux's `;`.
+/// the own part's ([`own_part_with`]). Each clause ends with tmux's `;`. The mark's set carries -q,
+/// as [`unfg`] does: a cut name keeps the mark unset for the next relay to set, and fails nothing.
 fn view_part(pane: &str, own: &Own) -> Vec<String> {
     let view = [
         "#{!=:#{@cockpit_agentview},1}".to_string(),
-        format!("set-option -p -t {pane} @cockpit_agentview 1"),
+        format!("set-option -pq -t {pane} @cockpit_agentview 1"),
     ];
     own_part_with(pane, &own.config, own.scrub, &view, &unfg(pane))
 }
@@ -1740,8 +1744,8 @@ mod tests {
         let j = view.join(" ");
         assert!(
             j.starts_with(
-                "if-shell -F -t %3 #{!=:#{@cockpit_agentview},1} set-option -p -t %3 @cockpit_agentview 1 ; \
-                 if-shell -F -t %3 #{@cockpit_fg} set-option -pu -t %3 @cockpit_fg ; \
+                "if-shell -F -t %3 #{!=:#{@cockpit_agentview},1} set-option -pq -t %3 @cockpit_agentview 1 ; \
+                 if-shell -F -t %3 #{@cockpit_fg} set-option -pqu -t %3 @cockpit_fg ; \
                  set-option -pq -t %3 @cockpit_cfg /c ;"
             ),
             "{j}"
@@ -1895,7 +1899,7 @@ mod tests {
         );
         let part = own_part("%3", &own.config, own.scrub, 7).join(" ");
         assert!(part.contains(refresh), "{part}");
-        let part = part.replace(refresh, "#{@cockpit_fg} set-option -pu -t %3 @cockpit_fg ;");
+        let part = part.replace(refresh, "#{@cockpit_fg} set-option -pqu -t %3 @cockpit_fg ;");
         let off = request_call("%3", Req::Off(None), Some(7), None).join(" ");
         let tail = [
             "@cockpit_cwd",
@@ -2052,6 +2056,42 @@ mod tests {
             bad.contains(&format!("@cockpit_poll_err {CFG_BAD} ;")) && bad.contains("@cockpit_cfg_unseen bad ;"),
             "{bad}"
         );
+    }
+
+    /// #2774: tmux expands each set's option name as a format, and a stall can cut it to "". A plain
+    /// set then fails, and the client exits 1, so the hook read its whole call as refused and skipped
+    /// the states sent on their own. So every set and unset of the own part, of a SessionEnd's own
+    /// part and of the relay's view part carries -q: the agent view's mark, the `@cockpit_fg` unset
+    /// and the scrub's note and its take-back among them, for each config and scrub.
+    #[test]
+    fn every_set_of_the_own_and_view_parts_carries_q() {
+        let plain = |c: &[String]| -> Vec<String> {
+            let j = c.join(" ");
+            let w: Vec<&str> = j.split(' ').collect();
+            w.windows(2)
+                .enumerate()
+                .filter(|(_, s)| s[0] == "set-option" && !s[1].contains('q'))
+                .map(|(i, _)| w[i..(i + 5).min(w.len())].join(" "))
+                .collect()
+        };
+        for config in [Config::None, Config::Bad, Config::Dir("/c".into())] {
+            for scrub in [false, true] {
+                let own = Own {
+                    config: config.clone(),
+                    scrub,
+                };
+                for (what, c) in [
+                    ("own part", own_part("%3", &config, scrub, 7)),
+                    (
+                        "SessionEnd's own part",
+                        own_part_with("%3", &config, scrub, &unview("%3"), &unfg("%3")),
+                    ),
+                    ("view part", view_part("%3", &own)),
+                ] {
+                    assert_eq!(plain(&c), Vec::<String>::new(), "{what}, {config:?}, scrub {scrub}");
+                }
+            }
+        }
     }
 
     /// Each of the eight verbs names its request, and any other word, a hook-only verb included,

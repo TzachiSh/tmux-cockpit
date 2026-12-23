@@ -4846,6 +4846,105 @@ fi
 wqt kill-server
 fi
 
+echo "== the NO_COLOR slots and the full screen key's borders, cut at each clock call of their sets, all land (#2774) =="
+# The NO_COLOR block in cockpit.tmux sets the twenty theme slots in one tmux call, and the full
+# screen key's two run-shell -C lists set each window's pane-border-status. tmux expands each set's
+# option name as a format (3.8 cmd-set-option.c:252), and a cut reads it as "": a plain set failed
+# and dropped the rest of its list (cmd-queue.c:756), so the later slots kept their colour, and the
+# later windows their border, until the next load or two more presses. Each set now goes twice
+# with -q, and a cut name ends only its own copy (cmd-set-option.c:264). The walks arm the clock
+# (#736) around those sets alone, as the delivery walk does. A tmux on PATH keeps the load's
+# NO_COLOR call, a word a line, and each J sends it again. The key's two #{W:...} formats, read
+# back from list-keys, are expanded over session c's three windows, and each J sends that list as
+# one client's command list, one list as run-shell -C runs it. A cut in the #{W:} expansion itself
+# is a cut test, which no -q heals, and is not walked. Every J wants every slot at default, every
+# window's border off going in, and no window a border of its own going out.
+if need_tmux "NO_COLOR and full screen cut"; then :; else
+WQ="cockpit-nfqcut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w" "$WQD/bin"
+cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
+if [ "$wqr" = 2 ]; then skip_ "NO_COLOR and full screen cut ($CUT_WHY)"
+elif [ "$wqr" != 0 ]; then
+    bad "the NO_COLOR and full screen cut block's server runs the clock" \
+        "cutclock.so in a live server" "$CUT_WHY"
+else
+wqt new-window -d -t c: -c "$WQD/w" 'exec sleep 300' \; new-window -d -t c: -c "$WQD/w" 'exec sleep 300'
+cat > "$WQD/bin/tmux" <<NFQEOF
+#!/bin/sh
+case " \$* " in *" dark-theme-black "*) printf '%s\n' "\$@" > $(tq "$WQD/nc") ;; esac
+exec $(tq "$TMUX_REAL") "\$@"
+NFQEOF
+chmod +x "$WQD/bin/tmux"
+wqt set-environment -g NO_COLOR 1
+wqt run-shell "PATH=$(tq "$WQD/bin"):\"\$PATH\" $(tq "$DIR/cockpit.tmux")"
+wq_quiet "NO_COLOR and full screen cut"
+NFQA=(); [ ! -s "$WQD/nc" ] || mapfile -t NFQA < "$WQD/nc"
+[ "${#NFQA[@]}" -gt 0 ] || bad "the NO_COLOR load sets the theme slots in one call" "its words" "none"
+nfq_slots() { wqt show-options -s | grep -c -- '-theme-[a-z-]* default$'; }
+is "an uncut NO_COLOR load sets all twenty slots to default" "20" "$(nfq_slots)"
+nfq_at() {                    # <J> <words...>: those words as one call, with the clock armed at J
+    local j=$1; shift
+    : > "$WQD/log"; "$WQD/cutarm" "$j"; wqt "$@"; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+}
+nfq_nc() {                    # <J>: every slot red, then the load's NO_COLOR call cut at J
+    local s a=()
+    for s in black white dark-grey light-grey blue red cyan yellow green magenta; do
+        a+=(set-option -s "dark-theme-$s" red \; set-option -s "light-theme-$s" red \;)
+    done
+    wqt "${a[@]}"
+    nfq_at "$1" "${NFQA[@]}"
+}
+nfq_nc 1000000; NFQN=$(wc -l < "$WQD/log" | tr -d ' ')
+[ "$NFQN" -gt 0 ] || bad "the NO_COLOR call makes clock calls to cut" "above 0" "$NFQN"
+NFQM=0 NFQF=""
+for j in $(seq 1 $((NFQN + 1))); do
+    nfq_nc "$j"; g=$(nfq_slots)
+    [ "$g" = 20 ] || { NFQM=$((NFQM + 1)); [ -n "$NFQF" ] || NFQF="J=$j left $g of 20 at default"; }
+done
+is "#2774: the NO_COLOR call cut at any clock call of its sets leaves every slot at default" \
+    "0" "$NFQM${NFQF:+, first $NFQF of $NFQN calls}"
+# The key's two lists: the one with off goes in, the other comes out.
+NFQK=$(wqt list-keys -T prefix e | grep -o 'run-shell -C "#{W:[^"]*"' | sed 's/^run-shell -C "//; s/"$//')
+NFQI=$(printf '%s\n' "$NFQK" | grep ' off ')
+NFQO=$(printf '%s\n' "$NFQK" | grep -v ' off ')
+[ "$(printf '%s\n' "$NFQK" | grep -c .)|$(printf '%s\n' "$NFQI" | grep -c .)" = "2|1" ] ||
+    bad "the full screen key holds two #{W:...} run-shells, one with off" "two, one with off" "[$NFQK]"
+nfq_own() {                   # -> each window of c's own pane-border-status, - for none
+    local w v out=''
+    for w in $(wqt list-windows -t c: -F '#{window_id}'); do
+        v=$(wqt show-options -w -t "$w" -v pane-border-status); out+="${v:--} "
+    done
+    printf '%s' "${out% }"
+}
+nfq_fs() {                    # <in|out> <J>: the windows as the press finds them, then its list cut at J
+    local w f=$NFQO a=()
+    [ "$1" = out ] || f=$NFQI
+    for w in $(wqt list-windows -t c: -F '#{window_id}'); do
+        if [ "$1" = in ]; then a+=(set -uw -t "$w" pane-border-status \;)
+        else a+=(set -w -t "$w" pane-border-status off \;); fi
+    done
+    wqt "${a[@]}"
+    read -ra a <<< "$(wqt display -p -t c: "$f" | sed 's/;/ ; /g; s/[[:space:]]*;[[:space:]]*$//')"
+    nfq_at "$2" "${a[@]}"
+}
+for d in in out; do
+    w="off off off"; [ "$d" = in ] || w="- - -"
+    nfq_fs "$d" 1000000; NFQN=$(wc -l < "$WQD/log" | tr -d ' ')
+    is "the full screen key's uncut list going $d leaves every window as it wants" "$w" "$(nfq_own)"
+    [ "$NFQN" -gt 0 ] || bad "the full screen key's list going $d makes clock calls to cut" "above 0" "$NFQN"
+    NFQM=0 NFQF=""
+    for j in $(seq 1 $((NFQN + 1))); do
+        nfq_fs "$d" "$j"; g=$(nfq_own)
+        [ "$g" = "$w" ] || { NFQM=$((NFQM + 1)); [ -n "$NFQF" ] || NFQF="J=$j left [$g]"; }
+    done
+    is "#2774: the full screen key's list going $d cut at any clock call of its sets leaves every window as it wants" \
+        "0" "$NFQM${NFQF:+, first $NFQF of $NFQN calls}"
+done
+fi
+end_block "$WQD" -L "$WQ"
+unset -f nfq_slots nfq_at nfq_nc nfq_own nfq_fs
+fi
+
 echo "== agent-state recount: ◆N counts panes with a pending review, off clears them =="
 if need_tmux "agent-state recount"; then :; else
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
