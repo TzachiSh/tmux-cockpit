@@ -29068,6 +29068,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "cockpit-tui is older than the plugin ..." \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
+    # tm says it before it ends, and its popup closes as it ends: the next prefix y waits for the
+    # popup to be gone (#2315).
+    until_out shut accounts_shut "$AKO" o
     # A home with no account reaches the user: the picker's reason, which the popup keeps until a
     # key, and q closes it. That tm ends a second after the key: an rm first on its PATH sleeps
     # before it removes, so the popup is still open as q is sent (#2315). The server took this
