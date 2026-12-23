@@ -42550,7 +42550,8 @@ esac
 # 2 s is made again, and a J that meets that bound three times ends the walk in its words.
 cq8m=0 cq81="" cq8r=0 cq8r1=""
 for j in $CQ8J; do
-    g=$(cqstep -r cq810 cqat "$j" cqA) || { cq8m=$((cq8m + 1)); cq81=$g; break; }
+    g=$(cqstep -r cq810 cqat "$j" cqA) ||
+        { cq8m=$((cq8m + 1)); [ -n "$cq81" ] || cq81=$g; break; }
     if grep -q 'tmux refused the call' "$CQD/inv"; then
         cq8r=$((cq8r + 1))
         [ -n "$cq8r1" ] || cq8r1="J=$j: $(grep -o -m 1 'tmux refused the call.*' "$CQD/inv" | cut -c1-200)"
@@ -42617,7 +42618,8 @@ cqwalk_count() {
     cq2774 "$s0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     for j in $(cqcalljs 'set-option -p[qu]* -t [^ ]* @cockpit_subs' "$CQN"); do
         CQ27N=$((CQ27N + 1))
-        g=$(cqstep -r cq2774 cqat "$j" "$run" "$s0") || { CQ27M=$((CQ27M + 1)); CQ271=$g; break; }
+        g=$(cqstep -r cq2774 cqat "$j" "$run" "$s0") ||
+            { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271=$g; break; }
         g=$(cqread "$CQ27F") || { CQ27M=$((CQ27M + 1)); CQ271="J=$j: $g"; break; }
         IFS='|' read -r subs bg nb ne fl <<<"$g"
         [ "$subs|$bg" = "$want" ] || { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271="J=$j left [$g]"; }
@@ -42654,7 +42656,8 @@ cqdirreset; : > "$CQD/inv"; CQN=$(cqcount cqJ)
 cqdm=0 cqd1="" cqdn=0
 for j in $(cqcalljs 'set-option -pq* -t [^ ]* @cockpit_folder' "$CQN"); do
     cqdn=$((cqdn + 1))
-    g=$(cqstep -r cqdirreset cqat "$j" cqJ) || { cqdm=$((cqdm + 1)); cqd1=$g; break; }
+    g=$(cqstep -r cqdirreset cqat "$j" cqJ) ||
+        { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1=$g; break; }
     g=$(cqread '#{@cockpit_dir}|#{@cockpit_folder}') || { cqdm=$((cqdm + 1)); cqd1="J=$j: $g"; break; }
     [ "$g" = "$CQD/wd|wd" ] || { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1="J=$j left [$g]"; }
 done
@@ -42784,6 +42787,7 @@ CQW=$(awk 'index($0, "@panestate done") { print $1 + 1; exit }' "$CQD/inv")
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
     cqreset running =/b "" ""; cqt set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j"
+    # bare, not through cqstep: a run made again would log this J twice and red the dup check
     cqat "$j" cqE
 done
 # the runs are run-shell -b jobs: the log is read once it holds still for half a second
