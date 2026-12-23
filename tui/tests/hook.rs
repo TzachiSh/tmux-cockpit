@@ -4408,11 +4408,12 @@ fn stated_with(
 
 /// [`stated_with`], with stdout after the exit, and `at` run on the fixture's folder before the
 /// hook. The stand-in also answers `@cockpit_rewake_cap` with `STUB_CAP` and review-gate's switch
-/// with `STUB_RG`, each unset when empty, and the drain's `if-shell` (#2112) by `STUB_QUEUED`:
-/// `fail` exits 1 as for a buffer that is gone, `hang` waits past the 2 s tmux gets, `foreign`
-/// prints the drain's mark then another value, and anything else is printed. Under `STUB_ROWS`
-/// the panes' listing is the file `rows` in the fixture's folder, as [`fake::LISTED`] gives it,
-/// and the agent list is `claude` (#2672). `STUB_SESSION`, unset when empty, is the session plugin's
+/// with `STUB_RG`, each unset when empty, and the drain's take, the `if-shell` that shows a buffer
+/// (#2112, #2817), by `STUB_QUEUED`: `fail` exits 1 as for a buffer that is gone, `hang` waits past
+/// the 2 s tmux gets, and anything else is printed. With `foreign`, the drain's call for a value of
+/// another shape prints its mark then another value. The drain's release and unsets answer nothing.
+/// Under `STUB_ROWS` the panes' listing is the file `rows` in the fixture's folder, as
+/// [`fake::LISTED`] gives it, and the agent list is `claude` (#2672). `STUB_SESSION`, unset when empty, is the session plugin's
 /// switch (#2672).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn stated_out(
@@ -4444,12 +4445,12 @@ fn stated_out(
          if-shell)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          case $5 in\n\
-         '#{{==:#{{@cockpit_review_queued}},'*) case ${{STUB_QUEUED-}} in\n\
+         '#{{==:#{{@cockpit_review_queued}},'*) case $6 in *show-buffer*) case ${{STUB_QUEUED-}} in\n\
            fail) echo 'no buffer cockpit-review-5' >&2; exit 1 ;;\n\
            hang) sleep 5 ;;\n\
-           foreign) m=${{7#*display-message -p -t %5 ?}}; printf '%sx ; kill-server\\n' \"${{m%%#*}}\" ;;\n\
            *) printf '%s' \"$STUB_QUEUED\" ;;\n\
-           esac ;;\n\
+           esac ;; esac ;;\n\
+         '#{{?#{{m/r:'*) [ \"${{STUB_QUEUED-}}\" != foreign ] || {{ m=${{6#*display-message -p -t %5 ?}}; printf '%sx ; kill-server\\n' \"${{m%%#*}}\"; }} ;;\n\
          *) [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
          esac ;;\n\
          list-panes)\n\
@@ -5624,15 +5625,19 @@ fn drained(
 /// review-gate's write of pending on %5: the mark set twice with -q (#2774).
 const PENDING: &str = "set-option -pq -t %5 @cockpit_review pending ; set-option -pq -t %5 @cockpit_review pending";
 
-/// The start of the drain's one call on %5, up to its pid ([`drained`]), as review-gate made it.
-const DRAIN: &str = "if-shell -F -t %5 #{==:#{@cockpit_review_queued},cockpit-review-5} set-option -pqu -t %5 @cockpit_review_queued ; set-option -pqu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-";
+/// The start of the drain's take on %5, up to its pid ([`drained`]), as review-gate makes it (#2817).
+const DRAIN: &str = "if-shell -F -t %5 #{==:#{@cockpit_review_queued},cockpit-review-5} set-option -pq -t %5 @cockpit_review_queued cockpit-review-5-drain-";
 
-/// #2112: a review queued for the pane is drained in one tmux call after the one read, the real
-/// verb prints it on stdout as the Stop's additionalContext, the one line a plugin planned, and the
-/// pane ends running: done in the state call, then running in a call of its own, as two state
-/// calls' tails in one command pass tmux's 16384 bytes. No delta runs and no mark is written.
+/// The start of the drain's release on %5, up to its pid (#2817).
+const RELEASE: &str = "delete-buffer -b cockpit-review-5-drain-";
+
+/// #2112, #2817: a review queued for the pane is taken in one tmux call after the one read and
+/// released in the next, the real verb prints it on stdout as the Stop's additionalContext, the one
+/// line a plugin planned, and the pane ends running: done in the state call, then running in a call
+/// of its own, as two state calls' tails in one command pass tmux's 16384 bytes. No delta runs and
+/// no mark is written.
 #[test]
-fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
+fn a_queued_review_is_taken_and_released_then_done_and_running() {
     use cockpit_tui::panestate::{Req, request_call};
     let more = [("STUB_QUEUED", "look at x\n\n")];
     let (code, out, err, calls, ran) = drained("rq-handed", "", "cockpit-review-5", &more, |_| ());
@@ -5643,17 +5648,17 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
     );
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(
-        (lines.len(), lines[0], lines[4]),
-        (5, "show-options", heal_list().as_str()),
+        (lines.len(), lines[0], lines[5]),
+        (6, "show-options", heal_list().as_str()),
         "{calls}"
     );
-    assert!(lines[1].starts_with(DRAIN), "{calls}");
+    assert!(lines[1].starts_with(DRAIN) && lines[2].starts_with(RELEASE), "{calls}");
     let n: u64 = calls
         .split_once("@cockpit_fg ")
         .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
         .expect("the call writes @cockpit_fg's second");
     let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
-    assert_eq!((lines[2], lines[3]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
+    assert_eq!((lines[3], lines[4]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
     assert!(!calls.contains("set-option -pq -t %5 @cockpit_review "), "no mark written: {calls}");
 }
 
@@ -5672,8 +5677,8 @@ fn a_done_whose_report_is_cut_still_sends_the_lone_running() {
         .expect("the call writes @cockpit_fg's second");
     let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!(
-        (code, lines.len(), lines[3], lines[4]),
-        (Some(1), 5, running.as_str(), heal_list().as_str()),
+        (code, lines.len(), lines[4], lines[5]),
+        (Some(1), 6, running.as_str(), heal_list().as_str()),
         "{calls}"
     );
     assert!(err.contains("tmux cut the state write of %5 and its report"), "{err}");
@@ -5694,8 +5699,8 @@ fn a_refused_resend_still_sends_the_lone_running() {
         .expect("the call writes @cockpit_fg's second");
     let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!(
-        (code, lines.len(), lines[4], lines[5]),
-        (Some(1), 6, running.as_str(), heal_list().as_str()),
+        (code, lines.len(), lines[5], lines[6]),
+        (Some(1), 7, running.as_str(), heal_list().as_str()),
         "{calls}"
     );
     assert!(err.contains("refused here"), "{err}");
@@ -5735,17 +5740,18 @@ fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
     assert_eq!(tail, [heal_list().as_str(), own_state(&calls, Req::Stopped).as_str()], "{calls}");
 }
 
-/// #2112: a drain tmux does not answer is said, with nothing written: no mark, no delta, and the
-/// option left for the next Stop. The verb exits 1 after done.
+/// #2112, #2817: a take tmux does not answer says the review waits for the next Stop, with nothing
+/// written: no release, no mark, no delta, and the option left for the next Stop. The verb exits 1
+/// after done.
 #[test]
 fn a_drain_tmux_cannot_reach_is_said_and_writes_nothing() {
     use cockpit_tui::panestate::Req;
     let (code, out, err, calls, ran) = drained("rq-hang", "", "cockpit-review-5", &[("STUB_QUEUED", "hang")], |_| ());
-    let why = "cockpit-tui: hook: the review queued for %5 (tmux has no such pane or did not answer) cannot be handed over: tmux did not answer in 2 s\n";
+    let why = "cockpit-tui: hook: the review queued for %5 (tmux has no such pane or did not answer) waits for the next Stop: tmux did not answer in 2 s\n";
     assert_eq!((code, out.as_str(), err.as_str(), ran), (Some(1), "", why, false));
     let tail: Vec<&str> = calls.lines().rev().take(2).collect();
     assert_eq!(tail, [heal_list().as_str(), own_state(&calls, Req::Stopped).as_str()], "{calls}");
-    assert!(!calls.contains("@cockpit_review "), "{calls}");
+    assert!(!calls.contains("@cockpit_review ") && !calls.contains(RELEASE), "{calls}");
 }
 
 /// The key of %5 on the stand-in's server, /zz/default (`review::key`, #88).

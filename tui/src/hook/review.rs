@@ -2,22 +2,28 @@
 //! pane's rewake count and concession are named by, which the review-gate plugin reads and writes
 //! at a Stop, and `cockpit-tui concede`, the write behind `review-gate --concede` (#52, #2112).
 //! The buffer a queued review waits in has one name ([`queued`]), the one
-//! scripts/lib/review-deliver.sh gives it, and the rewake cap one option ([`REWAKE_CAP`]).
+//! scripts/lib/review-deliver.sh gives it, or a drain's copy of it ([`queued_named`]), and the
+//! rewake cap one option ([`REWAKE_CAP`]).
 use super::plan::Dir;
 
 /// The tmux buffer a review queued for `pane` waits in: `cockpit-review-N`, N the pane's number,
 /// the name scripts/lib/review-deliver.sh gives it (#2112). The drain compares the pane's
-/// `@cockpit_review_queued` with it inside tmux, so the option's value never enters a command.
+/// `@cockpit_review_queued` with it, or with a drain's copy of it that [`queued_named`] checked,
+/// inside tmux, so no other value enters a command.
 pub fn queued(pane: &str) -> String {
     format!("cockpit-review-{}", pane.strip_prefix('%').unwrap_or(pane))
 }
 
-/// The pane's queued buffer when `value`, its `@cockpit_review_queued`, names it ([`queued`]), and
-/// none for any other value, so no hand-set value reaches a command (#2112). A session's end and a
-/// SessionStart off delete it by this name.
+/// The pane's queued buffer when `value`, its `@cockpit_review_queued`, names it ([`queued`]) or a
+/// drain's copy of it: that name, `-drain-` and the drain's pid in digits, which review-gate's take
+/// leaves the option naming (#2817). None for any other value, so no hand-set value reaches a
+/// command (#2112). The drain takes from it, and a session's end and a SessionStart off delete it
+/// by this name.
 pub fn queued_named(pane: &str, value: &str) -> Option<String> {
     let name = queued(pane);
-    (value == name).then_some(name)
+    let pid = value.strip_prefix(name.as_str()).and_then(|t| t.strip_prefix("-drain-"));
+    let copy = pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    (value == name || copy).then(|| value.to_string())
 }
 
 /// The option that caps a /goal rewake chain: the turn ends at that many Stops sent back in a row
