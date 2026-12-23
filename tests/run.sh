@@ -4526,16 +4526,27 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2112: a request cockpit-tui answers with 4 writes nothing, says nothing, and exits 0" \
     "0|state running $PANE|" "$rcrc|$(cat "$RCB/argv4" 2>/dev/null)|$(cat "$RCB/said4")"
 # #2112: a request for a pane that is gone is said through hook_fault, and agent-state exits 0.
-# Its pane writes are set-option -pq, and tmux 3.8 skips a scope error under -q
-# (cmd-set-option.c:284-286), so the first error is the session sums', whose -t names the pane:
-# "no such session" (options.c:1041-1046).
+# Every set in its call carries -q, and tmux 3.8 skips a scope error under -q
+# (cmd-set-option.c:284-286), so tmux says nothing. The state's mark, display-message on the gone
+# pane, prints its pane id empty (CMD_FIND_CANFAIL, cmd-display-message.c:46), and cockpit-tui
+# says the pane is gone (#810).
 rqp=$(tmux new-window -d -P -F '#{pane_id}' -c "$RCB" 'exec sleep 300')
 tmux kill-pane -t "$rqp" >/dev/null 2>&1
 : > "$RCB/said4"
 PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
     st request running "$rqp"; rcrc=$?
 is "#2112: a request for a pane that is gone is said, and agent-state exits 0" \
-    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux refused the call: no such session: $rqp" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui state running exited 1: cockpit-tui state running: tmux has no pane $rqp" \
+    "$rcrc|$(cat "$RCB/said4")"
+# #810: a recount of a pane that is gone is said the same way, by the mark it now carries, and
+# one of a live pane is not: the live one first, then the gone one, each through the same stand-in.
+rcp=$(tmux new-window -d -P -F '#{pane_id}' -c "$RCB" 'exec sleep 300')
+tmux kill-pane -t "$rcp" >/dev/null 2>&1
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" st recount "$PANE"; rcrc=$?
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" st recount "$rcp"; rcrc="$rcrc|$?"
+is "#810: a recount of a pane that is gone is said, one of a live pane is not, and agent-state exits 0" \
+    "0|0|display-message -d 0 -l tmux-cockpit: agent-state recount: cockpit-tui state recount exited 1: cockpit-tui state recount: tmux has no pane $rcp" \
     "$rcrc|$(cat "$RCB/said4")"
 # #2112: a request tmux gives no answer to within TMUX_WAIT, 2 s, is said too. A stand-in tmux
 # first on PATH holds the guarded call 3 s and logs each message.
@@ -41664,6 +41675,67 @@ is "a failed tool's running with a config dir, in the hook's write: a cut on @pa
 is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+# #810: put's sets of the window's, the session's and the fleet's sums (tail in
+# tui/src/panestate.rs). A cut name failed master's bare set and dropped the retest after it, so
+# that sum kept its old value until the next event. With -q on every set and unset the cut name
+# ends only that set, and the retest writes. The failed tool's run above, with cheap formats of
+# its own, every value put writes at 9 first, which no format expands to, and a stamp in
+# @panestate_since, which the write's since_clear unsets with -q (a cut name on a bare unset
+# there exits 1), is cut at each clock call J of its write and of each later call that holds
+# put's sets, from CQW on (a J before
+# it cuts a read, and the hook reads again (#2704) and writes). The read takes every value put
+# writes: the session's ▲ ✕ and cells, the fleet's ▲ ✕ and string, and the window's state and ◆.
+cq810() {                     # the run's start: cqreset with a stamp, cheap formats, values at 9
+    cqreset needs-input = ask "" 5
+    cqt set -g @cockpit_fmt_snb 1 \; set -g @cockpit_fmt_sne 2 \; set -g @cockpit_fmt_cells 7 \
+        \; set -g @cockpit_fmt_nb 3 \; set -g @cockpit_fmt_ne 4 \; set -g @cockpit_fmt_fleet f \
+        \; set -g @cockpit_fmt_review r \; set -t t: @cockpit_sess_nb 9 \; set -t t: @cockpit_sess_ne 9 \
+        \; set -t t: @cockpit_ctx_all 9 \; set -g @cockpit_fleet_nb 9 \; set -g @cockpit_fleet_ne 9 \
+        \; set -g @cockpit_fleet 9 \; set -w -t "$CQP" @cockpit_win_state 9 \
+        \; set -w -t "$CQP" @cockpit_win_review 9
+    : > "$CQD/inv"
+}
+CQ8F='#{@cockpit_sess_nb}|#{@cockpit_sess_ne}|#{@cockpit_ctx_all}|#{@cockpit_fleet_nb}'
+CQ8F="$CQ8F|#{@cockpit_fleet_ne}|#{@cockpit_fleet}|#{@cockpit_win_state}|#{@cockpit_win_review}"
+cq810; CQN=$(cqcount cqA)
+CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
+# The walk takes put's own calls alone: each call of the count's run from the write on whose words
+# hold put's formats (@cockpit_fmt_), from its first clock call to the next call's start, so a
+# recount or a resend that carries the tail is walked too. The calls after them hold no put, and
+# their Js, which the walk took up to CQN + 1 before, are left out. CQ8N counts the Js walked.
+CQ8J=$(awk -v w="${CQW:-0}" -v n="$CQN" '{ c[NR] = $1; p[NR] = index($0, "@cockpit_fmt_") > 0 }
+    END { c[NR + 1] = n
+        for (i = 1; i <= NR; i++)
+            if (p[i] && c[i] + 1 >= w) for (j = c[i] + 1; j <= c[i + 1]; j++) print j }' \
+    "$CQD/inv" | paste -sd' ')
+CQ8N=$(printf '%s' "$CQ8J" | wc -w | tr -d ' ')
+is "an uncut failed tool's write sets every value put writes" "1|2|7|3|4|f|running|r" \
+    "$(cqread "$CQ8F")"
+case $CQW in
+    ''|*[!0-9]*) bad "the failed tool's run has a write to cut" "its first clock call" "[$CQW]"
+        CQ8J="" CQ8N=0 ;;
+    *) [ "$CQN" -ge "$CQW" ] && [ "$CQ8N" -gt 0 ] ||
+        bad "the failed tool's write makes clock calls to cut" \
+            "J $CQW to $CQN, some in put's calls" "$CQN calls in all, $CQ8N in put's calls" ;;
+esac
+# #810: a cut name that fails a set without -q exits the client 1, even where its if body keeps the
+# retest, and the hook says "tmux refused the call" and never reads the state's mark. inv holds
+# each of the run's tmux calls, the hook's display-message among them, so the walk counts the Js
+# whose run said so.
+cq8m=0 cq81="" cq8r=0 cq8r1=""
+for j in $CQ8J; do
+    cq810; cqat "$j" cqA
+    if grep -q 'tmux refused the call' "$CQD/inv"; then
+        cq8r=$((cq8r + 1))
+        [ -n "$cq8r1" ] || cq8r1="J=$j: $(grep -o -m 1 'tmux refused the call.*' "$CQD/inv" | cut -c1-200)"
+    fi
+    g=$(cqread "$CQ8F") || { cq8m=$((cq8m + 1)); cq81="J=$j: $g"; break; }
+    case "|$g|" in *"|9|"*) cq8m=$((cq8m + 1)); [ -n "$cq81" ] || cq81="J=$j left [$g]" ;; esac
+done
+is "#810: a state write cut at any clock call leaves no session, fleet or window value stale" \
+    "0" "$cq8m${cq81:+, first $cq81 of the $CQ8N Js of put from J $CQW of $CQN}"
+is "#810: tmux exits 0 on a state write cut at any clock call, so the hook never says it refused the call" \
+    "0" "$cq8r${cq8r1:+, first $cq8r1 of the $CQ8N Js of put from J $CQW of $CQN}"
 cqwalk_hook cqD needs-input running "" needs-input since
 is "a PermissionRequest's write: a cut on @panestate's own name is written again (#2719), and only a cut on the ask key's own name loses the key" \
     "bad=0 own=0 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
