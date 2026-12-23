@@ -117,7 +117,7 @@ fi
 # The branch is a pane option these hooks push (a cockpit-tui bar-branch per event, never per
 # redraw, #2467). Index 9 leaves a user's own hook at [0]; OSC 133 shells add a push per
 # prompt, which catches a `git switch` typed in place. A missing or old board runs no push, and
-# its output is dropped, so the load below says it once.
+# its output is dropped, so the load below says it once and clears every pane's branch.
 for h in window-pane-changed session-window-changed client-session-changed \
          after-new-window after-split-window pane-shell-prompt pane-command-finished; do
     tmux set-hook -g "${h}[9]" 'run-shell -b "#{@cockpit_tui_cmd} bar-branch #{pane_id} >/dev/null 2>&1 || :"'
@@ -155,7 +155,10 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
 {
     "$DIR/scripts/agent-state" sweep
     tmux list-panes -a -F '#{pane_id}' 2>/dev/null | while IFS= read -r p; do
-        "$COCKPIT_TUI_BIN" bar-branch "$p"
+        # bar-branch exits 0 for every pane id it takes, so a missing board, or one built before
+        # bar-branch, fails it: then the pane's branch is cleared, as no push can keep it right
+        # until the build (#2467). No label is made here.
+        "$COCKPIT_TUI_BIN" bar-branch "$p" || tmux set-option -pu -t "$p" @cockpit_branch
     done
 } >/dev/null 2>&1 &
 # Stock overflow markers, rewritten: "< " and " >" on desktop; touch has ‹ › instead.

@@ -2712,8 +2712,8 @@ pub enum NoWorkdir {
 /// [`pane_work`]'s folder off one FIELDS read (#2467), which holds the pane's id, `@cockpit_dir`
 /// and cwd, with [`workdir_tail`]'s cwd after it, so no second read can fail between the agent
 /// test and the folder: an agent's by the board's per-row code, any other pane's, or an agent's
-/// whose folder is not on disk, by [`plain_work`]. The agent list is read in the same pass, once, and an unread one is
-/// [`NoWorkdir::Unread`], as [`label_of`] refuses it.
+/// whose folder is not on disk, by [`plain_work`]. The agent list is read in the same pass, once,
+/// and an unread one is [`NoWorkdir::Unread`], as [`label_of`] refuses it.
 pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
     // a pass of its own: the agent test asks for the agent list once for the row (#2371)
     let _pass = ReadPass::begin();

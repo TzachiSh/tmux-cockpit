@@ -243,10 +243,9 @@ shows `@` and 7 characters of its sha. A reftable repo's HEAD names no branch in
 file, so there alone git is asked. A folder outside a repo, or whose name is not
 UTF-8, clears the branch. A pane gone before the read, a read tmux fails, or a pane
 with no folder at all (a dead pane with no cwd) writes nothing. A missing board, or
-one built before `bar-branch`, runs no push: the load says so once, and the branch
-stays as it was. The path is a native format. Only an ssh pane runs `tmux-where` on a
-redraw, to name its destination.
-
+one built before `bar-branch`, runs no push: the load clears every pane's branch and
+says so once, so no label stays on to name the wrong branch. The path is a native
+format. Only an ssh pane runs `tmux-where` on a redraw, to name its destination.
 
 The one deliberate difference from `git rev-parse` is that this ignores
 `safe.directory`: for a status bar, labelling the directory you are sitting in

@@ -6266,26 +6266,34 @@ TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch "$wsg" >/dev/null 2> "$wsn
 wsnrc=$?
 is "#2467: bar-branch on a pane that is gone exits 0, says nothing and writes nothing" \
     "0||0" "$wsnrc|$(cat "$wsn_e")|$(grep -c . "$WSLOG")"
-# A read tmux fails, and a write it refuses, through a tmux the board runs (COCKPIT_TMUX): each
-# writes nothing, logs one line under COCKPIT_LOG and exits 0, as the hooks drop stderr.
+# Through a tmux the board runs (COCKPIT_TMUX): a pane read tmux fails, a read of
+# @cockpit_branch it fails, and a write it refuses each write nothing, log their own line under
+# COCKPIT_LOG and exit 0, as the hooks drop stderr. A pane whose read gives no folder at all (a
+# dead pane's cwd, cut here) writes nothing and logs nothing.
 cat > "$WSD/ftmux" <<WSFEOF
 #!/bin/sh
-case "\$WSF:\$2" in
-    read:display-message) exit 1 ;;
-    write:set-option) echo "refused here" >&2; exit 1 ;;
+for a; do :; done
+case "\$WSF:\$2:\$a" in
+    read:display-message:*) exit 1 ;;
+    read2:display-message:'#{@cockpit_branch}') exit 1 ;;
+    write:set-option:*) echo "refused here" >&2; exit 1 ;;
+    nocwd:display-message:*pane_current_path*)
+        o=\$($(tq "$SHIM/tmux") "\$@") || exit
+        printf '%s\037\n' "\${o%\$(printf '\037')*}"; exit 0 ;;
 esac
 exec $(tq "$SHIM/tmux") "\$@"
 WSFEOF
 chmod +x "$WSD/ftmux"
 wsn_o=
-for wsf in read write; do
+for wsf in read:'could not read the pane' read2:'could not read @cockpit_branch' \
+        write:'@cockpit_branch was not written' nocwd:'cockpit-tui bar-branch'; do
     : > "$WSD/f.log"
-    TMUX="$SOCKDIR/$WS,0,0" WSF=$wsf COCKPIT_TMUX="$WSD/ftmux" COCKPIT_LOG="$WSD/f.log" \
+    TMUX="$SOCKDIR/$WS,0,0" WSF=${wsf%%:*} COCKPIT_TMUX="$WSD/ftmux" COCKPIT_LOG="$WSD/f.log" \
         "$COCKPIT_TUI_BIN" bar-branch "$WSR" >/dev/null 2>&1
-    wsn_o="$wsn_o$wsf:$?:$(grep -c 'cockpit-tui bar-branch' "$WSD/f.log"):$(wsb "$WSR");"
+    wsn_o="$wsn_o${wsf%%:*}:$?:$(grep -cF -- "${wsf#*:}" "$WSD/f.log"):$(wsb "$WSR");"
 done
-is "#2467: a read tmux fails, and a write it refuses, write nothing, log one line each, exit 0" \
-    "read:0:1:fix;;write:0:1:fix;;" "$wsn_o"
+is "#2467: failed reads and a refused write log their line, no folder logs none, none write, exit 0" \
+    "read:0:1:fix;;read2:0:1:fix;;write:0:1:fix;;nocwd:0:0:fix;;" "$wsn_o"
 # A pane that cds from a repo to a folder in no repo loses its label.
 wsc=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo" 'exec sh')
 wset "$wsc"; wsn_o=$(wsb "$wsc")
@@ -6324,7 +6332,23 @@ reload_on "$WS" "COCKPIT_TUI_BIN='$WSD/oldb' '$DIR/cockpit.tmux'"
 wsn_h="#2467: a board with no bar-branch is said at the load: run make tui"
 loaded_on "$WS" "$wsn_h" && is "$wsn_h" "tmux-cockpit: cockpit-tui is older than the plugin: run make tui" \
     "$("$TMUX_REAL" -L "$WS" show-option -gqv @cockpit_load_hint)"
+# A load whose board cannot run bar-branch, one built before it or none at all, clears every
+# pane's branch: no push keeps a label right until the build, and master's tmux-where cleared it
+# too. Both panes get a label first, and the load runs its pane loop in the background.
+wsbs() { printf '%s|%s' "$(wsb "$WSR")" "$(wsb "$WSP")"; }
+wsn_o=
+for wsf in "$WSD/oldb" "$WSD/no-board"; do
+    "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch was1 >/dev/null 2>&1
+    "$TMUX_REAL" -L "$WS" set-option -p -t "$WSP" @cockpit_branch was2 >/dev/null 2>&1
+    wsn_o="$wsn_o$(wsbs)>"
+    reload_on "$WS" "COCKPIT_TUI_BIN='$wsf' '$DIR/cockpit.tmux'" || :
+    POLLS=300 until_out '|' wsbs || :
+    wsn_o="$wsn_o$(wsbs);"
+done
+is "#2467: a load with an old board, and one with none, clears every pane's branch" \
+    "was1|was2>|;was1|was2>|;" "$wsn_o"
 unset wsn_e wsnrc wsn_o wsf wsg wsc wsr3 wsr4 wsr5 wsu wsn_h
+unset -f wsbs
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
