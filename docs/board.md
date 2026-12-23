@@ -833,9 +833,10 @@ keys.
 `{"dir":"<path>","source":"<source>"}`: the work dir by the board's rule (`dir` in
 [data::Pane](contributing/tui-code.md#datapane)) and its source as `workdir --source` prints
 it (#1355), for scripts. The screen's root, base and review dir follow that work dir (#500),
-as `prefix r` does since it asks `workdir` for its tree (#470). For every pane, the screen and
-`info --json` name the folder and source `workdir --source` prints, by the one rule
-(`pane_work`, #2467): an agent's off the board's own row and candidates, never a
+as `prefix r` does since it asks `workdir` for its tree (#470). For every pane, the
+screen and `info --json` name the folder and source `workdir --source` prints, by
+the one rule (`pane_work`, #2467): an agent's off the board's own row and
+candidates, never a
 `claude agents` lookup (#1355), and a pane the board does not count, or an agent's
 whose folder is not on disk, its `@cockpit_dir` when that is a folder, else its cwd.
 The `doing`, `said` and `asked` rows may still ask `claude agents` for the transcript.
@@ -854,11 +855,12 @@ and the source that named it: `declared`, `active-in`, `session` or
 the pane with one `display-message` of the board's own format, which holds its id,
 `@cockpit_dir` and cwd, and the cwd once more at its end with only a `\x1f` made a
 space, so a tab or a newline in a folder's name stays (#1189). A failed or short
-read is exit 3, never a pane taken for no agent's. It runs the fetch's per-row code (`row_pane`, `work_candidates`,
-`workdir::choose`), so its agent test and its order are the board's. Unlike the fetch it never runs `claude
-agents`: a pane with no `@cockpit_session` and no bound job's
-`@cockpit_job_session` (#448) has no transcript to read, so its dir is
-`@cockpit_dir`, else `@cockpit_cwd`, else its launch dir. An agent's dir that is
+read is exit 3, never a pane taken for no agent's. It runs the fetch's per-row code
+(`row_pane`, `work_candidates`, `workdir::choose`), so its agent test and its order
+are the board's. Unlike the fetch it never runs `claude agents`: a pane with no
+`@cockpit_session` and no bound job's `@cockpit_job_session` (#448) has no
+transcript to read, so its dir is `@cockpit_dir`, else `@cockpit_cwd`, else its
+launch dir. An agent's dir that is
 not on disk (#507), a removed launch dir or a name that is not UTF-8, which the
 lossy decode turns into a path that does not exist, gives way to the rule of any
 other pane: the board still draws that path, and a script gets the folder every
@@ -871,9 +873,10 @@ is not there, an exit no board before #2467 gives, and exit 3, a line on stderr 
 nothing on stdout when tmux does not answer the read, or the read of the agent list,
 without which an agent's pane would pass for no agent's. Exit 2 for a missing or
 malformed pane id, with the usage on stderr only. Every shell reader of a pane's
-folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane and takes its answer, with no rule
-of its own (#2168, #2467): exit 4 is status 1, a gone pane, and exit 3 status 2.
-A call past its 3 s bound gives status 4 and no folder, and `pane_no_dir` says
+folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane and takes
+its answer, with no rule of its own (#2168, #2467): exit 4 is status 1, a gone pane,
+and exit 3 status 2. A call past its 3 s bound gives status 4 and no folder, and
+`pane_no_dir` says
 `cockpit-tui workdir took over 3 s for the pane %N` (#2640). Any other exit, exit 1
 included, and an answer that is neither empty nor starts with `/`, give status 5
 and no folder: a board that does not answer as the plugin needs, as an older one

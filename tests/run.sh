@@ -42844,9 +42844,9 @@ echo "== the board's and the panel's outcome line goes to the client that presse
 # Two real clients from rc_host on one session, C0 and C1. C0 presses the board key, then the
 # panel key, and key-popup opens each popup on C0 with C0's name. The stand-in board answers
 # --version, hands workdir to the built board (#2467), and waits on a file in board and panel.
-# Meanwhile C1 takes a key, which makes it the most recently active client, where a display-message with no -c posts.
-# Then the stand-in exits 3, and the script's line must reach C0's status line and not C1's.
-# display-time 0 keeps a line until a key.
+# Meanwhile C1 takes a key, which makes it the most recently active client, where a
+# display-message with no -c posts. Then the stand-in exits 3, and the script's line must reach
+# C0's status line and not C1's. display-time 0 keeps a line until a key.
 if need_tmux "the outcome line on the pressing client"; then :; else
 OLS="cockpit-ol2619-$$"; OLO="cockpit-ol2619o-$$"; SOCKS="$SOCKS $OLS"; OLD=$(mktmpd)
 mkdir "$OLD/state"
