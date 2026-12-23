@@ -4240,6 +4240,58 @@ sct kill-server
 trap cleanup EXIT
 fi
 
+echo "== the gauge cells' focus hook, cut at each clock call, still writes the cells (#2479) =="
+# tmux expands the option name of the hook's set as a format (3.8 cmd-set-option.c:252). A cut at
+# its one time check reads it as "", the set fails, and the failure drops the rest of its list
+# (cmd-queue.c:756), the retest with it: @cockpit_ctx_all kept its old value. With -q the cut name
+# ends only that set (cmd-set-option.c:264), and the retest writes. The clock (#736) is armed at
+# each call J of one focus change, as the basket block's walk does. The cells format is a cheap
+# sum, so the walk is short; the walk reads its length at run time.
+if need_tmux "focus hook cut"; then :; else
+WQ="cockpit-focuscut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w"
+wqt() { "$TMUX_REAL" -L "$WQ" "$@" 2>/dev/null; }
+cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
+if [ "$wqr" = 2 ]; then skip_ "focus hook cut ($CUT_WHY)"
+elif [ "$wqr" != 0 ]; then
+    bad "the focus hook block's cut server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+WQA=$(wqt display -p -t c: '#{pane_id}')
+WQB=$(wqt split-window -d -P -F '#{pane_id}' -t c: -c "$WQD/w" 'exec sleep 300')
+wqt run-shell "$DIR/cockpit.tmux"
+# The load's background job (the sweep and tmux-where) makes clock calls of its own: wait until
+# 0.2 s pass with none, so the walk counts only the focus change.
+wqq=0
+while [ $((wqq += 1)) -le 50 ]; do
+    : > "$WQD/log"; "$WQD/cutarm" 1000000; sleep 0.2; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+    [ -s "$WQD/log" ] || break
+done
+# Only the hook under test: the others may fork, and their calls are not this hook's.
+for j in $(wqt show-hooks -g window-pane-changed | sed -n 's/^window-pane-changed\[\([0-9]*\)\].*/\1/p'); do
+    [ "$j" = 8 ] || wqt set-hook -gu "window-pane-changed[$j]"
+done
+wqt set -g @cockpit_fmt_cells '#{e|+:3,4}'
+# [J]: B made active from A over a stale value, with the clock armed at J, then disarmed
+wq_focus() {
+    wqt select-pane -t "$WQA"; wqt set -t c: @cockpit_ctx_all stale
+    : > "$WQD/log"; "$WQD/cutarm" "${1:-0}"; wqt select-pane -t "$WQB"; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+}
+wq_focus
+is "an uncut focus change writes the gauge cells" "7" "$(wqt show-options -qv -t c: @cockpit_ctx_all)"
+wq_focus 1000000; WQN=$(wc -l < "$WQD/log" | tr -d ' ')
+wqm=0 wq1=""
+for j in $(seq 1 $((WQN + 1))); do
+    wq_focus "$j"; g=$(wqt show-options -qv -t c: @cockpit_ctx_all)
+    [ "$g" = 7 ] || { wqm=$((wqm + 1)); [ -n "$wq1" ] || wq1="J=$j left [$g], the last message [$(
+        wqt show-messages | grep 'option: ' | tail -n 1)]"; }
+done
+is "#2479: a focus change cut at any clock call leaves no J with the gauge cells stale" \
+    "0" "$wqm${wq1:+, first $wq1 of $WQN calls}"
+fi
+wqt kill-server
+fi
+
 echo "== agent-state recount: ◆N counts panes with a pending review, off clears them =="
 if need_tmux "agent-state recount"; then :; else
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
