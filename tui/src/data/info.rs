@@ -3,7 +3,7 @@
 //! `review_base`, so the screen and `prefix r` name the same tree and base, and say a git
 //! read that failed where tmux-review does (#2572).
 use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, git_entry_above, head, run_by, timed_out};
-use super::workdir::{Candidates, Source, choose};
+use super::workdir::Source;
 use crate::pick::clean;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -318,7 +318,7 @@ const SEP: char = '\u{1f}';
 /// How many fields `gather`'s own `display-message` format has: tmux prints every one for a
 /// pane that is there, so a row with fewer is no row of it (#1396). The format's parts are
 /// an array of this length, so a part added or dropped does not compile until this changes.
-pub const FORMAT_N: usize = 17;
+pub const FORMAT_N: usize = 16;
 
 /// Every fact for `pane`, in one tmux read. `Err` names a pane that is not
 /// there: display-message exits 0 and expands to nothing for a missing id, so
@@ -348,8 +348,6 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         format!("#{{s/\n/ /:{}}}", q("#{@cockpit_job_name}")),
         // #1267: 15, the bound job's session: the session of a pane that has none
         q("#{@cockpit_job_session}"),
-        // #1355: 16, for a pane the board does not count: its folder's candidate
-        q("#{@cockpit_cwd}"),
     ];
     let fmt = parts.join(&SEP.to_string());
     let out = super::tmux(&["display-message", "-p", "-t", pane, &fmt]).unwrap_or_default();
@@ -357,7 +355,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     if f.len() < FORMAT_N || f[0].is_empty() {
         return Err(format!("no such pane {pane}"));
     }
-    // #519: the board's agent test, off the board's own row, which #1355 reads for the dir
+    // #519: the board's agent test, off the board's own row
     let row = super::one_row(f[0]);
     let mut x = Facts {
         id: f[0].into(),
@@ -390,20 +388,10 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     }
     // `file` can ask `claude agents`: only an agent pane has a transcript to find
     let tr = if x.agent { super::transcript::file(&x.id, f[3]) } else { None };
-    // #1355: an agent's dir comes off the board's candidates and rule, so the screen,
-    // `info --json` and `workdir --source` name one folder and one source. A pane the
-    // board does not count has no transcript to read: its options and its cwd, as goto.
-    let w = match row {
-        Some((mut p, b)) => {
-            let b: Vec<&str> = b.iter().map(String::as_str).collect();
-            let roots = super::transcript::roots(&super::accounts::listed());
-            choose(&super::work_candidates(&mut p, &b, &roots))
-        }
-        None => choose(&Candidates {
-            pane_cwd: f[3].to_string(),
-            ..Candidates::from_options(f[4], f[16])
-        }),
-    };
+    // #1355: the folder by the one rule (#2467), so the screen, `info --json` and `workdir
+    // --source` name one folder and one source: an agent's off the board's candidates, any other
+    // pane's its @cockpit_dir, else its cwd.
+    let w = super::pane_work(f[0], f[3], f[4]).0;
     (x.work, x.source) = (w.dir, w.source);
     let (doing, ask) = tr.as_deref().map(doing_rows).unwrap_or_default();
     x.doing = doing;

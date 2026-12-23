@@ -12,7 +12,7 @@ cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
-as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the board's dir for one
+as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the folder of any
 pane, and `label %N` how a message names it. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
 `--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).

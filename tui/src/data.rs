@@ -2660,15 +2660,6 @@ fn role_of(f: &[&str]) -> String {
     crate::pick::clean(f[Field::Role.i()]).trim().to_string()
 }
 
-/// #500: the board's `Pane.dir` for one pane and its source (#1343), off one
-/// `display-message` of the board's own FIELDS and the same per-row code as the fetch.
-/// `None` for a pane that is not there, is not an agent's, or whose dir is not on disk
-/// (#507). Unlike the fetch it never runs `claude agents` (hundreds of ms): a pane with
-/// no @cockpit_session has no transcript to read.
-pub fn workdir(pane: &str) -> Option<workdir::WorkDir> {
-    workdir_agent(pane).map(|(w, _)| w)
-}
-
 /// The board's facts on one pane's agent, for the panel's Explain (#1353). Agent text,
 /// so it stays in memory: never written to a tmux option.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -2680,13 +2671,18 @@ pub struct AgentFacts {
     pub model: String,
 }
 
-/// The folder a pane works in: [`workdir_agent`]'s for an agent's pane, else `cwd`, the pane's
-/// `pane_current_path`, through the same rule. The panel's capture, the window `accounts start`
-/// opens (#1724) and the pane `accounts switch` restarts (#1725) take it so.
-pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
+/// The folder a pane works in, the one rule (#2467): [`workdir_agent`]'s for an agent's pane whose
+/// folder is on disk (#507), else `dir`, the pane's `@cockpit_dir`, when it is an absolute path to
+/// a folder (`workdir::holds`), else `cwd`, the pane's `pane_current_path`, unchecked, as tmux
+/// gives a dead pane none. `@cockpit_cwd` is a claude's hook cwd, stale once that claude is gone,
+/// so a pane that is no agent's never reads it. `cockpit-tui workdir` (#500), the info screen, the panel's capture, the window `accounts
+/// start` opens (#1724) and the pane `accounts switch` restarts (#1725) take it so, and
+/// lib/workdir.sh's pane_workdir asks `workdir` for every shell reader.
+pub fn pane_work(pane: &str, cwd: &str, dir: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
     let (work, agent) = workdir_agent(pane).unzip();
     let work = work.unwrap_or_else(|| {
         workdir::choose(&Candidates {
+            declared: dir.to_string(),
             pane_cwd: cwd.to_string(),
             ..Default::default()
         })
@@ -2694,7 +2690,11 @@ pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>
     (work, agent)
 }
 
-/// [`workdir()`], and the facts the same read gave on the pane's agent (#1353).
+/// An agent's pane's folder off one `display-message` of the board's own FIELDS and the same
+/// per-row code as the fetch, and the facts the same read gave on its agent (#1353). `None` for a
+/// pane that is not there, is not an agent's, or whose folder is not on disk (#507). Unlike the
+/// fetch it never runs `claude agents` (hundreds of ms): a pane with no @cockpit_session has no
+/// transcript to read.
 pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
@@ -3161,7 +3161,7 @@ pub struct PaneDir {
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
 /// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Only an agent
-/// with no declared @cockpit_dir has its transcript read (#462), as [`workdir()`] reads it.
+/// with no declared @cockpit_dir has its transcript read (#462), as [`workdir_agent`] reads it.
 /// Cockpit's own popups are no panes (#1248). Each carries the session its pane publishes (#1575).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
