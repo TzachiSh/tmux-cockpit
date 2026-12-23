@@ -667,11 +667,7 @@ srv_pid() {
     printf '%s' "$p"
     return 2
 }
-# END_WAIT: the seconds end_block and cleanup wait for what holds a folder. 20, above the 15 s of
-# the longest holder a block makes on purpose: the #2152 block's board that never answers
-# (exec sleep 15), which the load's sweep runs with no bound (scripts/agent-state, its state
-# call) and which ends by itself and writes nothing.
-END_WAIT=20
+END_WAIT=10                   # seconds end_block and cleanup wait for what holds a folder
 # end_block <folder> [-L|-S <socket>]...: a folder tmps_has refuses is a bad row, and nothing
 # is ended, waited on or removed. Else the snapshot of each server, each server ended, then
 # END_WAIT for what holds the folder to leave, and only then the folder removed, once. One still
@@ -11445,7 +11441,8 @@ is "a cockpit-tui that will not run: the load hint says none runs at its path (#
    "tmux-cockpit: no cockpit-tui runs at $LHD/norun: in $(cd -P "$DIR" && pwd), $lh_fix" \
    "$(lh_hint)"
 # #2152: one that does not answer --version within TUI_BOUND: the hint says so.
-printf '#!/bin/sh\nexec sleep 15\n' > "$LHD/hang"; chmod +x "$LHD/hang"
+# 6 s, past the 2 s the row tests: the load's sweep also runs it, and end_block waits it out.
+printf '#!/bin/sh\nexec sleep 6\n' > "$LHD/hang"; chmod +x "$LHD/hang"
 lh_load "$LHD/empty" "$LHD/hang"
 is "a cockpit-tui silent on --version for 2 s: the load hint says so (#2152)" \
    "tmux-cockpit: cockpit-tui at $LHD/hang did not answer --version within 2 s: in $(
@@ -31164,7 +31161,7 @@ zebq='"'
     printf 'sleep 1; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-f"%s _ "$ZEB_OUT" & )\n' "'"
     printf '( sh -c %s' "'"
     printf 'sleep 3; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-s"%s _ "$ZEB_OUT" & )\n' "'"
-    printf 'sleep 25 >/dev/null 2>&1 & printf %%s "$!" > "$ZEB_OUT/sleep"\n'
+    printf 'sleep 12 >/dev/null 2>&1 & printf %%s "$!" > "$ZEB_OUT/sleep"\n'
     printf 'pid_start "$!" > "$ZEB_OUT/sleep-start"\n'
     printf 'is "fake" 1 1\n'
 } >> "$ZEBR/tests/run.sh"
