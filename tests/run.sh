@@ -4490,10 +4490,12 @@ until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
 # said, as the #1322 block's stub keeps it. While an every file names a J, each check read
 # (tmux -u list-buffers) is cut at that J, and lbcl gets that read's clock calls. An ldonce file
 # names a J for the next staging load (load-buffer) alone, and ldcl gets that load's clock calls.
+# While an ldfail file is there, each staging load fails, as one tmux refuses.
 cat > "$DQD/bin/tmux" <<DQSHIM
 #!/bin/sh
 [ "\$1" = display-message ] && case " \$* " in *" -l "*)
     for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
+if [ "\$1" = load-buffer ] && [ -e "$DQD/ldfail" ]; then cat > /dev/null; exit 1; fi
 if [ "\$1" = load-buffer ] && [ -e "$DQD/ldonce" ]; then
     : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/ldonce")"; rm -f "$DQD/ldonce"
     "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
@@ -4702,6 +4704,13 @@ done
 grep -qF "$dqtell" "$DQD/said" || DQV="${DQV:-said [$(cat "$DQD/said")]}"
 is "#2774: a paste that lands with both unsets of the queued mark cut says it cannot tell, with one paste, the mark gone and nothing handed over" \
     "cannot|1|" "$DQK|$dqn|$DQV"
+# A staging load tmux fails each of its three times: the delivery refuses in a message that names
+# the store, as every refusal after the store check does, and pastes nothing.
+: > "$DQD/ldfail"; dqreset done f; dqgo 0 f; rm -f "$DQD/ldfail"; dqjudge f
+dqn=$(grep -cF "cockpit: could not stage the review, refusing to deliver; comments kept at $DQD/store" \
+    "$DQD/said")
+is "#2774: a staging load tmux fails each time refuses in a message that names the store" \
+    "refused|1|" "$DQK|$dqn|$DQV"
 fi
 dqt kill-server
 fi
@@ -20372,7 +20381,8 @@ echo "== review-store and --deliver write, move or remove no file mktemp did not
 # mktemp and says why, and the canary and the store stay as they were. The store rows load the
 # lib in a bash of their own, so own_tmpfile is there only if the lib loads tmpdir.sh. --deliver
 # reaches no server: TMUX is unset, and a stub tmux first on PATH says the pane is an agent's,
-# takes the paste, and keeps each message it is asked to show.
+# takes the paste, answers the check after it whole with no buffer and no queue mark, and keeps
+# each message it is asked to show.
 RW=$(mktmpd); mkdir -p "$RW/mb" "$RW/tb" "$RW/real"
 rw_mk=$(PATH=/usr/bin:/bin command -v mktemp)
 printf '#!/bin/sh\ncase $1 in -d) exec %s "$@" ;; esac\nprintf "%%s\\n" %s\n' \
@@ -20384,6 +20394,7 @@ cat > "$RW/tb/tmux" <<'RWTMUX'
     for a; do l=$a; done; printf '%s\n' "$l" >> "$RW_SAID" ;; esac
 case "$*" in
     load-buffer*) cat > /dev/null ;;
+    *list-buffers*) printf 'o:n\0371\n' ;;
     *@cockpit_agents_glob*) echo 1 ;;
 esac
 exit 0

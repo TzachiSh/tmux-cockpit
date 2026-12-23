@@ -175,18 +175,16 @@ deliver() {
     local bufname qbuf='' queued="cockpit-review-${pane#%}"
     bufname="$queued-$$"
     if ! deliver_stage "$bufname" "$payload"; then
-        tmux display-message \
-            "cockpit: could not stage the review, refusing to deliver" \
-            2>/dev/null
+        dmsg "cockpit: could not stage the review, refusing to deliver$(
+            keep_hint "$pane" "$store")" 2>/dev/null
         return 1
     fi
     if [ "$bytes" -gt 2048 ]; then
         qbuf="$bufname-q"
         if ! deliver_stage "$qbuf" "$whole"; then
             tmux delete-buffer -b "$bufname" 2>/dev/null
-            tmux display-message \
-                "cockpit: could not stage the review, refusing to deliver" \
-                2>/dev/null
+            dmsg "cockpit: could not stage the review, refusing to deliver$(
+                keep_hint "$pane" "$store")" 2>/dev/null
             return 1
         fi
     fi
