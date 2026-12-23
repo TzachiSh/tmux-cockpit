@@ -25,11 +25,14 @@ tui_state || true
 WORKDIR_BOUND=3
 
 # The binary's answer, the pane's folder, or why it has none, as pane_workdir's status: 1 for a
-# pane that is gone (its exit 1), 2 when tmux failed its read (its exit 3), 3 for a board tui_state
-# refuses, which is not asked (#2146), 4 when it runs past WORKDIR_BOUND (bound's 124), and 5 for
-# any other exit, a crash or a usage error (2) the plugin never asks for (#2640), and for an
-# answer that is neither one absolute path nor empty: a relative one is read against the caller's
-# cwd, and a walk up from it never ends (#474).
+# pane that is gone (its exit 4), 2 when tmux failed its read (its exit 3), 3 for a board tui_state
+# refuses, which is not asked (#2146), and 4 when it runs past WORKDIR_BOUND (bound's 124). Any
+# other exit is 5, a board that does not answer workdir as the plugin needs (#2467): exit 1 is an
+# older board's answer for a pane it does not count, never a gone pane, and a crash or a usage
+# error (2) is no answer either (#2640). So is an answer that is neither one absolute path nor
+# empty: a relative one is read against the caller's cwd, and a walk up from it never ends (#474).
+# 5, not 3: callers read 3 as a board tui_state refused, whose words pane_no_dir takes from
+# tui_refusal, and every caller already says 5 and opens no folder.
 workdir_ask() {               # <pane> -> its dir
     local out rc
     tui_state || return 3
@@ -39,8 +42,8 @@ workdir_ask() {               # <pane> -> its dir
         </dev/null 2>/dev/null); rc=$?
     case $rc in
         0) ;;
-        1) return 1 ;;
         3) return 2 ;;
+        4) return 1 ;;
         124) return 4 ;;
         *) return 5 ;;
     esac
@@ -55,7 +58,7 @@ workdir_ask() {               # <pane> -> its dir
 # no cwd, so one with no @cockpit_dir has none. 1 and nothing for a pane that is gone or an id
 # that is no pane, 2 and nothing when tmux fails the read (#1810), 3 and nothing for any
 # pane when tui_state refuses the board (#2146, #2168), and workdir_ask's 4 or 5 and nothing when
-# cockpit-tui workdir ran past its bound or failed (#2640). tmux's own words stay out: callers
+# cockpit-tui workdir ran past its bound (#2640) or did not answer as the plugin needs (#2467). tmux's own words stay out: callers
 # run under run-shell, where any output shows.
 pane_workdir() {              # <pane>
     local dir rc
@@ -66,14 +69,16 @@ pane_workdir() {              # <pane>
 }
 
 # Why pane_workdir gave no folder, from its status: the reason tm and tmux-branch stop with
-# (#1810). For status 3 it is tui_refusal's line, for 4 and 5 cockpit-tui workdir's (#2640).
+# (#1810). For status 3 it is tui_refusal's line, for 4 cockpit-tui workdir's bound (#2640), and for
+# 5 stale_fix's fix for a board that meets TUI_MIN but answers as an older one (#1987, #2467).
 pane_no_dir() {               # <status> <pane>
     case $1 in
         1) printf 'the pane %s is gone' "$2" ;;
         2) printf 'tmux could not read the pane %s' "$2" ;;
         3) tui_state; tui_refusal "$TUI_RC" "$TUI_VER"; printf '%s' "$REPLY" ;;
         4) printf 'cockpit-tui workdir took over %s s for the pane %s' "$WORKDIR_BOUND" "$2" ;;
-        5) printf 'cockpit-tui workdir failed for the pane %s' "$2" ;;
+        5) stale_fix; printf 'cockpit-tui workdir did not answer as the plugin needs for the pane %s: %s' \
+               "$2" "$REPLY" ;;
         *) printf 'tmux gives no folder for the pane %s' "$2" ;;
     esac
 }

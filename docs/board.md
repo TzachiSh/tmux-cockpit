@@ -833,13 +833,12 @@ keys.
 `{"dir":"<path>","source":"<source>"}`: the work dir by the board's rule (`dir` in
 [data::Pane](contributing/tui-code.md#datapane)) and its source as `workdir --source` prints
 it (#1355), for scripts. The screen's root, base and review dir follow that work dir (#500),
-as `prefix r` does since it asks `workdir` for its tree (#470). For an agent's pane, the screen and
-`info --json` name the folder and source `workdir --source` prints, off the board's own
-row and candidates, never a `claude agents` lookup (#1355). `workdir` exits 1 where
-that folder is not on disk, and the screen still shows it. For a pane the board does
-not count, `workdir` exits 1 and the screen reads the folder as goto does:
-`@cockpit_dir`, else `@cockpit_cwd`, else its cwd. The `doing`, `said` and `asked`
-rows may still ask `claude agents` for the transcript.
+as `prefix r` does since it asks `workdir` for its tree (#470). For every pane, the screen and
+`info --json` name the folder and source `workdir --source` prints, by the one rule
+(`pane_work`, #2467): an agent's off the board's own row and candidates, never a
+`claude agents` lookup (#1355), and a pane the board does not count, or an agent's
+whose folder is not on disk, its `@cockpit_dir` when that is a folder, else its cwd.
+The `doing`, `said` and `asked` rows may still ask `claude agents` for the transcript.
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
 line, exit 1 and nothing on stdout when the pane is not there, and exit 2 for a
@@ -865,16 +864,20 @@ shell reader names. That rule never reads `@cockpit_cwd`, a claude's hook cwd th
 is stale once that claude is gone. Its last answer, the cwd, is not checked, as
 tmux may give a pane a folder since removed. The panel's capture, the info screen
 and the window `accounts start` opens take the same rule (`pane_work`). Lossy
-UTF-8, as above. Exit 0 with the line. Exit 1 and nothing on stdout when the pane
-is not there, and exit 3, a line on stderr and nothing on stdout when tmux does
-not answer the read. Exit 2 for a missing or malformed pane id, with the usage on
+UTF-8, as above. Exit 0 with the line. Exit 4 and nothing on stdout when the pane
+is not there, an exit no board before #2467 gives, and exit 3, a line on stderr and
+nothing on stdout when tmux does not answer the read. Exit 2 for a missing or malformed pane id, with the usage on
 stderr only. Every shell reader of a pane's folder (`pane_workdir`,
 `scripts/lib/workdir.sh`) asks it for every pane and takes its answer, with no rule
-of its own (#2168, #2467): exit 1 is status 1, a gone pane, exit 3 status 2, and
-an answer that is neither one absolute path nor empty status 5. A call past its
-3 s bound gives status 4 and no folder, and any other non-zero exit status 5 and
-no folder, and `pane_no_dir` says `cockpit-tui workdir took over 3 s for the pane
-%N` or `cockpit-tui workdir failed for the pane %N` (#2640). A board
+of its own (#2168, #2467): exit 4 is status 1, a gone pane, and exit 3 status 2.
+A call past its 3 s bound gives status 4 and no folder, and `pane_no_dir` says
+`cockpit-tui workdir took over 3 s for the pane %N` (#2640). Any other exit, exit 1
+included, and an answer that is neither one absolute path nor empty, give status 5
+and no folder: a board that does not answer as the plugin needs, as an older one
+answers exit 1 for a pane it does not count. `pane_no_dir` says `cockpit-tui
+workdir did not answer as the plugin needs for the pane %N: cockpit-tui is older
+than the plugin: run make tui`, stale_fix's fix (#1987), never that the pane is
+gone. A board
 `tui_state` refuses is not asked: for every pane `pane_workdir` then gives
 status 3 and no folder (#2146).
 

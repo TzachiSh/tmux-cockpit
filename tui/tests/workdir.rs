@@ -180,10 +180,10 @@ fn workdir_never_asks_claude_agents() {
 
 /// #2467: every pane gets its folder by the one rule: a shell, which the board does not count
 /// (no @panestate), gets its @cockpit_dir when that is a folder, else its cwd, and `--source`
-/// names which. Exit 1 and nothing on stdout only for a pane that is not there; exit 2 for a
-/// bad id.
+/// names which. Exit 4 and nothing on stdout only for a pane that is not there, an exit no older
+/// board gives; exit 2 for a bad id.
 #[test]
-fn workdir_answers_every_pane_and_exits_1_only_for_no_pane() {
+fn workdir_answers_every_pane_and_exits_4_only_for_no_pane() {
     let r = Rig::new("exits");
     let (launch, hand) = (r.dir("main"), r.dir("hand"));
     let shell = row("%6", "bash", "-", "-", &launch, "106", "");
@@ -198,7 +198,7 @@ fn workdir_answers_every_pane_and_exits_1_only_for_no_pane() {
     assert_eq!(r.run(&["workdir", "--source", "%6"]), (Some(0), format!("{launch}\tpane-cwd\n")));
     assert_eq!(r.run(&["workdir", "--source", "%8"]), (Some(0), format!("{hand}\tdeclared\n")));
     let _ = std::fs::remove_file(r.t.0.join("ps-calls"));
-    assert_eq!(r.run(&["workdir", "%9"]), (Some(1), String::new()), "no such pane");
+    assert_eq!(r.run(&["workdir", "%9"]), (Some(4), String::new()), "no such pane");
     assert!(!r.t.0.join("ps-calls").exists(), "a missing pane forks no ps");
     for bad in [&["workdir"][..], &["workdir", "6"], &["workdir", "%"], &["workdir", "%6", "%7"]] {
         assert_eq!(r.run(bad), (Some(2), String::new()), "{bad:?}: the usage goes to stderr");

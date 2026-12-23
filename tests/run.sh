@@ -6548,6 +6548,8 @@ is "a tmux that fails to read TM_PANE: tm makes no session and says so (#1810)" 
 # #2146: lib/workdir.sh asks the board's version as it loads, once for the run.
 printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo "cockpit-tui 9.9.9"\n' \
     "$(tq "$TCD/vc.log")" > "$TCD/vc"
+# its workdir is the board's own, which says a gone pane with exit 4 (#2467)
+printf '[ "$1" != workdir ] || exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")" >> "$TCD/vc"
 chmod +x "$TCD/vc"; : > "$TCD/vc.log"
 tc_o=$(COCKPIT_TUI_BIN="$TCD/vc" tc_no nocnt %99999)
 is "tm's new-session path asks the board's version once, as lib/workdir.sh loads" \
@@ -7188,8 +7190,10 @@ NOCOLD=$(mktmpd)
 for c in git bash tmux timeout; do ln -s "$(command -v $c)" "$NOCOLD/$c"; done
 # The picker is cockpit-tui's now (#246); this block is about which directory the
 # script hands it, so a stub that names its -C and leaves like esc stands in.
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'echo "picker for $*" >&2\nexit 1\n' > "$NOCOLD/cockpit-tui"
+# its workdir is the board's own, which says a gone pane with exit 4 and a failed read with 3 (#2467)
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n%s\n'\
+'echo "picker for $*" >&2\nexit 1\n' "[ \"\$1\" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir \"\$2\"" \
+    > "$NOCOLD/cockpit-tui"
 chmod +x "$NOCOLD/cockpit-tui"
 # Without -p: the hazard is real -- it resolves into cliB, not the popup's
 # actual origin (cliA), because cliB is the busier client.
@@ -18324,6 +18328,7 @@ case \$WD_CT in
     hang)    exec sleep 30 ;;
     x124)    exit 124 ;;
     x3)      exit 3 ;;
+    x4)      exit 4 ;;
     crash)   exit 139 ;;
 esac
 EOF
@@ -18343,21 +18348,23 @@ is "a stub's absolute directory is taken" "1 $WD/other" "$(wd_ct ok "$WDP")"
 is "and it was asked as workdir <pane>" "workdir $WDP" "$(cat "$WD/ct.log")"
 # #2467: the binary's answer is the folder, its rule the one rule: no second pick here. An answer
 # that is no absolute path (a relative one, or two lines) is no answer, status 5; an empty one is
-# a pane with no folder; exit 1 is a gone pane.
+# a pane with no folder; exit 4 is a gone pane, and exit 1, an older board's answer, is status 5.
+WDOLD="cockpit-tui workdir did not answer as the plugin needs for the pane $WDP:"
+WDOLD="$WDOLD cockpit-tui is older than the plugin: run make tui"
 is "a binary answering a path not on disk is asked once, and its answer stands" "1 $WD/no-such" \
    "$(wd_ct gone "$WDP")"
 is "a binary answering nothing is asked once: the pane has no folder" "1 " "$(wd_ct empty "$WDP")"
 for row in fail noagent; do
-    is "a binary exiting 1 ($row) is asked once and gives no folder: the pane is gone" "1 " \
+    is "a binary exiting 1 ($row), as an older board does, is asked once and gives no folder" "1 " \
        "$(wd_ct "$row" "$WDP")"
 done
 for row in rel two; do
     is "a binary answering $row is asked once and gives no folder, status 5" "1 |5" \
        "$(wd_ct "$row" "$WDP")|$(WD_CT=$row wd_lib "$WD/ct" 'pane_workdir "$1" >/dev/null; echo $?' "$WDP")"
 done
-# #2640: only exit 1 is no answer. Any other exit gives no folder, and --dir says why and exits 4.
+# #2640: an exit other than 0, 3 and 4 gives no folder, and --dir says why and exits 4.
 is "#2640: a binary that exits 2 is asked once, gives no folder, and --dir exits 4 saying so" \
-   "1 |4|cockpit: cockpit-tui workdir failed for the pane $WDP" \
+   "1 |4|cockpit: $WDOLD" \
    "$(wd_ct stale "$WDP")|$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=stale wd5 --dir "$WDP")"
 if command -v timeout >/dev/null 2>&1; then
     is "#2640: a binary that hangs is cut off: no folder, and --dir exits 4 saying it took over 3 s" \
@@ -18380,8 +18387,8 @@ printf '#!/bin/sh\nexec sleep 15\n' > "$WD/hang"; chmod +x "$WD/hang"
 is "a board silent on --version for 2 s: no dir, exit 5 and the line that says so (#2152)" \
    "5|cockpit: cockpit-tui at $WD/hang did not answer --version within 2 s: $wd_fix" \
    "$(COCKPIT_TUI_BIN="$WD/hang" wd5 --dir "$WDP")"
-is "a pane that is gone is asked once, and the binary's exit 1 gives no folder" "1 " \
-   "$(wd_ct noagent %99999)"
+is "a pane that is gone is asked once, and the binary's exit 4 gives no folder" "1 " \
+   "$(wd_ct x4 %99999)"
 # pane_workdir answers 1 for a pane that is gone and for an id that is no pane (#1810), and
 # tmux-review --dir exits with it.
 is "tmux-review --dir exits 1, printing nothing, for a pane that is gone and an id that is none" \
@@ -18450,9 +18457,13 @@ wd_st() {                     # <row>: pane_workdir's status|folder|pane_no_dir 
 is "#2640: pane_workdir with a board past its bound: status 4, no folder, the line that says so" \
    "4||cockpit-tui workdir took over 3 s for the pane $WDP" "$(wd_st x124)"
 is "#2640: pane_workdir with a board that crashes: status 5, no folder, the line that says so" \
-   "5||cockpit-tui workdir failed for the pane $WDP" "$(wd_st crash)"
+   "5||$WDOLD" "$(wd_st crash)"
 is "#2640: pane_workdir with a board that exits 2: status 5, no folder, the line that says so" \
-   "5||cockpit-tui workdir failed for the pane $WDP" "$(wd_st stale)"
+   "5||$WDOLD" "$(wd_st stale)"
+is "#2467: pane_workdir with a board that exits 1, as an older one does: status 5, the make tui line, never gone" \
+   "5||$WDOLD" "$(wd_st noagent)"
+is "#2467: pane_workdir with a board that exits 4: status 1, no folder, the pane is gone" \
+   "1||the pane $WDP is gone" "$(wd_st x4)"
 is "#2467: pane_workdir with a board whose tmux read failed (exit 3): status 2, no folder" \
    "2||tmux could not read the pane $WDP" "$(wd_st x3)"
 is "#2640: tmux-review --dir with a board past its bound prints nothing and exits 4 saying so" \
@@ -18481,7 +18492,7 @@ is "three agent panes asked in one shell: the board's version is asked once" \
    "$(wd_lib "$WD/vc" 'for p; do printf "%s " "$(pane_workdir "$p")"; done' "$WDP" "$WDV" \
        "$WDST")|$(tr '\n' ';' < "$WD/vc.log")"
 "$TMUX_REAL" -L "$WDS" kill-server >/dev/null 2>&1
-unset -f wd wd_ct wd_pane wd5 wd_lib wd_st; unset wd_fix wd_min wd_v wd_w wd_m wd_o wd_e
+unset -f wd wd_ct wd_pane wd5 wd_lib wd_st; unset wd_fix wd_min wd_v wd_w wd_m wd_o wd_e WDOLD
 fi
 
 echo "== tmux-review: a temp git index is removed when the run is killed =="
@@ -40988,8 +40999,8 @@ STUB
 cat > "$MV/bin/cockpit-tui" <<'STUB'
 #!/bin/sh
 [ "$1" != --version ] || { echo "cockpit-tui ${MV_VER:-9.9.9}"; exit 0; }   # #1987
-# workdir (#2467): the folder the stub tmux names, CLICK_DIR, and none for a pane it names none
-if [ "$1" = workdir ]; then [ -n "${CLICK_DIR:-}" ] || exit 1; printf '%s\n' "$CLICK_DIR"; exit 0; fi
+# workdir (#2467): the folder the stub tmux names, CLICK_DIR, and exit 4, gone, when it names none
+if [ "$1" = workdir ]; then [ -n "${CLICK_DIR:-}" ] || exit 4; printf '%s\n' "$CLICK_DIR"; exit 0; fi
 if [ "$1" = view ]; then
     { printf 'VIEW'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> "$TMUX_LOG"
     [ -z "${VIEW_ERR:-}" ] || { printf '%s\n' "$VIEW_ERR" >&2; exit "${VIEW_RC:-2}"; }
@@ -42317,7 +42328,7 @@ printf '#!/bin/sh\necho "OPEN $*" >> %s\nexec sleep 300\n' "$(tq "$OWD/ed.log")"
 # workdir: marks that the popup's run reached it, then waits for the go. view: e is the editor,
 # answered once the row says go2
 { printf '#!/bin/sh\ncase $1 in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
-  printf '  workdir) echo held > %s; while [ ! -e %s ]; do sleep 0.05; done; exit 1 ;;\n' \
+  printf '  workdir) echo held > %s; while [ ! -e %s ]; do sleep 0.05; done; exit 4 ;;\n' \
       "$(tq "$OWD/held")" "$(tq "$OWD/go")"
   printf '  view) echo VIEWER > /dev/tty; read -r k < /dev/tty; [ "$k" = e ] || exit 0\n'
   printf '    echo held2 > %s; while [ ! -e %s ]; do sleep 0.05; done; echo "edit 1" ;;\n' \
@@ -42391,7 +42402,7 @@ echo "== tmux-open-path: a key's and a click's popups open on the client that pr
 # recently active one, so another device's input in the meantime takes the popup there. A shim
 # first on the server's PATH logs every tmux call, an argument per bracket, and runs the real one,
 # except display-popup, which it only logs: the rows read the argv it logged. The stand-in board
-# answers --version, and nothing for workdir, so the pane's own folder stands.
+# answers --version, and hands workdir to the built board, so the pane's own folder stands (#2467).
 if need_tmux "open-path popups on the pressing client"; then :; else
 OCS="cockpit-oc2630-$$"; OCO="cockpit-oc2630o-$$"; SOCKS="$SOCKS $OCS"; OCD=$(mktmpd)
 mkdir "$OCD/bin" "$OCD/w"; : > "$OCD/w/a.txt"; : > "$OCD/w/b.txt"; : > "$OCD/calls"
@@ -42406,7 +42417,8 @@ mkdir "$OCD/bin" "$OCD/w"; : > "$OCD/w/a.txt"; : > "$OCD/w/b.txt"; : > "$OCD/cal
   printf '[ "$1" != display-popup ] || exit 0\n'
   printf 'exec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$OCS")"
 } > "$OCD/bin/tmux"
-printf '#!/bin/sh\ncase $1 in --version) echo "cockpit-tui 9.9.9" ;; *) exit 1 ;; esac\n' > "$OCD/tui"
+printf '#!/bin/sh\ncase $1 in --version) echo "cockpit-tui 9.9.9" ;; workdir) exec %s "$@" ;; *) exit 1 ;; esac\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$OCD/tui"
 chmod +x "$OCD/bin/tmux" "$OCD/tui"
 PATH="$OCD/bin:$PATH" "$TMUX_REAL" -L "$OCS" -f /dev/null new-session -d -s s -x 80 -y 24 \
     -c "$OCD/w" 'printf "a.txt b.txt\n"; exec sleep 300' >/dev/null 2>&1
@@ -42497,7 +42509,7 @@ fi
 echo "== the board's and the panel's outcome line goes to the client that pressed (#2619, #2667) =="
 # Two real clients from rc_host on one session, C0 and C1. C0 presses the board key, then the
 # panel key, and key-popup opens each popup on C0 with C0's name. The stand-in board answers
-# --version, nothing for workdir, and waits on a file in board and panel. Meanwhile C1 takes a
+# --version, hands workdir to the built board (#2467), and waits on a file in board and panel. Meanwhile C1 takes a
 # key, which makes it the most recently active client, where a display-message with no -c posts.
 # Then the stand-in exits 3, and the script's line must reach C0's status line and not C1's.
 # display-time 0 keeps a line until a key.
@@ -42507,6 +42519,7 @@ mkdir "$OLD/state"
 { printf '#!/bin/sh\ncase $1 in\n    --version) echo "cockpit-tui 9.9.9" ;;\n'
   printf '    board|panel) echo x > %s\n' "$(tq "$OLD/ran")"
   printf '        while [ ! -e %s ]; do sleep 0.1; done; exit 3 ;;\n' "$(tq "$OLD/go")"
+  printf '    workdir) exec %s "$@" ;;\n' "$(tq "$COCKPIT_TUI_BIN")"
   printf '    *) exit 1 ;;\nesac\n'; } > "$OLD/tui"
 chmod +x "$OLD/tui"
 "$TMUX_REAL" -L "$OLS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$OLD" 'exec sleep 300' \
