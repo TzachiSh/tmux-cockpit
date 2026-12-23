@@ -263,9 +263,10 @@ stale_fix() {
 # reads otherwise. So does layout's: its caller, install.sh's layout-save row, gives layout every
 # one value, which a current board never answers with usage. So does state's: its caller,
 # agent-state's request, gives state <verb> %N for a verb a current board takes, which it never
-# answers with usage, and the current board's usage line names each verb, so the three lines
-# match only an older board: one with recount and sweep alone, one with running alone, and one
-# from before turn-start, whose last verb is wake (#2799). No release prints any: up to
+# answers with usage, and the current board's usage line names each verb, so the four lines
+# match only an older board: one with recount and sweep alone, one with running alone, one from
+# before turn-start, whose last verb is wake (#2799), and one from before auto, whose last verb is
+# turn-start (#2806). No release prints any: up to
 # 0.8.5-rc.4 a board has no state verb and says unknown screen. A board below
 # TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
@@ -280,6 +281,7 @@ tui_stale() {
             "usage: cockpit-tui state recount %N | state sweep [SEQ]") return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running %N") return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|wake %N") return 0 ;;
+            "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start %N") return 0 ;;
         esac
     done < "$2"
     return 1
