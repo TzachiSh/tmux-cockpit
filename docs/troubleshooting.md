@@ -83,9 +83,10 @@ in cockpit-tui's log: `tui.log` in the state folder's `tmux-cockpit/`
 (`$XDG_STATE_HOME`, else `~/.local/state`), or `COCKPIT_LOG` when it is set,
 by `tui_log` in `scripts/lib/xdg.sh` (#2699). Under Claude Code's env scrub a
 hook names it only once `scrub_state` took the tmux server's folder
-(`hook_log` in `scripts/lib/hook.sh`): agent-context's hooks take none and log
-nothing. Each line starts with the time in microseconds since 1970, which
-`date -d @$((<stamp> / 1000000))` reads. The lines:
+(`hook_log` in `scripts/lib/hook.sh`): agent-context's hooks take none, so they
+log only to a `COCKPIT_LOG` already in their environment. Each line starts with
+the time in microseconds since 1970, which `date -d @$((<stamp> / 1000000))`
+reads. The lines:
 - `tmux cut hook read %5, try 1 of 3`, and `try 2 of 3`: tmux's 100 ms format
   limit cut the hook's read, and the hook read it again
   ([A busy tmux server](#a-busy-tmux-server)).
@@ -101,18 +102,20 @@ nothing. Each line starts with the time in microseconds since 1970, which
   last`'s read of the last save's record). Other reads leave no line when cut:
   the heal's list of gone panes and the folder read at a session's end among
   them.
-- `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`, then `tmux cut the
-  state write %5 three times`: the state write's mark came back cut, and the
-  hook sent the write again (#2719).
+- `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
+  mark came back cut, and the hook sent the write again (#2719). `tmux cut the
+  state write %5 three times`: the third call's was cut too, and the hook sends
+  it no more.
 - `tmux did not answer <command> in 2 s, killed`: a tmux call ran past its
   wait and was killed. Its command word and no more.
 - `hook session %5: failed, <kind>`: the verb failed. The kind is `cut` or
   `refused` (tmux's answer held a record no cut prints) for the hook's read,
   and `no answer` when that read got no answer within 2 s. Any other fault
-  gives `hook session %5: failed` alone, a state write that got no answer or
-  was cut on its last call among them. `-` stands for no pane. The reason
-  itself is shown on the tmux client and never written in the log, as it can
-  name a folder.
+  gives `hook session %5: failed` alone, a state write that got no answer, was
+  cut on its last call, or whose mark came back cut whole or with its set (`tmux
+  cut the state write of %5 and its report`, no cut line) among them. `-`
+  stands for no pane. The reason itself is shown on the tmux client and never
+  written in the log, as it can name a folder.
 
 Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is

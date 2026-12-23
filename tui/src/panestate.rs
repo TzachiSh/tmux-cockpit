@@ -1141,8 +1141,8 @@ fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
 /// writes one line in the log ([`crate::data::cut_line`], `state write`) and sends the guarded
 /// call alone again ([`resend`]), never the pane writes, the own part or the rest of the list,
 /// under a test that also needs `@panestate` to hold what the mark showed, so a newer hook's
-/// write of a different state stays ([`resend`]). A set that did land and only lost its mark is refused by its own guard, which never passes over the state
-/// it sets. A cut mark that shows no state cannot tell whether the set landed: two cuts in one
+/// write of a different state stays ([`resend`]). A set that did land and only lost its mark is
+/// refused by its own guard, which never passes over the state it sets. A cut mark that shows no state cannot tell whether the set landed: two cuts in one
 /// call, or a mark cut whole, which is the verb's error, a false alarm when only the mark was cut,
 /// and is not sent again. Up to
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose

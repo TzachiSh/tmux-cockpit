@@ -21,7 +21,7 @@ state_home() {                # -> REPLY
 # that appends to the log itself makes it first, with log_dir. With neither, 1 and REPLY empty:
 # each caller says NO_STATE_HOME. The one rule for cockpit-board, cockpit-panel, tm's accounts
 # picker (#2017), agent-state's account-auto (#1604), the poller's start, cockpit-tui's start_cmd
-# (#2544), and lib/tui.sh's hook_run (#2699).
+# (#2544), and lib/hook.sh's hook_log, which lib/tui.sh's hook_run calls (#2699).
 tui_log() {                   # -> REPLY
     if [ -n "${COCKPIT_LOG:-}" ]; then
         REPLY=$COCKPIT_LOG
