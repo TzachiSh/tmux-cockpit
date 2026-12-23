@@ -3292,19 +3292,22 @@ is "a TMUX_PANE holding a newline is said on the client in one whole line, the n
 # #2699: a verb that fails writes one line in cockpit-tui's log, the tui.log lib/xdg.sh's tui_log
 # names in the state folder, which hook_run hands the board: the verb, the pane and the kind, here
 # no answer, from a tmux that answers no read within the board's wait. No path, and none of the
-# error's words. The state folder has no tmux-cockpit/ before the call.
+# error's words. The state folder has no tmux-cockpit/ before the call. The killed call writes
+# its own line first, "tmux did not answer show-options in 2 s, killed" (tmux_said in
+# tui/src/data.rs, #2364), which any board call past its wait writes: the row reads the hook's.
 printf '#!/bin/sh\nexec sleep 5\n' > "$LQD/slow"; chmod +x "$LQD/slow"
-printf '%s\n' '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' |
+feed '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'$'\n' \
     env -u COCKPIT_LOG PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$LQP" \
     XDG_STATE_HOME="$LQD/fl" COCKPIT_TMUX="$LQD/slow" "$DIR/scripts/agent-state" sub-start \
     > /dev/null 2>&1
 is "#2699: a verb that fails writes its line in tui.log with its pane and its kind, and no path" \
-    "hook sub-start $LQP: failed, no answer" "$(sed 's/^[0-9]* //' "$LQD/fl/tmux-cockpit/tui.log" 2>&1)"
+    "hook sub-start $LQP: failed, no answer" \
+    "$(sed -n 's/^[0-9]* \(hook \)/\1/p' "$LQD/fl/tmux-cockpit/tui.log" 2>&1)"
 # #2699: a hook on a clean read writes no line and makes nothing under its state folder, which
 # is not there before or after: the log's path is spelt, never looked at, so a drive that does
 # not answer holds no hook that writes nothing there.
 : > "$LQLOG"
-printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}' |
+feed '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}'$'\n' \
     env -u COCKPIT_LOG PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$LQP" \
     XDG_STATE_HOME="$LQD/clean" "$DIR/scripts/agent-state" pre-tool > /dev/null 2>&1
 is "#2699: a hook on a clean read makes nothing under its state folder" "|absent" \
