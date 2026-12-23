@@ -545,6 +545,121 @@ PANE=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null | head -1)
 # the moment it returns, so the first version of this registered nothing at all.
 TMPS=$(mktemp)
 mktmpd() { local d; d=$(mktemp -d) || return 1; printf '%s\n' "$d" >> "$TMPS"; printf '%s' "$d"; }
+# A block that ran servers for a folder of its own ends them and removes the folder with
+# end_block, never with kill-server and rm -rf alone (#2443). A server's job can outlive the
+# server and write under HOME or the state folder once its tmux calls fail, and an rm -rf that
+# runs meanwhile says "Directory not empty", a stray line to par.sh. What holds the folder is
+# found three ways, each read from /proc for this user's processes only:
+# - a snapshot of the server's processes taken before kill-server, as each child left behind
+#   goes to init once its server dies, where no walk from the server finds it;
+# - after the kill, each process whose environment or command line names the folder: a job that
+#   left the server's tree before the snapshot (cockpit.tmux puts its load sweep in the
+#   background and its sh exits) or started after it still holds HOME or a state folder there;
+# - and each process whose working folder is in the folder.
+#
+# proc_start <pid>: the clock tick the process began at, field 22 of /proc/<pid>/stat, read
+# after the name's closing ")" since the name may hold blanks. A pid the kernel hands on to
+# another process does not keep it. It fails when no such process runs.
+proc_start() {
+    local st a
+    { read -r st < "/proc/$1/stat"; } 2>/dev/null || return 1
+    read -ra a <<< "${st##*) }"
+    printf '%s' "${a[19]-}"
+}
+# tree_of <pid>...: "<pid> <start>" for each of those processes and every one under them.
+tree_of() {
+    local f st a p q
+    local -A up=() at=()
+    for f in /proc/[0-9]*/stat; do
+        { read -r st < "$f"; } 2>/dev/null || continue
+        p=${f#/proc/}; p=${p%/stat}
+        read -ra a <<< "${st##*) }"
+        up[$p]=${a[1]-}; at[$p]=${a[19]-}
+    done
+    local -a todo=("$@")
+    local -A seen=()
+    while [ ${#todo[@]} -gt 0 ]; do
+        q=${todo[0]}; todo=("${todo[@]:1}")
+        [ -n "${at[$q]-}" ] && [ -z "${seen[$q]-}" ] || continue
+        seen[$q]=1
+        printf '%s %s\n' "$q" "${at[$q]}"
+        for p in "${!up[@]}"; do [ "${up[$p]}" != "$q" ] || todo+=("$p"); done
+    done
+}
+# held_by <folder>...: "<pid> <start>" for each process whose environment or command line names
+# one of the folders, or whose working folder is in one. grep runs under env -i, its patterns on
+# a pipe, so its own environment and command line name nothing. A zombie has neither, and no
+# working folder, so it holds nothing.
+held_by() {
+    local f p s
+    {
+        env -i grep -lzsF -f <(printf '%s\n' "$@") /proc/[0-9]*/environ /proc/[0-9]*/cmdline
+        find /proc -mindepth 2 -maxdepth 2 -ignore_readdir_race -path '/proc/[0-9]*/cwd' \
+            -user "$UID" -printf '%h\t%l\n' 2>/dev/null |
+            awk -F'\t' 'NR == FNR { d[$0]; next }
+                { for (k in d) if ($2 == k || index($2, k "/") == 1) { print $1 "/cwd"; next } }' \
+                <(printf '%s\n' "$@") -
+    } | while IFS= read -r f; do
+        p=${f#/proc/}; p=${p%%/*}
+        s=$(proc_start "$p") && printf '%s %s\n' "$p" "$s"
+    done | sort -u
+}
+# held_wait <tenths> <snapshot> <folder>...: waits up to that long until no process of the
+# snapshot's "<pid> <start>" lines still runs at its start tick and held_by finds nothing, and
+# prints what is left then, one "<pid> <start> <command line>" line each.
+held_wait() {
+    local n=$1 snap=$2 i left p s c
+    shift 2
+    for ((i = 0; i < n; i++)); do
+        left=$({
+            while read -r p s _; do
+                [ -n "$p" ] && [ "$(proc_start "$p")" = "$s" ] && printf '%s %s\n' "$p" "$s"
+            done <<< "$snap"
+            held_by "$@"
+        } | sort -u)
+        [ -n "$left" ] || return 0
+        sleep 0.1
+    done
+    while read -r p s; do
+        c=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+        printf '%s %s %s\n' "$p" "$s" "$c"
+    done <<< "$left"
+}
+# term_held: a TERM to each "<pid> <start> ..." line on stdin whose pid still began at that
+# tick, the check AGENTS.md asks before a signal: a pid whose process ended may be another's.
+term_held() {
+    local p s _
+    while read -r p s _; do
+        [ -n "$s" ] && [ "$(proc_start "$p")" = "$s" ] && kill -TERM "$p" 2>/dev/null
+    done
+    return 0
+}
+# end_block <folder> [-L|-S <socket>]...: the snapshot of each server, then each server ended,
+# then POLLS tenths for what holds the folder to leave, and only then the folder removed, once.
+# One still there is a bad row naming its command line, a writer the removal would race, and
+# only after that row it gets a TERM and 2 s more; one that outlives that is a second bad row.
+# A removal that fails is a bad row naming what is left.
+end_block() {
+    local d=$1 left snap='' roots=() a=() p
+    shift
+    a=("$@")
+    while [ $# -ge 2 ]; do
+        p=$("$TMUX_REAL" "$1" "$2" display -p '#{pid}' 2>/dev/null) && roots+=("$p")
+        shift 2
+    done
+    [ ${#roots[@]} -eq 0 ] || snap=$(tree_of "${roots[@]}")
+    set -- "${a[@]}"
+    while [ $# -ge 2 ]; do "$TMUX_REAL" "$1" "$2" kill-server >/dev/null 2>&1; shift 2; done
+    left=$(held_wait "$POLLS" "$snap" "$d")
+    if [ -n "$left" ]; then
+        bad "end_block: what holds $d leaves within $((POLLS / 10)) s of its servers (#2443)" \
+            "nothing" "$left"
+        term_held <<< "$left"
+        left=$(held_wait 20 "$left" "$d")
+        [ -z "$left" ] || bad "end_block: what holds $d leaves at a TERM (#2443)" "nothing" "$left"
+    fi
+    rm -rf "$d" || bad "end_block: $d is removed (#2443)" "no folder" "$(find "$d" | head -5)"
+}
 # A glibc UTF-8 locale in which bash's regex [0-9] matches ² and ١: en_US.UTF-8, built once
 # under $STATE with localedef (C.UTF-8, on every image, does not widen it). Prints the LOCPATH
 # dir. 1 when none loads or it does not widen: the caller fails its row, never runs it in C
@@ -1111,6 +1226,22 @@ cleanup() {
     trap '' HUP INT TERM          # nothing ends the cleanup once it runs (#1107)
     kill_socks
     suite_clean
+    # A job a block's server started may still write in that block's folder (#2443): end_block's
+    # wait, on every folder at once. A row written now would count nowhere, so each process left
+    # is a line on stderr, which par.sh reads as a stray line in the shard's log, and only then
+    # gets a TERM.
+    local tl=() t left
+    while read -r t; do [ -z "$t" ] || tl+=("$t"); done < "$TMPS"
+    if [ ${#tl[@]} -gt 0 ]; then
+        left=$(held_wait "$POLLS" "" "${tl[@]}")
+        if [ -n "$left" ]; then
+            printf 'run.sh: still running under a folder of the run at its exit (#2443): %s\n' \
+                "${left//$'\n'/ | }" >&2
+            term_held <<< "$left"
+            left=$(held_wait 20 "$left" "${tl[@]}")
+            [ -z "$left" ] || printf 'run.sh: and after a TERM: %s\n' "${left//$'\n'/ | }" >&2
+        fi
+    fi
     while read -r t; do
         [ -n "$t" ] || continue
         chmod -R u+w "$t" 2>/dev/null      # the read-only-dir test leaves one at 555
@@ -5957,8 +6088,7 @@ reload_on "$HB" "HOME='$HBD/p%%q' '$DIR/cockpit.tmux'"
 hbr="#2349: a HOME that holds %% shows its subfolder as ~/sub"
 loaded_on "$HB" "$hbr" && is "$hbr" "~/sub" "$(hb_path pct2)"
 unset -f hb_path
-"$TMUX_REAL" -L "$HB" kill-server >/dev/null 2>&1
-rm -rf "$HBD"
+end_block "$HBD" -L "$HB"
 fi
 
 echo "== tmux-where branch --set: the pushed branch, compare-then-set =="
@@ -8117,9 +8247,7 @@ case "$scr" in
     *"$D2S main"*) ok "a normal cwd still renders its path and branch" ;;
     *) bad "a normal cwd still renders its path and branch" "$D2S main on the status line" "$scr" ;;
 esac
-tmux -L "$OUTER2" kill-server >/dev/null 2>&1
-tmux -L "$INNER2" kill-server >/dev/null 2>&1
-rm -rf "$D2"
+end_block "$D2" -L "$OUTER2" -L "$INNER2"
 fi
 
 echo "== ...and neither can a NEWLINE or TAB, which #{q:} alone does not escape =="
@@ -10026,6 +10154,7 @@ is "and install.sh --check passes its config row" "1" \
       grep -cF "[  ok  ] config         $CL/h1/.tmux.conf loads cockpit")"
 fi
 unset -f cl_box cl_env cl_load cl_ran
+end_block "$CL"
 unset CL CLREL cl_d cl_a cl_n cl_f cl_p2 cl_out cl_line cl_t cl_x cl_e
 fi
 
@@ -11129,7 +11258,7 @@ loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes o
     is "an empty scripts/lib/claudedir.sh is named, and the load goes on (#1740)" \
        "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git" \
        "$(lh_hint)"
-"$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
+end_block "$LHD" -L "$LH"
 unset -f lh_home lh_set lh_acct lh_load lh_hint lh_hook
 unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt lh_t lh_w
 fi
@@ -11835,7 +11964,7 @@ is "#2422: a poller the start ran saves by COCKPIT_TUI_BIN after a new board mov
 lt_tm set -g @cockpit_bg_poll off
 until_out 0 polls_on "$LTS" /proc/[0-9]*
 # The server goes first: a poller that missed the off leaves on its next tick, so the wait ends.
-lt_tm kill-server >/dev/null 2>&1
+end_block "$LTD" -L "$LTS"
 wait "$lt_p" 2>/dev/null
 unset -f lt_tm lt_once lt_list lt_saves lt_last lt_win lt_ago lt_saved lt_none
 unset LTD LTS lt_env lt_p lt_d lt_rec lt_why
@@ -13102,9 +13231,7 @@ if until_cap "$OUTER" "$OP" '*DRAGWIN*' && until_cap "$INNER" t:DRAGWIN.2 '*APP*
 else
     for r in "${DRG_ROWS[@]}"; do bad "$r" "an attached client" "no client"; done
 fi
-"$TMUX_REAL" -L "$OUTER" kill-server >/dev/null 2>&1
-"$TMUX_REAL" -L "$INNER" kill-server >/dev/null 2>&1
-rm -rf "$DRG"
+end_block "$DRG" -L "$OUTER" -L "$INNER"
 fi
 
 echo "== the fixes review found =="
@@ -13645,9 +13772,8 @@ reload_on "$SC"
 loaded_on "$SC" "and so do their window forms" &&
     is "and so do their window forms" "1 1 1 " "$(sc_keys)"
 unset -f sc_open sc_where sc_run sc_keys sc_home
-"$TMUX_REAL" -L "$SC" kill-server >/dev/null 2>&1
+end_block "$SCD" -L "$SC"
 wait "$SCPA" "$SCPB" 2>/dev/null
-rm -rf "$SCD"
 fi
 
 echo "== prefix a is the menu (#43, #222) =="
@@ -18739,7 +18865,7 @@ RGQEOF
     "$TMUX_REAL" -L "$RGQ" kill-server > /dev/null 2>&1
 fi
 unset -f rgf rgf_mode rgf_loop rgf_ref; unset RGFR RGQ RGQP RGF_M
-rm -rf "$RGF"
+end_block "$RGF"
 
 echo "== scratch_index: once its EXIT trap runs, no HUP, INT or TERM stops the rm (#1400) =="
 # scripts/lib/review-diff.sh: scratch_index arms an EXIT trap that removes its temp dir, and
@@ -21164,10 +21290,7 @@ else
     bad "prefix R actually reloads the home conf" "an attached client" "no client"
     bad "prefix R actually reloads the second (xdg) conf too" "an attached client" "no client"
 fi
-"$TMUX_REAL" -L "$RCO" kill-server >/dev/null 2>&1
-
-"$TMUX_REAL" -L "$RC" kill-server >/dev/null 2>&1
-rm -rf "$RCHOME"
+end_block "$RCHOME" -L "$RCO" -L "$RC"
 fi
 
 echo "== tests/par.sh: every block runs exactly once across the shards, and a red shard reddens the run =="
@@ -21544,7 +21667,7 @@ EOF
     done
     wait "$pd" "$pz" "$pf" 2>/dev/null
 fi
-rm -rf "$PE"
+end_block "$PE"
 unset -f pe_start pe_fake pe_state pe_file ps_end ps_ours
 unset PE pe_n pe_b pe_f pa pb pc pd pz pf pe_s pe_c
 
@@ -28377,8 +28500,7 @@ if loaded_on "$AK" "with one account, main, prefix y is bound, its note cockpit:
     reload_on "$AK" &&
         is "a reload with @cockpit_start_key off gives prefix y back (#1724)" "" "$(akg)"
 fi
-"$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
-rm -rf "$akd"
+end_block "$akd" -L "$AK"
 fi
 
 echo "== Add account's window outlives a Ctrl-C or a hangup of its login (#1817) =="
@@ -29188,8 +29310,7 @@ is "an offer whose read fails says why, keeps nothing and runs no setup-token (#
     "said|said|no run" "$alstc|$(als_said)|$([ -e "$alsd/out.stenv" ] || echo "no run")"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set -g remain-on-exit off \; \
     set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" >/dev/null 2>&1
-"$TMUX_REAL" -L "$ALS" kill-server >/dev/null 2>&1
-rm -rf "$alsd"
+end_block "$alsd" -L "$ALS"
 unset -f als_add als_late als_gone als_win als_ended als_cfg als_both als_text als_skip als_offer als_paste \
     als_said als_nofile als_bended
 unset alsd alsh alsp alsl alsm alsfd alsb alss alsk alsc alsr alsw alsmode alstv alstf alsts alstc \
@@ -29371,9 +29492,7 @@ case "$aswcap" in
     *) bad "$aswrow" "... 3 closed <d>$aswm" \
             "$(printf '%s\n' "$aswcap" | grep -F 'moved from' | tail -n 1)" ;;
 esac
-"$TMUX_REAL" -L "$ASWO" kill-server >/dev/null 2>&1
-"$TMUX_REAL" -L "$ASW" kill-server >/dev/null 2>&1
-rm -rf "$aswd"
+end_block "$aswd" -L "$ASWO" -L "$ASW"
 unset -f asw_run
 fi
 
@@ -29727,8 +29846,7 @@ is "a return to the login account names the account it passed over as not logged
 cockpit-tui: accounts: $amsp is billed to its login account main again; passed over 3, $amspass" \
     "$(ams_run "$amsp")"
 rm -f "$amsd/auth.out"
-"$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
-rm -rf "$amsd"
+end_block "$amsd" -L "$AMS"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
 fi
 
@@ -29922,8 +30040,7 @@ is "#2774: a pane gone before the bill write is said as gone and exits 1" \
     "cockpit-tui: accounts: $acxp is gone, so whether it is billed to 2 could not be read|rc=1" \
     "$(acx_run killpane)"
 fi
-"$TMUX_REAL" -L "$ACX" kill-server >/dev/null 2>&1
-rm -rf "$acxd"
+end_block "$acxd" -L "$ACX"
 unset -f acx_opt acx_set acx_bill acx_run acx_walk acx_calls acx_got
 fi
 
@@ -30027,8 +30144,7 @@ ssx_set; ssx_run none 0 "$ssxd/w"
 is "#2774: the SessionStart's bump runs once, though the short writes go twice" \
     "x|||||$ssxnew|$ssxu|$ssxd/w|$ssxd/w" "$("$TMUX_REAL" -L "$SSX" show -gqv @ssx_bumps)|$(ssx_got)"
 fi
-"$TMUX_REAL" -L "$SSX" kill-server >/dev/null 2>&1
-rm -rf "$ssxd"
+end_block "$ssxd" -L "$SSX"
 unset -f ssx_set ssx_got ssx_run
 fi
 
@@ -30124,8 +30240,7 @@ ammo="$(amm_run "$amma" held) $(amm_opts) $("$TMUX_REAL" -L "$AMM" list-panes -t
     -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}' 2>/dev/null | paste -sd' ')"
 is "account-mod held marks the mod held and unsets the pane's bill, its file and what the mod said (#2331)" \
     "|rc=0 $amma=held/ $ammb=/ $amma=/ $ammb=3/" "$ammo"
-"$TMUX_REAL" -L "$AMM" kill-server >/dev/null 2>&1
-rm -rf "$ammd"
+end_block "$ammd" -L "$AMM"
 unset -f amm_run amm_opts
 fi
 
@@ -30446,8 +30561,7 @@ until_file "$atd/calls" '*main*'
 is "with the switch unset, acct-note's edge runs nothing (#1604)" "" "$(atc | grep -v main)"
 is "acct-note at the closing edge has tmux run account-auto-all for the pane's account (#1604)" \
     "accounts auto-all main|$atd/log" "$(atc | grep main)"
-"$TMUX_REAL" -L "$ATR" kill-server >/dev/null 2>&1
-rm -rf "$atd"
+end_block "$atd" -L "$ATR"
 unset -f atr atc atv atw atn
 fi
 
@@ -30560,9 +30674,98 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
                    "a row for 3" "$(ykc o)" ;;
         esac
 fi
-for s in "$YKO" "$YK" "$YN"; do "$TMUX_REAL" -L "$s" kill-server >/dev/null 2>&1; done
+end_block "$ykd" -L "$YKO" -L "$YK" -L "$YN"
 unset -f ykc; unset ykl ykp
-rm -rf "$ykd"
+fi
+
+echo "== end_block waits for what a block's servers started before it removes the folder (#2443) =="
+# Three stand-in writers, each held open at teardown and found one way only. Each waits for its
+# server to go, then 0.5 s, then makes its folder again and writes late in it, and last a done
+# file outside the folder. Each reads its folder from a where file outside it, so no command
+# line names it.
+# - home: HOME is the folder's h, and the writer a background subshell of a run-shell -b whose
+#   sh exits, as cockpit.tmux's load sweep is: no child of the server once that sh is gone, found
+#   by its environment.
+# - cwd: the same subshell under the suite's HOME, which cds into the folder: found by its
+#   working folder.
+# - kid: the run-shell -b's own sh, which ignores the TERM tmux sends its jobs as it exits
+#   (job.c's job_kill_all): a child of the server until then, found by the snapshot.
+# After kill-server and rm -rf, the old teardown, the folder is back once the writer is done,
+# every time; after end_block it is not. term_held sends no TERM to a pid whose process began
+# at another tick than the one read.
+if need_tmux "end_block"; then :; else
+EBS="cockpit-eb-$$"; SOCKS="$SOCKS $EBS"; EBD=$(cd -P "$(mktmpd)" && pwd)
+eb_tree() { tree_of "$("$TMUX_REAL" -L "$EBS" display -p '#{pid}' 2>/dev/null)" | wc -l; }
+eb_late() {                   # <name> home|cwd|kid: a server and its writer for $EBD/<name>
+    local d="$EBD/$1" w body cmd
+    mkdir -p "$d/h"; printf '%s\n' "$d" > "$EBD/where-$1"
+    w=$(tq "$EBD/where-$1")
+    body="d=\$(cat $w); echo up > \"\$d/up\"; while $(tq "$TMUX_REAL") -L $EBS has-session \
+2>/dev/null; do sleep 0.1; done; sleep 0.5; mkdir -p \"\$d/h\" && : > \"\$d/h/late\"; \
+echo done > $(tq "$EBD/done-$1")"
+    case $2 in
+        home) cmd="( $body ) >/dev/null 2>&1 &" ;;
+        cwd) cmd="( cd \"\$(cat $w)\" && { $body; } ) >/dev/null 2>&1 &" ;;
+        kid) cmd="trap '' TERM HUP; $body" ;;
+    esac
+    if [ "$2" = home ]; then
+        HOME="$d/h" fresh_server -L "$EBS" -f /dev/null -- -d -s t 'exec sleep 300'
+    else
+        fresh_server -L "$EBS" -f /dev/null -- -d -s t 'exec sleep 300'
+    fi
+    "$TMUX_REAL" -L "$EBS" run-shell -b "$cmd"
+    until_file "$d/up" up
+    # home's and cwd's writer once it has left the server's tree, which then holds the server
+    # and its pane alone, so only the writer's own way finds it
+    [ "$2" = kid ] || until_out 2 eb_tree
+}
+eb_late a home
+"$TMUX_REAL" -L "$EBS" kill-server >/dev/null 2>&1
+rm -rf "$EBD/a"
+until_file "$EBD/done-a" done
+is "after kill-server and rm -rf, the folder is back with the writer's file once it is done" \
+   "late" "$(ls "$EBD/a/h" 2>&1)"
+end_block "$EBD/a"
+for ebm in b:home:"a writer found by its environment" c:cwd:"a writer found by its working folder" \
+        k:kid:"a writer found in the server's snapshot"; do
+    eb_late "${ebm%%:*}" "$(printf '%s' "$ebm" | cut -d: -f2)"
+    end_block "$EBD/${ebm%%:*}" -L "$EBS"
+    until_file "$EBD/done-${ebm%%:*}" done
+    is "after end_block, no folder, and none comes back: ${ebm##*:}" "gone|done" \
+       "$([ -e "$EBD/${ebm%%:*}" ] && echo there || echo gone)|$(cat "$EBD/done-${ebm%%:*}" 2>&1)"
+done
+# The run's own exit: cleanup waits the same way on every folder of the run before it removes
+# them. A copy of the prelude and one fixture block, run by par.sh, leaves a writer whose working
+# folder is one of its folders, and which makes the folder again 1 s later, as above.
+EBR="$EBD/run"; mkdir -p "$EBR/tests" "$EBD/out"
+cp "$DIR/tests/par.sh" "$EBR/tests/par.sh"
+awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$EBR/tests/run.sh"
+ebq='"'
+{
+    printf 'echo %s== fake: a writer left in a folder of the run ==%s\n' "$ebq" "$ebq"
+    printf 'F=$(mktmpd); printf %%s "$F" > "$EB_OUT/where"\n'
+    printf '( cd "$F" && sleep 1; mkdir -p "$F/x" && : > "$F/x/late"; echo done > "$EB_OUT/done" )'
+    printf ' >/dev/null 2>&1 &\n'
+    printf 'is "fake" 1 1\n'
+} >> "$EBR/tests/run.sh"
+ebo=$(env -u PAR_BLOCKS EB_OUT="$EBD/out" J=1 "$EBR/tests/par.sh" 2>&1)
+until_file "$EBD/out/done" done
+is "the run's exit waits for what still works in its folders, then removes them" "gone|0" \
+   "$([ -e "$(cat "$EBD/out/where" 2>&1)" ] && echo there || echo gone)|$(printf '%s\n' "$ebo" |
+       grep -c 'stray line')"
+( trap 'echo termed > "$EBD/termed"; exit 0' TERM; while :; do sleep 0.1; done ) &
+ebp=$!
+term_held <<< "$ebp 1"
+sleep 0.3
+is "term_held sends no TERM to a pid whose process began at another tick" "alive" \
+   "$([ -e "$EBD/termed" ] && echo termed || echo alive)"
+term_held <<< "$ebp $(proc_start "$ebp")"
+until_file "$EBD/termed" termed
+is "and one to a pid whose process began at the tick read" "termed" "$(cat "$EBD/termed" 2>&1)"
+wait "$ebp" 2>/dev/null
+unset -f eb_late eb_tree
+end_block "$EBD"
+unset EBS EBD EBR ebq ebo ebp ebm
 fi
 
 echo "== prefix e reads the state the config starts in (#99) =="
@@ -30743,8 +30946,7 @@ is "the status write on the bottom row stops at column 130 (xterm-256color)" "13
 "$TMUX_REAL" -L "$PTS1" kill-server >/dev/null 2>&1
 is "and a desktop TERM still writes column 131 (xterm-ghostty)" "131" \
    "$(python3 "$PTPY" "$PTS2" xterm-ghostty "$PTCONF" 2>/dev/null)"
-"$TMUX_REAL" -L "$PTS2" kill-server >/dev/null 2>&1
-rm -rf "$PTD"
+end_block "$PTD" -L "$PTS2"
 fi
 # --- #103 example configs ---
 # A client with a chosen width, without a pty: control mode attaches over a
@@ -31174,8 +31376,7 @@ loaded_on "$FZNS" "an old fzf on PATH draws no notice and sets no option" &&
     is "an old fzf on PATH draws no notice and sets no option" "0 " \
        "$("$TMUX_REAL" -L "$FZNS" show-messages 2>/dev/null | grep -c fzf) $(
           "$TMUX_REAL" -L "$FZNS" show-option -gqv @cockpit_fzf_notice)"
-"$TMUX_REAL" -L "$FZNS" kill-server >/dev/null 2>&1
-rm -rf "$FZTD"
+end_block "$FZTD" -L "$FZNS"
 # --- #105 review rows ---------------------------------------------------------
 # Width-aware review and fleet rows, the tab-safe pane record, and the delivery
 # notice that names the configured jump key. Every width here comes from a FAKE
@@ -33622,9 +33823,7 @@ is "#2272: ...and so does a held screen-read error, on a tick that cannot read t
    "tmux could not read the claude panes' screens|" "$AVH|$(av_err "$AVE4" blocked.json)"
 av_tm set-option -gu @cockpit_poll_err
 unset AVH AVE4
-"$TMUX_REAL" -L "$AVO" kill-server >/dev/null 2>&1
-av_tm kill-server >/dev/null 2>&1
-rm -rf "$AVOD"
+end_block "$AVOD" -L "$AVO" -L "$AV"
 fi
 
 
@@ -36033,11 +36232,9 @@ if loaded_on "$QB" "the copy under a folder holding = and a quote loads"; then
     "$TMUX_REAL" -L "$QBO" send-keys -t o C-b i
     is "#2108: ...and prefix i's info popup, CLAUDECODE unset" "|ascii|unset" "$(qb_got info)"
 fi
-"$TMUX_REAL" -L "$QBO" kill-server >/dev/null 2>&1
-qb_tm kill-server >/dev/null 2>&1
+end_block "$QBD" -L "$QBO" -L "$QB"
 unset -f qb_tm qb_got qb_env
 unset QB6 QBV qbe qbs
-rm -rf "$QBD"
 fi
 
 echo "== cockpit-panel: @cockpit_panel_effort reaches the binary as COCKPIT_PANEL_EFFORT (#623) =="
@@ -38043,7 +38240,7 @@ wait "$KPPIDC" 2>/dev/null
 unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_said kp_small kp_cockpit kp_modes kp_calm \
     kp_plain kp_msgs
 unset kpm kpn
-rm -rf "$KPD"
+end_block "$KPD"
 fi
 
 echo "== tmux-branch (#228): the binary goes to another worktree itself =="
@@ -40318,7 +40515,9 @@ is "examples/tmux.conf loads under a HOME with a blank in its path" "1|set" \
 is "and examples/full.tmux.conf does" "1|set" "$(il_load 2 'h ome' full.tmux.conf)"
 is "under a HOME whose path holds a \$( ) it loads, and nothing in the path is run" "1|set|" \
    "$(il_load 3 'h$(touch pwned)x' tmux.conf)|$(find "$ILD" -name pwned | tr '\n' ' ')"
-unset -f il_load; unset ILD
+unset -f il_load
+end_block "$ILD"
+unset ILD
 fi
 unset IL il_n il_f
 
@@ -45536,7 +45735,7 @@ pd_tm kill-server
 pd_polls() { polls_on "$PDS" /proc/[0-9]*; }   # live poller processes on this block's server
 av_wait '[ "$(pd_polls)" = 0 ]'
 is "the pollers leave with their server" "0" "$(pd_polls)"
-rm -rf "$PD"
+end_block "$PD"
 # A cut option name in the agent view's relay (#1450, #2112): the hook's one call carries -q on
 # each set of the view part, so a cut name drops that set alone, and the next relay writes the dir
 # and the flag again, as the view part writes them every time. The clock (#736) is armed at each
@@ -45711,8 +45910,7 @@ else
         skip_ "$pesite: under C.UTF-8 a dir holding a C1 character is recorded, the pane not marked (#2112): no C.UTF-8 locale"
     done
 fi
-"$TMUX_REAL" -L "$PES" kill-server
-rm -rf "$PE"
+end_block "$PE" -L "$PES"
 fi
 
 echo "== poller: with no config dir anywhere, a sweep reads no pane's dir (#194) =="
@@ -46044,8 +46242,7 @@ PFD=$(cd -P "$DIR" && pwd)
 is "#2112: a relay with no COCKPIT_TUI_BIN in its env starts the poller by the board agent-state resolves" "1" \
    "$(grep -cF "run-shell -b unset CLAUDE_CONFIG_DIR; export COCKPIT_TUI_BIN='$PFD/bin/cockpit-tui'; $PFLC; exec '$PFD/bin/cockpit-tui' poll" "$PFLOG")"
 unset -f pf_fail pf99 pf_relay pf_said pf_rs; unset PFB PFP PFKE PFREL PFABI PFD pfrc PFRS PFK2 PFK3 PFK4 PFLC
-"$TMUX_REAL" -L "$PFS" kill-server
-rm -rf "$PF"
+end_block "$PF" -L "$PFS"
 fi
 
 # --- #1762 a plugin under a folder whose name holds = ------------------------------------
@@ -46113,7 +46310,7 @@ ep_tm kill-server
 av_wait '[ "$(polls_on "$EPS" /proc/[0-9]*)" = 0 ]'
 is "...and both leave with their server" "0" "$(polls_on "$EPS" /proc/[0-9]*)"
 unset -f ep_tm ep_hook ep_poller
-rm -rf "$EPD"
+end_block "$EPD"
 fi
 
 # --- #685 a config dir refused for a control character: the default dir polls it ---------
@@ -46163,7 +46360,7 @@ for rdbad in "newline:"$'\n' "ESC:"$'\e'; do
     av_wait '[ "$(rd_polls)" = 0 ]'
 done
 is "the pollers leave with their server" "0" "$(rd_polls)"
-rm -rf "$RD"
+end_block "$RD"
 fi
 
 # --- #400 tui-test-clean: the gate that fails on what a test left ------------
@@ -46844,7 +47041,7 @@ for rn_k in session window pane; do
     fi
     "$TMUX_REAL" -L "$RN" kill-server >/dev/null 2>&1
 done
-rm -rf "$RND"
+end_block "$RND"
 unset -f rn_run
 fi
 unset RNC RND RNLOC RN RN_RC RN_ERR rn_err rn_rc rn_k rn_id rn_now rn_bad rn_t
