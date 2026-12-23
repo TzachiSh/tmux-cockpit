@@ -41370,8 +41370,8 @@ echo "== a popup tmux refuses is said, never dropped (#2629) =="
 # and the empty rc then exited 0. Each now opens through lib/fmt.sh's popup_open. Here one real
 # client, 80x24, is attached, and @cockpit_popup_width is 500: tmux refuses a width over the
 # client in words, "width too large" (cmd-display-menu.c:612, arguments.c:1094). A status-line
-# message is logged as "CLIENT message: TEXT" (status.c:361-362), newest first, so each row
-# counts the log before the run and reads only the lines after it.
+# message is logged as "CLIENT message: TEXT" (status.c:361-362) after its time, newest first, so
+# each row counts the log before the run and reads only the lines after it.
 if need_tmux "popups tmux refuses"; then :; else
 PRS="cockpit-pr2629-$$"; PRO="cockpit-pr2629o-$$"; SOCKS="$SOCKS $PRS"; PRD=$(mktmpd)
 mkdir -p "$PRD/bin" "$PRD/st" "$PRD/r"
@@ -41403,15 +41403,17 @@ pr_run() {
     l=$(pr_log); n=$(grep -c '' <<< "$l")
     l=$(head -n "$((n - n0))" <<< "$l")
     printf '%s|%s' "$rc" \
-        "$(grep -cxF -- "$PRC message: cockpit: tmux opened no popup: width too large" <<< "$l")"
+        "$(grep -cF -- "$PRC message: cockpit: tmux opened no popup: width too large" <<< "$l")"
 }
 is "#2629: the files browser's popup tmux refuses is said on the client that asked, with tmux's words" \
    "0|1" "$(pr_run tmux-open-path --folder "$PRC" "$PRP")"
 is "#2629: the click picker's popup tmux refuses is said on the client that clicked, with tmux's words" \
    "0|1" "$(pr_run tmux-open-path "$PRC" "$PRP")"
+# The empty store --request made for the review goes with its folder.
 pr_o=$(pr_run tmux-review --request "$PRP")
 is "#2629: --request's popup tmux refuses exits 1 with tmux's words as its last stderr line" \
-   "1|0|tmux-review: tmux opened no popup: width too large" "$pr_o|$(tail -n 1 "$PRD/err")"
+   "1|0|tmux-review: tmux opened no popup: width too large|0" \
+   "$pr_o|$(tail -n 1 "$PRD/err")|$(find "$PRD/st" -name comments.md | grep -c .)"
 # The viewer a lone markdown file opens in is a popup the size of the pane, at the pane. With
 # window-size manual the window is 200 wide on the 80-column client, so that width is refused.
 printf '# n

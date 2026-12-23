@@ -46,7 +46,7 @@ $(shq "$dir"); then $(shq "$SELF") --done $(shq "$store"); fi")"
 # reads. A timed-out launcher leaves the popup running; running it again resumes
 # the pinned comments.
 request() {                   # <pane>
-    local pane=$1 dir root sess store pw ph rc t cmd client
+    local pane=$1 dir root sess store pw ph rc t client
     is_pane "$pane" || { usage; exit 2; }
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
@@ -84,7 +84,10 @@ request() {                   # <pane>
     popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " review · requested · $t ")" -- \
         /bin/sh -c 'REVIEW_PANE_ID=$1 "$2" --loop "$3" "$4"; echo $? > "$5"' sh \
         "$pane" "$SELF" "$root" "$store" "$sess/rc" ||
-        { printf 'tmux-review: %s\n' "$REPLY" >&2; rmdir -- "$sess" 2>/dev/null; exit 1; }
+        { printf 'tmux-review: %s\n' "$REPLY" >&2
+          # the store made above, when nothing is pinned in it, and then its folder
+          [ -s "$store" ] || rm -f -- "$store"
+          rmdir -- "$sess" 2>/dev/null; exit 1; }
     rc=$(cat -- "$sess/rc" 2>/dev/null); rm -f -- "$sess/rc"
     case "$rc" in
         126) printf 'tmux-review: revdiff failed\n' >&2

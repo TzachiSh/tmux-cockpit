@@ -272,9 +272,11 @@ popup_cells() {               # <var> <value> <whole>
 # environment as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8 still says nothing,
 # with exit 0, in three cases left to the caller (part of #2565):
 # - A popup already up on the client, which display-popup only modifies (cmd-display-menu.c:
-#   692-694). No format shows an open popup. Only a race reaches it: while a popup is up, its
-#   popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456), and
-#   server_client_handle_key0 returns before the key tables (server-client.c:1792-1799).
+#   692-694). No format shows an open popup. A key press reaches it only in a race: while a
+#   popup is up, its popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456),
+#   and server_client_handle_key0 returns before the key tables (server-client.c:1792-1799).
+#   tmux-review --request is no key press: run from an agent while a popup is up on the
+#   client, it gets 0 here and no popup.
 # - Another overlay (cmd-display-menu.c:596). In 3.8 the popup is the only one: popup.c:658 is
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
