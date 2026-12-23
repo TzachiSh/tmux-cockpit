@@ -113,6 +113,7 @@ fn verb_said(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Opt
         .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
         .env_remove("COCKPIT_TMUX_REVIEW")
         .env_remove("COCKPIT_MSG")
+        .env_remove("CLAUDE_PID")
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
