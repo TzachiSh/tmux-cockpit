@@ -2559,7 +2559,7 @@ smid=$(sed -n 1p "$MS/o")
 feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear","cwd":"%s"}' \
     "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
     PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" "$DIR/scripts/agent-state" session \
-    >/dev/null 2>&1
+    >"$MS/note" 2>/dev/null
 sm2=$(sm scrub "$MSB" "$DIR/scripts/cockpit-msg" list --session "$smh")
 smline=$(printf '%s\t%s\thello from A\t%s read --session %s %s' "$smid" "$MSHA" "$(tq "$MSSELF")" \
     "$smh" "$smid")
@@ -2568,6 +2568,28 @@ is "a /clear under the env scrub links the new session's folder to B's in the se
     "$sm1|$("$TMUX_REAL" -L "$MSS" show-options -pqv -t "$MSB" @cockpit_session)|$(
         cat "$MS/srv/tmux-cockpit/msg/$smh.prev" 2>/dev/null)|$sm2|$(cat "$MS/o"; printf .)|$(
         [ -e "$MS/home/.local/state/tmux-cockpit" ] && echo h)"
+# #2672: that SessionStart hands Claude Code the start note on stdout. A /clear's names only the
+# mail the link makes D's, by the label of the pane that sent it in quotes, and where list shows it.
+# A resume of D in a claude process the pane names none for, the suite's shell as its CLAUDE_PID,
+# says a new claude process runs it, and names the same mail.
+smnote() {                    # the start note on $MS/note, its time as T
+    sed 's/"Cockpit, [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z: /"Cockpit, T: /' \
+        "$MS/note"
+}
+smwait="1 unread message waits: 1 from \\\"$msla\\\"; \`$(tq "$DIR/scripts/cockpit-msg") list --session $smh\` lists it."
+is "#2672: a /clear's start note names the mail its link makes D's, by its sender's label" \
+    "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Cockpit, T: $smwait\"}}" \
+    "$(smnote)"
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"resume","cwd":"%s"}' \
+    "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
+    PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" CLAUDE_PID=$$ \
+    "$DIR/scripts/agent-state" session >"$MS/note" 2>/dev/null
+smres="this session was resumed in a new claude process. Background shells and sub-agents of"
+smres+=" the earlier process are not running in this one."
+is "#2672: a resume's start note says a new claude process runs D, and names the same mail" \
+    "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Cockpit, T: $smres $smwait\"}}" \
+    "$(smnote)"
+unset -f smnote; unset smwait smres
 "$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
 unset -f ms ms_pane msenvs sm smkept
 fi
@@ -9308,11 +9330,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 9 (#2112).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 9 (#2112).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -9323,11 +9345,11 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.2 answers hook --abi 3, and the scripts call ABI 9 (#2112).
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.3 answers hook --abi 4, and the scripts call ABI 9 (#2112).
+# 0.8.3 answers hook --abi 4, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.8.3" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -9388,6 +9410,12 @@ is "a cockpit-tui at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is, is a fail row (#21
 dc_abi 8
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 8, as each board built before sub-reconcile's stdout is, is a fail row with the fix (#2112)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# A board at TUI_MIN on hook ABI 9, as each board built before session's stdout reached Claude
+# Code is, refuses every hook verb of the scripts' ABI: a fail row with the fix (#2672).
+dc_abi 9
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on hook ABI 9, as each board built before session's stdout is, is a fail row with the fix (#2672)" "1|1" \
    "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
 unset dc_am
 unset dc_va
@@ -23577,7 +23605,7 @@ case "$tfout" in
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
 # Unpinned with no binary, the fetch asks for the floor's release. v0.8.4 answers hook ABI 5, and
-# the scripts call ABI 9 (#2112). The floor stays v0.8.4 until the release that carries 9.
+# the scripts call ABI 10 (#2672). The floor stays v0.8.4 until the release that carries 10.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.4, the floor"
@@ -30566,17 +30594,21 @@ is "#2797: account-mod on a board below TUI_MIN writes nothing, its gate unasked
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$(AMM_PID="$ammpid" AMM_BIN="$ammd/low" amm_run "$amma" loaded) $(amm_opts)"
 # #2797: a board whose hook knows no launch, as an older board's, and one on another hook ABI,
-# which refuses every hook verb with 3, write no word and exit 2 with the fix.
+# which refuses every hook verb with 3, write no word and exit 2 with the fix. The ABI and its fix
+# come from scripts/lib/tui.sh, so a bump of HOOK_ABI needs no edit here (#2672).
+amm_ha=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+amm_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
     'echo "cockpit-tui: unknown screen hook" >&2' 'exit 2' > "$ammd/oldhook"
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
-    'echo "cockpit-tui: hook: hook ABI 9 asked, this binary'"'"'s is 8" >&2' 'exit 3' > "$ammd/abi"
+    "echo \"cockpit-tui: hook: hook ABI $amm_ha asked, this binary's is $((amm_ha - 1))\" >&2" 'exit 3' > "$ammd/abi"
 chmod +x "$ammd/oldhook" "$ammd/abi"
 ammo="$(AMM_BIN="$ammd/oldhook" amm_run "$amma" on 2)"
 ammo="$ammo;$(AMM_BIN="$ammd/abi" amm_run "$amma" on 2)"
 is "#2797: account-mod on a board whose hook has no launch, or on another hook ABI, writes nothing and says the fix" \
-    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so on was not written|rc=2;agent-state account-mod: cockpit-tui hook launch exited 3; cockpit-tui is not on the plugin's hook ABI 9: run make tui, so on was not written|rc=2 $amma=/ $ammb=/" \
+    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so on was not written|rc=2;agent-state account-mod: cockpit-tui hook launch exited 3; $amm_am, so on was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
+unset amm_ha amm_am
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 unset -f ammg
@@ -44353,7 +44385,7 @@ fi
 
 echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
 # The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout but
-# sub-reconcile's (#2112), reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
+# sub-reconcile's (#2112) and session's (#2672), reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
 # a nested claude's hook, which shows nothing, and 1 on any fault. Each caller exits 0 whatever it
 # gets: Claude Code reads a hook's exit 2 as a block, and a UserPromptSubmit's stdout as context.
 # An exit but 0 or 4 is shown once, by one display-message, exit 1 from a binary that meets
@@ -44389,6 +44421,8 @@ is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
 is "#2112: sub-reconcile's stdout reaches hook_run's caller, byte for byte, with no error" \
     "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" sub-reconcile) $(cat "$HRD/out")"
+is "#2672: and so does session's, which carries SessionStart's note" \
+    "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" session) $(cat "$HRD/out")"
 # Each case's error names the exit hook_run got from it.
 for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
         'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
@@ -44401,7 +44435,7 @@ is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing 
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
-# ABI 9, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 10, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"

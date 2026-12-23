@@ -1337,6 +1337,10 @@ fn a_session_resumed_under_the_id_its_pane_held_is_saved_with_its_folder_and_com
         // the resumed claude's own config dir, which a SessionStart's off records with the pane's
         // own part (#194, #2112), as the hook of a claude on that account sees it
         .env("CLAUDE_CONFIG_DIR", &acct_s)
+        // the cockpit-msg a resume's start note names, and a state folder of the rig's for the mail
+        // it counts (#2672)
+        .env("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
         .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
         .env_remove("COCKPIT_READONLY")
         .stdin(Stdio::piped())

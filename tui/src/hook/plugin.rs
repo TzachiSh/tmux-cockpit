@@ -136,7 +136,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// hook JSON for the hook's caller on stdout. That line is kept by the rule of what it says: under
 /// a grant of the pane's options, with pane writes planned or none, and dropped under any other
 /// grant or when observed. The dispatcher prints it once the writes are made, whatever they
-/// returned ([`super::dispatch::sub`]). `calls` counts the tmux calls the plugin made itself that
+/// returned ([`super::dispatch::sub`]). `note` is the start note the dispatcher makes for it then, once
+/// the writes are in, and prints as its line, kept by the same rule (#2672). `calls` counts the tmux calls the plugin made itself that
 /// the trace line counts: review-gate's drain, the one write a plugin makes ([`Plugin`], #2112).
 #[derive(Default)]
 pub struct Effects {
@@ -146,6 +147,7 @@ pub struct Effects {
     pub state: Option<crate::panestate::Req>,
     pub say: Option<String>,
     pub out: Option<serde_json::Value>,
+    pub note: Option<crate::msg::Note>,
     pub calls: u32,
 }
 
