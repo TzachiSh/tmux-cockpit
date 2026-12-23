@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # tmux-open-path — pick a path off the line you clicked, and open it.
-#   tmux-open-path <pane-id>                 picker for that pane's @cockpit_click_line
-#   tmux-open-path --dry-run <dir> <line>   what a click on <line> would open
+#   tmux-open-path <client> <pane-id>          picker for that pane's @cockpit_click_line
+#   tmux-open-path --dry-run <dir> <line>     what a click on <line> would open
 #
-#   tmux-open-path --folder <pane-id>      browse that pane's folder (cockpit-tui files)
+#   tmux-open-path --folder <client> <pane-id>   browse that pane's folder (cockpit-tui files)
+#
+# <client> is the one that pressed the key or clicked, as the binding expands '#{client_name}'.
+# Every popup, note and client read names it, and each re-entry carries it: with no -c, tmux
+# picks the most recently active client, another device's (#2630).
 #
 # --dry-run touches no tmux and opens nothing: one "path:line:col" per candidate.
 # The binding stashes the whole clicked line in @cockpit_click_line: tmux's
@@ -65,7 +69,7 @@ PICK=0 DRY=0 FOLDER=0 BROWSE=0 VIEW=0
 [ "${1:-}" = --dry-run ] && { DRY=1;  shift; }
 
 # display-message expands formats: a clicked name like x#(cmd).txt must show, not run (#289)
-note() { [ "$DRY" -eq 1 ] || dmsg "$*"; }
+note() { [ "$DRY" -eq 1 ] || say_to "$client" "$*"; }
 
 # tui_ready: 0 when the board can run a verb. Else it says why and returns 1: tui_refusal's line
 # for a board that is missing, will not run, gives no --version within TUI_BOUND or is below
@@ -170,9 +174,9 @@ md_view() {
         # the border draws the name: plain_name drops what can break or reorder it
         title=$(plain_name "${file##*/}")
         # -d and -T expand formats, the command does not (#289)
-        tmux display-popup -t "$pane" -E -x P -y P -w "${size% *}" -h "${size#* }" \
+        tmux display-popup -c "$client" -t "$pane" -E -x P -y P -w "${size% *}" -h "${size#* }" \
             -d "$(fesc "$dir")" -T "$(fesc " $title ")" \
-            "$(popup_cmd "$0" --view "$pane" "$file" "$ln")"
+            "$(popup_cmd "$0" --view "$client" "$pane" "$file" "$ln")"
         return 0
     fi
     # the viewer's ? (#365): the panel opens in this popup, then the viewer again
@@ -201,7 +205,7 @@ md_view() {
             break
         fi
         ln=${BASH_REMATCH[1]}
-        "${d%/*}/cockpit-panel" -p "$pane" --ask "$file" "$ln" "${BASH_REMATCH[2]}"
+        "${d%/*}/cockpit-panel" -p "$pane" -c "$client" --ask "$file" "$ln" "${BASH_REMATCH[2]}"
         # a file gone meanwhile ends it, as the gates above would
         [ -f "$file" ] || return 0
     done
@@ -216,10 +220,12 @@ md_view() {
 
 # --- folder browser (#363) -------------------------------------------------------
 # A touch client has no use for VS Code: it opens on the PC's desktop. #{E:..}
-# expands the option as a format; unset or 0 is false.
+# expands the option as a format; unset or 0 is false. -c: it reads #{client_width}, of the
+# client given when that one is on the pane's session (cmd-display-message.c), and with no -c of
+# the most recently active client (#2630).
 touch_client() {
     local t
-    t=$(tmux display-message -p -t "$pane" '#{E:@cockpit_is_touch}' 2>/dev/null)
+    t=$(tmux display-message -p -c "$client" -t "$pane" '#{E:@cockpit_is_touch}' 2>/dev/null)
     case $t in ""|0) return 1 ;; esac
 }
 
@@ -331,7 +337,8 @@ browse_act() {
         note "cockpit: ${msg:-could not add the file}"; return 0
     fi
     if [ "$verb" = copy ]; then
-        printf '%s\n' "$path" | tmux load-buffer -w - || { note "cockpit: could not copy"; return 1; }
+        printf '%s\n' "$path" | tmux load-buffer -w -t "$client" - ||
+            { note "cockpit: could not copy"; return 1; }
         note "cockpit: copied ${path/#"$H"/\~}"; return 0
     fi
     # view: any regular file goes to the viewer, a touch client included (#406);
@@ -378,9 +385,9 @@ browse_folder() {
     if [ "$BROWSE" -eq 0 ]; then
         pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
         ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
-        tmux display-popup -t "$pane" -E -w "$pw" -h "$ph" \
+        tmux display-popup -c "$client" -t "$pane" -E -w "$pw" -h "$ph" \
             -T "$(fesc " files · $dirlast ")" \
-            "$(popup_cmd "$0" --browse "$pane")"
+            "$(popup_cmd "$0" --browse "$client" "$pane")"
         return 0
     fi
     while :; do
@@ -422,11 +429,13 @@ browse_folder() {
 }
 
 if [ "$DRY" -eq 1 ]; then
-    dir=${1:-$PWD}; line=${2:-}; pane=""; win=""
+    dir=${1:-$PWD}; line=${2:-}; pane=""; win="" client=""
 else
-    pane=${1:-}
-    [ -n "$pane" ] || {
-        printf 'usage: tmux-open-path [--pick | --folder | --browse] <pane-id>\n' >&2
+    client=${1:-} pane=${2:-}
+    # Both are required: a note or a popup with no client would go to another device (#2630).
+    [ -n "$client" ] && [ -n "$pane" ] || {
+        printf 'usage: tmux-open-path [--pick | --folder | --browse] <client> <pane-id>\n' >&2
+        printf '       tmux-open-path --view <client> <pane-id> <file> <line>\n' >&2
         printf '       tmux-open-path --dry-run <dir> <line>\n' >&2
         exit 2
     }
@@ -457,7 +466,7 @@ else
         [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 1; }
         browse_folder; exit $?
     fi
-    [ "$VIEW" -eq 0 ] || { open_one "${2:-}" "${3:-}" ""; exit 0; }
+    [ "$VIEW" -eq 0 ] || { open_one "${3:-}" "${4:-}" ""; exit 0; }
 fi
 
 [ -n "$line" ] || {
@@ -613,9 +622,9 @@ fi
 if [ "$PICK" -eq 0 ]; then
     pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
     ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
-    tmux display-popup -t "$pane" -E -w "$pw" -h "$ph" \
+    tmux display-popup -c "$client" -t "$pane" -E -w "$pw" -h "$ph" \
         -T "$(fesc " open path · $dirlast ")" \
-        "$(popup_cmd "$0" --pick "$pane")"
+        "$(popup_cmd "$0" --pick "$client" "$pane")"
     exit 0
 fi
 
@@ -650,7 +659,7 @@ esac
     || { note "cockpit: the picker named something that is not a candidate"; exit 1; }
 if [ "$rc" -eq 10 ]; then
     # alt-c: the path, absolute, to the client's clipboard and the paste buffer.
-    printf '%s\n' "${FILES[$key]}" | tmux load-buffer -w - \
+    printf '%s\n' "${FILES[$key]}" | tmux load-buffer -w -t "$client" - \
         || { note "cockpit: could not copy"; exit 1; }
     note "cockpit: copied ${FILES[$key]/#"$H"/\~}"; exit 0
 fi

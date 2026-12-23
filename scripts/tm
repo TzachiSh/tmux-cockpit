@@ -334,7 +334,8 @@ offer() {
   pin=$(bound "$TUI_LOCK_BOUND" "$COCKPIT_TUI_BIN" layout pinned); rc=$?
   case $rc in
     0) ;;
-    124) printf 'cockpit: no answer from the saves folder in %s s, so no restore is offered. Once it answers: tm -r\n' "$TUI_LOCK_BOUND" >&2; return 0 ;;
+    124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
+         printf 'cockpit: %s, so no restore is offered. Once it answers: tm -r\n' "$REPLY" >&2; return 0 ;;
     *) return 0 ;;
   esac
   [ -n "$pin" ] || return 0

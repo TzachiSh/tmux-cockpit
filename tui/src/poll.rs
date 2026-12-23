@@ -9,7 +9,7 @@ mod tick;
 
 use crate::branch::{fesc, semi_esc};
 use crate::data::agents::all_digits;
-use crate::data::{LISTING_CUT, Reread, global_option, pane_listing, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{global_option, listing_why, pane_listing, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
 use crate::out;
 use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
@@ -579,14 +579,9 @@ pub fn ensure() {
 /// the pass too, so it starts nothing and takes nothing back, and a poller that runs goes on. The
 /// dir is raw: its one writer records no dir with a control character (`panestate::Own::from_env`).
 fn ensure_dirs() {
-    let listed = match pane_listing("#{@cockpit_cfg}", '\u{1f}') {
+    let listed = match pane_listing("#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
         Ok(l) => l,
-        Err(e) => {
-            let why = match e {
-                Reread::Tmux(e) => e.to_string(),
-                Reread::Cut(_) => LISTING_CUT.to_string(),
-                Reread::Bad(why) => why,
-            };
+        Err(why) => {
             said(format_args!("cannot list the panes' config dirs: {why}"));
             return;
         }
@@ -643,9 +638,10 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// one is published with this dir, a trailing `;` kept (#1908). The start writes no pid: the
 /// claim does, and the release takes it back. A run-shell that does not run, as tmux refused it
 /// or COCKPIT_READONLY is set, is Err with why, tmux's words for a refusal, and one tmux does not
-/// answer is Err that says it may still run ([`WriteError`](crate::data::WriteError)). The dir
-/// option this start published then goes back, while the slot holds no pid: a poller that claimed
-/// it meanwhile keeps it (#2421).
+/// answer is Err that says it may still run ([`WriteError`](crate::data::WriteError)). After a
+/// refusal the dir option this start published goes back, while the slot holds no pid: a poller
+/// that claimed it meanwhile keeps it (#2421). After no answer it stays, as the run-shell may still
+/// start the poller, whose claim reads it (#2695).
 ///
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
@@ -680,7 +676,9 @@ fn start(dir: Option<&str>) -> Result<(), String> {
         }
     };
     if let Err(e) = tmux_write_said(&["run-shell", "-b", &cmd]) {
-        if let Some(key) = published {
+        // #2695: a run-shell tmux did not answer may still start the poller, whose claim needs the
+        // option, so only a refused one takes it back
+        if let (Some(key), crate::data::WriteError::Refused(_)) = (published, &e) {
             let drop = format!("set-option -gu {}", dir_opt_of(&key));
             tmux_set(&["if-shell", "-F", &equals(&slot_of(&key), ""), &drop]);
         }

@@ -26,6 +26,11 @@
     "resume and clear, never on compact or fork, so compaction keeps them (#157, #2112).",
     "SessionEnd -> sub-end also ends the pane's session: off with its marks and counts, and",
     "the folder it found put back, but on clear and resume, which a new session follows (#323).",
+    "Its timeout of 15 s raises Claude Code's SessionEnd budget from 1.5 s (#2711). The hook's",
+    "worst case is six tmux calls of up to 2 s each, 12 s: the settings read, made again up to",
+    "3 times when tmux cuts it, the state call, and the folder's read and write. The other 3 s",
+    "are the margin for the process start and the hook's file writes. install.sh --hooks puts",
+    "the timeout on a sub-end line that has none or a shorter one.",
     "SessionStart and UserPromptSubmit -> session save the payload's session_id and",
     "transcript_path in pane options, so the transcript reader is right from turn 1.",
     "They and CwdChanged also save the payload's cwd as @cockpit_dir, the tree the",
@@ -103,7 +108,7 @@
       { "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state session" } ] }
     ],
     "SessionEnd": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-end" } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state sub-end", "timeout": 15 } ] }
     ]
   }
 }

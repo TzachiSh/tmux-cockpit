@@ -326,9 +326,10 @@ unset -f takes
 
 Q_BRANCH=$(shq "$DIR/scripts/tmux-branch")
 Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
-# The board, review, branch, info and panel keys run scripts/key-popup by run-shell -b, which
-# expands '#{client_name}' and '#{pane_id}' at the press, and the launcher hands the pane, and
-# the client to the scripts that take one, to the popup's script as words (#2566).
+# The board, review, branch, info, panel and agents (t) keys run scripts/key-popup by run-shell
+# -b, which expands '#{client_name}' and '#{pane_id}' at the press. The launcher hands the
+# popup's script its words: the pane to every script but cockpit-board and cockpit-agents, and
+# the client to cockpit-board, cockpit-panel and tmux-branch (#2566).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
@@ -341,8 +342,9 @@ PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 # Browse folder is the menu's o row. That row and the path tap both send o to
 # the cockpit table, and this binding opens the pane's folder in the cockpit-tui
 # file browser (#363). run-shell expands #{pane_id}; the script's path goes
-# through fesc as pick_on's does.
-tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder #{pane_id}"
+# through fesc as pick_on's does. The client goes first, so the popup and its notes open on the
+# one that pressed, not the most recently active (#2630).
+tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' #{pane_id}"
 # What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
 # on the pressing client at a fixed 78% by 40% (#2627).
 tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
@@ -410,14 +412,12 @@ Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads i
 # (#296). The window forms pass it with -c, and the popup forms through key-popup:
 # run-shell expands formats in both.
 # prefix w and prefix r both open the board (#253, #1477): the review queue is the grouped
-# list, and `r` on a row opens the review. Each key's own option puts it in a window, where
-# new-window activates itself before its command runs, so run-shell expands #{pane_id} on the
-# source pane (#45). The popup's title has no #{session_name}: it named the client's session,
-# not the agent's.
+# list, and `r` on a row opens the review. Each key's own option puts it in a window. The
+# popup's title has no #{session_name}: it named the client's session, not the agent's.
 bind_board() {                # <name> <key> <window option> -> 1 when tmux refused the key
     if [ "$(tmux show-option -gqv "$3")" = on ]; then
         ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
-$(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
+$(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
 '#{client_height}' 90% $(fesc "$(shq "$PH")") h ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
@@ -639,7 +639,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
-        124) lhint "tmux-cockpit: no answer from the saves folder in $TUI_LOCK_BOUND s: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
+        124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
+             lhint "tmux-cockpit: $REPLY: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
         125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
@@ -701,7 +702,8 @@ lh_accounts() {
         claude_cfg=${ca_dirs[$k]}
         claude_hooks_read "$DIR"
         if [ "$ch_rc" = 124 ]; then
-            lhint "tmux-cockpit: no answer from account ${ca_names[$k]}'s folder in $TUI_BOUND s: once its drive answers, install.sh --check reads it"
+            folder_silent "account ${ca_names[$k]}'s folder" "$TUI_BOUND"
+            lhint "tmux-cockpit: $REPLY: once its drive answers, install.sh --check reads it"
             return
         fi
         lh_hooks_said || continue
@@ -825,7 +827,7 @@ tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
 # Bound from argv, not a sourced file: in a tmux "..." string shq()'s '\'' loses its \.
 pick_on() {
     tmux bind-key -n "$1" select-pane -t= '\;' set -pF -t= @cockpit_click_line '#{mouse_line}' \
-        '\;' run-shell -b "$(fesc "$Q_OPEN") #{pane_id}"
+        '\;' run-shell -b "$(fesc "$Q_OPEN") '#{client_name}' #{pane_id}"
 }
 pick_on C-DoubleClick1Pane
 # Ctrl+right-click: no terminal link handler claims it, unlike Ctrl+left on an OSC 8 link.

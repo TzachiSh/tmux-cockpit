@@ -368,7 +368,11 @@ failed capture for that read, and the worker is free for the next one. After
 30 s or three consecutive failures this card covers the grid. `^L` asks again.
 It names the tmux call the newest read failed on: `tmux did not answer
 list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
-<tmux's words>` when tmux refused it or could not be reached. While a read hangs
+<tmux's words>` when tmux refused it or could not be reached, and `tmux cut the pane listing
+three times` when tmux's format time limit cut each of the read's three listings (#2718). After a
+cut listing the age line ends at the age, `last good read 34s ago.`, as tmux answered every
+read. A failed read leaves the board as it was: the last tiles, the folds, a confirm with its
+rows held, and an open question popup. While a read hangs
 and none has failed since the last good one, it says `tmux is not answering`:
 
 ```
@@ -907,7 +911,8 @@ C1 and U+2028/U+2029, does not count: since #2404 a dir holding one of them is r
 in any locale, where under a UTF-8 locale it was not. A relayed agent notification starts that
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
 a sweep takes back the slot of one that is gone. A start whose run-shell tmux refuses takes
-back the dir option it published, unless a poller claimed the slot meanwhile (#2421). Two dirs
+back the dir option it published, unless a poller claimed the slot meanwhile (#2421). One tmux
+does not answer in 2 s keeps it, as the poller may still start and claim the slot (#2695). Two dirs
 on one cksum never share a slot: the second starts none, and says so in `@cockpit_poll_err`.
 With no `CLAUDE_CONFIG_DIR` anywhere nothing changes: one poller, `@cockpit_poll_pid`, the same
 number of tmux calls. One thing does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled
@@ -1413,10 +1418,13 @@ A session two panes publish has a line for each. The panes are the ones the boar
 same list (#1668). `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the
 board's rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
-reads the server's `@cockpit_agents_glob`. A row that a newline in a field cuts short is no pane,
-here as on the board (#1374). The branch is what `git symbolic-ref --quiet --short HEAD` prints in
-the folder, git run in C and without `GIT_DIR` or the other variables that point it at another
-repository (#475, #683). A detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
+reads the server's `@cockpit_agents_glob`. Each field that can hold a newline turns it into a space,
+so no newline cuts a row short. A row with no end, as tmux's format time limit leaves it, makes the
+whole listing read again, up to three times, and a listing cut at each read is refused with
+`cannot list the panes of this tmux server: tmux cut the pane listing three times` (#2718). The
+branch is what `git symbolic-ref --quiet --short HEAD` prints in the folder, git run in C and
+without `GIT_DIR` or the other variables that point it at another repository (#475, #683). A
+detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
 repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
 The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
 not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
@@ -1433,7 +1441,9 @@ Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <r
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control, bidi, line separator and paragraph
 separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
-there. A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
+there. With no list of the panes, who and send say why:
+`cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
+`tmux cut the pane listing three times` (#2718). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
 names the `msg_id` of the message it stored. A read writes its marker only after the body is
 printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
 the marker exits 1 after the body.
