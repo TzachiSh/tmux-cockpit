@@ -16601,10 +16601,10 @@ is "#2630: a control-mode client, attached last, never gets the popup" "1 0||$PC
     "$(head -n 1 <<< "$pc_first") $(pc_req "$PCP")"
 pc_o=$(pc_req "$PCU")
 case $pc_o in
-    "1|tmux-review: no client is attached to "*"'s session — nowhere to open the review|")
+    "1|tmux-review: no client that can show a popup is attached to "*"'s session — nowhere to open the review|")
         ok "#2630: with no client on the pane's session --request says so and opens nothing" ;;
     *) bad "#2630: with no client on the pane's session --request says so and opens nothing" \
-           "1|tmux-review: no client is attached to ...'s session — nowhere to open the review|" \
+           "1|tmux-review: no client that can show a popup is attached to ...'s session — nowhere to open the review|" \
            "$pc_o" ;;
 esac
 pc_o=$(PC_LCFAIL=1 pc_req "$PCP")
@@ -33830,7 +33830,7 @@ is "a refused delivery names the pane by its label, its command keeps the id" "1
    "$(grep -cF "cockpit: $LBL is not an agent pane, refusing to deliver" "$LBD/said")|$(
       grep -cF -- "--deliver $LBP " "$LBD/said")|$(grep -cF "cockpit: $LBP " "$LBD/said")"
 is "--request with no client attached names the pane by its label" \
-   "tmux-review: no client is attached to $LBL's session — nowhere to open the review" \
+   "tmux-review: no client that can show a popup is attached to $LBL's session — nowhere to open the review" \
    "$(lb "$DIR/scripts/tmux-review" --request "$LBP" 2>&1 >/dev/null)"
 is "--request on a pane that is gone says the pane is gone" "tmux-review: the pane is gone" \
    "$(lb "$DIR/scripts/tmux-review" --request %99999 2>&1 >/dev/null)"

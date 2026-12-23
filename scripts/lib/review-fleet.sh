@@ -59,7 +59,8 @@ request() {                   # <pane>
     # any session's when the pane's has none.
     client=$(pane_client "$pane"); rc=$?
     case $rc in
-        1) printf 'tmux-review: no client is attached to %s'"'"'s session' "$(label_ask "$pane")" >&2
+        1) printf 'tmux-review: no client that can show a popup is attached to %s'"'"'s session' \
+               "$(label_ask "$pane")" >&2
            printf ' — nowhere to open the review\n' >&2
            exit 1 ;;
         2) printf 'tmux-review: tmux could not list the clients of %s'"'"'s session\n' \
