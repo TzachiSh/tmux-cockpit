@@ -355,8 +355,13 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     if f.len() < FORMAT_N || f[0].is_empty() {
         return Err(format!("no such pane {pane}"));
     }
-    // #519: the board's agent test, off the board's own row, which the folder reads too (#2467)
-    let row = super::one_row(f[0]);
+    // #519: the board's agent test, off the board's own row, which the folder reads too (#2467).
+    // One pass, so the row's agent test and the check of the agent list take one answer.
+    let (row, listed) = {
+        let _pass = super::ReadPass::begin();
+        let row = super::pane_row(f[0]);
+        (row, super::agents_read())
+    };
     let mut x = Facts {
         id: f[0].into(),
         wher: clean(f[1]),
@@ -372,7 +377,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             s => s,
         },
         title: clean(f[10]),
-        agent: row.is_some(),
+        agent: matches!(row, Ok(Some(_))),
         tui: tui_row(f[12]),
         job: match (clean(f[13]), clean(f[14]).trim().to_string()) {
             // the poller sets both in one call: a name with no id is no bind
@@ -391,10 +396,9 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     // #1355: the folder by pane_work's rule (#2467), so the screen, `info --json` and `workdir
     // --source` name one folder and one source: an agent's off the board's candidates in the row
     // read above, any other pane's, or an agent's whose folder is not on disk, its @cockpit_dir
-    // (f[4]) when that is a folder, else its cwd (f[3]). No second FIELDS read.
-    let w = row
-        .and_then(|(p, b)| super::agent_work(p, &b.iter().map(String::as_str).collect::<Vec<_>>()))
-        .map_or_else(|| super::plain_work(f[4], f[3]), |(w, _)| w);
+    // (f[4]) when that is a folder, else its cwd (f[3]). No second FIELDS read. A pane the row
+    // takes for no agent's while the agent list is unread has no known folder, so no facts.
+    let (w, _) = super::row_work(row, listed, f[4], f[3]).map_err(|why| format!("{why}, so the folder of {pane} is not known"))?;
     (x.work, x.source) = (w.dir, w.source);
     let (doing, ask) = tr.as_deref().map(doing_rows).unwrap_or_default();
     x.doing = doing;
