@@ -1990,12 +1990,17 @@ fn blind_rig(name: &str, knob: &str) -> (Fix, Vec<(&'static str, String)>, PathB
 }
 
 /// #2056: `accounts start 2` from `pane` on [`blind_rig`] copies no trust, says `why`, and opens
-/// the window all the same, exit 0. %6 is a pane marked with @panestate, its folder the rig's cwd.
+/// the window all the same, exit 0. The board's read of `pane` gives its own row: %5's, the
+/// claude's, or %6's, a pane marked with @panestate, its folder the rig's cwd.
 fn start_blind(name: &str, knob: &str, why: &str, pane: &str) {
-    let (f, env, target, own, _) = blind_rig(name, knob);
+    let (f, env, target, own, five) = blind_rig(name, knob);
     let cwd = format!("{}/w/a b'c", f.0.display());
-    let six = fake::board_row_at(&[(Field::Id, "%6"), (Field::Cmd, "bash"), (Field::State, "idle"), (Field::Path, &cwd)]);
-    std::fs::write(f.0.join("row"), six + "\n").unwrap();
+    let row = match pane {
+        "%5" => five,
+        "%6" => fake::board_row_at(&[(Field::Id, "%6"), (Field::Cmd, "bash"), (Field::State, "idle"), (Field::Path, &cwd)]) + "\n",
+        _ => panic!("no row for {pane}"),
+    };
+    std::fs::write(f.0.join("row"), row).unwrap();
     let line = format!("cockpit-tui: accounts: the board cannot tell whether a claude runs on account 2, so no trust was copied: {why}\n");
     assert_eq!(accounts_on(&["start", "2", pane], &env), (Some(0), line));
     assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
