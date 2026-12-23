@@ -265,8 +265,8 @@ pub(crate) fn reread_by<T>(
 /// #2596), of each of a layout command's lone reads (`layout::ended_read`, #2747): the save's server
 /// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
 /// of a listing read through [`rows_by`] (the restore's sessions to pass on, #2746), and of each
-/// row of the pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's before and
-/// after each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
+/// row of the pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
+/// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
 /// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too,
 /// as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -294,14 +294,23 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
 /// command, hold no newline.
 pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
-    pane_listing_by(tmux_said, fields, sep)
+    pane_listing_by(tmux_said, &["-a"], fields, sep)
 }
 
-/// [`pane_listing`], each read made by `call` ([`reread_by`]): a restore lists every pane
-/// through its world, before and after each pane it makes (`restore::make`, #2746).
-pub(crate) fn pane_listing_by(call: impl Fn(&[&str]) -> Result<String, TmuxError>, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+/// [`pane_listing`] of the panes `list-panes` with `scope` lists (`-a` every pane), each read
+/// made by `call` ([`reread_by`]): a restore lists the panes of the session it writes to
+/// (`-s -t`) through its world, around each pane it makes (`restore::make`, #2746).
+pub(crate) fn pane_listing_by(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    scope: &[&str],
+    fields: &str,
+    sep: char,
+) -> Result<Vec<String>, Reread> {
     let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
-    reread_by(call, &["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
+    let mut args = vec!["list-panes"];
+    args.extend(scope);
+    args.extend(["-F", fmt.as_str()]);
+    reread_by(call, &args, |out| shown_rows(out, sep)).map(|(rows, _)| rows)
 }
 
 /// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`

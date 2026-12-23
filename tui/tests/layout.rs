@@ -1798,6 +1798,46 @@ fn a_restore_on_a_server_with_no_session_makes_every_pane_on_a_real_tmux() {
     );
 }
 
+/// #2746: in a session group every session shows each window of the group, so `list-panes -a`
+/// lists a window the restore adds to one of them once per session. The restore lists only the
+/// session it writes to, where each pane is listed once: a window of two panes added to a session
+/// of a group comes back whole.
+#[test]
+fn a_window_restored_into_a_grouped_session_makes_every_pane_on_a_real_tmux() {
+    let Some(r) = Rig::start("grouped") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a_s = r.dir.join("a").display().to_string();
+    r.tmux(&["new-window", "-d", "-t", "=alpha:1", "-c", &a_s, "sleep 300"]);
+    r.tmux(&["split-window", "-d", "-t", "=alpha:1", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    r.tmux(&["kill-window", "-t", "=alpha:1"]);
+    r.tmux(&["new-session", "-d", "-t", "=alpha", "-s", "beta"]);
+    assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_group}"]), "alpha\nalpha", "a group");
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{report}", text(&out.stderr));
+    for k in 0..2 {
+        assert!(report.contains(&format!("alpha:1.{k}  restored: shell in {a_s}\n")), "{report}");
+    }
+    assert!(report.ends_with(" 0 failed\n"), "{report}");
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=alpha:1", "-F", "#{pane_id}"]).lines().count(),
+        2,
+        "{report}"
+    );
+}
+
 /// awk's edit of a pane listing as tmux's format time limit cuts it: its first row stops after its
 /// second field, so its end, a `\037` and the server's pid, is gone.
 const CUT: &str = r#"NR == 1 { split($0, f, "\037"); printf "%s\037%s\037\n", f[1], f[2]; next } { print }"#;

@@ -1414,6 +1414,10 @@ mod tests {
         /// a write whose words start so makes a pane the listings never find, as one that closed
         /// at once; each is taken by the first write it matches
         pub(super) vanish_on: RefCell<Vec<String>>,
+        /// a write whose words start so is followed by a window of one pane in that session at
+        /// that index, as another client made at the same time; each is taken by the first write
+        /// it matches
+        pub(super) foreign_on: RefCell<Vec<(String, String, String)>>,
         /// the program [`World::claude`] names
         pub(super) claude: RefCell<String>,
         pub(super) readonly: std::cell::Cell<bool>,
@@ -1476,6 +1480,7 @@ mod tests {
                 cut_lists: RefCell::new(Vec::new()),
                 lists: std::cell::Cell::new(0),
                 vanish_on: RefCell::new(Vec::new()),
+                foreign_on: RefCell::new(Vec::new()),
                 claude: RefCell::new("claude".into()),
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
@@ -1532,7 +1537,7 @@ mod tests {
         }
         /// The server's start, its `@cockpit_layout_last`, its sessions: the live panes'
         /// first, then each one a `new-session` made, numbered `$0` on, or the panes the writes
-        /// made, which a server with no session ([`Fake::up`] `Ok(false)`) refuses to list. A read whose format
+        /// made in the session a listing names. A read whose format
         /// ends in [`READ_END`] is answered as tmux answers it, with `\x1f` and a pid before the
         /// newline; the first of [`Fake::said`] stands in for the server's read or the record's.
         fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
@@ -1591,7 +1596,11 @@ mod tests {
                     "{}\u{1f}#{{window_id}}\u{1f}#{{window_index}}\u{1f}#{{pane_id}}",
                     crate::data::NOT_POPUP
                 );
-                assert_eq!(args, ["list-panes", "-a", "-F", fields.as_str()], "ended: {fmt:?}");
+                let session = args
+                    .get(3)
+                    .and_then(|t| t.strip_prefix('=')?.strip_suffix(':'))
+                    .expect("=<session>:");
+                assert_eq!(args, ["list-panes", "-s", "-t", args[3], "-F", fields.as_str()], "ended: {fmt:?}");
                 let k = self.lists.get();
                 self.lists.set(k + 1);
                 if self.cut_lists.borrow().contains(&k) {
@@ -1599,11 +1608,7 @@ mod tests {
                 }
                 let end = if fmt.is_some() { "\u{1f}4242" } else { "" };
                 let windows = self.windows.borrow();
-                // a server with no session refuses the listing, as tmux does
-                if windows.is_empty() && *self.up.borrow() == Ok(false) {
-                    return Err(TmuxError::Failed("no current target".into()));
-                }
-                let rows = windows.iter().flat_map(|w| {
+                let rows = windows.iter().filter(|w| w.session == session).flat_map(|w| {
                     w.panes
                         .iter()
                         .map(move |p| format!("1\u{1f}{}\u{1f}{}\u{1f}{p}{end}\n", w.id, w.index))
@@ -1716,6 +1721,18 @@ mod tests {
                         id: format!("@{n}"),
                         index,
                         panes: vec![format!("%{n}")],
+                    });
+                }
+                let mut foreign = self.foreign_on.borrow_mut();
+                if let Some(i) = foreign.iter().position(|(p, _, _)| line.starts_with(p.as_str())) {
+                    let (_, session, index) = foreign.remove(i);
+                    let m = self.ids.get() + 1;
+                    self.ids.set(m);
+                    windows.push(Made {
+                        session,
+                        id: format!("@{m}"),
+                        index,
+                        panes: vec![format!("%{m}")],
                     });
                 }
             }
