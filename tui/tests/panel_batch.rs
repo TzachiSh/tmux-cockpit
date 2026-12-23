@@ -267,20 +267,49 @@ fn the_tests_leave_the_callers_config_alone() {
     assert_eq!(fake::tests_leave_alone(&["XDG_CONFIG_HOME"]), Vec::<String>::new());
 }
 
-/// #2454: in a canary's child, a test that walks every folder under TMPDIR, as a
-/// sweep of its leftovers would. The canaries are not under the child's TMPDIR, so
-/// the row above sees no open. It does nothing outside that child, where TMPDIR may
-/// hold another binary's canary.
+/// Opens every folder under `top`, as a sweep of leftovers would (#2454).
+fn walk_every_folder(top: std::path::PathBuf) {
+    let mut todo = vec![top];
+    while let Some(d) = todo.pop() {
+        let Ok(r) = std::fs::read_dir(&d) else { continue };
+        todo.extend(r.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+    }
+}
+
+/// #2454: in a canary's child, a test that walks every folder under TMPDIR. The
+/// canaries are not under the child's TMPDIR, so the row above sees no open. It
+/// does nothing outside that child.
 #[test]
 fn a_walk_of_tmpdir_stays_off_the_canary() {
     if !fake::in_a_whole_child() {
         return;
     }
-    let mut todo = vec![std::env::temp_dir()];
-    while let Some(d) = todo.pop() {
-        let Ok(r) = std::fs::read_dir(&d) else { continue };
-        todo.extend(r.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+    walk_every_folder(std::env::temp_dir());
+}
+
+/// Set for the child of [`a_walk_of_the_parents_tmpdir_stays_off_the_canary`] alone:
+/// the folder to walk.
+const WALK: &str = "COCKPIT_TEST_CANARY_WALK";
+
+/// In that child alone: walks every folder under the one [`WALK`] names.
+#[test]
+fn a_canary_child_told_to_walks_a_folder() {
+    let Some(top) = std::env::var_os(WALK).filter(|_| fake::in_a_whole_child()) else {
+        return;
+    };
+    walk_every_folder(top.into());
+}
+
+/// #2454: the canaries are not under the parent's TMPDIR either, so a walk of it, by
+/// a test that runs beside the canary row, opens none of them.
+#[test]
+fn a_walk_of_the_parents_tmpdir_stays_off_the_canary() {
+    if fake::in_a_whole_child() {
+        return;
     }
+    let tmp = std::env::temp_dir();
+    let got = fake::tests_leave_alone_with(&["XDG_CONFIG_HOME"], &[(WALK, tmp.to_str().unwrap())]);
+    assert_eq!(got, Vec::<String>::new());
 }
 
 /// Set for the child of [`the_canary_still_sees_a_read_and_a_file_left_in_tmpdir`] alone.
@@ -292,7 +321,7 @@ const READ_AND_LEAVE: &str = "COCKPIT_TEST_CANARY_READ_AND_LEAVE";
 #[test]
 fn a_canary_child_told_to_reads_the_override_and_leaves_a_file() {
     use std::os::unix::ffi::OsStrExt;
-    if std::env::var_os(READ_AND_LEAVE).is_none() {
+    if std::env::var_os(READ_AND_LEAVE).is_none() || !fake::in_a_whole_child() {
         return;
     }
     let env = std::fs::read("/proc/self/environ").unwrap();
@@ -306,6 +335,9 @@ fn a_canary_child_told_to_reads_the_override_and_leaves_a_file() {
 /// that reads the caller's override, and names a file a test leaves in that TMPDIR.
 #[test]
 fn the_canary_still_sees_a_read_and_a_file_left_in_tmpdir() {
+    if fake::in_a_whole_child() {
+        return;
+    }
     let got = fake::tests_leave_alone_with(&["XDG_CONFIG_HOME"], &[(READ_AND_LEAVE, "1")]);
     let want = ["TMPDIR: left", "XDG_CONFIG_HOME: XDG_CONFIG_HOME/tmux-cockpit/prompts/write.txt"];
     assert_eq!(got, want);
