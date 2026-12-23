@@ -2559,7 +2559,7 @@ smid=$(sed -n 1p "$MS/o")
 feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear","cwd":"%s"}' \
     "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
     PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" "$DIR/scripts/agent-state" session \
-    >/dev/null 2>&1
+    >"$MS/note" 2>/dev/null
 sm2=$(sm scrub "$MSB" "$DIR/scripts/cockpit-msg" list --session "$smh")
 smline=$(printf '%s\t%s\thello from A\t%s read --session %s %s' "$smid" "$MSHA" "$(tq "$MSSELF")" \
     "$smh" "$smid")
@@ -2568,6 +2568,28 @@ is "a /clear under the env scrub links the new session's folder to B's in the se
     "$sm1|$("$TMUX_REAL" -L "$MSS" show-options -pqv -t "$MSB" @cockpit_session)|$(
         cat "$MS/srv/tmux-cockpit/msg/$smh.prev" 2>/dev/null)|$sm2|$(cat "$MS/o"; printf .)|$(
         [ -e "$MS/home/.local/state/tmux-cockpit" ] && echo h)"
+# #2672: that SessionStart hands Claude Code the start note on stdout. A /clear's names only the
+# mail the link makes D's, by the label of the pane that sent it in quotes, and where list shows it.
+# A resume of D in a claude process the pane names none for, the suite's shell as its CLAUDE_PID,
+# says a new claude process runs it, and names the same mail.
+smnote() {                    # the start note on $MS/note, its time as T
+    sed 's/"Cockpit, [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z: /"Cockpit, T: /' \
+        "$MS/note"
+}
+smwait="1 unread message waits: 1 from \\\"$msla\\\"; \`$(tq "$DIR/scripts/cockpit-msg") list --session $smh\` lists it."
+is "#2672: a /clear's start note names the mail its link makes D's, by its sender's label" \
+    "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Cockpit, T: $smwait\"}}" \
+    "$(smnote)"
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"resume","cwd":"%s"}' \
+    "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
+    PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" CLAUDE_PID=$$ \
+    "$DIR/scripts/agent-state" session >"$MS/note" 2>/dev/null
+smres="this session was resumed in a new claude process. Background shells and sub-agents of"
+smres+=" the earlier process are not running in this one."
+is "#2672: a resume's start note says a new claude process runs D, and names the same mail" \
+    "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Cockpit, T: $smres $smwait\"}}" \
+    "$(smnote)"
+unset -f smnote; unset smwait smres
 "$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
 unset -f ms ms_pane msenvs sm smkept
 fi
@@ -9308,11 +9330,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 9 (#2112).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 9 (#2112).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -9323,11 +9345,11 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.2 answers hook --abi 3, and the scripts call ABI 9 (#2112).
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.3 answers hook --abi 4, and the scripts call ABI 9 (#2112).
+# 0.8.3 answers hook --abi 4, and the scripts call ABI 10 (#2672).
 dshim cockpit-tui "cockpit-tui 0.8.3" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -9388,6 +9410,12 @@ is "a cockpit-tui at TUI_MIN on hook ABI 7, as 0.8.5-rc.4 is, is a fail row (#21
 dc_abi 8
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 8, as each board built before sub-reconcile's stdout is, is a fail row with the fix (#2112)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# A board at TUI_MIN on hook ABI 9, as each board built before session's stdout reached Claude
+# Code is, refuses every hook verb of the scripts' ABI: a fail row with the fix (#2672).
+dc_abi 9
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on hook ABI 9, as each board built before session's stdout is, is a fail row with the fix (#2672)" "1|1" \
    "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
 unset dc_am
 unset dc_va
@@ -23577,7 +23605,7 @@ case "$tfout" in
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
 # Unpinned with no binary, the fetch asks for the floor's release. v0.8.4 answers hook ABI 5, and
-# the scripts call ABI 9 (#2112). The floor stays v0.8.4 until the release that carries 9.
+# the scripts call ABI 10 (#2672). The floor stays v0.8.4 until the release that carries 10.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.4, the floor"
@@ -30470,7 +30498,7 @@ echo "== agent-state account-mod writes what the account mod said, on its own pa
 # Two panes, and each write names the first: the second keeps nothing. A word
 # it does not know, a pane that is no pane id, an account name with a character accounts never
 # hold, a why with a control character, and a word with an argument too many or too few write
-# nothing and exit 1.
+# nothing and exit 1. Each word asks cockpit-tui's launch gate first (#2797).
 if need_tmux "agent-state account-mod"; then :; else
 AMM="cockpit-amm-$$"; SOCKS="$SOCKS $AMM"
 ammd=$(cd -P "$(mktmpd)" && pwd)
@@ -30515,9 +30543,10 @@ ammo="$(amm_run "$amma" loaded) $(AMM_PID='' amm_run "$amma" loaded)"
 ammo="$ammo $(AMM_PID=42x amm_run "$amma" loaded) $(AMM_PID="$ammgone" amm_run "$amma" loaded)"
 is "account-mod loaded with no CLAUDE_PID, or one that names no process, writes nothing and says why (#2646)" \
     "$ammn $ammn $(ammg 42x) $(ammg "$ammgone") $amma=/ $ammb=/" "$ammo $(amm_opts)"
-# A board older than the plugin, which answers accounts claude with its accounts usage, and no
-# board at all write no loaded mark and exit 2 with the fix.
+# A board older than the plugin, which lets the launch gate through and answers accounts claude
+# with its accounts usage, and no board at all write no loaded mark and exit 2 with the fix.
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    '[ "$1" != hook ] || exit 0' \
     'echo "cockpit-tui: accounts: usage: cockpit-tui accounts [pick]" >&2' 'exit 2' > "$ammd/old"
 chmod +x "$ammd/old"
 ammo="$(AMM_PID="$ammpid" AMM_BIN="$ammd/old" amm_run "$amma" loaded)"
@@ -30525,11 +30554,12 @@ ammo="$ammo;$(AMM_PID="$ammpid" AMM_BIN="$ammd/nope" amm_run "$amma" loaded)"
 is "account-mod loaded on a board with no accounts claude, or with no board, writes nothing and says the fix (#2646)" \
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so loaded was not written|rc=2;agent-state account-mod: no cockpit-tui runs at $ammd/nope: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
-# A board that answers accounts claude with an exit other than 0 or 1, and a plugin copy whose
+# A board whose launch gate lets it through and that answers accounts claude with an exit other
+# than 0 or 1, and a plugin copy whose
 # lib/tui.sh is gone, write no loaded mark and exit 2, naming what failed. bash's own line for
 # the missing file comes first, so the row reads the last line.
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
-    'echo "it broke" >&2' 'exit 3' > "$ammd/bad"
+    '[ "$1" != hook ] || exit 0' 'echo "it broke" >&2' 'exit 3' > "$ammd/bad"
 chmod +x "$ammd/bad"
 cp -R "$DIR/scripts" "$ammd/s" && rm -f "$ammd/s/lib/tui.sh"
 ammo="$(AMM_PID="$ammpid" AMM_BIN="$ammd/bad" amm_run "$amma" loaded)"
@@ -30538,6 +30568,49 @@ ammt=${ammt##*$'\n'}
 is "account-mod loaded whose accounts claude exits otherwise, or whose lib/tui.sh is missing, writes nothing and exits 2 (#2646)" \
     "agent-state account-mod: cockpit-tui accounts claude exited 3: it broke, so loaded was not written|rc=2;agent-state account-mod: lib/tui.sh did not load, so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo;$ammt $(amm_opts)"
+# #2797: each word asks cockpit-tui's launch gate before it writes. A board whose gate answers 4,
+# a nested claude's, writes nothing and exits 3; one whose gate fails, as a walk that cannot read
+# a process does, writes nothing and exits 2 with its words.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' 'exit 4' \
+    > "$ammd/nest"
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "cockpit-tui: hook: cannot read the parent of process 9" >&2' 'exit 1' > "$ammd/unread"
+chmod +x "$ammd/nest" "$ammd/unread"
+ammo="$(AMM_BIN="$ammd/nest" amm_run "$amma" refused 2 'it was answered 401')"
+ammo="$ammo;$(AMM_BIN="$ammd/unread" amm_run "$amma" on 2)"
+is "#2797: account-mod writes nothing where the launch gate says nested or fails, and says which" \
+    "agent-state account-mod: a nested claude marks nothing on the pane it inherited, so refused was not written|rc=3;agent-state account-mod: cockpit-tui hook launch exited 1: cockpit-tui: hook: cannot read the parent of process 9, so on was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo $(amm_opts)"
+# A gate that fails or says nested lets nothing through, but a word that writes leaves the mark
+# on master or a mutant: unset it, so the next rows read only their own.
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
+    set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
+# #2797: a board below TUI_MIN is refused before the launch gate is asked, even when its gate
+# would let the word through, as one whose accounts claude names a claude would write loaded.
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
+    '[ "$1" != hook ] || exit 0' 'echo 9:9' > "$ammd/low"
+chmod +x "$ammd/low"
+is "#2797: account-mod on a board below TUI_MIN writes nothing, its gate unasked, and exits 2 with the fix" \
+    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
+    "$(AMM_PID="$ammpid" AMM_BIN="$ammd/low" amm_run "$amma" loaded) $(amm_opts)"
+# #2797: a board whose hook knows no launch, as an older board's, and one on another hook ABI,
+# which refuses every hook verb with 3, write no word and exit 2 with the fix. The ABI and its fix
+# come from scripts/lib/tui.sh, so a bump of HOOK_ABI needs no edit here (#2672).
+amm_ha=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+amm_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    'echo "cockpit-tui: unknown screen hook" >&2' 'exit 2' > "$ammd/oldhook"
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
+    "echo \"cockpit-tui: hook: hook ABI $amm_ha asked, this binary's is $((amm_ha - 1))\" >&2" 'exit 3' > "$ammd/abi"
+chmod +x "$ammd/oldhook" "$ammd/abi"
+ammo="$(AMM_BIN="$ammd/oldhook" amm_run "$amma" on 2)"
+ammo="$ammo;$(AMM_BIN="$ammd/abi" amm_run "$amma" on 2)"
+is "#2797: account-mod on a board whose hook has no launch, or on another hook ABI, writes nothing and says the fix" \
+    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so on was not written|rc=2;agent-state account-mod: cockpit-tui hook launch exited 3; $amm_am, so on was not written|rc=2 $amma=/ $ammb=/" \
+    "$ammo $(amm_opts)"
+unset amm_ha amm_am
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
+    set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 unset -f ammg
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
@@ -30568,8 +30641,7 @@ echo "== agent-state account-mod held, cut at each clock call of its write and i
 # row by id. The same tmux can swallow the write (exit 0, nothing set) or put what the mod said
 # back after it: held then exits 1 and names the options that did not take it, no value. A pane
 # that is gone exits 1, and a check that cannot run exits 4 after the write: a board whose panes
-# verb refuses the bill names, as an older board does, and a plugin copy with lib/tmpdir.sh or
-# lib/tui.sh gone.
+# verb refuses the bill names, as an older board does, and a plugin copy with lib/tmpdir.sh gone.
 if need_tmux "agent-state account-mod held cut"; then :; else
 AMX="cockpit-amx-$$"; SOCKS="$SOCKS $AMX"
 amxd=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$amxd/bin"
@@ -30652,24 +30724,24 @@ amxg=$("$TMUX_REAL" -L "$AMX" split-window -d -P -F '#{pane_id}' -t t: -c "$amxd
 "$TMUX_REAL" -L "$AMX" kill-pane -t "$amxg" >/dev/null 2>&1
 is "#2774: account-mod held on a pane that is gone says tmux lists no such pane and exits 1" \
     "agent-state account-mod: tmux lists no pane $amxg, so held was not written|rc=1" "$(AMX_PANE="$amxg" amx_run none)"
-# A board that passes the version check and refuses the bill names, as one built before them does,
-# and a plugin copy whose lib/tmpdir.sh or lib/tui.sh is gone: held is written, and the check
-# that cannot run exits 4. bash's own line for a missing file comes first, so the row reads the last
-# line.
+# A board that passes the version check and the launch gate and refuses the bill names, as one
+# built before them does, and a plugin copy whose lib/tmpdir.sh is gone: held is written, and the
+# check that cannot run exits 4. bash's own line for a missing file comes first, so the row reads
+# the last line. A copy whose lib/tui.sh is gone writes nothing, as it cannot ask the launch gate
+# (#2797), which the account mod's block shows for loaded.
 printf '%s\n' '#!/bin/sh' "[ \"\$1\" != --version ] || exec $(tq "$COCKPIT_TUI_BIN") --version" \
+    "[ \"\$1\" != hook ] || exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" \
     'echo "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made" >&2' \
     'exit 2' > "$amxd/old"
 chmod +x "$amxd/old"
 amx_set
 amxo="$(AMX_BIN="$amxd/old" amx_run none) $(amx_bill)"
-for amxl in tmpdir.sh tui.sh; do
-    rm -rf "$amxd/s"; cp -R "$DIR/scripts" "$amxd/s" && rm -f "$amxd/s/lib/$amxl"
-    amx_set
-    amxt=$(AMX_DIR="$amxd/s" amx_run none)
-    amxo="$amxo;${amxt##*$'\n'} $(amx_bill)"
-done
+rm -rf "$amxd/s"; cp -R "$DIR/scripts" "$amxd/s" && rm -f "$amxd/s/lib/tmpdir.sh"
+amx_set
+amxt=$(AMX_DIR="$amxd/s" amx_run none)
+amxo="$amxo;${amxt##*$'\n'} $(amx_bill)"
 is "#2774: account-mod held whose check cannot run, an older board's panes or a lib gone, writes held and exits 4" \
-    "agent-state account-mod: cockpit-tui panes id,bill_mod,bill,bill_file,bill_said exited 2: usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made, so held could not be checked|rc=4 held|||;agent-state account-mod: lib/tmpdir.sh did not load, so held could not be checked|rc=4 held|||;agent-state account-mod: lib/tui.sh did not load, so held could not be checked|rc=4 held|||" \
+    "agent-state account-mod: cockpit-tui panes id,bill_mod,bill,bill_file,bill_said exited 2: usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made, so held could not be checked|rc=4 held|||;agent-state account-mod: lib/tmpdir.sh did not load, so held could not be checked|rc=4 held|||" \
     "$amxo"
 fi
 end_block "$amxd" -L "$AMX"
@@ -39653,6 +39725,15 @@ case $1 in
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -r "$t" ;;
     -r) COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/agent-state" request running "$2"
         echo ok > "$NS_MARK"; exit 0 ;;
+    am) CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" loaded 2> "$NS_MARK.own"
+        "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" on 2 2>> "$NS_MARK.own"
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -a ;;
+    -a) for w in loaded 'refused 3 it-was-answered-401' held; do
+            # shellcheck disable=SC2086  # the word and its arguments, split
+            CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" $w 2>> "$NS_MARK.err"
+            printf '%s ' "$?" >> "$NS_MARK.rc"
+        done
+        echo ok > "$NS_MARK"; exit 0 ;;
 esac
 exec sleep 600
 EOF_NS
@@ -39702,7 +39783,18 @@ NSP7=$(ns_pane "$NSD/m7" - req "$NSP1")
 until_file "$NSD/m7" ok
 is "a nested claude -p's request for another pane sets it running (#2112)" "running" \
     "$(tmux show-option -pqv -t "$NSP1" @panestate)"
-for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7"; do tmux kill-window -t "$ns_p"; done
+# #2797: the account mod's marks. The pane's own claude writes loaded, naming itself, and on 2;
+# then a claude -p it runs, which inherited TMUX_PANE and loads the mod too, writes loaded for its
+# own pid, refused and held. Each of its words exits 3 and says it marked nothing, and the pane
+# keeps its own claude's loaded and on 2.
+NSP8=$(ns_pane "$NSD/m8" - am)
+until_file "$NSD/m8" ok
+ns_c8=$(tmux display -p -t "$NSP8" '#{pane_pid}')
+ns_b8=$(tmux display -p -t "$NSP8" '#{@cockpit_bill_mod}|#{@cockpit_bill_said}')
+is "a nested claude -p's account-mod words leave the marks of the pane's own claude (#2797)" \
+    "loaded $ns_c8|on 2|rc 3 3 3 |3|own" \
+    "${ns_b8%%:*}|${ns_b8#*|}|rc $(cat "$NSD/m8.rc")|$(grep -c 'a nested claude marks nothing' "$NSD/m8.err")|own$(cat "$NSD/m8.own")"
+for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
@@ -44293,7 +44385,7 @@ fi
 
 echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
 # The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout but
-# sub-reconcile's (#2112), reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
+# sub-reconcile's (#2112) and session's (#2672), reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
 # a nested claude's hook, which shows nothing, and 1 on any fault. Each caller exits 0 whatever it
 # gets: Claude Code reads a hook's exit 2 as a block, and a UserPromptSubmit's stdout as context.
 # An exit but 0 or 4 is shown once, by one display-message, exit 1 from a binary that meets
@@ -44329,6 +44421,8 @@ is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
 is "#2112: sub-reconcile's stdout reaches hook_run's caller, byte for byte, with no error" \
     "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" sub-reconcile) $(cat "$HRD/out")"
+is "#2672: and so does session's, which carries SessionStart's note" \
+    "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" session) $(cat "$HRD/out")"
 # Each case's error names the exit hook_run got from it.
 for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
         'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
@@ -44341,7 +44435,7 @@ is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing 
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
-# ABI 9, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 10, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"

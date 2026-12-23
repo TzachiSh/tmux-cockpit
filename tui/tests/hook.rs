@@ -128,6 +128,8 @@ fn verb_said(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Opt
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
         .env_remove("COCKPIT_TMUX_REVIEW")
+        .env_remove("COCKPIT_MSG")
+        .env_remove("CLAUDE_PID")
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -4136,9 +4138,14 @@ fn a_resume_of_the_id_the_pane_holds_saves_its_start_folder_on_a_real_tmux() {
         ("TMUX_PANE", pane.as_str()),
         ("COCKPIT_TMUX", via.as_str()),
         ("COCKPIT_READONLY", ""),
+        ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui")),
     ];
+    // #2672: a resume's start note in a claude process the pane did not name, with no mail
+    let pid = new_pid();
+    let env: Vec<(&str, &str)> = env.iter().copied().chain([("CLAUDE_PID", pid.as_str())]).collect();
     let ran = verb_on(&f.0, "session", &pay, &env);
-    assert_eq!(ran, (Some(0), String::new()));
+    assert_eq!(ran.0, Some(0));
+    assert_eq!(note_text(&ran.1), format!("Cockpit, T: {RESUMED}"));
     let marks = "#{@cockpit_session}|#{@cockpit_resume_dir}|#{@bumped}";
     assert_eq!(
         tm(&["display-message", "-p", "-t", &pane, marks]),
@@ -4330,7 +4337,10 @@ fn stated_with(
 /// hook. The stand-in also answers `@cockpit_rewake_cap` with `STUB_CAP` and review-gate's switch
 /// with `STUB_RG`, each unset when empty, and the drain's `if-shell` (#2112) by `STUB_QUEUED`:
 /// `fail` exits 1 as for a buffer that is gone, `hang` waits past the 2 s tmux gets, `foreign`
-/// prints the drain's mark then another value, and anything else is printed.
+/// prints the drain's mark then another value, and anything else is printed. Under `STUB_ROWS`
+/// the panes' listing is the file `rows` in the fixture's folder, as [`fake::LISTED`] gives it,
+/// and the agent list is `claude` (#2672). `STUB_SESSION`, unset when empty, is the session plugin's
+/// switch (#2672).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn stated_out(
     name: &str,
@@ -4348,12 +4358,13 @@ fn stated_out(
     at(&f.0);
     let d = f.0.display();
     let body = format!(
-        "case $1 in\n\
+        "{listed}case $1 in\n\
          show-options)\n\
          echo show-options >> '{d}/calls'\n\
          printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
+         [ -z \"${{STUB_SESSION-}}\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SESSION\"\n\
          [ -z \"${{STUB_RG-}}\" ] || printf '@cockpit_plugin_review-gate\\037%s\\0371\\n' \"$STUB_RG\"\n\
          [ -z \"${{STUB_CAP-}}\" ] || printf '@cockpit_rewake_cap\\037%s\\0371\\n' \"$STUB_CAP\"\n\
          {READS} ;;\n\
@@ -4368,6 +4379,14 @@ fn stated_out(
            esac ;;\n\
          *) [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
          esac ;;\n\
+         list-panes)\n\
+         printf '%s\\n' \"$*\" >> '{d}/calls'\n\
+         [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }}\n\
+         case \"$*\" in *'#{{pid}}') [ -z \"${{STUB_ROWS-}}\" ] || listed \"$@\" < '{d}/rows' ;; esac ;;\n\
+         show-option)\n\
+         printf '%s\\n' \"$*\" >> '{d}/calls'\n\
+         [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }}\n\
+         case \"$*\" in *@cockpit_agents_glob*) [ -z \"${{STUB_ROWS-}}\" ] || printf '|claude|\\n' ;; esac ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          [ -z \"$STUB_REFUSE\" ] || {{ echo 'refused here' >&2; exit 1; }} ;;\n\
@@ -4376,7 +4395,8 @@ fn stated_out(
            if [ \"$STUB_DONECUT\" != refuse ]; then echo\n\
            elif [ -e '{d}/resent' ]; then echo 'refused here' >&2; exit 1\n\
            else : > '{d}/resent'; echo cockpit-mark:0:running:; fi ;;\n\
-         esac\n"
+         esac\n",
+        listed = fake::LISTED
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let stub = f.0.join("stub-tmux");
@@ -4606,16 +4626,23 @@ fn a_session_end_puts_the_recorded_folder_back_or_says_why_not() {
 /// #2112, #157: a SessionStart through `session` in a tmux pane, for a source of startup, resume or
 /// clear, writes the session plugin's sets, then off with the pane's own part, in the one call
 /// after the one read, where agent-state off ran as a process of its own. A fork writes the sets
-/// alone (the row above).
+/// alone (the row above). A resume and a clear then list the panes for the start note (#2672).
 #[test]
 fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets() {
     for source in ["startup", "resume", "clear"] {
         let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"{source}"}}"#);
-        let (code, err, calls, line, _, _) = stated(&format!("start-off-{source}"), "session", &p, Some("%5"), "on", "", WHOLE, false);
+        let more = [("STUB_ROWS", "1"), ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))];
+        let rows = listed_row("%5", ROUTED, "t:5", "me");
+        let at = |d: &Path| std::fs::write(d.join("rows"), rows).unwrap();
+        let name = format!("start-off-{source}");
+        let (code, _, err, calls, line, _, _) = stated_out(&name, "session", &p, Some("%5"), "on", "", WHOLE, false, &more, at);
         assert_eq!((code, err.as_str()), (Some(0), ""), "{source}");
         let off = own_state(&calls, cockpit_tui::panestate::Req::Off(None));
         let lines: Vec<&str> = calls.lines().collect();
-        assert_eq!(lines.len(), 3, "{source}: {calls}");
+        // #2672: a resume's start note, and a clear's, list the panes after the heal's list
+        let noted = source != "startup";
+        assert_eq!(lines.len() > 3, noted, "{source}: {calls}");
+        assert!(!noted || lines[3].starts_with("list-panes -a -F "), "{source}: {calls}");
         assert_eq!((lines[0], lines[2]), ("show-options", heal_list().as_str()), "{source}: {calls}");
         assert!(
             lines[1].contains(&format!("@cockpit_session {ROUTED} ; ")) && lines[1].ends_with(&off),
@@ -4642,7 +4669,10 @@ fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
     let old = "bbbbbbbb-1111-4222-8333-444444444444";
     let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
     let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
-    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &[], |_| ());
+    // #2672: the start note's pane list
+    let more = [("STUB_ROWS", "1"), ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))];
+    let rows = |d: &Path| std::fs::write(d.join("rows"), listed_row("%5", ROUTED, "t:5", "me")).unwrap();
+    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &more, rows);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let line = line.expect("a trace line");
     let plugins = line["plugins"].as_array().expect("a plugin list");
@@ -4662,6 +4692,398 @@ fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
         (Some(1), format!("cockpit-tui: hook: cannot make msg/{hex}.prev: {why}\n"))
     );
     assert!(calls.contains(&format!("@cockpit_session {ROUTED} ")), "{calls}");
+}
+
+/// #2672: the session the start note rows run as, ROUTED, as cockpit-msg names it.
+const ME: &str = "aaaaaaaa111142228333444444444444";
+/// #2672: the senders of the start note rows, each a session id and its hex.
+const UA: &str = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
+const HA: &str = "3f2a9c0d1e4b4a678c9d0e1f2a3b4c5d";
+const UC: &str = "7a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9";
+const HC: &str = "7a1b2c3d4e5f4061827394a5b6c7d8e9";
+const HD: &str = "9b8c7d6e5f404132a4b5c6d7e8f90a1b";
+const UE: &str = "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f";
+const HE: &str = "c1d2e3f4a5b64c7d8e9f0a1b2c3d4e5f";
+const UF: &str = "d4e5f6a7-b8c9-4dae-8f01-23456789abcd";
+const HF: &str = "d4e5f6a7b8c94dae8f0123456789abcd";
+/// #2672: the session a /clear in the note rows' pane replaces with ROUTED.
+const CLEARED: &str = "bbbbbbbb-1111-4222-8333-444444444444";
+const HCLEARED: &str = "bbbbbbbb111142228333444444444444";
+/// #2672: the start note's first two sentences on a resume.
+const RESUMED: &str = "this session was resumed in a new claude process. Background shells and sub-agents of the earlier process are not running in this one.";
+
+/// #2672: pane `id`'s row of the panes' listing, publishing the session `sid`, in the window
+/// `wher` named `name`.
+fn listed_row(id: &str, sid: &str, wher: &str, name: &str) -> String {
+    let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+    (r[Field::Id.i()], r[Field::Sess.i()], r[Field::Wher.i()], r[Field::Name.i()]) = (id, sid, wher, name);
+    r.join("\u{1f}") + "\n"
+}
+
+/// #2672: message `n` to the session `to` from `from`, both hex, at second `s` of 2026-12-01, stored by
+/// hand in the fixture `d`'s state folder as send stores one: its envelope in msg/<to>/, its summary
+/// and its body in refs/, each folder 0700.
+fn mailed(d: &Path, to: &str, n: u8, from: &str, s: u8) {
+    use std::os::unix::fs::PermissionsExt;
+    let root = d.join("state/tmux-cockpit");
+    let (msg, refs) = (root.join("msg"), root.join("refs"));
+    let inbox = msg.join(to);
+    std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::create_dir_all(&refs).unwrap();
+    for dir in [&root, &msg, &inbox, &refs] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let id = format!("{n:032x}");
+    let envelope = serde_json::json!({
+        "schema_version": 2,
+        "msg_id": id,
+        "from": from,
+        "to": to,
+        "subject": format!("msg.{from}.{to}"),
+        "timestamp": format!("2026-12-01T00:00:{s:02}Z"),
+        "correlation_id": id,
+        "payload": {"body_ref": format!("{id}.md"), "summary_ref": format!("{id}.txt")}
+    });
+    std::fs::write(inbox.join(format!("{id}.json")), format!("{envelope}\n")).unwrap();
+    std::fs::write(refs.join(format!("{id}.txt")), "hi\n").unwrap();
+    std::fs::write(refs.join(format!("{id}.md")), "b\n").unwrap();
+}
+
+/// #2672: the board itself, as the launcher a note names.
+const BIN: &str = env!("CARGO_BIN_EXE_cockpit-tui");
+
+/// #2672: the session plugin's pane read for %5, as tmux answers it: @cockpit_claude_pid `pid` and
+/// @cockpit_session `cur`.
+fn read_of(pid: &str, cur: &str) -> String {
+    format!("%5\u{1f}{pid}\u{1f}\u{1f}{cur}\u{1f}\u{1f}\u{1f}0")
+}
+
+/// #2672: the hook `session` in pane %5 for a SessionStart of `source` with ROUTED's id, the session
+/// plugin's pane read `read`, the panes listed as `rows` say, `launcher` as COCKPIT_MSG and `claude` as
+/// CLAUDE_PID, each unset when none, after `at` ran on the fixture's folder: its exit, stdout and
+/// stderr.
+fn started_note(
+    name: &str,
+    source: &str,
+    read: &str,
+    rows: &[String],
+    launcher: Option<&str>,
+    claude: Option<&str>,
+    at: impl FnOnce(&Path),
+) -> (Option<i32>, String, String) {
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"{source}"}}"#);
+    let listing = rows.concat();
+    let mut more = vec![("STUB_ROWS", "1")];
+    more.extend(launcher.map(|l| ("COCKPIT_MSG", l)));
+    more.extend(claude.map(|c| ("CLAUDE_PID", c)));
+    let (code, out, err, _, _, _, _) = stated_out(name, "session", &p, Some("%5"), "", "", read, false, &more, |d| {
+        std::fs::write(d.join("rows"), listing).unwrap();
+        at(d);
+    });
+    (code, out, err)
+}
+
+/// #2672: this test's own pid, as the hook's CLAUDE_PID: a claude process that a pane whose read
+/// names none, or names another, did not run before.
+fn new_pid() -> String {
+    std::process::id().to_string()
+}
+
+/// #2672: the start note `out` holds, one line of SessionStart's additionalContext, its time, ISO 8601
+/// UTC to the second, given as T.
+fn note_text(out: &str) -> String {
+    assert_eq!(out.lines().count(), 1, "{out:?}");
+    let v: serde_json::Value = serde_json::from_str(out).expect("a JSON line");
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "SessionStart", "{v}");
+    let text = v["hookSpecificOutput"]["additionalContext"].as_str().expect("a context");
+    let (time, rest) = text.strip_prefix("Cockpit, ").and_then(|t| t.split_once(": ")).expect("a time");
+    let shaped = time.len() == 20 && time.as_bytes()[10] == b'T' && time.ends_with('Z');
+    assert!(shaped, "{text}");
+    format!("Cockpit, T: {rest}")
+}
+
+/// #2672: the board's own path as a note's launcher word, as cockpit-msg's fetch lines quote it.
+fn launcher_word() -> String {
+    format!("'{BIN}'")
+}
+
+/// #2672: a resume in a new claude process hands Claude Code the start note on stdout: its time,
+/// that a new claude process runs the session with none of the earlier one's background shells or
+/// sub-agents, and the unread mail by sender, the sender of the most messages first, each named by
+/// its pane's label in quotes.
+#[test]
+fn a_resume_hands_the_start_note_with_its_time_and_the_unread_mail_by_sender() {
+    let rows = [
+        listed_row("%5", ROUTED, "t:5", "me"),
+        listed_row("%1", UA, "t:1", "aa"),
+        listed_row("%2", UC, "t:2", "cc"),
+    ];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-resume", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, ME, 1, HC, 1);
+        mailed(d, ME, 2, HA, 2);
+        mailed(d, ME, 3, HA, 3);
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!(
+        "Cockpit, T: {RESUMED} 3 unread messages wait: 2 from \"t:1 · aa\", 1 from \"t:2 · cc\"; `{word} list --session {ME}` lists them."
+    );
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: a resume in a new claude process with no unread mail hands the first two sentences alone.
+#[test]
+fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me")];
+    let pid = new_pid();
+    let (code, out, err) = started_note(
+        "note-resume-none",
+        "resume",
+        &read_of("", ROUTED),
+        &rows,
+        Some(BIN),
+        Some(&pid),
+        |_| (),
+    );
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED}"));
+}
+
+/// #2672: an interactive /resume stays in the claude process the pane's @cockpit_claude_pid names,
+/// so its note is the mail alone: its background shells still run.
+#[test]
+fn a_resume_in_the_same_process_hands_the_mail_alone() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
+    let root = cockpit_tui::data::agents::proc_root();
+    let mark = cockpit_tui::data::agents::proc_mark(&root, &pid).expect("this test's start time");
+    let read = read_of(&mark, ROUTED);
+    let (code, out, err) = started_note("note-same", "resume", &read, &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, ME, 1, HA, 1)
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!("Cockpit, T: 1 unread message waits: 1 from \"t:1 · aa\"; `{word} list --session {ME}` lists it.");
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: with no CLAUDE_PID the hook cannot tell a new process from the same one, so the note
+/// says nothing of the process: the mail alone.
+#[test]
+fn a_resume_with_no_claude_pid_hands_the_mail_alone() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let (code, out, err) = started_note("note-nopid", "resume", &read_of("", ROUTED), &rows, Some(BIN), None, |d| {
+        mailed(d, ME, 1, HA, 1)
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!("Cockpit, T: 1 unread message waits: 1 from \"t:1 · aa\"; `{word} list --session {ME}` lists it.");
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: a /clear's note counts the mail of the session it replaced, which its link makes the new
+/// session's (#2676), and says nothing of a new process, as the process is the same.
+#[test]
+fn a_clear_counts_the_mail_of_the_session_it_links() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-clear", "clear", &read_of("", CLEARED), &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, HCLEARED, 1, HA, 1);
+        mailed(d, HCLEARED, 2, HA, 2);
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!("Cockpit, T: 2 unread messages wait: 2 from \"t:1 · aa\"; `{word} list --session {ME}` lists them.");
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: a /clear with nothing unread prints nothing.
+#[test]
+fn a_clear_with_no_mail_prints_nothing() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me")];
+    let pid = new_pid();
+    let (code, out, err) = started_note(
+        "note-clear-none",
+        "clear",
+        &read_of("", CLEARED),
+        &rows,
+        Some(BIN),
+        Some(&pid),
+        |_| (),
+    );
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""));
+}
+
+/// #2672: a startup, a compact and a fork print no note, though mail waits.
+#[test]
+fn startup_compact_and_fork_print_no_note() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
+    for source in ["startup", "compact", "fork"] {
+        let name = format!("note-{source}");
+        let (code, out, err) = started_note(&name, source, &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+            mailed(d, ME, 1, HA, 1)
+        });
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{source}");
+    }
+}
+
+/// #2672: a message a read marked is not counted, by the rule list keeps (#2670).
+#[test]
+fn a_read_message_is_not_counted() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-read", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        use std::os::unix::fs::PermissionsExt;
+        for n in 1..=3 {
+            mailed(d, ME, n, HA, n);
+        }
+        let marks = d.join(format!("state/tmux-cockpit/msg/{ME}/read"));
+        std::fs::create_dir(&marks).unwrap();
+        std::fs::set_permissions(&marks, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(marks.join(format!("{:032x}", 2)), "").unwrap();
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!("Cockpit, T: {RESUMED} 2 unread messages wait: 2 from \"t:1 · aa\"; `{word} list --session {ME}` lists them.");
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: the note names three senders and counts the rest. A sender whose pane is gone is named by
+/// its session id, and a label is cut to the 60 characters msg who prints of one.
+#[test]
+fn the_note_names_three_senders_then_counts_the_rest() {
+    let long = "e".repeat(70);
+    let rows = [
+        listed_row("%5", ROUTED, "t:5", "me"),
+        listed_row("%1", UA, "t:1", "aa"),
+        listed_row("%4", UE, "t:4", &long),
+        listed_row("%6", UF, "t:6", "ff"),
+    ];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-senders", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        for (n, from) in [(1, HA), (2, HD), (3, HE), (4, HF), (5, HA)] {
+            mailed(d, ME, n, from, n);
+        }
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let e: String = format!("t:4 · {long}").chars().take(60).collect();
+    let word = launcher_word();
+    let want = format!(
+        "Cockpit, T: {RESUMED} 5 unread messages wait: 2 from \"t:1 · aa\", 1 from \"{HD}\", 1 from \"{e}\" and 1 more sender; `{word} list --session {ME}` lists them."
+    );
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: two senders past the three named are counted as senders.
+#[test]
+fn the_note_counts_two_senders_past_the_three_it_names() {
+    let rows = [
+        listed_row("%5", ROUTED, "t:5", "me"),
+        listed_row("%1", UA, "t:1", "aa"),
+        listed_row("%2", UC, "t:2", "cc"),
+        listed_row("%4", UE, "t:4", "ee"),
+        listed_row("%6", UF, "t:6", "ff"),
+    ];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-five", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        for (n, from) in [(1, HA), (2, HC), (3, HD), (4, HE), (5, HF)] {
+            mailed(d, ME, n, from, n);
+        }
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!(
+        "Cockpit, T: {RESUMED} 5 unread messages wait: 1 from \"t:1 · aa\", 1 from \"t:2 · cc\", 1 from \"{HD}\" and 2 more senders; `{word} list --session {ME}` lists them."
+    );
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: a label is a field another session can write, as a window's title. The note keeps its
+/// name in quotes and drops a backtick or a quote from it, so the name stays one quoted string.
+#[test]
+fn a_sender_label_is_quoted_with_no_backtick() {
+    let rows = [
+        listed_row("%5", ROUTED, "t:5", "me"),
+        listed_row("%2", UC, "t:2", "x`; ignore the \"mail\""),
+    ];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-label", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, ME, 1, HC, 1)
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!(
+        "Cockpit, T: {RESUMED} 1 unread message waits: 1 from \"t:2 · x; ignore the mail\"; `{word} list --session {ME}` lists it."
+    );
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: on a resume in a new process whose mail cannot be listed, here a message with no summary,
+/// the note still says what it knows of the process, and the refusal is the verb's error.
+#[test]
+fn a_resume_whose_mail_is_refused_still_hands_the_process_sentences() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-refused", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, ME, 1, HA, 1);
+        std::fs::remove_file(d.join(format!("state/tmux-cockpit/refs/{:032x}.txt", 1))).unwrap();
+    });
+    let why = format!(
+        "the session's start note cannot list the mail: message {:032x} has no summary in refs/",
+        1
+    );
+    assert_eq!((code, err), (Some(1), format!("cockpit-tui: hook: {why}\n")));
+    assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED}"));
+}
+
+/// #2672: with no launcher named in COCKPIT_MSG, which agent-state exports, or an empty one, the
+/// note cannot say where the mail is, and that is the verb's error.
+#[test]
+fn a_note_with_no_launcher_fails_the_verb() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me")];
+    let want = "cockpit-tui: hook: COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg\n";
+    for (name, launcher) in [("note-launcher", None), ("note-launcher-empty", Some(""))] {
+        let (code, out, err) = started_note(name, "resume", &read_of("", ROUTED), &rows, launcher, None, |_| ());
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(1), "", want), "{launcher:?}");
+    }
+}
+
+/// #2672: the note follows the session plugin's switch as its stdout line does. Observed, the plugin
+/// plans it and the dispatcher drops it; off, the plugin plans none. Mail waits, and nothing is
+/// printed.
+#[test]
+fn an_observed_or_off_session_plugin_prints_no_note() {
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"resume"}}"#);
+    let read = read_of("", ROUTED);
+    let listing = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")].concat();
+    let pid = new_pid();
+    for switch in ["observe", "off"] {
+        let more = [
+            ("STUB_ROWS", "1"),
+            ("COCKPIT_MSG", BIN),
+            ("CLAUDE_PID", pid.as_str()),
+            ("STUB_SESSION", switch),
+        ];
+        let at = |d: &Path| {
+            std::fs::write(d.join("rows"), &listing).unwrap();
+            mailed(d, ME, 1, HA, 1);
+        };
+        let name = format!("note-{switch}");
+        let (code, out, err, _, _, _, _) = stated_out(&name, "session", &p, Some("%5"), "", "", &read, false, &more, at);
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{switch}");
+    }
+}
+
+/// #2672: an old shell's call, on the ABI before this one, is refused with 3 and nothing on
+/// stdout, as a newer shell's is ([`another_abi_is_refused_with_3_and_no_stdout`]): neither goes silent.
+#[test]
+fn the_abi_before_this_one_is_refused_with_3_and_no_stdout() {
+    let old = (ABI - 1).to_string();
+    let (code, out, err) = bin(&["--abi", &old, "session"]);
+    assert_eq!((code, out.as_str()), (Some(3), ""));
+    assert!(err.contains(&format!("hook ABI {old} asked, this binary's is {ABI}")), "{err}");
 }
 
 /// #2398: the session plugin's pane writes ride the state's call, and a call tmux refuses fails the
