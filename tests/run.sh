@@ -18543,6 +18543,12 @@ wd5() {                       # wd5 <args...> -> tmux-review's exit|its stderr
         </dev/null 2>&1 >/dev/null); rc=$?
     printf '%s|%s' "$rc" "$e"
 }
+wd_lib() {                    # <board> <code> <args...>: the code, after lib/workdir.sh loads
+    local b=$1 c=$2; shift 2
+    (cd "$WD" && TMUX="$WDSP,0,0" HOME="$WD/home" COCKPIT_TUI_BIN="$b" timeout 20 \
+        bash -c '. "$1/scripts/lib/workdir.sh" || exit 9; shift; '"$c" _ "$DIR" "$@" \
+        </dev/null 2>&1)
+}
 is "a stub's absolute directory is taken" "1 $WD/other" "$(wd_ct ok "$WDP")"
 is "and it was asked as workdir <pane>" "workdir $WDP" "$(cat "$WD/ct.log")"
 # #2467: the binary's answer is the folder, its rule the one rule: no second pick here. An answer
@@ -18633,12 +18639,6 @@ is "tmux-review --loop with a pane (REVIEW_PANE_ID): a refused board ends it, ex
 is "tmux-review --compose reads no pane: a refused board does not end it with exit 5" "ran" \
    "$(COCKPIT_TUI_BIN="$WD/vt" wd --compose "$WD/st" >/dev/null
       case $? in 5) echo refused ;; *) echo ran ;; esac)"
-wd_lib() {                    # <board> <code> <args...>: the code, after lib/workdir.sh loads
-    local b=$1 c=$2; shift 2
-    (cd "$WD" && TMUX="$WDSP,0,0" HOME="$WD/home" COCKPIT_TUI_BIN="$b" timeout 20 \
-        bash -c '. "$1/scripts/lib/workdir.sh" || exit 9; shift; '"$c" _ "$DIR" "$@" \
-        </dev/null 2>&1)
-}
 : > "$WD/vt.log"
 is "pane_workdir on an agent pane with a refused board: status 3, no folder, pane_no_dir's line" \
    "3||$wd_w: $wd_fix|--version;" \
@@ -27300,9 +27300,6 @@ cat > "$PND/rec/tmux" <<PNREC
 #!/bin/sh
 . "\$TMUX_STUB_FLAGS"
 [ "\$1" = display ] && { cat "$PND/now"; exit 0; }
-# pane_workdir's read (#2247) is not an action: the pane's row, its id, no @cockpit_dir and the
-# block's folder as its cwd, unrecorded
-[ "\$1 \$2 \$3" = "display-message -p -t" ] && { printf '%s\037\037%s\n' "\$4" $(tq "$PND/p"); exit 0; }
 # #365 child 5: the basket option's value, as the case set it in bopt
 [ "\$1" = show-options ] && { cat "$PND/bopt" 2>/dev/null; exit 0; }
 # the @cockpit_glyphs read (#293) is not an action: unset, unrecorded
@@ -27331,7 +27328,8 @@ cat > "$PND/p/bin/cockpit-tui" <<PNSTUB
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 # label (#1407): a fixed lbl<N>, the pane the wrapper asked about
 [ "\$1" = label ] && { printf 'lbl%s\n' "\${2#%}"; exit 0; }
-[ "\$1" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
+# workdir (#2467): the block's folder, without a tmux read, since the tmux here only records
+[ "\$1" != workdir ] || { printf '%s\n' $(tq "$PND/p"); exit 0; }
 dir=\${COCKPIT_ACTION%/*}
 stat -c %a "\$dir" > "$PND/dmode"
 printf evil > "\$COCKPIT_ACTION.clean"
@@ -36345,6 +36343,9 @@ exec $(tq "$TMUX_REAL") -S $(tq "$LHK") "\$@"
 LHTMUX
 cat > "$LHD/bin3" <<LHBIN
 #!/bin/sh
+# The panel's own folder read is the block's folder: an unread agent list would make the board's
+# workdir refuse the pane with exit 3 (#2467), and the panel would not open.
+[ "\$1" != workdir ] || { printf '%s\n' $(tq "$LHD"); exit 0; }
 [ "\$1" = panel ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 printf 'D=[%s]' "\${COCKPIT_PANEL_DROPPED:-}" > $(tq "$LHD/d3")
 LHBIN
@@ -48353,12 +48354,16 @@ is "a shell pane's @cockpit_dir is the folder a hide keeps" "$PGD/a" \
    "$(cat "$PGD/state/tmux-cockpit/panel/$pgs-${pgd#%}.wd" 2>/dev/null)"
 rm -f "$PGD/hide"
 # A pane gone between the command check and the folder read: a tmux first on the panel's PATH
-# kills it once it has answered the command read.
+# kills it once it has answered the panel's command read, and drops $PGD/wd, so the folder read
+# is the board's own, which says a gone pane with exit 4 (#2467).
 mkdir -p "$PGD/bin"
 cat > "$PGD/bin/tmux" <<PGTMUX
 #!/bin/sh
 $(tq "$SHIM/tmux") "\$@"; rc=\$?
-case "\$*" in *pane_current_command*) $(tq "$SHIM/tmux") kill-pane -t "\$4" ;; esac
+[ "\$1" = display ] || exit \$rc
+case "\$*" in
+*pane_current_command*) $(tq "$SHIM/tmux") kill-pane -t "\$4"; rm -f $(tq "$PGD/wd") ;;
+esac
 exit \$rc
 PGTMUX
 chmod +x "$PGD/bin/tmux"
@@ -48369,8 +48374,9 @@ is "a pane gone before the paste: nothing sent, and the note says it is gone" \
    "✕ cockpit: the pane $pgk is gone; nothing sent" "$(pg_run "$pgk")"
 PGENV=$pg_env
 # The open asks pane_workdir too, so a well-formed id that names no pane is refused before the
-# binary runs. With a hide pending, a binary that ran would keep a state and a .wd for it.
-: > "$PGD/bargv"; touch "$PGD/hide"
+# binary runs. With a hide pending, a binary that ran would keep a state and a .wd for it. The
+# folder read is the board's own (#2467).
+rm -f "$PGD/wd"; : > "$PGD/bargv"; touch "$PGD/hide"
 is "a pane id tmux does not know: the panel says it is gone and does not open" \
    "✕ cockpit: the pane %99999 is gone|0|" \
    "$(pg_run %99999)|$(grep -c . "$PGD/bargv")|$(ls "$PGD/state/tmux-cockpit/panel" 2>/dev/null |
