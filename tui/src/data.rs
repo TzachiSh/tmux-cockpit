@@ -2702,14 +2702,17 @@ fn plain_work(dir: &str, cwd: &str) -> workdir::WorkDir {
 pub enum NoWorkdir {
     /// Another pane, or none, answered the read: tmux takes `-t` quietly ([`pane_answer`]).
     Gone,
-    /// tmux did not answer the read, or gave a row short of FIELDS (#1374).
+    /// tmux did not answer the read, gave a row short of FIELDS (#1374), or did not answer the read
+    /// of the agent list ([`agents_read`]), without which the agent test would take an agent's pane
+    /// for no agent's and give it the plain rule's folder.
     Unread,
 }
 
 /// [`pane_work`]'s folder off one FIELDS read (#2467), which holds the pane's id, `@cockpit_dir`
 /// and cwd, so no second read can fail between the agent test and the folder: an agent's by the
 /// board's per-row code, any other pane's, or an agent's whose folder is not on disk, by
-/// [`plain_work`].
+/// [`plain_work`]. The agent list is read in the same pass, once, and an unread one is
+/// [`NoWorkdir::Unread`], as [`label_of`] refuses it.
 pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
     // a pass of its own: the agent test asks for the agent list once for the row (#2371)
     let _pass = ReadPass::begin();
@@ -2721,6 +2724,7 @@ pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
     if f.len() < FIELDS_N {
         return Err(NoWorkdir::Unread);
     }
+    agents_read().map_err(|_| NoWorkdir::Unread)?;
     let agent = row_pane(&f, &mut None, false).and_then(|(p, _)| agent_work(p, &f));
     Ok(agent.map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w))
 }

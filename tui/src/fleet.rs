@@ -118,8 +118,8 @@ fn usage() -> i32 {
 /// the board's FIELDS ([`crate::data::workdir_read`]). Exit 4 and nothing on stdout when the pane is
 /// not there, an exit no board before #2467 gives, so lib/workdir.sh's pane_workdir tells a gone
 /// pane from an older board's exit 1; exit 3, one line on stderr and nothing on stdout when tmux
-/// does not answer that read or gives a row short of FIELDS, which pane_workdir gives as its
-/// status 2; exit 2 for a missing or malformed id. `workdir --set <dir> %N` makes `<dir>` the pane's folder set
+/// does not answer that read, gives a row short of FIELDS or does not answer the read of the agent
+/// list, which pane_workdir gives as its status 2; exit 2 for a missing or malformed id. `workdir --set <dir> %N` makes `<dir>` the pane's folder set
 /// by hand ([`workdir_set`], #2118).
 pub fn workdir_main(args: &[String]) -> i32 {
     let (source, args) = match args {

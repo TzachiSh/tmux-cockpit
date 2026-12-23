@@ -52,7 +52,8 @@ impl Rig {
         std::fs::create_dir_all(d.join("bin")).unwrap();
         let s = d.display();
         // display-message answers for the -t pane only, as tmux does; nothing for a missing one.
-        // STUB_READ_FAIL fails every read, as a tmux that cannot answer does (#2467).
+        // STUB_READ_FAIL fails every display-message, as a tmux that cannot answer does, and
+        // STUB_LIST_FAIL the read of the agent list (#2467).
         fake::stub_tmux(
             &d.join("bin/tmux"),
             &format!(
@@ -61,7 +62,7 @@ impl Rig {
                  list-panes) listed \"$@\" < '{s}/rows' ;;\n\
                  display-message) [ -z \"$STUB_READ_FAIL\" ] || exit 1\n\
                    grep -a \"^$4$us\" '{s}/rows' || printf '\\037%.0s' $(seq 15) ;;\n\
-                 show-option) printf '|claude|codex|' ;;\n\
+                 show-option) [ -z \"$STUB_LIST_FAIL\" ] || exit 1; printf '|claude|codex|' ;;\n\
                  esac\n",
                 listed = fake::LISTED
             ),
@@ -255,6 +256,23 @@ fn workdir_exits_3_when_tmux_cannot_read_the_pane() {
     std::fs::write(r.t.0.join("rows"), row("%6", "bash", "-", "-", &launch, "106", "") + "\n").unwrap();
     r.env.push(("STUB_READ_FAIL", "1".into()));
     assert_eq!(r.run(&["workdir", "%6"]), (Some(3), String::new()));
+}
+
+/// #2467: an agent list tmux does not answer leaves the agent test blind, and an agent's pane
+/// would read as no agent's and get the plain rule's folder: exit 3 and nothing on stdout, as
+/// for a read that fails. Rows: an agent's pane and a shell's.
+#[test]
+fn workdir_exits_3_when_tmux_cannot_read_the_agent_list() {
+    let mut r = Rig::new("nolist");
+    let launch = r.dir("main");
+    let rows = [
+        row("%5", "claude", "running", "-", &launch, "105", ""),
+        row("%6", "bash", "-", "-", &launch, "106", ""),
+    ];
+    std::fs::write(r.t.0.join("rows"), rows.join("\n") + "\n").unwrap();
+    r.env.push(("STUB_LIST_FAIL", "1".into()));
+    assert_eq!(r.run(&["workdir", "%5"]), (Some(3), String::new()), "an agent's pane");
+    assert_eq!(r.run(&["workdir", "%6"]), (Some(3), String::new()), "a shell's pane");
 }
 
 /// #1066: started by hand with a caller's COCKPIT_LOG kept, this binary's
