@@ -8,13 +8,15 @@ and the agent-event line an agent's adapter sends to the core.
 `cockpit-tui -h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
 as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the folder of any
 pane, and exits 4 for a pane that is gone and 3 when tmux fails the read, and `label %N` how a
-message names it. `trace` prints one session's hook trace: by session id,
+message names it. `bar-branch %N` writes the pane's branch label into `@cockpit_branch`, which
+the status bar reads ([Status bar](../status-bar.md)): the hooks run it, exit 0 whatever came of
+it, and 2 with its usage for a missing or malformed id. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
 `--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).
 There is no `fleet` or `ask` verb: an unknown word, or none, exits 2 with
