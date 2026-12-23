@@ -217,6 +217,7 @@ impl Fold {
             ask: ask.and_then(|(_, q)| q.clone()),
             tool_failed: failed,
             interrupted: over == Over::Interrupted,
+            unread: None,
             model: since(&self.usage, ws).map(|(m, _)| m.clone()).unwrap_or_default(),
             ctx: since(&self.usage, ws).map(|(_, n)| *n),
             active: self
@@ -370,10 +371,14 @@ impl Track {
     }
 }
 
+/// #2671: why [`windowed`] read no facts, when a window of the open file could not be read.
+const READ_FAILED: &str = "a read of it failed";
+
 /// What `parse(tail(f, len, first))` says, widened to `max` when that window holds
 /// no assistant row, from the bytes appended since the last call (#492). The fold
 /// starts over when another file stands at the path, the file shrank, it was
-/// rewritten at the same length, or the window reaches back past the fold.
+/// rewritten at the same length, or the window reaches back past the fold. A window that cannot
+/// be read, as a directory at the path opens and fails its read, gives [`READ_FAILED`] (#2671).
 pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max: u64) -> Facts {
     let (file, len) = ((md.dev(), md.ino()), md.len());
     let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
@@ -389,7 +394,7 @@ pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max:
         Some(p) => p,
         None => {
             t = fresh(first);
-            let Some(p) = t.advance(f) else { return Facts::default() };
+            let Some(p) = t.advance(f) else { return Facts::unread(READ_FAILED) };
             p
         }
     };
@@ -397,7 +402,7 @@ pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max:
     if fa.tool.is_empty() && fa.text.is_empty() && len > first && first < max {
         if t.base > ws(max) {
             t = fresh(max);
-            let Some(p) = t.advance(f) else { return Facts::default() };
+            let Some(p) = t.advance(f) else { return Facts::unread(READ_FAILED) };
             partial = p;
         }
         fa = t.view(ws(max), &partial);

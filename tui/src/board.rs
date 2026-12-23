@@ -3645,7 +3645,7 @@ pub static EXTRAS: &[Extra] = &[
         expect: Some(|p| p.account.clone().unwrap_or_default()),
         checks: "account",
         offered: switchable,
-        not_here: "switch is for a claude between turns: done, error, or started with no turn running, with no background work running",
+        not_here: "switch is for a claude between turns: done, error, or started with no turn yet, with no background work running; a turn cut with Esc may have left a task running, so send it a prompt and switch it once that turn is done",
     },
 ];
 

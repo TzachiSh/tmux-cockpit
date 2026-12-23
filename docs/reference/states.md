@@ -516,8 +516,8 @@ and the shell's end wakes the session and turns it `running` again. That is
 how such a pane behaved before #1561. It shows less than is true, never a pane
 stuck on `running`. For the switch the missing count would read as no task at
 all, so the switch does not trust it after Esc: a claude whose transcript's
-newest turn row is the interrupt marker is refused, whatever the count says
-(#2671).
+newest turn row is the interrupt marker is refused, whatever the count says,
+and so is one whose transcript is found but cannot be read (#2671).
 
 The bar's fleet summary, `#{E:@cockpit_fleet}`, ends with `✦N`, the sum over
 every agent pane, in the running colour. It is empty at 0 and hidden in touch

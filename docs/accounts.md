@@ -284,7 +284,11 @@ holds its turn (`@cockpit_bg`) and its hooks saw that claude start (`@cockpit_cl
 the claude in the pane, #2671). A claude whose last turn was cut with Esc stays, though the mod
 or the idle notification has cleared its state: Esc fires no `Stop`, so `@cockpit_bg` cannot say
 that a background task the turn started is over. The switch tells such a claude by its
-transcript, whose newest turn row is then the interrupt marker. Auto mode moves only on `done` or
+transcript, whose newest turn row is then the interrupt marker. A session cut with Esc and then
+resumed in a new claude process is refused the same way until its first turn there ends, though
+the tasks of the process that was cut ended with it: the transcript does not say which process
+wrote the marker. A claude whose transcript is found but cannot be read stays too, as the switch
+cannot tell whether its last turn was cut. Auto mode moves only on `done` or
 `error`. Otherwise it moves nothing and says why, and what to do next. The
 reasons include no pool, the pane's account left out of it, no other account open or logged in,
 a login check with no answer, a reading it cannot read, a pane that is busy, still runs

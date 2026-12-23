@@ -818,6 +818,9 @@ fn busy_line(pane: &str, busy: Busy) -> String {
         Busy::Interrupted => format!(
             "{pane}'s last turn was cut with Esc, so a background task it started may still run where the switch cannot see it: send it a prompt, then switch it once that turn is done"
         ),
+        Busy::TranscriptBad(why) => format!(
+            "{pane} was not switched, as cockpit cannot read its transcript to tell whether its last turn was cut with Esc: {why}: switch it once it has had a turn"
+        ),
         Busy::ClaudeUnseen => {
             format!("{pane}'s hooks have not seen its claude start, so a turn may be running: switch it once it has had a turn")
         }
@@ -1804,7 +1807,7 @@ mod tests {
     fn every_busy_reason_has_its_own_words_at_both_reads() {
         let wait = "switch it once it is done";
         let turn = "switch it once it has had a turn";
-        let rows: [(Busy, State, String, &str); 11] = [
+        let rows: [(Busy, State, String, &str); 12] = [
             (Busy::Running, State::Running, format!("%5 is running a turn: {wait}"), "running"),
             (Busy::Asking, State::NeedsInput, format!("%5 waits for an answer in its turn: {wait}"), "needs-input"),
             (
@@ -1842,6 +1845,12 @@ mod tests {
                 State::Unknown,
                 "%5's last turn was cut with Esc, so a background task it started may still run where the switch cannot see it: send it a prompt, then switch it once that turn is done".into(),
                 "an interrupted turn",
+            ),
+            (
+                Busy::TranscriptBad("why".into()),
+                State::Unknown,
+                format!("%5 was not switched, as cockpit cannot read its transcript to tell whether its last turn was cut with Esc: why: {turn}"),
+                "a transcript it cannot read: why",
             ),
             (
                 Busy::ClaudeUnseen,

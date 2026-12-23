@@ -2449,7 +2449,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     assert!(!(e.offered)(&guessed) && !listed(&guessed), "a done the hooks did not set");
     assert_eq!(
         e.not_here,
-        "switch is for a claude between turns: done, error, or started with no turn running, with no background work running"
+        "switch is for a claude between turns: done, error, or started with no turn yet, with no background work running; a turn cut with Esc may have left a task running, so send it a prompt and switch it once that turn is done"
     );
 }
 

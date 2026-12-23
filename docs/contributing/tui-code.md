@@ -305,15 +305,17 @@ it equals that claude's `<pid>:<start>` (`data::claude_proc`'s shape), `Other`, 
 it cannot be told. A row reads it only when the hooks set no state, with one read of the
 pane's claude under `/proc`, and it is `Unset` on every other row. Only `Pane::busy` uses it,
 which with `Asker::Person` takes such a claude as between turns when the mark is `Own` and `bg`
-is `Unset`, and `interrupted` is false. `Asker::Auto` keeps the hooks' `done` or `error` alone
+is `Unset`, and `interrupted` is `Cut::No`. `Asker::Auto` keeps the hooks' `done` or `error` alone
 (#2671).
 
-**`interrupted`:** the newest turn row of the transcript is the interrupt marker, with nothing
-after it (#1330 A3): a turn began and was cut with Esc, which fires no `Stop`, so `bg` cannot say
-whether a task that turn started is over. The fetch sets it with the transcript, and
+**`interrupted`:** a `Cut`, what the transcript says of the last turn (`data::cut_of`).
+`Esc`: the newest turn row is the interrupt marker, with nothing after it (#1330 A3), so a turn
+began and was cut with Esc, which fires no `Stop`, and `bg` cannot say whether a task that turn
+started is over. `Unread`: a transcript was found but could not be opened or read, with why.
+`No` otherwise, and with no transcript. The fetch sets it with the transcript, and
 `accounts switch`'s read (`data::agent_at`) reads it only for a pane whose hooks set no state.
 Only `Pane::busy` uses it, for `Asker::Person`, which then holds the claude
-(`Busy::Interrupted`, #2671).
+(`Busy::Interrupted`, `Busy::TranscriptBad`, #2671).
 
 ### Signatures and the transcript reader
 

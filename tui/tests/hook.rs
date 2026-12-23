@@ -3057,6 +3057,29 @@ fn accounts_switch_by_hand_leaves_a_claude_whose_turn_was_interrupted() {
     );
 }
 
+/// #2671: by hand, a claude whose transcript is found but cannot be read stays, though its hooks
+/// set no state: cockpit cannot tell whether its last turn was cut with Esc. The transcript is
+/// mode 000, which `under` still finds, as a stat needs no read.
+#[test]
+fn accounts_switch_by_hand_leaves_a_claude_whose_transcript_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-switch-fresh-unread");
+    let (mut env, mut row) = switch_rig(&f);
+    fresh_claude(&f, &mut env, &mut row);
+    let pj = f.0.join(".claude/projects/-w");
+    std::fs::create_dir_all(&pj).unwrap();
+    let t = pj.join(format!("{}.jsonl", row[Field::Sess.i()]));
+    std::fs::write(&t, "").unwrap();
+    std::fs::set_permissions(&t, std::fs::Permissions::from_mode(0o000)).unwrap();
+    row[Field::Transcript.i()] = t.display().to_string();
+    put_row(&f, &row);
+    switch_refused(
+        &f,
+        &env,
+        "%5 was not switched, as cockpit cannot read its transcript to tell whether its last turn was cut with Esc: Permission denied (os error 13): switch it once it has had a turn",
+    );
+}
+
 /// #2671: auto mode keeps the hooks' done or error alone: a claude with no state from its hooks
 /// stays, though a person could move it, and the log says why.
 #[test]
