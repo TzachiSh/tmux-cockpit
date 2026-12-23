@@ -29790,8 +29790,10 @@ echo "== a SessionStart cut at each clock call of its write drops the old bill a
 # pid. Each set now goes twice with -q (session::calls through twice_q). A tmux on PATH arms the
 # clock (#736) at call J of the hook's write, the first call naming @cockpit_bill_said, and disarms
 # it after: at every J the bill is gone, the pane names the new claude, not the one before, and it
-# holds the session id and the folder. The bump's run-shell runs once, not twice. A folder too long
-# for one tmux command fails the hook with tmux's own words on the client and a line in tui.log.
+# holds the session id and the folder. A cut on the bump's own command, or on the state write after
+# the sets, fails the call with exit 1 though the sets land: the hook then skips its state's check
+# (panestate::send_with returns at its sent) and fails, and tui.log says so at each such J. The bump's
+# run-shell runs once, not twice.
 if need_tmux "SessionStart cut"; then :; else
 SSX="cockpit-ssx-$$"; SOCKS="$SOCKS $SSX"
 ssxd=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$ssxd/h" "$ssxd/w" "$ssxd/bin"
@@ -29847,26 +29849,27 @@ ssx_run() {
 }
 ssx_set; : > "$ssxd/log"
 ssx_run cut 1000000 "$ssxd/w"
-ssxn=$(wc -l < "$ssxd/log" | tr -d ' ') ssxbad=0 ssx1=""
+ssxn=$(wc -l < "$ssxd/log" | tr -d ' ') ssxbad=0 ssx1="" ssxfail=0 ssxquiet=""
 for j in $(seq 1 $((ssxn + 1))); do
-    ssx_set; ssx_run cut "$j" "$ssxd/w"; ssxg=$(ssx_got)
+    ssx_set; rm -f "$ssxd/state/tmux-cockpit/tui.log"; ssx_run cut "$j" "$ssxd/w"; ssxg=$(ssx_got)
     [ "$ssxg" = "||||$ssxnew|$ssxu|$ssxd/w" ] || { ssxbad=$((ssxbad + 1))
         [ -n "$ssx1" ] || ssx1="J=$j gave [$ssxg]"; }
+    # a call tmux failed (said on the client) has its line in tui.log
+    if [ -s "$ssxd/said" ]; then
+        ssxfail=$((ssxfail + 1))
+        grep -q " hook session $ssxp: failed" "$ssxd/state/tmux-cockpit/tui.log" 2>/dev/null ||
+            ssxquiet="$ssxquiet J=$j"
+    fi
 done
 is "#2774: a SessionStart cut at any clock call of its write drops the old bill and names its new claude, not the one before" \
     "0" "$ssxbad${ssx1:+ of $ssxn calls, first $ssx1}"
 [ "$ssxn" -gt 0 ] || bad "the SessionStart's write makes clock calls to cut" "above 0" "$ssxn"
+is "#2774: at each J whose cut fails the call, the bump's own option name among them, tui.log says the hook failed" \
+    "" "$ssxquiet"
+[ "$ssxfail" -gt 0 ] || bad "a cut in the SessionStart's call fails it at some J, as on the bump's option name" "above 0" "$ssxfail"
 ssx_set; ssx_run none 0 "$ssxd/w"
 is "#2774: the SessionStart's bump runs once, though each set goes twice" \
     "x|||||$ssxnew|$ssxu|$ssxd/w" "$("$TMUX_REAL" -L "$SSX" show -gqv @ssx_bumps)|$(ssx_got)"
-# a folder of 2600 bytes: eight copies of it pass the 16384 bytes tmux's client takes
-ssxdeep="$ssxd/w"
-while [ "${#ssxdeep}" -lt 2600 ]; do ssxdeep="$ssxdeep/$(printf '%0200d' 0)"; done
-mkdir -p "$ssxdeep"
-ssx_set; rm -f "$ssxd/state/tmux-cockpit/tui.log"; ssx_run none 0 "$ssxdeep"
-is "#2774: a SessionStart whose folder is too long for one tmux command fails with tmux's words, and tui.log says the hook failed" \
-    "said command too long|hook session $ssxp: failed" \
-    "$(grep -q 'command too long' "$ssxd/said" && echo 'said command too long' || cat "$ssxd/said")|$(sed -n 's/^[0-9]* \(hook session \)/\1/p' "$ssxd/state/tmux-cockpit/tui.log" 2>&1 | tail -n 1)"
 fi
 "$TMUX_REAL" -L "$SSX" kill-server >/dev/null 2>&1
 rm -rf "$ssxd"

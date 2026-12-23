@@ -166,7 +166,9 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// a format whose time limit can cut it: a plain set then fails and drops the rest of the call, so
 /// a cut on the id could leave a new claude the bill of the one before. One call takes one cut, and
 /// the other copy lands. The bump's run-shell stays single in its place: a second copy would bump
-/// twice, and a cut on it loses only its own bump, never what follows (tmux 3.8, probed).
+/// twice, and a cut on it loses only its own bump, never what follows (tmux 3.8, probed). A cut
+/// on the bump's own command fails the call with exit 1 though the sets landed: the dispatcher
+/// then skips the state's check (`panestate::send_with`) and the hook fails, which tui.log says.
 /// Doubled, the folder goes in eight times and the transcript twice, so a folder, the old folder
 /// and the transcript of up to 1 KB each fit tmux's 16384-byte command
 /// ([`tests::the_longest_start_fits_one_tmux_command`]); a longer call fails the hook loudly
