@@ -20,13 +20,13 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-kept-pass-{}", std::process::id())));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
-    let row = |id: &str, pid: &str| {
+    let row_as = |id: &str, pid: &str, state: &str| {
         fake::board_row_at(&[
             (Field::Id, id),
             (Field::Wher, "w:0"),
             (Field::Name, "win"),
             (Field::Cmd, "bash"),
-            (Field::State, "-"),
+            (Field::State, state),
             (Field::Title, "-"),
             (Field::Msg, "-"),
             (Field::Sess, "-"),
@@ -37,8 +37,10 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
             (Field::Win, "@1"),
         ])
     };
+    let row = |id: &str, pid: &str| row_as(id, pid, "-");
     let rows = [row("%1", "101"), row("%2", "102"), row("%3", "103")].join("\n");
-    std::fs::write(dir.join("rows"), rows + "\n").unwrap();
+    let rows_all = rows + "\n";
+    std::fs::write(dir.join("rows"), &rows_all).unwrap();
     // every read of the list fails, as a tmux that does not answer, and leaves a line in `calls`,
     // until the test makes `answer`: then it names claude, as cockpit.tmux sets it (#2683).
     // list-panes gives the rows as each listing asks for them (#2718).
@@ -98,12 +100,16 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     assert_eq!(account_at("%1"), None, "with the list unread, %1 is no agent's");
     assert_eq!(calls(), 4, "one_row's read asks for the list once, whatever its tree");
     // the panel's open of %1, whose window runs htop, a command not in LOCAL_CMDS: the board's
-    // facts, is_local, the label and App::new each want the list (#2518)
-    assert!(open("%1").is_some(), "%1 read as gone");
+    // facts, is_local, the label and App::new each want the list (#2518). %1 is marked with
+    // @panestate here, an agent's without the list, so its folder is known and the open goes on
+    // (#2467): an unmarked pane's open would stop at its folder, before the other reads.
+    std::fs::write(dir.join("rows"), row_as("%1", "101", "running") + "\n").unwrap();
+    assert_eq!(open("%1").err(), None, "%1 read as gone");
     assert_eq!(calls(), 5, "the panel's open asks for the list once");
     // a capture outside the open, as a refresh's, wants it for all but App::new
-    assert!(capture("%1").is_some(), "%1 read as gone");
+    assert_eq!(capture("%1").err(), None, "%1 read as gone");
     assert_eq!(calls(), 6, "a capture on its own asks for the list once");
+    std::fs::write(dir.join("rows"), &rows_all).unwrap();
     // label_of, review-gate's hook line's: the row's agent test and the list's own read take one
     // no answer (#2683)
     assert_eq!(label_of("%1"), Err(NoLabel::ListUnread), "with the list unread, %1 has no label");

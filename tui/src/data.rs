@@ -934,9 +934,9 @@ thread_local! {
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
 /// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`],
-/// [`one_row`], [`workdir_read`], [`label_of`], [`set_workdir`], the panel's capture and the
-/// panel's open hold one. A guard begun while a pass is open joins that pass, and only the guard
-/// that opened it ends it: one pass per outermost guard (#2518).
+/// [`one_row`], [`workdir_read`], [`label_of`], [`set_workdir`], [`pane_work`], the info screen's
+/// gather, the panel's capture and the panel's open hold one. A guard begun while a pass is open
+/// joins that pass, and only the guard that opened it ends it: one pass per outermost guard (#2518).
 pub(crate) struct ReadPass {
     /// this guard opened the pass, as none was open at its begin, so its drop ends the pass
     owner: bool,
@@ -2135,8 +2135,8 @@ fn agents_listed() -> Option<bool> {
 }
 
 /// The agent list read, for a caller that must refuse without it: while the list is unread,
-/// [`agentish`] names no command an agent's. The layout save's, `cockpit-tui resume`'s and
-/// [`agents_on`]'s.
+/// [`agentish`] names no command an agent's. The layout save's, `cockpit-tui resume`'s,
+/// [`agents_on`]'s, and [`row_work`]'s, for [`pane_work`] and the info screen (#2467).
 pub(crate) fn agents_read() -> Result<(), &'static str> {
     agents_listed().map(drop).ok_or(AGENTS_UNREAD)
 }
@@ -2666,15 +2666,39 @@ pub struct AgentFacts {
     pub model: String,
 }
 
-/// The folder a pane works in (#2467): [`workdir_agent`]'s for an agent's pane whose folder is on
-/// disk (#507), else [`plain_work`]. The panel's capture, the window `accounts start` opens
-/// (#1724) and the pane `accounts switch` restarts (#1725) take it so. `cockpit-tui workdir` (#500)
-/// takes the same rule off one read ([`workdir_read`]), and so does the info screen off the row it
-/// reads for its agent test ([`agent_work`]). lib/workdir.sh's pane_workdir asks `workdir` for every
-/// shell reader.
-pub fn pane_work(pane: &str, cwd: &str, dir: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
-    let (work, agent) = workdir_agent(pane).unzip();
-    (work.unwrap_or_else(|| plain_work(dir, cwd)), agent)
+/// The folder a pane works in (#2467), by [`row_work`] off [`pane_row`]'s read, with `dir`, the
+/// pane's `@cockpit_dir`, and `cwd`, its `pane_current_path`, for the plain rule. The panel's
+/// capture, the window `accounts start` opens (#1724) and the pane `accounts switch` restarts
+/// (#1725) take it so. One [`ReadPass`], so the agent test and the check of the agent list take
+/// one answer. `cockpit-tui workdir` (#500) takes the same rule off one read ([`workdir_read`]),
+/// and the info screen takes [`row_work`] off the row it reads for its agent test.
+/// lib/workdir.sh's pane_workdir asks `workdir` for every shell reader.
+pub fn pane_work(pane: &str, cwd: &str, dir: &str) -> Result<(workdir::WorkDir, Option<AgentFacts>), &'static str> {
+    let _pass = ReadPass::begin();
+    let row = pane_row(pane);
+    row_work(row, agents_read(), dir, cwd)
+}
+
+/// The folder of a pane off [`pane_row`]'s answer `row` (#2467): an agent's by [`agent_work`] when
+/// that folder is on disk (#507), with its facts, else [`plain_work`]'s off `dir` and `cwd`. A
+/// read tmux did not answer is its `Err`, as no folder is known. A pane `pane_row` gives no row
+/// for is no agent's by a test that needs the agent list, as a pane marked with @panestate is an
+/// agent's without it. So when `listed`, [`agents_read`]'s answer in the same pass, says the list
+/// is unread, that pane's folder is not known, and the `Err` is why. A row's answer stands
+/// whatever the list's.
+pub(crate) fn row_work(
+    row: Result<Option<(Pane, Vec<String>)>, &'static str>,
+    listed: Result<(), &'static str>,
+    dir: &str,
+    cwd: &str,
+) -> Result<(workdir::WorkDir, Option<AgentFacts>), &'static str> {
+    let Some((p, f)) = row? else {
+        listed?;
+        return Ok((plain_work(dir, cwd), None));
+    };
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    let (work, agent) = agent_work(p, &f, &transcript::roots(&accounts::listed())).unzip();
+    Ok((work.unwrap_or_else(|| plain_work(dir, cwd)), agent))
 }
 
 /// The folder of a pane that is no agent's, or an agent's whose folder is not on disk (#2467):
@@ -2702,10 +2726,9 @@ pub enum NoWorkdir {
 
 /// [`pane_work`]'s folder off one FIELDS read (#2467), which holds the pane's id, `@cockpit_dir`
 /// and cwd, with [`workdir_tail`]'s cwd after it, so no second read can fail between the agent
-/// test and the folder: an agent's by the
-/// board's per-row code, any other pane's, or an agent's whose folder is not on disk, by
-/// [`plain_work`]. The agent list is read in the same pass, once, and an unread one is
-/// [`NoWorkdir::Unread`], as [`label_of`] refuses it.
+/// test and the folder: an agent's by the board's per-row code, any other pane's, or an agent's
+/// whose folder is not on disk, by [`plain_work`]. The agent list is read in the same pass, once,
+/// and an unread one is [`NoWorkdir::Unread`], as [`label_of`] refuses it.
 pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
     // a pass of its own: the agent test asks for the agent list once for the row (#2371)
     let _pass = ReadPass::begin();
@@ -2721,7 +2744,7 @@ pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
         _ => return Err(NoWorkdir::Unread),
     };
     agents_read().map_err(|_| NoWorkdir::Unread)?;
-    let agent = row_pane(f, &mut None, false).and_then(|(p, _)| agent_work(p, f));
+    let agent = row_pane(f, &mut None, false).and_then(|(p, _)| agent_work(p, f, &transcript::roots(&accounts::listed())));
     Ok(agent.map_or_else(|| plain_work(f[Field::Dir.i()], cwd), |(w, _)| w))
 }
 
@@ -2738,20 +2761,12 @@ pub(crate) fn blank_us(f: &str) -> String {
     format!("#{{s/{SEP}/ /:{f}}}")
 }
 
-/// An agent's pane's folder off one `display-message` of the board's own FIELDS and the same
-/// per-row code as the fetch, and the facts the same read gave on its agent (#1353). `None` for a
-/// pane that is not there, is not an agent's, or whose folder is not on disk (#507). Unlike the
-/// fetch it never runs `claude agents` (hundreds of ms): a pane with no @cockpit_session has no
-/// transcript to read.
-pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
-    let (p, f) = one_row(pane)?;
-    agent_work(p, &f.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
-/// An agent's folder and facts off its FIELDS row `f`, which [`row_pane`] gave `p` for, or `None`
-/// when that folder is not on disk (#507).
-fn agent_work(mut p: Pane, f: &[&str]) -> Option<(workdir::WorkDir, AgentFacts)> {
-    let w = workdir::choose(&work_candidates(&mut p, f, &transcript::roots(&accounts::listed())));
+/// An agent's folder and facts off its FIELDS row `f`, which [`row_pane`] gave `p` for, its
+/// transcript found under `roots` ([`transcript::roots`]), or `None` when that folder is not on
+/// disk (#507). It never runs `claude agents` (hundreds of ms): a pane with no @cockpit_session has
+/// no transcript to read.
+fn agent_work(mut p: Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Option<(workdir::WorkDir, AgentFacts)> {
+    let w = workdir::choose(&work_candidates(&mut p, f, roots));
     // #507: a dir that is not on disk (removed, or a name tmux's lossy decode
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
@@ -3215,10 +3230,9 @@ pub struct PaneDir {
 
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
-/// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Only an agent
-/// with no declared @cockpit_dir has its transcript read (#462), as [`workdir_agent`] reads it.
-/// Cockpit's own popups are no panes (#1248). Each carries the session its pane publishes (#1575)
-/// and its label ([`row_label`], #2683).
+/// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Each row's
+/// folder is the one rule's ([`pane_dir`]). Cockpit's own popups are no panes (#1248). Each
+/// carries the session its pane publishes (#1575) and its label ([`row_label`], #2683).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
 pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
@@ -3239,7 +3253,9 @@ pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
 }
 
 /// One row's [`PaneDir`], by the board's agent test ([`row_pane`]), whose walk of a tree reads
-/// `procs_t` ([`lineage`]).
+/// `procs_t` ([`lineage`]). Its folder is the one rule's (#2467), as [`workdir_read`] takes it: an
+/// agent's by [`agent_work`], its transcript found under `roots`, any other pane's, or an agent's
+/// whose folder is not on disk, by [`plain_work`], which never reads @cockpit_cwd.
 fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs>) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
@@ -3247,26 +3263,10 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     let pane = row_pane(f, procs_t, false).map(|(p, _)| p);
     let agent = pane.is_some();
     let label = row_label(f, pane.as_ref(), agents_read()).ok();
-    let base = Candidates {
-        pane_cwd: f[Field::Path.i()].to_string(),
-        ..row_options(f)
-    };
-    let holds = |d: &str| std::path::Path::new(d).is_absolute() && std::path::Path::new(d).is_dir();
-    // the transcript only answers when no folder was declared: its tool calls' tree outranks
-    // the hooks' cwd (#462)
-    let (transcript_cwd, active) = pane
-        .filter(|_| !holds(&base.declared))
-        .map(|mut p| {
-            let c = work_candidates(&mut p, f, roots);
-            (c.transcript_cwd, c.active)
-        })
-        .unwrap_or_default();
-    let dir = workdir::choose(&Candidates {
-        transcript_cwd,
-        active,
-        ..base
-    })
-    .dir;
+    let dir = pane
+        .and_then(|p| agent_work(p, f, roots))
+        .map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w)
+        .dir;
     Some(PaneDir {
         id: f[Field::Id.i()].to_string(),
         agent,
@@ -3337,21 +3337,35 @@ pub(crate) fn no_pane(pane: &str) -> String {
 
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's
 /// `row_pane`, in a [`ReadPass`], its own or the one its caller holds (#2518): its Pane and the
-/// fields, or `None` when it is not there or not an agent's.
+/// fields, or `None` when it is not there, is not an agent's, or tmux did not answer ([`pane_row`]).
 fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
+    pane_row(pane).ok().flatten()
+}
+
+/// [`pane_work`]'s and the info screen's refusal when tmux did not answer the read of the pane's
+/// FIELDS row, or gave one short of FIELDS (#2467), as `workdir` refuses it (exit 3).
+pub const ROW_UNREAD: &str = "tmux did not answer the read of the pane";
+
+/// [`one_row`]'s read, which tells a read tmux did not answer, or a row short of FIELDS (#1374),
+/// the `Err` [`ROW_UNREAD`], from a pane that is not there or is not an agent's, `Ok(None)`.
+fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     // a pass of its own, or the caller's: the agent test asks for the agent list once for the
     // row, and once for each process of its tree, so an unanswered list would cost a call at
     // each (#2371)
     let _pass = ReadPass::begin();
-    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
+    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(ROW_UNREAD)?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
     // agent test can fork `ps` for a pid that is not there.
-    pane_answer(pane, &out)?;
+    if pane_answer(pane, &out).is_none() {
+        return Ok(None);
+    }
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
+    if f.len() < FIELDS_N {
+        return Err(ROW_UNREAD);
+    }
     // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
     // and a pane it moves runs claude, so it has not ended
-    let (p, _) = row_pane(&f, &mut None, false)?;
-    Some((p, f.iter().map(|s| s.to_string()).collect()))
+    Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
 }
 
 /// #1603: one pane's account by its id, off [`one_row`]'s read, for the hook that keeps each
@@ -4811,8 +4825,8 @@ mod tests {
     fn pane_dir_carries_the_session_the_pane_publishes() {
         let dir = std::env::temp_dir().display().to_string();
         let mut f = ["-"; FIELDS_N];
-        // a hooks' pane whose declared folder holds: an agent's by @panestate, with no tree walked
-        // and no transcript read
+        // a hooks' pane whose declared folder holds: an agent's by @panestate, with no tree walked,
+        // and its transcript looked for under no root
         let uuid = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
         (
             f[Field::Id.i()],

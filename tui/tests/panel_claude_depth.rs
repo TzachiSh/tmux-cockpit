@@ -93,7 +93,7 @@ fn only_claude_code_by_the_shared_rule_is_captured_deeper() {
     ];
     let mut bad = Vec::new();
     for (row, id, agent, deep) in rows {
-        let c = capture(&id).unwrap_or_else(|| panic!("{row}: no capture"));
+        let c = capture(&id).unwrap_or_else(|why| panic!("{row}: no capture: {why}"));
         let first = c.screen.lines().next().unwrap_or_default().to_string();
         if (c.agent.is_some(), first == "1") != (agent, deep) {
             bad.push(format!(
