@@ -299,6 +299,8 @@ while :; do
                     printf '✕ cockpit: cannot tell whether the resume of %s started: %s\n' \
                         "${want:0:8}" "$REPLY" > "$note"
                 else
+                    # A grouped window lists its pane once per session, all under one id. Two ids
+                    # with the token need a reused pid, the same count and a leftover mark: the last.
                     while IFS=$'\x1f' read -r id made; do
                         [ "$made" != "$tok" ] || new=$id
                     done <<< "$PANE_ROWS"
