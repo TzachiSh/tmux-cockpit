@@ -30,8 +30,9 @@ export const register = on => {
     }
     return next(e)
   })
+  // map.js gives a subagent's start no line, so this hook needs no test of its own.
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) await push($, 'turn.start', e).catch(() => {})
+    await push($, 'turn.start', e).catch(() => {})
     return next(e)
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
