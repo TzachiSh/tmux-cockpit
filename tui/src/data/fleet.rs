@@ -615,4 +615,61 @@ mod tests {
     fn par_map_of_nothing_is_nothing() {
         assert!(par_map::<u8, u8>(&[], |&x| x).is_empty());
     }
+
+    /// git in `dir` with no user config: its stdout when it exits 0.
+    fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .ok()?;
+        o.status
+            .success()
+            .then(|| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+    }
+
+    /// A fresh empty folder under the temp dir for one row, named for it.
+    fn fresh(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cockpit-2467-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// #2467: an unborn HEAD names its branch, read from HEAD, where rev-parse's --abbrev-ref gave
+    /// the word HEAD.
+    #[test]
+    fn an_unborn_repo_reads_its_branch() {
+        let d = fresh("unborn");
+        let made = git_out(&d, &["init", "-q", "-b", "main"]).is_some();
+        let loc = made.then(|| probe(&d.display().to_string()).facts("").0);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(loc.as_deref().map(branch), Some("main"));
+    }
+
+    /// #2467: a reftable repo's HEAD file names refs/heads/.invalid whatever HEAD holds, so its
+    /// branch, and a detached HEAD's sha, come from git. A git that cannot make one skips.
+    #[test]
+    fn a_reftable_repo_reads_its_branch_and_detached_sha_from_git() {
+        let d = fresh("reftable");
+        if git_out(&d, &["init", "-q", "-b", "main", "--ref-format=reftable"]).is_none() {
+            std::fs::remove_dir_all(&d).unwrap();
+            eprintln!("SKIP: this git cannot make a reftable repo (git init --ref-format=reftable)");
+            return;
+        }
+        let top = d.display().to_string();
+        let file = std::fs::read_to_string(d.join(".git/HEAD")).unwrap_or_default();
+        let made = git_out(&d, &["commit", "-q", "--allow-empty", "-m", "i"]).is_some();
+        let sha = git_out(&d, &["rev-parse", "HEAD"]).unwrap_or_default();
+        let on = branch(&probe(&top).facts("").0).to_string();
+        let detached = git_out(&d, &["checkout", "-q", "--detach"]).is_some();
+        let off = branch(&probe(&top).facts("").0).to_string();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!((file.trim_end(), made, detached), ("ref: refs/heads/.invalid", true, true));
+        assert_eq!((on.as_str(), off), ("main", format!("@{}", sha.get(..7).unwrap_or("none"))));
+    }
 }
