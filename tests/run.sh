@@ -4358,6 +4358,24 @@ echo "== the gauge cells' focus hook and agent-context, cut at each clock call, 
 if need_tmux "focus hook cut"; then :; else
 WQ="cockpit-focuscut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w"
 wqt() { "$TMUX_REAL" -L "$WQ" "$@" 2>/dev/null; }
+# wq_quiet <name>: a cut block's wait after its load. The load's background sweep writes every
+# @cockpit_fmt_* and then @cockpit_fmt_v, its stamp, last in the same list (defs in
+# tui/src/panestate.rs): once the stamp is there, a format the block sets stays. The job (the sweep
+# and tmux-where) also makes clock calls of its own: wait until 0.2 s pass with none, so a walk
+# counts only its own event. <name> names the block in its bad rows.
+wq_quiet() {
+    local q=0
+    until_out '[0-9]*' wqt show-options -gqv @cockpit_fmt_v ||
+        bad "the $1 block's load writes the format stamp" "@cockpit_fmt_v set" \
+            "[$(wqt show-options -gqv @cockpit_fmt_v)]"
+    while [ $((q += 1)) -le 50 ]; do
+        : > "$WQD/log"; "$WQD/cutarm" 1000000; sleep 0.2; "$WQD/cutarm" 0
+        wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+        [ -s "$WQD/log" ] || break
+    done
+    [ "$q" -le 50 ] || bad "the $1 block's load goes quiet" "0.2 s with no clock call" \
+        "a call in each of 50 rounds"
+}
 cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
 if [ "$wqr" = 2 ]; then skip_ "focus hook cut ($CUT_WHY)"
 elif [ "$wqr" != 0 ]; then
@@ -4366,21 +4384,7 @@ else
 WQA=$(wqt display -p -t c: '#{pane_id}')
 WQB=$(wqt split-window -d -P -F '#{pane_id}' -t c: -c "$WQD/w" 'exec sleep 300')
 wqt run-shell "$DIR/cockpit.tmux"
-# The load's background sweep writes every @cockpit_fmt_* and then @cockpit_fmt_v, its stamp, last
-# in the same list (defs in tui/src/panestate.rs): once the stamp is there, the cheap cells format
-# set below stays. The job (the sweep and tmux-where) also makes clock calls of its own: wait until
-# 0.2 s pass with none, so the walk counts only the focus change.
-until_out '[0-9]*' wqt show-options -gqv @cockpit_fmt_v ||
-    bad "the focus hook block's load writes the format stamp" "@cockpit_fmt_v set" \
-        "[$(wqt show-options -gqv @cockpit_fmt_v)]"
-wqq=0
-while [ $((wqq += 1)) -le 50 ]; do
-    : > "$WQD/log"; "$WQD/cutarm" 1000000; sleep 0.2; "$WQD/cutarm" 0
-    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
-    [ -s "$WQD/log" ] || break
-done
-[ "$wqq" -le 50 ] || bad "the focus hook block's load goes quiet" "0.2 s with no clock call" \
-    "a call in each of 50 rounds"
+wq_quiet "focus hook"
 # Only the hook under test: the others may fork, and their calls are not this hook's.
 for j in $(wqt show-hooks -g window-pane-changed | sed -n 's/^window-pane-changed\[\([0-9]*\)\].*/\1/p'); do
     [ "$j" = 8 ] || wqt set-hook -gu "window-pane-changed[$j]"
@@ -4454,6 +4458,176 @@ done
 is "#747: an agent-context call cut at any clock call leaves no J with a value stale" \
     "0" "$wxm${wx1:+, first $wx1 of $WQX calls}"
 fi
+fi
+wqt kill-server
+fi
+
+echo "== the sweep hooks, the layout bump and the load hint's one-shot, cut at each clock call, still sweep, save and decide the restore (#2774) =="
+# The [9] hooks on a pane or window that goes away bump @cockpit_sweep_seq and then ask for a sweep
+# with it, and the layout bumps (ls_bump in cockpit.tmux) bump @cockpit_layout_seq and then arm the
+# save a second later. tmux expands each set's option name as a format (3.8 cmd-set-option.c:252).
+# A cut at its time check reads it as "", the set fails, and the failure drops the rest of its list
+# (cmd-queue.c:756), the sweep or the save with it. With -q the cut name ends only that set
+# (cmd-set-option.c:264), and the rest runs with the seq as it was, which the sweep's test and the
+# save's delayed test still read as theirs. The clock (#736) is armed at each call J of one event,
+# as the #2479 block's walk does. A cut in a run-shell's own expansion loses the run after the seq
+# moved, which no -q heals, so each walk wants a run at every J that left the seq as it was, and
+# fails on a walk with no such J. Stubs stand in for agent-state and cockpit-tui and write the words
+# of each run, so no job makes clock calls of its own.
+if need_tmux "sweep, layout and load hint one-shot hooks cut"; then :; else
+WQ="cockpit-hookcut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w"
+cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
+if [ "$wqr" = 2 ]; then skip_ "sweep, layout and load hint one-shot hooks cut ($CUT_WHY)"
+elif [ "$wqr" != 0 ]; then
+    bad "the sweep, layout and load hint one-shot hooks block's cut server runs the clock" \
+        "cutclock.so in a live server" "$CUT_WHY"
+else
+WQA=$(wqt display -p -t c: '#{pane_id}')
+wqt run-shell "$DIR/cockpit.tmux"
+HQB=$(wqt show-options -gqv @cockpit_layout_bump)
+[ -n "$HQB" ] || bad "the load sets the layout bump" "a bump" "[$HQB]"
+# Only the hook under test: the others fork or bump, and their calls are not its own.
+hq_only() {                   # <hook[i]>: every global hook but that one unset
+    local h
+    for h in $({ wqt show-hooks -g; wqt show-hooks -gw; } | sed -n 's/^\([a-z-]*\[[0-9]*\]\) .*/\1/p'); do
+        [ "$h" = "$1" ] || wqt set-hook -gu "$h"
+    done
+}
+hq_only 'after-kill-pane[9]'
+wq_quiet "sweep, layout and load hint one-shot hooks"
+: > "$WQD/runs"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$WQD/runs")" > "$WQD/stub"
+chmod +x "$WQD/stub"
+wqt set -g @cockpit_state_cmd "$(tq "$WQD/stub")"
+wqt set -g @cockpit_tui_cmd "$(tq "$WQD/stub")"
+hq_runs() { wc -l < "$WQD/runs" | tr -d ' '; }
+hq_more() { [ "$(hq_runs)" -gt "$1" ] && echo y; }   # <count>: y once a run came after it
+# hq_event <seq option> <polls> <J> <tmux command...>: the command with the clock armed at J (0:
+# not armed). Sets HQ0 and HQ1, the seq before and after, and HQL, the words of the last run that
+# came within POLLS x 0.1 s when the seq stayed or J is 0, or <polls> x 0.1 s when a cut moved it,
+# else "". A J above 0 that moved the seq is not read, so its wait is kept short. J=0 is: the
+# uncut rows read its run.
+hq_event() {
+    local o=$1 p=$2 j=$3 n; shift 3
+    HQ0=$(wqt show-options -gqv "$o"); n=$(hq_runs)
+    : > "$WQD/log"; "$WQD/cutarm" "$j"; wqt "$@"; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+    HQ1=$(wqt show-options -gqv "$o"); HQL=""
+    [ "$HQ1" != "$HQ0" ] && [ "$j" != 0 ] || p=$POLLS
+    if POLLS=$p until_out y hq_more "$n"; then HQL=$(tail -n 1 "$WQD/runs"); fi
+}
+hq_moved() { [ "$HQ1" = "$HQ0" ] || echo moved; }
+# hq_walk <want> <event fn>: the event cut at every clock call J, and at one past them. Sets HQN, the
+# calls of one event, HQU, the J that left the seq as it was, and HQM, those of them whose last
+# run's words were not <want>, which seq means "sweep <the seq>", or sweep alone when the seq is
+# empty. HQF says the first of them.
+hq_walk() {
+    local j w
+    "$2" 1000000; HQN=$(wc -l < "$WQD/log" | tr -d ' ')
+    [ "$HQN" -gt 0 ] || bad "the $2 event makes clock calls to cut" "above 0" "$HQN"
+    HQU=0 HQM=0 HQF=""
+    for j in $(seq 1 $((HQN + 1))); do
+        "$2" "$j"
+        [ "$HQ1" = "$HQ0" ] || continue
+        HQU=$((HQU + 1)); w=$1
+        [ "$w" != seq ] || w="sweep${HQ1:+ $HQ1}"
+        [ "$HQL" = "$w" ] || { HQM=$((HQM + 1)); [ -n "$HQF" ] || HQF="J=$j kept [$HQ1] and ran [$HQL], the \
+last message [$(wqt show-messages | grep 'option: ' | tail -n 1)]"; }
+    done
+    [ "$HQU" -gt 0 ] || bad "a $2 walk leaves the seq as it was at some J" "above 0" "0 of $((HQN + 1))"
+}
+hq_kill() {                   # [J]: a new pane killed with the clock armed at J
+    local p
+    p=$(wqt split-window -d -P -F '#{pane_id}' -t c: -c "$WQD/w" 'exec sleep 300')
+    hq_event @cockpit_sweep_seq 5 "${1:-0}" kill-pane -t "$p"
+}
+hq_kill
+is "an uncut pane kill bumps the sweep seq and asks for a sweep with it" "moved|sweep $HQ1" \
+    "$(hq_moved)|$HQL"
+hq_walk seq hq_kill
+is "#2774: a pane kill cut at any clock call that leaves the sweep seq as it was still asks for its sweep" \
+    "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
+# The bump's list itself is the hook's list here. The load's hook runs it through run-shell -C
+# '#{@cockpit_layout_bump}', and a cut of that expansion runs nothing with the seq as it was, -q or
+# not. The save comes a second after the split: the uncut split and a J that kept the seq wait up
+# to POLLS for it, and a J that moved it 3 s.
+wqt set-hook -gu 'after-kill-pane[9]'
+wqt set-hook -g 'after-split-window[10]' "$HQB"
+hq_split() {                  # [J]: a split with the clock armed at J, its pane killed after
+    hq_event @cockpit_layout_seq 30 "${1:-0}" split-window -d -t c: -c "$WQD/w" 'exec sleep 300'
+    wqt kill-pane -a -t "$WQA"
+}
+hq_split
+is "an uncut split bumps the layout seq and makes a save" "moved|layout save --auto event" \
+    "$(hq_moved)|$HQL"
+hq_walk "layout save --auto event" hq_split
+is "#2774: a split cut at any clock call that leaves the layout seq as it was still makes its save" \
+    "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
+# The first-start hint's one-shot (lh_show in cockpit.tmux) sets @cockpit_restore_decided, which
+# the automatic saves wait for. A plain set failed on a cut name and dropped the rest of the hook:
+# the restore stayed undecided, and every save skipped until the next session change. A load with
+# no client, and a board whose layout pinned names a save, arms it on client-session-changed[10].
+# A control client's attach runs it, and then its switches between two sessions do, each over an
+# undecided restore with the hook armed again from its print. The walk wants the restore decided
+# at every J.
+wqt new-session -d -s d -c "$WQD/w" 'exec sleep 300'
+{ printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
+  cat <<'HQSTUB'
+  layout)
+    [ "$2" = pinned ] || exit 9
+    printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+esac
+exit 0
+HQSTUB
+} > "$WQD/ct"
+chmod +x "$WQD/ct"
+wqt set-hook -gu 'after-split-window[10]'
+wqt set-environment -g COCKPIT_TUI_BIN "$WQD/ct"
+wqt set-environment -g COCKPIT_NO_AUTOSTART 1
+wqt run-shell "$DIR/cockpit.tmux"
+HQH=$(wqt show-hooks -g client-session-changed | sed -n 's/^client-session-changed\[10\] //p')
+case $HQH in *@cockpit_restore_decided*) ;;
+    *) bad "a load with a save to offer and no client arms the hint's one-shot" \
+           "a hook that decides the restore" "[$HQH]" ;;
+esac
+hq_only 'client-session-changed[10]'
+wq_quiet "sweep, layout and load hint one-shot hooks"
+hq_dec() { wqt show-options -gqv @cockpit_restore_decided; }
+hq_armed() { wqt show-hooks -g client-session-changed | grep -c '^client-session-changed\[10\]'; }
+wqt set-option -gu @cockpit_restore_decided
+mkfifo "$WQD/cc"
+"$TMUX_REAL" -L "$WQ" -C attach -t c <> "$WQD/cc" >/dev/null 2>&1 &
+until_out '?*' wqt list-clients -F '#{client_name}'
+until_out 0 hq_armed
+is "a control client's attach runs the hint's one-shot: the restore is decided, the one-shot gone" \
+    "1|0" "$(hq_dec)|$(hq_armed)"
+HQC=$(wqt list-clients -F '#{client_name}'); HQS=c
+# hq_switch [J]: the one-shot armed again over an undecided restore, and the client moved to the
+# other session with the clock armed at J
+hq_switch() {
+    wqt set-option -gu @cockpit_restore_decided
+    wqt set-hook -g 'client-session-changed[10]' "$HQH"
+    if [ "$HQS" = c ]; then HQS=d; else HQS=c; fi
+    : > "$WQD/log"; "$WQD/cutarm" "${1:-0}"; wqt switch-client -c "$HQC" -t "$HQS"; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+}
+wqt set-hook -g 'client-session-changed[10]' "$HQH"
+HQ2=$(wqt show-hooks -g client-session-changed | sed -n 's/^client-session-changed\[10\] //p')
+[ "$HQ2" = "$HQH" ] || bad "the one-shot set again from its print prints the same" "[$HQH]" "[$HQ2]"
+hq_switch
+is "the one-shot armed again from its print runs on a switch and decides the restore" \
+    "1|0" "$(hq_dec)|$(hq_armed)"
+hq_switch 1000000; HQN=$(wc -l < "$WQD/log" | tr -d ' ')
+[ "$HQN" -gt 0 ] || bad "the switch makes clock calls to cut" "above 0" "$HQN"
+HQM=0 HQF=""
+for j in $(seq 1 $((HQN + 1))); do
+    hq_switch "$j"; g=$(hq_dec)
+    [ "$g" = 1 ] || { HQM=$((HQM + 1)); [ -n "$HQF" ] || HQF="J=$j left [$g], the last message [$(
+        wqt show-messages | grep 'option: ' | tail -n 1)]"; }
+done
+is "#2774: the first-start hint's one-shot cut at any clock call still decides the restore" \
+    "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
 fi
 wqt kill-server
 fi
