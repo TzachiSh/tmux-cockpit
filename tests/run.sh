@@ -32981,12 +32981,14 @@ sq_tbit() {
          END { print t + 0 }' "/proc/$1/status" 2>/dev/null
 }
 sq_pend() { sq_tbit "$1" 'ShdPnd|SigPnd'; }   # <pid> -> 1 if a TERM is pending for it, else 0
-# <pid>, a stopped decoy: whether TERM is blocked in it and whether it has exec'd its own script,
-# for a red row's got. A TERM blocked before the exec is bash's own (make_child), not a fault.
+# <pid>, a stopped decoy: TERM's bit in its SigBlk, SigCgt and SigIgn, and whether it has exec'd
+# its own script, for a red row's got. A TERM blocked before the exec is bash's own (make_child)
+# and no fault by itself; blocked and ignored too, it is dropped at the unblock (exit 0).
 sq_at() {
     local x="not exec'd"
     case $(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline") in *"read -r _ <"*) x="exec'd" ;; esac
-    printf 'TERM blocked %s, %s' "$(sq_tbit "$1" SigBlk)" "$x"
+    printf 'TERM blocked %s, caught %s, ignored %s, %s' "$(sq_tbit "$1" SigBlk)" \
+        "$(sq_tbit "$1" SigCgt)" "$(sq_tbit "$1" SigIgn)" "$x"
 }
 sq_st() { awk '{sub(/.*\) /, ""); print $1}' "/proc/$1/stat" 2>/dev/null; }
 sq_c() {                      # <pid> -> its comm, or nothing
@@ -33023,7 +33025,8 @@ is "another start time under its number: no TERM, the one read said" \
    "no signal: start [$SQPS]|0" "$(pid_sig TERM "$SQP" 1)|$(sq_pend "$SQP")"
 is "its own start time: the TERM goes" "|1" "$(pid_sig TERM "$SQP" "$SQPS")|$(sq_pend "$SQP")"
 # its line waits in the fifo: without the TERM it reads it and exits 0. The row holds pid_sig's
-# answer to the CONT, and a red one also says what the decoy was at the CONT (#1726).
+# answer to the CONT, and a red one also says what the decoy was at the CONT (#1726). A refused
+# CONT leaves the decoy stopped and the wait does not return, as before.
 sq_ctx=$(sq_at "$SQP")
 printf '\n' >&8; sq_k=$(pid_sig CONT "$SQP" "$SQPS"); wait "$SQP" 2>/dev/null; sq_got="$sq_k|$?"
 [ "$sq_got" = "|143" ] || sq_got="$sq_got ($sq_ctx)"
@@ -33042,7 +33045,8 @@ is "cw_close: another start time under the client's number gets no TERM" "0" \
    "$(cw_close "$SQK" "" 1; sq_pend "$SQK")"
 is "cw_close: the start cw_open printed lets the TERM go" "1" \
    "$(cw_close "$SQK" "" "$SQKS"; sq_pend "$SQK")"
-# the row holds pid_sig's answers to the STOP and the CONT, and a red one the decoy's state (#1726)
+# the row holds pid_sig's answers to the STOP and the CONT, and a red one the decoy's state
+# (#1726). A refused CONT leaves the decoy stopped and the wait does not return, as before.
 sq_ctx=$(sq_at "$SQK")
 printf '\n' >&9; sq_k=$(pid_sig CONT "$SQK" "$SQKS"); wait "$SQK" 2>/dev/null
 sq_got="$sq_s|$sq_k|$?"
