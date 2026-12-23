@@ -1926,7 +1926,7 @@ mod tests {
         let t = Tmp::new("listgone");
         assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
         let mut w = as_b(world(&t));
-        w.panes = Some(vec![listed("%1", UA, "")]);
+        w.panes = Ok(vec![listed("%1", UA, "")]);
         let gone = no("no pane of this tmux server publishes the session given as --session");
         assert_eq!(go(&w, &["list", "--launcher", LAUNCHER, "--session", HB]), (gone, String::new()));
         let calls = ["display-message -p -t %2 #{pane_id}\u{1f}#{@cockpit_session}", "panes"];
