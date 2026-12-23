@@ -29508,30 +29508,30 @@ acx_walk() {
 }
 acxsaid="cockpit-tui: accounts: $acxp is billed to 2 through the account mod"
 acxback="cockpit-tui: accounts: $acxp is billed to its login account main again"
-acx_walk "" "" "on 3" "main 2 3" "2|$acxtok|" "$acxsaid" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
-acx_walk "" "" "on 3" "main 2 3" "2|$acxtok|" "$acxsaid" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
+acx_walk "" "" "" "main 2 3" "2|$acxtok|" "$acxsaid" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
+acx_walk "" "" "" "main 2 3" "2|$acxtok|" "$acxsaid" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
 acx_got() { g="${acxw%% *} ${acxb%% *}"; [ "$g" = "0 0" ] || g="$g: write [$acxw], read back [$acxb]"; printf '%s' "$g"; }
 is "#2774: a switch through the mod cut at any clock call of its bill write or read back bills the pane and says so" \
     "0 0" "$(acx_got)"
 acx_calls() { [ "$(echo "$1" | cut -d' ' -f2)" -gt 0 ] && [ "$(echo "$2" | cut -d' ' -f2)" -gt 0 ]; }
 acx_calls "$acxw" "$acxb" ||
     bad "the mod switch's write and read back make clock calls to cut" "above 0, above 0" "[$acxw] [$acxb]"
-acx_walk 2 "$acxtok" "on 2" "main 2" "||" "$acxback" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
-acx_walk 2 "$acxtok" "on 2" "main 2" "||" "$acxback" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
+acx_walk 2 "$acxtok" "on 2" "main 2 3" "||" "$acxback" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
+acx_walk 2 "$acxtok" "on 2" "main 2 3" "||" "$acxback" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
 is "#2774: a switch back to the login account cut at any clock call of its write or read back drops the bill and says so" \
     "0 0" "$(acx_got)"
 acx_calls "$acxw" "$acxb" ||
     bad "the return switch's write and read back make clock calls to cut" "above 0, above 0" "[$acxw] [$acxb]"
-acx_set "" "" "on 3" "main 2 3"
+acx_set "" "" "" "main 2 3"
 acxo="$(acx_run swallow) $(acx_bill)"
-acx_set 2 "$acxtok" "on 2" "main 2"
+acx_set 2 "$acxtok" "on 2" "main 2 3"
 acxo="$acxo;$(acx_run swallow) $(acx_bill)"
 is "#2774: a bill write tmux swallows says what tmux holds and exits 1" \
-    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"\", file \"\", said \"on 3\"; switch again|rc=1 ||on 3;cockpit-tui: accounts: $acxp is not billed to its login account main: tmux holds bill \"2\", file \"$acxtok\", said \"on 2\"; switch again|rc=1 2|$acxtok|on 2" \
+    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"\", file \"\", said \"\"; switch again|rc=1 ||;cockpit-tui: accounts: $acxp is not billed to its login account main: tmux holds bill \"2\", file \"$acxtok\", said \"on 2\"; switch again|rc=1 2|$acxtok|on 2" \
     "$acxo"
-acx_set "" "" "on 3" "main 2 3"
+acx_set "" "" "" "main 2 3"
 acxo="$(acx_run keepfile) $(acx_bill)"
-acx_set "" "" "on 3" "main 2 3"
+acx_set "" "" "" "main 2 3"
 acxo="$acxo;$(acx_run cutread) $(acx_bill)"
 is "#2774: a read back that finds the old file, or that tmux cuts each time, is said and exits 1" \
     "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"2\", file \"/zz/old\", said \"\"; switch again|rc=1 2|/zz/old|;cockpit-tui: accounts: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of $acxp's options three times|rc=1 2|$acxtok|" \
