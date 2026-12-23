@@ -62,6 +62,7 @@ impl Rig {
             .arg("resume")
             .args(args)
             .env("COCKPIT_TMUX", tmux)
+            .env("COCKPIT_LOG", self.dir.join("tui.log"))
             .env_remove("TMUX")
             .output()
             .unwrap()
@@ -486,7 +487,8 @@ fn cut_resume(r: &Rig, cuts: u32, args: &[&str]) -> (Option<i32>, String, String
 
 /// #2718: a listing whose row for the session tmux's time limit cut is read again, and `running`
 /// names the claude's pane. Before, the cut row was left out, and a session that runs read as
-/// none: the board's `o` and a layout restore would resume a second copy of it.
+/// none: the board's `o` and a layout restore would resume a second copy of it. The cut writes
+/// one line in the log, with the check's label (#2699).
 #[test]
 fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
     let Some(r) = Rig::start("cutonce") else {
@@ -498,6 +500,13 @@ fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
         cut_resume(&r, 1, &["running", ID]),
         (Some(0), format!("{live}\n"), String::new(), 2)
     );
+    let logged = std::fs::read_to_string(r.dir.join("tui.log")).unwrap_or_default();
+    let cuts: Vec<&str> = logged
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
+        .filter(|t| t.starts_with("tmux cut "))
+        .collect();
+    assert_eq!(cuts, ["tmux cut resume check -, try 1 of 3"], "{logged}");
 }
 
 /// #2718: a listing cut at each of its three reads is no answer, so `running` and `live` refuse,
