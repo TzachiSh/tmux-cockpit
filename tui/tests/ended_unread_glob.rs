@@ -40,10 +40,11 @@ fn a_row_judged_with_the_agent_list_unread_is_not_ended() {
     fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!(
-            "case \"$*\" in\n\
+            "{listed}case \"$*\" in\n\
              *@cockpit_agents_glob*) echo x >> {d}/reads; [ \"$(wc -l < {d}/reads)\" -gt 2 ] || exit 1; printf '|claude|' ;;\n\
-             *list-panes*) cat {d}/rows ;;\n\
-             esac\n"
+             *list-panes*) listed \"$@\" < {d}/rows ;;\n\
+             esac\n",
+            listed = fake::LISTED
         ),
     );
     write_exec(&dir.join("bin/ps"), "#!/bin/sh\nprintf '100 1 wrapper\\n101 100 claude\\n'\n");
