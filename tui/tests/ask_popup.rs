@@ -1138,7 +1138,7 @@ fn under_no_color_a_preview_shows_by_its_glyphs() {
 }
 
 /// #2665: clean turns a tab into one space, so a preview indented by tabs shows each tab as one
-/// column. Claude Code's own dialog in the pane shows the preview as written.
+/// column.
 #[test]
 fn a_tab_in_a_preview_shows_as_one_space() {
     let a = Ask {
@@ -1154,4 +1154,79 @@ fn a_tab_in_a_preview_shows_as_one_space() {
         s.contains("│ fn main() {") && s.contains("│  let x = 1;") && s.contains("│ }"),
         "{s}"
     );
+}
+
+/// #2665 row 9: ↓ off an option whose preview folds keeps the top the draw shows. At 60x12 the
+/// view has 7 rows. First, with its 4-line description and its preview of 3 lines and a cut
+/// line, takes 9, so five ↓ scroll the view to line 4 and move the cursor to Second. First then
+/// folds to 5 lines, the question to 8, and the last top that shows Second is 1. Without the fix
+/// the popup kept 4, and the next ↓ moved the view up from 4 to 1.
+#[test]
+fn moving_off_a_folding_preview_keeps_the_top_on_screen() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let rows: Vec<String> = (1..=10).map(|k| format!("row{k}")).collect();
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one?",
+            vec![previewed("First", "d1\nd2\nd3\nd4", &rows.join("\n")), choice("Second", "")],
+        )],
+    };
+    let mut p = Popup::open(a);
+    for k in 0..5 {
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay, "↓ {k}");
+    }
+    assert_eq!((p.cur[0], p.top[0]), (1, 1), "\n{}", draw(60, 12, &th, &p));
+    assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+    assert_eq!((p.cur[0], p.top[0]), (1, 1), "↓ on the last option moved the view");
+}
+
+/// #2665 row 10: at 80x40 the view has 35 rows, half of it 17, so the cap's ceiling of 12 holds:
+/// a preview of 13 lines shows 12 and `… 1 more line`, its word singular, and one of 12 lines
+/// shows whole with no cut line.
+#[test]
+fn a_preview_shows_at_most_12_lines() {
+    let th = Theme::fixed();
+    let shown = |n: usize| {
+        let rows: Vec<String> = (1..=n).map(|k| format!("row{k}")).collect();
+        let a = Ask {
+            use_id: "toolu_01".into(),
+            questions: vec![one("Pick", "Pick one?", vec![previewed("First", "", &rows.join("\n"))])],
+        };
+        draw(80, 40, &th, &Popup::open(a))
+    };
+    let s = shown(13);
+    assert!(s.contains("│ row12") && !s.contains("row13"), "12 of 13 lines:\n{s}");
+    assert!(s.contains("… 1 more line ") && !s.contains("more lines"), "one line left:\n{s}");
+    let s = shown(12);
+    assert!(s.contains("│ row12") && !s.contains("more line"), "12 lines whole:\n{s}");
+}
+
+/// #2665 row 11: at 40x10 three long headers wrap the step line to 3 lines, which leaves a view
+/// of 3 rows, half of it 1, so the cap's floor of 2 holds: a preview of 5 lines shows 2 and
+/// `… 3 more lines`.
+#[test]
+fn a_preview_shows_at_least_2_lines() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 40, 10);
+    let rows: Vec<String> = (1..=5).map(|k| format!("row{k}")).collect();
+    let long = |c: &str| c.repeat(20);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![
+            one(&long("a"), "Pick one?", vec![previewed("First", "", &rows.join("\n"))]),
+            one(&long("b"), "Next?", vec![choice("Yes", "")]),
+            one(&long("c"), "Last?", vec![choice("No", "")]),
+        ],
+    };
+    let mut p = Popup::open(a);
+    let mut seen = draw(40, 10, &th, &p);
+    for k in 0..6 {
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay, "↓ {k}");
+        seen.push_str(&draw(40, 10, &th, &p));
+    }
+    assert!(seen.contains("│ row2") && !seen.contains("row3"), "2 of 5 lines:\n{seen}");
+    assert!(seen.contains("… 3 more lines"), "the cut line:\n{seen}");
 }
