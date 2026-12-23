@@ -61,14 +61,17 @@ impl Plugin for Session {
             Body::SessionStart(e) if e.source == Some("clear") => link(&seen, &had),
             _ => None,
         };
-        // #2672: a resume's note, or a /clear's, on the session the payload names
+        // #2672: a resume's note, or a /clear's, on the session the payload names. Claude Code fires
+        // resume for --resume, --continue and an interactive /resume, which keeps its process, so a
+        // new process is one the hook names and the pane's @cockpit_claude_pid does not. An unread
+        // CLAUDE_PID names none, and is never taken for a new one.
         let note = match &ev.body {
             Body::SessionStart(e) if matches!(e.source, Some("resume" | "clear")) => {
-                let resumed = e.source == Some("resume");
+                let new_process = e.source == Some("resume") && matches!(&seen.claude, Some(Some(p)) if *p != had.pid);
                 seen.sid
                     .as_deref()
                     .and_then(crate::msg::sid_hex)
-                    .map(|me| crate::msg::Note { me, resumed })
+                    .map(|me| crate::msg::Note { me, new_process })
             }
             _ => None,
         };

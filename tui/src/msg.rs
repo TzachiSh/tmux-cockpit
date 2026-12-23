@@ -753,16 +753,18 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
     said.map_err(|e| format!("cannot print the list: {e}"))
 }
 
-/// What a session is told at its start (#2672): its id, as list takes it, and whether a SessionStart
-/// of `resume` started it, a new claude process on the session, or a /clear's. The session plugin plans
+/// What a session is told at its start (#2672): its id, as list takes it, and whether a new claude
+/// process runs it: a SessionStart of `resume` whose hook names a claude process other than the one
+/// the pane's @cockpit_claude_pid names. An interactive /resume, a /clear, and a resume whose hook
+/// names no process are not, so their note says nothing of the process. The session plugin plans
 /// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in.
 #[derive(Debug, PartialEq)]
 pub struct Note {
     pub me: String,
-    pub resumed: bool,
+    pub new_process: bool,
 }
 
-/// What a resume's start note says of the process (#2672).
+/// What the start note of a new claude process says of it (#2672).
 const RESUMED: &str = concat!(
     "this session was resumed in a new claude process. ",
     "Background shells and sub-agents of the earlier process are not running in this one."
@@ -772,38 +774,41 @@ const RESUMED: &str = concat!(
 const SENDERS_MAX: usize = 3;
 
 /// The start note of `note` at unix second `now` (#2672), as the hook prints it for Claude Code: a
-/// SessionStart's `additionalContext`. A resume's gives the time, that a new claude process runs the
-/// session and that the earlier one's background shells and sub-agents are not running in it, then
-/// the unread mail ([`waiting`]). A /clear's is the time and the mail, and there is none with nothing
-/// unread, as its process is the same. The mail is [`unread_mail`]'s, list's walk and read rule, so
-/// the note counts what list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports:
-/// with none, and on any refusal of the mail's, the note is refused with why.
-pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> Result<Option<Value>, String> {
-    let launcher = launcher.ok_or("COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg")?;
-    let (panes, word, rows) =
-        unread_mail(&Os, &note.me, launcher).map_err(|why| format!("the session's start note cannot list the mail: {why}"))?;
-    if !note.resumed && rows.is_empty() {
-        return Ok(None);
-    }
+/// SessionStart's `additionalContext`. A new claude process's gives the time, that a new process runs
+/// the session and that the earlier one's background shells and sub-agents are not running in it,
+/// then the unread mail ([`waiting`]). Any other note is the time and the mail, and there is none with
+/// nothing unread. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
+/// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
+/// refusal of the mail's, the second part is the refusal, and the note says the process sentences
+/// alone, when it has them, as they need no mail.
+pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Option<Value>, Result<(), String>) {
+    let mail = launcher
+        .ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string())
+        .and_then(|l| unread_mail(&Os, &note.me, l).map_err(|why| format!("the session's start note cannot list the mail: {why}")));
     let mut text = format!("Cockpit, {}:", crate::panel::changes::utc(now));
-    if note.resumed {
+    let mut said = false;
+    if note.new_process {
         text.push(' ');
         text.push_str(RESUMED);
+        said = true;
     }
-    if !rows.is_empty() {
-        text.push(' ');
-        text.push_str(&waiting(&rows, &panes, &word, &note.me));
-    }
-    Ok(Some(
-        json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}),
-    ))
+    let listed = mail.map(|(panes, word, rows)| {
+        if !rows.is_empty() {
+            text.push(' ');
+            text.push_str(&waiting(&rows, &panes, &word, &note.me));
+            said = true;
+        }
+    });
+    let line = said.then(|| json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
+    (line, listed)
 }
 
 /// The start note's sentence on `rows`, the unread mail of `me` (#2672): how many wait and from whom,
 /// the sender of the most first, then of the oldest, the first [`SENDERS_MAX`] named and the rest
 /// counted, and the list that shows them, by its launcher `word`. A sender is named by the label of the
 /// first pane of `panes` that publishes it (#2683), and by its session id when none does or its label
-/// is unread, as [`one_line`] keeps a field.
+/// is unread, as [`one_line`] keeps a field. A label is a field another session can write, as a
+/// window's title, so each name goes in double quotes with any backtick or double quote dropped.
 fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
     let mut from: Vec<(&str, usize)> = Vec::new();
     for r in rows {
@@ -816,7 +821,8 @@ fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
     from.sort_by_key(|e| std::cmp::Reverse(e.1));
     let name = |f: &str| {
         let label = receivers(panes).find(|(s, _)| s == f).and_then(|(_, p)| p.label.clone());
-        one_line(&label.map_or_else(|| f.to_string(), |l| l.spelled("·")))
+        let n = one_line(&label.map_or_else(|| f.to_string(), |l| l.spelled("·")));
+        format!("\"{}\"", n.replace(['`', '"'], ""))
     };
     let named: Vec<String> = from
         .iter()
