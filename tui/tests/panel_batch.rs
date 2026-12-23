@@ -301,12 +301,14 @@ fn a_canary_child_told_to_walks_a_folder() {
 }
 
 /// #2454: the canaries are not under the parent's TMPDIR either, so a walk of it, by
-/// a test that runs beside the canary row, opens none of them.
+/// a test that runs beside the canary row, opens none of them. That holds only while
+/// the target is not under TMPDIR.
 #[test]
 fn a_walk_of_the_parents_tmpdir_stays_off_the_canary() {
     if fake::in_a_whole_child() {
         return;
     }
+    assert!(!fake::canary_home().starts_with(std::env::temp_dir()), "the target is under TMPDIR");
     let tmp = std::env::temp_dir();
     let got = fake::tests_leave_alone_with(&["XDG_CONFIG_HOME"], &[(WALK, tmp.to_str().unwrap())]);
     assert_eq!(got, Vec::<String>::new());

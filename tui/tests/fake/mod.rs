@@ -1497,10 +1497,11 @@ fn canary_files(var: &str) -> &'static [&'static str] {
 /// nothing, where no test reads or writes the caller's copy (#1066). In that
 /// child it returns nothing at once, so the row that calls it starts no other.
 /// The canaries sit outside the parent's TMPDIR, in [`canary_home`], and the
-/// child gets a TMPDIR of its own beside them, so a test that walks either TMPDIR
-/// never opens them (#2454). tests/clean-run.sh does not see that folder, and
-/// Scratch removes it. What the child leaves in its TMPDIR is returned too, as
-/// `TMPDIR: <path>`.
+/// child gets a TMPDIR of its own, a fresh folder under the parent's, so a test
+/// that walks either TMPDIR never opens them (#2454). That holds only while the
+/// target is not under TMPDIR. tests/clean-run.sh does not see the canary folder,
+/// and Scratch removes it. What the child leaves in its TMPDIR is returned too, as
+/// `TMPDIR: <path>`, and Scratch removes that folder after the scan.
 #[allow(dead_code)]
 pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
     tests_leave_alone_with(vars, &[])
@@ -1515,12 +1516,11 @@ pub fn tests_leave_alone_with(vars: &[&str], set: &[(&str, &str)]) -> Vec<String
     // one folder per call: two such rows of one binary run at once
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let at = canary_home().join(format!("ccan-{}-{n}", std::process::id()));
-    let at = Scratch::fresh(at);
-    let tmp = at.join("tmp");
-    std::fs::create_dir(&tmp).unwrap();
+    let me = std::process::id();
+    let at = Scratch::fresh(canary_home().join(format!("ccan-{me}-{n}")));
+    let tmp = Scratch::fresh(std::env::temp_dir().join(format!("ccan-tmp-{me}-{n}")));
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.env(WHOLE_CHILD, "1").env("TMPDIR", &tmp).envs(set.iter().copied());
+    c.env(WHOLE_CHILD, "1").env("TMPDIR", &tmp.0).envs(set.iter().copied());
     let walk = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| e.path());
     let mut folders = vec![];
     for v in vars {
@@ -1573,16 +1573,17 @@ pub fn tests_leave_alone_with(vars: &[&str], set: &[(&str, &str)]) -> Vec<String
     }
     // SAFETY: closes this call's own fd.
     unsafe { libc::close(fd) };
+    // the child's own TMPDIR, which its Scratch removes after this scan;
     // clean-run chmods first; here a file, an empty folder, or a folder this
     // cannot read is named by itself, and any other folder by what it holds
-    let mut todo = vec![tmp.clone()];
+    let mut todo = vec![tmp.0.clone()];
     while let Some(d) = todo.pop() {
         for p in walk(&d) {
             let full = std::fs::read_dir(&p).is_ok_and(|mut r| r.next().is_some());
             if p.symlink_metadata().is_ok_and(|m| m.is_dir()) && full {
                 todo.push(p);
             } else {
-                touched.push(format!("TMPDIR: {}", p.strip_prefix(&tmp).unwrap().display()));
+                touched.push(format!("TMPDIR: {}", p.strip_prefix(&tmp.0).unwrap().display()));
             }
         }
     }
@@ -1591,13 +1592,14 @@ pub fn tests_leave_alone_with(vars: &[&str], set: &[(&str, &str)]) -> Vec<String
     touched
 }
 
-/// The target's tmp folder, where [`tests_leave_alone`] puts its canaries (#2454):
-/// no test walks it, tests/clean-run.sh does not see it, and Scratch removes each
+/// The target's tmp folder, where [`tests_leave_alone`] puts its canaries alone,
+/// the child's TMPDIR being a folder of its own under the parent's (#2454): no
+/// test walks it, tests/clean-run.sh does not see it, and Scratch removes each
 /// canary folder. A killed run's folder is cleared only by the next run of the
 /// same name. A test binary is `<target>/<profile>/deps/<bin>` and an example
 /// `<target>/<profile>/examples/<bin>`, so the target is three folders up.
 #[allow(dead_code)]
-fn canary_home() -> PathBuf {
+pub fn canary_home() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let Some(target) = exe.ancestors().nth(3) else {
         panic!(
