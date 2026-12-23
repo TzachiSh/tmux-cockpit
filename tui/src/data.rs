@@ -1220,8 +1220,8 @@ impl Pane {
     /// is between turns. With no state from the hooks, as a claude has from its SessionStart until
     /// its first prompt, and after an interrupt, `Auto` holds it ([`Busy::NoState`]), and so does a
     /// state the transcript filled in ([`Pane::state_from_transcript`]), as `accounts switch` does
-    /// not read the pane's own transcript for its state. For a `Person` such a claude is between turns when the
-    /// pane shows no job, `@cockpit_bg` is unset, its last turn was not cut with Esc
+    /// not read the pane's own transcript for its state. For a `Person` such a claude is between
+    /// turns when the pane shows no job, `@cockpit_bg` is unset, its last turn was not cut with Esc
     /// ([`Pane::interrupted`]: Esc fires no Stop, so the count cannot speak for that turn's tasks)
     /// and `@cockpit_claude_pid` names the claude that runs there, so its hooks saw it start.
     pub fn busy(&self, by: Asker) -> Option<Busy> {
