@@ -913,23 +913,6 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
-    /// #2671: what its transcript says of the last turn ([`Cut`], [`cut_of`]). The fetch reads it
-    /// with the transcript, and `accounts switch` for a pane whose hooks set no state
-    /// ([`agent_at`]). Only [`Pane::busy`] reads it, for a person
-    pub interrupted: Cut,
-}
-
-/// #2671: what a claude's transcript says of its last turn, as [`Pane::interrupted`] holds it:
-/// nothing that holds the claude, the interrupt marker as the newest turn row with nothing after it
-/// (#1330 A3: a turn began in this session and was cut with Esc, which fires no Stop, so
-/// `@cockpit_bg` says nothing of a task that turn left running), or why a transcript that was
-/// found cannot be read.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Cut {
-    #[default]
-    No,
-    Esc,
-    Unread(String),
 }
 
 /// #2671: `@cockpit_bg` as [`Pane::bg`] holds it: unset, a count of the tasks that hold the turn,
@@ -1004,10 +987,6 @@ pub enum Busy {
     BgHeld,
     /// `@cockpit_bg` is no count, as read
     BgBad(String),
-    /// its last turn was cut with Esc ([`Pane::interrupted`]), so a task it started may still run
-    Interrupted,
-    /// its transcript was found but cannot be read, so whether its last turn was cut cannot be told
-    TranscriptBad(String),
     /// the hooks named no claude at its SessionStart
     ClaudeUnseen,
     /// the hooks named another claude: one still starting, or before a restart
@@ -1027,8 +1006,6 @@ impl Busy {
             Busy::Job => "a background job's session".to_string(),
             Busy::BgHeld => "background tasks that hold its turn".to_string(),
             Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
-            Busy::Interrupted => "an interrupted turn".to_string(),
-            Busy::TranscriptBad(why) => format!("a transcript it cannot read: {why}"),
             Busy::ClaudeUnseen => "its hooks have not seen its claude start".to_string(),
             Busy::ClaudeOther => "another claude than its hooks saw start".to_string(),
             Busy::ClaudeBad(why) => why.clone(),
@@ -1229,7 +1206,6 @@ impl Hash for Pane {
             bg,
             claude,
             ask,
-            interrupted,
         } = self;
         [
             id, wher, name, cmd, title, msg, sess, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
@@ -1237,7 +1213,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
-        (state_from_transcript, bg, claude, interrupted).hash(h);
+        (state_from_transcript, bg, claude).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -1279,11 +1255,6 @@ impl Pane {
                     Count::Unset => {}
                     Count::Held(_) => return Some(Busy::BgHeld),
                     Count::Bad(v) => return Some(Busy::BgBad(v.clone())),
-                }
-                match &self.interrupted {
-                    Cut::No => {}
-                    Cut::Esc => return Some(Busy::Interrupted),
-                    Cut::Unread(why) => return Some(Busy::TranscriptBad(why.clone())),
                 }
                 match &self.claude {
                     Mark::Own => {}
@@ -1421,8 +1392,6 @@ struct Facts {
     tool_failed: bool,
     /// #1330 A3: the newest turn row is the interrupt marker, nothing after it
     interrupted: bool,
-    /// #2671: why the transcript could not be opened or read, `None` when it was read
-    unread: Option<String>,
     /// #1330 A2: the newest main-thread model call's model and context
     model: String,
     ctx: Option<u64>,
@@ -1466,21 +1435,9 @@ thread_local! {
         std::cell::RefCell::new(HashMap::new());
 }
 
-impl Facts {
-    /// #2671: the facts of a transcript that could not be opened or read, for `why`.
-    fn unread(why: impl std::fmt::Display) -> Facts {
-        Facts {
-            unread: Some(why.to_string()),
-            ..Facts::default()
-        }
-    }
-}
-
 fn read_facts(path: &str) -> Facts {
-    let (mut f, md) = match File::open(path).and_then(|f| f.metadata().map(|md| (f, md))) {
-        Ok(v) => v,
-        Err(e) => return Facts::unread(e),
-    };
+    let Ok(mut f) = File::open(path) else { return Facts::default() };
+    let Ok(md) = f.metadata() else { return Facts::default() };
     let (len, mtime) = (md.len(), md.modified().unwrap_or(SystemTime::UNIX_EPOCH));
     let hit = TAILS.with(|c| {
         c.borrow()
@@ -1583,7 +1540,6 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
         p.msg = q;
     }
     p.ask = fa.ask;
-    p.interrupted = cut_of(&fa);
     p.doing = fa.tool;
     p.doing_failed = fa.tool_failed;
     p.model = fa.model;
@@ -3410,36 +3366,12 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
 /// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
-/// a pane that is not there or not an agent's. A pane whose hooks set no state also reads whether
-/// its last turn was cut with Esc ([`fill_interrupted`], #2671).
+/// a pane that is not there or not an agent's.
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    let roots = transcript::roots(listed);
-    fill_subs(&mut p, &f, &roots);
-    if p.state == State::Unknown {
-        fill_interrupted(&mut p, &f, &roots);
-    }
+    fill_subs(&mut p, &f, &transcript::roots(listed));
     Some((p, account_of(&f, listed), login_of(&f, listed)))
-}
-
-/// #2671: [`Pane::interrupted`] off the transcript the fetch reads ([`read_facts`]), found under
-/// `roots` by `@cockpit_transcript` (Field::Transcript), the session and the cwd. No transcript
-/// leaves it [`Cut::No`], as a claude that has had no prompt has none.
-fn fill_interrupted(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
-    if let Some(t) = transcript::locate(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
-        p.interrupted = cut_of(&read_facts(&t.to_string_lossy()));
-    }
-}
-
-/// #2671: what the transcript read `fa` says of the last turn, the one rule of
-/// [`Pane::interrupted`]: a read that failed says nothing of the turn, so it is told first.
-fn cut_of(fa: &Facts) -> Cut {
-    match &fa.unread {
-        Some(why) => Cut::Unread(why.clone()),
-        None if fa.interrupted => Cut::Esc,
-        None => Cut::No,
-    }
 }
 
 /// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
@@ -5462,38 +5394,6 @@ mod tests {
             ..fresh()
         };
         assert_eq!(p.busy(Asker::Person), Some(Busy::Job), "a job viewer");
-    }
-
-    /// #2671: a claude whose last turn was cut with Esc holds for a person too: Esc fires no Stop,
-    /// so an unset `@cockpit_bg` cannot say that turn's tasks are over.
-    #[test]
-    fn an_interrupted_claude_with_no_state_is_busy() {
-        let p = Pane {
-            interrupted: Cut::Esc,
-            ..fresh()
-        };
-        assert_eq!(p.busy(Asker::Person), Some(Busy::Interrupted), "an interrupted turn");
-        assert_eq!(p.busy(Asker::Auto), Some(Busy::NoState), "auto mode holds it as before");
-        let unread = Pane {
-            interrupted: Cut::Unread("why".into()),
-            ..fresh()
-        };
-        let want = Some(Busy::TranscriptBad("why".into()));
-        assert_eq!(unread.busy(Asker::Person), want, "a transcript that cannot be read");
-    }
-
-    /// #2671: a transcript that is found but cannot be read says so, as a directory at the path
-    /// opens and fails its read, where one that reads gives no reason.
-    #[test]
-    fn a_transcript_that_cannot_be_read_says_so() {
-        let d = std::env::temp_dir().join(format!("cockpit-unread-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let f = d.join("t.jsonl");
-        std::fs::write(&f, "{}\n").unwrap();
-        assert_eq!(read_facts(&f.to_string_lossy()).unread, None, "a file that reads");
-        let fa = read_facts(&d.to_string_lossy());
-        assert_eq!(cut_of(&fa), Cut::Unread("a read of it failed".into()), "a directory");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// #1725, #2671: the hooks' own states hold or free a claude alike for both askers: running and
