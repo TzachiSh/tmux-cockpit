@@ -164,7 +164,10 @@ test('a main turn.start emits turn.start, with no prompt text, and a subagent on
 // so the start is written before the turn's first model call and its end never lands first.
 test('a turn.start waits for its run, and the turn.complete line waits behind it',
   { timeoutMs: 2000 }, async ($, on) => {
-    const w = world($, on, { run: 'hang' })
+    // The queue is register.js's module state: a row that throws before the release must not leave
+    // a hung run in it for the rows after, so the finally lets later runs answer first.
+    const opts: World = { run: 'hang' }
+    const w = world($, on, opts)
     try {
       let started = false
       const start = $.turn.start({ text: '', turnId: 't-h1' }).then(() => (started = true))
@@ -177,6 +180,7 @@ test('a turn.start waits for its run, and the turn.complete line waits behind it
       await w.until(2)
       expect(w.kinds()).toEqual(['turn.start', 'turn.end'])
     } finally {
+      opts.run = 'ok'
       w.held.release()
     }
   })
@@ -219,12 +223,16 @@ test('every emitted line has exactly the agent-event keys of its kind', async ($
 })
 
 // No claim about the mod's .catch: the kit skips a hook that rejects (docs/mod.md).
-test('a refused process.run still ends the turn', async ($, on) => {
+// The next line still runs: a refused run does not stop the queue (#2799).
+test('a refused process.run still ends the turn', { timeoutMs: 2000 }, async ($, on) => {
   const w = world($, on, { run: 'throw' })
   const r = await $.turn.complete(end('aborted'))
   await w.until(1)
   expect(r).toMatchObject({ text: 'beneath' })
   expect(w.outcomes()).toEqual(['aborted'])
+  await $.turn.complete(end('error'))
+  await w.until(2)
+  expect(w.outcomes()).toEqual(['aborted', 'error'])
 })
 
 // A hook that waited for the run would never return here: the test's 2000 ms bound

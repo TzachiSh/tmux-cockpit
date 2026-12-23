@@ -48700,7 +48700,7 @@ facap() {                     # <pane> <word>...: the adapter's lines into $FAC/
 facap %1 begin tool fail end stop-by-user quit
 : > "$FAC/calls"; "$FAC/cockpit-event" < "$FAC/lines" >/dev/null 2>&1
 is "every line the fake adapter writes is a valid agent-event" \
-    "8|$(printf '%%1|request %s %%1\n' wake running running running running done interrupted off)" \
+    "8|$(printf '%%1|request %s %%1\n' turn-start running running running running done interrupted off)" \
     "$(awk 'END { print NR }' "$FAC/lines")|$(cat "$FAC/calls")"
 # Each run ends on a known word, so a missing adapter reads 0 lines here, not a pass.
 facap %1 hello BEGIN 'begin now' ' end' 'quit!' '' begin
