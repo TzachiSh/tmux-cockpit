@@ -30572,8 +30572,7 @@ is "#2774: account-mod held whose check cannot run, an older board's panes or a 
     "agent-state account-mod: cockpit-tui panes id,bill_mod,bill,bill_file,bill_said exited 2: usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made, so held could not be checked|rc=4 held|||;agent-state account-mod: lib/tmpdir.sh did not load, so held could not be checked|rc=4 held|||;agent-state account-mod: lib/tui.sh did not load, so held could not be checked|rc=4 held|||" \
     "$amxo"
 fi
-"$TMUX_REAL" -L "$AMX" kill-server >/dev/null 2>&1
-rm -rf "$amxd"
+end_block "$amxd" -L "$AMX"
 unset -f amx_set amx_bill amx_run amx_walk
 fi
 
