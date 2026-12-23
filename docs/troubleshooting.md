@@ -120,6 +120,11 @@ reads. The lines:
   cut the state write of %5 and its report`, no cut line) among them. `-`
   stands for no pane. The reason itself is shown on the tmux client and never
   written in the log, as it can name a folder.
+- The session plugin's sets go twice in the hook's one write (#2774), so a
+  SessionStart carries the folder eight times and the transcript twice: a
+  folder, its old folder and the transcript of up to 1 KB each fit the 16384
+  bytes tmux takes in one command, and a longer one fails the hook with tmux's
+  `command too long` on the client and `hook session %5: failed` here.
 
 Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is

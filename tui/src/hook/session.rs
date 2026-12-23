@@ -160,15 +160,25 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
+///
+/// #2774: every set and unset goes twice with `-q` ([`crate::data::twice_q`]). The dispatcher
+/// sends all of them in one tmux call with the state write, and tmux expands each option's name as
+/// a format whose time limit can cut it: a plain set then fails and drops the rest of the call, so
+/// a cut on the id could leave a new claude the bill of the one before. One call takes one cut, and
+/// the other copy lands. The bump's run-shell stays single in its place: a second copy would bump
+/// twice, and a cut on it loses only its own bump, never what follows (tmux 3.8, probed).
+/// Doubled, the folder goes in eight times and the transcript twice, so a folder, the old folder
+/// and the transcript of up to 1 KB each fit tmux's 16384-byte command
+/// ([`tests::the_longest_start_fits_one_tmux_command`]); a longer call fails the hook loudly
+/// with tmux's `command too long`.
 pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&str) -> String) -> Vec<Vec<String>> {
     let set = |opt: &str, v: String| -> Vec<String> {
-        ["set-option", "-p", "-t", pane, opt]
-            .map(String::from)
+        crate::data::twice_q(pane, &[(opt, Some(v.as_str()))])
             .into_iter()
-            .chain([v])
+            .map(String::from)
             .collect()
     };
-    let unset = |opt: &str| -> Vec<String> { ["set-option", "-pu", "-t", pane, opt].map(String::from).to_vec() };
+    let unset = |opt: &str| -> Vec<String> { crate::data::twice_q(pane, &[(opt, None)]).into_iter().map(String::from).collect() };
     let mut c: Vec<Vec<String>> = Vec::new();
     if full && !had.rec {
         c.push(set("@cockpit_dir_before", crate::branch::semi_esc(format!("={}", had.was))));
@@ -308,8 +318,27 @@ mod tests {
         assert_eq!(had("%4\u{1f}\u{1f}\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3"), None, "another pane");
     }
 
+    /// Each call as one line, each set in it as written once: #2774, every set-option must stand as
+    /// two equal copies with `-q` ([`crate::data::twice_q`]), or the test fails here. Any other
+    /// command, the bump, is one copy as it is.
     fn argv(c: &[Vec<String>]) -> Vec<String> {
-        c.iter().map(|a| a.join(" ")).collect()
+        c.iter()
+            .map(|a| {
+                let cmds: Vec<&[String]> = a.split(|w| w == ";").collect();
+                if cmds[0][0] != "set-option" {
+                    return a.join(" ");
+                }
+                let once = |p: &[&[String]]| {
+                    assert_eq!(p.len(), 2, "a set with no second copy: {a:?}");
+                    assert_eq!(p[0], p[1], "two copies that differ: {a:?}");
+                    let mut w = p[0].to_vec();
+                    assert!(w[1] == "-pq" || w[1] == "-pqu", "a copy with no -q: {a:?}");
+                    w[1] = w[1].replace('q', "");
+                    w.join(" ")
+                };
+                cmds.chunks(2).map(once).collect::<Vec<_>>().join(" ; ")
+            })
+            .collect()
     }
 
     /// A folder's name as the tests take it: its last part.
@@ -593,6 +622,44 @@ mod tests {
         }
         let none = [all, vec![unset("@cockpit_claude_pid")]].concat();
         assert_eq!(got(Some(None), "loaded 4242:987654"), none, "no claude named");
+    }
+
+    /// #2774: tmux's client refuses a command whose words, each with its end byte, pass 16384 bytes
+    /// less its header (MAX_IMSGSIZE in tmux's compat/imsg.h, client_main in client.c). The longest
+    /// start the docs promise, a new id with a folder, an old folder and a transcript of 1 KB each,
+    /// a claude that drops the bill and every set doubled, stays under it with 2 KB left for the
+    /// state write that rides the same call.
+    #[test]
+    fn the_longest_start_fits_one_tmux_command() {
+        let kb = |root: &str| {
+            let mut p = root.to_string();
+            while p.len() < 1024 {
+                p.push_str(&format!("/{}", "d".repeat(200)));
+            }
+            p.truncate(1024);
+            p
+        };
+        let (dir, was, tp) = (kb("/w"), kb("/v"), kb("/p"));
+        assert_eq!((dir.len(), was.len(), tp.len()), (1024, 1024, 1024));
+        let s = Seen {
+            sid: Some(ID.into()),
+            dir: Some(dir),
+            tp: Some(tp),
+            launch: false,
+            claude: Some(Some("4242:987654".into())),
+        };
+        let h = Had {
+            pid: "4343:987654".into(),
+            mark: String::new(),
+            cur: "old".into(),
+            seen: "/v".into(),
+            was,
+            rec: false,
+        };
+        let c = calls("%123", &s, &h, true, &name);
+        // the dispatcher joins the calls with ";" (panestate::send_with)
+        let bytes: usize = c.iter().flatten().map(|w| w.len() + 1).sum::<usize>() + 2 * c.len();
+        assert!(bytes + 2048 <= 16384, "{bytes} bytes");
     }
 
     /// #2290: the kernel hands a pid on to a later process, so the same pid with another start

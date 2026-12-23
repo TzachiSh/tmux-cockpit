@@ -3992,7 +3992,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let (code, calls, line, _) = routed("session-route", "on", "", WHOLE);
     assert_eq!(code, Some(0));
     assert!(
-        calls.contains(&format!("set-option -p -t %5 @cockpit_session {ROUTED} ;")),
+        calls.contains(&format!("set-option -pq -t %5 @cockpit_session {ROUTED} ;")),
         "{calls}"
     );
     let line = line.expect("a trace line");
@@ -4008,7 +4008,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let shape = (
         each.len(),
         starts("show-options "),
-        starts("set-option -p -t %5 @cockpit_dir_before "),
+        starts("set-option -pq -t %5 @cockpit_dir_before "),
     );
     assert_eq!((shape, &line["tmux_calls"]), ((3, 1, 1), &serde_json::json!(2)), "{calls}");
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
@@ -4024,7 +4024,7 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     assert_eq!((code, out.as_str()), (Some(0), ""));
     // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
     assert!(
-        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
+        !calls.contains("-t %5 @cockpit_session ") && !calls.contains("-t %5 @cockpit_dir_before "),
         "{calls}"
     );
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
@@ -4589,7 +4589,7 @@ fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
     assert_eq!((code, err.as_str()), (Some(1), want));
     let write = calls.lines().nth(1).unwrap_or_default();
-    assert!(write.starts_with("set-option -p -t %5 @cockpit_dir_before "), "{calls}");
+    assert!(write.starts_with("set-option -pq -t %5 @cockpit_dir_before "), "{calls}");
     assert!(write.contains(&format!("@cockpit_session {ROUTED} ;")), "{calls}");
 }
 
