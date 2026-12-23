@@ -1960,8 +1960,8 @@ fn accounts_start_names_no_pane_whose_id_is_not_a_tmux_id_and_logs_one_count() {
 /// @panestate, and it holds a session id and the account's dir. Its process is named `claude`,
 /// with nothing under it. Under `knob` the agent list cannot tell that command from a shell's, so
 /// the board cannot tell whether a claude runs there. The fixture, its env, account 2's
-/// `.claude.json` and its text, and %5's FIELDS row.
-fn blind_rig(name: &str, knob: &str) -> (Fix, Vec<(&'static str, String)>, PathBuf, &'static str, String) {
+/// `.claude.json` and its text, and %5's FIELDS row, in a [`Blind`].
+fn blind_rig(name: &str, knob: &'static str) -> Blind {
     let f = fixture(name);
     let mut env = add_rig(&f);
     env.push((knob, "1".into()));
@@ -1986,18 +1986,41 @@ fn blind_rig(name: &str, knob: &str) -> (Fix, Vec<(&'static str, String)>, PathB
     r[Field::Win.i()] = "@1";
     let row = r.join("\u{1f}") + "\n";
     std::fs::write(f.0.join("rows"), &row).unwrap();
-    (f, env, target, own, row)
+    Blind { f, env, target, own, row }
+}
+
+/// [`blind_rig`]'s fixture `f`, its `env`, account 2's `.claude.json` (`target`) and its text
+/// (`own`), and %5's FIELDS `row`, owned.
+struct Blind {
+    f: Fix,
+    env: Vec<(&'static str, String)>,
+    target: PathBuf,
+    own: &'static str,
+    row: String,
 }
 
 /// #2056: `accounts start 2` from `pane` on [`blind_rig`] copies no trust, says `why`, and opens
 /// the window all the same, exit 0. The board's read of `pane` gives its own row: %5's, the
 /// claude's, or %6's, a pane marked with @panestate, its folder the rig's cwd.
-fn start_blind(name: &str, knob: &str, why: &str, pane: &str) {
-    let (f, env, target, own, five) = blind_rig(name, knob);
+fn start_blind(name: &str, knob: &'static str, why: &str, pane: &str) {
+    let Blind {
+        f,
+        env,
+        target,
+        own,
+        row: five,
+    } = blind_rig(name, knob);
     let cwd = format!("{}/w/a b'c", f.0.display());
     let row = match pane {
         "%5" => five,
-        "%6" => fake::board_row_at(&[(Field::Id, "%6"), (Field::Cmd, "bash"), (Field::State, "idle"), (Field::Path, &cwd)]) + "\n",
+        "%6" => {
+            fake::board_row_at(&[
+                (Field::Id, "%6"),
+                (Field::Cmd, "bash"),
+                (Field::State, "idle"),
+                (Field::Path, cwd.as_str()),
+            ]) + "\n"
+        }
         _ => panic!("no row for {pane}"),
     };
     std::fs::write(f.0.join("row"), row).unwrap();
@@ -2024,7 +2047,7 @@ fn accounts_start_copies_no_trust_while_the_agent_list_is_unread() {
 /// answers.
 #[test]
 fn accounts_start_opens_no_window_from_an_unmarked_pane_while_the_agent_list_is_unread() {
-    let (f, env, target, own, row) = blind_rig("acct-start-glob-unmarked", "STUB_GLOBFAIL");
+    let Blind { f, env, target, own, row } = blind_rig("acct-start-glob-unmarked", "STUB_GLOBFAIL");
     std::fs::write(f.0.join("row"), row).unwrap();
     let line = "cockpit-tui: accounts: no window opened for 2: tmux did not answer the read of the agent list, @cockpit_agents_glob\n";
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(1), line.to_string()));
