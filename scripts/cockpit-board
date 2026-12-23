@@ -299,9 +299,9 @@ while :; do
                 # Each set stands twice on purpose: set-option expands its option name as a format,
                 # and a cut there gives an empty name, so that set lands nothing (cmd-set-option.c,
                 # format_check_time). Without -q its error would also end the rest of the sequence;
-                # -q hides only a cut or unknown name, so the sequence goes on. One call jumps the
-                # clock once, so one cut takes one command's name and its copy lands. Do not merge
-                # the copies or drop the -q.
+                # -q hides only a cut or unknown name and a pane that is gone, so the sequence goes on.
+                # One call jumps the clock once, so one cut takes one command's name and its copy
+                # lands. Do not merge the copies or drop the -q.
                 made_n=$((${made_n:-0} + 1))
                 tok="b$$n$made_n"
                 tmux split-window -t "$target" -c "$(fesc "$dir")" \
