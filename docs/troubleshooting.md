@@ -136,9 +136,9 @@ mark, are not healed, and the hook fails with `tmux cut the state write of %N an
 (#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
 the call and the hook says so. The `window-pane-changed[8]` hook in `cockpit.tmux` carries `-q`
 on its set of `@cockpit_ctx_all`, so a cut name ends only that set and the retest writes the
-gauge cells (#2479). `scripts/agent-context` carries `-q` on both sets of `@cockpit_ctx_all`
-in its cells clause and sets `@panestate_ctx` twice with `-q`: a cut name drops one copy and the
-other lands, and the cells retest still runs (#747). These stay as they are:
+gauge cells (#2479). `scripts/agent-context` carries `-q` on each set of `@cockpit_ctx_all`,
+`@panestate_ctx` and `@panestate_rl`, and tests each value again after its set, so a cut name
+ends only that set and the retest writes (#747). These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`: a cut
   name drops that put's retest, so a session's or the fleet's sum waits for the next event. A
   window's set sits in an `if` body of its own, so its retest still runs.

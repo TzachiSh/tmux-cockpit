@@ -4302,7 +4302,8 @@ is "#2479: a focus change cut at any clock call leaves no J with the gauge cells
 # no pane, so the focus hook stays still. A shim on its PATH arms the clock at J for its call that
 # holds the sets (the one that reads @panestate_rl), and writes that call's count of clock calls to
 # wqcl; J walks every one of them. The payload has no rate_limits, so the call unsets a stale
-# @panestate_rl and runs no acct-note.
+# @panestate_rl and runs no acct-note. agent-context writes nothing without jq.
+if ! command -v jq >/dev/null 2>&1; then skip_ "agent-context cut (no jq)"; else
 mkdir -p "$WQD/bin"
 cat > "$WQD/bin/tmux" <<WQSHIM
 #!/bin/sh
@@ -4319,6 +4320,7 @@ WQSHIM
 chmod +x "$WQD/bin/tmux"
 wqt set -g @cockpit_ctx_on 1
 wqx() {                       # [J]: agent-context on B over stale values, its call cut at J
+    local g n=0
     wqt set -p -t "$WQB" @panestate_ctx 7; wqt set -t c: @cockpit_ctx_all stale
     wqt set -p -t "$WQB" @panestate_rl stale
     rm -f "$WQD/j" "$WQD/wqcl"; [ -z "${1:-}" ] || printf '%s\n' "$1" > "$WQD/j"
@@ -4326,7 +4328,10 @@ wqx() {                       # [J]: agent-context on B over stale values, its c
         TMUX_PANE="$WQB" PATH="$WQD/bin:$PATH" "$DIR/scripts/agent-context" >/dev/null 2>&1
     rm -f "$WQD/j"
     wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
-    wqt display -p -t "$WQB" '#{@panestate_ctx}|#{@cockpit_ctx_all}|#{@panestate_rl}'
+    # The read ends in a literal mark and is made again until it does, as sc_read's does.
+    while g=$(wqt display -p -t "$WQB" '#{@panestate_ctx}|#{@cockpit_ctx_all}|#{@panestate_rl}|#{l:.}')
+        [ "${g%|.}" = "$g" ] && [ $((n += 1)) -lt 50 ]; do :; done
+    printf '%s' "${g%|.}"
 }
 is "an uncut agent-context run writes the gauge and the cells, and unsets the allowance" \
     "85|5|" "$(wqx)"
@@ -4340,6 +4345,7 @@ for j in $(seq 1 "$WQX"); do
 done
 is "#747: an agent-context call cut at any clock call leaves no J with a value stale" \
     "0" "$wxm${wx1:+, first $wx1 of $WQX calls}"
+fi
 fi
 wqt kill-server
 fi
