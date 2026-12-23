@@ -361,7 +361,8 @@ pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
 /// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
 /// of a listing read through [`rows_by`] (the restore's sessions, #2746), and of each row of the
 /// pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
-/// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
+/// each window or pane it makes, #2746), and of each row of the login window's buffer listing
+/// (`fleet::drop_token_buffers`, #2785): `\x1f` and the server's pid, a global format
 /// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too, as
 /// display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -431,7 +432,9 @@ pub(crate) fn rows_by(
 }
 
 /// Each row of `out`, a listing whose rows end in [`READ_END`], without its end ([`unended`]):
-/// the one place that tells a listing's row whole. A row without its end is `cut()`.
+/// the one place that tells a listing's row whole but the login window's buffer listing, which
+/// keeps the whole rows of a cut answer and so calls [`unended`] itself (#2785). A row without its
+/// end is `cut()`.
 fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> {
     out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
 }
@@ -3227,7 +3230,7 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
 /// ([`WriteError::Late`], #2695).
 pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), WriteError> {
     let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS]).map_err(|e| WriteError::Refused(e.to_string()))?;
-    pane_answer(pane, &out).ok_or_else(|| WriteError::Refused(format!("tmux has no pane {pane}")))?;
+    pane_answer(pane, &out).ok_or_else(|| WriteError::Refused(no_pane(pane)))?;
     let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     if let Some(d) = f.get_mut(Field::Dir.i()) {
         *d = dir;
@@ -3270,6 +3273,12 @@ pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));
     (id == pane).then(|| rest.to_string())
+}
+
+/// What is said of `pane` when tmux's answer for it, whole, has another pane id ([`pane_answer`]):
+/// the empty one a format prints for a pane that is gone.
+pub(crate) fn no_pane(pane: &str) -> String {
+    format!("tmux has no pane {pane}")
 }
 
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's
