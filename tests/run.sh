@@ -907,6 +907,23 @@ cqstep() {
     echo "the walk's run of $run at J=$j: tmux did not answer in 2 s, 3 runs"
     return 1
 }
+# <again> <reset> <inv> <arm> <J> <run> <reset's args>: cqstep for an uncut run that counts its
+# calls. tmux's own 100 ms format limit can cut an answer with no cut armed, and the code under
+# test then takes the read again, so the count shows that read twice with no fault (#2822). After
+# each cqstep, <again> says whether its log shows a read taken again: if so the run is made again
+# by cqstep from its reset, up to three runs in all. CQUNCUT holds the run's number, so a run can
+# tag what it makes apart from an earlier run's. A cqstep failure is passed on as it is. With exit
+# 1 it prints the row's words for the third run read again.
+cquncut() {
+    local again=$1 CQUNCUT=0
+    shift
+    while [ $((CQUNCUT += 1)) -le 3 ]; do
+        cqstep "$@" || return 1
+        "$again" || return 0
+    done
+    echo "the uncut run of $5: a read taken again in each of 3 runs"
+    return 1
+}
 # The bootstrap (#228), tui-fetch and revdiff release dirs have a space in their own name
 # ("r el"), so a call site there reverted to a raw file:// fails at any TMPDIR. The #217
 # block's clones fail raw only under a TMPDIR holding a %XX escape, which git decodes, and its
@@ -4792,11 +4809,14 @@ fi
 # While a walk file names a J, the clock is armed only inside each staging load, the if-shell that
 # runs either arm and each check read, with J less the calls they made before it. Each adds its
 # calls and its kind (load-buffer, if-shell or check) to wcl. The file goes once the cut fired: a
-# call count of J means the J-th call was cut.
+# call count of J means the J-th call was cut. While an lbonce file is there too, the next check
+# read's o: line loses its end, as tmux's own format limit may cut it, and the file goes.
 if [ -e "$DQD/walk" ] &&
     { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
     w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
-    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    if [ -n "\$lb" ] && [ -e "$DQD/lbonce" ]; then
+        rm -f "$DQD/lbonce"; "$TMUX_REAL" -L "$DQ" "\$@" | sed 's/^o:.*/o:/'; rc=0
+    else "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?; fi
     "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' ')
     k=\$1; [ -z "\$lb" ] || k=check; echo "\$c \$k" >> "$DQD/wcl"
     if [ "\$c" -lt "\$w" ]; then echo \$((w - c)) > "$DQD/walk"; else rm -f "$DQD/walk"; fi
@@ -4831,6 +4851,14 @@ dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<
 dqwalk() {                    # <J> <tag>: dqgo, J counting only the walked calls; DQW their count
     : > "$DQD/wcl"; printf '%s\n' "$1" > "$DQD/walk"; dqgo 0 "$2"; rm -f "$DQD/walk"
     DQW=$(awk '{ n += $1 } END { print n + 0 }' "$DQD/wcl")
+}
+# The kinds in wcl in order, each with =<calls> when it made none
+dqseq() { awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl"; }
+# cquncut's again for a walk: wcl holds a check read or a staging load twice in a row, the reads
+# deliver takes again when an answer was cut
+dqagain() {
+    awk '$2 == p && ($2 == "check" || $2 == "load-buffer") { f = 1 } { p = $2 } END { exit !f }' \
+        "$DQD/wcl"
 }
 # <tag>: what the delivery left and what the next Stop hands over. DQK: pasted, queued, cannot
 # (a check that cannot tell) or refused. DQKEPT: the queued option and whether its buffer holds
@@ -4887,11 +4915,18 @@ dqjudge() {
 # reads that tag. A run made again has r and cqstep's CQRUN after its tag, so a paste of an earlier
 # run is not counted as its own. dqsrun puts what the delivery and the Stop said in inv, where
 # cqstep reads it: the Stop's fault is hook_fault's display-message, which the stub keeps in said.
-# Exit 1 after three such runs, cqstep's words in DQV.
-dqsreset() { DQT=$2; [ "$CQRUN" = 1 ] || DQT=$2r$CQRUN; dqreset "$1" "$DQT"; }
+# Exit 1 after three such runs, cqstep's words in DQV. With -a <again> first, the runs go through
+# cquncut with that again, and a run cquncut makes again has u and its CQUNCUT after its tag too.
+dqsreset() {
+    DQT=$2; [ "$CQRUN" = 1 ] || DQT=$2r$CQRUN
+    [ "${CQUNCUT:-1}" = 1 ] || DQT=${DQT}u$CQUNCUT
+    dqreset "$1" "$DQT"
+}
 dqsrun() { "$2" "$1" "$DQT"; dqjudge "$DQT"; cat "$DQD/said" >> "$DQD/inv"; }   # <J> <run>
 dqstep() {
-    cqstep dqsreset "$DQD/inv" dqsrun "$@" > "$DQD/step" && return 0
+    local s=(cqstep)
+    [ "$1" != -a ] || { s=(cquncut "$2"); shift 2; }
+    "${s[@]}" dqsreset "$DQD/inv" dqsrun "$@" > "$DQD/step" && return 0
     DQV=$(cat "$DQD/step"); return 1
 }
 dqgoev() {                    # <J> <tag>: dqgo uncut, with each check read cut at J
@@ -4905,15 +4940,20 @@ is "an uncut delivery into an idle agent pane pastes the review once and drops t
 dqstep 0 dqgo running v
 is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
     "queued|" "$DQK|$DQV"
+# The first check read of an uncut walk cut once is read again, and the walk runs again
+: > "$DQD/lbonce"; dqstep -a dqagain 1000000 dqwalk done ca
+is "#2822: an uncut walk whose first check read was cut is made again, counts its load, its if-shell and its check, in that order, and says pasted" \
+    "load-buffer if-shell check|pasted||lbonce gone" \
+    "$(dqseq)|$DQK|$DQV|lbonce $([ -e "$DQD/lbonce" ] && echo left || echo gone)"
+rm -f "$DQD/lbonce"
 dqcan=0
 for dqs in done running; do
-    dqstep 1000000 dqwalk "$dqs" "c$dqs"; dqn=$DQW
+    dqstep -a dqagain 1000000 dqwalk "$dqs" "c$dqs"; dqn=$DQW
     [ "$dqn" -gt 0 ] ||
         bad "a delivery into a $dqs pane makes clock calls in its loads, arms and check" "above 0" "$dqn"
     dqw=pasted; [ "$dqs" = done ] || dqw=queued
     is "#2774: the uncut walk of a delivery into a $dqs agent pane counts clock calls in its load, its if-shell and its check, in that order, and says $dqw" \
-        "load-buffer if-shell check|$dqw|" \
-        "$(awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl")|$DQK|$DQV"
+        "load-buffer if-shell check|$dqw|" "$(dqseq)|$DQK|$DQV"
     dqm=0 dq1=""
     for j in $(seq 1 $((dqn + 1))); do
         dqstep "$j" dqwalk "$dqs" "$dqs$j"; dqst=$?
