@@ -50,9 +50,12 @@ fn panel(args: &[String]) {
             std::process::exit(2);
         }
     };
-    let Some(mut a) = cockpit_tui::panel::open(pane) else {
-        out::err_line(format_args!("cockpit-tui: cannot capture pane {pane}"));
-        std::process::exit(1);
+    let mut a = match cockpit_tui::panel::open(pane) {
+        Ok(a) => a,
+        Err(why) => {
+            out::err_line(format_args!("cockpit-tui: cannot capture pane {pane}: {why}"));
+            std::process::exit(1);
+        }
     };
     a.live = true;
     // Explain's what-changed list (#1000): one collector for the panel's life

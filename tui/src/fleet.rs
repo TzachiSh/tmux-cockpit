@@ -552,7 +552,8 @@ fn picker(managed: &Path) -> i32 {
 /// itself (#1796). [`account_run`] gives the dir it runs under, and
 /// [`run_under`](crate::data::accounts::run_under) builds the command and says which claude paths
 /// it refuses. An account whose settings set an `apiKeyHelper`
-/// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606) and a folder tmux could not
+/// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606), a pane whose folder is not
+/// known, as `pane_work` says while the agent list is unread (#2467), and a folder tmux could not
 /// enter ([`folder_refused`], #1796) are refused. [`launch`] opens the window.
 fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> {
     let found = crate::data::accounts::read()?;
@@ -560,7 +561,9 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
     let (win, cwd, at) = pane_at(pane)?;
-    let work = crate::data::pane_work(pane, &cwd, &at).0;
+    let work = crate::data::pane_work(pane, &cwd, &at)
+        .map_err(|why| format!("no window opened for {name}: {why}"))?
+        .0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("no window opened for {name}: {why}"));
     }
@@ -719,7 +722,7 @@ fn accounts_switch(
         let (dir, set) = account_run(&found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
         let none = profiles_none().map_err(|why| refused(&why))?;
-        let path = crate::data::pane_work(pane, &cwd, &at).0.dir;
+        let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
         if let Some(why) = folder_refused(&path) {
             return Err(refused(&why).into());
         }
