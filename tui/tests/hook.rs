@@ -3705,6 +3705,29 @@ fn a_stray_record_fails_the_verb_with_a_refused_line() {
     assert_eq!(logged(&log), ["hook session %1: failed, refused"], "{calls}");
 }
 
+/// #2699: a read tmux fails in its own words fails the verb with one line in the log that says
+/// failed once, and a read whose words say no server runs, in either wording `data::no_server`
+/// reads, fails it with no line and no log: that hook had no work to do and nobody to tell.
+#[test]
+fn a_failed_read_logs_failed_once_and_a_read_with_no_server_logs_nothing() {
+    let f = fixture("log-failed-log");
+    let log = f.0.join("tui.log");
+    let failed = "echo 'zz refused' >&2; exit 1";
+    let ((code, _, _), calls) = read_again_logged("log-failed", failed, failed, log.to_str().unwrap());
+    assert_eq!(code, Some(1), "{calls}");
+    assert_eq!(logged(&log), ["hook session %1: failed"], "{calls}");
+    let gone = [
+        "no server running on /zz/s",
+        "error connecting to /zz/s (No such file or directory)",
+    ];
+    for (i, said) in gone.into_iter().enumerate() {
+        let log = f.0.join(format!("none-{i}.log"));
+        let none = format!("echo '{said}' >&2; exit 1");
+        let ((code, _, _), calls) = read_again_logged(&format!("log-none-{i}"), &none, &none, log.to_str().unwrap());
+        assert_eq!((code, log.exists()), (Some(1), false), "{said}: {calls}");
+    }
+}
+
 /// #2699: a log that cannot be written, a folder at its path or a path under a plain file, leaves
 /// the failed verb's exit, stdout and stderr as they are with no log, and makes nothing.
 #[test]
