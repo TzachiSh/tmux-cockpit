@@ -29920,6 +29920,13 @@ is "examples/full.tmux.conf has a prefix y line, the one docs/reference/options.
    "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/reference/options.md")"
 grep -v '^bind-key y ' "$DIR/examples/full.tmux.conf" > "$ykd/noline.conf"
 ykc() { "$TMUX_REAL" -L "$YKO" capture-pane -p -J -t "$1" 2>/dev/null; }   # <outer session>
+# tmux hands keys to a popup until its command exits, so a key sent right after q could land in
+# the closing picker and be lost on a slow runner. yk_gone: the picker's rows are off the outer
+# screen, so the popup is gone and the next key reaches the client.
+yk_gone() {                   # <outer session>
+    until_out gone sh -c '"$1" -L "$2" capture-pane -p -t "$3" 2>/dev/null | grep -q "no reading" ||
+        echo gone' sh "$TMUX_REAL" "$YKO" "$1"
+}
 HOME="$yh" COCKPIT_CLAUDE="$ykd/zzclaude" fresh_server -L "$YN" -f "$ykd/noline.conf" -- -d -s t \
     -x 120 -y 30 -c "$ykd/wd" \
     'exec sleep 300'
@@ -29964,6 +29971,7 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
     # A source-file of the config runs cockpit, tpm and the line again. The marker cockpit.tmux
     # binds, gone before it, shows that it ran.
     "$TMUX_REAL" -L "$YKO" send-keys -t o q
+    yk_gone o
     mkdir "$yh/.claude-2"
     "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
     ( cd "$ykd/wd" && exec "$TMUX_REAL" -L "$YK" source-file "$DIR/examples/full.tmux.conf" ) \
@@ -29981,6 +29989,7 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
     # client's queue, and a key joins its end. show-messages cannot tell when the reload ends: it
     # logs each command, and the R binding's own text, logged at the load, says "config reloaded".
     "$TMUX_REAL" -L "$YKO" send-keys -t o q
+    yk_gone o
     mkdir "$yh/.claude-3"
     "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
     "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space R
@@ -29996,7 +30005,7 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
         esac
 fi
 for s in "$YKO" "$YK" "$YN"; do "$TMUX_REAL" -L "$s" kill-server >/dev/null 2>&1; done
-unset -f ykc; unset ykl ykp
+unset -f ykc yk_gone; unset ykl ykp
 rm -rf "$ykd"
 fi
 
