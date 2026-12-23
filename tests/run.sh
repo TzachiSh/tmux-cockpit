@@ -29090,6 +29090,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # A row whose start fails says why: 2's folder goes while the picker is open, so tm's
     # `accounts start 2` finds no such account, and the popup keeps that reason until a key.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    until_out shut accounts_shut "$AKO" o
     "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" \; \
         set-environment -g PATH "${akpath#PATH=}" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
