@@ -39,11 +39,6 @@ const US: &str = "\x1f";
 /// a mark that is not `pid:start` as no news.
 fn pane_fmt(slot: &str) -> String {
     let owner = format!("#{{{slot}}}");
-    let (job_name, job_session, cfg) = (
-        clean_option("@cockpit_job_name"),
-        clean_option("@cockpit_job_session"),
-        clean_option("@cockpit_cfg"),
-    );
     [
         "#{pane_id}",
         // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
@@ -52,12 +47,12 @@ fn pane_fmt(slot: &str) -> String {
         "#{@cockpit_agentview}",
         "#{@cockpit_fg}",
         "#{@cockpit_job}",
-        &job_name,
+        clean_option!("@cockpit_job_name"),
         "#{@cockpit_job_state}",
-        &job_session,
+        clean_option!("@cockpit_job_session"),
         "#{@panestate}",
         &owner,
-        &cfg,
+        clean_option!("@cockpit_cfg"),
         "#{@cockpit_claude_pid}",
         "#{pane_title}",
     ]
