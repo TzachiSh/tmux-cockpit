@@ -39772,6 +39772,10 @@ fire() {                      # <SessionStart|Stop> <session_id>: the hook Claud
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" session <<< "$p"
     fi
 }
+ev_line() {                   # <kind> [,"key":value]: the mod's agent-event line for this pane
+    printf '{"schema_version":2,"agent":"claude","kind":"%s","pane":"%s","session":"%s","at":"%s"%s}\n' \
+        "$1" "$TMUX_PANE" 0f1e2d3c4b5a69788796a5b4c3d2e1f0 2026-12-23T09:31:05Z "${2:-}"
+}
 case $1 in
     own) fire SessionStart "$2"; echo ok > "$NS_MARK" ;;
     nest) fire SessionStart "$2"
@@ -39802,6 +39806,15 @@ case $1 in
         echo "$?" > "$NS_MARK.unrc"; echo ok > "$NS_MARK" ;;
     -d) CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 0 2> "$NS_MARK.err"
         echo "$?" > "$NS_MARK.rc"; exit 0 ;;
+    ev) n=0
+        while [ ! -e "$NS_MARK.go" ] && [ $((n += 1)) -le 300 ]; do sleep 0.1; done
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -e
+        tmux show-options -pqv -t "$TMUX_PANE" @panestate > "$NS_MARK.kept"
+        ev_line turn.start | COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/cockpit-event"
+        echo ok > "$NS_MARK" ;;
+    -e) { ev_line turn.start; ev_line turn.end ',"outcome":"aborted"'; } |
+            COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/cockpit-event"
+        exit 0 ;;
 esac
 exec sleep 600
 EOF_NS
@@ -39878,6 +39891,17 @@ is "#2673: a nested claude -p's draft mark leaves the 1 of the pane's own claude
     "${ns_m9%%:*}:rc $(cat "$NSD/m9.rc"):empty own$(cat "$NSD/m9.own"):$(grep -o 'a nested claude marks nothing' "$NSD/m9.err")"
 is "#2673: account-mod draft - unsets the draft mark" "rc 0:" \
     "rc $(cat "$NSD/m9.unrc"):$(tmux show-option -pqv -t "$NSP9" @cockpit_draft)"
+# #2799: the mod's turn.start and turn.end lines go through cockpit-event's request, which asks
+# the launch gate for the pane's own process. A claude -p that the pane's claude runs, which
+# inherited TMUX_PANE, sends both for the pane: nothing is written and it stays done. Then the
+# pane's own claude sends turn.start, which wakes it to running.
+NSP10=$(ns_pane "$NSD/m10" - ev)
+tmux set-option -p -t "$NSP10" @panestate done
+: > "$NSD/m10.go"
+until_file "$NSD/m10" ok
+is "#2799: a nested claude -p's turn.start and turn.end lines leave the pane done, and its own claude's turn.start wakes it" \
+    "done|running" "$(cat "$NSD/m10.kept")|$(tmux show-option -pqv -t "$NSP10" @panestate)"
+tmux kill-window -t "$NSP10"
 for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
