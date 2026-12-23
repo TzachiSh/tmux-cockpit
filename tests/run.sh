@@ -15838,7 +15838,10 @@ JKD=$(mktmpd)
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\necho "cockpit-tui: unknown screen $1" >&2\nexit 2\n' \
     "$(sed -n 's/^version = "\(.*\)"/\1/p' "$DIR/tui/Cargo.toml" | head -n 1)" > "$JKD/old"
 chmod +x "$JKD/old"
-jk_said() { "$TMUX_REAL" -L "$JK" show-messages 2>/dev/null | grep -c 'tmux-jump moved nothing'; }
+# show-messages logs each display-message twice, as the command and as the message (#2069's block).
+jk_said() {
+    "$TMUX_REAL" -L "$JK" show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'tmux-jump moved nothing'
+}
 jk_modes() {                  # the modes of every pane, and how many show "returned" (#493)
     local p
     printf '%s|%s' "$("$TMUX_REAL" -L "$JK" list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)" "$(
@@ -15958,7 +15961,7 @@ is "#2718: tui_panes gives a failed call's stderr to its line" \
 jq_tmp() {                    # jq_tmp <board>: rc=<tui_panes' return> files=<left in TMPDIR>
     rm -rf "$JQD/t"; mkdir "$JQD/t"
     ( unset TUI_RC TUI_VER TUI_SHELL
-      COCKPIT_TUI_BIN=$1 TMPDIR="$JQD/t"
+      COCKPIT_TUI_BIN=$1; export TMPDIR="$JQD/t"
       # shellcheck source=../scripts/lib/tmpdir.sh
       . "$DIR/scripts/lib/tmpdir.sh" || exit 9
       # shellcheck source=../scripts/lib/tui.sh

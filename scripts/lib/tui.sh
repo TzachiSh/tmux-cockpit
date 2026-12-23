@@ -284,8 +284,9 @@ tui_stale() {
 # list or a listing tmux cut at each read, from the verb's stderr. Either way it returns 1 and the
 # caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
 # with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms
-# cleanup_traps with tui_panes_rm before it takes the file, as each own_tmpfile caller does, so a
-# signal in between leaves nothing (#2209): that sets the caller's EXIT, HUP, INT and TERM traps.
+# cleanup_traps with tui_panes_rm before it takes the file, as tmux-branch and tmux-open-path do,
+# so a signal in between leaves nothing (#2209): that sets the caller's EXIT, HUP, INT and TERM
+# traps.
 # Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
 # its client.
 tui_panes_err=''
