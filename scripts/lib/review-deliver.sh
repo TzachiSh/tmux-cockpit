@@ -224,8 +224,9 @@ deliver() {
         "$paste_arm" "$queue_arm" 2>/dev/null
 
     # What the arms left, read in one tmux call so the buffers and the option are one moment's:
-    # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails refuses as one
-    # that cannot tell. It deletes the staged buffers, which are never a queued review, and leaves
+    # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails ends as one
+    # that cannot tell, which says the review may already be in the pane, as the paste arm may have
+    # run, and keeps the store. It deletes the staged buffers, which are never a queued review, and leaves
     # the pane's buffer and the option as they are: the review may be queued. A pane gone by now
     # fails nothing here: display-message takes a target it cannot find with no error
     # (CMD_FIND_CANFAIL, tmux 3.8 cmd-display-message.c) and answers the option empty (lib/pane.sh's
@@ -246,7 +247,7 @@ deliver() {
     done
     if [ -n "$why" ]; then
         for b in "$bufname" ${qbuf:+"$qbuf"}; do tmux delete-buffer -b "$b" 2>/dev/null; done
-        dmsg "cockpit: tmux $why the review for $where, so it cannot be checked, refusing to deliver$(
+        dmsg "cockpit: tmux $why the review for $where, so it cannot be checked, and it may already be in the pane: look there before sending it again$(
             keep_hint "$pane" "$store")" 2>/dev/null
         return 1
     fi

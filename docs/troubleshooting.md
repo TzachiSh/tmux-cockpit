@@ -230,9 +230,10 @@ a pane gone before the call: the state's mark, which holds plain keys only, prin
 empty, and the hook says `tmux has no pane %N` (#810). `deliver` in
 `scripts/lib/review-deliver.sh` unsets a queued review's option twice with `-q` before it deletes
 that buffer in a paste, and its check after the paste ends each row and its option line in the
-server's pid and reads again while one comes cut, up to three reads. A third cut refuses as a check
-that cannot tell, so the store keeps the comments, a queued review stays in place, and the notice
-says "pasted" only after a whole read (#2774). These stay as they are:
+server's pid and reads again while one comes cut, up to three reads. A third cut ends as a check
+that cannot tell: the message says the review may already be in the pane, to look there before
+sending it again, the store keeps the comments, a queued review stays in place, and the notice says
+"pasted" only after a whole read (#2774). These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums

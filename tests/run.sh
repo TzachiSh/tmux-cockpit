@@ -4603,6 +4603,33 @@ done
 is "#2774: a check cut at each of its three reads says it cannot tell and keeps the queued review's mark and buffer" \
     "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
         echo "no J cut each read")"
+# A paste that landed, then every check read cut at the same J: up to three reads, then the
+# delivery says the review may already be in the pane, as it is, and nothing pastes it again, by the
+# delivery or by the next Stop. Each J that says it cannot tell wants one paste in the pane's file.
+printf '1000000\n' > "$DQD/every"; dqreset done p; dqgo 0 p; rm -f "$DQD/every"; dqjudge p
+dqk=$(cat "$DQD/lbcl" 2>/dev/null)
+case $dqk in ''|*[!0-9]*|0) bad "the check's read after a paste makes clock calls to cut" "above 0" \
+    "[$dqk]"; dqk=0 ;; esac
+dqm=0 dq1="" dqcan=0
+for j in $(seq 1 "$dqk"); do
+    printf '%s\n' "$j" > "$DQD/every"; dqreset done "p$j"; dqgo 0 "p$j"; rm -f "$DQD/every"
+    dqjudge "p$j"
+    case $DQK in
+        cannot) dqcan=$((dqcan + 1))
+            for i in $(seq 1 20); do
+                dqn=$(grep -cxF "DQ-p$j-Z" "$DQD/got"); [ "$dqn" = 0 ] || break; sleep 0.1
+            done
+            [ "$dqn" = 1 ] || DQV="${DQV:-cannot tell, $dqn pastes landed}"
+            grep -qF 'may already be in the pane: look there before sending it again' "$DQD/said" ||
+                DQV="${DQV:-cannot tell, said [$(cat "$DQD/said")]}" ;;
+        pasted) ;;
+        *) DQV="${DQV:-$DQK said}" ;;
+    esac
+    [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+done
+is "#2774: a paste that landed, then a check cut at each of its three reads, says the review may already be in the pane, with one paste and nothing handed over at the next Stop" \
+    "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
+        echo "no J cut each read")"
 fi
 dqt kill-server
 fi
