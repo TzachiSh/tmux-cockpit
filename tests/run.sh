@@ -42394,21 +42394,26 @@ cqjs() {
           } }' "$CQD/inv"
     } | sort -nu
 }
-# <arm> <J> <run> <cqreset's args>: one run of a walk from the pane's reset, armed at J by <arm>
-# (cqevery or cqat). A run whose hook says tmux did not answer in 2 s, with or without the call's
-# word (data::no_answer's words for data::TMUX_WAIT, the bound the hook puts on each tmux call),
-# met a stall of a busy machine and not the cut (#2755): tests/cutclock.c moves only the server's
-# clock, only forward, so tmux's 100 ms format limit ends a format sooner and no answer comes later,
-# while the hook times its 2 s by its own clock. Such a run is made again from the reset, up to
-# three runs in all. With exit 1 it prints the row's words for the third.
+# [-r <reset>] <arm> <J> <run> <reset's args>: one run of a walk from the pane's reset, armed at J
+# by <arm> (cqevery or cqat). <reset> puts the pane back as the walk starts each run: cqreset
+# unless -r names the walk's own (cq810, cq2774, cqdirreset). A run whose hook says tmux did not
+# answer in 2 s, with or without the call's word (data::no_answer's words for data::TMUX_WAIT, the
+# bound the hook puts on each tmux call), met a stall of a busy machine and not the cut (#2755):
+# tests/cutclock.c moves only the server's clock, only forward, so tmux's 100 ms format limit ends a
+# format sooner and no answer comes later, while the hook times its 2 s by its own clock. A run that
+# is no hook, workdir --set's (cqJ), puts its own line in inv, cockpit-tui: workdir --set: and the
+# same words. Such a run is made again from the reset, up to three runs in all. With exit 1 it
+# prints the row's words for the third.
 cqstep() {
-    local arm=$1 j=$2 run=$3 n=0
+    local reset=cqreset arm j run n=0
+    [ "$1" != -r ] || { reset=$2; shift 2; }
+    arm=$1 j=$2 run=$3
     shift 3
     while [ $((n += 1)) -le 3 ]; do
-        cqreset "$@"; : > "$CQD/inv"
+        "$reset" "$@"; : > "$CQD/inv"
         "$arm" "$j" "$run"
-        grep -qE 'tmux-cockpit: cockpit-tui hook .*tmux did not answer( [^ ]+)? in 2 s' "$CQD/inv" ||
-            return 0
+        grep -qE -e 'tmux-cockpit: cockpit-tui hook .*tmux did not answer( [^ ]+)? in 2 s' \
+            -e '^cockpit-tui: workdir --set: tmux did not answer( [^ ]+)? in 2 s' "$CQD/inv" || return 0
     done
     echo "the walk's run of $run at J=$j: tmux did not answer in 2 s, 3 runs"
     return 1
@@ -42541,10 +42546,11 @@ esac
 # #810: a cut name that fails a set without -q exits the client 1, even where its if body keeps the
 # retest, and the hook says "tmux refused the call" and never reads the state's mark. inv holds
 # each of the run's tmux calls, the hook's display-message among them, so the walk counts the Js
-# whose run said so.
+# whose run said so. Each J goes through cqstep from cq810 (#2755), so a run tmux did not answer in
+# 2 s is made again, and a J that meets that bound three times ends the walk in its words.
 cq8m=0 cq81="" cq8r=0 cq8r1=""
 for j in $CQ8J; do
-    cq810; cqat "$j" cqA
+    g=$(cqstep -r cq810 cqat "$j" cqA) || { cq8m=$((cq8m + 1)); cq81=$g; break; }
     if grep -q 'tmux refused the call' "$CQD/inv"; then
         cq8r=$((cq8r + 1))
         [ -n "$cq8r1" ] || cq8r1="J=$j: $(grep -o -m 1 'tmux refused the call.*' "$CQD/inv" | cut -c1-200)"
@@ -42603,14 +42609,15 @@ cq2774() {                    # <state>: cqreset, the fleet's sums at 9 and no @
 CQ27F='#{@cockpit_subs}|#{@cockpit_bg}|#{@cockpit_fleet_nb}|#{@cockpit_fleet_ne}|#{@cockpit_fleet}'
 # <run> <state> <subs|bg> <fleet: 1 to check the sums>: the walk. CQ27M counts the Js that leave
 # a count wrong, or whose check read never came whole, CQ27D those that leave any fleet sum at 9,
-# CQ27N the Js walked, and CQ27C is 1 when the walk checks the sums.
+# CQ27N the Js walked, and CQ27C is 1 when the walk checks the sums. Each J goes through cqstep
+# from cq2774 (#2755), and a J that meets tmux's own bound three times ends the walk in its words.
 cqwalk_count() {
     local run=$1 s0=$2 want=$3 fleet=$4 j g subs bg nb ne fl
     CQ27M=0 CQ27D=0 CQ271="" CQ27N=0 CQ27C=$fleet
     cq2774 "$s0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     for j in $(cqcalljs 'set-option -p[qu]* -t [^ ]* @cockpit_subs' "$CQN"); do
         CQ27N=$((CQ27N + 1))
-        cq2774 "$s0"; cqat "$j" "$run"
+        g=$(cqstep -r cq2774 cqat "$j" "$run" "$s0") || { CQ27M=$((CQ27M + 1)); CQ271=$g; break; }
         g=$(cqread "$CQ27F") || { CQ27M=$((CQ27M + 1)); CQ271="J=$j: $g"; break; }
         IFS='|' read -r subs bg nb ne fl <<<"$g"
         [ "$subs|$bg" = "$want" ] || { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271="J=$j left [$g]"; }
@@ -42632,11 +42639,13 @@ is "#2774: a Stop's done cut at any clock call of its write leaves @cockpit_subs
 # #2774: set_workdir in tui/src/data.rs, the write of workdir --set, which agent-state dir runs. A
 # cut name failed master's bare set of @cockpit_dir or @cockpit_folder and dropped the folder's set
 # after it, so the pane kept the old folder's name. Through twice_q each set goes twice with -q, so
-# one copy lands. Each J of the call that sets @cockpit_folder is cut in turn.
+# one copy lands. Each J of the call that sets @cockpit_folder is cut in turn, through cqstep from
+# cqdirreset (#2755), as in the walks above. cqJ's stderr goes to the end of inv, after its tmux
+# calls, so cqstep reads its words.
 mkdir -p "$CQD/wd"
 cqJ() {
     env -u TMUX TMUX="$SOCKDIR/$CQ,0,0" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" dir "$CQD/wd" "$CQP" \
-        >/dev/null 2>&1
+        >/dev/null 2>>"$CQD/inv"
 }
 cqdirreset() { cqt set -p -t "$CQP" @cockpit_dir /a \; set -p -t "$CQP" @cockpit_folder a; }
 is "#2774: an uncut workdir --set writes the folder and its name" "$CQD/wd|wd" \
@@ -42644,7 +42653,8 @@ is "#2774: an uncut workdir --set writes the folder and its name" "$CQD/wd|wd" \
 cqdirreset; : > "$CQD/inv"; CQN=$(cqcount cqJ)
 cqdm=0 cqd1="" cqdn=0
 for j in $(cqcalljs 'set-option -pq* -t [^ ]* @cockpit_folder' "$CQN"); do
-    cqdn=$((cqdn + 1)); cqdirreset; cqat "$j" cqJ
+    cqdn=$((cqdn + 1))
+    g=$(cqstep -r cqdirreset cqat "$j" cqJ) || { cqdm=$((cqdm + 1)); cqd1=$g; break; }
     g=$(cqread '#{@cockpit_dir}|#{@cockpit_folder}') || { cqdm=$((cqdm + 1)); cqd1="J=$j: $g"; break; }
     [ "$g" = "$CQD/wd|wd" ] || { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1="J=$j left [$g]"; }
 done
