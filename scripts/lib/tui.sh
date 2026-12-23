@@ -65,10 +65,11 @@ tui_check() {
 # tui_check and keeps its code in TUI_RC and the version in TUI_VER. A later call forks nothing.
 # It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
 # Neither is exported, and the lib drops an inherited one as it loads, so a child script runs
-# its own check. tm, the board, the panel, tmux-branch, tmux-open-path and tmux-review ask it
-# before a verb, and the two libs that hold workdir_ask and label_ask as they load, so both and
-# every subshell after them read the kept answer and fork nothing. Those libs are not named by
-# file here: tests/changed.sh reads a lib's name in another lib as a dependency (#748).
+# its own check. tm, the board, the panel, tmux-branch, tui_panes, tmux-open-path and
+# tmux-review ask it before a verb, and the two libs that hold workdir_ask and label_ask as they
+# load, so both and every subshell after them read the kept answer and fork nothing. Those libs
+# are not named by file here: tests/changed.sh reads a lib's name in another lib as a dependency
+# (#748).
 # agent-state's account arms and its dir ask it before their verb, and hook_run
 # and stale_fix after a refusal, so a run asks the board's --version once (#2155).
 tui_state() {
@@ -279,11 +280,49 @@ tui_stale() {
     done < "$2"
     return 1
 }
+# tui_panes NAMES: cockpit-tui panes NAMES (#2718), the one pane listing by named fields, in
+# PANE_ROWS: one row per pane, its fields joined by \x1f. A board tui_state refuses runs no verb,
+# and REPLY is tui_refusal's line. A failed call gives tui_failed's line in REPLY: stale_fix's for a
+# board older than the plugin, one with no panes, else the verb's own words, such as an empty agent
+# list or a listing tmux cut at each read, from the verb's stderr. Either way it returns 1 and the
+# caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
+# with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms
+# cleanup_traps with tui_panes_rm before it takes the file, as tmux-branch and tmux-open-path do,
+# so a signal in between leaves nothing (#2209): that sets the caller's EXIT, HUP, INT and TERM
+# traps.
+# Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
+# its client.
+tui_panes_err=''
+# tui_panes' one remover: the file tui_panes_err names, from tui_panes and from the EXIT trap.
+tui_panes_rm() { [ -z "$tui_panes_err" ] || rm -f -- "$tui_panes_err"; tui_panes_err=''; }
+tui_panes() {
+    local out rc
+    if ! tui_state; then
+        tui_refusal "$TUI_RC" "$TUI_VER"
+        return 1
+    fi
+    cleanup_traps tui_panes_rm
+    if ! own_tmpfile tui_panes_err; then
+        # shellcheck disable=SC2154  # set by own_tmpfile, which the caller loads
+        REPLY="no temp file for cockpit-tui panes' errors (own_tmpfile: $own_tmpfile_why)"
+        return 1
+    fi
+    out=$("$COCKPIT_TUI_BIN" panes "$1" 2>"$tui_panes_err")
+    rc=$?
+    if [ "$rc" != 0 ]; then
+        tui_failed "$rc" "panes $1" "$(<"$tui_panes_err")"
+        tui_panes_rm
+        return 1
+    fi
+    tui_panes_rm
+    # shellcheck disable=SC2034  # read by tmux-jump
+    PANE_ROWS=$out
+}
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC
 # with ERR on its stderr, in REPLY, for hook_fault. stale_fix's line for an answer tui_stale reads
 # as a board older than the plugin, and for a board tui_state refuses. Otherwise "cockpit-tui VERB
 # exited RC", with ERR's first line after it when there is one (err_line). agent-state's state
-# verbs say it (#2112).
+# verbs say it (#2112), and tui_panes (#2718).
 tui_failed() {
     if ! tui_stale "$1" /dev/stdin <<< "$3" && tui_state; then
         err_line "$3"

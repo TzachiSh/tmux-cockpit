@@ -3,7 +3,7 @@
 //! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
-use crate::data::{LayoutPane, Reread, Unlisted, cut_words};
+use crate::data::{LayoutPane, Reread, Unlisted, WriteError, cut_words};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -856,8 +856,9 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
 enum Added {
     Made,
     NotMade,
-    /// tmux refused the `new-session` or `new-window` that makes it, in these words. No pane of
-    /// `made`, the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
+    /// tmux refused the `new-session` or `new-window` that makes it, in these words, or did not
+    /// answer it in 2 s, which says it may still land ([`failed_line`], #2695). No pane of `made`,
+    /// the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
     Refused {
         said: String,
         made: Vec<usize>,
@@ -949,8 +950,8 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             continue;
         };
         if new_session && new.index != at {
-            if let Err(said) = write(w, &["move-window", "-s", &new.window, "-t", &target].map(String::from)) {
-                win.notes.push(format!("left at {}: {said}", new.index));
+            if let Err(e) = write(w, &["move-window", "-s", &new.window, "-t", &target].map(String::from)) {
+                win.notes.push(e.refused_as(|s| format!("left at {}: tmux: {s}", new.index)));
             }
         }
         if await_start(w, win, first, &new.pane) {
@@ -969,9 +970,10 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                     panes.push((k, new.pane));
                     // each split halves the pane made last: tiled gives the next one room (#2406),
                     // and the saved layout below still gives the window its shape and size
-                    if let Err(said) = write(w, &["select-layout", "-t", &wid, "tiled"].map(String::from)) {
+                    if let Err(e) = write(w, &["select-layout", "-t", &wid, "tiled"].map(String::from)) {
                         let at = place(&win.session, win.saved_index, win.panes[k].saved_index);
-                        win.notes.push(format!("not rebalanced after pane {at}: {said}"));
+                        win.notes
+                            .push(e.refused_as(|s| format!("not rebalanced after pane {at}: tmux: {s}")));
                     }
                 }
             }
@@ -981,8 +983,8 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             Err(Unmade::Lost(why)) => win.panes[k].fate = PaneFate::Fail(format!("made, but {why}")),
         }
     }
-    if let Err(said) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
-        win.notes.push(format!("layout not applied: {said}"));
+    if let Err(e) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
+        win.notes.push(e.refused_as(|s| format!("layout not applied: tmux: {s}")));
     }
     for (k, id) in panes {
         let p = &win.panes[k];
@@ -991,17 +993,28 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         }
         // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
         let role = crate::branch::semi_esc(p.role.clone());
-        if let Err(said) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
-            win.notes.push(format!("role {} not set on {id}: {said}", quoted(&p.role)));
+        if let Err(e) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
+            // the late line names the role and the pane too, as the refused one does
+            let role = quoted(&p.role);
+            win.notes.push(match e {
+                WriteError::Late(_) => format!("role {role} on {id}: {e}"),
+                e => format!("role {role} not set on {id}: tmux: {e}"),
+            });
         }
     }
     Added::Made
 }
 
-/// One tmux write; a failure is tmux's words.
-fn write(w: &dyn super::World, args: &[String]) -> Result<(), String> {
+/// One tmux write, and why it failed ([`WriteError`]).
+fn write(w: &dyn super::World, args: &[String]) -> Result<(), WriteError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    w.write(&args).map(drop).map_err(|said| format!("tmux: {said}"))
+    w.write(&args).map(drop)
+}
+
+/// A failed write's line: tmux's words after `tmux: `, or, when tmux did not answer, that it may
+/// still land (#2695).
+fn failed_line(e: WriteError) -> String {
+    e.refused_as(|s| format!("tmux: {s}"))
 }
 
 /// What pane `p` runs that the restore waits for ([`await_start`]), as the report names it, with
@@ -1047,7 +1060,8 @@ struct Listed {
 enum Unmade {
     /// The listing before the write failed, in these words: nothing was made.
     Unlisted(String),
-    /// tmux refused the write, in these words.
+    /// tmux refused the write, or did not answer it in 2 s, in [`failed_line`]'s words (#2695):
+    /// nothing is listed after it.
     Refused(String),
     /// tmux made it, but the listing after it names no one pane: why.
     Lost(String),
@@ -1087,7 +1101,7 @@ fn make(w: &dyn super::World, args: &[String], session: &str, find: Find) -> Res
         Find::Index(index) => l.index == index,
         Find::Window(wid) => l.window == wid,
     };
-    write(w, args).map_err(Unmade::Refused)?;
+    write(w, args).map_err(|e| Unmade::Refused(failed_line(e)))?;
     let after = match listing(w, session) {
         Ok(after) => after,
         Err(e) => {
@@ -2799,6 +2813,87 @@ mod tests {
             )
         );
         assert_eq!(code, 0);
+    }
+
+    /// #2695: a layout tmux does not answer may still be applied: the note says that, not that it
+    /// was not applied.
+    #[test]
+    fn a_layout_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("latelayout", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("select-layout".into());
+        put(&w, one_window(vec![pane_json(0, Some(&a), "", Value::Null)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    tmux did not answer select-layout in 2 s; it may still do it\n";
+        assert!(report.contains(note), "{report}");
+    }
+
+    /// #2695: a move-window tmux does not answer may still move the window: the note says that,
+    /// not where the window was left.
+    #[test]
+    fn a_move_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("latemove", &[]);
+        w.base_index.set(1);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("move-window".into());
+        put(&w, one_window(vec![pane_json(0, Some(&a), "", Value::Null)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    tmux did not answer move-window in 2 s; it may still do it\n";
+        assert!(report.contains(note), "{report}");
+    }
+
+    /// #2695: a tiled layout tmux does not answer after a split may still be applied: the note
+    /// says that, not that the window was not rebalanced.
+    #[test]
+    fn a_tiled_layout_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("latetiled", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("select-layout -t @1 tiled".into());
+        put(&w, one_window((0..2).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    tmux did not answer select-layout in 2 s; it may still do it\n";
+        assert!(report.contains(note) && !report.contains("not rebalanced"), "{report}");
+    }
+
+    /// #2695: a role tmux does not answer may still be set: the note says that, not that the role
+    /// was not set.
+    #[test]
+    fn a_role_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("laterole", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("set -p".into());
+        put(&w, one_window(vec![pane_json(0, Some(&a), "api", Value::Null)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    role \"api\" on %1: tmux did not answer set in 2 s; it may still do it\n";
+        assert!(report.contains(note), "{report}");
+    }
+
+    /// #2695: a `new-session` tmux does not answer may still make its window: each pane's line says
+    /// that, not tmux's words of a refusal.
+    #[test]
+    fn a_new_session_tmux_does_not_answer_fails_its_panes_with_the_late_line() {
+        let (_t, w, r) = rig("latenewsession", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("new-session".into());
+        put(&w, one_window((0..2).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let late = "failed: tmux did not answer new-session in 2 s; it may still do it";
+        for (k, line) in report.lines().take(2).enumerate() {
+            assert!(line.starts_with(&format!("s:0.{k}  {late}")), "{report}");
+        }
+    }
+
+    /// #2695: a split tmux does not answer may still make its pane: the pane's line says that, not
+    /// tmux's words of a refusal.
+    #[test]
+    fn a_split_tmux_does_not_answer_fails_its_pane_with_the_late_line() {
+        let (_t, w, r) = rig("latesplit", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("split-window".into());
+        put(&w, one_window((0..2).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let line = "s:0.1  failed: tmux did not answer split-window in 2 s; it may still do it (shell)";
+        assert_eq!(report.lines().nth(1), Some(line), "{report}");
     }
 
     /// #2746: when the listing after new-session is cut at each read, the window is made but not

@@ -8,7 +8,7 @@ use super::{
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{claude_agents, proc_root};
-use crate::data::{GLOB_FIELD, Reread, TmuxError, pane_listing, runs_agent, tmux, tmux_set};
+use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -39,6 +39,11 @@ const US: &str = "\x1f";
 /// a mark that is not `pid:start` as no news.
 fn pane_fmt(slot: &str) -> String {
     let owner = format!("#{{{slot}}}");
+    let (job_name, job_session, cfg) = (
+        clean_option("@cockpit_job_name"),
+        clean_option("@cockpit_job_session"),
+        clean_option("@cockpit_cfg"),
+    );
     [
         "#{pane_id}",
         // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
@@ -47,12 +52,12 @@ fn pane_fmt(slot: &str) -> String {
         "#{@cockpit_agentview}",
         "#{@cockpit_fg}",
         "#{@cockpit_job}",
-        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_job_name}}",
+        &job_name,
         "#{@cockpit_job_state}",
-        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_job_session}}",
+        &job_session,
         "#{@panestate}",
         &owner,
-        "#{s/[\n\t\u{1f}]/ /:#{@cockpit_cfg}}",
+        &cfg,
         "#{@cockpit_claude_pid}",
         "#{pane_title}",
     ]

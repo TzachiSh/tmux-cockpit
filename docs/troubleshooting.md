@@ -96,8 +96,9 @@ reads. The lines:
   `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a
   plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
   msg's list), `account panes` (the panes of one account), `fleet listing`
-  (the board's, `--rows`' and `--json`'s), `sessions listing` (the sessions
-  picker's), `restore read %5` (a restore's read of one pane), `server read` (a
+  (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
+  which tmux-jump reads), `sessions listing` (the sessions picker's),
+  `restore read %5` (a restore's read of one pane), `server read` (a
   save's read of the server's start and kept count), `last read` (`layout
   last`'s read of the last save's record), `session listing` (a restore's list
   of sessions) and `restore panes` (a restore's list of the panes of the session
