@@ -337,7 +337,10 @@ were read.
 
 - The tool is registered at `session.start`, with the input `to`, `summary_file`
   and `body_file`. Its description names `scripts/cockpit-msg` and the argument
-  `who`, which lists the sessions that can receive. It says the board refuses a
+  `who`, which lists the sessions that can receive, each line a session id, its
+  branch, its folder and its label, which an older board leaves out (#2683).
+  It says the label is the name cockpit gives the pane in its messages and no
+  address, and that `to` is the session id. It says the board refuses a
   summary it cannot take and the tool's error names why, and that a session woken
   3 times since its person last typed, or one that keeps no count, is not sent
   to. The 3 is `LIMIT` of `hooks/wakes.js`, the receiver's own limit (test
