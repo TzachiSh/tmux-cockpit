@@ -768,7 +768,8 @@ mode leaves: nobody can tell whether someone types there.
   `turn.complete` hook never waits for its run and returns `next(e)`'s result.
   The `turn.start` hook waits for its own run, so the pane reads `running`
   before the turn's first model call. A missing core or a dead tmux server
-  cannot fail a turn, and holds a turn's start for at most that bound. Each
+  cannot fail a turn. It holds a turn's start up to 1500 ms for its own run
+  and up to 1500 ms more for each run queued before it. Each
   hook also waits for two local lookups: the pane and the session id.
 
 ## Installing it

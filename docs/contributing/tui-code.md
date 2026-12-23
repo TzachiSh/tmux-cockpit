@@ -473,7 +473,7 @@ running file, which a `make tui` may have moved over. An unset or empty one is s
 starts nothing, and `COCKPIT_NO_AUTOSTART` stops every start.
 `cockpit-tui state <verb> %N` is `agent-state request <verb> %N`: cockpit-event's call for each
 agent-event line. The verbs
-are running, needs-input, error, done, off, interrupted, input-ended and wake, and each one's
+are running, needs-input, error, done, off, interrupted, input-ended and turn-start, and each one's
 guard and body are agent-state's verb of the same name with no payload
 ([states.md](../reference/states.md#what-the-core-does-with-each-kind) has the
 table). Each writes the sums and the boards' wake in the same guarded tmux call, and done first
