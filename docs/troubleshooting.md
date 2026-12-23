@@ -152,13 +152,11 @@ shows once the binary has ended.
 **A busy or paused tmux server misreads a test or a value.**
 tmux 3.7 and later cut a format that runs past 100 ms of wall time, and every expansion
 after that point reads as empty. A busy or paused server can cut an `if -F` test,
-and a bare `==` then reads its two cut sides as equal. The two tests whose cut lasted read
-1 only for a compare read whole: basket_clear's and the board's kill. A
+and a bare `==` then reads its two cut sides as equal. The tests whose cut lasted read
+1 only for a compare read whole: basket_clear's, the board's kill and each Stop count's
+(`count()` in `tui/src/panestate.rs`, #2774). A
 cut option name is a class of its own (the next entry). These tests stay as they
 are, since the next event puts each one right:
-- `count()` in `tui/src/panestate.rs`, the test of each Stop count: a cut skips the
-  count, and for `@cockpit_subs` the fleet sums with it. The pane's next Stop writes them,
-  or its session's end clears the counts (`ended_unset()`).
 - `own_part()` in `tui/src/panestate.rs`, the unmark guards: a cut leaves the agent view
   mark, or `@cockpit_fg` unwritten, until the pane's next hook. `@cockpit_fg` is set last,
   only when the four job marks read empty after their unsets, and each of these sets carries
@@ -218,7 +216,13 @@ gauge cells (#2479). `accounts switch` (`Go::Mod` and `Go::Clear` in `tui/src/fl
 each set of a pane's bill twice with `-q` through `twice_q` in `tui/src/data.rs`: one call takes
 at most one cut, so one copy lands, and every set in that call goes through it, as a plain set
 after a doubled one could still be cut and drop the rest. `-q` hides a pane that is gone as well,
-so the switch reads the bill back and says what tmux holds (#2774). The board's resume
+so the switch reads the bill back and says what tmux holds (#2774). `workdir --set`
+(`set_workdir` in `tui/src/data.rs`) writes `@cockpit_dir` and `@cockpit_folder` through
+`twice_q` the same way, so a cut name no longer leaves the old folder's name. A pane gone
+between its read and its write has no name to keep (#2774). Each Stop count (`count()` in
+`tui/src/panestate.rs`) carries `-q` on its set or unset and tests the count again after it, so a
+cut name ends only that set, the retest writes, and the stored formats and the fleet's sums after
+it still run. A pane gone before the call has no count to keep (#2774). The board's resume
 (`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
 with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
 call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
@@ -254,8 +258,6 @@ A mark left with no buffer and no staged buffer, as after cuts on both unsets, c
 either (#2774). These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
-- `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
-  after it until the pane's next Stop.
 - `own_part_with` in `tui/src/panestate.rs`, the relay's view part: the agent view's set and
   the `@cockpit_fg` unset carry no `-q`. A cut name there ends only its own `if` body, so
   the relay's needs-input still lands, but the client exits 1 and the hook says tmux refused

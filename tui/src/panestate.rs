@@ -628,16 +628,22 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
 
 /// The call that sets the count option `opt` of `pane` to `n` only when it differs, or unsets it
 /// at 0 only when it is set, as every set redraws, with `more` after the set. It ends with tmux's `;`.
+/// Its test reads 1 only when the count already holds, read whole, so a cut test writes. tmux
+/// expands the option name as a format, and a cut reads it as "": without -q that set fails and
+/// drops `more`, the formats' write and the fleet's sums with it (#2774). So the set carries -q and
+/// is tested again after it, and made once more when the count does not hold. One pause cuts one
+/// expansion, so a cut set leaves its retest to write, and an uncut one makes no second set. Do not
+/// drop the -q or the retest. The -q also hides a pane gone before the call, the hook's own or the
+/// request's, which has no count to keep.
 fn count(pane: &str, opt: &str, n: u32, more: &str) -> Vec<String> {
-    let (test, set) = if n > 0 {
-        (
-            format!("#{{!=:#{{{opt}}},{n}}}"),
-            format!("set-option -p -t {pane} {opt} {n}{more}"),
-        )
+    let (want, set) = if n > 0 {
+        (n.to_string(), format!("set-option -pq -t {pane} {opt} {n}"))
     } else {
-        (format!("#{{{opt}}}"), format!("set-option -pu -t {pane} {opt}{more}"))
+        (String::new(), format!("set-option -pqu -t {pane} {opt}"))
     };
-    ["if-shell", "-F", "-t", pane, test.as_str(), set.as_str(), ";"]
+    let holds = format!("#{{?#{{==:#{{{opt}}},{want}}},1,0}}");
+    let body = format!("{set} ; if -F -t {pane} '{holds}' {{}} {{ {set} }}{more}");
+    ["if-shell", "-F", "-t", pane, holds.as_str(), "", body.as_str(), ";"]
         .map(String::from)
         .into()
 }
@@ -1095,7 +1101,7 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a
 /// state that sets `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with
 /// no mark (off, interrupted, input-ended, idle, a held Stop) writes nothing and usually says
-/// nothing. Its plain -pu ([`off_unset`], [`count`]) carries no -q, and with a client on another
+/// nothing. Its plain -pu ([`off_unset`]) carries no -q, and with a client on another
 /// pane tmux can still say "no such pane" there. Nothing to send
 /// makes no call. When the first call fails, its words are the error, and no state sent alone is
 /// sent. Each state that sets
@@ -1543,8 +1549,10 @@ mod tests {
     }
 
     /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook
-    /// sends for its own pane stays under 12000 bytes, so the pane writes before it keep room
-    /// under the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`).
+    /// sends for its own pane stays under 12200 bytes. A Stop's is the largest, 12113 bytes with
+    /// each Stop count's retest (#2774) and each sum's -q (#810). The pane writes before it keep
+    /// 4164 bytes under the 16364 argv bytes tmux 3.8's client takes: `MAX_IMSGSIZE`, 16384, less
+    /// the 16-byte imsg header and the 4-byte msg_command, each word counted with its NUL.
     #[test]
     fn a_marked_state_call_leaves_room_under_tmux_s_limit() {
         let size = |c: &[String]| c.iter().map(|w| w.len() + 1).sum::<usize>();
@@ -1563,11 +1571,11 @@ mod tests {
                 own_call("%3", r.clone(), 7, &own, None),
             );
             assert!(size(&with) - size(&without) < 100, "{r:?}: {} over {}", size(&with), size(&without));
-            assert!(size(&with) < 12_000, "{r:?}: {} bytes", size(&with));
+            assert!(size(&with) < 12_200, "{r:?}: {} bytes", size(&with));
         }
         for r in [Req::Running, Req::Wake, Req::Done, Req::Error, Req::NeedsInput] {
             let c = request_call("%3", r.clone(), Some(7), Some(0));
-            assert!(size(&c) < 12_000, "{r:?}: {} bytes", size(&c));
+            assert!(size(&c) < 12_200, "{r:?}: {} bytes", size(&c));
         }
     }
 
@@ -1776,8 +1784,8 @@ mod tests {
     fn a_prompt_clears_the_held_count_first_and_a_subagent_start_keeps_a_keyed_ask() {
         let run = request_call("%3", Req::Running, None, None);
         let prompt = request_call("%3", Req::Prompt, None, None);
-        assert_eq!(prompt[..7], bg_clear("%3")[..], "the unset comes first");
-        assert_eq!(prompt[7..], run[..]);
+        assert_eq!(prompt[..8], bg_clear("%3")[..], "the unset comes first");
+        assert_eq!(prompt[8..], run[..]);
         assert_eq!(
             bg_clear("%3"),
             [
@@ -1785,8 +1793,9 @@ mod tests {
                 "-F",
                 "-t",
                 "%3",
-                "#{@cockpit_bg}",
-                "set-option -pu -t %3 @cockpit_bg",
+                "#{?#{==:#{@cockpit_bg},},1,0}",
+                "",
+                "set-option -pqu -t %3 @cockpit_bg ; if -F -t %3 '#{?#{==:#{@cockpit_bg},},1,0}' {} { set-option -pqu -t %3 @cockpit_bg }",
                 ";"
             ]
         );
@@ -1937,24 +1946,41 @@ mod tests {
         want.extend([";", "if-shell", "-F", "-t", "%3", on, run].map(String::from));
         assert_eq!(request_call("%3", Req::Stopped, Some(9), None), want);
         let more = format!(" ; {}{}", defs(), fleet_sums("%3"));
-        let subs = format!("set-option -p -t %3 @cockpit_subs 2{more}");
-        let want: Vec<String> = ["if-shell", "-F", "-t", "%3", "#{!=:#{@cockpit_subs},2}", subs.as_str(), ";"]
-            .into_iter()
-            .chain([
-                "if-shell",
-                "-F",
-                "-t",
-                "%3",
-                "#{!=:#{@cockpit_bg},3}",
-                "set-option -p -t %3 @cockpit_bg 3",
-            ])
-            .map(String::from)
-            .collect();
+        let subs_set = "set-option -pq -t %3 @cockpit_subs 2";
+        let subs = format!("{subs_set} ; if -F -t %3 '#{{?#{{==:#{{@cockpit_subs}},2}},1,0}}' {{}} {{ {subs_set} }}{more}");
+        let want: Vec<String> = [
+            "if-shell",
+            "-F",
+            "-t",
+            "%3",
+            "#{?#{==:#{@cockpit_subs},2},1,0}",
+            "",
+            subs.as_str(),
+            ";",
+        ]
+        .into_iter()
+        .chain([
+            "if-shell",
+            "-F",
+            "-t",
+            "%3",
+            "#{?#{==:#{@cockpit_bg},3},1,0}",
+            "",
+            "set-option -pq -t %3 @cockpit_bg 3 ; if -F -t %3 '#{?#{==:#{@cockpit_bg},3},1,0}' {} { set-option -pq -t %3 @cockpit_bg 3 }",
+        ])
+        .map(String::from)
+        .collect();
         assert_eq!(request_call("%3", Req::Held(2, 3), Some(9), None), want);
         let none = request_call("%3", Req::Held(0, 1), Some(9), None);
         assert_eq!(
-            none[4..6],
-            ["#{@cockpit_subs}".to_string(), format!("set-option -pu -t %3 @cockpit_subs{more}")]
+            none[4..7],
+            [
+                "#{?#{==:#{@cockpit_subs},},1,0}".to_string(),
+                String::new(),
+                format!(
+                    "set-option -pqu -t %3 @cockpit_subs ; if -F -t %3 '#{{?#{{==:#{{@cockpit_subs}},}},1,0}}' {{}} {{ set-option -pqu -t %3 @cockpit_subs }}{more}"
+                )
+            ]
         );
         assert!(!none.iter().any(|w| w.contains("@panestate ")), "a held Stop writes no state");
         // #2112: a Stop that changes the ◆ recounts the pane's sums, with no state of its own
@@ -2003,12 +2029,12 @@ mod tests {
             "{ set-option -pq -t %3 @cockpit_fg 7 }"
         );
         assert_eq!(
-            (rest.len(), &rest[..13]),
-            (14, &run[..13]),
+            (rest.len(), &rest[..14]),
+            (15, &run[..14]),
             "the held count's unset, then the guard"
         );
-        assert!(rest[13].contains(&format!("@panestate_ask{fg} ; ")), "{rest:?}");
-        assert_eq!(rest[13].replace(fg, ""), run[13]);
+        assert!(rest[14].contains(&format!("@panestate_ask{fg} ; ")), "{rest:?}");
+        assert_eq!(rest[14].replace(fg, ""), run[14]);
         let joined = own.join(" ");
         for w in [
             "set-option -pqu -t %3 @cockpit_cfg ;",
@@ -2102,8 +2128,8 @@ mod tests {
             }
         }
         let done = request_call("%3", Req::Done, None, None);
-        assert_eq!(done[..14], subs_clear("%3")[..], "done clears the counts first");
-        assert_eq!(done.len(), 21);
+        assert_eq!(done[..16], subs_clear("%3")[..], "done clears the counts first");
+        assert_eq!(done.len(), 23);
     }
 
     /// A request exits 0 when tmux took its call, 4 for a nested claude's, which wrote nothing, and

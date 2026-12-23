@@ -39940,14 +39940,15 @@ is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the
     "::||$sc_say \"$SCD/rm\" $sc_no$sc_back" \
     "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")"
 # #2695: a put-back tmux does not answer in 2 s may still land: the client is told that, not that
-# the folder is not back, and the folder is back. $SCF/late/tmux runs the put-back's one call
+# the folder is not back, and the folder is back. $SCF/late/tmux runs the put-back's one call (each
+# set twice with -q, twice_q: 28 words with -u)
 # through $SCF/tmux, which logs the messages, then holds its answer 3 s, past the 2 s the board
 # waits. The board puts -u first on each tmux call (data::tmux_argv). The payload goes through
 # feed (#1861).
 mkdir "$SCF/late"
 cat > "$SCF/late/tmux" <<SCFLEOF
 #!/bin/sh
-if [ \$# = 14 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13}" = "-u set-option -p -t @cockpit_dir ; @cockpit_folder" ]; then
+if [ \$# = 28 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13} \${15} \${20} \${22} \${27}" = "-u set-option -pq -t @cockpit_dir ; @cockpit_dir ; @cockpit_folder ; @cockpit_folder" ]; then
     "$SCF/tmux" "\$@"; sleep 3; exit 0
 fi
 exec "$SCF/tmux" "\$@"
@@ -42307,6 +42308,81 @@ is "a Stop's done in the hook's write: a cut on @panestate's own name is written
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
+# #2774: count() in tui/src/panestate.rs, a Stop count's set or unset. A cut name failed master's
+# bare set, which dropped the formats' write and the fleet's sums after it, and a cut test skipped
+# the count, so both waited for the pane's next Stop. With -q, a test that writes when it is cut,
+# and a retest after the set, a cut name ends only that set and the retest writes. A held Stop, a
+# subagent and a shell in flight, writes @cockpit_subs 1 and @cockpit_bg 2 over 2 and none in a call
+# of the two counts alone, and the fleet's sums from 9 to the empty formats cqreset puts in. A Stop
+# with nothing in flight unsets @cockpit_subs ahead of done's guard, whose tail writes the fleet's
+# sums again. Each J of the call that sets or unsets @cockpit_subs is cut in turn.
+printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"a1","type":"subagent"},{"id":"b1","type":"shell"}]}' \
+    > "$CQD/held.json"
+cqI() { cqhook sub-reconcile "$CQP" "$CQD/held.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
+# <ERE> <n>: each J of every call in inv whose words match <ERE>, from its first clock call to the
+# next call's start, of a run of n clock calls
+cqcalljs() {
+    awk -v re="$1" -v n="$2" '{ c[NR] = $1; p[NR] = ($0 ~ re) }
+        END { c[NR + 1] = n
+            for (i = 1; i <= NR; i++) if (p[i]) for (j = c[i] + 1; j <= c[i + 1]; j++) print j }' \
+        "$CQD/inv"
+}
+cq2774() {                    # <state>: cqreset, the fleet's sums at 9 and no @cockpit_bg
+    cqreset "$1" =/b "" ""
+    cqt set -g @cockpit_fleet_nb 9 \; set -g @cockpit_fleet_ne 9 \; set -g @cockpit_fleet 9 \
+        \; set -pu -t "$CQP" @cockpit_bg
+}
+CQ27F='#{@cockpit_subs}|#{@cockpit_bg}|#{@cockpit_fleet_nb}|#{@cockpit_fleet_ne}|#{@cockpit_fleet}'
+# <run> <state> <subs|bg> <fleet: 1 to check the sums>: the walk. CQ27M counts the Js that leave
+# a count wrong, or whose check read never came whole, CQ27D those that leave any fleet sum at 9,
+# CQ27N the Js walked, and CQ27C is 1 when the walk checks the sums.
+cqwalk_count() {
+    local run=$1 s0=$2 want=$3 fleet=$4 j g subs bg nb ne fl
+    CQ27M=0 CQ27D=0 CQ271="" CQ27N=0 CQ27C=$fleet
+    cq2774 "$s0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
+    for j in $(cqcalljs 'set-option -p[qu]* -t [^ ]* @cockpit_subs' "$CQN"); do
+        CQ27N=$((CQ27N + 1))
+        cq2774 "$s0"; cqat "$j" "$run"
+        g=$(cqread "$CQ27F") || { CQ27M=$((CQ27M + 1)); CQ271="J=$j: $g"; break; }
+        IFS='|' read -r subs bg nb ne fl <<<"$g"
+        [ "$subs|$bg" = "$want" ] || { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271="J=$j left [$g]"; }
+        [ "$fleet" != 1 ] || case "|$nb|$ne|$fl|" in *"|9|"*) CQ27D=$((CQ27D + 1)) ;; esac
+    done
+}
+cqsum27() {
+    printf '%s bad=%s%s%s' "$([ "$CQ27N" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
+        "$CQ27M" "$([ "$CQ27C" != 1 ] || echo " dropped=$CQ27D")" "${CQ271:+, first $CQ271 of the $CQ27N Js of $CQN}"
+}
+is "#2774: an uncut held Stop writes both counts and the fleet's sums" "1|2|||" \
+    "$(cq2774 running; cqI; cqread "$CQ27F")"
+cqwalk_count cqI running "1|2" 1
+is "#2774: a held Stop cut at any clock call of its counts' call leaves both counts right and drops no fleet sums" \
+    "Js bad=0 dropped=0" "$(cqsum27)"
+cqwalk_count cqE running "|" 0
+is "#2774: a Stop's done cut at any clock call of its write leaves @cockpit_subs unset" \
+    "Js bad=0" "$(cqsum27)"
+# #2774: set_workdir in tui/src/data.rs, the write of workdir --set, which agent-state dir runs. A
+# cut name failed master's bare set of @cockpit_dir or @cockpit_folder and dropped the folder's set
+# after it, so the pane kept the old folder's name. Through twice_q each set goes twice with -q, so
+# one copy lands. Each J of the call that sets @cockpit_folder is cut in turn.
+mkdir -p "$CQD/wd"
+cqJ() {
+    env -u TMUX TMUX="$SOCKDIR/$CQ,0,0" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" dir "$CQD/wd" "$CQP" \
+        >/dev/null 2>&1
+}
+cqdirreset() { cqt set -p -t "$CQP" @cockpit_dir /a \; set -p -t "$CQP" @cockpit_folder a; }
+is "#2774: an uncut workdir --set writes the folder and its name" "$CQD/wd|wd" \
+    "$(cqdirreset; cqJ; cqread '#{@cockpit_dir}|#{@cockpit_folder}')"
+cqdirreset; : > "$CQD/inv"; CQN=$(cqcount cqJ)
+cqdm=0 cqd1="" cqdn=0
+for j in $(cqcalljs 'set-option -pq* -t [^ ]* @cockpit_folder' "$CQN"); do
+    cqdn=$((cqdn + 1)); cqdirreset; cqat "$j" cqJ
+    g=$(cqread '#{@cockpit_dir}|#{@cockpit_folder}') || { cqdm=$((cqdm + 1)); cqd1="J=$j: $g"; break; }
+    [ "$g" = "$CQD/wd|wd" ] || { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1="J=$j left [$g]"; }
+done
+is "#2774: workdir --set cut at any clock call of its write leaves the folder and its name right" "Js bad=0" \
+    "$([ "$cqdn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdm${cqd1:+, first $cqd1 of the $cqdn Js of $CQN}"
+unset -f cqI cqJ cq2774 cqdirreset cqcalljs cqwalk_count cqsum27
 cqt set -gu @cockpit_plugin_review-gate
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
