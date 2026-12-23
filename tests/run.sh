@@ -623,51 +623,19 @@ tq() {
     done
     printf '%s' "$out'"
 }
-# <file> <mode-file> [binary]: a stand-in at <file> for cockpit-tui's pane listing (#2718),
-# "panes <name>[,<name>...]" with id, session, agent and command. It answers from the tmux on
-# PATH, one row a pane, the fields \037 apart in the order asked, agent by the board's rule: the
-# agent glob's flag, or a version-shaped command. It fails as the verb does, exit 1 and
-# "cockpit-tui: panes: <why>" on stderr, when agent is asked with no agent list, and when
-# <mode-file> holds cut, for a listing tmux cut three times: those words hold a tab, which the
-# reader's cleaning must blank. With stale it answers as a board older than the plugin does, exit
-# 2 and "cockpit-tui: unknown screen panes". With term it sends TERM to the pid in
-# <mode-file>.pid, then answers, so the caller takes the signal while it waits on the call. A name
-# it does not know, one asked twice, or none is exit 2. Any other call goes to <binary>, and with
-# none it fails.
+# <file> <mode-file> <binary>: a stand-in at <file> for cockpit-tui in front of <binary> (#2718).
+# Every call goes to <binary>, its pane listing too, but for the mode <mode-file> holds. With cut
+# panes fails as the verb does for a listing tmux cut three times, exit 1 and "cockpit-tui:
+# panes: <why>" on stderr: those words hold a tab, which the reader's cleaning must blank. With
+# stale panes answers as a board older than the plugin does, exit 2 and "cockpit-tui: unknown
+# screen panes". With term panes sends TERM to the pid in <mode-file>.pid first, then goes on to
+# <binary>, so the caller takes the signal while it waits on the call.
 panes_stand() {
-    { printf '#!/bin/sh\nif [ "$1" != panes ]; then\n'
-      if [ -n "${3:-}" ]; then printf '    exec %s "$@"\n' "$(tq "$3")"; else printf '    exit 127\n'; fi
-      printf 'fi\ncase "$(cat %s 2>/dev/null)" in\n' "$(tq "$2")"
-      printf '    cut) printf "cockpit-tui: panes: tmux cut the pane listing\\tthree times\\n" >&2; exit 1 ;;\n'
-      printf '    stale) echo "cockpit-tui: unknown screen panes" >&2; exit 2 ;;\n'
-      printf '    term) kill -TERM "$(cat %s)" ;;\nesac\n' "$(tq "$2.pid")"
-      cat <<'PANESEOF'
-case ",$2," in ,,|*,,*) echo "cockpit-tui: panes: no name" >&2; exit 2 ;; esac
-seen=,
-for f in $(printf '%s\n' "$2" | tr , ' '); do
-    case $f in id|session|agent|command) ;; *) echo "cockpit-tui: panes: no such name: $f" >&2; exit 2 ;; esac
-    case $seen in *,"$f",*) echo "cockpit-tui: panes: $f asked twice" >&2; exit 2 ;; esac
-    seen=$seen$f,
-done
-case $seen in *,agent,*)
-    [ -n "$(tmux show-options -gqv @cockpit_agents_glob)" ] ||
-        { echo "cockpit-tui: panes: the agent list is empty" >&2; exit 1; } ;;
-esac
-us=$(printf '\037')
-tmux list-panes -a -F "#{pane_id}$us#{@cockpit_session}$us#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}$us#{pane_current_command}" |
-while IFS=$us read -r id session glob command; do
-    b=${command##*/}
-    while case $b in -*) true ;; *) false ;; esac; do b=${b#-}; done
-    agent=$glob
-    case $b in *[!0123456789._]*) ;; [0123456789]*[._]*[._]*) agent=1 ;; esac
-    row= sep=
-    for f in $(printf '%s\n' "$2" | tr , ' '); do
-        eval "v=\$$f"
-        row=$row$sep$v sep=$us
-    done
-    printf '%s\n' "$row"
-done
-PANESEOF
+    { printf '#!/bin/sh\nif [ "$1" = panes ]; then\n    case "$(cat %s 2>/dev/null)" in\n' "$(tq "$2")"
+      printf '        cut) printf "cockpit-tui: panes: tmux cut the pane listing\\tthree times\\n" >&2; exit 1 ;;\n'
+      printf '        stale) echo "cockpit-tui: unknown screen panes" >&2; exit 2 ;;\n'
+      printf '        term) kill -TERM "$(cat %s)" ;;\n    esac\nfi\n' "$(tq "$2.pid")"
+      printf 'exec %s "$@"\n' "$(tq "$3")"
     } > "$1" && chmod +x "$1"
 }
 # u_shim <file> <tmux> <sh lines>: a tmux at <file> that runs <sh lines> on its words with a
@@ -5520,8 +5488,8 @@ OWU1=11111111-2222-4333-8444-555555555555 OWU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeee
 OWL="$OWST/tmux-cockpit/writes"; OWP=$(mktmpf)
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWA" @cockpit_session "$OWU1"
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWB" @cockpit_session "$OWU2"
-# The pane listing (#2718) is a stand-in in front of the board, which a row turns to a cut, and a
-# row may put a shim on PATH that blanks one pane's session field in tmux's list, as a cut row
+# The board sits behind a stand-in (#2718) that a row turns to a cut listing, a board with no
+# listing or a TERM, and a row may put a shim on PATH that blanks one pane's session field in tmux's list, as a cut row
 # leaves it: the pane in cutrow.
 OWBIN=$OWST/board; panes_stand "$OWBIN" "$OWST/pmode" "$COCKPIT_TUI_BIN"
 mkdir -p "$OWST/shim"
@@ -5610,7 +5578,7 @@ is "#2718: B's row cut in the pane list keeps A's mark as it was and says why" \
     "$(ow_cut "$OWB")"
 "$TMUX_REAL" -L "$OW" set -gu @cockpit_agents_glob
 is "#2718: with no agent list the pane list cannot be read: A's mark stays as it was and says why" \
-    "|cockpit-tui panes id,session,agent exited 1: cockpit-tui: panes: the agent list is empty" \
+    "|cockpit-tui panes id,session,agent exited 1: cockpit-tui: panes: the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config" \
     "$(ow_stop "$OWA" "$OWU1")|$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
 "$TMUX_REAL" -L "$OW" set -g @cockpit_agents_glob \
     '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
@@ -34142,7 +34110,8 @@ chmod +x "$KD/p/scripts/tmux-review"
 cat > "$KD/bin" <<KDBIN
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
-# the pane listing (#2718): the stand-in, which a row turns to a cut
+# the pane listing (#2718): the real board's, behind the stand-in a row turns to a cut, a board
+# with no listing or a TERM
 [ "\$1" != panes ] || exec "$KD/panes" "\$@"
 # label (#1407): a fixed lbl<N> while tmux lists the pane, exit 1 once it is gone, as the
 # binary does
@@ -34163,7 +34132,7 @@ elif [ -e "$KD/expect" ]; then cp "$KD/expect" "\$COCKPIT_ACTION.expect"; fi
 cat "$KD/line" > "\$COCKPIT_ACTION"
 KDBIN
 chmod +x "$KD/bin"
-panes_stand "$KD/panes" "$KD/pmode"
+panes_stand "$KD/panes" "$KD/pmode" "$COCKPIT_TUI_BIN"
 # The clock (#736) is inert until the rows at the end arm it.
 cut_server "$KD" "$KV" -d -s t -x 120 -y 40 'exec sleep 3600'; KVCUT=$? KVWHY=$CUT_WHY
 kv_win() {                    # <window-name> -> the pane id of a fresh one-pane window
@@ -43971,10 +43940,11 @@ ac_unfolded() {               # -> each shipped file holding a glob match that i
         "$DIR/scripts" "$DIR/tui/src")
 }
 is "every agent-glob site matches in any case: no file holds a bare #{m:}" "" "$(ac_unfolded)"
-# 8 since tmux-jump reads the glob through cockpit-tui panes and holds no site of its own (#2718).
-is "and the sweep reads the files that hold a site: 8 or more" "yes" \
+# 7 since tmux-jump and lib/writes.sh read the glob through cockpit-tui panes and hold no site of
+# their own (#2718).
+is "and the sweep reads the files that hold a site: 7 or more" "yes" \
     "$([ "$(grep -rlF '#{@cockpit_agents_glob}' "$DIR/cockpit.tmux" "$DIR/examples" \
-        "$DIR/scripts" "$DIR/tui/src" | wc -l)" -ge 8 ] && echo yes)"
+        "$DIR/scripts" "$DIR/tui/src" | wc -l)" -ge 7 ] && echo yes)"
 unset -f ac_unfolded; unset AC_RE
 if need_tmux "agent names in any case"; then :; else
 AC="cockpit-ac508-$$"; SOCKS="$SOCKS $AC"; ACD=$(mktmpd)
