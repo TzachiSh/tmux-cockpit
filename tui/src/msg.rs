@@ -36,7 +36,7 @@ const NO_REPO: &str = "(no repo)";
 const NO_FOLDER: &str = "(no folder)";
 /// Who's stderr line when a pane's label field is empty, in [`crate::data::AGENTS_UNREAD`]'s words
 /// (#2683).
-fn unlabeled() -> String {
+fn unlabeled_line() -> String {
     format!("cockpit-tui: msg: who leaves a label empty: {}", crate::data::AGENTS_UNREAD)
 }
 
@@ -204,7 +204,7 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
 /// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one
 /// list of the panes, in its order. The list is written once every line is known, so a refusal
 /// before that write prints none of it. A pane whose label is unread, as tmux did not answer the
-/// read of the agent list, has an empty label field, and once the list is out one [`unlabeled`]
+/// read of the agent list, has an empty label field, and once the list is out one [`unlabeled_line`]
 /// line on stderr says why, however many such panes (#2683).
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
@@ -228,7 +228,7 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
     said.map_err(|e| format!("cannot print the list: {e}"))?;
     if unlabeled {
-        w.note(&unlabeled());
+        w.note(&unlabeled_line());
     }
     Ok(())
 }
@@ -2118,9 +2118,9 @@ mod tests {
         w.git = vec![(a.clone(), Ok("main\n".into()))];
         let list = format!("{HA}\tmain\t{a}\t\n{HA}\tmain\t{a}\tt:3 · claude\n{HB}\tmain\t{a}\t\n");
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
-        assert_eq!(*w.notes.borrow(), [unlabeled()]);
+        assert_eq!(*w.notes.borrow(), [unlabeled_line()]);
         assert_eq!(
-            unlabeled(),
+            unlabeled_line(),
             "cockpit-tui: msg: who leaves a label empty: tmux did not answer the read of the agent list, @cockpit_agents_glob"
         );
     }
