@@ -102,12 +102,10 @@ pub(crate) enum Head {
 /// when quiet (:580-586), while die() exits 128 (usage.c:82-87). Checked with git
 /// 2.53.0: an unborn repo gives 1.
 ///
-/// Two places tell an unborn repo from other git output and stay as they are.
-/// `fleet::parse` reads it from the one rev-parse `fleet::probe` runs per distinct
-/// pane path on every board scan; asking here too would add a git process per path
-/// per scan.
+/// One other place tells an unborn repo from git output and stays as it is:
 /// capture's `git status --branch` header "No commits yet on X" is only shown as
-/// "X (no commits yet)", and decides nothing.
+/// "X (no commits yet)", and decides nothing. The board's `loc` needs no telling:
+/// `fleet::head_at` reads the branch from HEAD, born or not (#2467).
 pub(crate) fn head<E>(run: impl FnOnce(&[&str]) -> Result<(Option<i32>, Vec<u8>), E>) -> Result<Head, E> {
     let (code, out) = run(&["rev-parse", "--verify", "-q", "HEAD"])?;
     let out = String::from_utf8_lossy(&out);
@@ -1343,6 +1341,23 @@ mod tests {
                     "it ended after {took:?}"
                 );
             }
+            // #2467: a reftable HEAD's branch read shares the probe's one deadline with its
+            // rev-parse, so two gits of 1.2 s each run past it together, at 2 s
+            "probereftable" => {
+                let root = std::env::var("GITSAFE_REPO").unwrap();
+                std::fs::write(format!("{root}/.git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+                let t = Instant::now();
+                let got = super::super::fleet::probe(&root);
+                let took = t.elapsed();
+                assert!(
+                    matches!(got, super::super::fleet::Located::TimedOut),
+                    "not a timeout after {took:?}"
+                );
+                assert!(
+                    took >= Duration::from_secs(2) && took < Duration::from_millis(2900),
+                    "it ended after {took:?}"
+                );
+            }
             // #2367: a branch read whose git does not answer in PROBE_WAIT, 2 s, says it timed out
             "said" => {
                 let root = std::env::var("GITSAFE_REPO").unwrap();
@@ -1517,6 +1532,14 @@ mod tests {
     #[test]
     fn a_rev_parse_past_the_probe_wait_is_a_timeout() {
         let (st, said) = run_slow("probe", "rev-parse", "5", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2467: a reftable HEAD's branch read and the rev-parse before it share PROBE_WAIT: each
+    /// takes 1.2 s, and the probe is a timeout at 2 s, never a branch.
+    #[test]
+    fn a_reftable_head_read_past_the_shared_probe_wait_is_a_timeout() {
+        let (st, said) = run_slow("probereftable", "rev-parse symbolic-ref", "1.2", false);
         assert!(st.success(), "{st:?} {said}");
     }
 
