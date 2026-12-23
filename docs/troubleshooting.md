@@ -227,7 +227,12 @@ set, so a cut name ends only that set and the retest writes (#747). `put` in
 `tui/src/panestate.rs` carries `-q` on every set and unset of a window's, a session's and the
 fleet's sums, so a cut name ends only that set and its retest writes the sum. The `-q` also hides
 a pane gone before the call: the state's mark, which holds plain keys only, prints that pane's id
-empty, and the hook says `tmux has no pane %N` (#810). These stay as they are:
+empty, and the hook says `tmux has no pane %N` (#810). `deliver` in
+`scripts/lib/review-deliver.sh` unsets a queued review's option twice with `-q` before it deletes
+that buffer in a paste, and its check after the paste ends each row and its option line in the
+server's pid and reads again while one comes cut, up to three reads. A third cut refuses as a check
+that cannot tell, so the store keeps the comments, a queued review stays in place, and the notice
+says "pasted" only after a whole read (#2774). These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
@@ -243,10 +248,6 @@ empty, and the hook says `tmux has no pane %N` (#810). These stay as they are:
 - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
   again.
 - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
-- `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the `sent` mark's name, or
-  on the queued review's option name, delivers nothing and leaves the staged buffers, which
-  `--deliver` deletes. It returns 1 with no notice, and the store keeps the comments
-  (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
 - The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src` and
   `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
   menu still opens, and a pick moves that older window, or starts its new session in that older

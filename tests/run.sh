@@ -4453,6 +4453,160 @@ fi
 wqt kill-server
 fi
 
+echo "== a review delivery cut at each clock call delivers once or says it cannot tell, never pasted with the review lost (#2774) =="
+# deliver's paste arm unset a queued review's option with no -q, in the body of an if, then deleted
+# its buffer: a cut on the option's name (3.8 cmd-set-option.c:252) dropped the delete, so the next
+# Stop handed the older review over after the newer one was pasted. Its check read the buffers and
+# the option in one call, each row cut on its own (cmd-list-buffers.c), so a cut row could hide a
+# staged buffer and the delivery said pasted with nothing pasted, or hide the queued buffer and the
+# option went with the buffer left. The clock (#736) is armed at each call J of one delivery into an
+# idle agent pane holding an older queued review (the paste), and of one into a busy pane (the
+# queue), as the focus hook block's walk does. The next Stop's hand-over runs after each, so a J
+# that delivers twice shows. The pane runs cat, so what is pasted lands in a file.
+if need_tmux "review delivery cut"; then :; else
+DQ="cockpit-delivcut-$$"; SOCKS="$SOCKS $DQ"; DQD=$(mktmpd); mkdir -p "$DQD/bin" "$DQD/w" "$DQD/state"
+dqt() { "$TMUX_REAL" -L "$DQ" "$@" 2>/dev/null; }
+: > "$DQD/got"
+cut_server "$DQD" "$DQ" -d -s t -x 120 -y 40 -c "$DQD/w" "exec -a claude cat >> $(tq "$DQD/got")"
+dqr=$?
+if [ "$dqr" = 2 ]; then skip_ "review delivery cut ($CUT_WHY)"
+elif [ "$dqr" != 0 ]; then
+    bad "the review delivery block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+DQP=$(dqt display -p -t t: '#{pane_id}'); DQQ="cockpit-review-${DQP#%}"
+dqt set -g @cockpit_agents_glob '|claude|'
+until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
+# Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
+# said, as the #1322 block's stub keeps it. While an every file names a J, each check read
+# (list-buffers) is cut at that J, and lbcl gets that read's clock calls.
+cat > "$DQD/bin/tmux" <<DQSHIM
+#!/bin/sh
+[ "\$1" = display-message ] && case " \$* " in *" -l "*)
+    for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
+if [ "\$1" = list-buffers ] && [ -e "$DQD/every" ]; then
+    : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/every")"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    wc -l < "$DQD/log" | tr -d ' ' > "$DQD/lbcl"; exit \$rc
+fi
+exec "$TMUX_REAL" -L "$DQ" "\$@"
+DQSHIM
+chmod +x "$DQD/bin/tmux"
+printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}' \
+    > "$DQD/stop.json"
+dqreset() {                   # <@panestate> <tag>: the pane with an older review queued, no mark
+    local b a=(set -p -t "$DQP" @panestate "$1" \; set -pu -t "$DQP" @cockpit_review
+        \; set-buffer -b "$DQQ" "DQOLD-$2-Z" \; set -p -t "$DQP" @cockpit_review_queued "$DQQ")
+    for b in $(dqt list-buffers -F '#{buffer_name}'); do
+        case $b in "$DQQ"-*) a+=(\; delete-buffer -b "$b") ;; esac
+    done
+    dqt "${a[@]}"
+}
+dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<tag>-Z, cut at J
+    printf '## src.go:1 (+)\n> foo\nDQ-%s-Z\nend\n' "$2" > "$DQD/store"
+    : > "$DQD/said"
+    "$DQD/cutarm" "$1"
+    env -u TMUX_PANE TMUX="$SOCKDIR/$DQ,0,0" PATH="$DQD/bin:$PATH" timeout 30 \
+        "$DIR/scripts/tmux-review" --deliver "$DQP" "$DQD/store" </dev/null >/dev/null 2>&1
+    dqrc=$?
+    "$DQD/cutarm" 0
+    dqt show-options -gqv @dq_none >/dev/null       # its first call reads the disarm
+}
+# <tag>: what the delivery left and what the next Stop hands over. DQK: pasted, queued, cannot
+# (a check that cannot tell) or refused. DQKEPT: the queued option and whether its buffer holds
+# this review. DQV: empty, or the first thing wrong. Exit 0 delivers once, by the paste or the
+# Stop; nothing delivers twice; the mark and the buffer go together; no staged buffer stays.
+dqjudge() {
+    local t=$1 said got=0 opt has staged out new old src i
+    said=$(cat "$DQD/said")
+    case $said in
+        *'cannot be checked'*) DQK=cannot ;;
+        *'refusing to deliver'*) DQK=refused ;;
+        *'review pasted into'*) DQK=pasted ;;
+        *'review queued for'*) DQK=queued ;;
+        *) DQK="none [$said]" ;;
+    esac
+    # A paste reaches cat through the pane's tty: waited for when one was said
+    for i in $(seq 1 20); do
+        got=$(grep -cxF "DQ-$t-Z" "$DQD/got")
+        [ "$DQK" = pasted ] && [ "$got" = 0 ] || break
+        sleep 0.1
+    done
+    opt=$(dqt show-options -pqv -t "$DQP" @cockpit_review_queued)
+    has=$(dqt list-buffers -F '#{buffer_name}' | grep -cxF "$DQQ")
+    staged=$(dqt list-buffers -F '#{buffer_name}' | grep -c "^$DQQ-")
+    DQKEPT="$opt|$(dqt show-buffer -b "$DQQ" | grep -cxF "DQ-$t-Z")"
+    env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$DQ,0,0" \
+        TMUX_PANE="$DQP" PATH="$DQD/bin:$PATH" XDG_STATE_HOME="$DQD/state" timeout 30 \
+        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2>/dev/null
+    src=$?
+    out=$(cat "$DQD/out")
+    new=0 old=0
+    case $out in *"DQ-$t-Z"*) new=1 ;; esac
+    case $out in *"DQOLD-$t-Z"*) old=1 ;; esac
+    if [ "$dqrc" = 124 ] || [ "$src" = 124 ]; then DQV="timed out (delivery $dqrc, Stop $src)"
+    elif [ "$DQK" = pasted ] && [ "$got" != 1 ]; then DQV="pasted said, $got pastes landed"
+    elif { [ "$DQK" = pasted ] || [ "$DQK" = queued ]; } && [ "$dqrc" != 0 ]; then
+        DQV="$DQK said, exit $dqrc"
+    elif { [ "$DQK" = cannot ] || [ "$DQK" = refused ]; } && [ "$dqrc" != 1 ]; then
+        DQV="$DQK said, exit $dqrc"
+    elif [ "$DQK" = refused ] && [ "$got" != 0 ]; then DQV="refused with the paste landed"
+    elif [ "$dqrc" = 0 ] && [ $((got + new)) != 1 ]; then DQV="exit 0, delivered $((got + new)) times"
+    elif [ $((got + new + old)) -gt 1 ]; then
+        DQV="handed over twice: $got pasted, $new new and $old older handed over"
+    elif [ -z "$opt" ] && [ "$has" != 0 ]; then DQV="the mark unset with the buffer left"
+    elif [ -n "$opt" ] && [ "$has" = 0 ]; then DQV="the mark [$opt] with no buffer"
+    elif [ "$staged" != 0 ]; then DQV="$staged staged buffers left"
+    else DQV=""; fi
+    case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
+}
+dqreset done u; dqgo 0 u; dqjudge u
+is "an uncut delivery into an idle agent pane pastes the review once and drops the older one" \
+    "pasted|" "$DQK|$DQV"
+dqreset running v; dqgo 0 v; dqjudge v
+is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
+    "queued|" "$DQK|$DQV"
+dqcan=0
+for dqs in done running; do
+    dqreset "$dqs" "c$dqs"; : > "$DQD/log"; dqgo 1000000 "c$dqs"; dqjudge "c$dqs"
+    dqn=$(wc -l < "$DQD/log" | tr -d ' ')
+    [ "$dqn" -gt 0 ] || bad "a delivery into a $dqs pane makes clock calls to cut" "above 0" "$dqn"
+    dqm=0 dq1=""
+    for j in $(seq 1 $((dqn + 1))); do
+        dqreset "$dqs" "$dqs$j"; dqgo "$j" "$dqs$j"; dqjudge "$dqs$j"
+        [ "$DQK" != cannot ] || dqcan=$((dqcan + 1))
+        [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+    done
+    is "#2774: a delivery into a $dqs agent pane cut at any clock call delivers once or refuses, never pasted with the review lost or handed over twice" \
+        "0" "$dqm${dq1:+, first $dq1 of $dqn calls}"
+done
+is "#2774: a check read cut once is read again, so no J of either walk says it cannot tell" \
+    "0" "$dqcan"
+# Every check read cut at the same J: up to three reads, then the delivery says it cannot tell,
+# exits 1, and leaves the review it queued, its mark and its buffer, for the Stop to hand over once.
+printf '1000000\n' > "$DQD/every"; dqreset running e; dqgo 0 e; rm -f "$DQD/every"; dqjudge e
+dqk=$(cat "$DQD/lbcl" 2>/dev/null)
+case $dqk in ''|*[!0-9]*|0) bad "the check's read makes clock calls to cut" "above 0" "[$dqk]"
+    dqk=0 ;; esac
+dqm=0 dq1="" dqcan=0
+for j in $(seq 1 "$dqk"); do
+    printf '%s\n' "$j" > "$DQD/every"; dqreset running "e$j"; dqgo 0 "e$j"; rm -f "$DQD/every"
+    dqjudge "e$j"
+    case $DQK in
+        cannot) dqcan=$((dqcan + 1))
+            [ "$DQKEPT" = "$DQQ|1" ] || DQV="${DQV:-cannot tell, but kept [$DQKEPT]}" ;;
+        queued) ;;
+        *) DQV="${DQV:-$DQK said}" ;;
+    esac
+    [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+done
+is "#2774: a check cut at each of its three reads says it cannot tell and keeps the queued review's mark and buffer" \
+    "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
+        echo "no J cut each read")"
+fi
+dqt kill-server
+fi
+
 echo "== agent-state recount: ◆N counts panes with a pending review, off clears them =="
 if need_tmux "agent-state recount"; then :; else
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
