@@ -3220,7 +3220,10 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
 /// says why nothing was set: tmux failed the read, answered with a row that is not the pane's own
 /// ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers an empty one),
 /// gave no whole row, or refused the write ([`tmux_write_said`], `COCKPIT_READONLY` among its
-/// reasons).
+/// reasons). Each set goes twice with -q ([`twice_q`], #2774): a cut option name drops one copy and
+/// the other lands, where a plain set's failure dropped @cockpit_folder after it and left the old
+/// folder's name. The -q also hides a pane gone between the read and the write, which has no folder
+/// left to name, so the write reads nothing back.
 pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
     let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
     pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
@@ -3230,21 +3233,10 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
     }
     let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None).ok_or_else(|| format!("tmux gave no whole row for {pane}"))?;
     let (dir, name) = (crate::branch::semi_esc(dir.to_string()), crate::branch::semi_esc(folder_of(&w.dir)));
-    tmux_write_said(&[
-        "set-option",
-        "-p",
-        "-t",
+    tmux_write_said(&twice_q(
         pane,
-        "@cockpit_dir",
-        &dir,
-        ";",
-        "set-option",
-        "-p",
-        "-t",
-        pane,
-        "@cockpit_folder",
-        &name,
-    ])
+        &[("@cockpit_dir", Some(dir.as_str())), ("@cockpit_folder", Some(name.as_str()))],
+    ))
     .map(drop)
     .map_err(String::from)
 }
