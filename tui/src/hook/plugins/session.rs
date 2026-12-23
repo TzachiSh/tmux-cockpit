@@ -3,7 +3,9 @@
 //! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are
 //! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
-//! new session's inbox to the old one's (#2676). It names one pane read,
+//! new session's inbox to the old one's (#2676). A SessionStart of resume or clear plans the start
+//! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672). It names one
+//! pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
 //! gone, is its fault, so the trace line names it and nothing is written (#2112, S2 plan section
@@ -59,9 +61,21 @@ impl Plugin for Session {
             Body::SessionStart(e) if e.source == Some("clear") => link(&seen, &had),
             _ => None,
         };
+        // #2672: a resume's note, or a /clear's, on the session the payload names
+        let note = match &ev.body {
+            Body::SessionStart(e) if matches!(e.source, Some("resume" | "clear")) => {
+                let resumed = e.source == Some("resume");
+                seen.sid
+                    .as_deref()
+                    .and_then(crate::msg::sid_hex)
+                    .map(|me| crate::msg::Note { me, resumed })
+            }
+            _ => None,
+        };
         Ok(Effects {
             files: linked.into_iter().collect(),
             tmux: session::calls(pane, &seen, &had, full, &folder),
+            note,
             ..Effects::default()
         })
     }

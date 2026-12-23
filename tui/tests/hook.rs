@@ -112,6 +112,7 @@ fn verb_said(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Opt
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
         .env_remove("COCKPIT_TMUX_REVIEW")
+        .env_remove("COCKPIT_MSG")
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -4093,9 +4094,12 @@ fn a_resume_of_the_id_the_pane_holds_saves_its_start_folder_on_a_real_tmux() {
         ("TMUX_PANE", pane.as_str()),
         ("COCKPIT_TMUX", via.as_str()),
         ("COCKPIT_READONLY", ""),
+        ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui")),
     ];
     let ran = verb_on(&f.0, "session", &pay, &env);
-    assert_eq!(ran, (Some(0), String::new()));
+    // #2672: a resume's start note, with no mail
+    assert_eq!(ran.0, Some(0));
+    assert_eq!(note_text(&ran.1), format!("Cockpit, T: {RESUMED}"));
     let marks = "#{@cockpit_session}|#{@cockpit_resume_dir}|#{@bumped}";
     assert_eq!(
         tm(&["display-message", "-p", "-t", &pane, marks]),
@@ -4574,16 +4578,23 @@ fn a_session_end_puts_the_recorded_folder_back_or_says_why_not() {
 /// #2112, #157: a SessionStart through `session` in a tmux pane, for a source of startup, resume or
 /// clear, writes the session plugin's sets, then off with the pane's own part, in the one call
 /// after the one read, where agent-state off ran as a process of its own. A fork writes the sets
-/// alone (the row above).
+/// alone (the row above). A resume and a clear then list the panes for the start note (#2672).
 #[test]
 fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets() {
     for source in ["startup", "resume", "clear"] {
         let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"{source}"}}"#);
-        let (code, err, calls, line, _, _) = stated(&format!("start-off-{source}"), "session", &p, Some("%5"), "on", "", WHOLE, false);
+        let more = [("STUB_ROWS", "1"), ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))];
+        let rows = listed_row("%5", ROUTED, "t:5", "me");
+        let at = |d: &Path| std::fs::write(d.join("rows"), rows).unwrap();
+        let name = format!("start-off-{source}");
+        let (code, _, err, calls, line, _, _) = stated_out(&name, "session", &p, Some("%5"), "on", "", WHOLE, false, &more, at);
         assert_eq!((code, err.as_str()), (Some(0), ""), "{source}");
         let off = own_state(&calls, cockpit_tui::panestate::Req::Off(None));
         let lines: Vec<&str> = calls.lines().collect();
-        assert_eq!(lines.len(), 3, "{source}: {calls}");
+        // #2672: a resume's start note, and a clear's, list the panes after the heal's list
+        let noted = source != "startup";
+        assert_eq!(lines.len() > 3, noted, "{source}: {calls}");
+        assert!(!noted || lines[3].starts_with("list-panes -a -F "), "{source}: {calls}");
         assert_eq!((lines[0], lines[2]), ("show-options", heal_list().as_str()), "{source}: {calls}");
         assert!(
             lines[1].contains(&format!("@cockpit_session {ROUTED} ; ")) && lines[1].ends_with(&off),
@@ -4610,7 +4621,10 @@ fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
     let old = "bbbbbbbb-1111-4222-8333-444444444444";
     let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
     let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
-    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &[], |_| ());
+    // #2672: the start note's pane list
+    let more = [("STUB_ROWS", "1"), ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))];
+    let rows = |d: &Path| std::fs::write(d.join("rows"), listed_row("%5", ROUTED, "t:5", "me")).unwrap();
+    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &more, rows);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let line = line.expect("a trace line");
     let plugins = line["plugins"].as_array().expect("a plugin list");

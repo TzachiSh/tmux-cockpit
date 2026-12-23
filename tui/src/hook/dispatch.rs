@@ -23,7 +23,8 @@ use std::time::Instant;
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
 /// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
 /// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
-/// dropped), the tmux calls the plugins made themselves ([`super::plugin::Effects::calls`]), and
+/// dropped), and so the start note each of them plans (#2672), the tmux calls the plugins made
+/// themselves ([`super::plugin::Effects::calls`]), and
 /// one record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
@@ -33,6 +34,7 @@ pub struct Run {
     pub state: Vec<crate::panestate::Req>,
     pub said: Vec<String>,
     pub out: Vec<(&'static str, serde_json::Value)>,
+    pub notes: Vec<(&'static str, crate::msg::Note)>,
     pub calls: u32,
     pub ran: Vec<Ran>,
 }
@@ -71,7 +73,7 @@ pub enum Fault {
 /// when the grant holds it ([`Grant::states`]) and the call has a pane, after the states plugins
 /// before it kept. Any other state is dropped whole and named `pane`, `fleet` and `board`. What a
 /// plugin says is kept when its grant holds the pane's options, whether it planned pane writes or
-/// none (#2112). Its stdout line follows what it says.
+/// none (#2112). Its stdout line and its start note follow what it says.
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], said: &mut dyn FnMut(&str, &str) -> Option<String>) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
@@ -126,6 +128,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 if g.sets() {
                     run.said.extend(fx.say);
                     run.out.extend(fx.out.map(|o| (p.name(), o)));
+                    run.notes.extend(fx.note.map(|n| (p.name(), n)));
                 }
                 run.wake |= woke;
                 run.state.extend(stated);
@@ -201,8 +204,9 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// no poke, no state folder or no wake kept, there is no heal. Last, what a plugin granted the
 /// pane's options and not observed says is the verb's error, once the writes are made (#2112). Before that, the one line such a plugin planned for
 /// stdout is written to `out`, once the writes, the states and the poke are done, whatever they
-/// returned. A write that fails, or lines from two plugins, is the verb's error, and then nothing
-/// is printed. `start` is
+/// returned. A start note such a plugin planned is made then, after the heal, as its line
+/// ([`crate::msg::start_note`], #2672), and a note that cannot be made is the verb's error. A write
+/// that fails, or lines from two plugins, is the verb's error, and then nothing is printed. `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. `faulted` is whether the walk to the claude above the hook faulted, which the plugins'
 /// [`Ctx`] carries (#1992, #2112). The one read also gives `@cockpit_rewake_cap`'s global value
@@ -214,8 +218,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// nor the heal's, made after the line,
 /// and neither are a plugin's own reads, as review-gate's label for a line it says
 /// ([`crate::data::label_of`]): a display-message, and the first time in a process the agent
-/// list's show-option. The line is written before the states are sent, so a state write sent
-/// again after a cut (#2719, [`crate::panestate::send_with`]) is not counted either.
+/// list's show-option, nor a start note's pane list. The line is written before the states are
+/// sent, so a state write sent again after a cut (#2719, [`crate::panestate::send_with`]) is not counted either.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sub(
     env: &Env,
@@ -321,6 +325,15 @@ pub fn sub(
         _ => Vec::new(),
     };
     let healed = if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) };
+    // #2672: a start note lists the mail once the writes, a /clear's link among them, and the
+    // pane's new id are in, and is its plugin's line
+    let mut noted = Ok(());
+    for (name, note) in &r.notes {
+        match crate::msg::start_note(note, now, env.msg()) {
+            Ok(line) => r.out.extend(line.map(|o| (*name, o))),
+            Err(why) => noted = Err(why),
+        }
+    }
     let printed = match r.out.as_slice() {
         [] => Ok(()),
         [(_, line)] => writeln!(out, "{line}")
@@ -337,6 +350,7 @@ pub fn sub(
     sent.and(made)
         .and(poked.map_or(Ok(()), |p| p.map(|_| ())))
         .and(healed)
+        .and(noted)
         .and(printed)
         .and(said)
         .map_err(crate::data::Fault::from)
