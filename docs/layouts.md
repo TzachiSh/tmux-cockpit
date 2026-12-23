@@ -654,7 +654,7 @@ on top.
   read again, up to three times (`data::pane_listing`, #2718). A save whose
   listing was cut at each read writes no save. It says `tmux cut the pane listing three times;
   no save written` and records it as `cut:`. An automatic save prints nothing. A timed save
-  writes that line to the log too. An event save has no log ("The event saves" above).
+  writes that line to the log too. An event save has no log ("The automatic saves" above).
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
   <name>`. A newest save that cannot be read is named in the line, and the new one written.
 - **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
