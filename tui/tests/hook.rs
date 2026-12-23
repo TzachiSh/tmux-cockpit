@@ -74,11 +74,27 @@ impl Drop for Fix {
     }
 }
 
+/// A new folder for the tag `name`, its own each call: tests run side by side, so the folder's
+/// name holds a per-process count too, and two calls with one tag never share, or wipe, one
+/// folder (#2716).
 fn fixture(name: &str) -> Fix {
-    let d = std::env::temp_dir().join(format!("cockpit-hook-{}-{name}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("cockpit-hook-{}-{n}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     Fix(d)
+}
+
+/// #2716: two fixtures with one tag are two folders, and the second leaves the first's files.
+#[test]
+fn one_fixture_tag_twice_gives_two_folders_and_neither_wipes_the_other() {
+    let a = fixture("tag-twice");
+    std::fs::write(a.0.join("mark"), "a").unwrap();
+    let b = fixture("tag-twice");
+    assert_ne!(a.0, b.0, "two fixtures with one tag share one folder");
+    assert!(a.0.join("mark").exists(), "the second fixture with a tag wiped the first's folder");
 }
 
 /// `cockpit-tui hook --abi <ABI> <verb>` fed `payload` and a newline, its state folder `state`:
