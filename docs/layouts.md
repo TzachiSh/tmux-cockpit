@@ -656,7 +656,7 @@ on top.
   read again, up to three times (`data::pane_listing`, #2718). A save whose
   listing was cut at each read writes no save. It says `tmux cut the pane listing three times;
   no save written` and records it as `cut:`. An automatic save prints nothing. A timed save
-  writes that line to the log too. An event save has no log ("The event saves" above).
+  writes that line to the log too. An event save has no log ("The automatic saves" above).
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
   <name>`. A newest save that cannot be read is named in the line, and the new one written.
 - **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
@@ -1000,7 +1000,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   When that is not the save's first session, the report says so, `the save's first session "g"
   is not there: the session to attach to is "s"`. With none of them there it writes nothing. One
   it cannot pass on is a line of the report, `the session to attach to was not passed on: <why>`,
-  with tmux's words for a read it refused, and the exit code stays what the panes make it. With
+  with tmux's words for a read it refused, and the exit code stays what the panes make it. Each
+  row of its `list-sessions` ends in the server's pid, and a listing with a row cut short is read
+  again (#2746): one cut at all three reads is `tmux cut the session listing three times`. With
   `COCKPIT_ACTION` unset it writes nothing: stdout is the report.
 - **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
   last step, up to 30 s per Claude it starts. A save, `layout list` or `layout plan` meanwhile
