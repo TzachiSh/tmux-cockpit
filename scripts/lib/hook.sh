@@ -2,8 +2,8 @@
 # The hooks' stdin payload. Sourced, never run, and bash 3.2 safe: agent-state and review-gate have
 # no bash-4 floor.
 
-# lib/xdg.sh's tui_log names the log lib/tui.sh's hook_run hands cockpit-tui's hook (#2699), and
-# each script that runs hook_run loads this lib.
+# lib/xdg.sh's tui_log, through hook_log below, names the log lib/tui.sh's hook_run hands
+# cockpit-tui's hook (#2699), and each script that runs hook_run loads this lib.
 # shellcheck source=xdg.sh
 . "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
 
@@ -61,12 +61,21 @@ scrub_state() {
     scrub_on || return 0
     out=$(tmux show-environment -g 2>/dev/null) || return 1
     unset XDG_STATE_HOME
+    SCRUB_TOOK=1
     while IFS= read -r l; do
         case $l in XDG_STATE_HOME=*) export XDG_STATE_HOME="${l#XDG_STATE_HOME=}"; return 0 ;; esac
     done <<EOF
 $out
 EOF
     return 0
+}
+# hook_log -> REPLY: the log a hook's cockpit-tui writes in (#2699), lib/xdg.sh's tui_log. Under
+# the scrub only once scrub_state took the server's folder: a hook that did not, agent-context's,
+# has no folder of its own there, and names no log, as its acct-note keeps nothing (#1622). 1 with
+# no log.
+hook_log() {
+    if scrub_on && [ -z "${SCRUB_TOOK:-}" ]; then return 1; fi
+    tui_log
 }
 # shellcheck disable=SC2034  # read by review-gate --concede
 SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
