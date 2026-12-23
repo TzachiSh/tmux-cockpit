@@ -252,7 +252,8 @@ glyph \t id \t where \t title \t (msg if needs-input else doing) \t since \t loc
 
 Both exit 1, with `cockpit-tui: tmux is not reachable` on stderr, when the `list-panes` call
 fails, so a wrapper can tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit
-1 is "no tmux".
+1 is "no tmux". They exit 1 too, with `cockpit-tui: tmux cut the pane listing three times`,
+when tmux's format time limit cut the pane listing at each of three reads (#2718).
 
 ## The action file
 

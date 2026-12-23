@@ -1,6 +1,6 @@
-//! The session list behind `cockpit-tui sessions`: one `list-panes -a` read,
+//! The session list behind `cockpit-tui sessions`: one pane listing,
 //! grouped into sessions and their windows. Pure parsing apart from `fetch`.
-use super::{State, tmux};
+use super::State;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const US: char = '\u{1f}';
@@ -185,10 +185,14 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// `None` when tmux did not answer: no server is not "no sessions".
-pub fn fetch() -> Option<Vec<Sess>> {
-    // #1248: cockpit's own popup, a pane on tmux next-3.9, is no agent of a session
-    tmux(&["list-panes", "-a", "-f", super::NOT_POPUP, "-F", &format()]).map(|o| parse(&o))
+/// The sessions off the one pane listing ([`super::pane_listing`], #2718), which leaves out
+/// cockpit's own popup, a pane on tmux next-3.9, and reads a listing tmux's time limit cut again.
+/// `Err` says why there is none ([`super::listing_why`]): no server, or a listing cut at each
+/// read, is not "no sessions".
+pub fn fetch() -> Result<Vec<Sess>, String> {
+    super::pane_listing(&format(), US)
+        .map(|rows| parse(&rows.join("\n")))
+        .map_err(super::listing_why)
 }
 
 /// Needs-you first (waiting, the longest wait first and the unstamped after
