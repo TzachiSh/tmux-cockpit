@@ -230,7 +230,9 @@ keeps the plain "exited 2".
 `cockpit-tui sessions [--needs] [--current $N]` is `tm`'s picker (#228, decision
 6), built on `pick`. One `list-panes -a` read gives every session with its
 windows. A fetch thread repeats it about every 2 s, so the glyphs move while the
-list is open.
+list is open. A listing tmux's format time limit cut is read again, up to three times. With no
+list at the start, as tmux failed it or cut it at each read, the picker exits 2 with
+`cockpit-tui: sessions: <why>`. A refresh with no list keeps the one on screen (#2718).
 
 ```
  session> ▏                                                                   1/5

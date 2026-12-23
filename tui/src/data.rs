@@ -505,20 +505,26 @@ impl std::fmt::Display for TmuxError {
     }
 }
 
-/// #2378: a fleet read that tmux failed ([`list_fleet`]): the command word of its call and how
-/// the call failed. Its Display is the line the board's card names it with.
+/// #2378: a fleet read that gave no panes ([`list_fleet`]). Its Display is the line the board's
+/// card names it with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadFail {
-    pub word: String,
-    pub err: TmuxError,
+pub enum ReadFail {
+    /// A tmux call that failed: its command word and how.
+    Call { word: String, err: TmuxError },
+    /// A listing with no call that failed: tmux cut it at each read, in [`listing_why`]'s words
+    /// (#2718).
+    Listing(String),
 }
 
 impl std::fmt::Display for ReadFail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.err {
-            TmuxError::NoAnswer => f.write_str(&no_answer(Some(&self.word))),
-            TmuxError::Unreachable => write!(f, "tmux {} failed: {UNREACHABLE}", self.word),
-            TmuxError::Failed(said) => write!(f, "tmux {} failed: {said}", self.word),
+        match self {
+            ReadFail::Call { word, err } => match err {
+                TmuxError::NoAnswer => f.write_str(&no_answer(Some(word))),
+                TmuxError::Unreachable => write!(f, "tmux {word} failed: {UNREACHABLE}"),
+                TmuxError::Failed(said) => write!(f, "tmux {word} failed: {said}"),
+            },
+            ReadFail::Listing(why) => f.write_str(why),
         }
     }
 }
@@ -1911,7 +1917,7 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
 
 /// One pane by id.
 pub fn one_pane(id: &str) -> Option<Pane> {
-    let found = list_panes()?.into_iter().find(|p| p.id == id);
+    let found = list_panes().ok()?.into_iter().find(|p| p.id == id);
     Some(found.unwrap_or(Pane {
         id: id.to_string(),
         ..Default::default()
@@ -2148,10 +2154,10 @@ impl Field {
 
 const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and the first
-/// field of [`pane_listing`]'s rows, where a filter its time limit cut would drop the row whole
-/// (#2700, #2718). On tmux
-/// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
+/// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
+/// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
+/// cut would drop the row whole (#2700, #2718), and the popup test of `panestate`'s agent sum. On
+/// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
 /// tmux 3.8 prints 0 or 1, never empty. A copy of scripts/lib/fmt.sh's `COCKPIT_NOT_POPUP`.
@@ -2201,9 +2207,14 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
     }
 }
 
-/// `None` when the list-panes call itself failed: no tmux, not "no agents".
-pub fn list_panes() -> Option<Vec<Pane>> {
-    list_fleet(GIT_WAIT).ok().map(|f| f.panes)
+/// `Err` says why there is no list, not "no agents": [`UNREACHABLE`] for a tmux call that failed,
+/// as `--rows` and `--json` have said, or a listing tmux cut at each read in its own words
+/// ([`ReadFail::Listing`], #2718).
+pub fn list_panes() -> Result<Vec<Pane>, String> {
+    list_fleet(GIT_WAIT).map(|f| f.panes).map_err(|e| match e {
+        ReadFail::Call { .. } => UNREACHABLE.to_string(),
+        ReadFail::Listing(why) => why,
+    })
 }
 
 /// One fleet read ([`list_fleet`]).
@@ -2218,16 +2229,20 @@ pub struct Fleet {
     pub poll_err: String,
 }
 
-/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]). A
-/// list-panes call that fails gives the [`ReadFail`] that names it, its word off the call's own
-/// argv (#2378). `wait` is how long it waits for the git scans it starts ([`fill_git_at`]):
-/// the board passes none, as its next read takes what lands.
+/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
+/// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
+/// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
+/// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
+/// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
+/// takes what lands.
 pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
-    let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
-    let out = tmux_said(&args).map_err(|err| ReadFail {
-        word: call_word(&args).into(),
-        err,
+    let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
+        Reread::Tmux(err) => ReadFail::Call {
+            word: "list-panes".into(),
+            err,
+        },
+        e => ReadFail::Listing(listing_why(e)),
     })?;
     let mut sessions = std::collections::BTreeSet::new();
     // #1738: the global every row holds; none with no row
@@ -2238,7 +2253,7 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     // board runs is named at the next (#1814)
     let accounts = accounts::listed();
     let roots = transcript::roots(&accounts);
-    for l in out.lines() {
+    for l in &rows {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
         if f.len() < FIELDS_N {
@@ -2585,11 +2600,12 @@ pub struct LayoutPane {
 
 /// Why [`pane_listing`] gave no rows, in words: [`cut_words`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
-/// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the sweep's list of
-/// config dirs (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its
-/// own for one arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`)
-/// words the same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`,
-/// not [`cut_words`], and each arm also tells whether the tick ends late.
+/// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
+/// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
+/// (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own for one
+/// arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words the
+/// same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
+/// [`cut_words`], and each arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
         Reread::Cut(_) => cut_words("pane listing"),
