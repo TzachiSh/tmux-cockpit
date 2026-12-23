@@ -99,8 +99,9 @@ reads. The lines:
   (the board's, `--rows`' and `--json`'s), `sessions listing` (the sessions
   picker's), `restore read %5` (a restore's read of one pane), `server read` (a
   save's read of the server's start and kept count), `last read` (`layout
-  last`'s read of the last save's record) and `session listing` (a restore's
-  list of sessions to pass on). Other reads leave no line when cut:
+  last`'s read of the last save's record), `session listing` (a restore's list
+  of sessions) and `restore panes` (a restore's list of the panes of the session
+  it writes to). Other reads leave no line when cut:
   the heal's list of gone panes and the folder read at a session's end among
   them.
 - `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
