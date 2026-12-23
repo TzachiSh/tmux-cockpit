@@ -13,7 +13,7 @@ const US: char = '\u{1f}';
 /// the epoch second a pane entered needs-input, written by agent-state alone.
 fn format() -> String {
     let agent = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
-    let msg = "#{?#{@panestate_msg},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_msg}}}},}";
+    let msg = concat!("#{?#{@panestate_msg},", super::clean_option!("@panestate_msg"), ",}");
     [
         "#{session_id}",
         "#{session_attached}",

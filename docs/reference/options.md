@@ -98,7 +98,7 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | tap the branch on the border | the branch popup, `cockpit-tui branch` |
 | `prefix + b` | the same popup, without the mouse |
 | `prefix + a` | the menu: every cockpit and window action, one letter each, no Shift; `≡` on the border opens it too. `@cockpit_menu_key` rebinds, `off` disables |
-| `prefix + u` | jump to the pane that needs you (again: next one). `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
+| `prefix + u` | jump to the pane that needs you (again: next one). It reads the panes through `cockpit-tui panes`, so a board older than the plugin, a board the plugin refuses, an empty agent list or a pane listing tmux cut at each read moves nothing, and the client is told why (#2718). `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
 | `prefix + s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), replacing stock `choose-tree`. `@cockpit_sessions_key` rebinds, `off` keeps stock |
 | `prefix + r` | the board, the same one `prefix + w` opens; `r` on a row reviews that agent's uncommitted diff (replaces stock `refresh-client`). `@cockpit_review_key` rebinds, `off` restores stock; `@cockpit_review_window on` opens a window instead of the popup |
 | `prefix + i` | one screen for the pane you are on: cwd, the git root the review diffs, state, review mark, review base, session id and review dir. It replaces stock window info, `@cockpit_info_key` rebinds, `off` restores stock. The board's `i` draws the same screen |
@@ -185,8 +185,8 @@ entry with any character other than letters, digits, `_` and `-` (a `*`, `[0-9]`
 an `@cockpit_agents_glob` you set yourself, such characters are plain text, not
 wildcards. Some places count a version-shaped command such as `2.1.318`, which
 some installs of Claude Code show, as an agent on their own, among them the board
-(and its resume key), the info screen, the panel, the background-job poller and the
-work dir. Others, such as the status bar, jump, review delivery and the sessions
+(and its resume key), jump, the info screen, the panel, the background-job poller
+and the work dir. Others, such as the status bar, review delivery and the sessions
 screen, follow only the names.
 
 A process name that holds glob characters (`*`, `?`, `[...]`) is a pattern to the
