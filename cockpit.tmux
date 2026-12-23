@@ -124,10 +124,12 @@ done
 # Moving, killing or closing changes the summaries without a state transition, so
 # these hooks recount every window and session (agent-state sweep). Debounced (#258):
 # each event bumps @cockpit_sweep_seq in the server, no fork, and hands its sweep the
-# new value; a sweep that finds a newer one after its pause leaves the work to it.
+# new value; a sweep that finds a newer one after its pause leaves the work to it. The bump's
+# set carries -q: a cut on its name (docs/troubleshooting.md) then ends only that set, and the
+# sweep runs with the seq as it was, which its test still reads as its own (#2774).
 tmux set-option -g @cockpit_state_cmd "$(shq "$DIR/scripts/agent-state")"
 for h in window-linked window-unlinked pane-exited after-kill-pane session-closed; do
-    tmux set-hook -g "${h}[9]" 'set-option -gF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
+    tmux set-hook -g "${h}[9]" 'set-option -gqF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
 done
 # The poller's wake (#2255): a title that moves, a pane or window that comes or goes, a layout
 # change or a resize can change what a background job's pane shows, so the poller reads now, not
@@ -775,7 +777,9 @@ fi
 # pinned save keep it (layout pinned passes over an exit save that lost panes). tmux puts an
 # option's value into a format as it is, unexpanded, so the levels are the ones the bump had
 # inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
-# set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
+# set, and ## keeps the rest for after the second. The seq's set carries -q: a cut on its name
+# ends only that set, and the delayed test still matches the seq as it was, so the save runs
+# (#2774). -b, so no client's command waits on it. The
 # last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as one shell word. A
 # board that is missing or older than TUI_MIN gets no bumps (#1899): the load unsets both
 # options, and the hooks' `run-shell -C ''` runs nothing, where an old one would print its usage
@@ -783,7 +787,7 @@ fi
 ls_bump() {                   # <trigger> -> the bump whose save is `layout save --auto <trigger>`
     local i="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
 'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto $1\\\"'"
-    printf '%s' "set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
+    printf '%s' "set-option -gqF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
 run-shell -b -d 1 -C \"$i\""
 }
 if [ "$tui_rc" = 0 ]; then

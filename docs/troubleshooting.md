@@ -176,10 +176,11 @@ are, since the next event puts each one right:
   the bump's value writes an empty value or 0, or leaves the number as it was. That event's sweep
   still walks (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts
   on from there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5
-  at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
-  option name, or in the `run-shell` command's own expansion, can lose that event's sweep instead,
-  and the counts wait for the next event. The per window test of a sweep (`window_format()` in
-  `tui/src/panestate.rs`) can drop one window from the newest walk, until the next event.
+  at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut in the
+  `run-shell` command's own expansion can lose that event's sweep instead, and the counts wait
+  for the next event. A cut on the bump's option name does not (the next entry). The per window
+  test of a sweep (`window_format()` in `tui/src/panestate.rs`) can drop one window from the
+  newest walk, until the next event.
 
 **A busy or paused tmux server drops a read or a set.**
 The same cut can land on an option's name. tmux expands every `set-option` and
@@ -210,7 +211,11 @@ with `-q` the same way: a cut name drops one copy, and the other lands (#2746). 
 call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
 then says the resume closed its pane at once. `scripts/agent-context` carries `-q` on each set of
 `@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
-set, so a cut name ends only that set and the retest writes (#747). These stay as they are:
+set, so a cut name ends only that set and the retest writes (#747). The sweep hooks' bump of
+`@cockpit_sweep_seq` and the layout bumps' of `@cockpit_layout_seq` (`ls_bump`) in
+`cockpit.tmux` carry `-q`: a cut name leaves the seq as it was, and the sweep or the delayed
+save after it still runs, as its test reads that seq as its own (#2774). An older sweep or save
+that holds the same seq runs too, which walks or saves once more. These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`: a cut
   name drops that put's retest, so a session's or the fleet's sum waits for the next event. A
   window's set sits in an `if` body of its own, so its retest still runs.
