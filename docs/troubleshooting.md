@@ -212,7 +212,9 @@ call that cut both `@cockpit_made` names leave the pane made with no mark, and t
 then says the resume closed its pane at once. The load hint's one-shot in `cockpit.tmux` sets
 `@cockpit_restore_decided` twice with `-q` the same way: one plain set failed on a cut, dropped
 the rest of the hook and left the restore undecided, so every automatic save skipped until the
-next session change (#2774). `scripts/agent-context` carries `-q` on each set of
+next session change (#2774). A cut in the one-shot's `if-shell -F` test shows no line, but
+both sets land and the one-shot goes, so the user is not told of the save, which the saves
+picker still lists. `scripts/agent-context` carries `-q` on each set of
 `@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
 set, so a cut name ends only that set and the retest writes (#747). The sweep hooks' bump of
 `@cockpit_sweep_seq` and the layout bumps' of `@cockpit_layout_seq` (`ls_bump`) in

@@ -4457,7 +4457,7 @@ fi
 wqt kill-server
 fi
 
-echo "== the sweep hooks and the layout bump, cut at each clock call, still sweep and save (#2774) =="
+echo "== the sweep hooks, the layout bump and the load hint's one-shot, cut at each clock call, still sweep, save and decide the restore (#2774) =="
 # The [9] hooks on a pane or window that goes away bump @cockpit_sweep_seq and then ask for a sweep
 # with it, and the layout bumps (ls_bump in cockpit.tmux) bump @cockpit_layout_seq and then arm the
 # save a second later. tmux expands each set's option name as a format (3.8 cmd-set-option.c:252).
@@ -4469,10 +4469,10 @@ echo "== the sweep hooks and the layout bump, cut at each clock call, still swee
 # moved, which no -q heals, so each walk wants a run at every J that left the seq as it was, and
 # fails on a walk with no such J. Stubs stand in for agent-state and cockpit-tui and write the words
 # of each run, so no job makes clock calls of its own.
-if need_tmux "sweep and layout hooks cut"; then :; else
+if need_tmux "sweep, layout and load hint one-shot hooks cut"; then :; else
 WQ="cockpit-hookcut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w"
 cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
-if [ "$wqr" = 2 ]; then skip_ "sweep and layout hooks cut ($CUT_WHY)"
+if [ "$wqr" = 2 ]; then skip_ "sweep, layout and load hint one-shot hooks cut ($CUT_WHY)"
 elif [ "$wqr" != 0 ]; then
     bad "the sweep and layout hooks block's cut server runs the clock" "cutclock.so in a live server" \
         "$CUT_WHY"
@@ -4499,15 +4499,16 @@ hq_runs() { wc -l < "$WQD/runs" | tr -d ' '; }
 hq_more() { [ "$(hq_runs)" -gt "$1" ] && echo y; }   # <count>: y once a run came after it
 # hq_event <seq option> <polls> <J> <tmux command...>: the command with the clock armed at J (0:
 # not armed). Sets HQ0 and HQ1, the seq before and after, and HQL, the words of the last run that
-# came within POLLS x 0.1 s when the seq stayed, or <polls> x 0.1 s when it moved, else "". A J
-# that moved the seq is not read, so its wait is kept short.
+# came within POLLS x 0.1 s when the seq stayed or J is 0, or <polls> x 0.1 s when a cut moved it,
+# else "". A J above 0 that moved the seq is not read, so its wait is kept short. J=0 is: the
+# uncut rows read its run.
 hq_event() {
     local o=$1 p=$2 j=$3 n; shift 3
     HQ0=$(wqt show-options -gqv "$o"); n=$(hq_runs)
     : > "$WQD/log"; "$WQD/cutarm" "$j"; wqt "$@"; "$WQD/cutarm" 0
     wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
     HQ1=$(wqt show-options -gqv "$o"); HQL=""
-    [ "$HQ1" != "$HQ0" ] || p=$POLLS
+    [ "$HQ1" != "$HQ0" ] && [ "$j" != 0 ] || p=$POLLS
     if POLLS=$p until_out y hq_more "$n"; then HQL=$(tail -n 1 "$WQD/runs"); fi
 }
 hq_moved() { [ "$HQ1" = "$HQ0" ] || echo moved; }
@@ -4542,8 +4543,8 @@ is "#2774: a pane kill cut at any clock call that leaves the sweep seq as it was
     "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
 # The bump's list itself is the hook's list here. The load's hook runs it through run-shell -C
 # '#{@cockpit_layout_bump}', and a cut of that expansion runs nothing with the seq as it was, -q or
-# not. The save comes a second after the split: a J that kept the seq waits up to POLLS for it, and
-# one that moved it 3 s.
+# not. The save comes a second after the split: the uncut split and a J that kept the seq wait up
+# to POLLS for it, and a J that moved it 3 s.
 wqt set-hook -gu 'after-kill-pane[9]'
 wqt set-hook -g 'after-split-window[10]' "$HQB"
 hq_split() {                  # [J]: a split with the clock armed at J, its pane killed after
